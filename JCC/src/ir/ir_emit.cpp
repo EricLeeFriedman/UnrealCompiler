@@ -16583,6 +16583,716 @@ static char bit_test_name(Str name, bool* locked, bool* wide) {
     return 0;
 }
 
+// What an atomic operation works on: an object of type `held`, as memory holds it (`type`, LLVM's: a bool is a byte, an object that is
+// no number or pointer so many bits), and as arithmetic is done on it (`number`: a pointer's address).
+struct AtomicCell {
+    QualType held;
+    Scalar sc;
+    const char* type;
+    const char* number;
+    u32 align;
+};
+UC_ASSERT_PLAIN_DATA(AtomicCell);
+
+// That of what the pointer `node` points to. (`whole_object`: of any type, which is only read, written or exchanged.)
+static bool atomic_cell(Emit* e, u32 node, bool whole_object, AtomicCell* out) {
+    Sema* s = e->s;
+    const Type pointer = canonical_type(s, body_expr(&e->typer, node).type);
+    if (pointer.kind != TypeKind::Pointer && pointer.kind != TypeKind::Array) return false;
+    AtomicCell cell = {};
+    cell.held = canonical(s, pointer.a) & ~kQualMask;
+    cell.sc = scalar_of(s, cell.held);
+    const Scalar sc = cell.sc;
+    if (sc.kind == kBool || sc.kind == kPointer || (sc.kind == kFloat && (sc.bits == 32 || sc.bits == 64)) || (sc.kind == kInt && sc.lanes == 0)) {
+        cell.type = mem_type(sc);
+        cell.align = scalar_align(sc);
+        cell.number = sc.kind == kPointer ? "i64" : cell.type;
+        *out = cell;
+        return !narrow_pointer(sc);
+    }
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!whole_object || !sema_size_align(s, cell.held, &size, &align, &why)) return false;
+    // (Of another size, or aligned less, clang calls a library Windows does not have.)
+    if ((size != 1 && size != 2 && size != 4 && size != 8 && size != 16) || align < size) return false;
+    cell.align = align;
+    cell.type = size == 1 ? "i8" : size == 2 ? "i16" : size == 4 ? "i32" : size == 8 ? "i64" : "i128";
+    cell.number = cell.type;
+    *out = cell;
+    return true;
+}
+
+// A value of the object's type as memory holds it (`number`: as arithmetic is done on it), and back.
+static Str into_cell(Emit* e, const AtomicCell& cell, Str value, bool number) {
+    const bool address = number && cell.sc.kind == kPointer;
+    if (cell.sc.kind != kBool && !address) return value;
+    const Str made = temp_name(e);
+    putf(e->out, address ? "  %.*s = ptrtoint ptr %.*s to i64\n" : "  %.*s = zext i1 %.*s to i8\n", S(made), S(value));
+    return made;
+}
+static Str out_of_cell(Emit* e, const AtomicCell& cell, Str value, bool number) {
+    const bool address = number && cell.sc.kind == kPointer;
+    if (cell.sc.kind != kBool && !address) return value;
+    const Str made = temp_name(e);
+    putf(e->out, address ? "  %.*s = inttoptr i64 %.*s to ptr\n" : "  %.*s = trunc i8 %.*s to i1\n", S(made), S(value));
+    return made;
+}
+
+// The arithmetic of an atomic operation, by the name its functions have for it.
+struct AtomicOp {
+    const char* name;
+    const char* whole;     // LLVM's word for it, of whole numbers
+    const char* floating;  // of floating ones, or null
+};
+static constexpr AtomicOp kAtomicOps[] = {{"add", "add", "fadd"},  {"sub", "sub", "fsub"},    {"and", "and", nullptr}, {"or", "or", nullptr},
+                                          {"xor", "xor", nullptr}, {"nand", "nand", nullptr}, {"min", "min", "fmin"},  {"max", "max", "fmax"}};
+
+// "op" done to what `place` points to with `operand`, a number of the cell's: what was there or, `after`, what is there then.
+static Str atomic_arithmetic(Emit* e, const AtomicOp& op, const AtomicCell& cell, Str place, Str operand, bool after) {
+    const bool floating = cell.sc.kind == kFloat;
+    const bool picks = op.name[0] == 'm';
+    const bool is_unsigned = picks && !floating && !cell.sc.is_signed;
+    const char* ty = cell.number;
+    Str made = temp_name(e);
+    putf(e->out, "  %.*s = atomicrmw %s%s ptr %.*s, %s %.*s seq_cst, align %u\n", S(made), is_unsigned ? "u" : "", floating ? op.floating : op.whole,
+         S(place), ty, S(operand), cell.align);
+    if (after) {
+        const Str was = made;
+        made = temp_name(e);
+        if (picks && floating) {
+            char declared[64] = {};  // plain-data-ok: snprintf fills it
+            const char* least = op.name[1] == 'i' ? "minnum" : "maxnum";
+            const char* width = cell.sc.bits == 32 ? "f32" : "f64";
+            std::snprintf(declared, sizeof(declared), "%s @llvm.%s.%s(%s, %s)", ty, least, width, ty, ty);
+            use_intrinsic(e, declared);
+            putf(e->out, "  %.*s = call %s @llvm.%s.%s(%s %.*s, %s %.*s)\n", S(made), ty, least, width, ty, S(was), ty, S(operand));
+        } else if (picks) {
+            const Str holds = temp_name(e);
+            putf(e->out, "  %.*s = icmp %s%s %s %.*s, %.*s\n", S(holds), is_unsigned ? "u" : "s", op.name[1] == 'i' ? "lt" : "gt", ty, S(was),
+                 S(operand));
+            putf(e->out, "  %.*s = select i1 %.*s, %s %.*s, %s %.*s\n", S(made), S(holds), ty, S(was), ty, S(operand));
+        } else if (op.name[0] == 'n') {
+            const Str both = temp_name(e);
+            putf(e->out, "  %.*s = and %s %.*s, %.*s\n", S(both), ty, S(was), S(operand));
+            putf(e->out, "  %.*s = xor %s %.*s, -1\n", S(made), ty, S(both));
+        } else {
+            putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(made), floating ? op.floating : op.whole, ty, S(was), S(operand));
+        }
+    }
+    return out_of_cell(e, cell, made, true);
+}
+
+// GCC's older atomic operations, "__sync_<rest>", on what the first argument points to. (`v`: of the type the call gives.)
+static Val sync_operation(Emit* e, Str rest, const u32* args, u32 argc, Val v) {
+    AtomicCell cell = {};
+    if (argc == 0 || !atomic_cell(e, args[0], false, &cell)) return fail(e, "an atomic operation on this");
+    const AtomicOp* operation = nullptr;
+    bool after = false;
+    for (const AtomicOp& op : kAtomicOps) {
+        const Str o = str_from_cstr(op.name);
+        if (rest.len != 10 + o.len || op.name[0] == 'm') continue;
+        if (std::memcmp(rest.data, "fetch_and_", 10) == 0 && std::memcmp(rest.data + 10, o.data, o.len) == 0) operation = &op;
+        if (std::memcmp(rest.data, o.data, o.len) == 0 && std::memcmp(rest.data + o.len, "_and_fetch", 10) == 0) {
+            operation = &op;
+            after = true;
+        }
+    }
+    const bool exchanges = str_eq(rest, str_lit("lock_test_and_set")) || str_eq(rest, str_lit("swap"));
+    if ((operation != nullptr || exchanges) && argc == 2) {
+        const Val place = rvalue(e, args[0]);
+        const Val operand = convert(e, rvalue(e, args[1]), cell.held, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        const Str given = into_cell(e, cell, operand.text, !exchanges);
+        if (operation != nullptr) {
+            v.text = atomic_arithmetic(e, *operation, cell, place.text, given, after);
+            return v;
+        }
+        const Str was = temp_name(e);
+        putf(e->out, "  %.*s = atomicrmw xchg ptr %.*s, %s %.*s seq_cst, align %u\n", S(was), S(place.text), cell.type, S(given), cell.align);
+        v.text = out_of_cell(e, cell, was, false);
+        return v;
+    }
+    const bool gives_value = str_eq(rest, str_lit("val_compare_and_swap"));
+    if ((gives_value || str_eq(rest, str_lit("bool_compare_and_swap"))) && argc == 3) {
+        const Val place = rvalue(e, args[0]);
+        const Val expected = convert(e, rvalue(e, args[1]), cell.held, false);
+        const Val desired = convert(e, rvalue(e, args[2]), cell.held, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        const Str was = into_cell(e, cell, expected.text, false);
+        const Str wanted = into_cell(e, cell, desired.text, false);
+        const Str pair = temp_name(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = cmpxchg ptr %.*s, %s %.*s, %s %.*s seq_cst seq_cst, align %u\n", S(pair), S(place.text), cell.type, S(was), cell.type,
+             S(wanted), cell.align);
+        putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, %u\n", S(v.text), cell.type, S(pair), gives_value ? 0u : 1u);
+        if (gives_value) v.text = out_of_cell(e, cell, v.text, false);
+        return v;
+    }
+    return fail(e, "an atomic operation not generated yet");
+}
+
+// "__atomic_<rest>", or C11's "__c11_atomic_<rest>", on what the first argument points to, always in the strictest order (the one
+// asked for may be weaker, which this satisfies). (`v`: of the type the call gives.) The order is evaluated before the values, as
+// clang evaluates them.
+static Val atomic_operation(Emit* e, Str rest, bool c11, const u32* args, u32 argc, Val v) {
+    Sema* s = e->s;
+    if (!c11 && (str_eq(rest, str_lit("test_and_set")) || str_eq(rest, str_lit("clear"))) && argc == 2) {
+        // A flag, one byte, whatever the pointer points to.
+        const Val place = rvalue(e, args[0]);
+        const Val order = rvalue(e, args[1]);
+        static_cast<void>(order);
+        if (e->why != nullptr) return Val{};
+        if (place.scalar.kind != kPointer) return fail(e, "an atomic operation on this");
+        ensure_block(e);
+        if (rest.data[0] == 'c') {
+            putf(e->out, "  store atomic i8 0, ptr %.*s seq_cst, align 1\n", S(place.text));
+            return v;
+        }
+        const Str was = temp_name(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = atomicrmw xchg ptr %.*s, i8 1 seq_cst, align 1\n", S(was), S(place.text));
+        putf(e->out, "  %.*s = icmp ne i8 %.*s, 0\n", S(v.text), S(was));
+        return v;
+    }
+    const Str load = str_lit("load"), store = str_lit("store"), exchange = str_lit("exchange"), compare = str_lit("compare_exchange");
+    const bool by_pointers = !c11 && (str_eq(rest, load) || str_eq(rest, store) || str_eq(rest, exchange) || str_eq(rest, compare));
+    AtomicCell cell = {};
+    if (argc == 0 || !atomic_cell(e, args[0], by_pointers, &cell)) return fail(e, "an atomic operation on this");
+    const char* ty = cell.type;
+    const u32 align = cell.align;
+    if (c11 && str_eq(rest, str_lit("init")) && argc == 2) {
+        // (Not atomic itself.)
+        const Val place = rvalue(e, args[0]);
+        const Val value = convert(e, rvalue(e, args[1]), cell.held, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(into_cell(e, cell, value.text, false)), S(place.text), align);
+        return v;
+    }
+    if (by_pointers && argc == (str_eq(rest, exchange) ? 4u : str_eq(rest, compare) ? 0u : 3u)) {
+        // "__atomic_store(p, &v, order)" writes *&v to *p, "__atomic_load(p, r, order)" writes *p to *r, "__atomic_exchange(p, &v, r,
+        // order)" does both.
+        const Val place = rvalue(e, args[0]);
+        const Val order = rvalue(e, args[argc - 1]);
+        static_cast<void>(order);
+        const Val other = rvalue(e, args[1]);
+        const Val result = str_eq(rest, exchange) ? rvalue(e, args[2]) : Val{};
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        if (str_eq(rest, load)) {
+            const Str got = temp_name(e);
+            putf(e->out, "  %.*s = load atomic %s, ptr %.*s seq_cst, align %u\n", S(got), ty, S(place.text), align);
+            putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(got), S(other.text), align);
+            return v;
+        }
+        const Str wanted = temp_name(e);
+        putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(wanted), ty, S(other.text), align);
+        if (str_eq(rest, store)) {
+            putf(e->out, "  store atomic %s %.*s, ptr %.*s seq_cst, align %u\n", ty, S(wanted), S(place.text), align);
+            return v;
+        }
+        const Str was = temp_name(e);
+        putf(e->out, "  %.*s = atomicrmw xchg ptr %.*s, %s %.*s seq_cst, align %u\n", S(was), S(place.text), ty, S(wanted), align);
+        putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(was), S(result.text), align);
+        return v;
+    }
+    // ("add_fetch" and its kind give what is there afterwards, "fetch_add" what was before.)
+    for (const AtomicOp& op : kAtomicOps) {
+        const Str o = str_from_cstr(op.name);
+        if (rest.len != 6 + o.len || argc != 3) continue;
+        const bool before = std::memcmp(rest.data, "fetch_", 6) == 0 && std::memcmp(rest.data + 6, o.data, o.len) == 0;
+        const bool after = !c11 && std::memcmp(rest.data, o.data, o.len) == 0 && std::memcmp(rest.data + o.len, "_fetch", 6) == 0;
+        if (!before && !after) continue;
+        const bool pointer = cell.sc.kind == kPointer;
+        if ((pointer && o.data[0] != 's' && !str_eq(o, str_lit("add"))) || (cell.sc.kind == kFloat && op.floating == nullptr))
+            return fail(e, "an atomic operation on this");
+        const Val place = rvalue(e, args[0]);
+        const Val order = rvalue(e, args[2]);
+        static_cast<void>(order);
+        // (To a pointer a number is added: of elements by C11's functions, of bytes by GCC's.)
+        const Val operand = convert(e, rvalue(e, args[1]), pointer ? type_builtin(s, Builtin::LongLong) : cell.held, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        Str given = pointer ? operand.text : into_cell(e, cell, operand.text, true);
+        if (pointer && c11) {
+            u64 size = 0;
+            u32 element_align = 0;
+            Why why = Why::None;
+            const QualType element = canonical(s, canonical_type(s, cell.held).a) & ~kQualMask;
+            if (!sema_size_align(s, element, &size, &element_align, &why)) return fail(e, "an atomic operation on this");
+            const Str bytes = temp_name(e);
+            putf(e->out, "  %.*s = mul i64 %.*s, %llu\n", S(bytes), S(given), static_cast<unsigned long long>(size));
+            given = bytes;
+        }
+        v.text = atomic_arithmetic(e, op, cell, place.text, given, after);
+        return v;
+    }
+    if (str_eq(rest, c11 ? exchange : str_lit("exchange_n")) && argc == 3) {
+        const Val place = rvalue(e, args[0]);
+        const Val order = rvalue(e, args[2]);
+        static_cast<void>(order);
+        const Val operand = convert(e, rvalue(e, args[1]), cell.held, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        const Str given = into_cell(e, cell, operand.text, false);
+        const Str was = temp_name(e);
+        putf(e->out, "  %.*s = atomicrmw xchg ptr %.*s, %s %.*s seq_cst, align %u\n", S(was), S(place.text), ty, S(given), align);
+        v.text = out_of_cell(e, cell, was, false);
+        return v;
+    }
+    if (str_eq(rest, c11 ? load : str_lit("load_n")) && argc == 2) {
+        const Val place = rvalue(e, args[0]);
+        const Val order = rvalue(e, args[1]);
+        static_cast<void>(order);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        const Str got = temp_name(e);
+        putf(e->out, "  %.*s = load atomic %s, ptr %.*s seq_cst, align %u\n", S(got), ty, S(place.text), align);
+        v.text = out_of_cell(e, cell, got, false);
+        return v;
+    }
+    if (str_eq(rest, c11 ? store : str_lit("store_n")) && argc == 3) {
+        const Val place = rvalue(e, args[0]);
+        const Val order = rvalue(e, args[2]);
+        static_cast<void>(order);
+        const Val operand = convert(e, rvalue(e, args[1]), cell.held, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        const Str given = into_cell(e, cell, operand.text, false);
+        putf(e->out, "  store atomic %s %.*s, ptr %.*s seq_cst, align %u\n", ty, S(given), S(place.text), align);
+        return v;
+    }
+    const bool compares = c11 ? str_eq(rest, str_lit("compare_exchange_weak")) || str_eq(rest, str_lit("compare_exchange_strong"))
+                              : by_pointers || str_eq(rest, str_lit("compare_exchange_n"));
+    if (compares && argc == (c11 ? 5u : 6u)) {
+        // (p, expected, desired, weak, order if it exchanges, order if not): exchanges if
+        // *p is *expected; if not, *expected is given what was there. (C11's take no "weak".)
+        // (The first order before the values and "weak" last, as clang evaluates them.)
+        const u32* orders = args + (c11 ? 3 : 4);
+        const Val place = rvalue(e, args[0]);
+        Val ignored = rvalue(e, orders[0]);
+        const Val expected = rvalue(e, args[1]);
+        const Val desired = by_pointers ? rvalue(e, args[2]) : convert(e, rvalue(e, args[2]), cell.held, false);
+        ignored = rvalue(e, orders[1]);
+        if (!c11) ignored = rvalue(e, args[3]);
+        static_cast<void>(ignored);
+        if (e->why != nullptr) return Val{};
+        if (expected.scalar.kind != kPointer) return fail(e, "an atomic operation on this");
+        // (A floating number is compared by its bits.)
+        const char* bits = cell.sc.kind == kFloat ? (cell.sc.bits == 32 ? "i32" : "i64") : ty;
+        ensure_block(e);
+        Str wanted = {};
+        if (by_pointers || bits != ty) {
+            wanted = temp_name(e);
+            if (by_pointers)
+                putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(wanted), bits, S(desired.text), align);
+            else
+                putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(wanted), ty, S(desired.text), bits);
+        } else {
+            wanted = into_cell(e, cell, desired.text, false);
+        }
+        const Str was = temp_name(e);
+        const Str pair = temp_name(e);
+        const Str found = temp_name(e);
+        const Str done = temp_name(e);
+        putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(was), bits, S(expected.text), align);
+        putf(e->out, "  %.*s = cmpxchg ptr %.*s, %s %.*s, %s %.*s seq_cst seq_cst, align %u\n", S(pair), S(place.text), bits, S(was), bits, S(wanted),
+             align);
+        putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 0\n", S(found), bits, S(pair));
+        putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 1\n", S(done), bits, S(pair));
+        const u32 differs = e->labels++;
+        const u32 end = e->labels++;
+        branch_if(e, done, end, differs);
+        begin_block(e, differs);
+        putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", bits, S(found), S(expected.text), align);
+        branch(e, end);
+        begin_block(e, end);
+        v.text = done;
+        return v;
+    }
+    return fail(e, "an atomic operation not generated yet");
+}
+
+// "__builtin_add_overflow(a, b, r)" and the like (`which`: its first letter) where an operand is of 128 bits: worked out in 128 bits,
+// signed or unsigned as holds both, and whether that, or what is stored as the result's type, is not the exact value.
+static Val wide_overflow(Emit* e, char which, const u32* args, const Scalar* given, Scalar to, Val v) {
+    // (A number of fewer bits, unsigned, is one a signed one of 128 holds.)
+    const bool all_unsigned = !given[0].is_signed && !given[1].is_signed;
+    const bool all_signed = (given[0].is_signed || given[0].bits < 128) && (given[1].is_signed || given[1].bits < 128);
+    // (What neither holds: a signed and an unsigned one of 128 bits, and a result of the other sign that is as wide.)
+    if ((!all_unsigned && !all_signed) || (to.bits == 128 && to.is_signed == all_unsigned) || (all_unsigned && which == 's' && to.is_signed))
+        return fail(e, "an arithmetic with overflow of these types");
+    const Scalar wide = Scalar{kInt, 128, !all_unsigned};
+    Str x[2] = {};
+    for (u32 k = 0; k < 2; ++k) {
+        Val operand = rvalue(e, args[k]);
+        if (e->why != nullptr) return Val{};
+        if (operand.scalar.kind != kBool) operand.scalar = given[k];
+        x[k] = to_scalar(e, operand, wide, false);
+    }
+    const Val out = rvalue(e, args[2]);
+    if (e->why != nullptr) return Val{};
+    const char* op = which == 'a' ? "add" : which == 's' ? "sub" : "mul";
+    const char sign = all_unsigned ? 'u' : 's';
+    char declaration[96] = {};  // plain-data-ok: snprintf fills it
+    std::snprintf(declaration, sizeof(declaration), "{ i128, i1 } @llvm.%c%s.with.overflow.i128(i128, i128)", sign, op);
+    use_intrinsic(e, declaration);
+    ensure_block(e);
+    const Str pair = temp_name(e);
+    const Str exact = temp_name(e);
+    const Str over = temp_name(e);
+    putf(e->out, "  %.*s = call { i128, i1 } @llvm.%c%s.with.overflow.i128(i128 %.*s, i128 %.*s)\n", S(pair), sign, op, S(x[0]), S(x[1]));
+    putf(e->out, "  %.*s = extractvalue { i128, i1 } %.*s, 0\n  %.*s = extractvalue { i128, i1 } %.*s, 1\n", S(exact), S(pair), S(over), S(pair));
+    if (to.bits == 128) {
+        putf(e->out, "  store i128 %.*s, ptr %.*s, align 16\n", S(exact), S(out.text));
+        v.text = over;
+        return v;
+    }
+    const char* ty = reg_type(to);
+    const Str cut = temp_name(e);
+    const Str back = temp_name(e);
+    const Str changed = temp_name(e);
+    v.text = temp_name(e);
+    putf(e->out, "  %.*s = trunc i128 %.*s to %s\n", S(cut), S(exact), ty);
+    if (all_unsigned && to.is_signed) {
+        // (No result of unsigned ones is below zero: all 128 bits set are a large number, not the -1 they are cut to.)
+        putf(e->out, "  %.*s = lshr i128 %.*s, %u\n", S(back), S(exact), to.bits - 1u);
+        putf(e->out, "  %.*s = icmp ne i128 %.*s, 0\n", S(changed), S(back));
+    } else {
+        putf(e->out, "  %.*s = %s %s %.*s to i128\n", S(back), to.is_signed ? "sext" : "zext", ty, S(cut));
+        putf(e->out, "  %.*s = icmp ne i128 %.*s, %.*s\n", S(changed), S(back), S(exact));
+    }
+    putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(cut), S(out.text), scalar_align(to));
+    putf(e->out, "  %.*s = or i1 %.*s, %.*s\n", S(v.text), S(over), S(changed));
+    return v;
+}
+
+// The compiler's own functions on numbers of any type (sema's number_builtin_call), and those that add and take with a carry, copy or
+// fill so many bytes, or ask or give memory. (`v`: of the type the call gives.)
+static Val number_builtin(Emit* e, Str name, const u32* args, u32 argc, Val v, bool* handled) {
+    Sema* s = e->s;
+    *handled = false;
+    if (name.len <= 10 || std::memcmp(name.data, "__builtin_", 10) != 0) return Val{};
+    const Str rest = Str{name.data + 10, name.len - 10};
+    char declared[128] = {};  // plain-data-ok: snprintf fills it
+    const bool counts = str_eq(rest, str_lit("popcountg")) || str_eq(rest, str_lit("clzg")) || str_eq(rest, str_lit("ctzg"));
+    if (counts && (argc == 1 || (argc == 2 && rest.data[0] == 'c'))) {
+        *handled = true;
+        Val x = rvalue(e, args[0]);
+        const Str otherwise = argc == 2 ? to_scalar(e, rvalue(e, args[1]), v.scalar, false) : Str{};
+        if (e->why != nullptr) return Val{};
+        if (x.scalar.kind != kInt && x.scalar.kind != kBool) return fail(e, "a count of the bits of this");
+        const u32 width = x.scalar.kind == kBool ? 1 : x.scalar.bits;
+        const char* op = rest.data[0] == 'p' ? "ctpop" : rest.data[1] == 'l' ? "ctlz" : "cttz";
+        const bool zeros = rest.data[0] == 'c';
+        std::snprintf(declared, sizeof(declared), "i%u @llvm.%s.i%u(i%u%s)", width, op, width, width, zeros ? ", i1" : "");
+        use_intrinsic(e, declared);
+        ensure_block(e);
+        const Str count = temp_name(e);
+        putf(e->out, "  %.*s = call i%u @llvm.%s.i%u(i%u %.*s%s)\n", S(count), width, op, width, width, S(x.text), zeros ? ", i1 true" : "");
+        v.text = count;
+        if (width != 32) {
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = %s i%u %.*s to i32\n", S(v.text), width < 32 ? "zext" : "trunc", width, S(count));
+        }
+        if (argc == 2) {
+            const Str zero = temp_name(e);
+            const Str chosen = temp_name(e);
+            putf(e->out, "  %.*s = icmp eq i%u %.*s, 0\n", S(zero), width, S(x.text));
+            putf(e->out, "  %.*s = select i1 %.*s, i32 %.*s, i32 %.*s\n", S(chosen), S(zero), S(otherwise), S(v.text));
+            v.text = chosen;
+        }
+        return v;
+    }
+    const bool asks = str_eq(rest, str_lit("is_aligned"));
+    if ((asks || str_eq(rest, str_lit("align_up")) || str_eq(rest, str_lit("align_down"))) && argc == 2) {
+        // Of a whole number, or of a pointer, which stays in the object it points into.
+        *handled = true;
+        const Val x = rvalue(e, args[0]);
+        const bool pointer = x.scalar.kind == kPointer;
+        if (e->why == nullptr && !pointer && x.scalar.kind != kInt) return fail(e, "an alignment of this");
+        const Scalar number = pointer ? Scalar{kInt, 64, false} : x.scalar;
+        const Str alignment = to_scalar(e, rvalue(e, args[1]), number, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        const char* ty = reg_type(number);
+        Str at = x.text;
+        if (pointer) {
+            at = temp_name(e);
+            putf(e->out, "  %.*s = ptrtoint ptr %.*s to i64\n", S(at), S(x.text));
+        }
+        const Str mask = temp_name(e);
+        putf(e->out, "  %.*s = sub %s %.*s, 1\n", S(mask), ty, S(alignment));
+        if (asks) {
+            const Str low = temp_name(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = and %s %.*s, %.*s\n", S(low), ty, S(at), S(mask));
+            putf(e->out, "  %.*s = icmp eq %s %.*s, 0\n", S(v.text), ty, S(low));
+            return v;
+        }
+        Str from = at;
+        if (rest.data[6] == 'u') {
+            from = temp_name(e);
+            putf(e->out, "  %.*s = add %s %.*s, %.*s\n", S(from), ty, S(at), S(mask));
+        }
+        const Str high = temp_name(e);
+        const Str made = temp_name(e);
+        putf(e->out, "  %.*s = xor %s %.*s, -1\n", S(high), ty, S(mask));
+        putf(e->out, "  %.*s = and %s %.*s, %.*s\n", S(made), ty, S(from), S(high));
+        v.text = made;
+        if (pointer) {
+            const Str moved = temp_name(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = sub i64 %.*s, %.*s\n", S(moved), S(made), S(at));
+            putf(e->out, "  %.*s = getelementptr i8, ptr %.*s, i64 %.*s\n", S(v.text), S(x.text), S(moved));
+        }
+        return v;
+    }
+    if (rest.len > 12 && std::memcmp(rest.data, "elementwise_", 12) == 0 && argc >= 1 && argc <= 3) {
+        // (LLVM's own; its names for them. Each operand is brought to the type the call gives.)
+        struct Named {
+            const char* name;
+            const char* whole;
+            const char* floating;
+        };
+        static constexpr Named kNamed[] = {
+            {"abs", "abs", "fabs"},
+            {"popcount", "ctpop", nullptr},
+            {"bitreverse", "bitreverse", nullptr},
+            {"max", "max", "maxnum"},
+            {"min", "min", "minnum"},
+            {"add_sat", "add.sat", nullptr},
+            {"sub_sat", "sub.sat", nullptr},
+            {"ceil", nullptr, "ceil"},
+            {"floor", nullptr, "floor"},
+            {"trunc", nullptr, "trunc"},
+            {"round", nullptr, "round"},
+            {"roundeven", nullptr, "roundeven"},
+            {"rint", nullptr, "rint"},
+            {"nearbyint", nullptr, "nearbyint"},
+            {"sqrt", nullptr, "sqrt"},
+            {"exp", nullptr, "exp"},
+            {"exp2", nullptr, "exp2"},
+            {"log", nullptr, "log"},
+            {"log2", nullptr, "log2"},
+            {"log10", nullptr, "log10"},
+            {"sin", nullptr, "sin"},
+            {"cos", nullptr, "cos"},
+            {"pow", nullptr, "pow"},
+            {"copysign", nullptr, "copysign"},
+            {"fma", nullptr, "fma"},
+        };
+        const Str wanted = Str{rest.data + 12, rest.len - 12};
+        const Scalar sc = v.scalar;
+        const bool floating = sc.kind == kFloat || (sc.kind == kVector && sc.lane_float);
+        const char* op = nullptr;
+        for (const Named& one : kNamed) {
+            if (str_eq(wanted, str_from_cstr(one.name))) op = floating ? one.floating : one.whole;
+        }
+        if (op == nullptr || (sc.kind != kInt && sc.kind != kFloat && sc.kind != kVector)) return Val{};
+        *handled = true;
+        Str texts[3] = {};
+        for (u32 k = 0; k < argc; ++k) {
+            texts[k] = to_scalar(e, rvalue(e, args[k]), sc, false);
+            if (e->why != nullptr) return Val{};
+        }
+        const bool absolute = !floating && op[0] == 'a' && op[1] == 'b';
+        const char* sign = !floating && argc == 2 ? (sc.is_signed ? "s" : "u") : "";
+        const char* ty = reg_type(sc);
+        char lanes[16] = {};  // plain-data-ok: snprintf fills it
+        if (sc.kind == kVector) std::snprintf(lanes, sizeof(lanes), "v%u", static_cast<u32>(sc.lanes));
+        const char letter = floating ? 'f' : 'i';
+        std::snprintf(declared, sizeof(declared), "%s @llvm.%s%s.%s%c%u(%s%s%s%s%s%s)", ty, sign, op, lanes, letter, static_cast<u32>(sc.bits), ty,
+                      argc > 1 ? ", " : "", argc > 1 ? ty : "", argc > 2 ? ", " : "", argc > 2 ? ty : "", absolute ? ", i1" : "");
+        use_intrinsic(e, declared);
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call %s @llvm.%s%s.%s%c%u(", S(v.text), ty, sign, op, lanes, letter, static_cast<u32>(sc.bits));
+        for (u32 k = 0; k < argc; ++k) putf(e->out, "%s%s %.*s", k != 0 ? ", " : "", ty, S(texts[k]));
+        putf(e->out, "%s)\n", absolute ? ", i1 false" : "");
+        return v;
+    }
+    const bool adds = rest.len >= 4 && std::memcmp(rest.data, "addc", 4) == 0;
+    if ((adds || (rest.len >= 4 && std::memcmp(rest.data, "subc", 4) == 0)) && argc == 4 && v.scalar.kind == kInt) {
+        // Two steps, each of which may carry; not both.
+        *handled = true;
+        Str x[3] = {};
+        for (u32 k = 0; k < 3; ++k) {
+            x[k] = to_scalar(e, rvalue(e, args[k]), v.scalar, false);
+            if (e->why != nullptr) return Val{};
+        }
+        const Val out = rvalue(e, args[3]);
+        if (e->why != nullptr) return Val{};
+        const char* ty = reg_type(v.scalar);
+        const char* op = adds ? "uadd" : "usub";
+        std::snprintf(declared, sizeof(declared), "{ %s, i1 } @llvm.%s.with.overflow.%s(%s, %s)", ty, op, ty, ty, ty);
+        use_intrinsic(e, declared);
+        ensure_block(e);
+        Str total = x[0];
+        Str carried[2] = {};
+        for (u32 k = 0; k < 2; ++k) {
+            const Str pair = temp_name(e);
+            const Str sum = temp_name(e);
+            carried[k] = temp_name(e);
+            putf(e->out, "  %.*s = call { %s, i1 } @llvm.%s.with.overflow.%s(%s %.*s, %s %.*s)\n", S(pair), ty, op, ty, ty, S(total), ty,
+                 S(x[k + 1]));
+            putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 0\n  %.*s = extractvalue { %s, i1 } %.*s, 1\n", S(sum), ty, S(pair), S(carried[k]),
+                 ty, S(pair));
+            total = sum;
+        }
+        const Str either = temp_name(e);
+        const Str wide = temp_name(e);
+        putf(e->out, "  %.*s = or i1 %.*s, %.*s\n  %.*s = zext i1 %.*s to %s\n", S(either), S(carried[0]), S(carried[1]), S(wide), S(either), ty);
+        putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(wide), S(out.text), scalar_align(v.scalar));
+        v.text = total;
+        return v;
+    }
+    const bool zeroes = str_eq(rest, str_lit("bzero"));
+    const bool fills = zeroes || str_eq(rest, str_lit("memset_inline"));
+    if ((fills || str_eq(rest, str_lit("memcpy_inline"))) && argc == (zeroes ? 2u : 3u)) {
+        *handled = true;
+        const Val to = address_argument(e, args[0]);
+        const Str from = zeroes  ? str_lit("0")
+                         : fills ? to_scalar(e, rvalue(e, args[1]), Scalar{kInt, 8, false}, false)
+                                 : address_argument(e, args[1]).text;
+        const Str bytes = to_scalar(e, rvalue(e, args[argc - 1]), Scalar{kInt, 64, false}, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        if (fills) {
+            e->m->uses_memset = true;
+            putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 1 %.*s, i8 %.*s, i64 %.*s, i1 false)\n", S(to.text), S(from), S(bytes));
+        } else {
+            e->m->uses_memcpy = true;
+            putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %.*s, ptr align 1 %.*s, i64 %.*s, i1 false)\n", S(to.text), S(from),
+                 S(bytes));
+        }
+        return v;
+    }
+    if (str_eq(rest, str_lit("bcmp")) && argc == 3) {
+        // (memcmp's answer is one of bcmp's, which Windows' library does not have.)
+        *handled = true;
+        const Val a = address_argument(e, args[0]);
+        const Val b = address_argument(e, args[1]);
+        const Str bytes = to_scalar(e, rvalue(e, args[2]), Scalar{kInt, 64, false}, false);
+        if (e->why != nullptr) return Val{};
+        use_intrinsic(e, "i32 @memcmp(ptr, ptr, i64)");
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call i32 @memcmp(ptr %.*s, ptr %.*s, i64 %.*s)\n", S(v.text), S(a.text), S(b.text), S(bytes));
+        return v;
+    }
+    if (str_eq(rest, str_lit("isinf_sign")) && argc == 1) {
+        // -1 of minus infinity, 1 of infinity, 0 of any other number.
+        *handled = true;
+        const Val x = rvalue(e, args[0]);
+        if (e->why != nullptr) return Val{};
+        if (x.scalar.kind != kFloat) return fail(e, "a classification of a number that is not floating");
+        ensure_block(e);
+        const char* ty = reg_type(x.scalar);
+        const Str above = temp_name(e);
+        const Str below = temp_name(e);
+        const Str one = temp_name(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = fcmp oeq %s %.*s, 0x7FF0000000000000\n  %.*s = fcmp oeq %s %.*s, 0xFFF0000000000000\n", S(above), ty, S(x.text),
+             S(below), ty, S(x.text));
+        putf(e->out, "  %.*s = zext i1 %.*s to i32\n  %.*s = select i1 %.*s, i32 -1, i32 %.*s\n", S(one), S(above), S(v.text), S(below), S(one));
+        return v;
+    }
+    if ((str_eq(rest, str_lit("powi")) || str_eq(rest, str_lit("powif")) || str_eq(rest, str_lit("powil"))) && argc == 2 && v.scalar.kind == kFloat) {
+        *handled = true;
+        const Str x = to_scalar(e, rvalue(e, args[0]), v.scalar, false);
+        const Str power = to_scalar(e, rvalue(e, args[1]), Scalar{kInt, 32, true}, false);
+        if (e->why != nullptr) return Val{};
+        const char* ty = reg_type(v.scalar);
+        const u32 width = v.scalar.bits;
+        std::snprintf(declared, sizeof(declared), "%s @llvm.powi.f%u.i32(%s, i32)", ty, width, ty);
+        use_intrinsic(e, declared);
+        ensure_block(e);
+        v.text = temp_name(e);
+        putf(e->out, "  %.*s = call %s @llvm.powi.f%u.i32(%s %.*s, i32 %.*s)\n", S(v.text), ty, width, ty, S(x), S(power));
+        return v;
+    }
+    if (str_eq(rest, str_lit("flt_rounds")) && argc == 0) {
+        // How numbers are rounded now, as FLT_ROUNDS has it: two bits of the control register (nearest, down, up, to zero), which are
+        // 1, 3, 2 and 0 there.
+        *handled = true;
+        const Str slot = temp_slot(e, 4, 4);
+        if (e->why != nullptr) return Val{};
+        use_intrinsic(e, "void @llvm.x86.sse.stmxcsr(ptr)");
+        ensure_block(e);
+        const Str kept = temp_name(e);
+        const Str moved = temp_name(e);
+        const Str shift = temp_name(e);
+        const Str found = temp_name(e);
+        v.text = temp_name(e);
+        putf(e->out, "  call void @llvm.x86.sse.stmxcsr(ptr %.*s)\n  %.*s = load i32, ptr %.*s, align 4\n", S(slot), S(kept), S(slot));
+        putf(e->out, "  %.*s = lshr i32 %.*s, 12\n  %.*s = and i32 %.*s, 6\n", S(moved), S(kept), S(shift), S(moved));
+        putf(e->out, "  %.*s = lshr i32 45, %.*s\n  %.*s = and i32 %.*s, 3\n", S(found), S(shift), S(v.text), S(found));
+        return v;
+    }
+    if (str_eq(rest, str_lit("complex")) && argc == 2 && v.scalar.kind == kComplex) {
+        *handled = true;
+        const Scalar part = complex_part(v.scalar);
+        const Str re = to_scalar(e, rvalue(e, args[0]), part, false);
+        const Str im = to_scalar(e, rvalue(e, args[1]), part, false);
+        if (e->why != nullptr) return Val{};
+        v.text = complex_make(e, v.scalar, re, im);
+        return v;
+    }
+    if (str_eq(rest, str_lit("nondeterministic_value")) && argc == 1) {
+        // (Any value will do: its operand's. It is not evaluated by clang.)
+        if (v.scalar.kind != kInt && v.scalar.kind != kFloat && v.scalar.kind != kBool) return Val{};
+        *handled = true;
+        v.text = v.scalar.kind == kFloat ? str_lit("0.0") : v.scalar.kind == kBool ? str_lit("false") : str_lit("0");
+        return v;
+    }
+    if ((str_eq(rest, str_lit("extract_return_addr")) || str_eq(rest, str_lit("frob_return_addr"))) && argc == 1) {
+        *handled = true;
+        v.text = address_argument(e, args[0]).text;
+        return v;
+    }
+    const bool allocates = str_eq(rest, str_lit("operator_new"));
+    if ((allocates || str_eq(rest, str_lit("operator_delete"))) && argc >= 1 && argc <= 3) {
+        // What "::operator new" and "::operator delete" of these arguments are, among those every program has.
+        const bool aligned = argc > 1 && is_alignment_type(s, body_expr(&e->typer, args[argc - 1]).type);
+        const u32 before = argc - (aligned ? 1 : 0);
+        if (before > (allocates ? 1u : 2u)) return Val{};
+        *handled = true;
+        Str texts[3] = {};
+        for (u32 k = argc; k-- > 0;) {
+            const Val arg = rvalue(e, args[k]);
+            if (e->why != nullptr) return Val{};
+            texts[k] = k == 0 && !allocates ? arg.text : to_scalar(e, arg, Scalar{kInt, 64, false}, false);
+        }
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        if (allocates) {
+            v.text = temp_name(e);
+            (aligned ? e->m->uses_new_aligned : e->m->uses_new) = true;
+            if (aligned)
+                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64 %.*s, i64 %.*s)\n", S(v.text), S(texts[0]),
+                     S(texts[1]));
+            else
+                putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %.*s)\n", S(v.text), S(texts[0]));
+            return v;
+        }
+        const char* symbol = before == 2 ? (aligned ? "??3@YAXPEAX_KW4align_val_t@std@@@Z" : "??3@YAXPEAX_K@Z")
+                             : aligned   ? "??3@YAXPEAXW4align_val_t@std@@@Z"
+                                         : "??3@YAXPEAX@Z";
+        (before == 2 ? (aligned ? e->m->uses_delete_aligned : e->m->uses_delete)
+         : aligned   ? e->m->uses_delete_plain_aligned
+                     : e->m->uses_delete_plain) = true;
+        putf(e->out, "  call void @\"%s\"(ptr %.*s", symbol, S(texts[0]));
+        for (u32 k = 1; k < argc; ++k) putf(e->out, ", i64 %.*s", S(texts[k]));
+        put(e->out, str_lit(")\n"));
+        return v;
+    }
+    return Val{};
+}
+
 Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -16659,15 +17369,26 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         Str rest = Str{name.data + 10, name.len - 10};
         // ceil, floor, trunc, round, copysign and their like: LLVM's own, as clang has them, on a
         // float or a double (a long double is a double here).
-        static const char* const math[][2] = {{"ceil", "ceil"},  {"floor", "floor"}, {"trunc", "trunc"}, {"round", "round"},
-                                              {"fabs", "fabs"},  {"rint", "rint"},   {"nearbyint", "nearbyint"},
-                                              {"copysign", "copysign"}, {"fmax", "maxnum"}, {"fmin", "minnum"}, {"fma", "fma"}};
+        static const char* const math[][2] = {{"ceil", "ceil"},
+                                              {"floor", "floor"},
+                                              {"trunc", "trunc"},
+                                              {"round", "round"},
+                                              {"fabs", "fabs"},
+                                              {"rint", "rint"},
+                                              {"nearbyint", "nearbyint"},
+                                              {"copysign", "copysign"},
+                                              {"fmax", "maxnum"},
+                                              {"fmin", "minnum"},
+                                              {"fma", "fma"},
+                                              {"roundeven", "roundeven"},
+                                              {"fmaximum_num", "maximumnum"},
+                                              {"fminimum_num", "minimumnum"}};
         for (u32 i = 0; i < sizeof(math) / sizeof(math[0]); ++i) {
             Str op = str_from_cstr(math[i][0]);
             bool f32 = rest.len == op.len + 1 && rest.data[op.len] == 'f';
             bool long_double = rest.len == op.len + 1 && rest.data[op.len] == 'l';
             if ((rest.len != op.len && !f32 && !long_double) || std::memcmp(rest.data, op.data, op.len) != 0) continue;
-            u32 operands = i >= 7 && i <= 9 ? 2 : i == 10 ? 3 : 1;
+            u32 operands = (i >= 7 && i <= 9) || i >= 12 ? 2 : i == 10 ? 3 : 1;
             if (argc != operands || v.scalar.kind != kFloat) break;
             Scalar wide = {kFloat, static_cast<u8>(f32 ? 32 : 64), true};
             const char* ty = f32 ? "float" : "double";
@@ -16865,7 +17586,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         }
         // "__builtin_object_size(p, kind)": the size of the object p points into, not known here: -1 for the
         // maximum kinds (0 and 1), 0 for the minimum ones (2 and 3), as clang answers without optimizing.
-        if (str_eq(rest, str_lit("object_size")) && argc == 2) {
+        if ((str_eq(rest, str_lit("object_size")) || str_eq(rest, str_lit("dynamic_object_size"))) && argc == 2) {
             Value kind = {};
             Why why = Why::None;
             if (!scalar_node(s, args[1], e->typer.env, &kind, &why)) return fail(e, "__builtin_object_size of a kind that is not a constant");
@@ -16880,7 +17601,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             ensure_block(e);
             use_intrinsic(e, "i64 @llvm.objectsize.i64.p0(ptr, i1, i1, i1)");
             v.text = temp_name(e);
-            putf(e->out, "  %.*s = call i64 @llvm.objectsize.i64.p0(ptr %.*s, i1 %s, i1 true, i1 false)\n", S(v.text), S(pointer.text), (kind.bits & 2) != 0 ? "true" : "false");
+            putf(e->out, "  %.*s = call i64 @llvm.objectsize.i64.p0(ptr %.*s, i1 %s, i1 true, i1 %s)\n", S(v.text), S(pointer.text),
+                 (kind.bits & 2) != 0 ? "true" : "false", rest.data[0] == 'd' ? "true" : "false");
             return v;
         }
         for (const Fortified& f : kFortified) {
@@ -16992,68 +17714,10 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             putf(e->out, "  store atomic %s %s, ptr %.*s seq_cst, align %u\n", held_scalar.kind == kBool ? "i8" : reg_type(held_scalar), of_pointer ? "null" : "0", S(place.text), scalar_align(held_scalar));
             return v;
         }
-        const Type pointer = argc != 0 ? canonical_type(s, body_expr(&e->typer, args[0]).type) : Type{};
-        if (pointer.kind != TypeKind::Pointer) return fail(e, "an atomic operation on this");
-        QualType held = canonical(s, pointer.a) & ~kQualMask;
-        Scalar sc = scalar_of(s, held);
-        if (sc.kind != kInt && sc.kind != kPointer) return fail(e, "an atomic operation on this");
-        const char* ty = reg_type(sc);
-        u32 align = scalar_align(sc);
-        static const char* const operations[] = {"add", "sub", "and", "or", "xor"};
-        const char* operation = nullptr;
-        bool after = false;
-        for (const char* op : operations) {
-            Str o = str_from_cstr(op);
-            if (rest.len == 10 + o.len && std::memcmp(rest.data, "fetch_and_", 10) == 0 && std::memcmp(rest.data + 10, o.data, o.len) == 0) operation = op;
-            if (rest.len == 10 + o.len && std::memcmp(rest.data, o.data, o.len) == 0 && std::memcmp(rest.data + o.len, "_and_fetch", 10) == 0) {
-                operation = op;
-                after = true;
-            }
-        }
-        // (Not-and: "~(was & v)".)
-        if (str_eq(rest, str_lit("fetch_and_nand"))) operation = "nand";
-        if (str_eq(rest, str_lit("nand_and_fetch"))) {
-            operation = "nand";
-            after = true;
-        }
-        if (sc.kind == kPointer && operation != nullptr) return fail(e, "an atomic operation on this");
-        if (str_eq(rest, str_lit("lock_test_and_set"))) operation = "xchg";
-        if (operation != nullptr && argc == 2) {
-            Val place = rvalue(e, args[0]);
-            Val operand = convert(e, rvalue(e, args[1]), held, false);
-            if (e->why != nullptr) return Val{};
-            ensure_block(e);
-            v.text = temp_name(e);
-            putf(e->out, "  %.*s = atomicrmw %s ptr %.*s, %s %.*s seq_cst, align %u\n", S(v.text), operation, S(place.text), ty, S(operand.text), align);
-            if (after) {
-                Str was = v.text;
-                v.text = temp_name(e);
-                const bool negated = operation[0] == 'n';
-                putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(v.text), negated ? "and" : operation, ty, S(was), S(operand.text));
-                if (negated) {
-                    const Str both = v.text;
-                    v.text = temp_name(e);
-                    putf(e->out, "  %.*s = xor %s %.*s, -1\n", S(v.text), ty, S(both));
-                }
-            }
-            return v;
-        }
-        bool gives_value = str_eq(rest, str_lit("val_compare_and_swap"));
-        if ((gives_value || str_eq(rest, str_lit("bool_compare_and_swap"))) && argc == 3) {
-            Val place = rvalue(e, args[0]);
-            Val expected = convert(e, rvalue(e, args[1]), held, false);
-            Val desired = convert(e, rvalue(e, args[2]), held, false);
-            if (e->why != nullptr) return Val{};
-            ensure_block(e);
-            Str pair = temp_name(e);
-            v.text = temp_name(e);
-            putf(e->out, "  %.*s = cmpxchg ptr %.*s, %s %.*s, %s %.*s seq_cst seq_cst, align %u\n", S(pair), S(place.text), ty, S(expected.text), ty, S(desired.text), align);
-            putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, %u\n", S(v.text), ty, S(pair), gives_value ? 0u : 1u);
-            return v;
-        }
-        return fail(e, "an atomic operation not generated yet");
+        return sync_operation(e, rest, args, argc, v);
     }
-    if (str_eq(name, str_lit("__atomic_always_lock_free")) && argc == 2) {
+    if (((str_eq(name, str_lit("__atomic_always_lock_free")) || str_eq(name, str_lit("__atomic_is_lock_free"))) && argc == 2) ||
+        (str_eq(name, str_lit("__c11_atomic_is_lock_free")) && argc == 1)) {
         // A constant (see the evaluator). The pointer is not evaluated.
         Value value = {};
         Why why = Why::None;
@@ -17081,150 +17745,9 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         putf(e->out, "  fence %s%s\n", of_signal ? "syncscope(\"singlethread\") " : "", orders[order.bits]);
         return v;
     }
-    bool c11 = name.len > 13 && std::memcmp(name.data, "__c11_atomic_", 13) == 0;
+    const bool c11 = name.len > 13 && std::memcmp(name.data, "__c11_atomic_", 13) == 0;
     if (c11 || (name.len > 9 && std::memcmp(name.data, "__atomic_", 9) == 0)) {
-        // An atomic operation on what the first argument points to, always in the strictest
-        // order (the one asked for may be weaker, which this satisfies). (C11's are the same,
-        // "__c11_atomic_compare_exchange_weak(p, expected, desired, order, order)" taking no
-        // "weak" argument.)
-        Str rest = c11 ? Str{name.data + 13, name.len - 13} : Str{name.data + 9, name.len - 9};
-        if (c11) {
-            if (str_eq(rest, str_lit("load"))) rest = str_lit("load_n");
-            else if (str_eq(rest, str_lit("store"))) rest = str_lit("store_n");
-            else if (str_eq(rest, str_lit("exchange"))) rest = str_lit("exchange_n");
-            else if (str_eq(rest, str_lit("compare_exchange_weak")) || str_eq(rest, str_lit("compare_exchange_strong"))) rest = str_lit("compare_exchange_n");
-            else if (!str_eq(rest, str_lit("fetch_add")) && !str_eq(rest, str_lit("fetch_sub")) && !str_eq(rest, str_lit("fetch_and")) && !str_eq(rest, str_lit("fetch_or")) &&
-                     !str_eq(rest, str_lit("fetch_xor"))) {
-                return fail(e, "an atomic operation not generated yet");
-            }
-        }
-        const Type pointer = argc != 0 ? canonical_type(s, body_expr(&e->typer, args[0]).type) : Type{};
-        if (pointer.kind != TypeKind::Pointer && pointer.kind != TypeKind::Array) return fail(e, "an atomic operation on this");
-        QualType held = canonical(s, pointer.a) & ~kQualMask;
-        Scalar sc = scalar_of(s, held);
-        if (sc.kind != kInt && sc.kind != kPointer) return fail(e, "an atomic operation on this");
-        const char* ty = reg_type(sc);
-        u32 align = scalar_align(sc);
-        if (!c11 && ((str_eq(rest, str_lit("load")) && argc == 3) || (str_eq(rest, str_lit("store")) && argc == 3) || (str_eq(rest, str_lit("exchange")) && argc == 4))) {
-            // By pointers: "__atomic_store(p, &v, order)" writes *&v to *p, "__atomic_load(p, r,
-            // order)" writes *p to *r, "__atomic_exchange(p, &v, r, order)" does both.
-            // (The order is evaluated after the first pointer, as clang does.)
-            Val place = rvalue(e, args[0]);
-            Val order = rvalue(e, args[argc - 1]);
-            (void)order;
-            Val other = rvalue(e, args[1]);
-            Val result = {};
-            if (str_eq(rest, str_lit("exchange"))) result = rvalue(e, p->nodes.data[args[1]].next);
-            if (e->why != nullptr) return Val{};
-            ensure_block(e);
-            if (str_eq(rest, str_lit("load"))) {
-                Str got = temp_name(e);
-                putf(e->out, "  %.*s = load atomic %s, ptr %.*s seq_cst, align %u\n", S(got), ty, S(place.text), align);
-                putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(got), S(other.text), align);
-                return v;
-            }
-            Str wanted = temp_name(e);
-            putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(wanted), ty, S(other.text), align);
-            if (str_eq(rest, str_lit("store"))) {
-                putf(e->out, "  store atomic %s %.*s, ptr %.*s seq_cst, align %u\n", ty, S(wanted), S(place.text), align);
-                return v;
-            }
-            Str was = temp_name(e);
-            putf(e->out, "  %.*s = atomicrmw xchg ptr %.*s, %s %.*s seq_cst, align %u\n", S(was), S(place.text), ty, S(wanted), align);
-            putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(was), S(result.text), align);
-            return v;
-        }
-        // ("add_fetch" and its kind give what is there afterwards, "fetch_add" what was before.)
-        const char* operation = str_eq(rest, str_lit("fetch_add")) || str_eq(rest, str_lit("add_fetch"))     ? "add"
-                                : str_eq(rest, str_lit("fetch_sub")) || str_eq(rest, str_lit("sub_fetch"))   ? "sub"
-                                : str_eq(rest, str_lit("fetch_and")) || str_eq(rest, str_lit("and_fetch"))   ? "and"
-                                : str_eq(rest, str_lit("fetch_or")) || str_eq(rest, str_lit("or_fetch"))     ? "or"
-                                : str_eq(rest, str_lit("fetch_xor")) || str_eq(rest, str_lit("xor_fetch"))   ? "xor"
-                                : str_eq(rest, str_lit("fetch_nand")) || str_eq(rest, str_lit("nand_fetch")) ? "nand"
-                                : str_eq(rest, str_lit("exchange_n"))                                        ? "xchg"
-                                                                                                             : nullptr;
-        bool afterwards = !c11 && rest.len > 6 && std::memcmp(rest.data + rest.len - 6, "_fetch", 6) == 0;
-        if (operation != nullptr && argc == 3 && (sc.kind == kInt || operation[1] == 'c')) {
-            Val place = rvalue(e, args[0]);
-            // (The order before the value, as clang evaluates them.)
-            Val order = rvalue(e, args[2]);
-            (void)order;
-            Val operand = convert(e, rvalue(e, args[1]), held, false);
-            if (e->why != nullptr) return Val{};
-            ensure_block(e);
-            v.text = temp_name(e);
-            putf(e->out, "  %.*s = atomicrmw %s ptr %.*s, %s %.*s seq_cst, align %u\n", S(v.text), operation, S(place.text), ty, S(operand.text), align);
-            if (afterwards && operation[0] == 'n') {
-                Str was = v.text;
-                Str both = temp_name(e);
-                v.text = temp_name(e);
-                putf(e->out, "  %.*s = and %s %.*s, %.*s\n", S(both), ty, S(was), S(operand.text));
-                putf(e->out, "  %.*s = xor %s %.*s, -1\n", S(v.text), ty, S(both));
-            } else if (afterwards) {
-                Str was = v.text;
-                v.text = temp_name(e);
-                putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(v.text), operation, ty, S(was), S(operand.text));
-            }
-            return v;
-        }
-        if (str_eq(rest, str_lit("load_n")) && argc == 2) {
-            Val place = rvalue(e, args[0]);
-            Val order = rvalue(e, args[1]);
-            (void)order;
-            if (e->why != nullptr) return Val{};
-            ensure_block(e);
-            v.text = temp_name(e);
-            putf(e->out, "  %.*s = load atomic %s, ptr %.*s seq_cst, align %u\n", S(v.text), ty, S(place.text), align);
-            return v;
-        }
-        if (str_eq(rest, str_lit("store_n")) && argc == 3) {
-            Val place = rvalue(e, args[0]);
-            // (The order before the value, as clang evaluates them.)
-            Val order = rvalue(e, args[2]);
-            (void)order;
-            Val operand = convert(e, rvalue(e, args[1]), held, false);
-            if (e->why != nullptr) return Val{};
-            ensure_block(e);
-            putf(e->out, "  store atomic %s %.*s, ptr %.*s seq_cst, align %u\n", ty, S(operand.text), S(place.text), align);
-            return v;
-        }
-        if (str_eq(rest, str_lit("compare_exchange_n")) && argc == (c11 ? 5u : 6u)) {
-            // (p, expected, desired, weak, order if it exchanges, order if not): exchanges if
-            // *p is *expected; if not, *expected is given what was there.
-            u32 rest_args[3] = {};
-            u32 at = 0;
-            for (u32 arg = p->nodes.data[args[2]].next; arg != 0 && at < 3; arg = p->nodes.data[arg].next) rest_args[at++] = arg;
-            // (The first order before the values and "weak" last, as clang evaluates them.)
-            const u32 orders = c11 ? 0 : 1;
-            Val place = rvalue(e, args[0]);
-            Val ignored = rvalue(e, rest_args[orders]);
-            Val expected = rvalue(e, args[1]);
-            Val desired = convert(e, rvalue(e, args[2]), held, false);
-            ignored = rvalue(e, rest_args[orders + 1]);
-            if (!c11) ignored = rvalue(e, rest_args[0]);
-            (void)ignored;
-            if (e->why != nullptr) return Val{};
-            if (expected.scalar.kind != kPointer) return fail(e, "an atomic operation on this");
-            ensure_block(e);
-            Str was = temp_name(e);
-            Str pair = temp_name(e);
-            Str found = temp_name(e);
-            Str done = temp_name(e);
-            putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(was), ty, S(expected.text), align);
-            putf(e->out, "  %.*s = cmpxchg ptr %.*s, %s %.*s, %s %.*s seq_cst seq_cst, align %u\n", S(pair), S(place.text), ty, S(was), ty, S(desired.text), align);
-            putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 0\n", S(found), ty, S(pair));
-            putf(e->out, "  %.*s = extractvalue { %s, i1 } %.*s, 1\n", S(done), ty, S(pair));
-            u32 differs = e->labels++;
-            u32 end = e->labels++;
-            branch_if(e, done, end, differs);
-            begin_block(e, differs);
-            putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(found), S(expected.text), align);
-            branch(e, end);
-            begin_block(e, end);
-            v.text = done;
-            return v;
-        }
-        return fail(e, "an atomic operation not generated yet");
+        return atomic_operation(e, c11 ? Str{name.data + 13, name.len - 13} : Str{name.data + 9, name.len - 9}, c11, args, argc, v);
     }
     if (name.len > 12 && std::memcmp(name.data, "_Interlocked", 12) == 0) {
         // An atomic operation on what the first argument points to, which is of the type the
@@ -17363,11 +17886,14 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         v.text = object.text;
         return v;
     }
-    if (str_eq(name, str_lit("__builtin_expect")) && argc == 2) {
+    if ((str_eq(name, str_lit("__builtin_expect")) && argc == 2) || (str_eq(name, str_lit("__builtin_expect_with_probability")) && argc == 3) ||
+        (str_eq(name, str_lit("__builtin_unpredictable")) && argc == 1)) {
         // The value is the first argument; the second only says what it will likely be.
         Val value = rvalue(e, args[0]);
-        Val likely = rvalue(e, args[1]);
-        (void)likely;
+        if (argc != 1) {
+            Val likely = rvalue(e, args[1]);
+            (void)likely;
+        }
         if (e->why != nullptr) return Val{};
         return convert(e, value, type, false);
     }
@@ -17732,25 +18258,25 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         QualType held = to.kind == TypeKind::Pointer ? canonical(s, to.a) & ~kQualMask : 0;
         Scalar sc = held != 0 ? scalar_of(s, held) : Scalar{};
         if (sc.kind != kInt || sc.bits < 8 || sc.bits > 128) return fail(e, "an arithmetic with overflow of these types");
-        // (Stored as an __int128: only of operands of other types, below.)
-        bool mixed = sc.bits == 128;
+        bool mixed = false;
         Scalar given[2] = {};
         for (u32 k = 0; k < 2; ++k) {
             QualType operand = canonical(s, body_expr(&e->typer, args[k]).type) & ~kQualMask;
             given[k] = scalar_of(s, operand);
             if (given[k].kind == kBool) given[k] = Scalar{kInt, 8, false};
             if (operand != held) mixed = true;
-            if (given[k].kind != kInt || given[k].bits > 64) return fail(e, "an arithmetic with overflow of these types");
+            if (given[k].kind != kInt || (given[k].bits > 64 && given[k].bits != 128)) return fail(e, "an arithmetic with overflow of these types");
         }
         if (mixed) {
             // Of other types: worked out exactly in 128 bits (a product of two 64-bit numbers
             // may not fit, and is not done so), stored as the result's type, and whether that
             // changed it.
             bool product = name.data[10] == 'm';
-            if (product && given[0].bits == 64 && given[1].bits == 64) {
+            if (given[0].bits == 128 || given[1].bits == 128) return wide_overflow(e, name.data[10], args, given, sc, v);
+            if (product && given[0].bits == 64 && given[1].bits == 64 && given[0].is_signed == given[1].is_signed && sc.bits != 128 &&
+                (sc.bits != 64 || sc.is_signed == given[0].is_signed)) {
                 // Two of 64 bits, of which 128 may not hold the product: multiplied as numbers of 64 bits, where all three types fit
                 // in those, and then cut to the result's type.
-                if (given[0].is_signed != given[1].is_signed || sc.bits == 128 || (sc.bits == 64 && sc.is_signed != given[0].is_signed)) return fail(e, "an arithmetic with overflow of these types");
                 Val a = rvalue(e, args[0]);
                 if (e->why != nullptr) return Val{};
                 Val b = rvalue(e, args[1]);
@@ -17794,7 +18320,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             for (u32 k = 0; k < 2; ++k) {
                 Val operand = rvalue(e, args[k]);
                 if (e->why != nullptr) return Val{};
-                operand.scalar = given[k];
+                if (operand.scalar.kind != kBool) operand.scalar = given[k];
                 x[k] = to_scalar(e, operand, wide, false);
             }
             Val out = rvalue(e, args[2]);
@@ -17809,9 +18335,11 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             putf(e->out, "  %.*s = %s i128 %.*s, %.*s\n", S(exact), op, S(x[0]), S(x[1]));
             if (sc.bits == 128) {
                 // (Into an __int128 the exact value always fits, signed; unsigned, unless it is
-                // below zero.)
+                // below zero. The product of two unsigned ones may take all 128 bits.)
+                const bool all_bits = product && !given[0].is_signed && !given[1].is_signed;
                 putf(e->out, "  store i128 %.*s, ptr %.*s, align 16\n", S(exact), S(out.text));
-                putf(e->out, "  %.*s = icmp slt i128 %.*s, %s\n", S(v.text), S(exact), sc.is_signed ? "-170141183460469231731687303715884105728" : "0");
+                putf(e->out, "  %.*s = icmp slt i128 %.*s, %s\n", S(v.text), S(exact),
+                     sc.is_signed != all_bits ? "-170141183460469231731687303715884105728" : "0");
                 return v;
             }
             putf(e->out, "  %.*s = trunc i128 %.*s to %s\n", S(cut), S(exact), ty);
@@ -18396,6 +18924,11 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         Val made = vector_builtin(e, name, type, args, argc, n.first, &vector_handled);
         if (vector_handled) return made;
     }
+    {
+        bool number_handled = false;
+        const Val made = number_builtin(e, name, args, argc, v, &number_handled);
+        if (number_handled) return made;
+    }
     // One or two integers in, an integer out: LLVM's intrinsic on the argument's width, and
     // the result brought to the type the function is declared to return.
     struct Bits {
@@ -18406,42 +18939,68 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                             // 5: f(x, false), a count that is the width for 0; 9: f(x), then the bits of each byte reversed
     };
     static const Bits bits[] = {
-        {"__builtin_popcount", 32, "ctpop", 1},     {"__builtin_popcountll", 64, "ctpop", 1},
-        {"__builtin_popcountl", 32, "ctpop", 1},    {"__builtin_clzl", 32, "ctlz", 3},
+        {"__builtin_popcount", 32, "ctpop", 1},
+        {"__builtin_popcountll", 64, "ctpop", 1},
+        {"__builtin_popcountl", 32, "ctpop", 1},
+        {"__builtin_clzl", 32, "ctlz", 3},
         {"__builtin_ctzl", 32, "cttz", 3},
         // (GCC's ffs, clrsb and parity, as clang makes them: the first set bit counted from 1,
         // 0 for none; the redundant sign bits; whether the set bits are odd.)
-        {"__builtin_ffs", 32, "cttz", 6},           {"__builtin_ffsl", 32, "cttz", 6},
+        {"__builtin_ffs", 32, "cttz", 6},
+        {"__builtin_ffsl", 32, "cttz", 6},
         {"__builtin_ffsll", 64, "cttz", 6},
-        {"__builtin_clrsb", 32, "ctlz", 7},         {"__builtin_clrsbl", 32, "ctlz", 7},
+        {"__builtin_clrsb", 32, "ctlz", 7},
+        {"__builtin_clrsbl", 32, "ctlz", 7},
         {"__builtin_clrsbll", 64, "ctlz", 7},
-        {"__builtin_parity", 32, "ctpop", 8},       {"__builtin_parityl", 32, "ctpop", 8},
+        {"__builtin_parity", 32, "ctpop", 8},
+        {"__builtin_parityl", 32, "ctpop", 8},
         {"__builtin_parityll", 64, "ctpop", 8},
-        {"__popcnt", 32, "ctpop", 1},               {"__popcnt64", 64, "ctpop", 1},
-        {"__builtin_clz", 32, "ctlz", 3},           {"__builtin_clzll", 64, "ctlz", 3},
-        {"__builtin_ctz", 32, "cttz", 3},           {"__builtin_ctzll", 64, "cttz", 3},
-        {"__builtin_rotateleft32", 32, "fshl", 2},  {"__builtin_rotateleft64", 64, "fshl", 2},
-        {"__builtin_rotateright32", 32, "fshr", 2}, {"__builtin_rotateright64", 64, "fshr", 2},
-        {"__builtin_bswap16", 16, "bswap", 4},      {"__builtin_bswap32", 32, "bswap", 4},
+        {"__popcnt", 32, "ctpop", 1},
+        {"__popcnt64", 64, "ctpop", 1},
+        {"__builtin_clz", 32, "ctlz", 3},
+        {"__builtin_clzll", 64, "ctlz", 3},
+        {"__builtin_ctz", 32, "cttz", 3},
+        {"__builtin_ctzll", 64, "cttz", 3},
+        {"__builtin_rotateleft8", 8, "fshl", 2},
+        {"__builtin_rotateleft16", 16, "fshl", 2},
+        {"__builtin_rotateright8", 8, "fshr", 2},
+        {"__builtin_rotateright16", 16, "fshr", 2},
+        {"__builtin_rotateleft32", 32, "fshl", 2},
+        {"__builtin_rotateleft64", 64, "fshl", 2},
+        {"__builtin_rotateright32", 32, "fshr", 2},
+        {"__builtin_rotateright64", 64, "fshr", 2},
+        {"__builtin_bswap16", 16, "bswap", 4},
+        {"__builtin_bswap32", 32, "bswap", 4},
         {"__builtin_bswap64", 64, "bswap", 4},
-        {"__builtin_bitreverse8", 8, "bswap", 9},   {"__builtin_bitreverse16", 16, "bswap", 9},
-        {"__builtin_bitreverse32", 32, "bswap", 9}, {"__builtin_bitreverse64", 64, "bswap", 9},
-        {"__lzcnt16", 16, "ctlz", 5},               {"__lzcnt", 32, "ctlz", 5},
+        {"__builtin_bitreverse8", 8, "bswap", 9},
+        {"__builtin_bitreverse16", 16, "bswap", 9},
+        {"__builtin_bitreverse32", 32, "bswap", 9},
+        {"__builtin_bitreverse64", 64, "bswap", 9},
+        {"__lzcnt16", 16, "ctlz", 5},
+        {"__lzcnt", 32, "ctlz", 5},
         {"__lzcnt64", 64, "ctlz", 5},
-        {"__builtin_ia32_tzcnt_u16", 16, "cttz", 5}, {"__builtin_ia32_tzcnt_u32", 32, "cttz", 5},
+        {"__builtin_ia32_tzcnt_u16", 16, "cttz", 5},
+        {"__builtin_ia32_tzcnt_u32", 32, "cttz", 5},
         {"__builtin_ia32_tzcnt_u64", 64, "cttz", 5},
-        {"__builtin_ia32_lzcnt_u16", 16, "ctlz", 5}, {"__builtin_ia32_lzcnt_u32", 32, "ctlz", 5},
+        {"__builtin_ia32_lzcnt_u16", 16, "ctlz", 5},
+        {"__builtin_ia32_lzcnt_u32", 32, "ctlz", 5},
         {"__builtin_ia32_lzcnt_u64", 64, "ctlz", 5},
         // (MSVC's, which clang-cl makes the same way: there is no function of these names to
         // call in the runtime for most of them.)
         {"__popcnt16", 16, "ctpop", 1},
-        {"_byteswap_ushort", 16, "bswap", 4},       {"_byteswap_ulong", 32, "bswap", 4},
+        {"_byteswap_ushort", 16, "bswap", 4},
+        {"_byteswap_ulong", 32, "bswap", 4},
         {"_byteswap_uint64", 64, "bswap", 4},
-        {"_rotl8", 8, "fshl", 2},                   {"_rotr8", 8, "fshr", 2},
-        {"_rotl16", 16, "fshl", 2},                 {"_rotr16", 16, "fshr", 2},
-        {"_rotl", 32, "fshl", 2},                   {"_rotr", 32, "fshr", 2},
-        {"_lrotl", 32, "fshl", 2},                  {"_lrotr", 32, "fshr", 2},
-        {"_rotl64", 64, "fshl", 2},                 {"_rotr64", 64, "fshr", 2},
+        {"_rotl8", 8, "fshl", 2},
+        {"_rotr8", 8, "fshr", 2},
+        {"_rotl16", 16, "fshl", 2},
+        {"_rotr16", 16, "fshr", 2},
+        {"_rotl", 32, "fshl", 2},
+        {"_rotr", 32, "fshr", 2},
+        {"_lrotl", 32, "fshl", 2},
+        {"_lrotr", 32, "fshr", 2},
+        {"_rotl64", 64, "fshl", 2},
+        {"_rotr64", 64, "fshr", 2},
     };
     for (const Bits& b : bits) {
         if (!str_eq(name, str_from_cstr(b.name))) continue;
@@ -31614,6 +32173,24 @@ bool size_with_closures(Emit* e, QualType type, u64* size, u32* align) {
     return closures_in_args(e, type, 0) && sema_size_align(s, type, size, align, &why);
 }
 
+// The lambdas with captures that a call in the tree at `node` is given, "make([x](int) {...})",
+// each laid out. A return type may ask how large such a closure is, or whether it is empty, and
+// what is worked out without knowing is kept: so this is done before the call is typed.
+static void prepare_lambda_arguments(Emit* e, u32 node, u32 depth) {
+    const Parser* p = e->s->p;
+    if (node == 0 || depth > kTreeDepth || e->why != nullptr) return;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Lambda) return;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        u32 given = child;
+        while (p->nodes.data[given].kind == NodeKind::Paren) given = p->nodes.data[given].first;
+        if (n.kind == NodeKind::Call && child != n.first && p->nodes.data[given].kind == NodeKind::Lambda && !lambda_captures_nothing(e->s, given)) {
+            prepare_lambdas(e, given, 0);
+        }
+        prepare_lambda_arguments(e, child, depth + 1);
+    }
+}
+
 void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
     if (e->why != nullptr || node == 0) return;
     if (depth > kTreeDepth) {
@@ -31624,6 +32201,7 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Lambda || n.kind == NodeKind::SehFinally) return;  // its body's variables are its own function's
+    if (n.kind == NodeKind::Call) prepare_lambda_arguments(e, node, 0);
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
             const Decl& d = p->decls.data[decl];
@@ -31649,6 +32227,8 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
                 continue;
             }
             e->at_tok = d.tok;  // (where a failure here is said to be)
+            prepare_lambda_arguments(e, d.init, 0);
+            if (e->why != nullptr) return;
             QualType type = declared_type(e, decl);
             if (type == 0 || is_unresolved(s, type)) {
                 fail(e, "a local variable with no type");

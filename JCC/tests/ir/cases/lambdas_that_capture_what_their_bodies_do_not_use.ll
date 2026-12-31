@@ -46,7 +46,7 @@ L0:
   ret i32 %t11
 }
 
-define internal i32 @"lambda.3"(ptr %closure) {
+define internal i32 @"lambda.4"(ptr %closure) {
 L0:
   %v16 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -71,7 +71,7 @@ L0:
   ret i32 %t2
 }
 
-define internal i32 @"lambda.4"(ptr %closure) {
+define internal i32 @"lambda.3"(ptr %closure) {
 L0:
   %v18 = alloca ptr, align 8
   %v16 = alloca ptr, align 8
@@ -177,7 +177,7 @@ define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?1???R<lambda_3>@?1??cap
 L0:
   %v12 = alloca [8 x i8], align 8
   store i64 %a0, ptr %v12, align 8
-  %t0 = call i32 @"lambda.3"(ptr %v12)
+  %t0 = call i32 @"lambda.4"(ptr %v12)
   %t1 = trunc i64 8 to i32
   %t2 = add nsw i32 %t0, %t1
   ret i32 %t2
@@ -202,7 +202,7 @@ L0:
   %v12 = alloca ptr, align 8
   store ptr %a0, ptr %v12, align 8
   %t0 = load ptr, ptr %v12, align 8
-  %t1 = call i32 @"lambda.4"(ptr %t0)
+  %t1 = call i32 @"lambda.3"(ptr %t0)
   %t2 = trunc i64 16 to i32
   %t3 = add nsw i32 %t1, %t2
   ret i32 %t3

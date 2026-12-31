@@ -1537,6 +1537,9 @@ u32 body_capture_mode(Sema* s, u32 lambda, u32 name);
 bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst);
 QualType body_closure_result(Typer* t, u32 lambda);
 bool body_is_init_capture(Sema* s, u32 decl);
+bool body_copies_const(Typer* t, u32 decl);  // whether a lambda here that copies the variable holds a const one, though it is not declared so
+QualType body_init_capture_declared(Typer* t,
+                                    u32 decl);  // the type it is declared with, where `t` is in the lambda whose list declares it; 0 elsewhere
 // Whether "*this" is a const object where the typer is: in a const member function.
 bool body_this_is_const(const Typer* t);
 // Whether local `decl`, of `type`, is const where it is named here: in a lambda that holds a copy of it and is not mutable.

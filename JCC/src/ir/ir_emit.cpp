@@ -758,6 +758,8 @@ struct Emit {
     u64 slots_at;          //   slots go: a lambda's function is written before the one it is in
     u32 captured[64];      // a lambda's function: the variables it captures, whose slot holds the
     u32 captured_count;    //   address of the variable (or of the closure's copy of it)
+    u32 held_first;        //   and all that its closure holds, in Module::captures
+    u32 held_count;
     u64 captured_bits;     //   (one bit each: that of a structured binding of a bit-field, Capture::bits)
     u32 scanned[kMaxLambdaDepth];  // while a lambda's captures are looked for: the lambdas inside it whose bodies are gone through
     u32 scanned_count;
@@ -782,7 +784,7 @@ struct Emit {
     u32 pack2_first_slot;        //   TRead<C>... Components": as the first's (its slots after
     u32 pack2_count;             //   the first's), named alone, not captured
     u32 pack2_type_at;
-    HeldPack held[3];            // a lambda's function: further packs it captures, besides pack_param's,
+    HeldPack held[7];            // a lambda's function: further packs it captures, besides pack_param's,
     u32 held_packs;              //   "return (a + ... + 0) * (b + ... + 0);" two lambdas in
     bool lambdas_prepared;       // the closures of the lambdas written in the body are laid out
     bool pack_captured;          // a lambda's function: the pack is the enclosing function's, whose elements
@@ -33823,10 +33825,27 @@ void member_initializers(Emit* e, u32 fn) {
 
 void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool place = false, bool listed = false);
 
+enum : u32 { kListAll, kListInits, kListNames };  // what of a capture list is gone through: all in order, "x = init" alone, or the rest alone
+static void list_captures_of(Emit* e, u32 lambda, u32 node, u32 first, u32 depth, u32 which);
+static u32 scans_template(Emit* e, u32 lambda);
+
 // What the capture list of the lambda at `node` names, in order, is captured first: clang lays
 // out a closure so, and one named there is captured whether or not its body uses it. (Of a
 // lambda inside `lambda`, captured from around `lambda` too.)
 void list_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
+    // (Of a lambda inside, what the initializers name before what is captured by its name alone, as clang comes to them; where one from
+    // `lambda` in to it is generic, after.)
+    if (node == lambda) {
+        list_captures_of(e, lambda, node, first, depth, kListAll);
+        return;
+    }
+    const u32 template_at = scans_template(e, lambda);
+    const bool generic = template_at != 0 && template_at < e->s->p->nodes.data[node].tok;
+    list_captures_of(e, lambda, node, first, depth, generic ? kListNames : kListInits);
+    list_captures_of(e, lambda, node, first, depth, generic ? kListInits : kListNames);
+}
+
+static void list_captures_of(Emit* e, u32 lambda, u32 node, u32 first, u32 depth, u32 which) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
@@ -33840,8 +33859,10 @@ void list_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         // (An init-capture pack, "...xs = args" or "&...xs = args", begins before its "...".)
         const u32 begins = tok_is(s, tok - 1, Tok::Ellipsis) ? tok - 1 : tok;
         bool starts = begins == n.tok + 1 || tok_is(s, begins - 1, Tok::Comma) || (tok_is(s, begins - 1, Tok::Amp) && (begins == n.tok + 2 || tok_is(s, begins - 2, Tok::Comma)));
+        const u32 decl = p->tok_ref.data[tok];
+        if (starts && which != kListAll && (p->decls.data[decl].tok == tok) != (which == kListInits)) continue;
         e->capture_named = tok;
-        if (starts) capture_decl(e, lambda, p->tok_ref.data[tok], first, depth, false, true);
+        if (starts) capture_decl(e, lambda, decl, first, depth, false, true);
     }
 }
 
@@ -34683,7 +34704,9 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
                 Capture c = {};
                 c.decl = decl;
                 c.element = k + 1;
-                c.type = type;
+                c.type = !by_ref && canonical_type(s, type).kind == TypeKind::Record && body_copies_const(&e->typer, decl)
+                             ? add_quals(s, type, kQualConst)
+                             : type;
                 c.by_ref = by_ref;
                 c.used = e->capture_named;
                 e->m->captures.push(c);
@@ -34714,17 +34737,19 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             // (A variable a lambda around this one captures by its own initializer has its
             // type there.)
             QualType declared = 0;
-            for (u32 i = 0; i < e->m->captures.count && declared == 0; ++i) {
-                const Capture& outer = e->m->captures.data[i];
-                bool ours = false;
-                for (u32 k = 0; k < e->captured_count; ++k) ours = ours || e->captured[k] == decl;
-                if (ours && outer.decl == decl && outer.is_init) declared = outer.type;
+            const bool of_capture_list = e->captured_count != 0 && body_is_init_capture(s, decl);
+            for (u32 k = 0; k < (of_capture_list ? e->held_count : 0) && declared == 0; ++k) {
+                const Capture& outer = e->m->captures.data[e->held_first + k];
+                if (outer.decl == decl && outer.bound == 0 && outer.element == 0) declared = outer.type;
             }
             if (declared == 0) declared = declared_type(e, decl);
             if ((declared == 0 || is_unresolved(s, declared)) && body_is_init_capture(s, decl)) {
                 // (Or one a lambda around this one made by its initializer, where this one, with
                 // "auto" parameters, is generated where it is called: "[WeakThis = AsWeak()] {
-                // auto Runner = [WeakThis](auto&& Self) { ... }; }", PCG's readback.)
+                // auto Runner = [WeakThis](auto&& Self) { ... }; }", PCG's readback: typed where this one
+                // is written, or else as one that is generated holds it.)
+                const QualType typed = body_init_capture_declared(&e->typer, decl);
+                if (typed != 0) declared = typed;
                 for (u32 i = 0; i < e->m->lambdas.count && (declared == 0 || is_unresolved(s, declared)); ++i) {
                     const LambdaInfo& around = e->m->lambdas.data[i];
                     if (around.inst != e->typer.body_inst) continue;
@@ -34743,6 +34768,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             // (One the capture list does not let it capture can only be a constant it reads:
             // a copy does.)
             c.by_ref = body_capture_mode(s, lambda, d.name) == 2;
+            if (!c.by_ref && canonical_type(s, declared).kind == TypeKind::Record && body_copies_const(&e->typer, decl))
+                c.type = add_quals(s, declared, kQualConst);
             c.is_const = d.kind == DeclKind::Var && canonical_type(s, declared).kind == TypeKind::Closure &&
                          (has_specifier(s, decl, Kw::const_) || has_specifier(s, decl, Kw::constexpr_));
         }
@@ -36236,7 +36263,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             bool registered = false;
             for (u32 h = 0; h < e->held_packs; ++h) registered = registered || e->held[h].param == c.decl;
             if (registered) continue;
-            if (e->held_packs == 3) {
+            if (e->held_packs == sizeof(e->held) / sizeof(e->held[0])) {
                 fail(e, "a lambda that captures this many parameter packs");
                 break;
             }
@@ -36373,6 +36400,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             debug_var(e, 0, type_pointer(s, e->this_class), 1, false);
         }
         const u32 own_pack = e->pack_param;
+        e->held_first = info.first_capture;
+        e->held_count = info.capture_count;
         for (u32 i = 0; i < info.capture_count && e->why == nullptr; ++i) {
             if (e->captured_count == 64) {
                 fail(e, "a lambda that captures this many variables");

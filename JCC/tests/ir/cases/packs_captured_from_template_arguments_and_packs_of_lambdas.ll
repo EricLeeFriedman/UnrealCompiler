@@ -542,66 +542,63 @@ L0:
   %t2 = getelementptr inbounds i8, ptr %v71, i64 12
   store i32 4, ptr %t2, align 4
   store i32 5, ptr %v72, align 4
-  %t3 = call i32 @"??$twice@$00$01$02@@YAHXZ"()
-  %t4 = call i32 @"??$inner@$00$01@@YAHXZ"()
-  %t5 = mul nsw i32 %t4, 3
-  %t6 = add nsw i32 %t3, %t5
-  %t7 = call i32 @"??$again@$03$04@@YAHXZ"()
-  %t8 = mul nsw i32 %t7, 5
+  %t3 = mul nsw i32 14, 3
+  %t4 = add nsw i32 12, %t3
+  %t5 = mul nsw i32 20, 5
+  %t6 = add nsw i32 %t4, %t5
+  %t7 = call i32 @"??$twice@$00$01$02@@YAHXZ"()
+  %t8 = mul nsw i32 %t7, 7
   %t9 = add nsw i32 %t6, %t8
-  %t10 = call i32 @"??$twice@$00$01$02@@YAHXZ"()
-  %t11 = mul nsw i32 %t10, 7
+  %t10 = call i32 @"??$inner@$00$01@@YAHXZ"()
+  %t11 = mul nsw i32 %t10, 11
   %t12 = add nsw i32 %t9, %t11
-  %t13 = call i32 @"??$inner@$00$01@@YAHXZ"()
-  %t14 = mul nsw i32 %t13, 11
+  %t13 = call i32 @"??$again@$03$04@@YAHXZ"()
+  %t14 = mul nsw i32 %t13, 13
   %t15 = add nsw i32 %t12, %t14
-  %t16 = call i32 @"??$again@$03$04@@YAHXZ"()
-  %t17 = mul nsw i32 %t16, 13
-  %t18 = add nsw i32 %t15, %t17
-  %t19 = call i32 @"??$twice@$S@@YAHXZ"()
-  %t20 = add nsw i32 %t18, %t19
-  store i32 %t20, ptr %v73, align 4
-  %t21 = load i32, ptr %v73, align 4
-  %t22 = mul nsw i32 %t21, 31
-  %t23 = call i32 @"??$sizes@HDN@@YAHXZ"()
-  %t24 = add nsw i32 %t22, %t23
-  store i32 %t24, ptr %v73, align 4
-  %t25 = load i32, ptr %v73, align 4
-  %t26 = mul nsw i32 %t25, 31
-  %t27 = call i32 @"??$into@$00$02@@YAHAEAY03H@Z"(ptr %v71)
-  %t28 = add nsw i32 %t26, %t27
-  store i32 %t28, ptr %v73, align 4
-  %t29 = load i32, ptr %v73, align 4
-  %t30 = mul nsw i32 %t29, 31
-  %t31 = call i32 @"??$list@$00$01@@YAHXZ"()
-  %t32 = add nsw i32 %t30, %t31
-  store i32 %t32, ptr %v73, align 4
-  %t33 = load i32, ptr %v73, align 4
-  %t34 = mul nsw i32 %t33, 31
-  %t35 = call i32 @"??$list_of@HH@@YAHHH@Z"(i32 1, i32 2)
-  %t36 = add nsw i32 %t34, %t35
-  store i32 %t36, ptr %v73, align 4
-  %t37 = load i32, ptr %v73, align 4
-  %t38 = mul nsw i32 %t37, 31
+  %t16 = call i32 @"??$twice@$S@@YAHXZ"()
+  %t17 = add nsw i32 %t15, %t16
+  store i32 %t17, ptr %v73, align 4
+  %t18 = load i32, ptr %v73, align 4
+  %t19 = mul nsw i32 %t18, 31
+  %t20 = call i32 @"??$sizes@HDN@@YAHXZ"()
+  %t21 = add nsw i32 %t19, %t20
+  store i32 %t21, ptr %v73, align 4
+  %t22 = load i32, ptr %v73, align 4
+  %t23 = mul nsw i32 %t22, 31
+  %t24 = call i32 @"??$into@$00$02@@YAHAEAY03H@Z"(ptr %v71)
+  %t25 = add nsw i32 %t23, %t24
+  store i32 %t25, ptr %v73, align 4
+  %t26 = load i32, ptr %v73, align 4
+  %t27 = mul nsw i32 %t26, 31
+  %t28 = call i32 @"??$list@$00$01@@YAHXZ"()
+  %t29 = add nsw i32 %t27, %t28
+  store i32 %t29, ptr %v73, align 4
+  %t30 = load i32, ptr %v73, align 4
+  %t31 = mul nsw i32 %t30, 31
+  %t32 = call i32 @"??$list_of@HH@@YAHHH@Z"(i32 1, i32 2)
+  %t33 = add nsw i32 %t31, %t32
+  store i32 %t33, ptr %v73, align 4
+  %t34 = load i32, ptr %v73, align 4
+  %t35 = mul nsw i32 %t34, 31
   call void @"??$counted@$00$01@Counted@@QEAA?A_PXZ"(ptr %v72, ptr sret([16 x i8]) align 8 %m0)
-  %t39 = call i64 @"lambda.14"(ptr %m0)
+  %t36 = call i64 @"lambda.14"(ptr %m0)
+  %t37 = trunc i64 %t36 to i32
+  %t38 = add nsw i32 %t35, %t37
+  call void @"??$counted@$S@Counted@@QEAA?A_PXZ"(ptr %v72, ptr sret([8 x i8]) align 8 %m1)
+  %t39 = call i64 @"lambda.15"(ptr %m1)
   %t40 = trunc i64 %t39 to i32
   %t41 = add nsw i32 %t38, %t40
-  call void @"??$counted@$S@Counted@@QEAA?A_PXZ"(ptr %v72, ptr sret([8 x i8]) align 8 %m1)
-  %t42 = call i64 @"lambda.15"(ptr %m1)
-  %t43 = trunc i64 %t42 to i32
-  %t44 = add nsw i32 %t41, %t43
-  store i32 %t44, ptr %v73, align 4
-  %t45 = load i32, ptr %v73, align 4
-  %t46 = mul nsw i32 %t45, 31
-  %t47 = call i32 @"??$called@$00$01$02@@YAHXZ"()
-  %t48 = add nsw i32 %t46, %t47
-  store i32 %t48, ptr %v73, align 4
-  %t49 = load i32, ptr %v73, align 4
-  %t50 = mul nsw i32 %t49, 31
-  %t51 = call i32 @"??$called_with@HHH@@YAHHHH@Z"(i32 1, i32 2, i32 3)
-  %t52 = add nsw i32 %t50, %t51
-  ret i32 %t52
+  store i32 %t41, ptr %v73, align 4
+  %t42 = load i32, ptr %v73, align 4
+  %t43 = mul nsw i32 %t42, 31
+  %t44 = call i32 @"??$called@$00$01$02@@YAHXZ"()
+  %t45 = add nsw i32 %t43, %t44
+  store i32 %t45, ptr %v73, align 4
+  %t46 = load i32, ptr %v73, align 4
+  %t47 = mul nsw i32 %t46, 31
+  %t48 = call i32 @"??$called_with@HHH@@YAHHHH@Z"(i32 1, i32 2, i32 3)
+  %t49 = add nsw i32 %t47, %t48
+  ret i32 %t49
 }
 
 define internal i32 @"lambda.17"(ptr %closure) {

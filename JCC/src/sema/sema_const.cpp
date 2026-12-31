@@ -55,7 +55,8 @@ enum : u8 { kWidthUnknownPlace = 6 };
 
 // How a marker among what a closure holds says that its variable was captured (above its bits' first 32).
 enum : u64 { kCapturedByCopy = 1 };
-enum : u8 { kMarkerThis = 3 };
+enum : u8 { kMarkerThis = 3, kMarkerNone = 4 };
+constexpr u32 kPackOfNone = 0x80000000;  // with a pack's declaration in Frame::decls: a lambda captured it, and it has no element
 
 // What *Eval::returned_place holds before a call whose value will do where the place is not known.
 static Value g_place_if_known;  // (only its address is used)
@@ -2917,17 +2918,51 @@ struct Opened {
     u32 outer;  // Sema::const_pack_at before this element
 };
 
+static bool holds_pack_of_none(Eval* e, u32 decl) {
+    for (u32 i = 0; e->frame != nullptr && i < e->frame->count; ++i) {
+        if (e->frame->decls[i] == (decl | kPackOfNone)) return true;
+    }
+    return false;
+}
+
 // Whether the parameter pack `decl`, of which the frame has no element, has none: not one of a function around the lambda being
 // evaluated, whose arguments are not known here, "static int n = [&] { return sum(a...); }();".
 static bool pack_has_none(Eval* e, u32 decl) {
     Sema* s = e->s;
     const Parser* p = s->p;
+    if (holds_pack_of_none(e, decl)) return true;
     u32 first = 0;
     u32 count = 0;
     u32 types = 0;
     if (param_pack_range(s, decl, e->env.inst, &first, &count, &types)) return count == 0;
     const u32* lambda = p->lambda_scopes.find(p->decls.data[decl].scope);
     return lambda == nullptr || (e->closure != 0 && canonical_type(s, e->closure).a == *lambda);
+}
+
+// Whether `decl` is a pack that the frame has the elements of: a parameter's, or one a capture list makes, "[...xs = args]".
+static bool is_frame_pack(Sema* s, u32 decl) {
+    const Decl& d = s->p->decls.data[decl];
+    return (d.flags & kDeclPack) != 0 && (d.kind == DeclKind::Param || (d.kind == DeclKind::Var && body_is_init_capture(s, decl)));
+}
+
+// Whether the pack `decl` that a capture list makes, of which the frame has no element, is made from one that has none.
+static bool made_pack_has_none(Eval* e, u32 decl) {
+    Sema* s = e->s;
+    if (holds_pack_of_none(e, decl)) return true;
+    const u32 source = made_pack_source(s, decl);
+    u32 first = 0;
+    u32 count = 0;
+    u32 types = 0;
+    if (s->p->decls.data[source].kind == DeclKind::Var) return capture_pack_count(s, source, e->env, &count) && count == 0;
+    for (u32 i = s->pack_subs.count; i-- > 0;) {
+        const PackSub& sub = s->pack_subs.data[i];
+        if (sub.param == source && sub.arg.kind == ArgKind::Pack) return pack_count(sub.arg) == 0;
+    }
+    return param_pack_range(s, source, e->env.inst, &first, &count, &types) && count == 0;
+}
+
+static bool frame_pack_has_none(Eval* e, u32 decl) {
+    return e->s->p->decls.data[decl].kind == DeclKind::Var ? made_pack_has_none(e, decl) : pack_has_none(e, decl);
 }
 
 // Opens the packs named from the first token of `pattern` to `end` (the "..."). False if there
@@ -2966,7 +3001,7 @@ static bool open_packs(Eval* e, u32 pattern, u32 end, Opened* o) {
     }
     for (u32 tok = first; tok < end && e->frame != nullptr; ++tok) {
         u32 decl = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
-        if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
+        if (decl == 0 || !is_frame_pack(s, decl)) continue;
         bool seen = false;
         for (u32 k = 0; k < o->param_count; ++k) seen = seen || o->params[k] == decl;
         if (seen) continue;
@@ -2974,7 +3009,7 @@ static bool open_packs(Eval* e, u32 pattern, u32 end, Opened* o) {
         while (at < e->frame->count && e->frame->decls[at] != decl) ++at;
         u32 n = 0;
         while (at + n < e->frame->count && e->frame->decls[at + n] == decl) ++n;
-        if (n == 0 && !pack_has_none(e, decl)) return false;
+        if (n == 0 && !frame_pack_has_none(e, decl)) return false;
         if (o->param_count == 4 || (have && n != count)) return false;
         o->params[o->param_count] = decl;
         o->param_at[o->param_count++] = at;
@@ -2987,10 +3022,15 @@ static bool open_packs(Eval* e, u32 pattern, u32 end, Opened* o) {
 
 // The `index`th element of each pack, for one reading of the pattern; pack_step_end undoes it.
 static bool pack_step_begin(Eval* e, Opened& o, u32 index) {
-    if (o.param_count != 0 && e->frame->count + o.param_count > e->frame->cap) return false;
+    if (o.param_count != 0 && e->frame->count + o.param_count + 1 > e->frame->cap) return false;
     if (o.tmpl_count != 0) pack_begin(e->s, o.tmpl, o.tmpl_count, e->env, index);
     o.outer = e->s->const_pack_at;
     e->s->const_pack_at = index + 1;
+    // (An entry of nothing between a pack's elements and the one bound here, which are of one name.)
+    if (o.param_count != 0) {
+        e->frame->decls[e->frame->count] = 0;
+        e->frame->values[e->frame->count++] = Value{};
+    }
     for (u32 k = 0; k < o.param_count; ++k) {
         // (Found again by name after those before it: eval_name reads the frame from its end.)
         e->frame->decls[e->frame->count] = o.params[k];
@@ -3013,7 +3053,7 @@ static bool is_empty_pack(Eval* e, u32 node) {
 static void pack_step_end(Eval* e, const Opened& o) {
     e->s->const_pack_at = o.outer;
     if (o.tmpl_count != 0) pack_end(e->s, o.tmpl_count);
-    if (o.param_count != 0) e->frame->count -= o.param_count;
+    if (o.param_count != 0) e->frame->count -= o.param_count + 1;
 }
 
 // An operand of a fold's operator: its value, what it is as an expression, and its node, 0 for what the operator gave for those before.
@@ -11542,6 +11582,18 @@ static void add_captured(Captures* c, u32 decl, bool by_copy, const Value& v) {
     c->slots[c->count++] = v;
 }
 
+// Pack `decl`, which has no element, captured: what the lambda's body, whose own instance does not say so, knows it by.
+static void capture_none(Captures* c, u32 decl) {
+    if (c->count + 2 > c->cap) return;
+    Value marker = make_value(decl | kPackOfNone, 64, true);
+    for (u32 i = 0; i < c->count; i += 2) {
+        if (c->slots[i].width == kMarkerNone && c->slots[i].bits == marker.bits) return;
+    }
+    marker.width = kMarkerNone;
+    c->slots[c->count++] = marker;
+    c->slots[c->count++] = {};
+}
+
 // The frame's entries from `first` to `last`, of one variable, captured. One whose value is not known
 // is left out: the lambda's body fails to read it.
 static void capture_entries(Eval* e, Captures* c, u32 first, u32 last, bool by_copy) {
@@ -11576,11 +11628,24 @@ static void capture_init(Eval* e, Captures* c, u32 decl, bool by_reference) {
     const QualType of = by_reference ? scalar_lvalue_type(e, init) : 0;
     bool ok = of != 0 ? refer_to(e, init, of, (of & kQualConst) != 0, &v, 0) : eval(e, init, &v, 0);
     if (ok && of == 0 && v.width == 0 && v.object == 0 && v.type == 0) unset_as_zero(e, init, &v, 0);
-    if (ok && by_reference && of == 0) ok = is_record_value(s, v);
+    if (ok && by_reference && of == 0) ok = is_record_value(s, v) || (v.object != 0 && array_type_of(e, init, 0) != 0);
     if (ok && !by_reference) ok = copy_captured(e, 0, &v, object_category(e, init, v));
     if (ok) add_captured(c, decl, !by_reference, v);
     e->why = why;
     e->never = never;
+}
+
+// "[...xs = init]" and "[&...xs = init]", up to token `end`: each element, one after another as fill_frame puts a parameter pack's.
+static void capture_init_pack(Eval* e, Captures* c, u32 decl, u32 end, bool by_reference) {
+    Opened o = {};
+    const u32 init = e->s->p->decls.data[decl].init;
+    if (init == 0 || !open_packs(e, init, end, &o)) return;
+    if (o.count == 0) capture_none(c, decl);
+    for (u32 i = 0; i < o.count; ++i) {
+        if (!pack_step_begin(e, o, i)) return;
+        capture_init(e, c, decl, by_reference);
+        pack_step_end(e, o);
+    }
 }
 
 // "this", or "*this" (`by_copy`).
@@ -11612,11 +11677,19 @@ static void capture_default(Eval* e, Captures* c, u32 lambda, bool by_copy) {
     const u32 end = skip_group(s, begin, p->toks.count);
     const u32 named = c->count;
     const u32 frame_count = e->frame->count;
+    // (Written in an expansion: the packs it names an element of, which is the one bound last. Any other is whole for its own expansions.)
+    u32 stepped[8] = {};
+    const u32 stepped_count = s->const_pack_at != 0 ? lambda_unexpanded_packs(s, lambda, stepped, 8) : 0;
     for (u32 first = 0, last = 0; first < frame_count; first = last) {
         const u32 decl = e->frame->decls[first];
         for (last = first + 1; last < frame_count && e->frame->decls[last] == decl;) ++last;
         const u32 name = decl < p->decls.count ? p->decls.data[decl].name : 0;  // (else a range-for's ~var)
-        bool wanted = name != 0 && !(last - first > 1 && s->const_pack_at != 0);  // (a pack being expanded around the lambda: which of its elements is meant is not known)
+        bool wanted = name != 0;
+        if (wanted && s->const_pack_at != 0 && (p->decls.data[decl].flags & kDeclPack)) {
+            bool one = false;
+            for (u32 i = 0; i < stepped_count && !one; ++i) one = stepped[i] == decl;
+            for (u32 i = one ? last : 0; i < (one ? frame_count : first) && wanted; ++i) wanted = e->frame->decls[i] != decl;
+        }
         for (u32 i = 0; wanted && i < named; i += 2) wanted = c->slots[i].width != 0 || static_cast<u32>(c->slots[i].bits) != decl;
         if (!wanted) continue;
         wanted = false;
@@ -11628,13 +11701,35 @@ static void capture_default(Eval* e, Captures* c, u32 lambda, bool by_copy) {
     }
 }
 
+// The packs of no element named in the lambda's body, whether or not it captures anything: "[] { return sum(xs...); }".
+static void capture_named_nones(Eval* e, Captures* c, u32 lambda) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 body = 0;
+    for (u32 child = p->nodes.data[lambda].first; child != 0; child = p->nodes.data[child].next) body = child;
+    if (body == 0) return;
+    const u32 begin = p->nodes.data[body].tok;
+    const u32 end = skip_group(s, begin, p->toks.count);
+    for (u32 tok = begin; tok < end; ++tok) {
+        const u32 decl = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+        if (decl == 0 || !is_frame_pack(s, decl)) continue;
+        bool held = false;
+        for (u32 i = 0; i < e->frame->count && !held; ++i) held = e->frame->decls[i] == decl;
+        // (One of a lambda inside this one is no concern of its captures.)
+        const u32* inner = held ? nullptr : p->lambda_scopes.find(p->decls.data[decl].scope);
+        if (!held && (inner == nullptr || p->nodes.data[*inner].tok < p->nodes.data[lambda].tok) && frame_pack_has_none(e, decl))
+            capture_none(c, decl);
+    }
+}
+
 // A lambda's closure, "[&Args] { return E(Fwd<A>(Args)); }": its type, and what it captures
 // from the frame, with the packs' elements bound for this reading (inside "...", each
 // lambda captures its own element), kept in a block of the cells: two cells for each, a marker
 // and then the value. The marker of a variable has its declaration and whether it is a copy
 // (kCapturedByCopy) as bits, width 0; that of a pack its parameter, width 1, and its argument's
 // type and reserved byte (the value then: its argument's value, kind as width, and reserved2 as type);
-// that of "this" the function around the lambda, width kMarkerThis. call_lambda puts them back.
+// that of "this" the function around the lambda, width kMarkerThis; that of a pack of no element its declaration
+// with kPackOfNone, width kMarkerNone. call_lambda puts them back.
 static bool lambda_value(Eval* e, u32 node, Value* out) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -11644,7 +11739,7 @@ static bool lambda_value(Eval* e, u32 node, Value* out) {
     const Node ln = p->nodes.data[node];
     const u32 end = skip_group(s, ln.tok, p->toks.count);
     Cells* cells = e->cells;
-    if (cells == nullptr || e->frame == nullptr || !tok_is(s, ln.tok, Tok::LSquare) || end == ln.tok + 2) return true;
+    if (cells == nullptr || e->frame == nullptr || !tok_is(s, ln.tok, Tok::LSquare)) return true;
     Temp temp = temp_begin(&s->scratch);
     Captures c = {};
     c.cap = 2 * (e->frame->count + 40);
@@ -11669,8 +11764,13 @@ static bool lambda_value(Eval* e, u32 node, Value* out) {
             capture_this(e, &c, name != start, node);
             continue;
         }
+        if (tok_is(s, name, Tok::Ellipsis)) {
+            const u32 made = tok_at(s, name + 1).kind == Tok::Identifier ? p->tok_ref.data[name + 1] : 0;
+            if (made != 0) capture_init_pack(e, &c, made, tok, by_reference);
+            continue;
+        }
         const u32 decl = tok_at(s, name).kind == Tok::Identifier ? p->tok_ref.data[name] : 0;
-        if (decl == 0) continue;  // ("...xs = args")
+        if (decl == 0) continue;
         const bool whole = tok == name + 2 && tok_is(s, name + 1, Tok::Ellipsis);
         if (tok != name + 1 && !whole) {
             capture_init(e, &c, decl, by_reference);
@@ -11697,6 +11797,7 @@ static bool lambda_value(Eval* e, u32 node, Value* out) {
         for (u32 i = 0; i < c.count; i += 2) has_this = has_this || c.slots[i].width == kMarkerThis;
         if (!has_this) capture_this(e, &c, false, node);
     }
+    capture_named_nones(e, &c, node);
     const u32 length = c.count + 2 * s->pack_subs.count;
     if (c.count != 0 && u64{cells->count} + length + 1 <= cells->cap) {
         const u32 base = cells->count;
@@ -11743,6 +11844,9 @@ static u32 restore_captures(Eval* e, u32 captured, Frame* frame, Value* this_val
                 frame->values[frame->count] = place;
             }
             ++frame->count;
+        } else if (marker.width == kMarkerNone && frame->count < frame->cap) {
+            frame->decls[frame->count] = static_cast<u32>(marker.bits);
+            frame->values[frame->count++] = {};
         } else if (marker.width == kMarkerThis) {
             *this_value = slots[k + 1];
             *of = static_cast<u32>(marker.bits);

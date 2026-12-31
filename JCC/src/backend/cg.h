@@ -820,6 +820,7 @@ bool is_simple_return(const FnCg* c, const Inst& inst);  // of a constant, or of
 
 // ---- constants kept in registers (cg_loop_const.cpp) ----------------------------------------------
 
+bool returns_at(const FnCg* c, u32 offset);
 void place_code(FnCg* c);  // the last block of a loop before its first, where that takes fewer jumps, and what seldom runs at the end
 
 // ---- returning at once (cg_early.cpp) -------------------------------------------------------------
@@ -850,6 +851,7 @@ void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, cons
 bool gen_x86_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const CallArg* args, u32 entry);
 u32 find_x86_intrinsic(Str name);  // `name` is what comes after "llvm.x86."; ~0: not one we generate
 // True for a call of an intrinsic that turns into a call of a library function, or may.
+bool intrinsic_traps(u32 which);  // one that ends the program there and then
 bool intrinsic_calls(FnCg* c, const CallWords* call, u32 which);
 bool intrinsic_is_plain_call(FnCg* c, const CallWords* call, u32 which);  // of memcpy, memmove or memset, all but the last argument passed
 // For a copy or fill of a few bytes, whose number is known, how many of its arguments are addresses: it is done in place, with the

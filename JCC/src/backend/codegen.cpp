@@ -1517,7 +1517,12 @@ void gen_inst(FnCg* c, u32 i, const Inst& inst) {
             break;
         case OP_CONDBR: gen_condbr(c, inst); break;
         case OP_INDIRECTBR: gen_indirectbr(c, inst); break;
-        case OP_UNREACHABLE: ud2(&c->a); break;
+        case OP_UNREACHABLE: {
+            // (A trap is not followed by another.)
+            const Inst* before = i ? &c->insts[i - 1] : nullptr;
+            if (!before || before->op != OP_CALL || !intrinsic_traps(called_intrinsic(c, reinterpret_cast<const CallWords*>(c->extra + before->a)))) ud2(&c->a);
+            break;
+        }
         case OP_CATCHSWITCH: case OP_CATCHPAD: case OP_CLEANUPPAD: case OP_CATCHRET: case OP_CLEANUPRET: gen_eh_inst(c, i, inst); break;
         default: cg_fail(c, "an instruction of kind %u", inst.op); break;
     }
@@ -1829,12 +1834,17 @@ bool goes_to(const FnCg* c, u32 target, u32 label) {
     return next && next == label;
 }
 
-// Whether a call that a handler may be for returns to `offset`.
+}  // namespace
+
+// Whether a call that a handler may be for returns to `offset`. Then nothing but what runs after it is to be there: an exception is
+// taken for one of the call that starts at the address it came from, and for none where an epilogue does.
 bool returns_at(const FnCg* c, u32 offset) {
     const EhCall *begin = c->eh_calls.data, *end = begin + c->eh_calls.count;
     const EhCall* call = std::lower_bound(begin, end, offset, [](const EhCall& x, u32 at) { return x.end < at; });
     return call != end && call->end == offset;
 }
+
+namespace {
 
 // Jumps are written with a distance of four bytes, since most go to code that is not there yet. Now that
 // all of it is, those that go less than 128 bytes get the form with one, and everything after them moves up. The code

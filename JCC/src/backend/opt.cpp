@@ -842,6 +842,29 @@ bool only_ends(const Module* m, const Function& f) {
     return true;
 }
 
+// The calls in the blocks that something leads to that is not only seldom so. (Its blocks are in an order in which only a loop goes back.)
+u32 calls_made(Opt* o, const Function& f) {
+    const Module* m = o->m;
+    const u32* extra = function_extra(m, &f);
+    const Inst* insts = m->insts.data + f.first_inst;
+    Temp temp = temp_begin(o->scratch);
+    bool* often = push_array_zero<bool>(o->scratch, f.block_count);
+    often[0] = true;
+    u32 calls = 0;
+    for (u32 b = 0; b < f.block_count; b++) {
+        if (!often[b]) continue;
+        const Block& block = m->blocks.data[f.first_block + b];
+        Inst end = insts[block.first_inst + block.inst_count - 1];
+        each_successor(extra, &end, [&](const u32* slot) { often[*slot] |= !is_seldom(end, slot); });
+        if (end.op == OP_UNREACHABLE) continue;
+        for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
+            calls += is_call(insts[i]) && !(callee_flags(o, call_words(extra, insts[i])) & SYM_INTRINSIC);
+        }
+    }
+    temp_end(temp);
+    return calls;
+}
+
 // After a function's last pass: what its callers may know of it.
 constexpr u32 MOST_PURE_BLOCKS = 32;  // of a function that is looked at for whether all it does is to make its result
 void learn(Driver* d, u32 index) {
@@ -899,6 +922,7 @@ void learn(Driver* d, u32 index) {
     info->size = size;
     info->done = 1;
     info->straight = f.block_count == 1;
+    info->calls = calls_made(o, f);
     info->of_vectors = vectors * 2 > size ? 2 : vectors * 10 > size ? 1 : 0;
     info->slots = slots < 0xFFFFFFFF ? static_cast<u32>(slots) : 0xFFFFFFFF;
     const Symbol& s = m->symbols.data[f.symbol];

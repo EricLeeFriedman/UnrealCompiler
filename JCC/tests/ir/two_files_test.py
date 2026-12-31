@@ -69,6 +69,10 @@ OWN = {
     "constant": ("constexpr int v = N;", "all_of_variable<&v>()"),
     "element": ("static int v[3] = {0, N, 5};", "all_of_variable<&v[1]>()"),
     "member": ("static struct { int a; int b; } v = {7, N};", "all_of_variable<&v.b>()"),
+    "constant_object_in_a_table": (
+        "struct Row { int a[3]; };\nconstexpr Row other = {{7, N, 5}}, v = {{7, N, 5}};\nconstexpr const int* t[] = {other.a, v.a + 1};",
+        "all_of_variable<&*(t[1] + 0)>()",
+    ),
     "unnamed_type": ("namespace { struct T { int get() const { return N; } }; }", "all_of_type<T>()"),
     "type_in_unnamed_type": ("namespace { struct S { struct T { int get() const { return N; } }; }; }", "all_of_type<S::T>()"),
     "template_of_unnamed_type": ("namespace { struct S { static int n() { return N; } }; }\ntemplate <class U> struct T { int get() const { return U::n(); } };", "all_of_type<T<S>>()"),

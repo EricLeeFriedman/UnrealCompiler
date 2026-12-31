@@ -1,0 +1,43 @@
+// A "__vectorcall" written before the first of several declarators is every one's and one written straight after a comma
+// is nothing's; a constructor, destructor and conversion function have none, whatever is written.
+float __vectorcall a(float x), b(float x);
+float c(float x), __vectorcall d(float x);
+float __vectorcall *ret(float* p), after(float x);
+typedef int __vectorcall First(int), Second(int);
+void (__vectorcall *p1)(int*), (*p2)(int*);
+struct S {
+    int n;
+    __vectorcall S(int v);
+    __vectorcall ~S();
+    __vectorcall operator int();
+    int __vectorcall m(int x), k(int x);
+};
+S::S(int v) : n(v) {}
+S::~S() {}
+S::operator int() { return n; }
+int S::m(int x) { return x + n; }
+int S::k(int x) { return x * n; }
+float a(float x) { return x + 1; }
+float b(float x) { return x + 2; }
+float c(float x) { return x + 3; }
+float d(float x) { return x + 4; }
+float* ret(float* p) { return p; }
+float after(float x) { return x + 5; }
+int one(int x) { return x + 6; }
+int __vectorcall two(int x) { return x + 7; }
+static void __vectorcall add(int* p) { *p += 1; }
+static void twice(int* p) { *p *= 2; }
+int run() {
+    float f = a(1) + b(2) * 10 + c(3) * 100 + d(4) * 1000;
+    f += *ret(&f) + after(f);
+    First* first = two;
+    Second* second = two;
+    int h = first(1) + second(2) * 100;
+    p1 = add;
+    p2 = twice;
+    p1(&h);
+    p2(&h);
+    S s(3);
+    int i = s;
+    return h * 1000 + (int)f + i * 100000 + s.m(2) * 1000000 + s.k(2) * 10000000;
+}

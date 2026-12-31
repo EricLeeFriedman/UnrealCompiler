@@ -89,37 +89,34 @@ L0:
   store i32 %t52, ptr %v47, align 4
   %t53 = zext i1 false to i8
   store i8 %t53, ptr %v48, align 1
-  %t54 = sext i32 1 to i64
-  %t55 = mul i64 %t54, 4
-  %t56 = getelementptr inbounds i8, ptr @"?first@@3UTable@@B", i64 %t55
-  %t57 = load ptr, ptr %v40, align 8
-  %t58 = icmp eq ptr %t56, %t57
-  %t59 = zext i1 %t58 to i8
-  store i8 %t59, ptr %v49, align 1
-  %t60 = load i32, ptr %v47, align 4
-  %t61 = and i32 %t60, 0
-  %t62 = or i32 %t61, 3
-  switch i32 %t62, label %L1 [
+  %t54 = load ptr, ptr %v40, align 8
+  %t55 = icmp eq ptr getelementptr inbounds (i8, ptr @"?first@@3UTable@@B", i64 4), %t54
+  %t56 = zext i1 %t55 to i8
+  store i8 %t56, ptr %v49, align 1
+  %t57 = load i32, ptr %v47, align 4
+  %t58 = and i32 %t57, 0
+  %t59 = or i32 %t58, 3
+  switch i32 %t59, label %L1 [
     i32 3, label %L2
   ]
 L2:
-  %t63 = load i32, ptr %v47, align 4
-  %t64 = add nsw i32 %t63, 512
-  store i32 %t64, ptr %v47, align 4
+  %t60 = load i32, ptr %v47, align 4
+  %t61 = add nsw i32 %t60, 512
+  store i32 %t61, ptr %v47, align 4
   br label %L1
 L1:
-  %t65 = load i32, ptr %v47, align 4
-  %t66 = mul nsw i32 %t65, 4
-  %t67 = load i8, ptr %v48, align 1
-  %t68 = trunc i8 %t67 to i1
-  %t69 = zext i1 %t68 to i32
-  %t70 = mul nsw i32 %t69, 2
-  %t71 = add nsw i32 %t66, %t70
-  %t72 = load i8, ptr %v49, align 1
-  %t73 = trunc i8 %t72 to i1
-  %t74 = zext i1 %t73 to i32
-  %t75 = add nsw i32 %t71, %t74
-  ret i32 %t75
+  %t62 = load i32, ptr %v47, align 4
+  %t63 = mul nsw i32 %t62, 4
+  %t64 = load i8, ptr %v48, align 1
+  %t65 = trunc i8 %t64 to i1
+  %t66 = zext i1 %t65 to i32
+  %t67 = mul nsw i32 %t66, 2
+  %t68 = add nsw i32 %t63, %t67
+  %t69 = load i8, ptr %v49, align 1
+  %t70 = trunc i8 %t69 to i1
+  %t71 = zext i1 %t70 to i32
+  %t72 = add nsw i32 %t68, %t71
+  ret i32 %t72
 }
 
 define linkonce_odr dso_local i32 @"??$number@$01@@YAHXZ"() comdat {

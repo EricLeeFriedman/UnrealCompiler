@@ -3236,15 +3236,16 @@ static bool starts_base(Sema* s, const Expr& item, QualType cls) {
 // Asked of its validity, "f<T>({std::declval<U>()})": whether the constructor that makes the parameter's class from the list's one
 // initializer is deleted, or not there. The list is still converted to it, and the call is then ill-formed.
 static bool list_not_constructed(Sema* s, const Expr& arg, QualType target, bool is_ref) {
-    if (s->unevaluated != 0 && s->copy_probe == 0 && arg.list_count > 1 && arg.designated == 0 && canonical_type(s, target).kind == TypeKind::Record &&
-        takes_constructors_of_base(s, target)) {
+    if (s->unevaluated != 0 && s->copy_probe == 0 && arg.list_count > 1 && arg.designated == 0 &&
+        canonical_type(s, target).kind == TypeKind::Record && takes_constructors_of_base(s, target)) {
         // (By a constructor of a base's that is deleted here.)
         Expr items[kMaxNestedItems];  // plain-data-ok: told_items fills list_count of them
         if (!told_items(s, arg, items)) return false;
         ++s->copy_probe;
         const OverloadResult made = resolve_constructor(s, target & ~kQualMask, items, arg.list_count, true, true);
         --s->copy_probe;
-        return made.kind == Overload::Chosen && made.decl != 0 && made.implicit == kImplicitNone && inherited_constructor_deleted(s, target & ~kQualMask, made.decl, made.inst);
+        return made.kind == Overload::Chosen && made.decl != 0 && made.implicit == kImplicitNone &&
+               inherited_constructor_deleted(s, target & ~kQualMask, made.decl, made.inst);
     }
     if (s->unevaluated == 0 || s->copy_probe != 0 || arg.list_count != 1 || arg.list_inner != 0 || arg.designated != 0 || is_ref || arg.type == 0 || is_unresolved(s, arg.type)) return false;
     if (canonical_type(s, arg.type).builtin == Builtin::Void || canonical_type(s, target).kind != TypeKind::Record) return false;
@@ -4734,7 +4735,8 @@ static QualType made_by_constructor_of(Sema* s, const Expr& arg, QualType param)
         if (s->p->decls.data[made.decl].scope != s->p->decls.data[def].own_scope) {
             // (Or a base's: of that base.)
             QualType path[8] = {};
-            const u32 length = inherited_constructor_path(s, held & ~kQualMask, tag_key(s, s->p->scopes.data[s->p->decls.data[made.decl].scope].owner), made.inst, path, 8);
+            const u32 length = inherited_constructor_path(s, held & ~kQualMask,
+                                                          tag_key(s, s->p->scopes.data[s->p->decls.data[made.decl].scope].owner), made.inst, path, 8);
             return length != 0 && length <= 8 ? canonical(s, path[length - 1]) & ~kQualMask : 0;
         }
     }
@@ -7420,7 +7422,9 @@ static bool declares_refused_assignment(Sema* s, QualType self) {
 
 // Whether an object of class `cls` would be made of `value`, which is of no class, by two of its constructors alike.
 bool made_by_several(Sema* s, QualType cls, const Expr& value) {
-    if (canonical_type(s, cls).kind != TypeKind::Record || value.type == 0 || is_unresolved(s, value.type) || canonical_type(s, value.type).kind == TypeKind::Record) return false;
+    if (canonical_type(s, cls).kind != TypeKind::Record || value.type == 0 || is_unresolved(s, value.type) ||
+        canonical_type(s, value.type).kind == TypeKind::Record)
+        return false;
     const OverloadResult made = resolve_constructor(s, cls, &value, 1, true, false);
     return made.kind != Overload::Chosen && made.kind != Overload::None && made.surely_ambiguous;
 }
@@ -7464,7 +7468,8 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
     const bool moves_only = deleted == 1 && can_move && !own_deleted;
     // (An object of the class that is no rvalue, or is const, is copied whether the move is there or not.)
     // (Of the class or of one derived from it, and alone in braces too.)
-    const bool alone = list && operands[1].list_count == 1 && operands[1].list_items == 0 && operands[1].list_inner == 0 && operands[1].designated == 0;
+    const bool alone =
+        list && operands[1].list_count == 1 && operands[1].list_items == 0 && operands[1].list_inner == 0 && operands[1].designated == 0;
     const Expr source = alone ? list_element(s, operands[1]) : list ? Expr{} : operands[1];
     const Type sc = source.type != 0 && !source.is_list && !is_unresolved(s, source.type) ? canonical_type(s, source.type) : Type{};
     bool of_class = sc.kind == TypeKind::Record && (canonical(s, source.type) & ~kQualMask) == self;
@@ -7561,7 +7566,8 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
             for (u32 k = 0; k < i && !apart; ++k) {
                 const Conv& x = set.list.data[i].conv[1];
                 const Conv& y = set.list.data[k].conv[1];
-                const bool of_one = (x.maker_class != 0 && x.maker_class == y.maker_class) || (list && x.list_class != 0 && x.list_class != kListAggregate && x.list_class == y.list_class);
+                const bool of_one = (x.maker_class != 0 && x.maker_class == y.maker_class) ||
+                                    (list && x.list_class != 0 && x.list_class != kListAggregate && x.list_class == y.list_class);
                 apart = of_one && x.rref == y.rref && compare_conversions(s, set.list.data[i], 1, set.list.data[k], 1) == 0;
             }
         }
@@ -7598,7 +7604,8 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
     *told = templates ? AssignmentTold::All : AssignmentTold::Refusal;
     if (out.kind == Overload::Chosen && out.implicit == kImplicitCopy && of == self && deleted != 0) out.kind = Overload::None;
     bool gone = out.kind == Overload::None && out.implicit == kImplicitCopy && of == self;
-    for (u32 i = 0; i < brought.count && of != self; ++i) gone = gone || (brought_deleted[i] && out.implicit == kImplicitCopy && brought.types[i] == of);
+    for (u32 i = 0; i < brought.count && of != self; ++i)
+        gone = gone || (brought_deleted[i] && out.implicit == kImplicitCopy && brought.types[i] == of);
     if (gone) out.kind = Overload::None;
     out.surely_none = all_told && (empty || gone);
     // (Chosen for an object that two constructors make, neither the better: weighed as any conversion is, and ill-formed then.)

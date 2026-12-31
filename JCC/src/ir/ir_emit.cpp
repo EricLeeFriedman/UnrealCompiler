@@ -550,10 +550,10 @@ struct InheritedCall {
     InheritedStep steps[8];
     u32 depth;
     Str to;
-    bool whole;         // the object has virtual bases, which are its own to make
-    u32 virtual_step;   // the last step to a virtual base, + 1; 0 if none is
-    u32 virtual_base;   //   and which of the virtual bases, in the order they are made
-    u32 virtual_part;   //   and where those are listed among the temporaries
+    bool whole;           // the object has virtual bases, which are its own to make
+    u32 virtual_step;     // the last step to a virtual base, + 1; 0 if none is
+    u32 virtual_base;     //   and which of the virtual bases, in the order they are made
+    u32 virtual_part;     //   and where those are listed among the temporaries
     bool made_elsewhere;  // the constructor is of a virtual base, and this is a part of a bigger object, which makes that: only its arguments
 };
 UC_ASSERT_PLAIN_DATA(InheritedCall);
@@ -21745,7 +21745,8 @@ static void make_virtual_bases(Emit* e, QualType type, u32 first, u32 end, Str t
     Sema* s = e->s;
     const RecordLayout* order[kMaxVbases] = {};
     u32 count = 0;
-    if (!collect_vbases(s, plain_layout(s, type), order, &count, kMaxVbases, 0)) return (void)fail(e, "an object with more virtual bases than are followed");
+    if (!collect_vbases(s, plain_layout(s, type), order, &count, kMaxVbases, 0))
+        return (void)fail(e, "an object with more virtual bases than are followed");
     for (u32 k = first; k < end && k < count && e->why == nullptr; ++k) {
         u64 offset = 0;
         if (!vbase_offset(s, plain_layout(s, type), order[k], &offset)) return (void)fail(e, "a virtual base whose place is not known");
@@ -21833,7 +21834,8 @@ static void make_after_virtual(Emit* e, InheritedCall* call) {
     const QualType type = call->steps[0].type;
     const RecordLayout* order[kMaxVbases] = {};
     u32 count = 0;
-    if (!collect_vbases(s, plain_layout(s, type), order, &count, kMaxVbases, 0)) return (void)fail(e, "an object with more virtual bases than are followed");
+    if (!collect_vbases(s, plain_layout(s, type), order, &count, kMaxVbases, 0))
+        return (void)fail(e, "an object with more virtual bases than are followed");
     for (u32 k = call->virtual_base + 1; k < count && e->why == nullptr; ++k) {
         // (The one the class's own using-declaration names inherits it. As clang has it, one between those is made as with nothing written.)
         if (call->virtual_step > 1 && call->steps[0].virtual_base == k + 1) {
@@ -22031,7 +22033,6 @@ static bool inherited_into(Emit* e, QualType type, const OverloadResult& r, cons
     }
     return false;
 }
-
 
 static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to);
 static Val statement_expr(Emit* e, u32 node);
@@ -23086,7 +23087,8 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         u64 offset = 0;
         bool down = false;
         if (from != 0 && from != (canonical(s, type) & ~kQualMask) && canonical_type(s, from).kind == TypeKind::Record &&
-            ((class_offset(s, from, canonical(s, type) & ~kQualMask, &offset, &down) && !down) || in_virtual_base(s, from, canonical(s, type) & ~kQualMask))) {
+            ((class_offset(s, from, canonical(s, type) & ~kQualMask, &offset, &down) && !down) ||
+             in_virtual_base(s, from, canonical(s, type) & ~kQualMask))) {
             const RecordLayout* whole = whole_layout(e, from);
             if (whole == nullptr) {
                 fail(e, "an object of a class that is not plain");
@@ -23107,7 +23109,8 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
             e->moving = source.category != kLvalue;
             copy_source(e, source.type, source.category, direct);
             const QualType part = canonical(s, type) & ~kQualMask;
-            copy_object(e, to, in_virtual_base(s, from, part) ? virtual_base_part(e, made, from, part) : offset_address(e, made, offset), type, false, 0);
+            copy_object(e, to, in_virtual_base(s, from, part) ? virtual_base_part(e, made, from, part) : offset_address(e, made, offset), type, false,
+                        0);
             e->moving = was;
             return;
         }

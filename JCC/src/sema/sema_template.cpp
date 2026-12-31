@@ -2958,7 +2958,9 @@ static bool written_anew(Sema* s, const TemplateInfo* ti, u32 parent, DeclKind k
     const Parser* p = s->p;
     for (u32 x = ti->first_decl; x != 0; x = s->link.data[x]) {
         const Decl& xd = p->decls.data[x];
-        if (xd.kind != DeclKind::VarTemplate || xd.target == 0 || p->scopes.data[xd.scope].kind != ScopeKind::Class || xd.parent == p->scopes.data[xd.scope].owner) continue;
+        if (xd.kind != DeclKind::VarTemplate || xd.target == 0 || p->scopes.data[xd.scope].kind != ScopeKind::Class ||
+            xd.parent == p->scopes.data[xd.scope].owner)
+            continue;
         if (member_template_specialization_inst(s, xd.target) == parent) return true;
     }
     return false;

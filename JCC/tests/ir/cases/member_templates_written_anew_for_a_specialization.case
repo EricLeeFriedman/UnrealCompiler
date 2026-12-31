@@ -1,0 +1,43 @@
+// A member template written anew for one specialization of its class template: its own partial specializations count
+// there, and those of the primary one do not.
+namespace n0 {
+template <class T> struct O { template <class U> struct I { static int f() { return 1; } }; template <class U> struct I<U*> { static int f() { return 2; } }; template <> struct I<char> { static int f() { return 3; } }; };
+template <> template <class U> struct O<int>::I { static int f() { return 100; } };
+template <> template <> struct O<int>::I<short> { static int f() { return 300; } };
+template <class T> template <class U> struct O<T>::I<U[]> { static int f() { return 4; } };
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template <class T> void go() { printf("%d %d %d %d %d | ", O<T>::template I<int>::f(), O<T>::template I<int*>::f(), O<T>::template I<char>::f(), O<T>::template I<short>::f(), O<T>::template I<int[]>::f()); }
+int run() { go<int>(); go<long>(); return 0; }
+}
+namespace n1 {
+template <class T> struct O { template <class U> static constexpr int v = 1; template <class U> static constexpr int v<U*> = 2; };
+template <> template <class U> constexpr int O<int>::v = 100;
+template <> template <> constexpr int O<int>::v<short> = 300;
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template <class T> void go() { printf("%d %d %d | ", O<T>::template v<int>, O<T>::template v<int*>, O<T>::template v<short>); }
+int run() { go<int>(); go<long>(); return 0; }
+}
+namespace n2 {
+template <class T> struct O { template <class U> struct I; template <class U> struct I<U*> { static int f() { return 2; } }; struct M { template <class U> struct K { static int f() { return 5; } }; template <class U> struct K<U*> { static int f() { return 6; } }; }; };
+template <> template <class U> struct O<int>::I<U*> { static int f() { return 200; } };
+template <> template <class U> struct O<int>::M::K { static int f() { return 7; } };
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template <class T> void go() { printf("%d %d %d | ", O<T>::template I<int*>::f(), O<T>::M::template K<int>::f(), O<T>::M::template K<int*>::f()); }
+int run() { go<int>(); go<long>(); return 0; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n0::said;
+    h = h * 31 + n1::run();
+    h = h * 31 + n1::said;
+    h = h * 31 + n2::run();
+    h = h * 31 + n2::said;
+    return static_cast<int>(h);
+}

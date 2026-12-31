@@ -16,6 +16,7 @@
 #include "base/hash_map.h"
 #include "parse/keywords.h"
 #include "pp/pp.h"
+#include "sema/warnings.h"
 
 namespace uc {
 
@@ -515,11 +516,10 @@ struct PackChange {
     u32 value;
 };
 UC_ASSERT_PLAIN_DATA(PackChange);
-// The sema warnings (kWarn bits) that are off from token `tok` on.
+// The sema warnings that are off from token `tok` on.
 struct DiagChange {
     u32 tok;
-    u64 off;
-    u64 off_more;
+    WarningSet off;
 };
 UC_ASSERT_PLAIN_DATA(DiagChange);
 
@@ -614,13 +614,10 @@ struct Parser {
     Array<u32> pragma_unused;       // the identifiers named by #pragma unused(a, b), or in an unread __if_exists statement
     Array<DiagChange> diag_changes; // #pragma clang/GCC diagnostic and MSVC warning, in token order: the warnings turned off
                                     //   after it (kWarn bits; MSVC's numbers as sema_msvc_warning has them)
-    u64 diag_off;                   // the same after the tokens taken so far, and what pushes kept
+    WarningSet diag_off;            // the same after the tokens taken so far, and what pushes kept
     u32 diag_depth;
-    u64 diag_stack[32];
-    u64 diag_off_more;              // the same of the second word (kMore bits)
-    u64 diag_stack_more[32];
-    u64 diag_error;                 // the warnings that some "#pragma clang diagnostic error" names, wherever it is
-    u64 diag_error_more;
+    WarningSet diag_stack[32];
+    WarningSet diag_error;          // the warnings that some "#pragma clang diagnostic error" names, wherever it is
     Array<PackChange> optimize_changes; // #pragma clang optimize off and MSVC's optimize("", off), in token order: 1, functions
                                     //   defined after it are not optimized (bit 0 clang's, bit 1 MSVC's)
     u32 optimize_off;               // the same after the tokens taken so far
@@ -770,9 +767,8 @@ bool parse_name_still_unfound(Parser* p, const UnfoundName& at);
 // Whether the token of a macro's expansion is written among the arguments of the macro's use.
 bool parse_token_is_argument(const Parser* p, u32 tok);
 Str parse_token_use_file(const Parser* p, u32 tok, u32* near);
-// The warnings #pragma diagnostic / #pragma warning have turned off at token `tok`, as kWarn bits.
-u64 parse_warnings_off_at(const Parser* p, u32 tok);
-u64 parse_more_warnings_off_at(const Parser* p, u32 tok);
+// The warnings #pragma diagnostic / #pragma warning have turned off at token `tok`.
+WarningSet parse_warnings_off_at(const Parser* p, u32 tok);
 
 // Whether a function defined at token `tok` is one "#pragma clang optimize off" (Unreal's UE_DISABLE_OPTIMIZATION) or
 // "#pragma optimize("", off)" says not to optimize.

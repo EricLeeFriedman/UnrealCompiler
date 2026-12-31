@@ -368,9 +368,14 @@ static const char* skip_whitespace(const char* p, u8* pending) {
     return p;
 }
 
+static void note_comment(CommentWarnings* comments, u32 at) {
+    if (comments->count < 64) comments->at[comments->count++] = at;
+}
+
 // `p` is past the //. Returns the line end that finishes the comment, or the end of the text. A
 // backslash-newline continues the comment on the next line.
-static const char* skip_line_comment(const char* p, const char* end) {
+static const char* skip_line_comment(const char* p, const char* begin, const char* end, CommentWarnings* comments) {
+    bool told = false;
     for (;;) {
         while (*p != '\n' && *p != '\r' && !(*p == 0 && p == end)) ++p;
         if (p == end) return p;
@@ -379,14 +384,25 @@ static const char* skip_line_comment(const char* p, const char* end) {
         if (*before != '\\') return p;
         ++p;
         if ((*p == '\n' || *p == '\r') && *p != p[-1]) ++p;
+        if (comments != nullptr && !told) {
+            const char* next = p;
+            while (is_hspace(*next)) ++next;
+            if (next[0] != '/' || next[1] != '/') {
+                told = true;
+                note_comment(comments, static_cast<u32>(before - begin) | kCommentGoesOn);
+            }
+        }
     }
 }
 
 // `p` is past the /*. Returns the position after the closing */, or the end of the text.
-static const char* skip_block_comment(const char* p, const char* end) {
+static const char* skip_block_comment(const char* p, const char* begin, const char* end, CommentWarnings* comments) {
+    const char* inside = p;
     for (;;) {
         while (*p != '*' && !(*p == 0 && p == end)) ++p;
         if (p == end) return p;
+        // ("/*/" closes the comment, and is not told.)
+        if (p > inside && p[-1] == '/' && p[1] != '/' && comments != nullptr) note_comment(comments, static_cast<u32>(p - 1 - begin));
         ++p;
         if (*p == '/') return p + 1;
     }
@@ -394,7 +410,7 @@ static const char* skip_block_comment(const char* p, const char* end) {
 
 // ---- the lexer ----------------------------------------------------------------------------
 
-void lex_file(Array<Token>* out, Str text) {
+void lex_file(Array<Token>* out, Str text, CommentWarnings* comments) {
     UC_CHECK(text.len < 0xFFFFFFFFull);
     UC_CHECK(text.data[text.len] == 0);
     const char* begin = text.data;
@@ -595,7 +611,7 @@ void lex_file(Array<Token>* out, Str text) {
         case '/': {
             char next = peek(c.p, &size);
             if (next == '/') {
-                const char* stop = skip_line_comment(c.p + size, end);
+                const char* stop = skip_line_comment(c.p + size, begin, end, comments);
                 if (stop != end) {
                     // The comment ends its line: the next token starts one.
                     pending |= kTokStartOfLine;
@@ -606,7 +622,7 @@ void lex_file(Array<Token>* out, Str text) {
                 continue;
             }
             if (next == '*') {
-                c.p = skip_block_comment(c.p + size, end);
+                c.p = skip_block_comment(c.p + size, begin, end, comments);
                 pending |= kTokLeadingSpace;
                 continue;
             }

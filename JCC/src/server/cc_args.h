@@ -30,8 +30,7 @@ struct CcCompile {
     Slice<Str> rest;
     u32 pack;                 // /Zp<n>; a bare /Zp is 1; 0 if none
     u32 vtordisp;             // /vd<n>: n + 1; 0 if none
-    u64 warnings;             // kWarn bits: clang's defaults, then /W and -W flags in order
-    u64 warnings_more;        // kMore bits, the same way
+    WarningSet warnings;      // clang's defaults, then /W and -W flags in order
     WarningsAsErrors as_errors;  // /WX, -Werror and -Werror=<name>
     // How clang-cl is asked to write its messages (sema/sema_messages.h, MessageOptions).
     bool absolute_paths;  // -fdiagnostics-absolute-paths, /FC

@@ -142,6 +142,8 @@ struct PpFile {
     u32* line_starts;       // offset of each line's first byte; made on first use
     u32 line_count;
     u32 node;               // in the session's file tree; 0 for text that is not a file
+    const u32* comment_warnings;  // CommentWarnings::at of its comments
+    u32 comment_warning_count;
 };
 UC_ASSERT_PLAIN_DATA(PpFile);
 
@@ -187,6 +189,7 @@ enum : u32 {
     kPpWarnExtraTokens = 4,     // -Wextra-tokens
     kPpWarnDirective = 8,       // -W#warnings
     kPpWarnPragmaMessage = 16,  // -W#pragma-messages (told by the parser, which reads the pragmas that are not the preprocessor's own)
+    kPpWarnComment = 32,        // -Wcomment
 };
 
 struct PpOptions {
@@ -327,6 +330,7 @@ struct PpContext {
     u32 line_limit;    // inside a directive's line: its end_tok; else ~0
     u32 loc_base;
     u32 search_from;   // for #include_next: the search directory after the one this file came from
+    u32 comment_next;  // the next of the file's comment warnings to say or pass over
     u8 in_pragma;      // the line being read is a #pragma passed to the output
     u8 no_expand;      // ... and its tokens are not macro expanded
 };

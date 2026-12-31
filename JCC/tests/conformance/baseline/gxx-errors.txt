@@ -51,6 +51,7 @@ conversion/reinterpret1.C
 conversion/reinterpret3.C
 conversion/to-virtual-base-1.C
 conversion/void1.C
+coroutines/pr94817.C
 cpp/pr64127.C
 cpp/pr83602.C
 cpp/string-4.C
@@ -251,6 +252,7 @@ cpp0x/nullptr31.C
 cpp0x/nullptr46.C
 cpp0x/overload3.C
 cpp0x/overloadn.C
+cpp0x/override1.C
 cpp0x/override4.C
 cpp0x/parse1.C
 cpp0x/pr31431-2.C

@@ -325,18 +325,15 @@ void put_text(Writer* w, const SemaDiag& diag) {
     for (u64 i = 0; i < diag.detail.len; ++i) w->text.push(static_cast<u8>(diag.detail.data[i]) < 0x20 ? ' ' : diag.detail.data[i]);
 }
 
-struct PpWarningBits {
-    u64 bit;
-    u64 more;
-};
 
-PpWarningBits pp_warning_bits(u32 which) {
+WarningSet pp_warning_bits(u32 which) {
     switch (which) {
-        case kPpWarnUndef: return {kWarnUndef, 0};
-        case kPpWarnMacroRedefined: return {kWarnMacroRedefined, 0};
-        case kPpWarnExtraTokens: return {kWarnExtraTokens, 0};
-        case kPpWarnDirective: return {0, kMoreWarningDirective};
-        case kPpWarnPragmaMessage: return {0, kMorePragmaMessage};
+        case kPpWarnUndef: return {{kWarnUndef}};
+        case kPpWarnMacroRedefined: return {{kWarnMacroRedefined}};
+        case kPpWarnExtraTokens: return {{kWarnExtraTokens}};
+        case kPpWarnDirective: return {{0, kMoreWarningDirective}};
+        case kPpWarnPragmaMessage: return {{0, kMorePragmaMessage}};
+        case kPpWarnComment: return {{0, 0, kThirdComment}};
         default: return {};
     }
 }
@@ -348,6 +345,7 @@ Str pp_warning_name(u32 which) {
         case kPpWarnExtraTokens: return str_lit("extra-tokens");
         case kPpWarnDirective: return str_lit("#warnings");
         case kPpWarnPragmaMessage: return str_lit("#pragma-messages");
+        case kPpWarnComment: return str_lit("comment");
         default: return Str{};
     }
 }
@@ -357,12 +355,12 @@ bool is_on(const Sema* s, const SemaDiag& diag) {
     const DiagCode code = static_cast<DiagCode>(diag.code);
     const u64 bit = sema_warning_bit(code);
     const u64 more = sema_more_warning_bit(code);
-    return diag.severity == static_cast<u8>(DiagSeverity::Warning) && ((bit == 0 && more == 0) || (s->options.warnings & bit) || (s->options.warnings_more & more));
+    const u64 third = sema_third_warning_bit(code);
+    return diag.severity == static_cast<u8>(DiagSeverity::Warning) && ((bit == 0 && more == 0 && third == 0) || warnings_any(s->options.warnings, WarningSet{{bit, more, third}}));
 }
 
 bool pp_warning_is_error(const Pp* pp, u32 index, const WarningsAsErrors& as) {
-    const PpWarningBits bits = pp_warning_bits(pp->warnings.data[index].warning);
-    return ((pp->warnings_as_errors >> index) & 1) || sema_warning_is_error(as, bits.bit, bits.more);
+    return ((pp->warnings_as_errors >> index) & 1) || sema_warning_is_error(as, pp_warning_bits(pp->warnings.data[index].warning));
 }
 
 }  // namespace
@@ -370,14 +368,13 @@ bool pp_warning_is_error(const Pp* pp, u32 index, const WarningsAsErrors& as) {
 u32 sema_warnings_as_errors(const Sema* s, const WarningsAsErrors& given) {
     // (What a "#pragma clang diagnostic error" names counts as an error in the whole file, not from the pragma on.)
     WarningsAsErrors as = given;
-    as.errors |= s->p->diag_error;
-    as.errors_more |= s->p->diag_error_more;
+    warnings_turn_on(&as.errors, s->p->diag_error);
     const Pp* pp = s->p->pp;
     u32 errors = 0;
     for (u32 i = 0; i < pp->warnings.count; ++i) errors += pp_warning_is_error(pp, i, as);
     for (u32 i = 0; i < s->diags.count; ++i) {
         const DiagCode code = static_cast<DiagCode>(s->diags.data[i].code);
-        errors += is_on(s, s->diags.data[i]) && sema_warning_is_error(as, sema_warning_bit(code), sema_more_warning_bit(code));
+        errors += is_on(s, s->diags.data[i]) && sema_warning_is_error(as, sema_warning_bits(code));
     }
     return errors;
 }
@@ -441,7 +438,7 @@ void write_parse_error(Writer* w, const ParseDiag& diag) {
 void write_sema_message(Writer* w, const SemaDiag& diag) {
     const DiagCode code = static_cast<DiagCode>(diag.code);
     const bool is_error = diag.severity == static_cast<u8>(DiagSeverity::Error);
-    const bool as_error = !is_error && sema_warning_is_error(w->options->as_errors, sema_warning_bit(code), sema_more_warning_bit(code));
+    const bool as_error = !is_error && sema_warning_is_error(w->options->as_errors, sema_warning_bits(code));
     const Place place = place_of(w->p, diag.tok);
     begin_message(w, place.loc, is_error || as_error ? Kind::Error : Kind::Warning);
     put_text(w, diag);
@@ -472,8 +469,7 @@ void write_sema_messages(Writer* w, Sema* s, bool errors) {
 // The options with what the file's own pragmas make errors: in the whole file, not from the pragma on.
 MessageOptions with_pragmas(const Parser* p, const MessageOptions& given) {
     MessageOptions options = given;
-    options.as_errors.errors |= p->diag_error;
-    options.as_errors.errors_more |= p->diag_error_more;
+    warnings_turn_on(&options.as_errors.errors, p->diag_error);
     return options;
 }
 
@@ -602,6 +598,8 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::ConstantChanged: return str_lit("constant-conversion");
         case DiagCode::LiteralChanged: return str_lit("literal-conversion");
         case DiagCode::ConstantNotExact: return str_lit("implicit-const-int-float-conversion");
+        case DiagCode::FloatPrecision: return str_lit("implicit-float-conversion");
+        case DiagCode::FloatToInteger: return str_lit("float-conversion");
         case DiagCode::LogicalOfConstant: return str_lit("constant-logical-operand");
         case DiagCode::MainReturnType: return str_lit("main-return-type");
         case DiagCode::WritableString: return str_lit("writable-strings");

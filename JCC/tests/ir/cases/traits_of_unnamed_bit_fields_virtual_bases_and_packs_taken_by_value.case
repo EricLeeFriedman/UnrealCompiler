@@ -1,0 +1,44 @@
+// An unnamed bit-field is no member of an aggregate made in parentheses, a class with a virtual
+// base is assigned without throwing where its bases and members are, and "template <class... W>
+// X(W...)" given an X and more is no copy constructor.
+class only_bits { int : 3; };
+struct none {};
+struct base {};
+struct derived : virtual base { template <class W> derived& operator=(W&&); };
+struct holds { derived d; };
+struct variadic { int n; template <class... W> variadic(W... w) : n(sizeof...(W)) {} };
+int run() {
+    variadic a(1, 2, 3);
+    variadic b(a, 4);
+    int r = b.n * 100 + a.n * 10;
+    r = r * 2 + __is_constructible(only_bits, none&&, double&&);
+    r = r * 2 + __is_nothrow_assignable(derived&, const derived&);
+    r = r * 2 + __is_nothrow_assignable(holds&, const holds&);
+    r = r * 2 + __is_constructible(variadic, variadic, int);
+    return r;
+}
+// No object of an abstract class is made, whatever copy it is given, and a const union whose
+// members have no initializers, one of them an anonymous struct, makes no default constructor.
+struct abstract_one { const int m = 3; virtual void f() = 0; };
+union unset { struct { int a; char b; }; int c; };
+struct holds_unset { const unset u; };
+int more() {
+    return __is_constructible(abstract_one, abstract_one) * 4 + __is_constructible(abstract_one, const abstract_one&) * 2 + __is_constructible(holds_unset);
+}
+// "C& operator=(C)" assigns a member or a base whatever its parameter would be copied by.
+struct by_value_assign { by_value_assign(by_value_assign&&) = default; by_value_assign& operator=(by_value_assign); };
+struct has_one { by_value_assign m; };
+struct is_one : by_value_assign {};
+int third() {
+    return __is_assignable(has_one&, const has_one&) * 4 + __is_assignable(is_one&, const is_one&) * 2 + __is_assignable(by_value_assign&, const by_value_assign&);
+}
+// A lambda's closure given for a function pointer or a bool is converted by a call: nothing trivial.
+auto plain = [](int a) noexcept { return a; };
+int fourth() {
+    using C = decltype(plain);
+    return __is_trivially_constructible(void*, C&&) * 8 + __is_trivially_constructible(const bool, C) * 4 + __is_trivially_assignable(bool&, C) * 2 + __is_constructible(void*, C&&);
+}
+// A const member of a class whose anonymous struct leaves a member unset makes no default constructor.
+struct has_anonymous { struct { int m0; }; };
+struct const_holder { const has_anonymous m; };
+int fifth() { return __is_constructible(const_holder); }

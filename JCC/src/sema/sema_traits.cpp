@@ -757,6 +757,17 @@ static u32 virtual_base_facts(Sema* s, u32 decl, u32 inst, u32 depth) {
     return taken;
 }
 
+// Whether member `c` of a class gives an initializer: a field its own, an unnamed struct or union that of a member of it.
+static bool gives_initializer(const Parser* p, u32 c) {
+    const Decl& member = p->decls.data[c];
+    if (member.kind == DeclKind::Field) return member.init != 0;
+    if (member.kind != DeclKind::Class || !(member.reserved & kClassAnonymousMember)) return false;
+    for (u32 m = member.first_child; m != 0; m = p->decls.data[m].next) {
+        if (gives_initializer(p, m)) return true;
+    }
+    return false;
+}
+
 u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[def];
@@ -896,7 +907,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
             }
             if (member.kind == DeclKind::Field && member.init != 0) facts |= kClassNonTrivialDefault;
             const Type ct = canonical_type(s, type);
-            some_given = some_given || member.init != 0;
+            some_given = some_given || gives_initializer(p, c);
             some_not_const = some_not_const || !const_throughout(s, type);
             if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) {
                 facts |= kClassReferenceOrConst | kClassDeletedDefault;
@@ -946,7 +957,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 if (inner & kClassMoveNoCopyAssign) facts |= kClassDeletedCopyAssign;
                 // (A union cannot tell which member it holds: one not copied trivially deletes its copy.)
                 if (is_union) {
-                    some_made = some_made || (inner & kClassNonTrivialDefault) != 0;
+                    some_made = some_made || (inner & kClassNonTrivialDefault) || (inner & (kClassUserCtor | kClassDefaultCtor)) == kClassUserCtor;
                     if (inner & kClassNonTrivialCopy) facts |= kClassDeletedCopy;
                     if (inner & (kClassNonTrivialCopyAssign | kClassMoveNoCopyAssign)) facts |= kClassDeletedCopyAssign;
                     // (Nor which one to end: one whose destructor is not trivial deletes its destructor, [class.dtor]/7.)
@@ -4030,14 +4041,30 @@ static Answer implicit_default_by_members(Sema* s, u32 decl, u32 inst, Why* why)
     return result;
 }
 
+// Whether class `cls` has a constructor with a requires-clause.
+static bool constrains_constructor(Sema* s, Entity cls) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& member = p->decls.data[c];
+        if (member.kind == DeclKind::Function && member.name == kNameConstructor && !(member.flags & kDeclFriend) && has_trailing_requires(s, c))
+            return true;
+    }
+    return false;
+}
+
 // Whether class `cls`, a base (`as_base`) or a member of class `user`, is made from no arguments by a constructor that this one may not call, a
-// template's too.
+// template's or a constrained one too. (`user` 0: made by nobody the class knows.)
 static bool default_barred(Sema* s, Entity cls, u32 user, bool as_base) {
-    if (!declares_constructor_template(s, cls)) return default_hidden(s, cls, user, as_base);
+    if (default_hidden(s, cls, user, as_base)) return true;
+    if (!declares_constructor_template(s, cls) && !constrains_constructor(s, cls)) return false;
     const OverloadResult r = constructors_for(s, type_record(s, cls.decl, cls.inst), nullptr, 0, false, false, true);
     if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0) return false;
     const u8 access = s->p->decls.data[r.decl].reserved & kDeclAccessMask;
-    return (access == kDeclPrivate || (access == kDeclProtected && !as_base)) && !class_may_use(s, cls, user);
+    return (access == kDeclPrivate || (access == kDeclProtected && !as_base)) && (user == 0 || !class_may_use(s, cls, user));
 }
 
 static Answer implicit_default_by_members_walk(Sema* s, u32 decl, u32 inst, Why* why) {
@@ -4085,13 +4112,13 @@ static Answer implicit_default_by_members_walk(Sema* s, u32 decl, u32 inst, Why*
             const QualType type = field ? decl_type(s, c, env) : type_record(s, tag_key(s, c), env);
             if (type == 0 || is_unresolved(s, type)) return Answer::Unknown;
             some = true;
-            some_given = some_given || p->decls.data[c].init != 0;
+            some_given = some_given || gives_initializer(p, c);
             some_not_const = some_not_const || !const_throughout(s, type);
             Entity cls = {};
             u32 inner = 0;
             if (!member_class(s, type, &cls)) continue;
             if (!class_facts(s, cls.decl, cls.inst, &inner, why, 0) || (inner & kClassUnknown)) return Answer::Unknown;
-            some_made = some_made || (inner & kClassNonTrivialDefault) != 0;
+            some_made = some_made || (inner & kClassNonTrivialDefault) || (inner & (kClassUserCtor | kClassDefaultCtor)) == kClassUserCtor;
         }
         if (some && ((some_made && !some_given) || !some_not_const)) return Answer::No;
     }
@@ -4099,7 +4126,10 @@ static Answer implicit_default_by_members_walk(Sema* s, u32 decl, u32 inst, Why*
         const Decl& member = p->decls.data[c];
         if (member.kind == DeclKind::Class && (member.reserved & kClassAnonymousMember)) {
             const Answer made = implicit_default_by_members(s, tag_key(s, c), env, why);
-            if (made == Answer::No) return Answer::No;
+            u32 inner = 0;
+            if (made == Answer::No || !class_facts(s, tag_key(s, c), env, &inner, why, 0)) return made == Answer::No ? made : Answer::Unknown;
+            // (One with a const member that has no initializer has none.)
+            if ((inner & (kClassReferenceOrConst | kClassUnknown)) == kClassReferenceOrConst) return Answer::No;
             if (made != Answer::Yes) result = Answer::Unknown;
         }
         if (member.kind != DeclKind::Field) continue;
@@ -4146,16 +4176,14 @@ static bool default_hidden(Sema* s, Entity cls, u32 user, bool as_base) {
         const Decl& member = p->decls.data[c];
         const bool is_template = member.kind == DeclKind::FunctionTemplate;
         if ((member.kind != DeclKind::Function && !is_template) || member.name != kNameConstructor || (member.flags & kDeclFriend)) continue;
-        if (is_template && member.target == 0) return false;
+        // (A template that takes nothing too is not called where one that is no template is.)
+        if (is_template) continue;
         bool takes = false;
-        for (u32 param = is_template ? p->decls.data[member.target].first_child : member.first_child; param != 0 && !takes;
-             param = p->decls.data[param].next) {
+        for (u32 param = member.first_child; param != 0 && !takes; param = p->decls.data[param].next) {
             const Decl& taken = p->decls.data[param];
             takes = taken.kind == DeclKind::Param && taken.init == 0 && !(taken.flags & kDeclPack);
         }
         if (takes) continue;
-        // (A constructor template that takes nothing may be the one that is called.)
-        if (is_template) return false;
         const u32 access = member.reserved & kDeclAccessMask;
         if ((access != kDeclPrivate && (access != kDeclProtected || as_base)) || has_trailing_requires(s, c)) return false;
         hidden = true;
@@ -4295,7 +4323,7 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
         // A default constructor of its own that is not provided, "TVector2() = default;"
         // among others: trivial where the implicit one would be. (Not one that is not public.)
         result = answer(!(facts & kClassNonTrivialDtor));
-        if (outside && result == Answer::Yes && default_hidden(s, Entity{element.a, element.d}, 0)) result = Answer::No;
+        if (outside && result == Answer::Yes && default_barred(s, Entity{element.a, element.d}, 0, false)) result = Answer::No;
         if (result == Answer::Yes && default_ambiguous(s, Entity{element.a, element.d})) result = Answer::No;
     } else if (trait == Trait::IsConstructible && (facts & kClassDefaultCtor) && !(facts & (kClassUnknown | kClassDeletedDefault | kClassDeletedDtor))) {
         // A default constructor of its own, "T() = default;" among others, unless it is not
@@ -5409,6 +5437,26 @@ static Answer moved_by_members(Sema* s, Trait trait, Entity cls, bool from_const
     return result;
 }
 
+// Whether the one operator= that class `cls` declares is "C& operator=(C)", which anybody may call.
+static bool assigned_by_value_alone(Sema* s, Entity cls) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    OwnSpecials own = {};
+    if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why) || !own_specials(s, cls, &own) || !own.by_value[1]) return false;
+    u32 found = 0;
+    for (u32 m = p->decls.data[def].first_child; m != 0; m = p->decls.data[m].next) {
+        const Decl& d = p->decls.data[m];
+        if (d.name != kNameOperatorTok + static_cast<u32>(Tok::Equal)) continue;
+        const DeclSyntax* sx = d.kind == DeclKind::Function ? syntax_or_null(s, m) : nullptr;
+        const u8 access = d.reserved & kDeclAccessMask;
+        if (sx == nullptr || (sx->extra & kSyntaxDeleted) || access == kDeclPrivate || access == kDeclProtected) return false;
+        ++found;
+    }
+    return found == 1;
+}
+
 static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls, bool from_const, bool itself) {
     const Parser* p = s->p;
     const bool assign = trait == Trait::IsAssignable || trait == Trait::IsTriviallyAssignable;
@@ -5551,6 +5599,8 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls, bool from_
                 if (made == Answer::Unknown || trivially) return Answer::Unknown;
                 all = made == Answer::Yes;
             }
+            // (The assignment is chosen whether its parameter, a C, can be made or not: that is found only where it is called.)
+            if (!all && assign && !trivially && !variant && assigned_by_value_alone(s, held)) all = true;
             if (!all) {
                 // (A no that rests on access alone is not told: the holder may be a friend.)
                 MoveDeclared theirs = {};
@@ -6652,6 +6702,22 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
     QualType t0 = canonical(s, types[0]);
     const Type c0 = type_of(s, t0);
     u32 q0 = qt_quals(t0);
+    const bool makes = trait == Trait::IsConstructible || trait == Trait::IsNothrowConstructible || trait == Trait::IsTriviallyConstructible;
+    // (No object of an abstract class is made, [class.abstract]/3, whatever is given for it.)
+    if (count == 2 && makes && c0.kind == TypeKind::Record && class_is_abstract(s, t0)) {
+        out->bits = 0;
+        return true;
+    }
+    // (A lambda given for what is no lambda is converted by a call of its conversion function: nothing trivial.)
+    if (count == 2 && (trait == Trait::IsTriviallyConstructible || trait == Trait::IsTriviallyAssignable) && !is_unresolved(s, types[1])) {
+        Type from = canonical_type(s, types[1]);
+        if (from.kind == TypeKind::LValueRef || from.kind == TypeKind::RValueRef) from = canonical_type(s, from.a);
+        const Type to = c0.kind == TypeKind::LValueRef || c0.kind == TypeKind::RValueRef ? canonical_type(s, c0.a) : c0;
+        if (from.kind == TypeKind::Closure && to.kind != TypeKind::Closure) {
+            out->bits = 0;
+            return true;
+        }
+    }
     if (count == 2 && s->access_inside == 0 && by_hidden_special(s, trait, types)) {
         out->bits = 0;
         return true;
@@ -9023,6 +9089,14 @@ int const_default_inits(Sema* s, QualType type, u32 depth) {
     }
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
+        // (Of an unnamed struct or union its members are asked; one in a union gives that a value where one of them has an initializer.)
+        if (s->p->decls.data[field].kind == DeclKind::Class) {
+            if (is_union && gives_initializer(s->p, field)) return 1;
+            const int one = is_union ? 1 : const_default_inits(s, type_record(s, tag_key(s, field), layout->inst), depth + 1);
+            if (one == 0) return 0;
+            if (one < 0) all = -1;
+            continue;
+        }
         if (s->p->decls.data[field].kind != DeclKind::Field) return -1;
         if (s->p->decls.data[field].name == 0 && canonical_type(s, decl_type(s, field, layout->inst)).kind != TypeKind::Record) continue;  // ("int : 8;" is no member)
         if (s->p->decls.data[field].init != 0) {

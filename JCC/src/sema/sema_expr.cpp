@@ -40350,10 +40350,30 @@ static u32 statement_expression_in(const Parser* p, u32 node, u32 depth) {
     return 0;
 }
 
+// The first name in the expression at `node` that stands for `decl`, or 0.
+static u32 names_declaration(const Parser* p, u32 node, u32 decl, u32 depth) {
+    if (node == 0 || depth > 32) return 0;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Name && n.ref == decl) return node;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (const u32 found = names_declaration(p, child, decl, depth + 1)) return found;
+    }
+    return 0;
+}
+
 // "[[likely]] int x;" and "int a[10] [[maybe_unused]];": the one is of statements and not of a declaration, the other here of a type.
 static void check_attribute_places(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    // (C23's "auto" deduces the type of a variable from its initializer, and no more: no parameter's or result's, no array's, and
+    // not from the variable itself.)
+    if (p->lang_c && d.tok > 1 && kw_at(s, d.tok - 1) == Kw::auto_) {
+        if (d.kind == DeclKind::Param || d.kind == DeclKind::Function || (d.kind == DeclKind::Var && tok_is(s, d.tok + 1, Tok::LSquare) && d.init != 0 && p->nodes.data[d.init].kind == NodeKind::InitList)) {  // ("auto s[] = \"text\";" is taken)
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoCannotBeWritten);
+        } else if (d.kind == DeclKind::Var && d.init != 0) {
+            if (const u32 found = names_declaration(p, d.init, decl, 0)) sema_report(s, p->nodes.data[found].tok, DiagSeverity::Error, DiagCode::AutoCannotBeWritten);
+        }
+    }
     // ("void __builtin_va_end(__builtin_va_list);" declares one of the compiler's own functions again.)
     if ((d.kind == DeclKind::Var || d.kind == DeclKind::Function) && d.name != 0 && d.name < kNameSpecial && d.tok != 0 && d.scope == 1) {
         const Str name = ident_text(s, d.name);
@@ -41881,6 +41901,10 @@ static void check_names_declared(Sema* s) {
     u8* declared = static_cast<u8*>(arena_push_zero(&s->arena, idents, 1));
     for (u32 decl = 1; decl < p->decls.count; ++decl) {
         if (p->decls.data[decl].name < idents) declared[p->decls.data[decl].name] = 1;
+    }
+    // ("sizeof(auto)", "(auto)x": C has no type to name so. Parse errors do not change that.)
+    for (u32 t = checks_begin_tokens(s); p->lang_c && t + 1 < p->toks.count; ++t) {
+        if (t != 0 && p->toks.data[t].reserved != 0 && kw_at(s, t) == Kw::auto_ && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t + 1, Tok::RParen)) sema_report(s, t, DiagSeverity::Error, DiagCode::AutoCannotBeWritten);
     }
     // (After a parse error declarations may be missing.)
     u32 end = p->toks.count;

@@ -1613,6 +1613,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FlexibleArrayInitialized: return "a flexible array member cannot be initialized here";
         case DiagCode::OffsetOfBitField: return "the offset of a bit-field cannot be computed";
         case DiagCode::NoPrototypeConvention: return "a function with no prototype cannot use this calling convention";
+        case DiagCode::AutoCannotBeWritten: return "'auto' cannot be written here in C";
         case DiagCode::FallthroughOnDeclaration: return "'fallthrough' is written on an empty statement, not on a declaration";
         case DiagCode::AttributeBeforeFriend: return "an attribute list cannot stand before 'friend' unless the friend is defined";
         case DiagCode::AlignasCannotBeWritten: return "'alignas' cannot be written on an enumeration, a typedef, a function, a parameter, a handler's variable or a bit-field";

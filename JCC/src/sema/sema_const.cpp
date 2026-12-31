@@ -2396,7 +2396,8 @@ int requirement_holds(Eval* e, const Node& r) {
     }
     if (c.d != 0 && (s->insts.data[c.d].flags & kInstAmbiguous)) return 0;
     if (r.reserved & kRequirementNamed) return 1;
-    if (p->decls.data[decl].kind == DeclKind::FunctionTemplate) return 0;
+    // ("S::s<int>" names a function, a static one, as the expression typer judges; "S::s" alone names no one.)
+    if (p->decls.data[decl].kind == DeclKind::FunctionTemplate) return tok_is(s, n.tok + 1, Tok::Less) ? as_typed() : 0;
     // (A type is no expression.)
     if (p->decls.data[decl].kind == DeclKind::Class || p->decls.data[decl].kind == DeclKind::Enum || p->decls.data[decl].kind == DeclKind::Typedef) return 0;
     if (p->decls.data[decl].kind == DeclKind::ClassTemplate || p->decls.data[decl].kind == DeclKind::AliasTemplate) return 0;

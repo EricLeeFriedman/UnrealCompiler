@@ -957,6 +957,10 @@ struct Typer {
 UC_ASSERT_PLAIN_DATA(Typer);
 // For a check of a function's statements (sema_statements.cpp): the typer of its body.
 void body_typer_begin(Sema* s, Typer* t, u32 function);
+// What an argument of such a call is (sema_expr.cpp).
+Expr builtin_argument(Typer* t, u32 node, u32 depth);
+// The arguments of a call of a function of the compiler's own (sema_builtins.cpp).
+void check_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth);
 
 // The name an unnamed class or enum gets from what is declared with it, "<unnamed-type-Table>", on Sema::arena; empty if
 // nothing is. (An unnamed class's members in a class are numbered, "<unnamed-type-$S1>".)

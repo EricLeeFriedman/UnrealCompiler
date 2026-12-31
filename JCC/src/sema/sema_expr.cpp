@@ -45030,6 +45030,13 @@ static void check_member_value(Sema* s, Typer* t, const Node& n, u32 inst) {
         const QualType reference = decl_type(s, n.ref, inst);
         if (reference != 0 && !is_unresolved(s, reference) && (canonical_type(s, reference).kind == TypeKind::LValueRef || canonical_type(s, reference).kind == TypeKind::RValueRef)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ReferenceWithoutInitializer);
     }
+    // (And "x()" or "x{}" of one that nothing can be made of without a value.)
+    if (inst != 0 && n.first == 0 && typed_for_code(t) && tok_is(s, n.extra, Tok::LParen) && !(field.flags & kDeclPack)) {
+        const QualType made = decl_type(s, n.ref, inst);
+        if (made != 0 && !is_unresolved(s, made) && canonical_type(s, made).kind == TypeKind::Record && class_not_aggregate(s, made) && std_list_element(s, made) == 0) {
+            report_no_constructor(s, t, n.tok, constructor_for(t, canonical(s, made) & ~kQualMask, 0, false, 0));
+        }
+    }
     if (p->lang_c || n.first == 0 || p->nodes.data[n.first].kind == NodeKind::Pack || (inst == 0 && (decl_is_dependent(s, n.ref) || (field.flags & kDeclTemplated))) || (field.flags & kDeclPack)) return;
     const QualType type = decl_type(s, n.ref, inst);
     if (type == 0 || is_unresolved(s, type)) return;

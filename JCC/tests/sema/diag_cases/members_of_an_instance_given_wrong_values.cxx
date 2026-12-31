@@ -9,3 +9,10 @@ void use() {
     F<int> number(0);
     F<Plain> parts(0);
 }
+struct Needs { Needs(int); };
+template<class T> struct Empty { T t; Empty() : t() {} };    // error
+void empty() {
+    Empty<Needs> bad;
+    Empty<int> number;
+    Empty<Plain> parts;
+}

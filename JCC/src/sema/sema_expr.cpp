@@ -250,7 +250,6 @@ static u32 closure_bind(Typer* t, u32 node) {
     ClosureBind bind = {};
     bind.lambda = node;
     bind.inst = t->body_inst;
-    bind.count = count;
     bind.variant = pack || own_values ? t->variant : count != 0 ? t->auto_variants[count - 1] : 0;
     bind.pack_at = pack_at;
     bind.element = around;
@@ -271,10 +270,15 @@ static u32 closure_bind(Typer* t, u32 node) {
     // variable itself.)
     u64 key = hash_u64((u64{t->body_inst} << 32) | node) ^ (u64{pack_at} * 0xD6E8FEB86659FD93ull) ^ (u64{around} * 0xA0761D6478BD642Full);
     for (u32 i = 0; i < count; ++i) {
-        bind.params[i] = t->auto_params[i];
-        bind.types[i] = canonical(s, t->auto_types[i]);
-        bind.variants[i] = t->auto_variants[i];
-        key = hash_u64(key ^ bind.params[i]) ^ bind.types[i];
+        // (Once each: one both written and deduced is there twice.)
+        bool had = false;
+        for (u32 k = 0; k < bind.count && !had; ++k) had = bind.params[k] == t->auto_params[i];
+        if (had) continue;
+        bind.params[bind.count] = t->auto_params[i];
+        bind.types[bind.count] = canonical(s, t->auto_types[i]);
+        bind.variants[bind.count] = t->auto_variants[i];
+        key = hash_u64(key ^ bind.params[bind.count]) ^ bind.types[bind.count];
+        ++bind.count;
     }
     for (u32 i = 0; i < bind.pack_count; ++i) key = hash_u64(key ^ bind.pack_param) ^ canonical(s, s->type_lists.data[bind.pack_types + i]);
     for (u32 at = bind.outer_packs; at != 0; at = s->outer_packs.data[at - 1].next) {
@@ -13574,6 +13578,14 @@ static bool report_ambiguous_conversion(Typer* t, u32 tok, const Expr& object, Q
                 return true;
             }
         }
+        // (No conversion function makes an object of its own class or of a base of it [class.conv.fct]: "operator Base&()".)
+        const Type source = canonical_type(s, object.type);
+        const Type& target = refers ? canonical_type(s, wanted.a) : wanted;
+        if (of_class && source.kind == TypeKind::Record) {
+            bool base = false;
+            Why why = Why::None;
+            if ((source.a == target.a && source.d == target.d) || (is_base_of(s, Entity{target.a, target.d}, Entity{source.a, source.d}, &base, &why, 0) && base)) return false;
+        }
         u32 inst = 0;
         const u32 fn = class_conversion_to(s, canonical(s, object.type), canonical(s, to), &inst, direct);
         return fn != 0 && report_function_access(t, tok, fn, object.type, inst);
@@ -25641,7 +25653,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     // (The outer one is noted once its result is deduced, which types this one: the variable.)
                     if (outer == nullptr && site_sx != nullptr && !(site.flags & kDeclLocal)) function = t->function;
                 }
-                if (function != 0) s->lambda_functions.put(node, function | (inside << 32));
+                if (function != 0) {
+                    s->lambda_functions.put(node, function | (inside << 32));
+                } else if (inside != 0 && site.kind == DeclKind::Var && (site.flags & kDeclLocal) &&
+                           s->lambda_functions.find(static_cast<u32>(inside)) == nullptr) {
+                    // (The one around it says what it returns, "int a = [](int v) -> int { ... [] { ... } ... }(1);", and so was not typed before.)
+                    note_in_initializer(s, node, Env{t->body_inst, t->function}, 0);
+                }
             }
             return prvalue(type_closure(s, node, t->body_inst, closure_bind(t, node)));
         }
@@ -28487,7 +28505,8 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
             int all = 1;
             if (callee.kind == NodeKind::Name && names_no_member_of_a_lambda(t, callee)) return 0;
             u32 called_name = n.first;
-            while (p->nodes.data[called_name].kind == NodeKind::Paren && p->nodes.data[called_name].first != 0) called_name = p->nodes.data[called_name].first;
+            while (p->nodes.data[called_name].kind == NodeKind::Paren && p->nodes.data[called_name].first != 0)
+                called_name = p->nodes.data[called_name].first;
             if (template_id_refused(t, p->nodes.data[called_name])) return 0;
             if (callee.kind == NodeKind::Member) all = expr_valid(t, callee.first, depth + 1);
             if (all != 0 && callee.kind == NodeKind::Member && member_qualifier_refused(t, callee)) return 0;
@@ -31327,22 +31346,45 @@ static bool in_initializer(const Parser* p, u32 var, u32 tok) {
     return tok > p->decls.data[var].tok && (next == 0 || tok < p->decls.data[next].tok);
 }
 
+// Whether `param` is a parameter of a lambda that ends before token `tok`: of one that calls what is there, as "[](auto f) { return f(1); }(...)"
+// calls the lambda it is given, and none that is around it.
+static bool of_ended_lambda(Sema* s, u32 param, u32 tok) {
+    const u32 at = s->p->decls.data[param].tok;
+    lambda_spans_fill(s);
+    u32 from = 0;
+    bool ended = false;
+    for (const LambdaSpan& span : s->lambda_spans) {
+        // (The innermost that has it.)
+        if (span.tok >= at || at >= span.close || span.tok < from) continue;
+        from = span.tok;
+        ended = span.close <= tok;
+    }
+    return ended;
+}
+
 // A typer of its own for an expression in function `fn`, as the call being read has it: in a
 // lambda with "auto" parameters or a pack of them (bind_auto_subs), and in an expansion of a
-// template's pack. For decltype's operand and noexcept's.
-static void bind_call_types(Typer* typer, u32 fn) {
+// template's pack. For decltype's operand and noexcept's. The expression is at token `tok`.
+static void bind_call_types(Typer* typer, u32 fn, u32 tok) {
     Sema* s = typer->s;
     const Parser* p = s->p;
     Typer& t = *typer;
     if (t.auto_count == 0 && t.auto_pack == 0) bind_call_inst(typer, t.env.inst);
+    // (Its own template parameters too, "[]<class T, int N>() { ... }": a lambda in its body is a class for each of their arguments.)
+    const bool own = t.own_value_count == 0;
     if (t.auto_count == 0) {
         // In a lambda with "auto" parameters, read for one call's types (bind_auto_subs): those
         // parameters are declared as that call has them, "decltype(*Data)".
         u64 variant = 0;
         for (u32 i = 0; i < s->pack_subs.count && t.auto_count < kMaxAutoBound; ++i) {
             const PackSub& sub = s->pack_subs.data[i];
-            if (p->decls.data[sub.param].kind != DeclKind::Param) continue;
-            if (sub.arg.kind != ArgKind::Type && sub.arg.kind != ArgKind::Pack) continue;
+            const DeclKind kind = p->decls.data[sub.param].kind;
+            const bool written =
+                kind == DeclKind::TemplateTypeParam || kind == DeclKind::TemplateValueParam || kind == DeclKind::TemplateTemplateParam;
+            if (kind != DeclKind::Param && !(written && own)) continue;
+            // (One of a pack of them, in an expansion of it, is not what the parameter is.)
+            if (written && ((p->decls.data[sub.param].flags & kDeclPack) != 0) != (sub.arg.kind == ArgKind::Pack)) continue;
+            if (!written && sub.arg.kind != ArgKind::Type && sub.arg.kind != ArgKind::Pack) continue;
             if (sub.arg.kind == ArgKind::Type && sub.arg.type == 0) continue;
             // (A parameter of a lambda written in the function.)
             u32 owner = p->decls.data[sub.param].parent;
@@ -31353,7 +31395,16 @@ static void bind_call_types(Typer* typer, u32 fn) {
             // (Bound again above, by a call of the same lambda of another instance, "wrap(wrap(f, 1), 1)()": the newest.)
             bool bound_again = false;
             for (u32 j = i + 1; j < s->pack_subs.count && !bound_again; ++j) bound_again = s->pack_subs.data[j].param == sub.param && s->pack_subs.data[j].arg.kind == sub.arg.kind;
-            if (bound_again) continue;
+            if (bound_again || of_ended_lambda(s, sub.param, tok)) continue;
+            if (written && (kind != DeclKind::TemplateTypeParam || sub.arg.kind == ArgKind::Pack)) {
+                bool kept = t.own_value_count == 4;
+                for (u32 k = 0; k < t.own_value_count && !kept; ++k) kept = t.own_values[k] == sub.param;
+                if (kept) continue;
+                t.own_values[t.own_value_count] = sub.param;
+                t.own_value_args[t.own_value_count++] = sub.arg;
+                variant = hash_u64(variant ^ sub.arg.value ^ (u64{sub.param} << 32));
+                continue;
+            }
             if (sub.arg.kind == ArgKind::Pack) {
                 // (Its pack, "const TArrayView<T>&... Views": each element's type, for what
                 // expands it, "decltype(Callback(Views[0]..., 0))".)
@@ -31380,7 +31431,7 @@ static void bind_call_types(Typer* typer, u32 fn) {
             t.auto_types[t.auto_count++] = sub.arg.type;
             variant = hash_u64(variant ^ canonical(s, sub.arg.type) ^ (u64{sub.param} << 32));
         }
-        if (t.auto_count != 0 || t.auto_pack != 0) t.variant = hash_u64(variant ^ 0xD6E8FEB86659FD93ull) | 1;
+        if (t.auto_count != 0 || t.auto_pack != 0 || t.own_value_count != 0) t.variant = hash_u64(variant ^ 0xD6E8FEB86659FD93ull) | 1;
         for (u32 i = 0; i < t.auto_count; ++i) t.auto_variants[i] = t.variant;
     }
     {
@@ -31708,7 +31759,7 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
         typer_begin(s, &t, fn);
     }
     // (A lambda's "auto" parameters, where its result is being deduced and it is not generated.)
-    if (fn != 0) bind_call_types(&t, fn);
+    if (fn != 0) bind_call_types(&t, fn, tok);
     // (In an expansion, "(noexcept(T(a)) && ...)": a function parameter pack named is that
     // element's parameter.)
     t.pack_at = s->const_pack_at;
@@ -31802,7 +31853,8 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         // (Or an enumerator's value.)
         const Decl& of = p->decls.data[env.of];
         const bool typed = of.kind == DeclKind::Var || of.kind == DeclKind::Decomposition || of.kind == DeclKind::Namespace ||
-                           of.kind == DeclKind::Class || of.kind == DeclKind::Enumerator || of.kind == DeclKind::Field;
+                           of.kind == DeclKind::Class || of.kind == DeclKind::Enumerator || of.kind == DeclKind::Field ||
+                           (p->lang_c && of.kind == DeclKind::Typedef);  // ("typedef char x[sizeof(((P*)0)->d)];")
         if (env.inst == 0 && !typed) return false;
         t->s = s;
         t->env = env;
@@ -31814,7 +31866,7 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         // "auto y = [q = 5]() { return q + 1; }();": typed in that lambda, as its body is.)
         if (typed_in_its_lambda(s, node, 0)) t->lambda_count = lambdas_within(s, env.of, p->nodes.data[node].tok, t->lambdas);
         // (In one with "auto" parameters being run: as below.)
-        if (of.kind == DeclKind::Var || of.kind == DeclKind::Field) bind_call_types(t, env.of);
+        if (of.kind == DeclKind::Var || of.kind == DeclKind::Field) bind_call_types(t, env.of, p->nodes.data[node].tok);
         return true;
     }
     // (In the function's own declaration the typer cannot begin: it reads the function's type.)
@@ -31835,7 +31887,7 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         t->judging = true;
         if (in_default) {
             if (typed_in_its_lambda(s, node, 0)) t->lambda_count = lambdas_within(s, fn, tok, t->lambdas);
-            if (s->pack_subs.count != 0) bind_call_types(t, fn);
+            if (s->pack_subs.count != 0) bind_call_types(t, fn, tok);
         }
         return true;
     }
@@ -31851,7 +31903,7 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         t->lambda_count = lambdas_within(s, fn, tok, t->lambdas);
     }
     // (In a lambda with "auto" parameters being run at compile time: they are of the types the call bound.)
-    bind_call_types(t, fn);
+    bind_call_types(t, fn, tok);
     // (In an expansion, "f(t...)": a function parameter pack named is that element's parameter.)
     if (s->const_pack_at != 0) t->pack_at = s->const_pack_at;
     return true;
@@ -32015,6 +32067,12 @@ void note_lambda_site(Sema* s, u32 node, Env env) {
     bool invalid = false;
     if (fn == 0) unevaluated_expr(s, node, env, &invalid);
     if (env.of == 0 || s->lambda_functions.find(node) != nullptr) return;
+    note_in_initializer(s, node, env, fn);
+}
+
+void note_in_initializer(Sema* s, u32 node, Env env, u32 fn) {
+    const Parser* p = s->p;
+    const u32 tok = p->nodes.data[node].tok;
     // (Inside other lambdas of a variable of a namespace, "auto add = [](auto a) { return [=](auto b) { return a + b; }; };": in those.)
     u32 around[kMaxLambdaDepth] = {};
     const u32 count = fn == 0 ? lambdas_around(s, tok, around) : 0;
@@ -32023,7 +32081,9 @@ void note_lambda_site(Sema* s, u32 node, Env env) {
         // meant.)
         const u64* outer = s->lambda_functions.find(around[0]);
         u32 home = outer != nullptr ? static_cast<u32>(*outer) : env.of;
-        while (home != 0 && (p->decls.data[home].kind != DeclKind::Var || (p->decls.data[home].flags & kDeclLocal))) --home;
+        while (home != 0 && p->decls.data[home].kind != DeclKind::Field &&
+               (p->decls.data[home].kind != DeclKind::Var || (p->decls.data[home].flags & kDeclLocal)))
+            --home;
         if (home != 0 && p->decls.data[home].init != 0 && p->decls.data[home].tok < p->nodes.data[around[0]].tok) env.of = home;
     }
     u64 inside = 0;
@@ -32032,7 +32092,8 @@ void note_lambda_site(Sema* s, u32 node, Env env) {
         inside = around[i];
     }
     s->lambda_functions.put(node, (fn != 0 ? fn : env.of) | (inside << 32));
-    s->argument_lambdas.put(node, kLambdaWrittenThere);
+    // (In another it is named in that one, whose calls may each make a class of it. A name by its place in the file would tell them not.)
+    if (inside == 0) s->argument_lambdas.put(node, kLambdaWrittenThere);
 }
 
 QualType unevaluated_type(Sema* s, u32 node, Env env, bool* invalid) { return unevaluated_expr(s, node, env, invalid).type; }
@@ -32324,7 +32385,7 @@ Str evaluated_function_text(Sema* s, const Node& n, Env env, Arena* arena) {
     t.env = env;
     t.function = env.of;
     t.body_inst = env.inst;
-    bind_call_types(&t, env.of);
+    bind_call_types(&t, env.of, tok);
     return lambda_pretty_function_text(&t, arena, signature);
 }
 
@@ -32731,7 +32792,7 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
     } else {
         typer_begin(s, &t, fn);
     }
-    bind_call_types(&t, fn);
+    bind_call_types(&t, fn, tok);
     if (t.lambda_count == 0 && (typed_in_its_lambda(s, *kept, 0) || names_local_variable(s, *kept, 0))) {
         // Inside a lambda, of a variable its capture list declares, "decltype(Callback(T{}, 0))"
         // of "[Callback = Forward<Func>(InCallback)]": typed in that lambda, as its body is.
@@ -32759,8 +32820,10 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
                 // a lambda that is not mutable sees const).
                 out = init_capture_declared(&t, decl, 0);
             } else if (kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field || (kind == DeclKind::Function && !(p->decls.data[decl].flags & kDeclTemplated))) {
-                // (A function, "decltype(separateTwistComponentByAxisX)*": its function type.)
-                QualType declared = expr_decl_type(s, decl, inst);
+                // (A function, "decltype(separateTwistComponentByAxisX)*": its function type. A local of a lambda, by a name of another, "decltype(l)
+                // m; decltype(m)": as the call has it.)
+                const QualType of_call = kind == DeclKind::Var ? body_lambda_local_type(&t, decl) : 0;
+                QualType declared = of_call != 0 ? of_call : expr_decl_type(s, decl, inst);
                 if (declared != 0 && !is_unresolved(s, declared)) {
                     out = declared;
                 } else if (kind == DeclKind::Var && declared != 0 &&
@@ -32893,7 +32956,7 @@ int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
     if (s->pack_subs.count != 0) {
         while (fn != 0 && s->p->decls.data[fn].kind != DeclKind::Function) fn = s->p->decls.data[fn].parent;
         const u64 before = t.variant;
-        bind_call_types(&t, fn);
+        bind_call_types(&t, fn, s->p->nodes.data[node].tok);
         if (t.variant != before) {
             const u64 made = hash_u64(before ^ t.variant) | 1;
             for (u32 i = 0; i < t.auto_count; ++i) {
@@ -41474,6 +41537,10 @@ static void check_c_flexible_init(Sema* s, u32 record, u32 list, bool allowed, u
 // The member of the structure or union `cls` named `name`, its unnamed members looked into; `direct` says it is its own.
 static u32 c_member_named(Sema* s, u32 cls, u32 name, bool* direct, u32 depth) {
     const Parser* p = s->p;
+    // ("typedef struct O O;" before "struct O { ... };": the members are the definition's.)
+    if (depth == 0) {
+        if (const u32 defined = tag_definition(s, cls); defined != 0) cls = defined;
+    }
     for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::Field && d.name == name) return child;
@@ -44792,7 +44859,10 @@ static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note,
     }
     s->trivial_asked.push(Entity{});  // (a mark: what follows was asked for this one, not another; a file asks thousands)
     const u32 asked_before = s->trivial_asked.count;
+    // (A condition is a bool, so the addresses of a block's own arrays may be met on the way.)
+    ++s->local_addresses;
     const bool evaluated = !c89 && (names_something(p, note.node, 0) || written_by_hand(s, note.node, 0)) && eval_truth_node(s, note.node, t->env, &v, &why);
+    --s->local_addresses;
     if (evaluated && v.object == 0 && v.bits == 0) {
         // (What is asked may have been worked out before: by the types that are named.)
         for (u32 tok = s->assert_at; tok < p->tok_ref.count && !tok_is(s, tok, Tok::Semi); ++tok) {
@@ -45693,6 +45763,7 @@ static void check_c_declaration(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Var && d.init != 0) {
         check_c_flexible_object(s, decl_type(s, decl, 0), d.init, home == ScopeKind::Namespace || has_specifier(s, decl, Kw::static_));
     }
+    if (d.kind == DeclKind::Typedef) check_c_negative_bound(s, decl);
     // ("typedef int A[n];" at file scope: only a block's array may have a length found as the program runs.)
     if (d.kind == DeclKind::Typedef && home == ScopeKind::Namespace) {
         const QualType type = decl_type(s, decl, 0);

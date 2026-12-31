@@ -1,0 +1,13 @@
+// An explicit specialization of a static member variable template, written inside the class with or without "static".
+struct A {
+    template <int N> static constexpr auto x = N;
+    template <> constexpr auto x<1> = 7;
+    template <> static constexpr auto x<2> = 9;
+    template <class T> static constexpr T z = T(1);
+    template <> constexpr int z<int> = 2;
+    int m;
+};
+
+static int read(const int& r) { return r; }
+
+int run() { return read(A::x<1>) * 1000 + read(A::x<2>) * 100 + read(A::x<3>) * 10 + read(A::z<int>) + int(sizeof(A)) * 10000; }

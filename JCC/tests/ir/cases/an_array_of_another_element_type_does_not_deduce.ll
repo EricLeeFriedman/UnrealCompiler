@@ -14,38 +14,22 @@ L0:
   %t0 = sext i32 3 to i64
   store i64 %t0, ptr %v51, align 8
   %t1 = load i64, ptr %v51, align 8
-  %t2 = call ptr @"??$?0$04@?$Checked@D_K@@QEAA@AEAY04$$CBD@Z"(ptr %m0, ptr @.str.0)
-  %t3 = load i64, ptr %m0, align 8
-  %t4 = call i32 @"??$Printf@_K@S@@SAHU?$Checked@D_K@@_K@Z"(i64 %t3, i64 %t1)
-  %t5 = call ptr @"??$?0$02@?$Checked@_QH@@QEAA@AEAY02$$CB_Q@Z"(ptr %m1, ptr @.str.1)
-  %t6 = load i64, ptr %m1, align 8
-  %t7 = call i32 @"??$Printf@H@S@@SAHU?$Checked@_QH@@H@Z"(i64 %t6, i32 1)
-  %t8 = mul nsw i32 %t7, 10
-  %t9 = add nsw i32 %t4, %t8
-  %t10 = call i32 (...) @"?f@@YAHZZ"(ptr @.str.2)
-  %t11 = mul nsw i32 %t10, 100
-  %t12 = add nsw i32 %t9, %t11
-  %t13 = call i32 @"??$f@$03@@YAHAEAY03$$CB_Q@Z"(ptr @.str.2)
-  %t14 = mul nsw i32 %t13, 1000
-  %t15 = add nsw i32 %t12, %t14
-  ret i32 %t15
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 @.const.0, i64 8, i1 false)
+  %t2 = load i64, ptr %m0, align 8
+  %t3 = call i32 @"??$Printf@_K@S@@SAHU?$Checked@D_K@@_K@Z"(i64 %t2, i64 %t1)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 @.const.1, i64 8, i1 false)
+  %t4 = load i64, ptr %m1, align 8
+  %t5 = call i32 @"??$Printf@H@S@@SAHU?$Checked@_QH@@H@Z"(i64 %t4, i32 1)
+  %t6 = mul nsw i32 %t5, 10
+  %t7 = add nsw i32 %t3, %t6
+  %t8 = call i32 (...) @"?f@@YAHZZ"(ptr @.str.2)
+  %t9 = mul nsw i32 %t8, 100
+  %t10 = add nsw i32 %t7, %t9
+  %t11 = call i32 @"??$f@$03@@YAHAEAY03$$CB_Q@Z"(ptr @.str.2)
+  %t12 = mul nsw i32 %t11, 1000
+  %t13 = add nsw i32 %t10, %t12
+  ret i32 %t13
 }
-
-define linkonce_odr dso_local ptr @"??$?0$04@?$Checked@D_K@@QEAA@AEAY04$$CBD@Z"(ptr %this, ptr %a0) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v26 = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v26, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load ptr, ptr %v26, align 8
-  store ptr %t2, ptr %t1, align 8
-  %t3 = load ptr, ptr %this.addr, align 8
-  ret ptr %t3
-}
-
-$"??$?0$04@?$Checked@D_K@@QEAA@AEAY04$$CBD@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$Printf@_K@S@@SAHU?$Checked@D_K@@_K@Z"(i64 %a0, i64 %a1) comdat {
 L0:
@@ -57,22 +41,6 @@ L0:
 }
 
 $"??$Printf@_K@S@@SAHU?$Checked@D_K@@_K@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$?0$02@?$Checked@_QH@@QEAA@AEAY02$$CB_Q@Z"(ptr %this, ptr %a0) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v26 = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v26, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load ptr, ptr %v26, align 8
-  store ptr %t2, ptr %t1, align 8
-  %t3 = load ptr, ptr %this.addr, align 8
-  ret ptr %t3
-}
-
-$"??$?0$02@?$Checked@_QH@@QEAA@AEAY02$$CB_Q@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$Printf@H@S@@SAHU?$Checked@_QH@@H@Z"(i64 %a0, i32 %a1) comdat {
 L0:
@@ -99,4 +67,10 @@ $"??$f@$03@@YAHAEAY03$$CB_Q@Z" = comdat any
 @.str.1 = private unnamed_addr constant [3 x i8] c"%d\00", align 1
 
 @.str.2 = private unnamed_addr constant [4 x i8] c"abc\00", align 1
+
+@.const.0 = private unnamed_addr constant <{ ptr }> <{ ptr @.str.0 }>, align 8
+
+@.const.1 = private unnamed_addr constant <{ ptr }> <{ ptr @.str.1 }>, align 8
+
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

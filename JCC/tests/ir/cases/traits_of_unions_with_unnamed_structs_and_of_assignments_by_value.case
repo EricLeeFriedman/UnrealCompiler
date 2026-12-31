@@ -1,0 +1,336 @@
+// Unnamed structs with initializers in unions, classes by value in assignments, abstract classes, lambdas given for what is no lambda, and
+// default constructors that a template or a requires-clause stands beside.
+namespace t0 {
+class B { int : 3; }; struct N {}; 
+constexpr int v = __is_constructible(B, N&&, double&&);
+}
+namespace t1 {
+struct base {}; struct D : virtual base { template <class W> D& operator=(W&&); }; 
+constexpr int v = __is_nothrow_assignable(D&, const D&);
+}
+namespace t2 {
+struct base {}; struct D : virtual base { template <class W> D& operator=(W&&); }; struct H { D d; }; 
+constexpr int v = __is_nothrow_assignable(H&, const H&);
+}
+namespace t3 {
+struct A { const int m = 3; virtual void f() = 0; }; 
+constexpr int v = __is_constructible(A, A);
+}
+namespace t4 {
+struct A { const int m = 3; virtual void f() = 0; }; 
+constexpr int v = __is_constructible(A, const A&);
+}
+namespace t5 {
+struct A { virtual void f() = 0; }; 
+constexpr int v = __is_nothrow_constructible(A, const A&) * 2 + __is_trivially_constructible(A, A);
+}
+namespace t6 {
+union U { struct { int a; char b; }; int c; }; struct H { const U u; }; 
+constexpr int v = __is_constructible(H);
+}
+namespace t7 {
+struct B { B(B&&) = default; B& operator=(B); }; struct H { B m; }; 
+constexpr int v = __is_assignable(H&, const H&);
+}
+namespace t8 {
+struct B { B(B&&) = default; B& operator=(B); }; struct H : B {}; 
+constexpr int v = __is_assignable(H&, const H&);
+}
+namespace t9 {
+struct B { B(B&&) = default; B& operator=(B); }; 
+constexpr int v = __is_assignable(B&, const B&);
+}
+namespace t10 {
+auto p = [](int a) noexcept { return a; }; using C = decltype(p); 
+constexpr int v = __is_trivially_constructible(void*, C&&);
+}
+namespace t11 {
+auto p = [](int a) noexcept { return a; }; using C = decltype(p); 
+constexpr int v = __is_trivially_constructible(const bool, C);
+}
+namespace t12 {
+auto p = [](int a) noexcept { return a; }; using C = decltype(p); 
+constexpr int v = __is_trivially_assignable(bool&, C);
+}
+namespace t13 {
+auto p = [](int a) noexcept { return a; }; using C = decltype(p); 
+constexpr int v = __is_constructible(void*, C&&);
+}
+namespace t14 {
+auto p = [](int a) noexcept { return a; }; using C = decltype(p); 
+constexpr int v = __is_trivially_constructible(C, C&&) * 2 + __is_trivially_constructible(const C&, C&&);
+}
+namespace t15 {
+struct A { struct { int m0; }; }; struct H { const A m; }; 
+constexpr int v = __is_constructible(H);
+}
+namespace t16 {
+struct A { struct { int m0 = 1; }; }; struct H { const A m; }; 
+constexpr int v = __is_constructible(H);
+}
+namespace t17 {
+struct A { struct { int m0 = 1; int k; }; }; struct H { const A m; }; 
+constexpr int v = __is_constructible(H);
+}
+namespace t18 {
+struct A { union { int m0 = 1; int k; }; }; struct H { const A m; }; 
+constexpr int v = __is_constructible(H);
+}
+namespace t19 {
+struct A { union { int m0; int k; }; int z = 2; }; struct H { const A m; }; 
+constexpr int v = __is_constructible(H);
+}
+namespace t20 {
+union W { struct { int a; }; struct { int b = 4; }; }; 
+constexpr int v = __is_constructible(W);
+}
+namespace t21 {
+union W { struct { int a; }; struct { int b = 4; }; }; struct H { W w; }; 
+constexpr int v = __is_constructible(H);
+}
+namespace t22 {
+union W { struct { const int a; }; struct { int b = 4; }; }; 
+constexpr int v = __is_constructible(W);
+}
+namespace t23 {
+union W { struct { const int a; }; struct { int b; }; }; 
+constexpr int v = __is_constructible(W);
+}
+namespace t24 {
+union W { struct { const int a; }; }; 
+constexpr int v = __is_constructible(W);
+}
+namespace t25 {
+struct K { K(int); }; union W { struct { K a; }; struct { int b = 4; }; }; 
+constexpr int v = __is_constructible(W);
+}
+namespace t26 {
+struct K { K(); }; union W { struct { K a; }; struct { int b = 4; }; }; 
+constexpr int v = __is_constructible(W);
+}
+namespace t27 {
+struct K { K(); }; union W { struct { K a; }; struct { int b; }; }; 
+constexpr int v = __is_constructible(W);
+}
+namespace t28 {
+struct S { union { struct { int a; }; struct { int b = 4; }; }; }; 
+constexpr int v = __is_constructible(S) * 2 + __is_nothrow_constructible(S);
+}
+namespace t29 {
+struct X { template <class T> X(T, int = 3); }; 
+constexpr int v = __is_constructible(X, X, int);
+}
+namespace t30 {
+struct X { template <class T> X(T, int = 3); }; 
+constexpr int v = __is_constructible(X, const X&, int);
+}
+namespace t31 {
+struct X { template <class T> X(T, int = 3); }; 
+constexpr int v = __is_constructible(X, const X&);
+}
+namespace t32 {
+struct X { X(const X&) = delete; template <class T> X(T, int = 3); }; 
+constexpr int v = __is_constructible(X, const X&);
+}
+namespace t33 {
+struct X { X(const X&) = delete; template <class T> X(T, int = 3); }; 
+constexpr int v = __is_constructible(X, X, int);
+}
+namespace t34 {
+struct X { X(); X(X&) ; template <class T> X(T, int = 3); }; 
+constexpr int v = __is_constructible(X, const X&) * 2 + __is_constructible(X, const X&, int);
+}
+namespace t35 {
+struct S { struct { const int a; }; int b; }; 
+constexpr int v = __is_constructible(S);
+}
+namespace t36 {
+struct S { struct { const int a = 3; }; int b; }; 
+constexpr int v = __is_constructible(S);
+}
+namespace t37 {
+struct S { union { const int a; int c; }; int b; }; 
+constexpr int v = __is_constructible(S);
+}
+namespace t38 {
+struct S { union { const int a; }; int b; }; 
+constexpr int v = __is_constructible(S);
+}
+namespace t39 {
+struct S { union { const int a = 2; }; int b; }; 
+constexpr int v = __is_constructible(S);
+}
+namespace t40 {
+union W { struct { const int a = 1; }; struct { int b; }; }; 
+constexpr int v = __is_constructible(W);
+}
+namespace t41 {
+union W { struct { int& a; }; }; 
+constexpr int v = __is_constructible(W);
+}
+namespace t42 {
+struct C0 { template <class... W> C0(W...); }; union C3 { C0 m2; }; 
+constexpr int v = __is_constructible(C3);
+}
+namespace t43 {
+struct C0 { template <class T = int> C0(T = 0); }; union C3 { C0 m2; int k; }; 
+constexpr int v = __is_constructible(C3);
+}
+namespace t44 {
+struct C0 { template <class... W> C0(W...); }; union C3 { int k = 1; C0 m2; }; 
+constexpr int v = __is_constructible(C3);
+}
+namespace t45 {
+struct C0 { template <class T> C0(T); C0() = default; }; union C3 { C0 m2; }; 
+constexpr int v = __is_constructible(C3) * 2 + __is_trivially_constructible(C3);
+}
+namespace t46 {
+struct C0 { C0(int); }; union C3 { C0 m2; }; 
+constexpr int v = __is_constructible(C3);
+}
+namespace t47 {
+struct C0 { C0(int); }; struct S { union { C0 m2; int k; }; }; 
+constexpr int v = __is_constructible(S);
+}
+namespace t48 {
+struct C0 { template <class... W> C0(W...); }; struct S { union { C0 m2; int k; }; }; 
+constexpr int v = __is_constructible(S);
+}
+namespace t49 {
+class C0 { C0() = default; template <class... W> C0(W...); }; 
+constexpr int v = __is_trivially_constructible(C0);
+}
+namespace t50 {
+class C0 { C0() = default; }; 
+constexpr int v = __is_trivially_constructible(C0);
+}
+namespace t51 {
+class C0 { C0() = default; public: template <class... W> C0(W...); }; 
+constexpr int v = __is_trivially_constructible(C0) * 2 + __is_constructible(C0);
+}
+namespace t52 {
+template <class V> class C1 { C1() requires (sizeof(V) == 4) = default; }; using D1 = C1<int>; 
+constexpr int v = __is_trivially_constructible(D1);
+}
+namespace t53 {
+template <class V> class C1 { C1() requires (sizeof(V) == 4) = default; }; using D1 = C1<int>; 
+constexpr int v = __is_constructible(D1);
+}
+namespace t54 {
+template <class V> class C1 { public: C1() requires (sizeof(V) == 4) = default; }; using D1 = C1<int>; union C3 { D1 m1; }; 
+constexpr int v = __is_constructible(C3) * 2 + __is_nothrow_constructible(C3);
+}
+namespace t55 {
+class C0 { C0() = default; template <class... W> C0(W...); }; struct C2 : private C0 { }; 
+constexpr int v = __is_constructible(C2) * 4 + __is_nothrow_constructible(C2) * 2 + __is_trivially_constructible(C2);
+}
+namespace t56 {
+class C0 { C0() = default; template <class... W> C0(W...); friend struct C2; }; struct C2 : private C0 { }; 
+constexpr int v = __is_constructible(C2) * 4 + __is_nothrow_constructible(C2) * 2 + __is_trivially_constructible(C2);
+}
+namespace t57 {
+class C0 { protected: C0() = default; template <class... W> C0(W...); }; struct C2 : private C0 { }; 
+constexpr int v = __is_constructible(C2) * 4 + __is_nothrow_constructible(C2) * 2 + __is_trivially_constructible(C2);
+}
+namespace t58 {
+struct C2 { }; inline auto l4 = [x = 1] { }; using C4 = decltype(l4); struct C5{ C4 m0; }; 
+constexpr int v = __is_assignable(C5&, C5);
+}
+namespace t59 {
+struct C2 { }; inline auto l4 = [x = 1] { }; using C4 = decltype(l4); struct C5{ C4 m0; void operator=(C2) ; }; 
+constexpr int v = __is_assignable(C5&, const C5&);
+}
+namespace t60 {
+struct C2 { }; struct C5{ const int m0; void operator=(C2) ; }; 
+constexpr int v = __is_assignable(C5&, C5);
+}
+namespace t61 {
+struct C2 { }; struct C5{ int& m0; void operator=(int) ; }; 
+constexpr int v = __is_assignable(C5&, const C5&);
+}
+namespace t62 {
+inline auto l4 = [] { }; union C3 { decltype(l4) m0; }; 
+constexpr int v = __is_constructible(C3);
+}
+namespace t63 {
+inline auto l4 = [x = 1] { }; 
+constexpr int v = __has_trivial_assign(decltype(l4));
+}
+namespace t64 {
+struct C2 { const int m2; ~C2() ; }; struct C5 { C2 m0; }; 
+constexpr int v = __is_trivially_constructible(C5);
+}
+union W { struct { int a; }; struct { int b = 4; }; };
+struct S { union { struct { int a; }; struct { int b = 5; int c = 6; }; }; int z = 7; };
+struct K { int k; K() : k(9) {} };
+union V { struct { K a; }; struct { int b = 4; }; };
+int made() { W w; S s; V v; S* p = new S; W q = {}; W r{}; return w.b * 100000 + s.b * 10000 + s.c * 1000 + s.z * 100 + v.b * 10 + p->c + q.b + r.b; }
+int run() {
+    unsigned h = made();
+    h = h * 5 + t0::v;
+    h = h * 5 + t1::v;
+    h = h * 5 + t2::v;
+    h = h * 5 + t3::v;
+    h = h * 5 + t4::v;
+    h = h * 5 + t5::v;
+    h = h * 5 + t6::v;
+    h = h * 5 + t7::v;
+    h = h * 5 + t8::v;
+    h = h * 5 + t9::v;
+    h = h * 5 + t10::v;
+    h = h * 5 + t11::v;
+    h = h * 5 + t12::v;
+    h = h * 5 + t13::v;
+    h = h * 5 + t14::v;
+    h = h * 5 + t15::v;
+    h = h * 5 + t16::v;
+    h = h * 5 + t17::v;
+    h = h * 5 + t18::v;
+    h = h * 5 + t19::v;
+    h = h * 5 + t20::v;
+    h = h * 5 + t21::v;
+    h = h * 5 + t22::v;
+    h = h * 5 + t23::v;
+    h = h * 5 + t24::v;
+    h = h * 5 + t25::v;
+    h = h * 5 + t26::v;
+    h = h * 5 + t27::v;
+    h = h * 5 + t28::v;
+    h = h * 5 + t29::v;
+    h = h * 5 + t30::v;
+    h = h * 5 + t31::v;
+    h = h * 5 + t32::v;
+    h = h * 5 + t33::v;
+    h = h * 5 + t34::v;
+    h = h * 5 + t35::v;
+    h = h * 5 + t36::v;
+    h = h * 5 + t37::v;
+    h = h * 5 + t38::v;
+    h = h * 5 + t39::v;
+    h = h * 5 + t40::v;
+    h = h * 5 + t41::v;
+    h = h * 5 + t42::v;
+    h = h * 5 + t43::v;
+    h = h * 5 + t44::v;
+    h = h * 5 + t45::v;
+    h = h * 5 + t46::v;
+    h = h * 5 + t47::v;
+    h = h * 5 + t48::v;
+    h = h * 5 + t49::v;
+    h = h * 5 + t50::v;
+    h = h * 5 + t51::v;
+    h = h * 5 + t52::v;
+    h = h * 5 + t53::v;
+    h = h * 5 + t54::v;
+    h = h * 5 + t55::v;
+    h = h * 5 + t56::v;
+    h = h * 5 + t57::v;
+    h = h * 5 + t58::v;
+    h = h * 5 + t59::v;
+    h = h * 5 + t60::v;
+    h = h * 5 + t61::v;
+    h = h * 5 + t62::v;
+    h = h * 5 + t63::v;
+    h = h * 5 + t64::v;
+    return h & 0xffffff;
+}

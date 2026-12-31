@@ -2223,6 +2223,16 @@ static u32 template_home(const Parser* p, u32 decl, u32 scope) {
     return home;
 }
 
+// Whether "template <>" is among the heads written before the declaration that begins at `first`.
+static bool specialized_head_before(const Parser* p, u32 first) {
+    for (u32 t = first; t > 2 && first - t < 64; --t) {
+        const Tok kind = p->toks.data[t - 1].kind;
+        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) break;
+        if (kind == Tok::Greater && p->toks.data[t - 2].kind == Tok::Less && kw_of(p->toks.data[t - 3]) == Kw::template_) return true;
+    }
+    return false;
+}
+
 // Declares what a declarator with its specifiers declares.
 u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (p->tentative != 0) return 0;
@@ -2261,7 +2271,8 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     } else if (d->is_function || (d->plain && !ds->is_friend && names_function_typedef(p, ds->type_decl))) {
         // ("typedef int F(int); F f;" declares a function f.)
         kind = DeclKind::Function;
-    } else if (ctx == DeclCtx::Class && !ds->is_static && !qualified) {
+    } else if (ctx == DeclCtx::Class && !ds->is_static && !qualified && !(d->has_template_args && specialized_head_before(p, ds->first_tok))) {
+        // ("template<> constexpr int x<1> = 1;" specializes a static member, and says "static" nowhere.)
         kind = p->property_clause != 0 && p->property_clause >= ds->first_tok ? DeclKind::Property : DeclKind::Field;
     }
     u32 name = d->name;
@@ -2434,6 +2445,10 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         if (kind != DeclKind::Field) syntax->extra |= kSyntaxVirtual;  // (of a field, "virtual int x;", it is the node of a width)
         p->virtual_names.push(name);
     }
+    // (A constructor is called by its class's name.)
+    if (ds->is_consteval)
+        p->consteval_names.push(
+            name == kNameConstructor && p->scopes.data[scope].kind == ScopeKind::Class ? p->decls.data[p->scopes.data[scope].owner].name : name);
     if (ds->is_static) syntax->extra |= kSyntaxStatic;
     // A function whose first parameter is "this T self" takes its object as that parameter, as a
     // static member does.
@@ -2496,16 +2511,6 @@ bool constructor_follows(Parser* p, u32 open) {
                    (n.kind == NameKind::Unknown && is_ident(cur(p))));
     look_end(p, mark);
     return result;
-}
-
-// Whether "template <>" is among the heads written before the declaration that begins at `first`.
-static bool specialized_head_before(const Parser* p, u32 first) {
-    for (u32 t = first; t > 2 && first - t < 64; --t) {
-        const Tok kind = p->toks.data[t - 1].kind;
-        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) break;
-        if (kind == Tok::Greater && p->toks.data[t - 2].kind == Tok::Less && kw_of(p->toks.data[t - 3]) == Kw::template_) return true;
-    }
-    return false;
 }
 
 bool at_binding(const Parser* p, const DeclSpec* ds) {
@@ -3298,11 +3303,18 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     continue;
                 case Kw::constexpr_: ds->is_constexpr = true; bump(p); continue;
                 case Kw::virtual_: ds->is_virtual = true; bump(p); continue;
+                case Kw::consteval_:
+                    ds->is_consteval = true;
+                    bump(p);
+                    continue;
                 case Kw::mutable_: case Kw::register_: case Kw::thread_local_: case Kw::thread:
                     friend_storage(p, ds);
                     bump(p);
                     continue;
-                case Kw::inline_: case Kw::consteval_: case Kw::constinit_: case Kw::forceinline: case Kw::noreturn_:
+                case Kw::inline_:
+                case Kw::constinit_:
+                case Kw::forceinline:
+                case Kw::noreturn_:
                 case Kw::extension: case Kw::const_: case Kw::volatile_: case Kw::restrict_: case Kw::unaligned:
                 case Kw::w64: case Kw::ptr32: case Kw::ptr64: case Kw::sptr: case Kw::uptr:
                 // (A calling convention first, "__stdcall int f();": it names the function's, as it does after the type.)

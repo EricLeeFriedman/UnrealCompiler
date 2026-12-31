@@ -1,0 +1,11 @@
+// "return "abc";" and "return p;" of a function that returns a class made from characters, read in constants.
+struct text { unsigned long long n; constexpr text(const char* s) : n(__builtin_strlen(s)) {} constexpr unsigned long long size() const { return n; } };
+template<class T, unsigned long long N> struct arr { T d[N]; };
+constexpr text literal() { return "abc"; }
+constexpr text local() { const char* p = "abcde"; return p; }
+constexpr text closure() { return []() -> text { return "a"; }(); }
+constexpr text a = literal();
+constexpr text b = local();
+constexpr text c = closure();
+template<const text& S> int length() { static constexpr arr<char, S.size() + 1> room{}; return sizeof(room); }
+int run() { return length<a>() * 100 + length<b>() * 10 + length<c>(); }

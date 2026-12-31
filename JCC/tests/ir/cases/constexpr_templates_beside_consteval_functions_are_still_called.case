@@ -1,0 +1,16 @@
+namespace P { template<class O, class T> constexpr auto Deref(T&& t, O* p) -> decltype((T&&)t) { return (T&&)t; } template<class O, class T> constexpr auto Deref(T&& t, ...) -> decltype(*(T&&)t) { return *(T&&)t; } }
+template<class T> struct Outer; template<class M, class O> struct Outer<M O::*> { using type = O; }; template<class T> using Outer_T = typename Outer<T>::type;
+template<class F, class... A> constexpr auto Invoke(F&& f, A&&... a) -> decltype(((F&&)f)((A&&)a...)) { return ((F&&)f)((A&&)a...); }
+template<class R, class O, class T> constexpr auto Invoke(R O::*m, T&& t) -> decltype(P::Deref<O>((T&&)t, &t).*m) { return P::Deref<O>((T&&)t, &t).*m; }
+template<class M, class T, class... A, class O = Outer_T<M>> constexpr auto Invoke(M m, T&& t, A&&... a) -> decltype((P::Deref<O>((T&&)t, &t).*m)((A&&)a...)) { return (P::Deref<O>((T&&)t, &t).*m)((A&&)a...); }
+consteval int cc(int v) { return v; } namespace Z { consteval int t(int v) { return v; } }
+struct W { int n; void go() { n += cc(2); } int two(int k) { return n * k; } virtual void vi() { n *= 3; } };
+int members() { W w; w.n = 4; W* p = &w; Invoke(&W::go, p); Invoke(&W::vi, p); Invoke(&W::go, w); return w.n * 100 + Invoke(&W::two, p, 3) + Invoke(&W::n, p); }
+// Its call of a consteval function is given a constant, so the template is no immediate function, and is run.
+consteval int twice(int v) { return v * 2; }
+template<class T> constexpr void add(T& o, int x) { const int q = 5; o += twice(q); o += x; }
+template<class T> constexpr void add_more(T& o, int x) { o += x; if (x > 1000) o += twice(static_cast<int>(sizeof(T))); }
+// Called with constants alone these are immediate functions; what they give is asked of an object made in the program.
+struct Digit { int v; template<class T> constexpr operator T() const { return static_cast<T>(v + twice(3)); } };
+int given(int n) { int o = 1; add(o, n); add_more(o, n); Digit a{n}; Digit b{n + 1}; int c = a; int d = b; return o * 100 + c * 10 + d; }
+int run() { return members() + given(7); }

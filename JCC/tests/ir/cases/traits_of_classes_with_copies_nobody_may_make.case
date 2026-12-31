@@ -1,0 +1,80 @@
+// What stands in the way of a copy: a member or base nobody may copy, also beside an assignment that takes its class by value.
+namespace t0 {
+struct A { A(); private: A(const A&); }; struct C : virtual A { }; 
+constexpr bool v = __is_constructible(C, const C&);
+}
+namespace t1 {
+struct A { A(); private: A(const A&); }; struct C : A { }; 
+constexpr bool v = __is_constructible(C, const C&);
+}
+namespace t2 {
+struct A { A(); private: A(const A&); }; struct C { A a; }; 
+constexpr bool v = __is_constructible(C, const C&);
+}
+namespace t3 {
+struct A { A(); private: A(const A&); }; struct B {}; struct C : virtual A, B { }; 
+constexpr bool v = __is_constructible(C, const C&);
+}
+namespace t4 {
+struct A { A(); private: A(const A&); }; struct B {}; struct C : A, B { }; 
+constexpr bool v = __is_constructible(C, const C&);
+}
+namespace t5 {
+struct A { A(); private: A(const A&); }; struct B {}; struct C : A, B { C& operator=(C); }; 
+constexpr bool v = __is_constructible(C, const C&);
+}
+namespace t6 {
+struct A { A(); private: A(const A&); }; struct C : A { C& operator=(C); }; 
+constexpr bool v = __is_constructible(C, const C&);
+}
+namespace t7 {
+struct A { A(); private: A(const A&); }; struct C : virtual A { C& operator=(C); }; 
+constexpr bool v = __is_constructible(C, const C&);
+}
+namespace t8 {
+struct A { A(); private: A(const A&); }; struct C : virtual A { C& operator=(int); }; 
+constexpr bool v = __is_constructible(C, const C&);
+}
+namespace t9 {
+struct A { A(); private: A(const A&) = default; }; struct C : virtual A { }; 
+constexpr bool v = __is_constructible(C, C);
+}
+namespace t10 {
+struct A { A(); private: A(const A&) = default; }; struct C : virtual A { C& operator=(int); }; 
+constexpr bool v = __is_nothrow_constructible(C, C);
+}
+namespace t11 {
+struct A { A(); private: A(const A&) = default; }; struct C : virtual A { C& operator=(C); }; 
+constexpr bool v = __is_nothrow_constructible(C, C);
+}
+namespace t12 {
+struct A { A(); private: A(const A&) = default; }; struct C { A a; C& operator=(C); }; 
+constexpr bool v = __is_constructible(C, C);
+}
+namespace t13 {
+struct A { A(); A(const A&) = delete; }; struct C { A a; C& operator=(C); }; 
+constexpr bool v = __is_constructible(C, C);
+}
+namespace t14 {
+struct A { A(); protected: A(const A&); }; struct C { A a; C& operator=(C); }; 
+constexpr bool v = __is_constructible(C, C);
+}
+int run() {
+    unsigned h = 0;
+    h = h * 3 + t0::v;
+    h = h * 3 + t1::v;
+    h = h * 3 + t2::v;
+    h = h * 3 + t3::v;
+    h = h * 3 + t4::v;
+    h = h * 3 + t5::v;
+    h = h * 3 + t6::v;
+    h = h * 3 + t7::v;
+    h = h * 3 + t8::v;
+    h = h * 3 + t9::v;
+    h = h * 3 + t10::v;
+    h = h * 3 + t11::v;
+    h = h * 3 + t12::v;
+    h = h * 3 + t13::v;
+    h = h * 3 + t14::v;
+    return h & 0xffffff;
+}

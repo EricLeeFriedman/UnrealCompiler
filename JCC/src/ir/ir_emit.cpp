@@ -791,6 +791,10 @@ struct Emit {
     const Val* call_given;       //   and its operands, worked out already: the object first if the function
     u32 call_given_count;        //   is a member that takes one, then the arguments
     bool object_given_alone;     // set for one call with call_given: it is the object, and the arguments are written
+    u32 told_node;               // the expression that made the object at `told_text`, the last that told_made was asked of
+    u32 told_length;             //   (the text itself: another object's may stand where it was in the arena)
+    char told_text[24];
+    u64 told_in;                 //   and `fn_start` of the function it is in
     Str leading;                 // set for one call: its first argument, a size, before those written (operator new)
     u32 leading_align;           //   and its second, the alignment of what is made; 0 if it is not told that
     u32 try_depth;               // how many try blocks and handlers deep what is generated is
@@ -6854,10 +6858,20 @@ static QualType referred_by(Sema* s, const Expr& of);
 Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue, bool direct);
 Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target);
 
+// The object at `text` is what the expression at `node` gives: for a call of an immediate function on it.
+static void tell_object(Emit* e, u32 node, Str text) {
+    e->told_node = text.len <= sizeof(e->told_text) ? node : 0;
+    if (e->told_node == 0) return;
+    std::memcpy(e->told_text, text.data, text.len);
+    e->told_length = static_cast<u32>(text.len);
+    e->told_in = e->fn_start;
+}
+
 // The value `v` of the expression at `node`, with whether that has just made it where it is an object of a class.
 static Val told_made(Emit* e, u32 node, Val v) {
     if (e->why != nullptr || !v.is_lvalue || v.scalar.kind != kNone || canonical_type(e->s, v.type).kind != TypeKind::Record) return v;
     v.prvalue = body_expr(&e->typer, node).category == kPrvalue;
+    tell_object(e, node, v.text);
     return v;
 }
 
@@ -14923,6 +14937,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 if (e->why != nullptr) return Val{};
                 if (given_here != nullptr) referred = given_converted(e, referred, canonical_type(s, param).a);
                 if (e->why != nullptr) return Val{};
+                if (given_here == nullptr) tell_object(e, arg, referred.text);
                 referred = referent_for(e, referred, param);
                 if (!referred.is_lvalue) {
                     // A reference to a value that is not an object yet: the value is put in a
@@ -15649,12 +15664,29 @@ static Val made_parameter(Emit* e, Val object, u32 fn, u32 inst) {
     return object;
 }
 
+static Val told_constant(Emit* e, QualType type, const Value& value);
+
 // What the member function `fn` of the object `object`, which takes no arguments and returns
 // `target`, a number or a pointer or a reference to one, or a class object, gives when called.
 Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (target == 0 || is_unresolved(s, target)) return fail(e, "a value of this type");
+    if (e->told_node != 0 && e->told_in == e->fn_start && str_eq(Str{e->told_text, e->told_length}, object.text) &&
+        is_immediate_function(s, fn, inst)) {
+        // (The call of an immediate function: worked out here with the object, as immediate_call has it. The object made for it is not used.)
+        Value value = {};
+        Why why = Why::None;
+        const DefaultSite outer = s->call_site;
+        s->call_site = DefaultSite{e->typer.env.of, e->call_site};
+        const bool known = eval_number_node(s, e->told_node, e->typer.env, &value, &why);
+        s->call_site = outer;
+        // (A value with no type is an int or another whole number as wide. A floating one is told by its type: eval_number_node takes none.)
+        const Scalar as = scalar_of(s, target);
+        const bool of_type = value.type != 0 ? !is_unresolved(s, value.type) && same_but_qualifiers(s, value.type, target)
+                                             : known && as.kind == kInt && as.bits == value.width;
+        if (value.object == 0 && of_type) return told_constant(e, target, value);
+    }
     object = made_parameter(e, object, fn, inst);
     bool by_reference = is_reference(s, target);
     QualType value_type = by_reference ? canonical_type(s, target).a : target;
@@ -20258,6 +20290,21 @@ static bool expanded_library_call(Sema* s, u32 callee) {
     return false;
 }
 
+// The constant `text` (LLVM's type and value, `size` bytes) as one of the module's own, copied to `to`.
+static void copy_constant(Emit* e, Str text, u64 size, u32 align, Str to) {
+    Module* m = e->m;
+    const u32 index = m->static_definitions.count;
+    const u64 at = arena_pos(m->scratch);
+    putf(m->scratch, "@.const.%u = private unnamed_addr constant ", index);
+    put(m->scratch, text);
+    putf(m->scratch, ", align %u\n\n", align);
+    m->static_definitions.push(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
+    m->uses_memcpy = true;
+    ensure_block(e);
+    putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %.*s, ptr align %u @.const.%u, i64 %llu, i1 false)\n", align, S(to), align, index,
+         static_cast<unsigned long long>(size));
+}
+
 // The value of the call of an immediate function at `node`, worked out here. (In a default argument the places its own default arguments
 // ask for are where the outermost call is.)
 static bool immediate_value(Emit* e, u32 node, Value* value) {
@@ -20268,6 +20315,96 @@ static bool immediate_value(Emit* e, u32 node, Value* value) {
     const bool known = scalar_node(s, node, e->typer.env, value, &why);
     s->call_site = outer;
     return known;
+}
+
+static Str node_value_text(Emit* e, QualType type, u32 node, u64 size);
+
+// An object of class `type` (or a pointer) that the immediate call at `node` gives, worked out here and copied to `to`. False if its value is
+// not told.
+static bool immediate_object(Emit* e, u32 node, QualType type, Str to) {
+    Sema* s = e->s;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (!sema_size_align(s, type, &size, &align, &why) || size == 0) return false;
+    const DefaultSite outer = s->call_site;
+    s->call_site = DefaultSite{e->typer.env.of, e->call_site};
+    const Str text = node_value_text(e, type, node, size);
+    s->call_site = outer;
+    if (text.len == 0) return false;
+    copy_constant(e, text, size, align, to);
+    return true;
+}
+
+// The constant `value` of `type`, a number.
+static Val told_constant(Emit* e, QualType type, const Value& value) {
+    const Scalar scalar = scalar_of(e->s, type);
+    if (scalar.kind != kFloat) return constant_of(e, type, value);
+    double number = 0;
+    std::memcpy(&number, &value.bits, sizeof(number));
+    Val v = {};
+    v.type = type;
+    v.scalar = scalar;
+    v.text = double_text(e->scratch, scalar.bits == 32 ? static_cast<double>(static_cast<float>(number)) : number);
+    return v;
+}
+
+// The call of an immediate function (a consteval one, or a consteval lambda's) at `node`: a constant expression, what it is given with it, so its
+// value is worked out here, and no such function is generated (as clang has it). False if its value is one we cannot work out: it is called
+// then, as any other function. `written`: it is declared consteval, not taken for one by what it calls.
+static bool immediate_call(Emit* e, u32 node, bool written, Str into, Val* made) {
+    Sema* s = e->s;
+    const Expr typed = body_expr(&e->typer, node);
+    const Scalar scalar = scalar_of(s, typed.type);
+    *made = Val{};
+    if (scalar.kind == kVoid) {
+        // (Returning nothing, it has no effect a program can see: the call is judged where it
+        // is written, "static_assert"s in it included, and leaves no code.)
+        Value nothing = {};
+        Why why = Why::None;
+        if (!written && !eval_node(s, node, e->typer.env, &nothing, &why)) return false;
+        made->type = typed.type;
+        made->scalar = Scalar{kVoid, 0, false};
+        return true;
+    }
+    if (typed.category != kPrvalue) return false;
+    Value value = {};
+    if (scalar.kind == kInt || scalar.kind == kBool) {
+        if (!immediate_value(e, node, &value)) return false;
+        *made = constant_of(e, typed.type, value);
+        return true;
+    }
+    if (scalar.kind == kFloat) {
+        const DefaultSite outer = s->call_site;
+        s->call_site = DefaultSite{e->typer.env.of, e->call_site};
+        double number = 0;
+        const bool known = eval_floating_node(s, node, e->typer.env, &number);
+        s->call_site = outer;
+        if (!known) return false;
+        std::memcpy(&value.bits, &number, sizeof(number));
+        *made = told_constant(e, typed.type, value);
+        return true;
+    }
+    const QualType type = canonical(s, typed.type) & ~kQualMask;
+    if (scalar.kind == kPointer) {
+        Val held = {};
+        held.text = temp_slot(e, 8, 8);
+        held.type = type;
+        held.scalar = scalar;
+        held.is_lvalue = true;
+        if (e->why != nullptr || !immediate_object(e, node, type, held.text)) return false;
+        *made = load(e, held);
+        return true;
+    }
+    const RecordLayout* layout = canonical_type(s, type).kind == TypeKind::Record ? plain_layout(s, type) : nullptr;
+    if (layout == nullptr) return false;
+    const Str to = into.len != 0 ? into : temp_slot(e, layout->size, layout->align);
+    if (e->why != nullptr || !immediate_object(e, node, type, to)) return false;
+    if (into.len == 0) push_temp(e, to, type);
+    made->type = typed.type;
+    made->text = to;
+    made->is_lvalue = true;
+    return true;
 }
 
 // "f(a, b)", "a.f(b)", "p->f(b)", and "a(b)" where a is an object with operator().
@@ -20813,21 +20950,9 @@ Val call_expr(Emit* e, u32 node) {
             }
         }
     }
-    if (has_specifier(s, callee, Kw::consteval_)) {
-        // A call of a consteval function is its value, worked out here: the function is never
-        // generated (as clang has it), unless its value is one we cannot work out yet.
-        QualType type = body_expr(&e->typer, node).type;
-        Scalar scalar = scalar_of(s, type);
-        Value value = {};
-        if ((scalar.kind == kInt || scalar.kind == kBool) && immediate_value(e, node, &value)) return constant_of(e, type, value);
-        if (scalar.kind == kVoid) {
-            // (Returning nothing, it has no effect a program can see: the call is judged where it
-            // is written, "static_assert"s in it included, and leaves no code.)
-            Val nothing = {};
-            nothing.type = type;
-            nothing.scalar = Scalar{kVoid, 0, false};
-            return nothing;
-        }
+    if (is_immediate_function(s, callee, callee_inst)) {
+        Val made = {};
+        if (immediate_call(e, node, has_specifier(s, callee, Kw::consteval_), into, &made)) return made;
     }
     u32 args[kMaxCallArgs] = {};
     u32 argc = 0;
@@ -20961,6 +21086,10 @@ Val operator_call(Emit* e, u32 node) {
     u32 callee_inst = 0;
     if (!body_callee(&e->typer, node, &callee, &callee_inst)) return fail(e, "an operator with no function");
     const Decl& d = p->decls.data[callee];
+    if (is_immediate_function(s, callee, callee_inst)) {
+        Val made = {};
+        if (immediate_call(e, node, has_specifier(s, callee, Kw::consteval_), into, &made)) return made;
+    }
     // The function must be the operator written: "a != b" may have been decided by an
     // operator==, with its result turned around, and that is not generated yet.
     u32 written = n.kind == NodeKind::Subscript ? u32{kNameOperatorSubscript} : kNameOperatorTok + static_cast<u32>(tok_at(s, n.tok).kind);
@@ -23144,6 +23273,41 @@ static bool inherited_into(Emit* e, QualType type, const OverloadResult& r, cons
     return false;
 }
 
+// Whether the consteval constructor `ctor` or what it is given, at `args` or by default, may ask whether it is worked out while compiling: what
+// makes the object calls something. (Not a body that only checks what it is given, with nothing assigned.)
+static bool consteval_asks(Sema* s, u32 ctor, const u32* args, u32 argc) {
+    const Parser* p = s->p;
+    for (u32 i = 0; i < argc; ++i) {
+        if (calls_something(s, args[i], 0)) return true;
+    }
+    u32 at = 0;
+    for (u32 c = p->decls.data[ctor].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Param) continue;
+        if (at++ >= argc && p->decls.data[c].init != 0 && calls_something(s, p->decls.data[c].init, 0)) return true;
+    }
+    // (Its class's members' own initializers.)
+    for (u32 c = p->decls.data[p->decls.data[ctor].parent].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::Field && p->decls.data[c].init != 0 && calls_something(s, p->decls.data[c].init, 0)) return true;
+    }
+    const u32 body = p->decls.data[ctor].init;
+    if (body == 0) return false;
+    for (u32 child = p->nodes.data[body].first; child != 0; child = p->nodes.data[child].next) {
+        const Node& n = p->nodes.data[child];
+        if (n.kind == NodeKind::MemInit) {
+            for (u32 value = n.first; value != 0; value = p->nodes.data[value].next) {
+                if (calls_something(s, value, 0)) return true;
+            }
+        } else {
+            const u32 end = skip_group(s, n.tok, p->toks.count);
+            for (u32 tok = n.tok; tok < end; ++tok) {
+                const Tok kind = tok_at(s, tok).kind;
+                if (is_assignment(kind) || kind == Tok::PlusPlus || kind == Tok::MinusMinus) return true;
+            }
+        }
+    }
+    return false;
+}
+
 static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to);
 static Val statement_expr(Emit* e, u32 node);
 
@@ -23791,6 +23955,13 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
         e->move_value = false;
         return;
     }
+    // (A consteval constructor's call is a constant expression too, what it is given with it. One given only constants that no call makes is run
+    // for the same object: "UE_LOG(..., TEXT("%d"), n)" has its format checked by one.)
+    // (A base's part too, if it is all the object's own bytes.)
+    const bool whole = !delegate && (!part || (plain_layout(s, type)->vbase_count == 0 && !(plain_layout(s, type)->flags & kLayoutEmpty)));
+    if (init != 0 && whole && has_specifier(s, r.decl, Kw::consteval_) && consteval_asks(s, r.decl, args, argc) &&
+        immediate_object(e, init, canonical(s, type) & ~kQualMask, to))
+        return;
     // (What is written in braces is evaluated in the order written, [dcl.init.list]/4.)
     const bool braced = init != 0 ? p->nodes.data[init].kind == NodeKind::InitList : e->from_no_list;
     // (What the constructor's arguments make is in no list around the object.)
@@ -24763,7 +24934,23 @@ Val cast_expr(Emit* e, u32 node) {
                 // one of the type ("static_cast<T*&>(ObjectPtr)", by "explicit operator T*&()"):
                 // what it returns; or of one that returns a value: a temporary of the type.
                 if (canonical_type(s, from).kind != TypeKind::Record) return fail(e, "a static_cast to a reference to another type");
-                Val made = referent_for(e, object, type_reference(s, typed.type, typed.category == kXvalue), true);
+                Val made = {};
+                u32 converter_inst = 0;
+                // ("static_cast<F&>(box)" with F a lambda's closure, by "operator F&()": what it returns.)
+                const u32 converter = canonical_type(s, to).kind == TypeKind::Closure
+                                          ? class_converter(s, object_bound(s, object, bound_to(s, typed.type, typed.category == kXvalue)), canonical(s, typed.type), &converter_inst, true,
+                                                            bound_to(s, typed.type, typed.category == kXvalue))
+                                          : 0;
+                const QualType target = converter != 0 ? conversion_target(s, converter, converter_inst) : 0;
+                if (target != 0 && is_reference(s, target)) {
+                    made = call_given(e, 0, converter, converter_inst, target, &object, 1, Str{});
+                    if (e->why != nullptr) return Val{};
+                    made.type = canonical(s, canonical_type(s, target).a);
+                    made.text = reference_to(e, made, to);
+                    made.is_lvalue = true;
+                } else {
+                    made = referent_for(e, object, type_reference(s, typed.type, typed.category == kXvalue), true);
+                }
                 if (e->why != nullptr) return Val{};
                 if (!made.is_lvalue) {
                     if (typed.category != kXvalue && !(qt_quals(canonical(s, typed.type)) & kQualConst)) return fail(e, "a static_cast to a reference to another type");
@@ -27148,8 +27335,8 @@ static void debug_record(DebugTypes* t, QualType record, u32 id) {
         QualType self = canonical(s, record) & ~kQualMask;
         for (u32 child = p->decls.data[layout.decl].first_child; child != 0; child = p->decls.data[child].next) {
             const Decl& cd = p->decls.data[child];
-            if (cd.kind == DeclKind::Var && !(cd.flags & kDeclTemplated) && cd.name != 0 && cd.name < kNameSpecial) {
-                // A static member.
+            if (cd.kind == DeclKind::Var && !(cd.flags & (kDeclTemplated | kDeclSpecialization)) && cd.name != 0 && cd.name < kNameSpecial) {
+                // A static member. (Not a specialization of a member template, "template <> constexpr int x<1> = 7;": clang names none.)
                 QualType var_type = decl_type(s, child, layout.inst);
                 if (var_type == 0 || is_unresolved(s, var_type)) continue;
                 u32 type_node = debug_type(t, var_type);
@@ -28483,18 +28670,7 @@ static bool constant_local(Emit* e, u32 decl, QualType type) {
     Str text = {};
     const bool made = constant_value_text(e, true, canonical(s, type) & ~kQualMask, decl, e->inst, size, reference, &text, nullptr);
     e->why = nullptr;
-    if (made) {
-        Module* m = e->m;
-        const u32 index = m->static_definitions.count;
-        const u64 at = arena_pos(m->scratch);
-        putf(m->scratch, "@.const.%u = private unnamed_addr constant ", index);
-        put(m->scratch, text);
-        putf(m->scratch, ", align %u\n\n", align);
-        m->static_definitions.push(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
-        m->uses_memcpy = true;
-        ensure_block(e);
-        putf(e->out, "  call void @llvm.memcpy.p0.p0.i64(ptr align %u %%v%u, ptr align %u @.const.%u, i64 %llu, i1 false)\n", align, decl, align, index, static_cast<unsigned long long>(size));
-    }
+    if (made) copy_constant(e, text, size, align, kept_text(e, "%%v%u", decl));
     return made;
 }
 
@@ -29164,6 +29340,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             if (e->why == nullptr && object.is_lvalue) object = load(e, object);
             if (e->why != nullptr) return;
         }
+        tell_object(e, init, object.text);
         object = referent_for(e, object, type, direct);
         if (e->why != nullptr) return;
         bool number_held = false;
@@ -35822,11 +35999,9 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
     if (object_node == 0) {
         QualType called = body_expr(&e->typer, n.first).type;
         const Type cc = called != 0 ? canonical_type(s, called) : Type{};
-        if (cc.kind == TypeKind::Closure && lambda_is_consteval(s, cc.a)) {
-            QualType type = body_expr(&e->typer, node).type;
-            Scalar scalar = scalar_of(s, type);
-            Value value = {};
-            if ((scalar.kind == kInt || scalar.kind == kBool) && immediate_value(e, node, &value)) return constant_of(e, type, value);
+        if (cc.kind == TypeKind::Closure && is_immediate_lambda(s, cc.a, cc.d)) {
+            Val made = {};
+            if (immediate_call(e, node, lambda_is_consteval(s, cc.a), into, &made)) return made;
         }
     }
     // (The closure first: a lambda called where it is written is made, and generated, here.)
@@ -40792,6 +40967,19 @@ static Str object_value_text(Emit* e, const Value& object, u64 size) {
     ConstString* addresses = push_array_zero<ConstString>(e->scratch, cap);
     u32 count = 0;
     if (!constant_object_image(e->s, object, image.bytes, size, e->scratch, addresses, cap, &count) || !image_sunk(e, &image, addresses, count, 0)) return Str{};
+    return image_text(e, &image);
+}
+
+// The constant an object of `type` (`size` bytes) is that expression or list `node` makes, as LLVM's type and value in e->scratch. Empty if a
+// part of it is not known here.
+static Str node_value_text(Emit* e, QualType type, u32 node, u64 size) {
+    if (size > (1u << 22) || casts_to_a_virtual_base(e, node, 0)) return Str{};
+    ConstImage image = {};
+    image.size = size;
+    image.bytes = push_array_zero<u8>(e->scratch, size);
+    image.address_at.init(e->scratch, 16);
+    image.address_of.init(e->scratch, 16);
+    if (!image_evaluated(e, &image, type, node, 0)) return Str{};
     return image_text(e, &image);
 }
 

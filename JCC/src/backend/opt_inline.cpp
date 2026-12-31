@@ -539,10 +539,15 @@ bool opt_inline(Opt* o, const View& in, Body* out, Operand* personality) {
     Array<u32> order = {};
     order.init(o->scratch, in.block_count);
     order_blocks(o, in, &order);
+    // The blocks that something leads to that is not only seldom so.
+    bool* often = push_array_zero<bool>(o->scratch, in.block_count);
+    often[0] = true;
     u32 size = in.inst_count, slots = 0, taken_in = 0;
     for (u32 b : order) {
         const Block& block = in.blocks[b];
-        bool cold = block_end(in, b).op == OP_UNREACHABLE;
+        const Inst& end = block_end(in, b);
+        if (often[b]) each_successor(in.extra, &end, [&](const u32* slot) { often[*slot] |= !is_seldom(end, slot); });
+        const bool cold = !often[b] || end.op == OP_UNREACHABLE;
         for (u32 i = block.first_inst; i < block.first_inst + block.inst_count; i++) {
             const Inst& inst = in.insts[i];
             u32 callee = 0;

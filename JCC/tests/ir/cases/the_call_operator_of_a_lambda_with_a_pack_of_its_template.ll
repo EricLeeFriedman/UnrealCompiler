@@ -351,7 +351,7 @@ L0:
   %t3 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t4 = load i32, ptr %t3, align 4
   %t5 = icmp sgt i32 %t2, %t4
-  br i1 %t5, label %L1, label %L3
+  br i1 %t5, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
   call void @_Init_thread_header(ptr @"?$TSS0@?1???$?0V<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV0?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@$$QEAUSend@@H@Z@@Fun@@QEAA@V<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV2?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P85@EAAXU1@HI@Z@Z@$$QEAUSend@@H@Z@@Z@4HA")
   %t6 = load atomic i32, ptr @"?$TSS0@?1???$?0V<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV0?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@$$QEAUSend@@H@Z@@Fun@@QEAA@V<lambda_1>@?1???$applyAsync@AEAV<lambda_1>@?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P83@EAAXUFun@@HI@Z@Z@USend@@@?$H@$$A6AX$$QEAUFun@@$$QEAH$$QEAI@ZJH@@SAXAEAV2?1???$wrap@$$A6AHJH@ZURO@@UFun@@HI@ES@@SAHPEAURO@@P85@EAAXU1@HI@Z@Z@$$QEAUSend@@H@Z@@Z@4HA" unordered, align 4

@@ -11,7 +11,7 @@ L0:
   %t3 = xor i1 %t2, true
   %t4 = zext i1 %t3 to i32
   %t5 = icmp ne i32 %t4, 0
-  br i1 %t5, label %L1, label %L2
+  br i1 %t5, label %L1, label %L2, !prof !{!"branch_weights", i32 2000, i32 1}
 L1:
   %t6 = load i32, ptr %v11, align 4
   %t7 = mul nsw i32 %t6, 2
@@ -19,7 +19,7 @@ L1:
 L2:
   %t8 = load i32, ptr %v11, align 4
   %t9 = icmp ne i32 %t8, 0
-  br i1 %t9, label %L3, label %L4
+  br i1 %t9, label %L3, label %L4, !prof !{!"branch_weights", i32 1, i32 2000}
 L3:
   br label %L5
 L4:

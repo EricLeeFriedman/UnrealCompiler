@@ -329,8 +329,8 @@ struct FnCg {
     u32 ret_loc;             // the return's furthest down the source: the epilogue is on its line
     bool block_has_line;     // something in this block was
     u32 body_end;            // where the code that returns starts
-    u32 epilogue_end;        // where it ends: only what turn_loops puts there comes after it
-    bool is_turned;          // turn_loops changed something: blocks are not where their positions say
+    u32 epilogue_end;        // where it ends: only what place_code puts there comes after it
+    bool is_turned;          // place_code changed something: blocks are not where their positions say
     NotedValues* places;     // the values variables of the program are (Function::debug_note_count), or null
     bool has_asm;
     bool keeps_places;  // inline assembly with more in it than a `nop`, which may count on where its bytes are
@@ -360,6 +360,7 @@ enum : u8 {
     BF_LOOP_CONSTS = 8,  // loads the constants of the loop that comes after it
     BF_SHIFTS = 16,    // shifts by a number that is not constant, which has to be in rcx
     BF_PASSED = 32,    // has no code: the block before it goes to the one after it
+    BF_COLD = 64,      // the program seldom comes to it: a branch says so, or it is for a check that failed
 };
 
 // ---- failure --------------------------------------------------------------------------------------
@@ -819,7 +820,7 @@ bool is_simple_return(const FnCg* c, const Inst& inst);  // of a constant, or of
 
 // ---- constants kept in registers (cg_loop_const.cpp) ----------------------------------------------
 
-void turn_loops(FnCg* c);  // the last block of a loop before its first, where that takes fewer jumps
+void place_code(FnCg* c);  // the last block of a loop before its first, where that takes fewer jumps, and what seldom runs at the end
 
 // ---- returning at once (cg_early.cpp) -------------------------------------------------------------
 

@@ -25,6 +25,7 @@ struct Merged {
     u64 mask;          // or, when this is not 0, those that have any of these bits
     u32 to, otherwise;
     Operand other;   // another number of which any bit will do as well, or 0
+    u16 seldom;      // BR_SELDOM_*
 };
 
 // A small "if" whose one or two sides only make numbers: both are made, and selects choose.
@@ -337,15 +338,16 @@ bool find_merged(Clean* c, u32 b, Merged* merged, u32* second) {
             good &= given[0] == given[1];
         }
         if (!good) continue;
+        const u16 seldom = goes_seldom(end, to) && goes_seldom(next_end, to) ? BR_SELDOM_YES : goes_seldom(next_end, next_end.b == to ? next_end.type : next_end.b) ? BR_SELDOM_NO : 0;
         if (of_bits) {
             if (!opt_may(o, OPT_JUMP)) return false;
-            *merged = Merged{of[0], x.type, 0, 0, masks[0] | masks[1], to, next_end.b == to ? next_end.type : next_end.b, 0};
+            *merged = Merged{of[0], x.type, 0, 0, masks[0] | masks[1], to, next_end.b == to ? next_end.type : next_end.b, 0, seldom};
             *second = next;
             return true;
         }
         if (of_two) {
             if (!opt_may(o, OPT_JUMP)) return false;
-            *merged = Merged{x.a, x.type, 0, 0, 0, to, next_end.b == to ? next_end.type : next_end.b, resolve(c, y.a)};
+            *merged = Merged{x.a, x.type, 0, 0, 0, to, next_end.b == to ? next_end.type : next_end.b, resolve(c, y.a), seldom};
             *second = next;
             return true;
         }
@@ -356,7 +358,7 @@ bool find_merged(Clean* c, u32 b, Merged* merged, u32* second) {
         u64 start = 0, together = 0;
         if (!one_row(first, count, mask, &start, &together)) continue;
         if (!opt_may(o, OPT_JUMP)) return false;
-        *merged = Merged{x.a, x.type, start, together, 0, to, next_end.b == to ? next_end.type : next_end.b, 0};
+        *merged = Merged{x.a, x.type, start, together, 0, to, next_end.b == to ? next_end.type : next_end.b, 0, seldom};
         *second = next;
         return true;
     }
@@ -829,7 +831,9 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                 c->choices.data[c->chooses[b] - 1].condition = test ? test : get(c, block_end(in, b).a);
             } else if (test) {
                 const Merged& t = c->merged.data[c->merged_end[b] - 1];
-                body_put(out, make_inst(OP_CONDBR, t.otherwise, test, t.to), end_loc);
+                Inst branch = make_inst(OP_CONDBR, t.otherwise, test, t.to);
+                branch.flags = t.seldom;
+                body_put(out, branch, end_loc);
             }
             if (c->chosen_end[b]) {
                 put_chosen(c, &c->choices.data[c->chosen_end[b] - 1], end_loc);

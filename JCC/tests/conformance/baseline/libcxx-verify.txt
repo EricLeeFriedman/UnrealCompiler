@@ -3,6 +3,7 @@ libcxx/algorithms/bad_iterator_traits.verify.cpp
 libcxx/algorithms/callable-requirements.verify.cpp
 libcxx/algorithms/cpp17_iterator_concepts.verify.cpp
 libcxx/algorithms/lifetimebound.verify.cpp
+libcxx/algorithms/no_specializations.verify.cpp
 libcxx/atomics/atomics.syn/incompatible_with_stdatomic.verify.cpp
 libcxx/atomics/atomics.types.operations/atomics.types.operations.req/atomic_fetch_add.verify.cpp
 libcxx/atomics/atomics.types.operations/atomics.types.operations.req/atomic_fetch_add_explicit.verify.cpp
@@ -37,6 +38,7 @@ libcxx/diagnostics/iterator.nodiscard.verify.cpp
 libcxx/diagnostics/limits.nodiscard.verify.cpp
 libcxx/diagnostics/list.nodiscard.verify.cpp
 libcxx/diagnostics/map.nodiscard.verify.cpp
+libcxx/diagnostics/memory.nodiscard.verify.cpp
 libcxx/diagnostics/memory_resource.nodiscard.verify.cpp
 libcxx/diagnostics/mutex.nodiscard.verify.cpp
 libcxx/diagnostics/new.nodiscard.verify.cpp
@@ -58,6 +60,7 @@ libcxx/input.output/iostream.format/output.streams/traits_mismatch.verify.cpp
 libcxx/iterators/contiguous_iterators.verify.cpp
 libcxx/iterators/iterator.primitives/iterator.operations/prev.verify.cpp
 libcxx/iterators/predef.iterators/reverse.iterators/bad_template_argument.verify.cpp
+libcxx/language.support/no_specializations.verify.cpp
 libcxx/language.support/support.c.headers/support.c.headers.other/math.lerp.verify.cpp
 libcxx/mem/mem.res/nodiscard.verify.cpp
 libcxx/memory/allocator_volatile.verify.cpp
@@ -83,6 +86,7 @@ libcxx/numerics/rand/rand.dis/rand.dist.uni/rand.dist.uni.int/bad_engine.verify.
 libcxx/numerics/rand/rand.dis/rand.dist.uni/rand.dist.uni.real/bad_engine.verify.cpp
 libcxx/numerics/rand/rand.req.urng/valid_int_type.verify.cpp
 libcxx/numerics/rand/rand.req.urng/valid_real_type.verify.cpp
+libcxx/ranges/no_specializations.verify.cpp
 libcxx/ranges/range.adaptors/range.counted/adaptor.nodiscard.verify.cpp
 libcxx/ranges/range.utility/range.utility.conv/to.internal_constraints.verify.cpp
 libcxx/ranges/range.utility/range.utility.conv/to.static_assert.verify.cpp
@@ -103,11 +107,13 @@ libcxx/utilities/expected/expected.void/error_or.mandates.verify.cpp
 libcxx/utilities/expected/expected.void/or_else.mandates.verify.cpp
 libcxx/utilities/expected/expected.void/transform_error.mandates.verify.cpp
 libcxx/utilities/expected/expected.void/value.lwg3940.verify.cpp
+libcxx/utilities/format/no_specializations.verify.cpp
 libcxx/utilities/function.objects/func.not.fn/not_fn.nttp.nodiscard.verify.cpp
 libcxx/utilities/memory/pointer.conversion/to_address_on_funcptr.verify.cpp
 libcxx/utilities/memory/pointer.conversion/to_address_on_function.verify.cpp
 libcxx/utilities/memory/ptr.align/assume_aligned.power2.verify.cpp
 libcxx/utilities/memory/util.smartptr/util.smartptr.shared/function_type_default_deleter.verify.cpp
+libcxx/utilities/no_specializations.verify.cpp
 libcxx/utilities/utility/pairs/pairs.pair/pair.tuple_element.verify.cpp
 libcxx/utilities/variant/variant.variant/variant.helper/variant_alternative.verify.cpp
 std/algorithms/alg.modifying.operations/alg.random.sample/sample.verify.cpp
@@ -166,6 +172,7 @@ std/containers/views/mdspan/mdspan/element_type.verify.cpp
 std/containers/views/mdspan/mdspan/extents.verify.cpp
 std/containers/views/mdspan/mdspan/mapping.verify.cpp
 std/containers/views/views.span/span.cons/initializer_list.verify.cpp
+std/containers/views/views.span/span.cons/iterator_len.verify.cpp
 std/containers/views/views.span/span.cons/iterator_sentinel.verify.cpp
 std/containers/views/views.span/span.cons/span.verify.cpp
 std/containers/views/views.span/span.objectrep/as_writable_bytes.verify.cpp
@@ -248,6 +255,7 @@ std/strings/basic.string/string.capacity/reserve.removed_in_cxx26.verify.cpp
 std/strings/basic.string/traits_mismatch.verify.cpp
 std/strings/c.strings/cwchar_include_order1.compile.verify.cpp
 std/strings/c.strings/cwchar_include_order2.compile.verify.cpp
+std/strings/c.strings/no_c8rtomb_mbrtoc8.verify.cpp
 std/strings/string.view/char.bad.verify.cpp
 std/strings/string.view/string.view.capacity/empty.verify.cpp
 std/strings/string.view/string.view.comparison/comparison.verify.cpp
@@ -315,6 +323,7 @@ std/utilities/memory/util.smartptr/util.smartptr.shared/util.smartptr.shared.obs
 std/utilities/memory/util.smartptr/util.smartptr.shared/util.smartptr.shared.obs/op_bracket.verify.cpp
 std/utilities/memory/util.smartptr/util.smartptr.shared/util.smartptr.shared.obs/unique.deprecated_in_cxx17.verify.cpp
 std/utilities/memory/util.smartptr/util.smartptr.shared/util.smartptr.shared.obs/unique.removed_in_cxx20.verify.cpp
+std/utilities/meta/meta.const.eval/is_constant_evaluated.verify.cpp
 std/utilities/meta/meta.trans/meta.trans.other/result_of.deprecated.verify.cpp
 std/utilities/meta/meta.unary/meta.unary.prop/is_literal_type.deprecated.verify.cpp
 std/utilities/optional/optional.object/optional.object.ctor/ctor.verify.cpp

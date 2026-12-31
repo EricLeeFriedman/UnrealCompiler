@@ -407,7 +407,7 @@ bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
 // Whether integer `in`, written for a template value parameter of type `param_type`, is certainly not a converted constant expression of
 // it, [temp.arg.nontype]: a value the type does not hold, "f<-1>" of an unsigned N or "f<5>" of a bool, or a number for an enumeration.
 static bool value_does_not_fit(Sema* s, QualType param_type, const TArg& in) {
-    if (param_type == 0 || is_unresolved(s, param_type) || (s->options.warnings & kWarnNarrowingOff)) return false;
+    if (param_type == 0 || is_unresolved(s, param_type) || (s->options.warnings.words[0] & kWarnNarrowingOff)) return false;
     const Type to = canonical_type(s, param_type);
     Type from = in.type != 0 && !is_unresolved(s, in.type) ? canonical_type(s, in.type) : Type{};
     if (in.type == 0 && in.reserved2 >= 1 && in.reserved2 <= 4) {

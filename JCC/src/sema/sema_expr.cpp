@@ -7095,12 +7095,12 @@ static bool in_deprecated(Sema* s, u32 function) {
 // outside a deprecated function (which may use it, as it may use itself).
 static void report_deprecated_use(Typer* t, u32 tok, u32 decl) {
     Sema* s = t->s;
-    if (!(s->options.warnings & kWarnDeprecatedDeclarations) || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    if (!(s->options.warnings.words[0] & kWarnDeprecatedDeclarations) || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
     const Decl& d = s->p->decls.data[decl];
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Enumerator) return;
     if (!decl_is_deprecated(s, decl)) return;
     if (t->function != 0 && in_deprecated(s, t->function)) return;
-    if (parse_warnings_off_at(s->p, tok) & kWarnDeprecatedDeclarations) return;
+    if (parse_warnings_off_at(s->p, tok).words[0] & kWarnDeprecatedDeclarations) return;
     report_deprecated(s, tok, decl);
 }
 
@@ -7174,7 +7174,7 @@ static void report_class_written(Sema* s, u32 decl, u32 cls, u32 first, u32 end,
     const Parser* p = s->p;
     for (u32 t = first; t < end && t < p->toks.count && !(alias && tok_is(s, t, Tok::Semi)); ++t) {
         if (tok_at(s, t).kind != Tok::Identifier || tok_at(s, t).ident != p->decls.data[cls].name || tok_is(s, t + 1, Tok::ColonColon) || named_after_type(s, t)) continue;
-        if ((parse_warnings_off_at(p, t) & kWarnDeprecatedDeclarations) || written_in_deprecated(s, decl)) return;
+        if ((parse_warnings_off_at(p, t).words[0] & kWarnDeprecatedDeclarations) || written_in_deprecated(s, decl)) return;
         report_deprecated(s, t, cls);
         if (!every) return;
     }
@@ -7208,7 +7208,7 @@ static void report_typedefs_written(Sema* s, DeprecatedClasses* known, u32 decl,
         const u32 named = p->tok_ref.data[t];
         if (named == 0 || named == decl || named >= p->decls.count || (p->decls.data[named].kind != DeclKind::Typedef && p->decls.data[named].kind != DeclKind::Enum)) continue;
         if (p->decls.data[named].name != tok_at(s, t).ident || !(class_is_deprecated(s, known, named) || deprecated_by_name(s, named))) continue;
-        if ((parse_warnings_off_at(p, t) & kWarnDeprecatedDeclarations) || written_in_deprecated(s, decl)) return;
+        if ((parse_warnings_off_at(p, t).words[0] & kWarnDeprecatedDeclarations) || written_in_deprecated(s, decl)) return;
         report_deprecated(s, t, named);
     }
 }
@@ -7218,7 +7218,7 @@ static void report_typedefs_written(Sema* s, DeprecatedClasses* known, u32 decl,
 static void check_deprecated_class_written(Sema* s, DeprecatedClasses* known, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (!(s->options.warnings & kWarnDeprecatedDeclarations) || (d.kind != DeclKind::Var && d.kind != DeclKind::Param && d.kind != DeclKind::Field && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef)) return;
+    if (!(s->options.warnings.words[0] & kWarnDeprecatedDeclarations) || (d.kind != DeclKind::Var && d.kind != DeclKind::Param && d.kind != DeclKind::Field && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef)) return;
     if ((d.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization)) || d.tok >= p->toks.count || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
     // (clang says it where the class's name is written, and of a typedef of it where that is written.)
     const DeclSyntax* x = syntax_or_null(s, decl);
@@ -8840,13 +8840,13 @@ static bool c_never_converts(Typer* t, QualType type, u32 value_node) {
         return kind == NodeKind::Call || kind == NodeKind::Conditional || kind == NodeKind::CStyleCast;
     }
     if (to.kind == TypeKind::Record) return from.kind != TypeKind::Record || to.a != from.a || to.d != from.d;
-    if (to.kind == TypeKind::Pointer && !((s->options.warnings_more | parse_more_warnings_off_at(p, given.tok)) & kMoreFunctionPointerOff) && to.a != 0 && canonical_type(s, to.a).kind == TypeKind::Function) {
+    if (to.kind == TypeKind::Pointer && !((s->options.warnings.words[1] | parse_warnings_off_at(p, given.tok).words[1]) & kMoreFunctionPointerOff) && to.a != 0 && canonical_type(s, to.a).kind == TypeKind::Function) {
         // (A function, or a pointer to one, of another type.)
         const QualType function = from.kind == TypeKind::Function ? value.type : from.kind == TypeKind::Pointer ? from.a : 0;
         if (function != 0 && canonical_type(s, function).kind == TypeKind::Function) return c_types_differ(s, to.a, function, 0);
     }
     // (An integer for a pointer, or a pointer for an integer: an error that "-Wno-int-conversion" turns off.)
-    const bool int_conversions = !((s->options.warnings_more | parse_more_warnings_off_at(p, given.tok)) & kMoreIntConversionOff);
+    const bool int_conversions = !((s->options.warnings.words[1] | parse_warnings_off_at(p, given.tok).words[1]) & kMoreIntConversionOff);
     if (int_conversions && to.kind == TypeKind::Pointer && !value.is_null && (from.kind == TypeKind::Enum || (from.kind == TypeKind::Builtin && builtin_is_integer(from.builtin)))) {
         // (Only of what is surely no null pointer constant.)
         u32 inner = value_node;
@@ -11308,7 +11308,7 @@ static bool gives_a_format(Typer* t, u32 node) {
 static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr* arg_types, u32 argc) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (!(s->options.warnings & (kWarnFormat | kWarnFormatSecurity))) return;
+    if (!(s->options.warnings.words[0] & (kWarnFormat | kWarnFormatSecurity))) return;
     u32 format_at = printf_format_index(s, fn);
     bool scan = format_at != ~0u && (format_at & kScanfFlag) != 0;
     format_at &= ~kScanfFlag;
@@ -11318,7 +11318,7 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
     const Node& ln = p->nodes.data[lit];
     // -Wformat-security: nothing but a format, and that is what a variable or a member holds, or a function gives.
     // (A constant may be a literal.)
-    if (!scan && format_at + 1 == argc && (s->options.warnings & kWarnFormatSecurity)) {
+    if (!scan && format_at + 1 == argc && (s->options.warnings.words[0] & kWarnFormatSecurity)) {
         if (ln.kind == NodeKind::Name && ln.ref != 0 && ln.ref < p->decls.count && (p->decls.data[ln.ref].kind == DeclKind::Var || p->decls.data[ln.ref].kind == DeclKind::Param)) {
             const QualType type = decl_type(s, ln.ref, 0);
             if (type != 0 && !is_unresolved(s, type) && !(canonical(s, type) & kQualConst)) {
@@ -11337,7 +11337,7 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
             return;
         }
     }
-    if (!(s->options.warnings & kWarnFormat)) return;
+    if (!(s->options.warnings.words[0] & kWarnFormat)) return;
     if (ln.kind != NodeKind::String || ln.extra <= ln.tok || ln.extra - ln.tok > 8) return;
     char text[512];
     u32 len = 0;
@@ -11492,7 +11492,7 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
         // (An unscoped enumeration is promoted to an integer; a scoped one is passed as it is, no integer.)
         const bool scoped = is_scoped_enum(s, a);
         // (clang 20 says what a scoped enumeration does not fit under -Wformat-pedantic alone.)
-        if (scoped && !(s->options.warnings_more & kMoreFormatPedantic)) continue;
+        if (scoped && !(s->options.warnings.words[1] & kMoreFormatPedantic)) continue;
         switch (v.kind) {
             case 'd': case 'i': case 'u': case 'o': case 'x': case 'X': {
                 if (a.kind == TypeKind::Enum) { ok = !scoped; break; }
@@ -12243,7 +12243,7 @@ static bool list_narrows(Typer* t, u32 list, QualType to, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
     const Type e = canonical_type(s, to);
-    if (e.kind != TypeKind::Builtin || (s->options.warnings & kWarnNarrowingOff)) return false;
+    if (e.kind != TypeKind::Builtin || (s->options.warnings.words[0] & kWarnNarrowingOff)) return false;
     for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) {
         NodeKind kind = p->nodes.data[item].kind;
         if (kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) return false;
@@ -13753,7 +13753,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                     return unknown();
                 }
             }
-            if ((s->options.warnings & (kWarnFormat | kWarnFormatSecurity)) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && use_count == 0 && listed == argc &&
+            if ((s->options.warnings.words[0] & (kWarnFormat | kWarnFormatSecurity)) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && use_count == 0 && listed == argc &&
                 target->kind == NodeKind::Name && p->decls.data[fn].kind == DeclKind::Function && printf_format_index(s, fn) != ~0u) {
                 u32 arg_nodes[kMaxCallArgs] = {};
                 Expr typed[kMaxCallArgs] = {};
@@ -14282,7 +14282,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         // (No rule left out that would decide it: an error.)
         sema_report(s, target->tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
     }
-    if (r.kind == Overload::Chosen && (s->options.warnings & (kWarnFormat | kWarnFormatSecurity)) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && target->kind == NodeKind::Name &&
+    if (r.kind == Overload::Chosen && (s->options.warnings.words[0] & (kWarnFormat | kWarnFormatSecurity)) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && target->kind == NodeKind::Name &&
         set_n == 0 && templates_n == 0 && !any_list && written_less == 0 && use_count == 0 && argc <= kMaxCallArgs && p->decls.data[r.decl].kind == DeclKind::Function) {
         u32 arg_nodes[kMaxCallArgs] = {};
         for (u32 i = 0; i < argc; ++i) arg_nodes[i] = written_args[i].node;
@@ -16600,9 +16600,9 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
     Tok op = static_cast<Tok>(n.op);
     u32 right_node = s->p->nodes.data[n.first].next;
     Expr operands[2] = {type_expr(t, n.first, depth + 1), type_expr(t, right_node, depth + 1)};
-    if ((s->options.warnings & kWarnSignCompare) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) check_sign_compare(t, n, operands);
-    if (s->p->lang_c && (s->options.warnings_more & kMorePointerInteger) && !t->judging && s->unevaluated == 0) check_pointer_integer(t, n, operands);
-    if (!s->p->lang_c && (s->options.warnings_more & (kMoreEnumCompare | kMoreAnonEnumConversion | kMoreEnumEnumConversion | kMoreEnumFloatConversion)) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0)
+    if ((s->options.warnings.words[0] & kWarnSignCompare) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) check_sign_compare(t, n, operands);
+    if (s->p->lang_c && (s->options.warnings.words[1] & kMorePointerInteger) && !t->judging && s->unevaluated == 0) check_pointer_integer(t, n, operands);
+    if (!s->p->lang_c && (s->options.warnings.words[1] & (kMoreEnumCompare | kMoreAnonEnumConversion | kMoreEnumEnumConversion | kMoreEnumFloatConversion)) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0)
         check_enum_operator(t, n, operands);
     if (operands[0].type != 0 && operands[1].type == 0 && op != Tok::ArrowStar && op != Tok::PeriodStar && canonical_type(s, operands[0].type).kind == TypeKind::Record) {
         // "os << std::endl": function templates named with no arguments, which have no type of
@@ -17833,7 +17833,7 @@ static bool number_fits(const Type& from, u32 from_bits, const Type& to) {
 // not fit.
 static void report_narrowing(Sema* s, Typer* t, QualType type, u32 node) {
     const Parser* p = s->p;
-    if (node == 0 || p->lang_c || t->in_template || t->judging || s->unevaluated != 0 || (s->options.warnings & kWarnNarrowingOff)) return;
+    if (node == 0 || p->lang_c || t->in_template || t->judging || s->unevaluated != 0 || (s->options.warnings.words[0] & kWarnNarrowingOff)) return;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::InitList || n.kind == NodeKind::Designator || n.kind == NodeKind::Pack) return;
     const Type to = canonical_type(s, type);
@@ -17910,7 +17910,7 @@ static int constant_fits(const Value& v, const Type& to) {
 // A number written in braces, "char c{300};", that is a constant the type does not hold, or a float made a whole number.
 static bool report_constant_narrowing(Sema* s, Typer* t, QualType type, u32 node) {
     const Parser* p = s->p;
-    if (p->lang_c || t->in_template || t->judging || s->unevaluated != 0 || (s->options.warnings & kWarnNarrowingOff)) return false;
+    if (p->lang_c || t->in_template || t->judging || s->unevaluated != 0 || (s->options.warnings.words[0] & kWarnNarrowingOff)) return false;
     const Type to = canonical_type(s, type);
     const Expr value = type_expr(t, node, 0);
     if (to.kind != TypeKind::Builtin || value.type == 0 || is_unresolved(s, value.type) || value.is_list || value.is_null) return false;
@@ -18159,7 +18159,7 @@ static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32
                 named = name == 0 || name >= kNameSpecial || name == tok_at(s, p->nodes.data[node].tok).ident;
             }
             if (!named) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::NoMember);
-            if (named && (s->options.warnings_more & kMoreReorderInitList) && !(layout.flags & kLayoutUnion)) report_designator_order(s, layout, node);
+            if (named && (s->options.warnings.words[1] & kMoreReorderInitList) && !(layout.flags & kLayoutUnion)) report_designator_order(s, layout, node);
             // ("U u{.i = 1, .f = 2};": a union holds one of them. Of an anonymous struct in it, several may be given.)
             const u32 more = p->nodes.data[node].next;
             if (named && !within && (layout.flags & kLayoutUnion) && at == 0 && more != 0 && depth == 0) sema_report(s, p->nodes.data[more].tok, DiagSeverity::Error, DiagCode::TooManyInitializers);
@@ -20348,7 +20348,7 @@ static void check_redefinition(Sema* s, u32 decl) {
     }
     // (C's enumerator takes an integer: C++ says this of a value that narrows.)
     // (C99 took away declaring a function by calling it; clang makes an error of it. The names with "_" are a compiler's own.)
-    if (d.kind == DeclKind::Function && p->lang_c && d.name != 0 && d.name < kNameSpecial && !((s->options.warnings_more | parse_more_warnings_off_at(p, d.tok)) & kMoreImplicitFunctionOff)) {
+    if (d.kind == DeclKind::Function && p->lang_c && d.name != 0 && d.name < kNameSpecial && !((s->options.warnings.words[1] | parse_warnings_off_at(p, d.tok).words[1]) & kMoreImplicitFunctionOff)) {
         // (C89 has no "__STDC_VERSION__".)
         StrId version = {};
         const bool c89 = !strtab_find(&p->pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= p->pp->macro_of.count || p->pp->macro_of.data[version.value] == 0;
@@ -20795,7 +20795,7 @@ static void check_deprecated_copy(Sema* s, u32 decl) {
         if (x == nullptr) continue;
         const bool provided = !(x->extra & (kSyntaxDefaulted | kSyntaxDeleted));
         const u64 bit = pass == 0 ? (provided ? kWarnDeprecatedCopyProvided : kWarnDeprecatedCopyDeclared) : (provided ? kWarnDeprecatedDtorProvided : kWarnDeprecatedDtorDeclared);
-        if (s->options.warnings & bit) sema_report(s, p->decls.data[member].tok, DiagSeverity::Warning, DiagCode::DeprecatedCopy);
+        if (s->options.warnings.words[0] & bit) sema_report(s, p->decls.data[member].tok, DiagSeverity::Warning, DiagCode::DeprecatedCopy);
     }
 }
 
@@ -21059,7 +21059,7 @@ static void check_instance_unused_variables(Sema* s, const VariableUses& uses, u
 }
 
 static void check_unused_variables(Sema* s, const VariableUses& uses, const u8* here) {
-    if (!(s->options.warnings & kWarnUnusedVariable)) return;
+    if (!(s->options.warnings.words[0] & kWarnUnusedVariable)) return;
     const Parser* p = s->p;
     for (u32 decl = checks_begin(s); decl < p->decls.count; ++decl) {
         if (!here[decl]) continue;
@@ -21201,7 +21201,7 @@ static void check_shadowed_declaration(Sema* s, u32 decl) {
 }
 
 static void check_shadows(Sema* s, const VariableUses& uses, const u8* here) {
-    if (!(s->options.warnings & kWarnShadow)) return;
+    if (!(s->options.warnings.words[0] & kWarnShadow)) return;
     for (u32 decl = checks_begin(s); decl < s->p->decls.count; ++decl) {
         if (!here[decl]) continue;
         if (!(uses.declared[decl] & kDeclaredByHandler)) check_shadowed_declaration(s, decl);  // (clang says nothing of a handler's variable)
@@ -21211,7 +21211,7 @@ static void check_shadows(Sema* s, const VariableUses& uses, const u8* here) {
 // -Wunused-parameter: a parameter of a function that is defined (a body) and never named in anything. Not
 // where the function or the parameter has an attribute (naked, unused, maybe_unused), or a pack.
 static void check_unused_parameters(Sema* s, const VariableUses& uses, const u8* here) {
-    if (!(s->options.warnings & kWarnUnusedParameter)) return;
+    if (!(s->options.warnings.words[0] & kWarnUnusedParameter)) return;
     const Parser* p = s->p;
     for (u32 decl = checks_begin(s); decl < p->decls.count; ++decl) {
         if (!here[decl]) continue;
@@ -24603,11 +24603,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (pc.kind == TypeKind::Pointer && canonical_type(s, pc.a).kind == TypeKind::Record) {
                     const bool array = tok_is(s, n.tok + 1, Tok::LSquare);
                     const Type pointee = canonical_type(s, pc.a);
-                    if (!array && (s->options.warnings & (kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor)) && pointee.a != 0 && !decl_is_dependent(s, pointee.a) &&
+                    if (!array && (s->options.warnings.words[0] & (kWarnDeleteNonVirtualDtor | kWarnDeleteAbstractNonVirtualDtor)) && pointee.a != 0 && !decl_is_dependent(s, pointee.a) &&
                         !pp_in_system_header(p->pp, p->toks.data[p->decls.data[pointee.a].tok].loc) &&  // (a class of a system header: not the program's to change)
                         class_deletes_without_virtual_destructor(s, pointee.a, pointee.d)) {
                         const bool abstract = class_is_abstract(s, canonical(s, type_record(s, tag_key(s, pointee.a), pointee.d)) & ~kQualMask);
-                        if (s->options.warnings & (abstract ? kWarnDeleteAbstractNonVirtualDtor : kWarnDeleteNonVirtualDtor)) {
+                        if (s->options.warnings.words[0] & (abstract ? kWarnDeleteAbstractNonVirtualDtor : kWarnDeleteNonVirtualDtor)) {
                             sema_report(s, n.tok, DiagSeverity::Warning, abstract ? DiagCode::DeleteAbstractNonVirtualDtor : DiagCode::DeleteNonVirtualDtor);
                         }
                     }
@@ -37725,7 +37725,7 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
             }
             default: continue;  // an expression, a declaration: no statement of this function inside
         }
-        if ((n.kind == NodeKind::Compound || n.kind == NodeKind::Body) && c->s->p->lang_c && (c->s->options.warnings & kWarnUnusedValue)) {
+        if ((n.kind == NodeKind::Compound || n.kind == NodeKind::Body) && c->s->p->lang_c && (c->s->options.warnings.words[0] & kWarnUnusedValue)) {
             // (C: a statement that is an expression with no effect.)
             for (u32 cur = n.first; cur != 0; cur = p->nodes.data[cur].next) {
                 if (value_unused_plainly(c->s, cur, 0)) sema_report(c->s, p->nodes.data[cur].tok, DiagSeverity::Warning, DiagCode::UnusedExpressionResult);
@@ -37733,7 +37733,7 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
         }
         bool opened = (n.kind == NodeKind::Compound || n.kind == NodeKind::Body || n.kind == NodeKind::For || n.kind == NodeKind::RangeFor || n.kind == NodeKind::If || n.kind == NodeKind::Switch || n.kind == NodeKind::While) && c->scope_depth < 12;
         if (opened) c->scope_stack[c->scope_depth++] = ++c->scope_serial;
-        if (n.kind == NodeKind::Compound && (c->s->options.warnings & kWarnImplicitFallthrough)) {
+        if (n.kind == NodeKind::Compound && (c->s->options.warnings.words[0] & kWarnImplicitFallthrough)) {
             // A case label right after a statement that is an assignment, an increment or a decrement: control
             // runs into it ("[[fallthrough]];" is a null statement here; a call might not return, so is left).
             BlockFlow flow = {};
@@ -38122,8 +38122,8 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
     if (node == 0 || depth > 32) return;
     const Node& n = p->nodes.data[node];
     bool warn = false;
-    if ((s->options.warnings & kWarnUnusedValue) && !p->lang_c && n.kind != NodeKind::Paren && has_no_effect(t, node, 0) && !pp_in_macro_definition(p->pp, tok_at(s, n.tok).loc) &&
-        !(parse_warnings_off_at(p, n.tok) & kWarnUnusedValue)) {
+    if ((s->options.warnings.words[0] & kWarnUnusedValue) && !p->lang_c && n.kind != NodeKind::Paren && has_no_effect(t, node, 0) && !pp_in_macro_definition(p->pp, tok_at(s, n.tok).loc) &&
+        !(parse_warnings_off_at(p, n.tok).words[0] & kWarnUnusedValue)) {
         sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::UnusedExpressionResult);
         return;
     }
@@ -38159,12 +38159,12 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
         case NodeKind::Binary:
         case NodeKind::Assign: {
             const Tok op = static_cast<Tok>(n.op);
-            if (n.kind == NodeKind::Binary && comparisons && (s->options.warnings & kWarnUnusedComparison) &&
+            if (n.kind == NodeKind::Binary && comparisons && (s->options.warnings.words[0] & kWarnUnusedComparison) &&
                 (op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual)) {
                 // Built in, or an operator that returns a value. Not where a macro wrote the operator.
                 Expr compared = type_expr(t, node, 0);
                 if (compared.type != 0 && !is_unresolved(s, compared.type) && compared.category == kPrvalue &&
-                    !pp_in_macro_definition(p->pp, tok_at(s, n.tok).loc) && !(parse_warnings_off_at(p, n.tok) & kWarnUnusedComparison)) {
+                    !pp_in_macro_definition(p->pp, tok_at(s, n.tok).loc) && !(parse_warnings_off_at(p, n.tok).words[0] & kWarnUnusedComparison)) {
                     const Type c = canonical_type(s, compared.type);
                     if (!(c.kind == TypeKind::Builtin && c.builtin == Builtin::Void)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::UnusedComparison);
                 }
@@ -38210,7 +38210,7 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
         }
         default: return;
     }
-    if (warn && (s->options.warnings & kWarnUnusedResult) && !(parse_warnings_off_at(s->p, n.tok) & kWarnUnusedResult)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::UnusedResult);
+    if (warn && (s->options.warnings.words[0] & kWarnUnusedResult) && !(parse_warnings_off_at(s->p, n.tok).words[0] & kWarnUnusedResult)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::UnusedResult);
 }
 
 // Counts in `sets` the variable or parameter that the expression statement `node` only gives a value: "x = 1;",
@@ -38291,7 +38291,7 @@ static void check_unused_results(Typer* t, u32 node, u32 depth, u32* sets = null
 // -Wunused-but-set-variable and -parameter: a scalar (in C a structure too) that is named only where a value
 // is written to it and nothing reads it. One that is never named is -Wunused-variable's.
 static void check_set_but_unused(Sema* s, Arena* arena, const VariableUses& uses, const u8* here) {
-    if (!(s->options.warnings & (kWarnUnusedButSetVariable | kWarnUnusedButSetParameter))) return;
+    if (!(s->options.warnings.words[0] & (kWarnUnusedButSetVariable | kWarnUnusedButSetParameter))) return;
     const Parser* p = s->p;
     u64 mark = arena->pos;
     u32* sets = push_array_zero<u32>(arena, p->decls.count);
@@ -38311,7 +38311,7 @@ static void check_set_but_unused(Sema* s, Arena* arena, const VariableUses& uses
         // (A condition reads what it declares, "if (int x = g())", and clang says nothing of a range-for's variable.)
         if (sets[decl] == 0 || sets[decl] != uses.named[decl] || (uses.declared[decl] & (kDeclaredByCondition | kDeclaredByRange))) continue;
         const bool parameter = d.kind == DeclKind::Param;
-        if (!(s->options.warnings & (parameter ? kWarnUnusedButSetParameter : kWarnUnusedButSetVariable))) continue;
+        if (!(s->options.warnings.words[0] & (parameter ? kWarnUnusedButSetParameter : kWarnUnusedButSetVariable))) continue;
         const DeclSyntax* x = syntax_or_null(s, decl);
         if (parameter ? declared_with_attribute_list(s, decl) || decl_is_dependent(s, decl) || (x != nullptr && marked_unused_in_front(s, x->spec_first, true)) : !is_plain_local(s, decl)) continue;
         QualType type = decl_type(s, decl, 0);
@@ -38332,8 +38332,8 @@ static void check_function_statements(Sema* s, u32 decl) {
     c.s = s;
     if (!(d.flags & (kDeclTemplated | kDeclSpecialization)) && !decl_is_dependent(s, decl)) c.function = decl;
     check_statements(&c, d.init, 0, 0, 0);
-    if ((s->options.warnings & kWarnTautologicalCompare) && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) check_self_comparisons(s, p->nodes.data[d.init].first, 0);
-    if ((s->options.warnings & (kWarnUnusedResult | kWarnUnusedComparison | kWarnUnusedValue)) && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
+    if ((s->options.warnings.words[0] & kWarnTautologicalCompare) && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) check_self_comparisons(s, p->nodes.data[d.init].first, 0);
+    if ((s->options.warnings.words[0] & (kWarnUnusedResult | kWarnUnusedComparison | kWarnUnusedValue)) && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
         Typer typer = {};
         typer_begin_body(s, &typer, decl);
         check_unused_results(&typer, d.init, 0);
@@ -38349,7 +38349,7 @@ static void check_function_statements(Sema* s, u32 decl) {
     }
     if (!p->lang_c && !c.local_labels) check_jumps_into_try(s, d.init, c.gotos, c.goto_count, c.labels, c.label_count);
     // -Wunused-label: a label no goto names (and no attribute, no computed goto, no "&&label").
-    if ((s->options.warnings & kWarnUnusedLabel) && !c.computed_goto && !c.local_labels && !decl_is_dependent(s, decl)) {
+    if ((s->options.warnings.words[0] & kWarnUnusedLabel) && !c.computed_goto && !c.local_labels && !decl_is_dependent(s, decl)) {
         for (u32 l = 0; l < c.label_count; ++l) {
             bool named = false;
             for (u32 g = 0; g < c.goto_count && !named; ++g) named = tok_at(s, c.labels[l]).ident == tok_at(s, c.gotos[g]).ident;
@@ -38813,7 +38813,7 @@ static void type_c_statements(Sema* s, Typer* t, u32 node, u32 depth, bool retur
                     const Type f = function != 0 && !is_unresolved(s, function) ? canonical_type(s, function) : Type{};
                     if (f.kind == TypeKind::Function && c_never_converts(t, f.a, n.first)) sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
                     // ("return 1;" in a "void" function; "return nothing();" is let be, as clang does.)
-                    if (f.kind == TypeKind::Function && f.a != 0 && !((s->options.warnings_more | parse_more_warnings_off_at(p, n.tok)) & kMoreReturnMismatchOff)) {
+                    if (f.kind == TypeKind::Function && f.a != 0 && !((s->options.warnings.words[1] | parse_warnings_off_at(p, n.tok).words[1]) & kMoreReturnMismatchOff)) {
                         const Type result = canonical_type(s, f.a);
                         const QualType value = type_expr(t, n.first, 0).type;
                         if (result.kind == TypeKind::Builtin && result.builtin == Builtin::Void && value != 0 && !is_unresolved(s, value) &&
@@ -38821,7 +38821,7 @@ static void type_c_statements(Sema* s, Typer* t, u32 node, u32 depth, bool retur
                             sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
                         }
                     }
-                } else if (returns_value && (s->options.warnings & kWarnReturnType)) {
+                } else if (returns_value && (s->options.warnings.words[0] & kWarnReturnType)) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ReturnWithoutValue);
                 }
                 continue;
@@ -39838,7 +39838,7 @@ static void check_function_only_attributes(Sema* s, u32 decl) {
                 sema_report(s, u, DiagSeverity::Error, DiagCode::FunctionOnlyAttribute);
                 return;
             }
-            bool ignored = nest == 0 && (s->options.warnings & kWarnIgnoredAttributes) && function_attribute_ignored_on_variable(s, u) &&
+            bool ignored = nest == 0 && (s->options.warnings.words[0] & kWarnIgnoredAttributes) && function_attribute_ignored_on_variable(s, u) &&
                            (tok_is(s, u - 1, Tok::LParen) || tok_is(s, u - 1, Tok::Comma)) && tok_is(s, u - 2, Tok::LParen);
             if (ignored) sema_report(s, u, DiagSeverity::Warning, DiagCode::IgnoredFunctionAttribute);
         }
@@ -39962,10 +39962,10 @@ void check_enum_mix(Sema* s, u32 at, const Expr& left, const Expr& right, bool c
     if (first != 0 && second != 0) {
         const bool unnamed = (p->decls.data[first].name == 0 && !(p->decls.data[first].flags & kDeclTypedefName)) || (p->decls.data[second].name == 0 && !(p->decls.data[second].flags & kDeclTypedefName));
         const u64 bit = unnamed ? kMoreAnonEnumConversion : conditional ? kMoreEnumCompareConditional : compares ? kMoreEnumCompare : kMoreEnumEnumConversion;
-        if (s->options.warnings_more & bit) sema_report(s, at, DiagSeverity::Warning, unnamed ? DiagCode::AnonEnumConversion : conditional ? DiagCode::EnumCompareConditional : compares ? DiagCode::EnumCompare : DiagCode::EnumEnumConversion);
+        if (s->options.warnings.words[1] & bit) sema_report(s, at, DiagSeverity::Warning, unnamed ? DiagCode::AnonEnumConversion : conditional ? DiagCode::EnumCompareConditional : compares ? DiagCode::EnumCompare : DiagCode::EnumEnumConversion);
         return;
     }
-    if (s->options.warnings_more & kMoreEnumFloatConversion)
+    if (s->options.warnings.words[1] & kMoreEnumFloatConversion)
         sema_report(s, at, DiagSeverity::Warning, DiagCode::EnumFloatConversion);
 }
 
@@ -40557,7 +40557,7 @@ static bool range_reference_is_told_of(Sema* s, u32 decl, const Type& reference,
 static void check_ignored_attributes(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (!(s->options.warnings & kWarnIgnoredAttributes) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLambda))) return;
+    if (!(s->options.warnings.words[0] & kWarnIgnoredAttributes) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLambda))) return;
     if (d.tok == 0 || d.tok >= p->toks.count) return;
     enum : u32 { kWarnUnusedName, kStandalone, kXray, kNodiscard, kMaybeUnused, kArtificial, kMalloc, kNonnullName, kReturnsTwice, kNodebug, kNoescape, kUsed, kUnsafeBuffer, kWarnResult, kPacked, kAligned, kLooked };
     static constexpr Str kNames[kLooked] = {str_lit("warn_unused"),   str_lit("standalone_debug"), str_lit("xray_always_instrument"), str_lit("nodiscard"),
@@ -40670,7 +40670,7 @@ static void check_written_specializers(Sema* s, u32 decl) {
         const u32 owner = p->scopes.data[scope].kind == ScopeKind::Namespace ? p->scopes.data[scope].owner : 0;
         of_std = owner != 0 && p->decls.data[owner].name != 0 && p->decls.data[owner].name < kNameSpecial && str_eq(ident_text(s, p->decls.data[owner].name), str_lit("std"));
     }
-    if ((s->options.warnings_more & kMoreUserLiteral) && d.name == kNameLiteralOperator && !of_std) {
+    if ((s->options.warnings.words[1] & kMoreUserLiteral) && d.name == kNameLiteralOperator && !of_std) {
         for (u32 t = x->spec_first; t + 1 < x->decl_end; ++t) {
             if (kw_at(s, t) != Kw::operator_ || tok_at(s, t + 1).kind != Tok::StringLiteral) continue;
             // ("operator""_x" is one token with the suffix, "operator"" _x" two.)
@@ -40686,7 +40686,7 @@ static void check_written_specializers(Sema* s, u32 decl) {
             break;
         }
     }
-    if ((s->options.warnings_more & kMoreSpecializationStorage) && (d.flags & kDeclSpecialization) && x->spec_first >= 3 && kw_at(s, x->spec_first - 3) == Kw::template_ &&
+    if ((s->options.warnings.words[1] & kMoreSpecializationStorage) && (d.flags & kDeclSpecialization) && x->spec_first >= 3 && kw_at(s, x->spec_first - 3) == Kw::template_ &&
         tok_is(s, x->spec_first - 2, Tok::Less) && tok_is(s, x->spec_first - 1, Tok::Greater)) {
         for (u32 t = x->spec_first; t < x->spec_end; ++t) {
             if (kw_at(s, t) == Kw::static_ || kw_at(s, t) == Kw::extern_) {
@@ -40712,10 +40712,10 @@ static void check_global_variable_form(Sema* s, u32 decl) {
         is_static |= kw_at(s, t) == Kw::static_;
         selectany |= tok_at(s, t).kind == Tok::Identifier && str_eq(attribute_name(s, t), str_lit("selectany"));
     }
-    const bool named_main = (s->options.warnings_more & kMoreMain) && (home.owner == 0 || home.owner == p->global_decl) && d.name != 0 && d.name < kNameSpecial &&
+    const bool named_main = (s->options.warnings.words[1] & kMoreMain) && (home.owner == 0 || home.owner == p->global_decl) && d.name != 0 && d.name < kNameSpecial &&
                             str_eq(ident_text(s, d.name), str_lit("main")) && !is_static;
     // (In 'extern "C" { }' the "extern" may be there to say it is no declaration only: clang lets it be.)
-    const bool initialized = (s->options.warnings_more & kMoreExternInitializer) && written_extern && d.init != 0 && (p->lang_c || !(d.reserved & kDeclCLinkage));
+    const bool initialized = (s->options.warnings.words[1] & kMoreExternInitializer) && written_extern && d.init != 0 && (p->lang_c || !(d.reserved & kDeclCLinkage));
     if (!named_main && !initialized) return;
     QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
@@ -40736,7 +40736,7 @@ static void check_global_variable_form(Sema* s, u32 decl) {
 static void check_unevaluated_effects(Sema* s) {
     const Parser* p = s->p;
     // (In C++ only of a built-in type, which the walks of function bodies know.)
-    if (!(s->options.warnings_more & kMoreUnevaluated) || !p->lang_c) return;
+    if (!(s->options.warnings.words[1] & kMoreUnevaluated) || !p->lang_c) return;
     for (u32 n = checks_begin_nodes(s); n < p->nodes.count; ++n) {
         const Node& size = p->nodes.data[n];
         if (size.kind != NodeKind::Sizeof || size.first == 0 || p->nodes.data[size.first].kind == NodeKind::Type) continue;
@@ -42516,7 +42516,7 @@ static void check_member_value(Sema* s, Typer* t, const Node& n, u32 inst) {
 static void check_initializer_order(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (!(s->options.warnings & kWarnReorder) || d.kind != DeclKind::Function || d.name != kNameConstructor || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return;
+    if (!(s->options.warnings.words[0] & kWarnReorder) || d.kind != DeclKind::Function || d.name != kNameConstructor || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return;
     const u32 owner = p->scopes.data[d.scope].owner;
     if (owner == 0 || decl_is_dependent(s, decl)) return;  // (clang says it of a template only where it is used)
     // Where each comes: the bases as the class lists them, then the fields, whose declarations are numbered in order.
@@ -43314,7 +43314,7 @@ static u32 tagged_class(const Parser* p, u32 decl) {
 
 // (One written where the warning is off, or in a system header, is not held against anything.)
 static bool tag_counts(const Parser* p, const TagUse& use) {
-    return use.decl != 0 && use.decl < p->decls.count && use.tok < p->toks.count && !(parse_more_warnings_off_at(p, use.tok) & kMoreMismatchedTags) && !pp_in_system_header(p->pp, p->toks.data[use.tok].loc);
+    return use.decl != 0 && use.decl < p->decls.count && use.tok < p->toks.count && !(parse_warnings_off_at(p, use.tok).words[1] & kMoreMismatchedTags) && !pp_in_system_header(p->pp, p->toks.data[use.tok].loc);
 }
 
 static bool written_struct(const Parser* p, u32 tok) { return tok < p->toks.count && kw_of(p->toks.data[tok]) == Kw::struct_; }
@@ -43579,39 +43579,39 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_decl_attributes(s, decl);
     for (u32 decl : checked.decls) check_declspec_storage(s, decl);
     for (u32 decl : checked.decls) check_function_statements(s, decl);
-    if ((s->options.warnings_more & kMoreDeprecatedVolatile) && !p->lang_c) {
+    if ((s->options.warnings.words[1] & kMoreDeprecatedVolatile) && !p->lang_c) {
         for (u32 decl : checked.decls) check_volatile_signature(s, decl);
     }
-    if (s->options.warnings_more & kMoreVexingParse) {
+    if (s->options.warnings.words[1] & kMoreVexingParse) {
         for (u32 decl : checked.decls) check_vexing_parse(s, decl);
     }
-    if (s->options.warnings_more & kMoreMismatchedTags) check_mismatched_tags(s);
+    if (s->options.warnings.words[1] & kMoreMismatchedTags) check_mismatched_tags(s);
     {
         HashMap<u64, u32> asked = {};
         asked.init(arena, 64);
-        const bool warned = (s->options.warnings_more & kMoreDefaultedDeleted) != 0;
+        const bool warned = (s->options.warnings.words[1] & kMoreDefaultedDeleted) != 0;
         for (u32 decl : checked.decls) {
             const Decl& d = p->decls.data[decl];
             if (warned || (d.kind == DeclKind::Function && d.tok > 0 && tok_is(s, d.tok - 1, Tok::ColonColon))) check_defaulted_deleted(s, &asked, decl);
         }
     }
-    if (s->options.warnings_more & kMoreUnqualifiedFriend) {
+    if (s->options.warnings.words[1] & kMoreUnqualifiedFriend) {
         for (u32 k = 0; k < p->unqualified_friend_count; ++k) sema_report(s, p->unqualified_friends[k], DiagSeverity::Warning, DiagCode::UnqualifiedFriend);
     }
-    if (s->options.warnings_more & kMoreInlineReopened) {
+    if (s->options.warnings.words[1] & kMoreInlineReopened) {
         for (u32 k = 0; k < p->reopened_inline_namespace_count; ++k) sema_report(s, p->reopened_inline_namespaces[k], DiagSeverity::Warning, DiagCode::InlineReopened);
     }
-    if (s->options.warnings_more & (kMoreMain | kMoreExternInitializer)) {
+    if (s->options.warnings.words[1] & (kMoreMain | kMoreExternInitializer)) {
         for (u32 decl : checked.decls) check_global_variable_form(s, decl);
     }
     check_unevaluated_effects(s);
-    if (s->options.warnings_more & (kMoreUserLiteral | kMoreSpecializationStorage)) {
+    if (s->options.warnings.words[1] & (kMoreUserLiteral | kMoreSpecializationStorage)) {
         for (u32 decl : checked.decls) check_written_specializers(s, decl);
     }
-    if (s->options.warnings_more & kMoreExportedDeclaration) {
+    if (s->options.warnings.words[1] & kMoreExportedDeclaration) {
         for (u32 k = 0; k < p->exported_declaration_count; ++k) sema_report(s, p->exported_declarations[k], DiagSeverity::Warning, DiagCode::ExportedDeclaration);
     }
-    if (s->options.warnings_more & kMoreUnknownAttributes) {
+    if (s->options.warnings.words[1] & kMoreUnknownAttributes) {
         for (u32 k = 0; k < p->unknown_attribute_count; ++k) {
             const u32 tok = p->unknown_attributes[k];
             if (p->toks.data[tok].flags & kPpFileLoc) sema_report(s, tok, DiagSeverity::Warning, DiagCode::UnknownAttribute);
@@ -43640,14 +43640,14 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_unknown_type(s, decl);
     for (u32 decl : checked.decls) check_written_types_in_scope(s, decl);
     for (u32 decl : checked.decls) check_union_initializers(s, decl);
-    if (s->options.warnings & kWarnInaccessibleBase) {
+    if (s->options.warnings.words[0] & kWarnInaccessibleBase) {
         for (u32 decl : checked.decls) check_bases_accessible(s, decl);
     }
     for (u32 decl : checked.decls) check_string_fits(s, decl);
     for (u32 decl : checked.decls) check_operator_parameters(s, decl);
     for (u32 decl : checked.decls) check_function_only_attributes(s, decl);
     for (u32 decl : checked.decls) check_attribute_subjects(s, decl);
-    if (s->options.warnings_more & kMoreUnusedFunction) check_unused_functions(s, checked.decls);
+    if (s->options.warnings.words[1] & kMoreUnusedFunction) check_unused_functions(s, checked.decls);
     for (u32 decl : checked.decls) check_ignored_attributes(s, decl);
     for (u32 decl : checked.decls) check_using_declaration(s, decl);
     for (u32 decl : checked.decls) check_using_of_private(s, decl);
@@ -43678,18 +43678,18 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     check_declared(s);
     check_trait_operands(s);
     // (After the errors, so that none of these is added to one.)
-    if (s->options.warnings_more & (kMoreExtraQualification | kMoreNamespaceQualification)) {
+    if (s->options.warnings.words[1] & (kMoreExtraQualification | kMoreNamespaceQualification)) {
         for (u32 k = 0; k < p->extra_qualified_count; ++k) {
             const u32 name = p->extra_qualified[k];
             // ("friend void C::g();" in C is let be.)
             bool friends = false;
             for (u32 tok = name; tok != 0 && !friends && !tok_is(s, tok - 1, Tok::Semi) && !tok_is(s, tok - 1, Tok::LBrace) && !tok_is(s, tok - 1, Tok::RBrace); --tok) friends = kw_at(s, tok - 1) == Kw::friend_;
             const bool in_namespace = (p->extra_qualified_in_namespace >> k) & 1;
-            if (!(s->options.warnings_more & (in_namespace ? kMoreNamespaceQualification : kMoreExtraQualification))) continue;
+            if (!(s->options.warnings.words[1] & (in_namespace ? kMoreNamespaceQualification : kMoreExtraQualification))) continue;
             if (!friends && !error_near(s, name)) sema_report(s, name, DiagSeverity::Warning, in_namespace ? DiagCode::ExtraNamespaceQualification : DiagCode::ExtraQualification);
         }
     }
-    if (s->options.warnings_more & kMoreMissingDeclarations) {
+    if (s->options.warnings.words[1] & kMoreMissingDeclarations) {
         for (u32 k = 0; k < p->declares_nothing_count; ++k) {
             const u32 tok = p->declares_nothing[k];
             bool type_alias = false;
@@ -43707,7 +43707,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     }
     for (u32 decl : checked.decls) check_decltype_alias(s, decl);
     for (u32 decl : checked.decls) check_types_accessible(s, decl);
-    if (s->options.warnings & (kWarnUnusedVariable | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedParameter | kWarnShadow)) {
+    if (s->options.warnings.words[0] & (kWarnUnusedVariable | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedParameter | kWarnShadow)) {
         const u64 mark = arena->pos;
         Temp temp = temp_begin(&s->scratch);
         const VariableUses uses = variable_uses(s, arena);
@@ -43718,18 +43718,18 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         temp_end(temp);
         arena_reset_to(arena, mark);
     }
-    if (s->options.warnings & kWarnDeprecatedDeclarations) {
+    if (s->options.warnings.words[0] & kWarnDeprecatedDeclarations) {
         // (After what tells of variables declared again: it asks for a declaration's type, which a wrong typedef changes.)
         DeprecatedClasses known = {};
         for (u32 decl : checked.decls) check_deprecated_class_written(s, &known, decl);
     }
-    if (s->options.warnings & kWarnDeprecated) {
+    if (s->options.warnings.words[0] & kWarnDeprecated) {
         for (u32 decl : checked.decls) check_deprecated_copy(s, decl);
     }
     // (What names the locals, for those of the instances below.)
     VariableUses local_uses = {};
     u8* told_unused = nullptr;
-    if (s->options.warnings & kWarnUnusedVariable) {
+    if (s->options.warnings.words[0] & kWarnUnusedVariable) {
         local_uses = variable_uses(s, arena);
         told_unused = push_array_zero<u8>(arena, p->decls.count);
     }

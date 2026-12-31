@@ -463,7 +463,7 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
     temp_end(temp);
     if (code != DiagCode::None) return sema_report(s, d.tok, DiagSeverity::Error, code);
     // (A destructor is under a warning of its own, which is off.)
-    if (overrides && (s->options.warnings_more & kMoreMissingOverride) && d.name != kNameDestructor && !(x.extra & (kSyntaxOverride | kSyntaxFinal)) && another_says_override(s, d.parent)) {
+    if (overrides && (s->options.warnings.words[1] & kMoreMissingOverride) && d.name != kNameDestructor && !(x.extra & (kSyntaxOverride | kSyntaxFinal)) && another_says_override(s, d.parent)) {
         sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::MissingOverride);
     }
 }

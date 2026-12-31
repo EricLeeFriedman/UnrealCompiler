@@ -921,7 +921,7 @@ u32 told(const char* text, u64 warnings, DiagCode code) {
     Fixture f = {};
     fixture_begin(&f);
     CHECK(analyse(&f, text));
-    f.sema.options.warnings = warnings;
+    f.sema.options.warnings.words[0] = warnings;
     sema_print_expression_types(&f.sema, &f.out_arena);
     u32 count = 0;
     for (u32 i = 0; i < f.sema.diags.count; ++i) count += f.sema.diags.data[i].code == static_cast<u16>(code) ? 1u : 0u;
@@ -1080,8 +1080,8 @@ TEST(format_warnings_of_printf_calls) {
                   "    printf(\"%y\", i);\n    printf(\"%\", i);\n    printf(\"%#d\", i);\n    printf(\"%*d\", d, i);\n"
                   "    printf(\"%d\\0x\", i);\n    printf(\"%Lf\", d);\n    printf(\"%d\", E::a);\n"
                   "    printf(\"%hs %lf %I64d %-05.2f %+i\", s, d, 1LL, d, i);\n}\n"));
-    f.sema.options.warnings = kWarnFormat;
-    f.sema.options.warnings_more = kMoreFormatPedantic;  // (a scoped enumeration is said under it alone)
+    f.sema.options.warnings.words[0] = kWarnFormat;
+    f.sema.options.warnings.words[1] = kMoreFormatPedantic;  // (a scoped enumeration is said under it alone)
     sema_print_expression_types(&f.sema, &f.out_arena);
     const DiagCode wanted[] = {DiagCode::FormatInvalidSpecifier, DiagCode::FormatIncompleteSpecifier, DiagCode::FormatMeaninglessModifier, DiagCode::FormatStarNotInt,
                                DiagCode::FormatEmbeddedNul, DiagCode::FormatArgumentType, DiagCode::FormatArgumentType};
@@ -1145,15 +1145,15 @@ TEST(every_warning_a_flag_turns_off_has_that_flags_name) {
 TEST(warnings_are_errors_as_the_flags_say) {
     WarningsAsErrors as = {};
     char buffer[80] = {};
-    CHECK(!sema_warning_is_error(as, kWarnShadow, 0));
+    CHECK(!sema_warning_is_error(as, WarningSet{{kWarnShadow, 0}}));
     // "-Werror=x" turns x on too, and holds whatever "-Wno-error" says of all.
     CHECK(str_eq(sema_apply_error_flag(&as, str_lit("-Werror=shadow"), buffer), str_lit("-Wshadow")));
     sema_apply_error_flag(&as, str_lit("-Wno-error"), buffer);
-    CHECK(sema_warning_is_error(as, kWarnShadow, 0) && !sema_warning_is_error(as, kWarnFormat, 0));
+    CHECK(sema_warning_is_error(as, WarningSet{{kWarnShadow, 0}}) && !sema_warning_is_error(as, WarningSet{{kWarnFormat, 0}}));
     sema_apply_error_flag(&as, str_lit("-Wno-error=missing-braces"), buffer);
     sema_apply_error_flag(&as, str_lit("-Werror"), buffer);
-    CHECK(sema_warning_is_error(as, kWarnFormat, 0) && sema_warning_is_error(as, 0, kMoreWarningDirective));
-    CHECK(!sema_warning_is_error(as, 0, kMoreMissingBraces) && !sema_warning_is_error(as, 0, kMorePragmaMessage));
+    CHECK(sema_warning_is_error(as, WarningSet{{kWarnFormat, 0}}) && sema_warning_is_error(as, WarningSet{{0, kMoreWarningDirective}}));
+    CHECK(!sema_warning_is_error(as, WarningSet{{0, kMoreMissingBraces}}) && !sema_warning_is_error(as, WarningSet{{0, kMorePragmaMessage}}));
     sema_apply_error_flag(&as, str_lit("-Wno-error=shadow"), buffer);
-    CHECK(!sema_warning_is_error(as, kWarnShadow, 0));
+    CHECK(!sema_warning_is_error(as, WarningSet{{kWarnShadow, 0}}));
 }

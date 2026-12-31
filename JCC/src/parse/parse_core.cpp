@@ -247,18 +247,21 @@ bool spelled_as(const Parser* p, const PpToken& t, const char* word) {
     return str_eq(strtab_get(&p->pp->session->idents, StrId{t.ident}), Str{word, std::strlen(word)});
 }
 
+bool any_named(const WarningSet& set) {
+    const WarningSet none = {};
+    return std::memcmp(&set, &none, sizeof(set)) != 0;
+}
+
 void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
     if (count < 2 || t[0].kind != Tok::Identifier) return;
     const bool clang = spelled_as(p, t[0], "clang") || spelled_as(p, t[0], "GCC");
     const bool msvc = spelled_as(p, t[0], "warning");
     if (!clang && !msvc) return;
-    const u64 old = p->diag_off;
-    const u64 old_more = p->diag_off_more;
+    const WarningSet old = p->diag_off;
     bool push = false;
     bool pop = false;
     int set = -1;    // 1: turned off, 0: on again
-    u64 named = 0;   // the warnings it is about
-    u64 named_more = 0;
+    WarningSet named = {};  // the warnings it is about
     if (clang) {
         if (!spelled_as(p, t[1], "diagnostic") || count < 3) return;
         push = spelled_as(p, t[2], "push");
@@ -272,19 +275,20 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
                 char* off = push_array<char>(&p->arena, text.len + 3);
                 std::memcpy(off, "-Wno-", 5);
                 std::memcpy(off + 5, text.data + 3, text.len - 4);
-                named = ~sema_apply_warning_flag(~u64{0}, Str{off, text.len + 1});
-                named_more = ~sema_apply_more_warning_flag(~u64{0}, Str{off, text.len + 1});
+                WarningSet kept = {};
+                for (u32 i = 0; i < kWarningWords; ++i) kept.words[i] = ~u64{0};
+                sema_apply_warning_flag(&kept, Str{off, text.len + 1});
+                for (u32 i = 0; i < kWarningWords; ++i) named.words[i] = ~kept.words[i];
                 // (C's errors that are on without a flag have bits that mean "off": "ignored" sets them, and so does "warning".)
                 const u64 errors_off = sema_apply_more_warning_flag(0, Str{off, text.len + 1}) & kMoreErrorsOff;
-                named_more |= errors_off;
-                if (spelled_as(p, t[2], "warning")) p->diag_off_more |= errors_off, named_more &= ~errors_off;
-                if (spelled_as(p, t[2], "error") || spelled_as(p, t[2], "fatal")) p->diag_off_more &= ~errors_off;
+                named.words[1] |= errors_off;
+                if (spelled_as(p, t[2], "warning")) p->diag_off.words[1] |= errors_off, named.words[1] &= ~errors_off;
+                if (spelled_as(p, t[2], "error") || spelled_as(p, t[2], "fatal")) p->diag_off.words[1] &= ~errors_off;
             }
             p->arena.pos = mark;
-            if (named != 0 || named_more != 0) set = ignored ? 1 : 0;
+            if (any_named(named)) set = ignored ? 1 : 0;
             if (!ignored && !spelled_as(p, t[2], "warning")) {
-                p->diag_error |= named;
-                p->diag_error_more |= named_more;
+                warnings_turn_on(&p->diag_error, named);
             }
         }
     } else if (t[1].kind == Tok::LParen && count > 2) {
@@ -296,35 +300,27 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
                 if (t[i].kind != Tok::Number) continue;
                 u64 mark = p->arena.pos;
                 Str text = pp_spelling(p->pp, &p->arena, t[i]);
-                if (str_eq(text, str_lit("4996"))) named |= kWarnDeprecatedDeclarations;
-                if (str_eq(text, str_lit("4100"))) named |= kWarnUnusedParameter;
-                if (str_eq(text, str_lit("4018"))) named |= kWarnSignCompare;
+                if (str_eq(text, str_lit("4996"))) named.words[0] |= kWarnDeprecatedDeclarations;
+                if (str_eq(text, str_lit("4100"))) named.words[0] |= kWarnUnusedParameter;
+                if (str_eq(text, str_lit("4018"))) named.words[0] |= kWarnSignCompare;
                 p->arena.pos = mark;
             }
-            if (named != 0) set = off ? 1 : 0;
+            if (any_named(named)) set = off ? 1 : 0;
         }
     }
-    if (push && p->diag_depth < 32) {
-        p->diag_stack[p->diag_depth] = p->diag_off;
-        p->diag_stack_more[p->diag_depth++] = p->diag_off_more;
-    }
-    if (pop && p->diag_depth > 0) {
-        p->diag_off = p->diag_stack[--p->diag_depth];
-        p->diag_off_more = p->diag_stack_more[p->diag_depth];
-    }
-    if (set == 1) p->diag_off |= named;
-    if (set == 0) p->diag_off &= ~named;
-    if (set == 1) p->diag_off_more |= named_more;
-    if (set == 0) p->diag_off_more &= ~named_more;
-    if (p->diag_off != old || p->diag_off_more != old_more) {
-        DiagChange change = {p->toks.count, p->diag_off, p->diag_off_more};
+    if (push && p->diag_depth < 32) p->diag_stack[p->diag_depth++] = p->diag_off;
+    if (pop && p->diag_depth > 0) p->diag_off = p->diag_stack[--p->diag_depth];
+    if (set == 1) warnings_turn_on(&p->diag_off, named);
+    if (set == 0) warnings_turn_off(&p->diag_off, named);
+    if (std::memcmp(&p->diag_off, &old, sizeof(old)) != 0) {
+        DiagChange change = {p->toks.count, p->diag_off};
         p->diag_changes.push(change);
     }
 }
 
 // "#pragma message("text" "more")", with or without the parentheses, at `loc`: clang tells it as a warning.
 void pragma_message(Parser* p, u32 loc, const PpToken* t, u32 count) {
-    if (count < 2 || !spelled_as(p, t[0], "message") || (p->diag_off_more & kMorePragmaMessage)) return;
+    if (count < 2 || !spelled_as(p, t[0], "message") || (p->diag_off.words[1] & kMorePragmaMessage)) return;
     const u64 mark = p->arena.pos;
     u64 length = 0;
     for (u32 i = 1; i < count; ++i) length += t[i].length;
@@ -374,16 +370,10 @@ bool parse_optimize_off_at(const Parser* p, u32 tok) {
     return off != 0;
 }
 
-u64 parse_warnings_off_at(const Parser* p, u32 tok) {
-    u64 off = 0;
-    for (u64 i = 0; i < p->diag_changes.count && p->diag_changes.data[i].tok <= tok; ++i) off = p->diag_changes.data[i].off;
-    return off;
-}
-
-u64 parse_more_warnings_off_at(const Parser* p, u32 tok) {
-    u64 off = 0;
-    for (u64 i = 0; i < p->diag_changes.count && p->diag_changes.data[i].tok <= tok; ++i) off = p->diag_changes.data[i].off_more;
-    return off;
+WarningSet parse_warnings_off_at(const Parser* p, u32 tok) {
+    u64 i = 0;
+    while (i < p->diag_changes.count && p->diag_changes.data[i].tok <= tok) ++i;
+    return i != 0 ? p->diag_changes.data[i - 1].off : WarningSet{};
 }
 
 // ---- set up ---------------------------------------------------------------------------------

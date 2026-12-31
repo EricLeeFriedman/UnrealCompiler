@@ -774,6 +774,10 @@ u64 sema_more_warning_bit(DiagCode code) {
     }
 }
 
+WarningSet sema_warning_bits(DiagCode code) {
+    return WarningSet{{sema_warning_bit(code), sema_more_warning_bit(code)}};
+}
+
 u64 sema_warning_bit(DiagCode code) {
     switch (code) {
         case DiagCode::UnusedVariable: return kWarnUnusedVariable;
@@ -859,7 +863,7 @@ void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u3
     // A warning in a system header is not the project's to fix (clang does the same).
     // (Narrowing is a warning of clang's that is an error unless told otherwise.)
     if ((severity == DiagSeverity::Warning || code == DiagCode::NarrowingConversion) && tok < s->p->toks.count && pp_in_system_header(s->p->pp, s->p->toks.data[tok].loc)) return;
-    if (severity == DiagSeverity::Warning && ((parse_warnings_off_at(s->p, tok) & sema_warning_bit(code)) || (parse_more_warnings_off_at(s->p, tok) & sema_more_warning_bit(code)))) return;
+    if (severity == DiagSeverity::Warning && warnings_any(parse_warnings_off_at(s->p, tok), sema_warning_bits(code))) return;
     if (s->diags.arena == nullptr) s->diags.init(&s->arena);
     // (Counted apart: an error is not lost for the warnings before it.)
     if ((severity == DiagSeverity::Error ? s->error_count : s->diags.count - s->error_count) >= kMaxDiags) return;

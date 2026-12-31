@@ -462,12 +462,16 @@ static bool constructor_barred(Typer* t, const OverloadResult& r) {
 
 static bool defaulted_function(Sema* s, u32 fn);
 
+// Whether `from` is an object of class `made` that is made where it is used: that object itself, which nothing copies.
+static bool made_in_place(Sema* s, const Expr& from, QualType made) {
+    return from.category == kPrvalue && (canonical(s, from.type) & ~kQualMask) == (canonical(s, made) & ~kQualMask) && canonical_type(s, made).kind == TypeKind::Record;
+}
+
 // Whether `r`, chosen to make an object of class `made` of `from`, is the copy the class does not declare, or declares "= default", and that is
 // deleted.
 static bool given_copy_deleted(Typer* t, const OverloadResult& r, QualType made, const Expr& from) {
     Sema* s = t->s;
-    // (An object of the class made there is that object itself.)
-    if (from.category == kPrvalue && (canonical(s, from.type) & ~kQualMask) == (canonical(s, made) & ~kQualMask)) return false;
+    if (made_in_place(s, from, made)) return false;
     const bool given = r.implicit == kImplicitCopy || (r.implicit == kImplicitNone && r.decl != 0 && r.converter == 0 && defaulted_function(s, r.decl));
     return r.kind == Overload::Chosen && given && canonical_type(s, from.type).kind == TypeKind::Record &&
            class_constructible_from(s, canonical(s, made) & ~kQualMask, from, t->in_decltype) == 0;
@@ -23264,7 +23268,7 @@ Expr cast_expr(Typer* t, const Node& n) {
         }
         // ("T(a, b)" that no constructor of T can take, every argument's type known: not valid,
         // "decltype(FCompositeBuffer(DeclVal<B>().MakeOwned()))" for a B that makes none.)
-        if (all_known && count >= 1) {
+        if (all_known && count >= 1 && !(count == 1 && made_in_place(s, given[0], type))) {
             OverloadResult r = constructors_for(s, canonical(s, type) & ~kQualMask, given, count, false, false, true);
             if (r.kind == Overload::None) {
                 t->invalid = true;
@@ -27143,6 +27147,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             // ("static_cast<TStringView>(declval<FString&>())", UE::CConvertibleTo's test).
             // (None takes it, where every constructor was seen: ill-formed.)
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind == TypeKind::Record) {
+                if (made_in_place(s, from, target)) return value_barred(t, target) ? 0 : 1;
                 OverloadResult made_result = constructors_for(s, canonical(s, target) & ~kQualMask, &from, 1, false, false, true);
                 Overload made = made_result.kind;
                 // (A deleted constructor chosen is a failure, "explicit Target(From) = delete" is not
@@ -27151,6 +27156,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // (An aggregate: where its first element takes the value.)
                 if (made == Overload::Chosen && made_result.implicit == kImplicitAggregate) return value_barred(t, target) ? 0 : object_made(t, target, Form::Parens, operand, depth);
                 if (given_copy_deleted(t, made_result, target, from)) return 0;
+                if (made == Overload::Chosen && inherited_constructor_deleted(s, target, made_result.decl, made_result.inst)) return 0;
                 if (made == Overload::Chosen) return made_result.deleted_arg ? 0 : 1;
                 if (made == Overload::Unknown && made_result.why == kWhyAmbiguous && made_result.surely_ambiguous) return 0;
                 // (Or by a conversion function of the value's class to it, an explicit one
@@ -27517,7 +27523,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
             if (from.type != 0 && !is_unresolved(s, from.type) && written != 0 && !is_unresolved(s, written) && canonical_type(s, written).kind == TypeKind::Record) {
                 // (A class from one value, "FStringView(s)": by a constructor chosen for it, or
                 // ill-formed where none takes it, "A(p)" of a pointer and an "A(int)" alone.)
-                if (from.category == kPrvalue && (canonical(s, from.type) & ~kQualMask) == (canonical(s, written) & ~kQualMask)) return value_barred(t, written) ? 0 : 1;
+                if (made_in_place(s, from, written)) return value_barred(t, written) ? 0 : 1;
                 OverloadResult made_result = constructors_for(s, canonical(s, written) & ~kQualMask, &from, 1, false, false, true);
                 Overload made = made_result.kind;
                 // (A class with no constructor of its own, one value: its first member made from it, C++20; not where it
@@ -27526,7 +27532,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (constructor_barred(t, made_result) || (made == Overload::Chosen && by_value_copy_impossible(s, made_result, &from, 1, t->function != 0 ? t->function : t->cls))) return 0;
                 // (The copy it does not declare, of an object of a class derived from it: deleted by what the class declares or holds.)
                 if (given_copy_deleted(t, made_result, written, from)) return 0;
-                if (made == Overload::Chosen) return 1;
+                if (made == Overload::Chosen) return inherited_constructor_deleted(s, written, made_result.decl, made_result.inst) ? 0 : 1;
                 if (made == Overload::None || (made == Overload::Unknown && made_result.why == kWhyAmbiguous && made_result.surely_ambiguous)) return 0;
             }
             if (from.type != 0 && !is_unresolved(s, from.type) && written != 0 && !is_unresolved(s, written) && canonical_type(s, from.type).kind == TypeKind::Record) {
@@ -27663,7 +27669,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                         if (scalar && fc.kind == TypeKind::Record &&
                             (class_makes_value(s, from, made, true, &value) == 0 || cast_by_unusable(t, from, made)))
                             return 0;
-                        if (wc.kind == TypeKind::Record) {
+                        if (wc.kind == TypeKind::Record && !made_in_place(s, from, made)) {
                             OverloadResult made_result = constructors_for(s, canonical(s, made) & ~kQualMask, &from, 1, false, false, true);
                             const bool converted = made_result.kind == Overload::None && fc.kind == TypeKind::Record &&
                                                    class_constructible_from(s, canonical(s, made) & ~kQualMask, from) != 0;

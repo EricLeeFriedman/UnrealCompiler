@@ -3631,17 +3631,38 @@ static bool inherited_deleted(Sema* s, QualType made, u32 fn, u32 inst) {
     const Type of = canonical_type(s, made);
     QualType path[8] = {};
     const u32 length = inherited_constructor_path(s, made, home, inst, path, 8);
+    if (length == 0) return false;
+    // (Which steps go on to a virtual base, and the last that does. As clang has it, only the first step's base and that last one inherit
+    // the constructor: a virtual one between is made as with nothing written.)
+    u32 virtual_steps = 0;
+    u32 last = 0;
+    for (u32 i = 0; i < length; ++i) {
+        const Type c = canonical_type(s, i == 0 ? made : path[i - 1]);
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        const BaseSpec* bases = nullptr;
+        u32 count = 0;
+        if (!class_pattern(s, c.a, c.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+        for (u32 b = 0; b < count; ++b) {
+            if (!bases[b].is_virtual || (canonical(s, type_of_base(s, bases[b])) & ~kQualMask) != (canonical(s, path[i]) & ~kQualMask)) continue;
+            virtual_steps |= 1u << i;
+            last = i;
+        }
+    }
+    bool between = false;
     for (u32 i = 0; i < length; ++i) {
         const QualType base = canonical(s, path[i]) & ~kQualMask;
-        if (aggregate_rest_made(s, made, 0, base) == Answer::No) return true;
+        if (!between && aggregate_rest_made(s, made, 0, base) == Answer::No) return true;
+        if (virtual_steps >> i & 1) between = i != 0 && i != last;
         made = base;
     }
-    if (length == 0) return false;
+    const QualType inherits[2] = {path[0], path[virtual_steps != 0 ? last : length - 1]};
     // (Or a virtual base further up. Or it is written "= default", and deleted in its own class.)
     const Type base = canonical_type(s, made);
     Why why = Why::None;
     if (d.first_child == 0 && declared_default(s, fn) && (member_blocks_default(s, base.a, base.d) || implicit_default_by_members(s, base.a, base.d, &why) == Answer::No)) return true;
-    return virtual_base_not_made(s, of.a, of.d, path, length, tag_key(s, of.a), 0);
+    return virtual_base_not_made(s, of.a, of.d, inherits, 2, tag_key(s, of.a), 0);
 }
 
 bool inherited_constructor_deleted(Sema* s, QualType made, u32 fn, u32 inst) { return inherited_deleted(s, made, fn, inst); }
@@ -8116,7 +8137,16 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
         const Expr operands[2] = {expr_of_declared(s, types[0], false), expr_of_declared(s, types[1], false)};
         if (operands[0].type != 0 && operands[1].type != 0 && canonical_type(s, operands[0].type).kind == TypeKind::Record) {
             AssignmentTold told = AssignmentTold::Nothing;
-            const OverloadResult r = assignment_with_implicit(s, operands, s->access_inside == 0, &told);
+            OverloadResult r = assignment_with_implicit(s, operands, s->access_inside == 0, &told);
+            if (told == AssignmentTold::Nothing) {
+                // (A class that declares its copy assignment is given none.)
+                const Type cls = canonical_type(s, operands[0].type);
+                OwnSpecials own = {};
+                if (own_specials(s, Entity{cls.a, cls.d}, &own) && own.copy[1] != Special::NotDeclared && !class_uses_base_assignment(s, canonical(s, operands[0].type) & ~kQualMask)) {
+                    r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+                    if (r.kind == Overload::Chosen) told = AssignmentTold::All;
+                }
+            }
             if (told == AssignmentTold::All && (r.kind == Overload::None || r.surely_ambiguous)) result = Answer::No;
             if (told == AssignmentTold::All && r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0) result = answer(!assignment_refused(s, r, operands[1], operands[0].type));
         }

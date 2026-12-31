@@ -21827,7 +21827,7 @@ static void make_steps_from(Emit* e, InheritedCall* call, u32 first) {
 }
 
 // What the whole object makes after the virtual base that the constructor is of, or that is on the way to it from the last one: the virtual
-// bases that follow, those that inherit the constructor too as parts of the object, and the object's own bases and members.
+// bases that follow, the one that inherits the constructor too as a part of the object, and the object's own bases and members.
 static void make_after_virtual(Emit* e, InheritedCall* call) {
     Sema* s = e->s;
     const QualType type = call->steps[0].type;
@@ -21835,10 +21835,9 @@ static void make_after_virtual(Emit* e, InheritedCall* call) {
     u32 count = 0;
     if (!collect_vbases(s, plain_layout(s, type), order, &count, kMaxVbases, 0)) return (void)fail(e, "an object with more virtual bases than are followed");
     for (u32 k = call->virtual_base + 1; k < count && e->why == nullptr; ++k) {
-        u32 on_way = 0;
-        while (on_way + 1 < call->virtual_step && call->steps[on_way].virtual_base != k + 1) ++on_way;
-        if (on_way + 1 < call->virtual_step) {
-            make_steps_from(e, call, on_way + 1);
+        // (The one the class's own using-declaration names inherits it. As clang has it, one between those is made as with nothing written.)
+        if (call->virtual_step > 1 && call->steps[0].virtual_base == k + 1) {
+            make_steps_from(e, call, 1);
         } else {
             make_virtual_bases(e, type, k, k + 1, call->to);
         }

@@ -2505,12 +2505,17 @@ static bool opens_pointer(const Sema* s, u32 open) {
 // Whether "__vectorcall" is written for the function whose parameters open at `open`: before it
 // back to where the declaration starts, "float __vectorcall f(", or in the parentheses of the
 // declarator before it, "(__vectorcall *p)(". Not one written in a type the declaration names,
-// "__typeof__(int (__vectorcall *)())* f(" or "S<int (__vectorcall *)()> f(".
+// "__typeof__(int (__vectorcall *)())* f(" or "S<int (__vectorcall *)()> f(". Of a declaration of several, the one written
+// before the first declarator is every one's, "float __vectorcall a(float), b(float);", and one written straight after a
+// comma, "int c(), __vectorcall d();", is nothing's, as clang has it.
 static bool written_vectorcall(const Sema* s, u32 open) {
     u32 depth = 0;
     u32 angles = 0;
     bool declarator = false;  // in the parentheses just before `open`
     bool found = false;
+    // A comma was passed: `found` is what was told before it, and `first` says whether one stands before the first declarator.
+    bool listed = false;
+    bool first = false;
     for (u32 t = open, steps = 0; t > 1 && steps < 64; ++steps) {
         const PpToken& tok = tok_at(s, --t);
         // ("operator>(" and "operator<(" are names.)
@@ -2526,16 +2531,22 @@ static bool written_vectorcall(const Sema* s, u32 open) {
             ++depth;
         } else if (tok.kind == Tok::LParen) {
             // ("(__vectorcall *d(int))(char)" and "(*__vectorcall d(int))(char)": it is of the pointer d returns, not of d.)
-            if (depth == 0) return found && !opens_pointer(s, t);
+            // (A comma that was passed before this was between parameters, not between declarators.)
+            if (depth == 0) return found && (listed || !opens_pointer(s, t));
             --depth;
-        } else if (depth == 0 && (tok.kind == Tok::Semi || tok.kind == Tok::LBrace || tok.kind == Tok::RBrace || tok.kind == Tok::Comma || (tok.kind == Tok::Arrow && !named))) {
-            return found;
+        } else if (depth == 0 && angles == 0 && tok.kind == Tok::Comma && !named) {
+            listed = true;
+            first = false;
+        } else if (depth == 0 && (tok.kind == Tok::Semi || tok.kind == Tok::LBrace || tok.kind == Tok::RBrace || (tok.kind == Tok::Arrow && !named))) {
+            return found || first;
         } else if (kw_of(tok) == Kw::vectorcall_ && angles == 0) {
+            const PpToken& after = tok_at(s, t + 1);
+            if (depth == 0 && tok_is(s, t - 1, Tok::Comma) && after.kind == Tok::Identifier && after.reserved == 0) continue;
             if (depth != 0 && declarator) return true;
-            if (depth == 0) found = true;
+            if (depth == 0) (listed ? first : found) = true;
         }
     }
-    return found;
+    return found || first;
 }
 
 // Whether what is read is of a template's instance, where a type that cannot be fails the substitution. (Not in a pattern a pack is
@@ -3455,6 +3466,13 @@ static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written) 
             break;
         }
         default: break;
+    }
+    if (d.kind == DeclKind::Function && (d.name == kNameConstructor || d.name == kNameDestructor || d.name == kNameConversion) && result != 0 && !is_unresolved(s, result)) {
+        // (A constructor, destructor or conversion function has no "__vectorcall", whatever is written: clang ignores it.)
+        const Type made = canonical_type(s, result);
+        if (made.kind == TypeKind::Function && (made.flags & kTypeVectorcall)) {
+            result = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags & ~kTypeVectorcall));
+        }
     }
     if (d.kind == DeclKind::Function && result != 0 && is_unresolved(s, result) && decl != s->undeduced_fn) {
         // "auto f() { return x; }" and "decltype(auto) f() { ... }": what the body returns.

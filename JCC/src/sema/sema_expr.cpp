@@ -26309,6 +26309,20 @@ static bool has_no_members(Sema* s, const Expr& object, bool arrow, Type* of) {
     return c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Array || c.kind == TypeKind::Function;
 }
 
+// Whether `operand` is the name of a class's assignments, "&T::operator=", with or without "&": the one the class is given is among them,
+// and no list of declared functions has it.
+static bool names_assignments(Typer* t, u32 operand) {
+    const Parser* p = t->s->p;
+    while (operand != 0 && (p->nodes.data[operand].kind == NodeKind::Paren ||
+                            (p->nodes.data[operand].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[operand].op) == Tok::Amp))) {
+        operand = p->nodes.data[operand].first;
+    }
+    u32 decl = 0;
+    u32 inst = 0;
+    return operand != 0 && names_set(p->nodes.data[operand]) && resolve_set(t, p->nodes.data[operand], &decl, &inst) &&
+           p->decls.data[decl].name == kNameOperatorTok + static_cast<u32>(Tok::Equal);
+}
+
 // Whether `operand`, the name of several functions or of templates, "&T::m" or "f", given to what is of type `target`, picks one of them,
 // [over.over]: 1, 0, or -1 where the operand is no such name, the type none of a function's address, or it is not told. `cast`: by a static_cast.
 static int functions_convert(Typer* t, u32 operand, QualType target, bool cast) {
@@ -26345,7 +26359,7 @@ static int functions_convert(Typer* t, u32 operand, QualType target, bool cast) 
         const QualType cls = scope.kind == ScopeKind::Class ? type_record(s, tag_key(s, scope.owner), found.insts[one - 1]) : 0;
         return cls != 0 && function_hidden(t, found.fns[one - 1], cls) ? 0 : 1;
     }
-    if (found.templates) return -1;
+    if (found.templates || names_assignments(t, named)) return -1;
     if (!cast || tc.kind != TypeKind::MemberPointer) return 0;
     // (A static_cast makes a pointer to a base's member of one to a derived class's, too.)
     if (found.tmpl != 0) {
@@ -26381,7 +26395,7 @@ static void report_function_cast(Typer* t, u32 tok, Kw word, u32 operand, QualTy
     if (word != Kw::static_cast_) return;
     const bool of_function = (tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) &&
                              canonical_type(s, tc.a).kind == TypeKind::Function;
-    if (!of_function) return;
+    if (!of_function || names_assignments(t, operand)) return;
     const int picked = functions_convert(t, operand, target, true);
     if (picked >= 0) {
         if (picked == 0) sema_report(s, tok, DiagSeverity::Error, DiagCode::CastNotAllowed);

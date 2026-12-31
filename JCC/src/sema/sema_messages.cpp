@@ -593,6 +593,7 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::MismatchedTags: return str_lit("mismatched-tags");
         case DiagCode::DefaultedDeleted: return str_lit("defaulted-function-deleted");
         case DiagCode::BuiltinArgument: return str_lit("builtin-argument");
+        case DiagCode::ArrayTooLarge: return str_lit("array-too-large");
         case DiagCode::DesignatorOutOfOrder: return str_lit("reorder-init-list");
         case DiagCode::AddressAlwaysTrue: return str_lit("pointer-bool-conversion");
         case DiagCode::ReferenceAlwaysTrue: case DiagCode::ThisAlwaysTrue: return str_lit("undefined-bool-conversion");

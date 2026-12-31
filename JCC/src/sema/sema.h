@@ -927,6 +927,7 @@ enum class DiagCode : u16 {
     MismatchedTags,
     DefaultedDeleted,
     BuiltinArgument,
+    ArrayTooLarge,
     Count,
 };
 struct SemaDiag {

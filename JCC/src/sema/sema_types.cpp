@@ -1446,6 +1446,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ShadowedGlobal: return "this declaration hides a variable of a namespace";
         case DiagCode::UnusedButSetParameter: return "a parameter is given values that are never read";
         case DiagCode::BuiltinArgument: return "a function of the compiler's own cannot take these arguments";
+        case DiagCode::ArrayTooLarge: return "the array is too large for any address space";
         case DiagCode::DefaultedDeleted: return "written \"= default\", it is deleted for what a member or base cannot do";
         case DiagCode::MismatchedTags: return "written \"class\" where the class is \"struct\", or the other way round";
         case DiagCode::VexingParse: return "this declares a function, not a variable";

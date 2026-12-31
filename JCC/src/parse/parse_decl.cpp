@@ -1696,6 +1696,23 @@ static bool names_void(Parser* p, const DeclSpec& ds) {
     return false;
 }
 
+// At a C parameter with no name and no declarator: an error where its type is "void" and it is not the list's only one, or is
+// given a storage class.
+static void check_bare_void(Parser* p, const DeclSpec& ds, u32 open) {
+    bool is_void = names_void(p, ds);
+    bool stored = false;
+    bool other = false;
+    for (u32 t = ds.first_tok; t < ds.end_tok && t < p->toks.count; ++t) {
+        const Kw word = kw_of(p->toks.data[t]);
+        if (word == Kw::void_) is_void = true;
+        else if (word == Kw::register_ || word == Kw::auto_ || word == Kw::static_ || word == Kw::extern_) stored = true;
+        else if (word != Kw::const_ && word != Kw::volatile_) other = true;
+    }
+    if (!is_void || (other && !names_void(p, ds))) return;
+    if (stored) fail(p, "a parameter of type 'void' takes no storage class");  // (and read on)
+    else if (ds.first_tok != open + 1 || !at(p, Tok::RParen)) fail(p, "'void' must be the only parameter");  // (and read on)
+}
+
 // Whether "decltype(auto)" is among the specifiers. ("C<decltype(x)> auto" and "alignas(decltype(x)) auto" are no such thing.)
 static bool decltype_written(const Parser* p, const DeclSpec& ds) {
     for (u32 t = ds.first_tok; t + 2 < ds.end_tok; ++t) {
@@ -1748,6 +1765,8 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
         }
         // (One alone with no name whose type is void by another name: no parameters, [dcl.fct]/4.)
         if (at(p, Tok::RParen) && !explicit_object && !pd.has_name && pd.first_tok == pd.end_tok && ds.first_tok == open + 1 && names_void(p, ds)) break;
+        // (C: "void" with no name stands alone in the list, and takes no storage class.)
+        if (p->lang_c && p->tentative == 0 && !pd.has_name && pd.first_tok == pd.end_tok) check_bare_void(p, ds, open);
         // (Not those of the function a function returns a pointer to, "void (*f())(int a[*]) {...}".)
         if (pd.star_bound != 0 && d->proto_scope == proto) d->param_star = pd.star_bound;
         skip_attributes(p);
@@ -2128,6 +2147,8 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             if (p->node != 0) p->bounds.put(open_tok, p->node);
             if (*first == 0) *first = 2;
             after_bound = true;
+            // ("void a(void p[]())": there is no array of functions. (In C++ "int a[2](1, 2)" fills an array.))
+            if ((p->lang_c || (flags & kDeclaratorParam)) && p->tentative == 0 && at(p, Tok::LParen)) fail(p, "an array of functions");  // (and read on)
         } else if (skip_attributes(p)) {
             continue;
         } else {

@@ -42412,6 +42412,39 @@ static void check_c_declaration(Sema* s, u32 decl) {
     }
 }
 
+// "int a[2147483647][2147483647];": an array of 2^61 bytes or more, which no address space holds (clang's limit). The bounds
+// are read from the declarator, since a type keeps a count of 32 bits.
+static void check_array_size(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Typedef) || d.tok == 0 || !tok_is(s, d.tok + 1, Tok::LSquare)) return;
+    if ((d.flags & kDeclTemplated) || (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
+    constexpr u64 kLimit = u64{1} << 61;
+    u64 elements = 1;
+    u32 open = d.tok + 1;
+    for (u32 dimensions = 0; dimensions < 16 && tok_is(s, open, Tok::LSquare); ++dimensions) {
+        const u32* node = p->bounds.find(open);
+        Value v = {};
+        Why why = Why::None;
+        if (node == nullptr || !number_expression(s, *node) || !eval_number_node(s, *node, Env{0, decl}, &v, &why) || v.object != 0 || (!v.is_unsigned && value_signed(v) < 0)) return;
+        if (v.bits == 0) return;
+        elements = v.bits >= kLimit || elements >= kLimit / v.bits ? kLimit : elements * v.bits;
+        u32 depth = 0;
+        for (; open < p->toks.count; ++open) {
+            if (tok_is(s, open, Tok::LSquare)) ++depth;
+            if (tok_is(s, open, Tok::RSquare) && --depth == 0) break;
+        }
+        ++open;
+    }
+    QualType type = decl_type(s, decl, 0);
+    while (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (type == 0 || is_unresolved(s, type) || !sema_size_align(s, type, &size, &align, &why) || size == 0) return;
+    if (elements >= kLimit || elements >= kLimit / size) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ArrayTooLarge);
+}
+
 // Of a variable of C that lives as long as the program: its initializer is a constant, and at file scope it is defined once
 // and its array bound is a constant that is not negative.
 static void check_c_static_variable(Sema* s, u32 decl) {
@@ -44022,6 +44055,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_consteval_initializer(s, decl);
     for (u32 decl : checked.decls) check_c_static_variable(s, decl);
     for (u32 decl : checked.decls) check_c_declaration(s, decl);
+    for (u32 decl : checked.decls) check_array_size(s, decl);
     for (u32 decl : checked.decls) check_unknown_type(s, decl);
     for (u32 decl : checked.decls) check_written_types_in_scope(s, decl);
     for (u32 decl : checked.decls) check_union_initializers(s, decl);

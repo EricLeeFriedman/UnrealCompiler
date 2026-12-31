@@ -1,0 +1,11 @@
+// (A union with a member that declares a move constructor, as tl::optional's storage: the assignment of a class that holds it
+// is still told, so "noexcept(a = move(a))" has a value.)
+struct T { int v = 3; T() = default; T(T&&) noexcept = default; T& operator=(const T&) = default; };
+struct Storage { union { char dummy; T value; }; bool has = false; Storage() : dummy() {} };
+struct Held : Storage {
+    Held& operator=(const Held&) { return *this; }
+    Held& operator=(Held&&) = default;
+};
+template <class X> int quiet() { X* a = nullptr; return noexcept(*a = static_cast<X&&>(*a)); }
+template <bool B> int given() { return B; }
+int run() { Held h; return quiet<Held>() + given<noexcept(h = static_cast<Held&&>(h))>() * 10; }

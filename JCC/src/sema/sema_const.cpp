@@ -15027,7 +15027,13 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             unweighed = true;
         }
     }
-    if ((converts || zero_to_pointer || unweighed || undecided || take_count > 1) && !by_address) {
+    // (In an instance of a template, a call by a name alone finds by its arguments what is declared after the template too, and
+    // that may be the better: as the call was typed. "evaluate(..., list<end>())" of CTRE beside an earlier "evaluate(..., ...)".)
+    const u32* newest = chosen != 0 && !by_address && call_node != 0 && e->env.inst != 0 && p->decls.data[found].name != 0
+                            ? p->names.find((u64{scope} << 32) | p->decls.data[found].name)
+                            : nullptr;
+    const u32 latest = newest != nullptr && p->scopes.data[scope].kind != ScopeKind::Class ? *newest : found;
+    if ((converts || zero_to_pointer || unweighed || undecided || take_count > 1 || latest != found) && !by_address) {
         u32 fn = 0;
         u32 fn_inst = 0;
         if (take_count <= 16 && call_node != 0 && operator_function(s, call_node, e->env, &fn, &fn_inst, nullptr)) {
@@ -15035,8 +15041,12 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             if (defined != 0) fn = defined;
             bool taken = unweighed || undecided;
             for (u32 i = 0; i < take_count; ++i) taken = taken || takes[i] == fn;
-            // (One that a using-declaration brings in is not among those looked at.)
+            // (One that a using-declaration brings in is not among those looked at, nor one declared after `found`.)
             taken = taken || p->decls.data[fn].scope != scope;
+            for (u32 at = latest, seen = 0; !taken && at != 0 && at != found && seen < 256; at = p->decls.data[at].prev_named, ++seen) {
+                const Decl& after = p->decls.data[at];
+                taken = after.scope == scope && (at == fn || (after.kind == DeclKind::FunctionTemplate && after.target == fn));
+            }
             if (!taken) return fail(e, Why::Call);
             if (fn != chosen || ambiguous) {
                 chosen = fn;
@@ -18641,6 +18651,8 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
         }
         case NodeKind::Noexcept: {
             // "noexcept(e)": whether e certainly throws nothing, where that is told.
+            // (Judged, "requires noexcept(t + 1);": no expression is no answer of false but a failed substitution.)
+            if (s->judged_operands != 0 && unevaluated_invalid(s, n.first, e->env)) return fail(e, Why::Substitution);
             int throws = noexcept_operand(s, n.first, e->env);
             if (throws < 0) return fail(e, Why::Constant);
             *out = bool_value(s, throws == 0);

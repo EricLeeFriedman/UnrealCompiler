@@ -3053,6 +3053,29 @@ static bool has_const_assignment(Sema* s, Entity cls) {
     return false;
 }
 
+// Whether each member of the union `def` that is a class is assigned its own kind trivially.
+static bool union_assigned_by_bytes(Sema* s, u32 def, u32 env, bool rvalue) {
+    const Parser* p = s->p;
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind != DeclKind::Field) continue;
+        const QualType member = decl_type(s, child, env);
+        if (member == 0 || is_unresolved(s, member)) return false;
+        u32 quals = 0;
+        const Type m = element_type(s, member, &quals);
+        if (quals & kQualConst) return false;
+        if (m.kind != TypeKind::Record) {
+            if (!is_scalar_type(m)) return false;
+            continue;
+        }
+        const QualType part = type_record(s, m.a, m.d);
+        const QualType types[2] = {type_reference(s, part, false), type_reference(s, rvalue ? part : part | kQualConst, rvalue)};
+        Value plain = {};
+        Why why = Why::None;
+        if (!trait_value(s, Trait::IsTriviallyAssignable, types, 2, &plain, &why) || plain.bits == 0) return false;
+    }
+    return true;
+}
+
 // Whether every base and member of class `def` is assigned, from an rvalue or an lvalue, as the
 // copy or move assignment a class is given or defaults does it. `others`: it declares an operator= that
 // something else may choose.
@@ -3097,7 +3120,10 @@ static Answer members_assignable_walk(Sema* s, u32 def, u32 env, bool rvalue, bo
             // (A copy needs only what it holds to copy bit for bit: an iterator's own move
             // assignment does not keep common_iterator's _Variantish from being copied.)
             u32 against = kClassUnknown | kClassNonTrivialCopyAssign | kClassDeletedCopy | (rvalue ? kClassNonTrivialMoveAssign : 0u);
-            if (facts & against) return Answer::Unknown;
+            // (A union with a deleted copy constructor, by a member that declares a move constructor, is assigned all the same
+            // where each member is by a copy of its bytes, as tl::optional's "union { char m_dummy; T m_value; };".)
+            const bool by_bytes = (facts & against) == kClassDeletedCopy && (d.flags & kDeclUnion) && union_assigned_by_bytes(s, child, env, rvalue);
+            if ((facts & against) && !by_bytes) return Answer::Unknown;
             if (facts & kClassReferenceOrConst) return no;
             continue;
         }
@@ -4323,6 +4349,9 @@ static Answer parts_taken(Sema* s, Trait trait, u32 def, u32 env, bool rvalue, b
             const u32 at = field;
             field = p->decls.data[field].next;
             const bool anonymous = p->decls.data[at].kind == DeclKind::Class && (p->decls.data[at].reserved & kClassAnonymousMember);
+            // (An anonymous union of a class that can be assigned has a trivial assignment, which throws nothing: one with a member
+            // that is assigned by more than a copy of its bytes would be deleted.)
+            if (anonymous && assign && trait != Trait::IsAssignable && (p->decls.data[at].flags & kDeclUnion)) continue;
             if (anonymous && trait != Trait::IsTriviallyConstructible && trait != Trait::IsAssignable) return Answer::Unknown;
             if (!anonymous && p->decls.data[at].kind != DeclKind::Field) continue;
             part = anonymous ? type_record(s, tag_key(s, at), env) : decl_type(s, at, env);

@@ -16,3 +16,5 @@ int use()
     Count<8> count;
     return Fine<int>::value + Count<8>::value;
 }
+template <class T> struct Scalar { static const int value = T::value; }; // error
+int scalar() { Scalar<int> s; return 0; }

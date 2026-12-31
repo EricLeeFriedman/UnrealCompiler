@@ -7,6 +7,7 @@ AST/ByteCode/cxx26.cpp
 AST/ByteCode/eval-order.cpp
 AST/ByteCode/extern.cpp
 AST/ByteCode/ms.cpp
+AST/ByteCode/switch.cpp
 AST/ast-nttp-template-tree-compares.cpp
 AST/fixed-point-zero-init.cpp
 AST/issue53742.cpp
@@ -353,6 +354,7 @@ CXX/temp/temp.spec/temp.explicit/p12.cpp
 CXX/temp/temp.spec/temp.explicit/p3-0x.cpp
 CXX/temp/temp.spec/temp.explicit/p6.cpp
 CXX/temp/temp.spec/temp.explicit/p9.cpp
+FixIt/dereference-addressof.c
 FixIt/fixit-cxx-init-order.cpp
 FixIt/fixit-nullability-declspec.cpp
 FixIt/fixit-static-assert.cpp
@@ -404,6 +406,7 @@ Parser/cxx-ambig-paren-expr-asan.cpp
 Parser/cxx-bool.cpp
 Parser/cxx-concept-declaration.cpp
 Parser/cxx-concepts-ambig-constraint-expr.cpp
+Parser/cxx-condition.cpp
 Parser/cxx-declarator-attribute-crash.cpp
 Parser/cxx-default-args.cpp
 Parser/cxx-extern-c-array.cpp
@@ -432,6 +435,7 @@ Parser/if-scope-c90.c
 Parser/if-scope-c99.c
 Parser/implicit-casts.c
 Parser/knr_parameter_attributes.c
+Parser/lambda-misplaced-capture-default.cpp
 Parser/ms-if-exists.c
 Parser/ms-inline-asm-nested-braces.c
 Parser/namelookup-bug-1.c
@@ -527,6 +531,7 @@ Sema/arg-scope.c
 Sema/array-declared-as-incorrect-type.c
 Sema/artificial.c
 Sema/assign-null.c
+Sema/atomic-compare.c
 Sema/attr-callback.c
 Sema/attr-deprecated-message.c
 Sema/attr-leaf.c
@@ -544,6 +549,7 @@ Sema/bitfield-layout.c
 Sema/bitfield-layout_1.c
 Sema/bitfield-promote.c
 Sema/bitint-bitfield-promote.c
+Sema/bitwise-op-parentheses.c
 Sema/block-return-1.c
 Sema/block-return-2.c
 Sema/block-return-3.c
@@ -566,6 +572,7 @@ Sema/constant-builtins-fminimum-num.cpp
 Sema/crash-invalid-array.c
 Sema/default.c
 Sema/default1.c
+Sema/div-sizeof-array.cpp
 Sema/div-sizeof-ptr.cpp
 Sema/embed_compound_literal.c
 Sema/enum-constant-type.cpp
@@ -577,6 +584,7 @@ Sema/expr-comma-c99.c
 Sema/expr-comma.c
 Sema/ext-int.c
 Sema/fallthrough-attr.c
+Sema/for.c
 Sema/format-string-percentm.c
 Sema/format-strings-bitfield-promotion.c
 Sema/format-strings-int-typedefs.c
@@ -584,8 +592,10 @@ Sema/gnu-attributes.c
 Sema/gnu89.c
 Sema/i386-linux-android.c
 Sema/implicit-builtin-freestanding.c
+Sema/implicit-int-conversion.c
 Sema/implicit-int-float-narrowing.cpp
 Sema/incompatible-sign.cpp
+Sema/incomplete-call.c
 Sema/init-invalid-struct-array.c
 Sema/init-struct-qualified.c
 Sema/init-vector.c
@@ -594,7 +604,9 @@ Sema/invalid-cast.cpp
 Sema/invalid-init-diag.c
 Sema/invalid-member.cpp
 Sema/local-class-friend.cpp
+Sema/logical-op-parentheses.c
 Sema/many-logical-ops.c
+Sema/memset-invalid-1.c
 Sema/mingw-macro-qualified-type.c
 Sema/mms-bitfields.c
 Sema/negative-shift-wrapv.c
@@ -616,6 +628,7 @@ Sema/pragma-pack-4.c
 Sema/pragma-pack-5.c
 Sema/pragma-pack-6.c
 Sema/pragma-warning.cpp
+Sema/predefined-function.c
 Sema/recover-expr-gh88008-nocrash.c
 Sema/redefinition-same-header.c
 Sema/return-non-void.c
@@ -641,6 +654,9 @@ Sema/varargs_unreachable.c
 Sema/vector_swizzle_length.c
 Sema/vla.cpp
 Sema/warn-binary-conditional-expression-unused.c
+Sema/warn-char-subscripts.c
+Sema/warn-char-subscripts.cpp
+Sema/warn-conditional-enum-types-mismatch.c
 Sema/warn-gnu-designators.c
 Sema/warn-lifetime-analysis-nocfg-disabled.cpp
 Sema/warn-main-return-type.c
@@ -748,7 +764,10 @@ SemaCXX/converting-constructor.cpp
 SemaCXX/coreturn-eh.cpp
 SemaCXX/coroutine-builtins.cpp
 SemaCXX/coroutine-dealloc.cpp
+SemaCXX/coroutine-decltype.cpp
 SemaCXX/coroutine-no-move-ctor.cpp
+SemaCXX/coroutine-seh.cpp
+SemaCXX/coroutine-traits-undefined-template.cpp
 SemaCXX/crash-GH10518.cpp
 SemaCXX/crash-GH121274.cpp
 SemaCXX/crash-GH76228.cpp
@@ -773,6 +792,7 @@ SemaCXX/decltype-pr4444.cpp
 SemaCXX/decltype-pr4448.cpp
 SemaCXX/decltype-this.cpp
 SemaCXX/default-argument-temporaries.cpp
+SemaCXX/defaulted-ctor-loop.cpp
 SemaCXX/delete-non-virtual-dtor.cpp
 SemaCXX/deleted-function-access.cpp
 SemaCXX/deleted-operator.cpp
@@ -922,6 +942,7 @@ SemaCXX/vararg-default-arg.cpp
 SemaCXX/virtual-function-in-union.cpp
 SemaCXX/warn-absolute-value-header.cpp
 SemaCXX/warn-bitfield-enum-conversion.cpp
+SemaCXX/warn-div-or-rem-by-zero.cpp
 SemaCXX/warn-explicit-specialization-storage-class.cpp
 SemaCXX/warn-inline-namespace-reopened-twice.cpp
 SemaCXX/warn-literal-conversion.cpp

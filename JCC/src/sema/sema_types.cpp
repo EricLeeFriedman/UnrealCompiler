@@ -799,6 +799,7 @@ u64 sema_third_warning_bit(DiagCode code) {
 
 u64 sema_warning_bit(DiagCode code) {
     switch (code) {
+        case DiagCode::ConditionalPrecedence: return kWarnParentheses;
         case DiagCode::UnusedVariable: return kWarnUnusedVariable;
         case DiagCode::UnusedButSetVariable: return kWarnUnusedButSetVariable;
         case DiagCode::UnusedButSetParameter: return kWarnUnusedButSetParameter;
@@ -1213,6 +1214,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NoDeductionGuide: return "no viable constructor or deduction guide for deduction of template arguments";
         case DiagCode::CastNotAllowed: return "this cast is not allowed between these types";
         case DiagCode::UndeclaredIdentifier: return "a name that is not declared";
+        case DiagCode::OverloadedNameUnused: return "an overloaded function is named and not called";
         case DiagCode::QualifierHasNoMembers: return "what is before \"::\" is a type that has no members";
         case DiagCode::UnknownTypeName: return "a type name that is not declared";
         case DiagCode::CMemberFunction: return "C has no member functions";
@@ -1276,6 +1278,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::DanglingTemporary: return "this is left pointing into a temporary, which is gone at the end of the statement";
         case DiagCode::DanglingParameter: return "this member is left pointing at a parameter, which is gone when the constructor returns";
         case DiagCode::LogicalAndInOr: return "\"&&\" within \"||\" without parentheses";
+        case DiagCode::ConditionalPrecedence: return "\"?:\" binds less tightly than the operator before it, which is done first";
         case DiagCode::BitwiseBesideComparison: return "the comparison is made before the bitwise operator; parentheses say which is meant";
         case DiagCode::EqualityParentheses: return "a comparison in parentheses of its own: \"=\" may be what was meant";
         case DiagCode::ShiftBesideComparison: return "the overloaded shift is made before the comparison; parentheses say which is meant";
@@ -1380,6 +1383,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberNotCalled: return "a member function is named and not called";
         case DiagCode::NoCoroutineTraits: return "a coroutine needs std::coroutine_traits; include <coroutine>";
         case DiagCode::NotACoroutine: return "this function cannot be a coroutine";
+        case DiagCode::SehInCoroutine: return "\"__try\" cannot be in a coroutine while C++ exceptions are enabled";
         case DiagCode::ReturnInCoroutine: return "a coroutine cannot use 'return'; use 'co_return'";
         case DiagCode::AwaitNotAllowed: return "'co_await' and 'co_yield' cannot be used here";
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
@@ -1401,6 +1405,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::CaseNotConstant: return "the value of a case is not a constant";
         case DiagCode::CaseNotInteger: return "the value of a case must be an integer or an enumerator";
         case DiagCode::JumpIntoConstexprIf: return "a jump cannot enter a branch of 'if constexpr' or 'if consteval'";
+        case DiagCode::CaptureOfTemporary: return "a capture by reference that is not const cannot be bound to a temporary";
+        case DiagCode::TypeAsValue: return "a type is named where a value is wanted";
         case DiagCode::CaseNarrowed: return "a negative value cannot be a case of a switch on an unsigned number";
         case DiagCode::CaseBypassesVariable: return "the switch jumps to this label past the declaration of a variable that is initialized or has a non-trivial constructor or destructor";
         case DiagCode::SwitchNotOnInteger: return "a switch needs a value of an integer or enumeration type";

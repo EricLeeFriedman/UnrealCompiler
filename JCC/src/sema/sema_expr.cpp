@@ -11105,7 +11105,20 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_usub_overflow", Builtin::Bool}, {"__builtin_usubl_overflow", Builtin::Bool}, {"__builtin_usubll_overflow", Builtin::Bool},
         {"__builtin_smul_overflow", Builtin::Bool}, {"__builtin_smull_overflow", Builtin::Bool}, {"__builtin_smulll_overflow", Builtin::Bool},
         {"__builtin_umul_overflow", Builtin::Bool}, {"__builtin_umull_overflow", Builtin::Bool}, {"__builtin_umulll_overflow", Builtin::Bool},
+        {"__builtin_rotateleft8", Builtin::UChar}, {"__builtin_rotateright8", Builtin::UChar},
+        {"__builtin_rotateleft16", Builtin::UShort}, {"__builtin_rotateright16", Builtin::UShort},
         {"__builtin_rotateleft32", Builtin::UInt}, {"__builtin_rotateright32", Builtin::UInt},
+        // (Added or taken with a carry, the one that comes out stored through the last argument.)
+        {"__builtin_addcb", Builtin::UChar},      {"__builtin_addcs", Builtin::UShort},    {"__builtin_addc", Builtin::UInt},
+        {"__builtin_addcl", Builtin::ULong},      {"__builtin_addcll", Builtin::ULongLong},
+        {"__builtin_subcb", Builtin::UChar},      {"__builtin_subcs", Builtin::UShort},    {"__builtin_subc", Builtin::UInt},
+        {"__builtin_subcl", Builtin::ULong},      {"__builtin_subcll", Builtin::ULongLong},
+        {"__builtin_expect_with_probability", Builtin::Long}, {"__builtin_unpredictable", Builtin::Long},
+        {"__builtin_memcpy_inline", Builtin::Void}, {"__builtin_memset_inline", Builtin::Void}, {"__builtin_bzero", Builtin::Void},
+        {"__builtin_bcmp", Builtin::Int},         {"__builtin_isinf_sign", Builtin::Int},  {"__builtin_operator_delete", Builtin::Void},
+        {"__builtin_flt_rounds", Builtin::Int},   {"__builtin_powi", Builtin::Double},     {"__builtin_powif", Builtin::Float},   {"__builtin_powil", Builtin::LongDouble},
+        {"__atomic_test_and_set", Builtin::Bool}, {"__atomic_clear", Builtin::Void},
+        {"__atomic_is_lock_free", Builtin::Bool}, {"__c11_atomic_is_lock_free", Builtin::Bool},
         {"__builtin_rotateleft64", Builtin::ULongLong}, {"__builtin_rotateright64", Builtin::ULongLong},
         {"__builtin_popcount", Builtin::Int},     {"__builtin_popcountll", Builtin::Int},
         {"__builtin_popcountl", Builtin::Int},    {"__builtin_clzl", Builtin::Int},       {"__builtin_ctzl", Builtin::Int},
@@ -11149,6 +11162,9 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_rint", Builtin::Double},
         {"__builtin_rintf", Builtin::Float},
         {"__builtin_rintl", Builtin::LongDouble},
+        {"__builtin_roundeven", Builtin::Double}, {"__builtin_roundevenf", Builtin::Float}, {"__builtin_roundevenl", Builtin::LongDouble},
+        {"__builtin_fmaximum_num", Builtin::Double}, {"__builtin_fmaximum_numf", Builtin::Float}, {"__builtin_fmaximum_numl", Builtin::LongDouble},
+        {"__builtin_fminimum_num", Builtin::Double}, {"__builtin_fminimum_numf", Builtin::Float}, {"__builtin_fminimum_numl", Builtin::LongDouble},
         {"__builtin_nearbyint", Builtin::Double},
         {"__builtin_nearbyintf", Builtin::Float},
         {"__builtin_nearbyintl", Builtin::LongDouble},
@@ -11201,8 +11217,10 @@ Expr builtin_call(Sema* s, u32 tok) {
     }
     // (A coroutine's promise from its frame or the frame from it, and a frame that does nothing.)
     if (str_eq(text, str_lit("__builtin_coro_promise")) || str_eq(text, str_lit("__builtin_coro_noop")) || str_eq(text, str_lit("__builtin_coro_id"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
-    // (It returns the pointer it is given, as a void*.)
-    if (str_eq(text, str_lit("__builtin_assume_aligned"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
+    // (It returns the pointer it is given, as a void*; as does what gives new memory, and an address a function returns to.)
+    if (str_eq(text, str_lit("__builtin_assume_aligned")) || str_eq(text, str_lit("__builtin_operator_new")) ||
+        str_eq(text, str_lit("__builtin_extract_return_addr")) || str_eq(text, str_lit("__builtin_frob_return_addr")))
+        return prvalue(type_pointer(s, type_builtin(s, Builtin::Void)));
     // (They return the destination.)
     if (str_eq(text, str_lit("__builtin_memcpy")) || str_eq(text, str_lit("__builtin_memmove")) || str_eq(text, str_lit("__builtin___memcpy_chk")) ||
         str_eq(text, str_lit("__builtin___memmove_chk")) || str_eq(text, str_lit("__builtin___mempcpy_chk")) || str_eq(text, str_lit("__builtin___memset_chk")) ||
@@ -11220,7 +11238,8 @@ Expr builtin_call(Sema* s, u32 tok) {
         return prvalue(type_builtin(s, Builtin::Int));
     }
     // (The size of the object a pointer points into.)
-    if (str_eq(text, str_lit("__builtin_object_size"))) return prvalue(type_builtin(s, Builtin::ULongLong));
+    if (str_eq(text, str_lit("__builtin_object_size")) || str_eq(text, str_lit("__builtin_dynamic_object_size")))
+        return prvalue(type_builtin(s, Builtin::ULongLong));
     // (It returns where the character is, in the string it is given; clang declares it as "char* (char const*, ...)",
     // so "char* p = __builtin_char_memchr(const_string, c, n);" is accepted.)
     if (str_eq(text, str_lit("__builtin_char_memchr"))) return prvalue(type_pointer(s, type_builtin(s, Builtin::Char)));
@@ -11315,12 +11334,11 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
             return prvalue(type_builtin(s, Builtin::Void));
         }
         // (A pointer is exchanged: SDL's "__sync_bool_compare_and_swap(a, oldval, newval)" of a "void** a".)
-        if (of_pointer && (str_eq(rest, str_lit("val_compare_and_swap")) || str_eq(rest, str_lit("lock_test_and_set")))) return prvalue(pointee);
-        if (of_pointer && str_eq(rest, str_lit("bool_compare_and_swap"))) return prvalue(type_builtin(s, Builtin::Bool));
-        if (pc.kind != TypeKind::Builtin || !builtin_is_integer(pc.builtin) || pc.builtin == Builtin::Bool) return unknown();
-        static const char* const gives_value[] = {"fetch_and_add", "fetch_and_sub", "fetch_and_and", "fetch_and_or", "fetch_and_xor", "add_and_fetch",
-                                                  "sub_and_fetch", "and_and_fetch", "or_and_fetch", "xor_and_fetch", "val_compare_and_swap", "lock_test_and_set",
-                                                  "fetch_and_nand", "nand_and_fetch"};
+        // (Arithmetic on one is on its address, by another of its type.)
+        if (!of_pointer && (pc.kind != TypeKind::Builtin || !builtin_is_integer(pc.builtin))) return unknown();
+        static const char* const gives_value[] = {"fetch_and_add",  "fetch_and_sub",  "fetch_and_and",        "fetch_and_or",      "fetch_and_xor",
+                                                  "add_and_fetch",  "sub_and_fetch",  "and_and_fetch",        "or_and_fetch",      "xor_and_fetch",
+                                                  "fetch_and_nand", "nand_and_fetch", "val_compare_and_swap", "lock_test_and_set", "swap"};
         for (const char* known : gives_value) {
             if (str_eq(rest, str_from_cstr(known))) return prvalue(pointee);
         }
@@ -11340,19 +11358,123 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     if (pointer.kind != TypeKind::Pointer && pointer.kind != TypeKind::Array) return unknown();
     QualType pointee = canonical(s, pointer.a) & ~kQualMask;
     const Type pc = canonical_type(s, pointee);
-    bool whole = (pc.kind == TypeKind::Builtin && builtin_is_integer(pc.builtin) && pc.builtin != Builtin::Bool) || pc.kind == TypeKind::Enum;
-    if (!whole && pc.kind != TypeKind::Pointer) return unknown();
-    // (The forms by pointers, "__atomic_store(p, &v, order)": the value is read or written
-    // through the second, or third, argument: nothing.)
+    // (The forms by pointers, "__atomic_store(p, &v, order)": of an object of any type, the value read or written through the second, or
+    // third, argument: nothing.)
     if (!c11 && (str_eq(rest, str_lit("load")) || str_eq(rest, str_lit("store")) || str_eq(rest, str_lit("exchange")))) return prvalue(type_builtin(s, Builtin::Void));
-    static const char* const gives_value[] = {"fetch_add", "fetch_sub", "fetch_and", "fetch_or", "fetch_xor", "fetch_nand", "add_fetch", "sub_fetch", "and_fetch", "or_fetch",
-                                              "xor_fetch", "nand_fetch", "exchange_n", "load_n"};
-    for (const char* known : gives_value) {
-        if (str_eq(rest, str_from_cstr(known))) return prvalue(pointee);
+    if (!c11 && str_eq(rest, str_lit("compare_exchange"))) return prvalue(type_builtin(s, Builtin::Bool));
+    if (c11 && str_eq(rest, str_lit("init"))) return prvalue(type_builtin(s, Builtin::Void));
+    const bool whole = (pc.kind == TypeKind::Builtin && builtin_is_integer(pc.builtin)) || pc.kind == TypeKind::Enum;
+    const bool number = whole || (pc.kind == TypeKind::Builtin && is_floating(pc.builtin));
+    const bool pointed = pc.kind == TypeKind::Pointer;
+    // (What each may be done to: a floating number is exchanged as a whole only by C11's.)
+    const bool exchanged = whole || pointed || (c11 && number);
+    static constexpr const char* const operations[] = {"add", "sub", "min", "max", "and", "or", "xor", "nand"};
+    for (u32 i = 0; i < sizeof(operations) / sizeof(operations[0]); ++i) {
+        const Str op = str_from_cstr(operations[i]);
+        const bool before = rest.len == op.len + 6 && std::memcmp(rest.data, "fetch_", 6) == 0 && std::memcmp(rest.data + 6, op.data, op.len) == 0;
+        const bool after =
+            !c11 && rest.len == op.len + 6 && std::memcmp(rest.data, op.data, op.len) == 0 && std::memcmp(rest.data + op.len, "_fetch", 6) == 0;
+        if (!before && !after) continue;
+        return (i < 2 ? number || pointed : i < 4 ? number : whole) ? prvalue(pointee) : unknown();
     }
+    if (!exchanged) return unknown();
+    if (str_eq(rest, str_lit("exchange_n")) || str_eq(rest, str_lit("load_n"))) return prvalue(pointee);
     if (str_eq(rest, str_lit("store_n"))) return prvalue(type_builtin(s, Builtin::Void));
     if (str_eq(rest, str_lit("compare_exchange_n"))) return prvalue(type_builtin(s, Builtin::Bool));
     return unknown();
+}
+
+// What "__builtin_elementwise_<op>" does to a number, or to each element of a vector: of how many, and whether of floating numbers,
+// of whole ones, or of either.
+struct ElementwiseOp {
+    const char* name;
+    u8 operands;
+    bool floating;
+    bool whole;
+};
+static constexpr ElementwiseOp kElementwise[] = {
+    {"abs", 1, true, true},       {"popcount", 1, false, true}, {"bitreverse", 1, false, true}, {"max", 2, true, true},     {"min", 2, true, true},
+    {"add_sat", 2, false, true},  {"sub_sat", 2, false, true},  {"ceil", 1, true, false},       {"floor", 1, true, false},  {"trunc", 1, true, false},
+    {"round", 1, true, false},    {"roundeven", 1, true, false}, {"rint", 1, true, false},      {"nearbyint", 1, true, false}, {"sqrt", 1, true, false},
+    {"exp", 1, true, false},      {"exp2", 1, true, false},     {"log", 1, true, false},        {"log2", 1, true, false},   {"log10", 1, true, false},
+    {"sin", 1, true, false},      {"cos", 1, true, false},      {"pow", 2, true, false},        {"copysign", 2, true, false}, {"fma", 3, true, false},
+};
+static const ElementwiseOp* elementwise_op(Str text) {
+    if (text.len <= 22 || std::memcmp(text.data, "__builtin_elementwise_", 22) != 0) return nullptr;
+    const Str name = Str{text.data + 22, text.len - 22};
+    static constexpr auto kLengths = name_lengths(kElementwise);
+    for (u32 i = 0; i < sizeof(kElementwise) / sizeof(kElementwise[0]); ++i) {
+        if (str_eq(name, Str{kElementwise[i].name, kLengths.of[i]})) return &kElementwise[i];
+    }
+    return nullptr;
+}
+
+QualType bit_int_common(Sema* s, const Expr& a, const Expr& b);
+bool is_bit_int(const Type& c);
+
+// The functions of the compiler's own on a number or a pointer of any type: "__builtin_popcountg(x)" and its kind,
+// "__builtin_align_up(x, n)", "__builtin_elementwise_max(x, y)" and the like.
+Expr number_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const PpToken& name = tok_at(s, tok);
+    if (name.kind != Tok::Identifier || first_arg == 0) return unknown();
+    const Str text = ident_text(s, name.ident);
+    if (text.len <= 10 || std::memcmp(text.data, "__builtin_", 10) != 0) return unknown();
+    const Str rest = Str{text.data + 10, text.len - 10};
+    const u32 second = p->nodes.data[first_arg].next;
+    const bool counts = str_eq(rest, str_lit("popcountg")) || str_eq(rest, str_lit("clzg")) || str_eq(rest, str_lit("ctzg"));
+    const bool asks = str_eq(rest, str_lit("is_aligned"));
+    const bool aligns = asks || str_eq(rest, str_lit("align_up")) || str_eq(rest, str_lit("align_down"));
+    const bool complex = str_eq(rest, str_lit("complex"));
+    const bool any = str_eq(rest, str_lit("nondeterministic_value"));
+    const ElementwiseOp* op = elementwise_op(text);
+    if (!counts && !aligns && !complex && !any && op == nullptr) return unknown();
+    const Expr first = type_expr(t, first_arg, depth + 1);
+    if (first.type == 0) return unknown();
+    const QualType given = lvalue_converted(s, first);
+    if (given == 0) return unknown();
+    const QualType plain = canonical(s, given) & ~kQualMask;
+    const Type c = canonical_type(s, plain);
+    if (any) return second == 0 ? prvalue(plain) : unknown();
+    const bool whole = c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin);
+    if (counts) {
+        // (Of an unsigned number, not promoted; clzg and ctzg take what they give for zero too.)
+        if (!whole || builtin_is_signed(c.builtin)) return unknown();
+        const u32 third = second != 0 ? p->nodes.data[second].next : 0;
+        return (second == 0 || (rest.data[0] == 'c' && third == 0)) ? prvalue(type_builtin(s, Builtin::Int)) : unknown();
+    }
+    if (second == 0 && (aligns || complex)) return unknown();
+    if (aligns) {
+        if ((!whole || c.builtin == Builtin::Bool) && c.kind != TypeKind::Pointer) return unknown();
+        return prvalue(asks ? type_builtin(s, Builtin::Bool) : plain);
+    }
+    if (complex) return c.kind == TypeKind::Builtin && is_floating(c.builtin) ? prvalue(type_complex(s, plain)) : unknown();
+    // (Each operand promoted, and two brought to their common type.)
+    u32 count = 1;
+    Expr common = first;
+    const bool bits = is_bit_int(c);
+    if (!bits) {
+        const Builtin of = promoted(s, first);
+        if (of == Builtin::None) return unknown();
+        common = prvalue(type_builtin(s, of));
+    }
+    for (u32 arg = second; arg != 0; arg = p->nodes.data[arg].next, ++count) {
+        const Expr other = type_expr(t, arg, depth + 1);
+        if (other.type == 0) return unknown();
+        if (is_bit_int(canonical_type(s, common.type)) || is_bit_int(canonical_type(s, other.type))) {
+            const QualType both = bit_int_common(s, common, other);
+            if (both == 0) return unknown();
+            common = prvalue(both);
+            continue;
+        }
+        const Builtin of = common_type(canonical_type(s, common.type).builtin, promoted(s, other));
+        if (of == Builtin::None) return unknown();
+        common = prvalue(type_builtin(s, of));
+    }
+    const QualType result = canonical(s, common.type) & ~kQualMask;
+    const bool floating = is_floating(canonical_type(s, result).builtin);
+    return count == op->operands && (floating ? op->floating : op->whole) ? prvalue(result) : unknown();
 }
 
 Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
@@ -11434,9 +11556,7 @@ Expr vector_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         {"vec_set_v16qi", kSame}, {"vec_set_v8hi", kSame}, {"vec_set_v4si", kSame}, {"vec_set_v2di", kSame},
     };
     Gives gives = kSame;
-    bool is_known = str_eq(text, str_lit("__builtin_elementwise_min")) || str_eq(text, str_lit("__builtin_elementwise_max")) ||
-                    str_eq(text, str_lit("__builtin_elementwise_abs")) || str_eq(text, str_lit("__builtin_elementwise_add_sat")) ||
-                    str_eq(text, str_lit("__builtin_elementwise_sub_sat"));
+    bool is_known = elementwise_op(text) != nullptr;
     // (Its lanes, of whole numbers, made one.)
     static constexpr const char* const reductions[] = {"add", "mul", "and", "or", "xor", "min", "max"};
     for (const char* one : reductions) {
@@ -13863,6 +13983,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             Expr builtin = operator_name == 0 ? builtin_call(s, target->tok) : unknown();
             if (builtin.type == 0 && operator_name == 0) builtin = vector_builtin_call(t, target->tok, callee.next, depth);
             if (builtin.type == 0 && operator_name == 0) builtin = atomic_builtin_call(t, target->tok, callee.next, depth);
+            if (builtin.type == 0 && operator_name == 0) builtin = number_builtin_call(t, target->tok, callee.next, depth);
             if (builtin.type != 0) {
                 s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);  // the compiler's own: no function to name
                 return builtin;

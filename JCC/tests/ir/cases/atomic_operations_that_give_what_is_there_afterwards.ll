@@ -35,9 +35,9 @@ L0:
   %t17 = sext i32 %t16 to i64
   call void @"?take@@YAX_J@Z"(i64 %t17)
   %t18 = atomicrmw nand ptr %v15, i32 4660 seq_cst, align 4
-  %t19 = and i32 %t18, 4660
-  %t20 = xor i32 %t19, -1
-  %t21 = sext i32 %t20 to i64
+  %t20 = and i32 %t18, 4660
+  %t19 = xor i32 %t20, -1
+  %t21 = sext i32 %t19 to i64
   call void @"?take@@YAX_J@Z"(i64 %t21)
   %t22 = atomicrmw nand ptr %v15, i32 119 seq_cst, align 4
   %t23 = sext i32 %t22 to i64

@@ -12765,12 +12765,19 @@ static int lock_free_call(Eval* e, const Node& callee, u32 first_arg, Value* out
     const Parser* p = s->p;
     if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
     const PpToken& word = tok_at(s, callee.tok);
-    if (word.kind != Tok::Identifier || !str_eq(ident_text(s, word.ident), str_lit("__atomic_always_lock_free"))) return 0;
+    if (word.kind != Tok::Identifier) return 0;
+    const Str text = ident_text(s, word.ident);
+    const bool c11 = str_eq(text, str_lit("__c11_atomic_is_lock_free"));
+    if (!c11 && !str_eq(text, str_lit("__atomic_always_lock_free")) && !str_eq(text, str_lit("__atomic_is_lock_free"))) return 0;
     const u32 pointer = first_arg != 0 ? p->nodes.data[first_arg].next : 0;
-    if (pointer == 0 || p->nodes.data[pointer].next != 0) return -1;
+    if (c11 ? first_arg == 0 || pointer != 0 : pointer == 0 || p->nodes.data[pointer].next != 0) return -1;
     Value size = {};
     if (!eval(e, first_arg, &size, depth + 1)) return -1;
     bool free = size.bits == 1 || size.bits == 2 || size.bits == 4 || size.bits == 8;
+    if (c11) {  // (its object is aligned to its size)
+        *out = int_value(free ? 1 : 0);
+        return 1;
+    }
     bool invalid = false;
     QualType of = unevaluated_type(s, pointer, e->env, &invalid);
     if (of == 0 || invalid || is_unresolved(s, of)) return -1;
@@ -13201,19 +13208,47 @@ namespace {
 static int number_test_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    enum Test : u32 { None, IsNan, IsInf, IsFinite, IsNormal, SignBit, Classify, Greater, GreaterEqual, Less, LessEqual, LessGreater, Unordered, Abs };
+    enum Test : u32 {
+        None,
+        IsNan,
+        IsInf,
+        IsFinite,
+        IsNormal,
+        SignBit,
+        Classify,
+        Greater,
+        GreaterEqual,
+        Less,
+        LessEqual,
+        LessGreater,
+        Unordered,
+        Abs,
+        InfinitySign
+    };
     struct Named {
         const char* name;
         Test test;
         u32 count;
     };
     static constexpr Named kNamed[] = {
-        {"__builtin_isnan", IsNan, 1},          {"__builtin_isinf", IsInf, 1},                 {"__builtin_isfinite", IsFinite, 1},
-        {"__builtin_isnormal", IsNormal, 1},    {"__builtin_signbit", SignBit, 1},             {"__builtin_signbitf", SignBit, 1},
-        {"__builtin_signbitl", SignBit, 1},     {"__builtin_fpclassify", Classify, 6},         {"__builtin_isgreater", Greater, 2},
-        {"__builtin_isgreaterequal", GreaterEqual, 2}, {"__builtin_isless", Less, 2},          {"__builtin_islessequal", LessEqual, 2},
-        {"__builtin_islessgreater", LessGreater, 2},   {"__builtin_isunordered", Unordered, 2}, {"__builtin_abs", Abs, 1},
-        {"__builtin_labs", Abs, 1},             {"__builtin_llabs", Abs, 1},
+        {"__builtin_isnan", IsNan, 1},
+        {"__builtin_isinf", IsInf, 1},
+        {"__builtin_isfinite", IsFinite, 1},
+        {"__builtin_isnormal", IsNormal, 1},
+        {"__builtin_signbit", SignBit, 1},
+        {"__builtin_signbitf", SignBit, 1},
+        {"__builtin_signbitl", SignBit, 1},
+        {"__builtin_fpclassify", Classify, 6},
+        {"__builtin_isgreater", Greater, 2},
+        {"__builtin_isgreaterequal", GreaterEqual, 2},
+        {"__builtin_isless", Less, 2},
+        {"__builtin_islessequal", LessEqual, 2},
+        {"__builtin_islessgreater", LessGreater, 2},
+        {"__builtin_isunordered", Unordered, 2},
+        {"__builtin_abs", Abs, 1},
+        {"__builtin_isinf_sign", InfinitySign, 1},
+        {"__builtin_labs", Abs, 1},
+        {"__builtin_llabs", Abs, 1},
     };
     static constexpr auto kLengths = name_lengths(kNamed);
     Named named = {};
@@ -13253,6 +13288,9 @@ static int number_test_builtin_call(Eval* e, Str text, u32 first_arg, Value* out
     switch (named.test) {
         case IsNan: result = x != x; break;
         case IsInf: result = size == kInfinity; break;
+        case InfinitySign:
+            result = size != kInfinity ? 0 : (bits >> 63) != 0 ? ~u64{0} : 1;
+            break;
         case IsFinite: result = size < kInfinity; break;
         case IsNormal: result = normal; break;
         case SignBit: result = bits >> 63; break;
@@ -13344,6 +13382,191 @@ static int bit_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 de
     return -1;
 }
 
+// Stores a number through a pointer the call is given, "&r": at `node`. False where it is not to a place followed here.
+static bool store_through(Eval* e, u32 node, Value stored, u32 depth) {
+    const Parser* p = e->s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    Value* place = nullptr;
+    if (p->nodes.data[node].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[node].op) == Tok::Amp) {
+        place = place_of(e, p->nodes.data[node].first, depth + 1);
+    } else {
+        Value to = {};
+        u64 length = 0;
+        if (!eval(e, node, &to, depth + 1) || to.object == 0 || is_record_value(e->s, to)) return false;
+        place = block_slots(e, to.object, &length);
+        if (place == nullptr || to.bits >= length) return false;
+        place += to.bits;
+    }
+    if (place == nullptr || place->object != 0 || is_persistent_slot(e->s, place)) return false;
+    note_write(e, place);
+    const QualType was = place->type;
+    *place = stored;
+    place->type = was;
+    return true;
+}
+
+// "__builtin_addc(x, y, carry, &out)", "__builtin_subcll(...)" and the like, by the letters after "addc" or "subc": 1, -1 and 0 as
+// floating_builtin_call says.
+static int carry_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Str stem = {text.data + 10, text.len - 10};
+    if (stem.len < 4 || (std::memcmp(stem.data, "addc", 4) != 0 && std::memcmp(stem.data, "subc", 4) != 0)) return 0;
+    const Str width = {stem.data + 4, stem.len - 4};
+    const Builtin of = width.len == 0                 ? Builtin::UInt
+                       : str_eq(width, str_lit("b"))  ? Builtin::UChar
+                       : str_eq(width, str_lit("s"))  ? Builtin::UShort
+                       : str_eq(width, str_lit("l"))  ? Builtin::ULong
+                       : str_eq(width, str_lit("ll")) ? Builtin::ULongLong
+                                                      : Builtin::None;
+    if (of == Builtin::None) return 0;
+    const QualType type = type_builtin(s, of);
+    const u64 most = ~u64{0} >> (64 - builtin_size(of) * 8);
+    u64 given[3] = {};
+    u32 arg = first_arg;
+    for (u32 i = 0; i < 3; ++i, arg = s->p->nodes.data[arg].next) {
+        Value v = {};
+        bool ok = arg != 0 && eval(e, arg, &v, depth + 1) && v.object == 0;
+        if (ok) v = convert_to(s, v, type, &ok);
+        if (!ok) return -1;
+        given[i] = v.bits & most;
+    }
+    if (arg == 0 || s->p->nodes.data[arg].next != 0) return -1;
+    const bool adds = stem.data[0] == 'a';
+    const u64 once = (adds ? given[0] + given[1] : given[0] - given[1]) & most;
+    const u64 twice = (adds ? once + given[2] : once - given[2]) & most;
+    const bool carried = adds ? once < given[0] || twice < once : given[0] < given[1] || once < given[2];
+    bool ok = false;
+    const Value stored = convert_to(s, int_value(carried ? 1 : 0), type, &ok);
+    if (!ok || !store_through(e, arg, stored, depth)) return -1;
+    *out = convert_to(s, make_value(twice, 64, true), type, &ok);
+    return ok ? 1 : -1;
+}
+
+// "__builtin_popcountg(x)", "__builtin_align_up(x, n)", "__builtin_elementwise_add_sat(x, y)" and the like of whole numbers of any type.
+// (Not of "__builtin_elementwise_max", "min" and "abs", which are no constants to clang.) 1, -1 and 0 as floating_builtin_call says.
+static int any_number_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    enum Op : u8 { Ones, Leading, Trailing, Aligned, Up, Down, EachOnes, EachTurned, AddFull, TakeFull };
+    struct Named {
+        const char* name;
+        Op op;
+    };
+    static constexpr Named kNamed[] = {
+        {"popcountg", Ones},
+        {"clzg", Leading},
+        {"ctzg", Trailing},
+        {"is_aligned", Aligned},
+        {"align_up", Up},
+        {"align_down", Down},
+        {"elementwise_add_sat", AddFull},
+        {"elementwise_sub_sat", TakeFull},
+        {"elementwise_popcount", EachOnes},
+        {"elementwise_bitreverse", EachTurned},
+    };
+    const Str stem = {text.data + 10, text.len - 10};
+    static constexpr auto kLengths = name_lengths(kNamed);
+    const Named* named = nullptr;
+    for (u32 i = 0; i < sizeof(kNamed) / sizeof(kNamed[0]); ++i) {
+        if (str_eq(stem, Str{kNamed[i].name, kLengths.of[i]})) named = &kNamed[i];
+    }
+    if (named == nullptr) return 0;
+    const Op op = named->op;
+    const bool each = op >= EachOnes;
+    const bool zeros = op == Leading || op == Trailing;
+    const bool two = op >= AddFull || op == Aligned || op == Up || op == Down;
+    const u32 second = first_arg != 0 ? p->nodes.data[first_arg].next : 0;
+    if (first_arg == 0 || (second != 0 ? (!two && !zeros) || p->nodes.data[second].next != 0 : two)) return -1;
+    bool invalid = false;
+    QualType type = unevaluated_type(s, first_arg, e->env, &invalid);
+    if (type == 0 || invalid || is_unresolved(s, type)) return -1;
+    type = canonical(s, type);
+    if (const Type c = canonical_type(s, type); c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) type = canonical(s, c.a);
+    type &= ~kQualMask;
+    const Type c = canonical_type(s, type);
+    Value a = {};
+    Value b = {};
+    if (!eval(e, first_arg, &a, depth + 1) || a.object != 0 || is_floating(s, a)) return -1;
+    if (second != 0 && (!eval(e, second, &b, depth + 1) || b.object != 0 || is_floating(s, b))) return -1;
+    bool ok = true;
+    if (!each) {
+        if (c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin)) return -1;
+        const bool wide = c.builtin == Builtin::UInt128 || c.builtin == Builtin::Int128;
+        const u32 width = c.builtin == Builtin::Bool                                      ? 1
+                          : c.builtin == Builtin::BitInt || c.builtin == Builtin::UBitInt ? c.a
+                                                                                          : builtin_size(c.builtin) * 8;
+        if (width > 64 && (!wide || c.builtin == Builtin::Int128)) return -1;
+        const u64 mask = width >= 64 ? ~u64{0} : (u64{1} << width) - 1;
+        const u64 x = a.bits & mask;
+        if (zeros && x == 0) {
+            if (second == 0) return -1;
+            *out = convert_to(s, b, type_builtin(s, Builtin::Int), &ok);
+            return ok ? 1 : -1;
+        }
+        if (!two) {
+            u32 count = 0;
+            if (op == Ones)
+                for (u64 left = x; left != 0; left &= left - 1) ++count;
+            if (op == Trailing)
+                while (((x >> count) & 1) == 0) ++count;
+            if (op == Leading)
+                while (count < 64 && ((x >> (63 - count)) & 1) == 0) ++count;
+            *out = make_value(op == Leading ? count + width - 64 : count, 32, false);
+            return 1;
+        }
+        const u64 step = b.bits & mask;
+        if (wide || step == 0 || (step & (step - 1)) != 0) return -1;
+        const u64 low = x & (step - 1);
+        if (op == Aligned) {
+            *out = bool_value(s, low == 0);
+            return 1;
+        }
+        const u64 made = (op == Down || low == 0 ? x - low : x - low + step) & mask;
+        *out = convert_to(s, make_value(made, 64, true), type, &ok);
+        return ok ? 1 : -1;
+    }
+    // (Each promoted, and two brought to their common type.)
+    if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::BitInt || c.builtin == Builtin::UBitInt)) return -1;
+    if (is_int128(s, a) || is_int128(s, b)) return -1;
+    a.type = 0;
+    b.type = 0;
+    if (second != 0) common(&a, &b);
+    const u32 width = a.width;
+    const bool u = a.is_unsigned;
+    const u64 mask = ~u64{0} >> (64 - width);
+    const i64 x = width == 64 ? static_cast<i64>(a.bits) : value_signed(a);
+    const i64 y = width == 64 ? static_cast<i64>(b.bits) : value_signed(b);
+    const u64 ux = static_cast<u64>(x) & mask;
+    const u64 uy = static_cast<u64>(y) & mask;
+    const i64 top = static_cast<i64>(mask >> 1);
+    const i64 bottom = -top - 1;
+    u64 made = 0;
+    switch (op) {
+        case EachOnes:
+            for (u64 left = ux; left != 0; left &= left - 1) ++made;
+            break;
+        case EachTurned:
+            for (u32 i = 0; i < width; ++i) made |= ((ux >> i) & 1) << (width - 1 - i);
+            break;
+        case AddFull:
+            if (u)
+                made = ux > mask - uy ? mask : ux + uy;
+            else
+                made = static_cast<u64>(y > 0 && x > top - y ? top : y < 0 && x < bottom - y ? bottom : x + y);
+            break;
+        case TakeFull:
+            if (u)
+                made = ux < uy ? 0 : ux - uy;
+            else
+                made = static_cast<u64>(y < 0 && x > top + y ? top : y > 0 && x < bottom + y ? bottom : x - y);
+            break;
+        default:
+            return -1;
+    }
+    *out = make_value(made & mask, static_cast<u8>(width), u);
+    return 1;
+}
+
 // "__builtin_add_overflow(a, b, &r)", "__builtin_smull_overflow(a, b, &r)" and the rest (MSVC's lcm and mdspan): the exact result as
 // *r's type holds it, and whether that is not all of it. 1, -1 and 0 as floating_builtin_call says.
 static int overflow_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 depth) {
@@ -13360,7 +13583,7 @@ static int overflow_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u
     const bool takes = str_eq(stem, str_lit("sub"));
     if (!adds && !takes && !str_eq(stem, str_lit("mul"))) return 0;
     const u32 second = first_arg != 0 ? p->nodes.data[first_arg].next : 0;
-    u32 third = second != 0 ? p->nodes.data[second].next : 0;
+    const u32 third = second != 0 ? p->nodes.data[second].next : 0;
     if (third == 0 || p->nodes.data[third].next != 0) return -1;
     bool invalid = false;
     QualType held = unevaluated_type(s, third, e->env, &invalid);
@@ -13408,24 +13631,7 @@ static int overflow_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u
     const u64 bits = negative ? 0 - result : result;
     const Value stored = convert_to(s, make_value(bits, 64, limit.is_unsigned), held, &ok);
     if (!ok) return -1;
-    // Where it is stored.
-    while (p->nodes.data[third].kind == NodeKind::Paren) third = p->nodes.data[third].first;
-    Value* place = nullptr;
-    if (p->nodes.data[third].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[third].op) == Tok::Amp) {
-        place = place_of(e, p->nodes.data[third].first, depth + 1);
-    } else {
-        Value to = {};
-        u64 length = 0;
-        if (!eval(e, third, &to, depth + 1) || to.object == 0 || is_record_value(s, to)) return -1;
-        place = block_slots(e, to.object, &length);
-        if (place == nullptr || to.bits >= length) return -1;
-        place += to.bits;
-    }
-    if (place == nullptr || place->object != 0 || is_persistent_slot(s, place)) return -1;
-    note_write(e, place);
-    const QualType was = place->type;
-    *place = stored;
-    place->type = was;
+    if (!store_through(e, third, stored, depth)) return -1;
     *out = bool_value(s, more || result > most);
     return 1;
 }
@@ -13450,6 +13656,10 @@ static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Val
     if (counted != 0) return counted;
     const int checked = overflow_builtin_call(e, text, first_arg, out, depth);
     if (checked != 0) return checked;
+    const int carried = carry_builtin_call(e, text, first_arg, out, depth);
+    if (carried != 0) return carried;
+    const int any = any_number_builtin_call(e, text, first_arg, out, depth);
+    if (any != 0) return any;
     // ("__builtin_inf" itself ends in 'f': a double's.)
     bool is_float = text.len != 0 && text.data[text.len - 1] == 'f' && !str_eq(text, str_lit("__builtin_inf"));
     // (A long double is a double here: "__builtin_infl()", "__builtin_huge_vall()". Not

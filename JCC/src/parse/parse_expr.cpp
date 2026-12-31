@@ -1717,7 +1717,17 @@ static constexpr CLibraryFunction kCMath[] = {
     {"atan2", "ddd"},          {"atan2f", "fff"},         {"atan2l", "eee"},         {"hypot", "ddd"},
     {"hypotf", "fff"},         {"hypotl", "eee"},         {"fdim", "ddd"},           {"fdimf", "fff"},
     {"fdiml", "eee"},          {"remainder", "ddd"},      {"remainderf", "fff"},     {"remainderl", "eee"},
-    {"nextafter", "ddd"},      {"nextafterf", "fff"},     {"nextafterl", "eee"},
+    {"nextafter", "ddd"},      {"nextafterf", "fff"},     {"nextafterl", "eee"},     {"nexttoward", "dde"},
+    {"nexttowardf", "ffe"},    {"nexttowardl", "eee"},    {"frexp", "ddi*"},         {"frexpf", "ffi*"},
+    {"frexpl", "eei*"},        {"modf", "ddd*"},          {"modff", "fff*"},         {"modfl", "eee*"},
+    {"ldexpf", "ffi"},         {"ldexpl", "eei"},         {"scalbn", "ddi"},         {"scalbnf", "ffi"},
+    {"scalbnl", "eei"},        {"scalbln", "ddl"},        {"scalblnf", "ffl"},       {"scalblnl", "eel"},
+    {"ilogb", "id"},           {"ilogbf", "if"},          {"ilogbl", "ie"},          {"lround", "ld"},
+    {"lroundf", "lf"},         {"lroundl", "le"},         {"llround", "Ld"},         {"llroundf", "Lf"},
+    {"llroundl", "Le"},        {"lrint", "ld"},           {"lrintf", "lf"},          {"lrintl", "le"},
+    {"llrint", "Ld"},          {"llrintf", "Lf"},         {"llrintl", "Le"},         {"remquo", "dddi*"},
+    {"remquof", "fffi*"},      {"remquol", "eeei*"},      {"vprintf", "icC*c*"},     {"vsprintf", "ic*cC*c*"},
+    {"vsnprintf", "ic*zcC*c*"},
 };
 
 static constexpr auto kCLibraryLengths = name_lengths(kCLibrary);

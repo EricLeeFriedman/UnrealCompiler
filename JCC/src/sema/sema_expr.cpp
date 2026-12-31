@@ -40204,7 +40204,7 @@ static bool says_nodiscard(Sema* s, u32 decl, bool warn_too = true) {
             first = x->spec_first;
             end = x->decl_end;
         }
-        if (attribute_names(s, first, end, str_lit("nodiscard"), str_lit("nodiscard"), r.tok)) return true;
+        if (attribute_names(s, first, end, str_lit("nodiscard"), str_lit("__nodiscard__"), r.tok)) return true;
         if (warn_too && attribute_names(s, first, end, str_lit("warn_unused_result"), str_lit("__warn_unused_result__"), r.tok)) return true;
     }
     return false;
@@ -40239,7 +40239,7 @@ bool expr_says_lifetimebound(Sema* s, u32 decl) {
         if (r.kind != DeclKind::Function || (d != decl && canonical(s, decl_type(s, d, 0)) != canonical(s, decl_type(s, decl, 0)))) continue;
         const DeclSyntax* x = syntax_or_null(s, d);
         // (One among the parameters is a parameter's, which attribute_names leaves out.)
-        if (x != nullptr && attribute_names(s, x->spec_first, x->decl_end, str_lit("lifetimebound"), str_lit("lifetimebound"))) return true;
+        if (x != nullptr && attribute_names(s, x->spec_first, x->decl_end, str_lit("lifetimebound"), str_lit("__lifetimebound__"))) return true;
     }
     return false;
 }
@@ -40263,7 +40263,7 @@ bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index) {
                 if (!tok_is(s, open, Tok::LSquare) || !tok_is(s, open - 1, Tok::LSquare)) break;
                 first = open - 1;
             }
-            if (attribute_names(s, first, x->decl_end, str_lit("lifetimebound"), str_lit("lifetimebound"))) return true;
+            if (attribute_names(s, first, x->decl_end, str_lit("lifetimebound"), str_lit("__lifetimebound__"))) return true;
             break;
         }
     }

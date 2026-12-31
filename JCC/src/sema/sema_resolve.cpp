@@ -2493,32 +2493,49 @@ struct Suffix {
     u32 noexcept_tok;  // "noexcept" written with a condition, whose value says if the type is
 };
 
+// Whether the parentheses that open at `open` begin a declarator of a pointer or a reference: "(*", "(__vectorcall S::*", "(&".
+static bool opens_pointer(const Sema* s, u32 open) {
+    u32 t = open + 1;
+    while (kw_of(tok_at(s, t)) == Kw::vectorcall_ || kw_of(tok_at(s, t)) == Kw::cdecl_) ++t;
+    while (tok_at(s, t).kind == Tok::Identifier && tok_at(s, t + 1).kind == Tok::ColonColon) t += 2;
+    const Tok kind = tok_at(s, t).kind;
+    return kind == Tok::Star || kind == Tok::Amp || kind == Tok::AmpAmp;
+}
+
 // Whether "__vectorcall" is written for the function whose parameters open at `open`: before it
 // back to where the declaration starts, "float __vectorcall f(", or in the parentheses of the
-// declarator before it, "(__vectorcall *p)(".
+// declarator before it, "(__vectorcall *p)(". Not one written in a type the declaration names,
+// "__typeof__(int (__vectorcall *)())* f(" or "S<int (__vectorcall *)()> f(".
 static bool written_vectorcall(const Sema* s, u32 open) {
     u32 depth = 0;
     u32 angles = 0;
+    bool declarator = false;  // in the parentheses just before `open`
+    bool found = false;
     for (u32 t = open, steps = 0; t > 1 && steps < 64; ++steps) {
         const PpToken& tok = tok_at(s, --t);
-        if (depth == 0 && (tok.kind == Tok::Greater || tok.kind == Tok::GreaterGreater)) {
+        // ("operator>(" and "operator<(" are names.)
+        const bool named = kw_of(tok_at(s, t - 1)) == Kw::operator_;
+        if (depth == 0 && !named && (tok.kind == Tok::Greater || tok.kind == Tok::GreaterGreater)) {
             angles += tok.kind == Tok::Greater ? 1 : 2;
-        } else if (depth == 0 && tok.kind == Tok::Less) {
+        } else if (depth == 0 && !named && tok.kind == Tok::Less) {
             // (A template's argument starts here: what is before it is another type's.)
-            if (angles == 0) return false;
+            if (angles == 0) return found;
             --angles;
         } else if (tok.kind == Tok::RParen) {
+            if (depth == 0) declarator = t + 1 == open;
             ++depth;
         } else if (tok.kind == Tok::LParen) {
-            if (depth == 0) return false;
+            // ("(__vectorcall *d(int))(char)" and "(*__vectorcall d(int))(char)": it is of the pointer d returns, not of d.)
+            if (depth == 0) return found && !opens_pointer(s, t);
             --depth;
-        } else if (depth == 0 && (tok.kind == Tok::Semi || tok.kind == Tok::LBrace || tok.kind == Tok::RBrace || tok.kind == Tok::Comma)) {
-            return false;
-        } else if (kw_of(tok) == Kw::vectorcall_) {
-            return true;
+        } else if (depth == 0 && (tok.kind == Tok::Semi || tok.kind == Tok::LBrace || tok.kind == Tok::RBrace || tok.kind == Tok::Comma || (tok.kind == Tok::Arrow && !named))) {
+            return found;
+        } else if (kw_of(tok) == Kw::vectorcall_ && angles == 0) {
+            if (depth != 0 && declarator) return true;
+            if (depth == 0) found = true;
         }
     }
-    return false;
+    return found;
 }
 
 // Whether what is read is of a template's instance, where a type that cannot be fails the substitution. (Not in a pattern a pack is

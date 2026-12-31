@@ -4625,6 +4625,9 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     if (names == nullptr) {
         const bool converting_only = s->deducing_copy;
         s->deducing_copy = false;
+        // (A class made only to see whether a guide takes the arguments, the basic_string<int, ..., int> of "basic_string(sv, 1, 2)", is none
+        // the program uses.)
+        ++s->deducing;
         Temp temp = temp_begin(&s->scratch);
         Array<ClassGuide> guides = {};
         guides.init(&s->scratch, 16);
@@ -4654,6 +4657,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             made = guides.data[i].made;
             if (taken_by != nullptr && guides.data[i].bound != 0) *taken_by = canonical_type(s, guides.data[i].bound);
         }
+        --s->deducing;
         const bool none = guides.count == 0;
         temp_end(temp);
         if (!known || !none) return made;

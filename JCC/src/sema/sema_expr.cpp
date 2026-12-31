@@ -38881,7 +38881,7 @@ static void check_parts_made(Sema* s, u32 fn, u32 inst) {
     else typer_begin_body(s, &t, fn);
     if (t.in_template) return;
     const u32 own = inst != 0 && s->insts.data[inst].tmpl != 0 && p->decls.data[s->insts.data[inst].tmpl].kind == DeclKind::FunctionTemplate ? s->insts.data[inst].parent : inst;
-    const QualType self = canonical(s, type_record(s, tag_key(s, home.owner), own)) & ~kQualMask;
+    const QualType self = canonical(s, t.this_known && t.this_type != 0 ? t.this_type : type_record(s, tag_key(s, home.owner), own)) & ~kQualMask;
     const BaseSpec* bases = nullptr;
     u32 base_count = 0;
     Why why = Why::None;
@@ -43638,11 +43638,18 @@ static void check_delegation(Sema* s, u32 ctor, u32 inst) {
     Typer t = {};
     if (inst != 0) typer_begin_inst(s, &t, ctor, inst);
     else typer_begin_body(s, &t, ctor);
-    if (t.in_template) return;
-    const u32 own = inst != 0 && s->insts.data[inst].tmpl != 0 && p->decls.data[s->insts.data[inst].tmpl].kind == DeclKind::FunctionTemplate ? s->insts.data[inst].parent : inst;
+    if (t.in_template || (inst != 0 && (!t.this_known || t.this_type == 0))) return;
+    // (A specialization of its own is named by the template and its arguments. A class in one: not followed.)
+    const bool specialization = inst == 0 && is_explicit_specialization(s, home.owner);
+    const u32 special = specialization ? specialization_inst(s, home.owner) : 0;
+    if (specialization && special == 0) return;
+    for (u32 scope = p->scopes.data[d.scope].parent; inst == 0 && scope > 1; scope = p->scopes.data[scope].parent) {
+        if (p->scopes.data[scope].kind == ScopeKind::Class && p->scopes.data[scope].owner != 0 && is_explicit_specialization(s, p->scopes.data[scope].owner)) return;
+    }
+    const QualType self = inst != 0 ? t.this_type : special != 0 ? type_record(s, p->decls.data[s->insts.data[special].tmpl].target, special) : type_record(s, tag_key(s, home.owner), 0);
     const Node& init = p->nodes.data[node];
     const bool braces = init.first != 0 && p->nodes.data[init.first].kind == NodeKind::InitList && p->nodes.data[init.first].next == 0 && !tok_is(s, p->nodes.data[init.first].tok - 1, Tok::LParen);
-    const OverloadResult r = constructor_for(&t, canonical(s, type_record(s, tag_key(s, home.owner), own)) & ~kQualMask, braces ? init.first : node, true, 0);
+    const OverloadResult r = constructor_for(&t, canonical(s, self) & ~kQualMask, braces ? init.first : node, true, 0);
     report_no_constructor(s, &t, init.tok, r);
     report_constructor_called(s, &t, init.tok, braces ? init.first : node, r);
 }

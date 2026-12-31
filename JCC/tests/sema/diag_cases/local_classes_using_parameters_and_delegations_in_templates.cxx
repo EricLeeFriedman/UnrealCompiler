@@ -44,3 +44,70 @@ void make() {
     Good<int> g;
     Part<int*> p;
 }
+
+// The same of a template that is declared before it is defined, and of its partial specialization.
+template<class T> struct DeclaredFirst;
+template<class T> DeclaredFirst<T> make_first(T*);
+template<class T> struct DeclaredFirst {
+    T x;
+    DeclaredFirst(T a, T b) : x(a + b) {}
+    explicit DeclaredFirst(T* from) : DeclaredFirst{make_first(from)} {}
+    explicit DeclaredFirst(T** from) : DeclaredFirst(make_first(*from)) {}
+    explicit DeclaredFirst(T*** from) : DeclaredFirst(1, 2, 3) {}  // error
+};
+template<class T> struct DeclaredFirst<T*>;
+template<class T> struct DeclaredFirst<T*> {
+    static DeclaredFirst make();
+    DeclaredFirst(int, T*) {}
+    explicit DeclaredFirst(T*) : DeclaredFirst{make()} {}
+};
+void declared_first(float* one, float** two, float*** three) {
+    DeclaredFirst<float> a{one};
+    DeclaredFirst<float> b{two};
+    DeclaredFirst<float> c{three};
+    DeclaredFirst<float*> d{one};
+}
+
+// A class that names itself by another name gives its members to the constructor called.
+template<class T> struct NamedAgain;
+template<class T> struct NamedAgain {
+    struct Needs { Needs(int); };
+    Needs needs;
+    using Me = NamedAgain<T>;
+    typedef NamedAgain Self;
+    NamedAgain(int) : needs(1) {}
+    NamedAgain() : Me(1) {}
+    NamedAgain(char*) : Self(2) {}
+};
+void named_again() {
+    NamedAgain<int> a;
+    NamedAgain<int> b((char*)0);
+}
+
+// A template's own specialization, and a class in one.
+template<class T> DeclaredFirst<T> make_whole(T);
+template<> struct DeclaredFirst<int> {
+    DeclaredFirst(int, int);
+    static DeclaredFirst make();
+    DeclaredFirst(char*) : DeclaredFirst{make()} {}
+    DeclaredFirst(int*) : DeclaredFirst(make_whole(1)) {}
+    struct Inner {
+        Inner(int, int);
+        static Inner make();
+        Inner(char*) : Inner{make()} {}
+    };
+};
+
+// A class made only to see whether a constructor takes the arguments of a deduction is not instantiated.
+struct Allocates { using value_type = int; };
+template<class A> struct AllocatorTraits { using value_type = typename A::value_type; using size_type = int; };
+template<bool B, class T = int> struct EnableIf {};
+template<class T> struct EnableIf<true, T> { using type = T; };
+template<class T, class A = Allocates> struct Text {
+    using size_type = typename AllocatorTraits<A>::size_type;
+    template<class B = A, typename EnableIf<(sizeof(B) < 2), int>::type = 0> Text(const size_type, const T, const A&);
+    template<class U> Text(const U&, const size_type, const size_type, const A& = A());
+};
+struct View {};
+template<class T> Text(View, T, T) -> Text<T, Allocates>;
+void deduced_text() { Text text(View(), 1, 2); }

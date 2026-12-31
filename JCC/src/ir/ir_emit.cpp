@@ -15674,7 +15674,8 @@ Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (target == 0 || is_unresolved(s, target)) return fail(e, "a value of this type");
-    if (e->told_node != 0 && e->told_in == e->fn_start && str_eq(Str{e->told_text, e->told_length}, object.text) && is_immediate_function(s, fn, inst)) {
+    if (e->told_node != 0 && e->told_in == e->fn_start && str_eq(Str{e->told_text, e->told_length}, object.text) &&
+        is_immediate_function(s, fn, inst)) {
         // (The call of an immediate function: worked out here with the object, as immediate_call has it. The object made for it is not used.)
         Value value = {};
         Why why = Why::None;

@@ -27655,6 +27655,17 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef || kind == TypeKind::Array || kind == TypeKind::Function || value_barred(t, target)) return 0;
                     if (kind == TypeKind::Record && never_defined_class(s, canonical(s, target) & ~kQualMask)) return 0;
                 }
+                if (target != 0 && !is_unresolved(s, target) && operand != 0 && !several && !p->lang_c) {
+                    // ("bool(f())" and "int{f()}" of a void call: no number or pointer is made of it.)
+                    const Type c = canonical_type(s, target);
+                    const Node& value = p->nodes.data[operand];
+                    const u32 only = value.kind != NodeKind::InitList ? operand : value.first == value.last ? value.first : 0;
+                    if (only != 0 && ((c.kind == TypeKind::Builtin && is_arithmetic(c)) || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer)) {
+                        const Expr from = type_expr(t, only, 0);
+                        const Type fc = from.type != 0 && !is_unresolved(s, from.type) ? canonical_type(s, from.type) : Type{};
+                        if (fc.kind == TypeKind::Builtin && fc.builtin == Builtin::Void) return 0;
+                    }
+                }
                 if (target != 0 && !is_unresolved(s, target) && operand != 0 && !several && !listed && !p->lang_c) {
                     // ("T(a)" of a reference or void: the cast "(T)a".)
                     const Type c = canonical_type(s, target);

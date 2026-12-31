@@ -7160,7 +7160,7 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     for (u32 i = 0; i < argc && same; ++i) same = same_by_position(s, canonical(s, s->type_lists.data[at.b + i]), canonical(s, s->type_lists.data[bt.b + i]), da, db, 0);
     if (!same && (value_type_may_order(s, &da, a_fn, argc) || value_type_may_order(s, &db, b_fn, argc))) return false;
     if (!(from_a && from_b) || constraints_not_compared(s, a_fn, &da, b_fn, &db)) return true;
-    if (constrained && has_constraints(s, a_fn, da) && has_constraints(s, b_fn, db) && classes_around(s, a) != classes_around(s, b)) return true;
+    if (has_constraints(s, a_fn, da) && has_constraints(s, b_fn, db) && classes_around(s, a) != classes_around(s, b)) return true;
     if (constrained) return function_constraints_apart(s, a_fn, &da, b_fn, &db);
     // Neither constrained, or each by a requires-clause with a part of its own, which the
     // other's does not imply.
@@ -7228,8 +7228,11 @@ int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap) {
         // (Not where a parameter that each is deduced from the other's has the more qualified reference in the other one, "f(T&, U)" and
         // "f(T&&, A<U>)": neither is at least as specialized in all, [temp.deduct.partial]/9 to /11.)
         const int better = b_from_a ? -1 : 1;
-        for (u32 i = 0; i < argc && argc > 1 && !swap; ++i) {
-            if (reference_qualifier_order(s, a, b, i + 1, false, i) == -better && deducible_from(s, a, b, i + 1, false, 0, 0, i) && deducible_from(s, b, a, i + 1, false, 0, 0, i)) return 0;
+        for (u32 i = 0; i < argc && argc > 1 && (!swap || argc == 2); ++i) {
+            const u32 other = swap ? 1 - i : i;  // (the parameter of `b` beside that of `a`)
+            if (reference_qualifier_order(s, a, b, i + 1, swap, i) == -better && deducible_from(s, a, b, i + 1, swap, 0, 0, i) &&
+                deducible_from(s, b, a, other + 1, swap, 0, 0, other))
+                return 0;
         }
         return better;
     }

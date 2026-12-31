@@ -1549,6 +1549,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::SubscriptEmpty: return "there is no index between \"[\" and \"]\"";
         case DiagCode::DefaultArgumentNotOfFunction: return "a default argument is written only in a declaration of the function itself";
         case DiagCode::DefaultArgumentAddedOutside: return "a member of a class template is given its default arguments in the class";
+        case DiagCode::DefaultArgumentOfSpecialization: return "an explicit specialization takes no default arguments";
         case DiagCode::DefaultArgumentUsesLocal: return "a default argument cannot use a local variable or \"this\"";
         case DiagCode::StringOfOtherCharacters: return "an array cannot be initialized by a string of characters of another type";
         case DiagCode::AutoFromEmptyList: return "\"auto\" cannot be deduced from an empty list";

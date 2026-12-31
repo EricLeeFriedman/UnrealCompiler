@@ -860,6 +860,7 @@ enum class DiagCode : u16 {
     SubscriptEmpty,
     DefaultArgumentNotOfFunction,
     DefaultArgumentAddedOutside,
+    DefaultArgumentOfSpecialization,
     DefaultArgumentUsesLocal,
     CatchRValueReference,
     MemberIsType,

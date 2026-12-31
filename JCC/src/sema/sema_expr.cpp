@@ -15001,6 +15001,10 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
             }
             break;
         }
+        case Tok::Spaceship:
+            // (A pointer has no order beside a number.)
+            bad = !s->p->lang_c && ((address(a) && number(b)) || (address(b) && number(a)));
+            break;
         default: break;
     }
     const bool steps = op == Tok::Plus || op == Tok::PlusEqual || op == Tok::Minus || op == Tok::MinusEqual;
@@ -20250,6 +20254,16 @@ static void check_declaration_form(Sema* s, u32 decl) {
             const Decl& param = p->decls.data[one];
             if (param.kind == DeclKind::Param && param.init != 0 && param.parent == decl) {
                 sema_report(s, param.tok, DiagSeverity::Error, DiagCode::DefaultArgumentAddedOutside);
+                break;
+            }
+        }
+    }
+    // ("template <> void f<int>(int = 1) {}".)
+    if (!p->lang_c && d.kind == DeclKind::Function && (d.flags & kDeclSpecialization) && !(d.flags & (kDeclFriend | kDeclHidden))) {
+        for (u32 one = d.first_child; one != 0; one = p->decls.data[one].next) {
+            const Decl& param = p->decls.data[one];
+            if (param.kind == DeclKind::Param && param.init != 0 && param.parent == decl) {
+                sema_report(s, param.tok, DiagSeverity::Error, DiagCode::DefaultArgumentOfSpecialization);
                 break;
             }
         }

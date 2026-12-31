@@ -39366,6 +39366,17 @@ bool expr_says_weak(Sema* s, u32 decl) {
     return x != nullptr && (attribute_names(s, x->spec_first, x->decl_end, str_lit("weak"), str_lit("__weak__")) || attribute_names(s, x->spec_first, x->decl_end, str_lit("selectany"), str_lit("weak_import")));
 }
 
+// Whether the declaration `d` of a class has the attribute `name` written between its "struct" or "class" and its name.
+bool expr_class_marked(Sema* s, u32 d, Str name) {
+    const Decl& r = s->p->decls.data[d];
+    u32 first = r.tok > 24 ? r.tok - 24 : 0;
+    for (u32 t = r.tok; t > first; --t) {
+        const Kw key = kw_at(s, t - 1);
+        if (key == Kw::struct_ || key == Kw::class_) first = t;
+    }
+    return attribute_names(s, first, r.tok, name, name);
+}
+
 // Whether the class `decl` owns what it points to: marked [[gsl::Owner]], or one of the standard library's, which clang
 // takes to be.
 bool expr_owner_class(Sema* s, u32 decl) {
@@ -39376,14 +39387,7 @@ bool expr_owner_class(Sema* s, u32 decl) {
         if (home.kind == ScopeKind::Namespace && home.owner != 0 && tok_at(s, p->decls.data[home.owner].tok).kind == Tok::Identifier && str_eq(ident_text(s, tok_at(s, p->decls.data[home.owner].tok).ident), str_lit("std"))) return true;
     }
     for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
-        const Decl& r = p->decls.data[d];
-        if (r.kind != DeclKind::Class) continue;
-        u32 first = r.tok > 24 ? r.tok - 24 : 0;
-        for (u32 t = r.tok; t > first; --t) {
-            const Kw key = kw_at(s, t - 1);
-            if (key == Kw::struct_ || key == Kw::class_) first = t;
-        }
-        if (attribute_names(s, first, r.tok, str_lit("Owner"), str_lit("Owner"))) return true;
+        if (p->decls.data[d].kind == DeclKind::Class && expr_class_marked(s, d, str_lit("Owner"))) return true;
     }
     return false;
 }

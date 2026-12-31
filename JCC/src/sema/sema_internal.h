@@ -1539,6 +1539,7 @@ bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index);
 bool expr_says_noreturn(Sema* s, u32 decl);
 bool expr_says_own_return(Sema* s, u32 decl);
 bool expr_owner_class(Sema* s, u32 decl);
+bool expr_class_marked(Sema* s, u32 d, Str name);
 bool expr_says_weak(Sema* s, u32 decl);
 // Whether `type` is std::align_val_t.
 bool is_alignment_type(Sema* s, QualType type);

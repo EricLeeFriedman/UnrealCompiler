@@ -1610,12 +1610,79 @@ static bool named_one_of(Sema* s, u32 decl, const Str* names, u32 count) {
     return false;
 }
 
+// Whether the class `decl` is in the standard library's namespace.
+static bool in_std(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    for (u32 scope = p->decls.data[decl].scope, steps = 0; scope != 0 && steps < 32; scope = p->scopes.data[scope].parent, ++steps) {
+        const Scope& home = p->scopes.data[scope];
+        static const Str std_name[] = {str_lit("std")};
+        if (home.kind == ScopeKind::Namespace && home.owner != 0 && named_one_of(s, home.owner, std_name, 1)) return true;
+    }
+    return false;
+}
+
+// Whether the class `decl` only points to what another owns, as clang takes it: marked [[gsl::Pointer]], or one of
+// the standard library's views.
+static bool gsl_pointer_class(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    if (decl == 0 || decl >= p->decls.count) return false;
+    static const Str views[] = {str_lit("basic_string_view"), str_lit("span")};
+    if (named_one_of(s, decl, views, 2) && in_std(s, decl)) return true;
+    for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        if (p->decls.data[d].kind == DeclKind::Class && expr_class_marked(s, d, str_lit("Pointer"))) return true;
+    }
+    return false;
+}
+
+// Whether the class `decl` owns what it points to: marked [[gsl::Owner]], or a container, string or "unique_ptr" of
+// the standard library.
+static bool gsl_owner_class(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    if (decl == 0 || decl >= p->decls.count || !expr_owner_class(s, decl)) return false;
+    if (!in_std(s, decl)) return true;
+    static const Str owners[] = {str_lit("basic_string"), str_lit("vector"), str_lit("array"), str_lit("deque"), str_lit("list"), str_lit("forward_list"), str_lit("map"), str_lit("set"),
+                                 str_lit("multimap"), str_lit("multiset"), str_lit("unordered_map"), str_lit("unordered_set"), str_lit("unordered_multimap"), str_lit("unordered_multiset"), str_lit("unique_ptr")};
+    return named_one_of(s, decl, owners, sizeof(owners) / sizeof(owners[0]));
+}
+
+// Whether the constructor `decl`, of a class that only points, keeps its first argument `arg`, of the parameter type
+// `param`: a temporary owner, or a pointer into a temporary. (clang takes such a parameter for "lifetimebound".)
+static bool pointer_class_keeps(BugWalk* w, u32 decl, QualType param, u32 arg) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    // (Part of -Wdangling-gsl, as clang has it: not said under -Wreturn-stack-address alone.)
+    if (!(s->options.warnings.words[0] & kWarnDangling) || d.name != kNameConstructor || !gsl_pointer_class(s, p->scopes.data[d.scope].owner)) return false;
+    const Type type = canonical_type(s, param);
+    if (type.kind == TypeKind::Pointer) return value_dangles(w, arg, param, false);
+    if ((type.kind != TypeKind::LValueRef && type.kind != TypeKind::RValueRef) || is_unresolved(s, type.a)) return false;
+    const Type to = canonical_type(s, type.a);
+    if (to.kind != TypeKind::Record || !gsl_owner_class(s, to.a)) return false;
+    const Expr given = body_expr(w->t, arg);
+    if (given.type == 0 || is_unresolved(s, given.type)) return false;
+    const Type from = canonical_type(s, given.type);
+    if (from.kind != TypeKind::Record || !gsl_owner_class(s, from.a)) return false;
+    return temporary_object(w, arg, 1);
+}
+
 // Whether `decl` is a member of a container of the standard library that gives what is inside the object, so that clang
 // takes it for marked "lifetimebound": "s.c_str()", "v.front()", and "operator std::string_view" of a string.
 static bool gives_inside_of_std(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Scope& home = p->scopes.data[p->decls.data[decl].scope];
     if (home.owner == 0 || !expr_owner_class(s, home.owner)) return false;
+    // ("*make_unique()" and ".get()" of it, "optional().value()", and the adaptors' ends.)
+    static const Str unique[] = {str_lit("unique_ptr")};
+    static const Str optional[] = {str_lit("optional")};
+    static const Str stacks[] = {str_lit("stack"), str_lit("priority_queue")};
+    static const Str queue[] = {str_lit("queue")};
+    static const Str get[] = {str_lit("get")};
+    static const Str value[] = {str_lit("value")};
+    static const Str ends[] = {str_lit("top"), str_lit("front"), str_lit("back")};
+    if (named_one_of(s, home.owner, unique, 1)) return p->decls.data[decl].name == kNameOperatorTok + static_cast<u32>(Tok::Star) || named_one_of(s, decl, get, 1);
+    if (named_one_of(s, home.owner, optional, 1)) return named_one_of(s, decl, value, 1);
+    if (named_one_of(s, home.owner, stacks, 2)) return named_one_of(s, decl, ends, 1);
+    if (named_one_of(s, home.owner, queue, 1)) return named_one_of(s, decl, ends + 1, 2);
     static const Str owners[] = {str_lit("basic_string"), str_lit("vector"), str_lit("array"), str_lit("deque"), str_lit("list"), str_lit("forward_list"), str_lit("map"), str_lit("set"),
                                  str_lit("multimap"), str_lit("multiset"), str_lit("unordered_map"), str_lit("unordered_set"), str_lit("unordered_multimap"), str_lit("unordered_multiset")};
     if (!named_one_of(s, home.owner, owners, sizeof(owners) / sizeof(owners[0]))) return false;
@@ -1633,7 +1700,12 @@ bool bound_to_temporary(BugWalk* w, u32 decl, u32 object, bool arrow, u32 depth)
     Sema* s = w->s;
     const Parser* p = s->p;
     if (decl == 0 || decl >= p->decls.count || object == 0) return false;
-    if (p->scopes.data[p->decls.data[decl].scope].kind != ScopeKind::Class || is_static_member(s, decl) || !(expr_says_lifetimebound(s, decl) || gives_inside_of_std(s, decl))) return false;
+    if (p->scopes.data[p->decls.data[decl].scope].kind != ScopeKind::Class || is_static_member(s, decl)) return false;
+    if (!expr_says_lifetimebound(s, decl)) {
+        // (Not of an object of a class of the program's own that is derived from the library's: that is no owner to clang.)
+        const Type of = value_type(w, object);
+        if (!gives_inside_of_std(s, decl) || (!arrow && of.kind == TypeKind::Record && !expr_owner_class(s, of.a))) return false;
+    }
     return arrow ? points_into_temporary(w, object, false, depth + 1) : temporary_object(w, object, depth + 1);
 }
 
@@ -1648,7 +1720,11 @@ bool parameters_dangle(BugWalk* w, u32 decl, u32 inst, u32 first, u32 alone, u32
     u32 at = 0;
     for (u32 arg = first; arg != 0 && at < function.c; arg = arg == alone ? 0 : p->nodes.data[arg].next, ++at) {
         const QualType param = s->type_lists.data[function.b + at];
-        if (param == 0 || is_unresolved(s, param) || !expr_param_says_lifetimebound(s, decl, at)) continue;
+        if (param == 0 || is_unresolved(s, param)) continue;
+        if (!expr_param_says_lifetimebound(s, decl, at)) {
+            if (at == 0 && pointer_class_keeps(w, decl, param, arg)) return true;
+            continue;
+        }
         const Type type = canonical_type(s, param);
         if (type.kind == TypeKind::Pointer) {
             if (value_dangles(w, arg, param, false)) return true;
@@ -1888,14 +1964,16 @@ bool object_dangles(BugWalk* w, u32 value, QualType to) {
     if (same && (written.kind == NodeKind::CStyleCast || written.kind == NodeKind::NamedCast)) return object_dangles(w, written.last, to);
     if (written.kind == NodeKind::Call && same) return given.category == kPrvalue && points_into_temporary(w, node, true, 0);
     // ("T(a, b)" is made as "T x(a, b)" is.)
-    if (written.kind == NodeKind::Construct) {
+    if (written.kind == NodeKind::Construct && same) {
         const u32 first = written.first != 0 ? p->nodes.data[written.first].next : 0;
         if (first == 0) return false;
-        if (same && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0) return object_dangles(w, first, to);
-        if (!same) return false;
+        if (p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0) return object_dangles(w, first, to);
         if (p->nodes.data[first].next == 0) {
             const Expr made = body_expr(w->t, first);
-            if (made.type != 0 && !is_unresolved(s, made.type) && made.category == kPrvalue && (canonical(s, made.type) & ~kQualMask) == self) return object_dangles(w, first, to);
+            if (made.type != 0 && !is_unresolved(s, made.type) && made.category == kPrvalue) {
+                // ("std::string_view(make_string())": the argument's conversion function makes the object.)
+                if ((canonical(s, made.type) & ~kQualMask) == self || canonical_type(s, made.type).kind == TypeKind::Record) return object_dangles(w, first, to);
+            }
         }
         const OverloadResult how = constructor_for(w->t, self, node, false, 0);
         return how.kind == Overload::Chosen && parameters_dangle(w, how.decl, how.inst, first, 0, 0);
@@ -4990,7 +5068,14 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                 const Expr left = body_expr(w->t, n.first);
                 // (Of "(b ? x.a : y.a) = 3" clang says nothing.)
                 const NodeKind to = p->nodes.data[n.first].kind;
-                if ((to == NodeKind::Name || to == NodeKind::Member || to == NodeKind::Subscript || to == NodeKind::Unary) && left.type != 0 && !is_unresolved(s, left.type) && canonical_type(s, left.type).kind == TypeKind::Pointer) check_dangling(w, n.last, left.type);
+                if (left.type != 0 && !is_unresolved(s, left.type)) {
+                    const Type held = canonical_type(s, left.type);
+                    if ((to == NodeKind::Name || to == NodeKind::Member || to == NodeKind::Subscript || to == NodeKind::Unary) && held.kind == TypeKind::Pointer) check_dangling(w, n.last, left.type);
+                    // ("view = make_string();": a view or another [[gsl::Pointer]] class given what a temporary held.)
+                    if (held.kind == TypeKind::Record && left.category == kLvalue && (s->options.warnings.words[0] & kWarnDangling) && gsl_pointer_class(s, held.a) && object_dangles(w, n.last, left.type & ~kQualMask)) {
+                        sema_report(s, p->nodes.data[n.last].tok, DiagSeverity::Warning, DiagCode::DanglingTemporary);
+                    }
+                }
             }
             break;
         default: break;

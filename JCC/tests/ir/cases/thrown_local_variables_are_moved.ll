@@ -255,7 +255,7 @@ L19:
   %t25 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t26 = load i32, ptr %t25, align 4
   %t27 = icmp sgt i32 %t24, %t26
-  br i1 %t27, label %L23, label %L25
+  br i1 %t27, label %L23, label %L25, !prof !{!"branch_weights", i32 1, i32 2000}
 L23:
   invoke void @_Init_thread_header(ptr @"static.59.0.guard")
           to label %L62 unwind label %L21

@@ -2230,9 +2230,15 @@ void branch(Emit* e, u32 label) {
     e->terminated = true;
 }
 
-void branch_if(Emit* e, Str condition, u32 yes, u32 no) {
+// Which way a branch goes nearly always, for the optimizer to keep the other out of the code around it.
+enum Usual : u8 { kUsualNone, kUsualYes, kUsualNo };
+
+void branch_if(Emit* e, Str condition, u32 yes, u32 no, Usual usual = kUsualNone) {
     ensure_block(e);
-    putf(e->out, "  br i1 %.*s, label %%L%u, label %%L%u\n", S(condition), yes, no);
+    putf(e->out, "  br i1 %.*s, label %%L%u, label %%L%u", S(condition), yes, no);
+    // (The weights clang gives __builtin_expect.)
+    if (usual != kUsualNone) put(e->out, usual == kUsualYes ? str_lit(", !prof !{!\"branch_weights\", i32 2000, i32 1}") : str_lit(", !prof !{!\"branch_weights\", i32 1, i32 2000}"));
+    put(e->out, str_lit("\n"));
     e->terminated = true;
 }
 
@@ -11439,6 +11445,52 @@ Str condition(Emit* e, u32 node) {
     return to_scalar(e, v, Scalar{kBool, 8, false}, false);
 }
 
+// What a condition usually is, by the "__builtin_expect(x, c)" it is (Unreal's LIKELY and UNLIKELY).
+Usual usual_condition(Emit* e, u32 node) {
+    const Parser* p = e->s->p;
+    bool turned = false;
+    for (u32 steps = 0; steps < 16 && node != 0; ++steps) {
+        const Node& n = p->nodes.data[node];
+        if (n.kind == NodeKind::Paren) {
+            node = n.first;
+            continue;
+        }
+        if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Exclaim) {
+            turned = !turned;
+            node = n.first;
+            continue;
+        }
+        if (n.kind != NodeKind::Call || n.first == 0) return kUsualNone;
+        const Node& callee = p->nodes.data[n.first];
+        const PpToken& word = tok_at(e->s, callee.tok);
+        if (callee.kind != NodeKind::Name || callee.ref != 0 || word.kind != Tok::Identifier) return kUsualNone;
+        const Str name = ident_text(e->s, word.ident);
+        if (!str_eq(name, str_lit("__builtin_expect")) && !str_eq(name, str_lit("__builtin_expect_with_probability"))) return kUsualNone;
+        const u32 likely = callee.next != 0 ? p->nodes.data[callee.next].next : 0;
+        Value value = {};
+        Why why = Why::None;
+        // (With a probability it may be as good as none: that is not told apart, and says nothing.)
+        if (likely == 0 || p->nodes.data[likely].next != 0 || !scalar_node(e->s, likely, e->typer.env, &value, &why) || value.object != 0) return kUsualNone;
+        return (value.bits != 0) != turned ? kUsualYes : kUsualNo;
+    }
+    return kUsualNone;
+}
+
+// What the condition of a statement usually is, by "[[likely]]" or "[[unlikely]]" on the statement done if it holds, or by itself.
+Usual usual_way(Emit* e, u32 condition_node, u32 then, u32 otherwise) {
+    const Parser* p = e->s->p;
+    const u32 ways[] = {then, otherwise};
+    for (const u32 way : ways) {
+        const u32 at = way != 0 ? p->nodes.data[way].tok : 0;
+        if (at < 5 || !tok_is(e->s, at - 1, Tok::RSquare) || !tok_is(e->s, at - 2, Tok::RSquare) || !tok_is(e->s, at - 4, Tok::LSquare) || !tok_is(e->s, at - 5, Tok::LSquare)) continue;
+        const PpToken& word = tok_at(e->s, at - 3);
+        const Str name = word.kind == Tok::Identifier ? ident_text(e->s, word.ident) : Str{};
+        if (str_eq(name, str_lit("likely"))) return way == then ? kUsualYes : kUsualNo;
+        if (str_eq(name, str_lit("unlikely"))) return way == then ? kUsualNo : kUsualYes;
+    }
+    return usual_condition(e, condition_node);
+}
+
 // "a && b" and "a || b": the right operand is evaluated only if the left does not decide.
 Val logical(Emit* e, const Node& n, bool is_and, QualType type) {
     Str left = condition(e, n.first);
@@ -11446,7 +11498,7 @@ Val logical(Emit* e, const Node& n, bool is_and, QualType type) {
     u32 from = e->block;
     u32 right_label = e->labels++;
     u32 end_label = e->labels++;
-    branch_if(e, left, is_and ? right_label : end_label, is_and ? end_label : right_label);
+    branch_if(e, left, is_and ? right_label : end_label, is_and ? end_label : right_label, usual_condition(e, n.first));
     begin_block(e, right_label);
     ++e->conditional;
     Str right = condition(e, n.last);
@@ -13143,7 +13195,7 @@ Val conditional_made(Emit* e, u32 node, Str into) {
     u32 yes = e->labels++;
     u32 no = e->labels++;
     u32 end = e->labels++;
-    branch_if(e, bit, yes, no);
+    branch_if(e, bit, yes, no, usual_condition(e, first));
     Str values[2] = {};
     u32 from[2] = {};
     u32 operands[2] = {second, third};
@@ -27256,7 +27308,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         putf(e->out, "  %.*s = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)\n", S(epoch_at));
         putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(epoch), S(epoch_at));
         putf(e->out, "  %.*s = icmp sgt i32 %.*s, %.*s\n", S(newer), S(state), S(epoch));
-        branch_if(e, newer, attempt, done);
+        branch_if(e, newer, attempt, done, kUsualNo);  // (once in the program)
         begin_block(e, attempt);
         Str again = temp_name(e);
         Str mine = temp_name(e);
@@ -28339,7 +28391,7 @@ static void static_tuple_bindings(Emit* e, u32 whole, u32 node) {
     putf(e->out, "  %.*s = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)\n", S(epoch_at));
     putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(epoch), S(epoch_at));
     putf(e->out, "  %.*s = icmp sgt i32 %.*s, %.*s\n", S(newer), S(state), S(epoch));
-    branch_if(e, newer, attempt, done);
+    branch_if(e, newer, attempt, done, kUsualNo);  // (once in the program)
     begin_block(e, attempt);
     Str again = temp_name(e);
     Str mine = temp_name(e);
@@ -29953,7 +30005,7 @@ void statement_inner(Emit* e, u32 node) {
             u32 yes = e->labels++;
             u32 no = has_else ? e->labels++ : 0;
             u32 end = e->labels++;
-            branch_if(e, bit, yes, has_else ? no : end);
+            branch_if(e, bit, yes, has_else ? no : end, usual_way(e, kids[at], kids[at + 1], has_else ? kids[at + 2] : 0));
             begin_block(e, yes);
             substatement(e, kids[at + 1]);
             if (has_else) {

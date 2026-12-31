@@ -1,4 +1,4 @@
-; Loops whose last block goes before the first (turn_loops): one with a branch past what is sometimes done, one with an if and
+; Loops whose last block goes before the first (place_code): one with a branch past what is sometimes done, one with an if and
 ; an else, two after each other, one in another, one with a jump table in it, and loops that stay as they are between them.
 target triple = "x86_64-pc-windows-msvc"
 

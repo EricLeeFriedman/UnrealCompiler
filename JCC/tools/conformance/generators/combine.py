@@ -35,6 +35,7 @@ enum class Hue : short { r = 2, g, b };
 class Gen:
     def __init__(self, r, constant):
         self.r, self.constant, self.n = r, constant, 0
+        self.in_argument = False
 
     def name(self, k='x'):
         self.n += 1
@@ -43,6 +44,15 @@ class Gen:
     def leaf(self, names):
         r = self.r
         return r.choice(names + [str(r.randint(0, 9)), 'id(%d)' % r.randint(1, 9), '%d_n' % r.randint(1, 5), 'static_cast<int>(Hue::%s)' % r.choice('rgb')] + names)
+
+    # The body of a lambda that is a template argument: it captures nothing, and names only its parameter `x`. (No static in it: in a
+    # generic lambda clang 20 makes two variables of one, and constructs the other.)
+    def argument(self, depth, x):
+        kept = self.in_argument, self.pack, self.locals
+        self.in_argument, self.pack, self.locals = True, None, [x]
+        body = self.e(depth, [x], 'int')
+        self.in_argument, self.pack, self.locals = kept
+        return body
 
     # A number with others in it. `names`: the variables that can be named there. `T`: how "int" is written there.
     def e(self, depth, names, T):
@@ -83,7 +93,7 @@ class Gen:
             lambda: '(L(%s), %s)' % (few(), sub()),
             lambda: '(Vec{%s} + Vec{%s})%s' % (few(), sub(), r.choice(['.x', '[%d]' % k, '(%d)' % k, '->x', ' == Vec{%d}' % k])),
             lambda: 'Num<sizeof(%s) + %d>::v' % (few(), k),
-            lambda: 'call<[](int %s) { return %s; }>(%s)' % (x, self.e(depth - 1, [x], 'int'), few()),
+            lambda: 'call<[](int %s) { return %s; }>(%s)' % (x, self.argument(depth - 1, x), few()),
             lambda: '[&] { %s %s = %s; auto %s = [&](auto& self, int %s) -> int { return %s <= 0 ? %s : self(self, %s - 1) + %s; }; return %s(%s, %d); }()' % (T, x, few(), y, z, z, few([x, z]), z, few([z]), y, y, r.randint(1, 3)),
             lambda: '[&](auto %s) { if constexpr (sizeof(%s) == 4) return %s; else return %s + 1; }(%s)' % (x, x, sub([x]), few(), r.choice(["'a'", few(), '5ll'])),
             lambda: '[&](auto %s) { if constexpr (requires { %s.get(); }) return %s.get() + %s; else return %s; }(%s)' % (x, x, x, few(), sub(), r.choice(['L(%s)' % few(), few()])),
@@ -102,8 +112,8 @@ class Gen:
             lambda: '[&] { try { L %s(%s); throw %s; } catch (int %s) { return %s; } }()' % (x, few(), sub(), y, few([y])),
             lambda: '[&] { try { throw L(%s); } catch (const L& %s) { return %s; } }()' % (sub(), x, self.e(depth - 1, names + [x + '.v'], T)),
             lambda: '[&] { try { try { throw Der(%s); } catch (Base& %s) { %s.n += %s; throw; } } catch (const Der& %s) { return %s.n + %s; } catch (...) { return -1; } }()' % (few(), x, x, sub(), y, y, few()),
-            lambda: '[&] { static %s %s = %s; return %s++; }()' % (T, x, sub(), x),
-            lambda: '[&] { static L %s(%s); return ++%s.v; }()' % (x, sub(), x),
+            lambda: '[&] { static %s %s = %s; return %s++; }()' % (T, x, sub(), x) if not self.in_argument else self.leaf(names),
+            lambda: '[&] { static L %s(%s); return ++%s.v; }()' % (x, sub(), x) if not self.in_argument else self.leaf(names),
             lambda: '[&] { int %s = 0; again: L %s(%s); if (++%s < 3) goto again; return %s.v; }()' % (x, y, sub([x]), x, y),
             lambda: '[&] { volatile int %s = %s; %s = %s + %s; return +%s; }()' % (x, few(), x, x, sub(), x),
             lambda: '[&]() noexcept(noexcept(%s)) { return %s; }()' % (few(), sub()),

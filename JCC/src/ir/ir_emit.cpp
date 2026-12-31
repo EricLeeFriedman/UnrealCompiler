@@ -23990,8 +23990,9 @@ static Val statement_expr(Emit* e, u32 node) {
         const RecordLayout* layout = plain_layout(s, typed.type);
         Val made = expr(e, last);
         // (A prvalue's temporary, "({ a + b; })", is the value itself: no copy of it is made, as none is of any prvalue.)
-        const bool own_temporary = e->why == nullptr && made.text.len != 0 && body_expr(&e->typer, last).category == kPrvalue && needs_destruction(s, typed.type, 0) &&
-                                   e->temp_count > e->temp_floor && e->stacks.temp_flag[e->temp_count - 1].len == 0 && str_eq(e->stacks.temp_at[e->temp_count - 1], made.text);
+        const bool own_temporary = e->why == nullptr && made.text.len != 0 && body_expr(&e->typer, last).category == kPrvalue &&
+                                   needs_destruction(s, typed.type, 0) && e->temp_count > e->temp_floor &&
+                                   str_eq(e->stacks.temp_at[e->temp_count - 1], made.text);
         if (e->why != nullptr) {
         } else if (layout == nullptr) {
             fail(e, "a statement expression whose value is an object of this type");
@@ -24013,8 +24014,8 @@ static Val statement_expr(Emit* e, u32 node) {
             result.type = typed.type;
             result.is_lvalue = true;
             if (needs_destruction(s, typed.type, 0)) {
-                // (The temporary its expression made, now not that expression's to end.)
-                if (e->temp_count <= e->temp_floor || e->stacks.temp_flag[e->temp_count - 1].len != 0 || !str_eq(e->stacks.temp_at[e->temp_count - 1], made.text)) {
+                // (The temporary its expression made, now not that expression's to end; where that may not be evaluated, listed again below.)
+                if (e->temp_count <= e->temp_floor || !str_eq(e->stacks.temp_at[e->temp_count - 1], made.text)) {
                     fail(e, "a statement expression whose value is an object of this type");
                 } else {
                     --e->temp_count;

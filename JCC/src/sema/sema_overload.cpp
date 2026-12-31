@@ -6589,17 +6589,17 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
             return b_object ? order : -order;
         }
         const u32 given = a.conv_count - (a.has_object && !a_object ? 1u : 0u);
+        // (Two of one class template's instance: read in the instance, where what the class names is told, "typedef pair<T*, bool> nb;
+        // template <class S> int f(const nb&, S&)" beside "template <class A, class S> int f(const pair<T*, A>&, S&)", and a parameter's
+        // type the class gives is one type, "const AssignOpType&" of Eigen's Assignment beside "const AssignFunc&", the more general.)
+        if (a.tmpl_of_instance && b.tmpl_of_instance && a.tmpl_owner != 0 && a.tmpl_owner == b.tmpl_owner) {
+            const int in_instance = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, given);
+            if (in_instance != 0) return in_instance;
+        }
         // (Friends defined in two class templates, "friend int g(T)" of each: read in their instances.)
         int order = apart ? function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, a.conv_count)
                           : function_template_order(s, a.tmpl, b.tmpl, given);
         if (order != 0) return order;
-        // (Two of one class template's instance, alike as written: read in the instance, where a
-        // parameter's type the class gives is one type, "const AssignOpType&" of Eigen's
-        // Assignment beside "const AssignFunc&", which is then the more general.)
-        if (a.tmpl_of_instance && b.tmpl_of_instance && a.tmpl_owner != 0 && a.tmpl_owner == b.tmpl_owner) {
-            order = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, given);
-            if (order != 0) return order;
-        }
         // (A friend template that names its class, "friend T conv(const W<Elem>&)", beside a
         // namespace's "template <class T, class E> T conv(const W<E>&)": the class's own
         // parameters, as types of their own, leave the friend's "W<Elem>" the class template
@@ -11568,11 +11568,17 @@ static bool conversions_with_template_tied(Sema* s, const Expr& object, QualType
     bool known = gather_conversions(s, canonical_type(s, object.type), canonical(s, to) & ~kQualMask, direct, list, &count, nullptr,
                                     type_reference(s, object.type, object.category != kLvalue));
     u32 templates = 0;
-    for (u32 i = 0; i < count && known; ++i) templates += list[i].is_template;
+    bool constrained = false;  // (which the more constrained is, is not looked at)
+    for (u32 i = 0; i < count && known; ++i) {
+        templates += list[i].is_template;
+        constrained = constrained || (list[i].is_template && function_template_constrained(s, s->p->decls.data[list[i].fn].parent));
+    }
     Conv after = {};
     const bool lvalue = object.category == kLvalue;
-    const bool tied = known && templates <= 1 ? pick_conversion(s, list, count, object.type, !lvalue, lvalue, canonical(s, to) & ~kQualMask, direct, &known, &after) == ~0u && known
-                                              : known && templates_alike(s, list, count);
+    const bool tied =
+        known && (templates <= 1 || !constrained)
+            ? pick_conversion(s, list, count, object.type, !lvalue, lvalue, canonical(s, to) & ~kQualMask, direct, &known, &after) == ~0u && known
+            : known && templates_alike(s, list, count);
     temp_end(temp);
     return tied;
 }

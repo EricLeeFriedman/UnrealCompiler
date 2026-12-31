@@ -2460,6 +2460,29 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put(m, '@');
                 return true;
             }
+            const u32 outer = static_cast<u32>(*fn >> 32);
+            bool in_argument = false;
+            for (u32 around = outer, steps = 0; around != 0 && !in_argument && steps < kMaxLambdaDepth; ++steps) {
+                in_argument = s->argument_lambdas.find(around) != nullptr;
+                const u64* further = s->lambda_functions.find(around);
+                around = further != nullptr ? static_cast<u32>(*further >> 32) : 0;
+            }
+            if (in_argument && c.b == 0) {
+                // In one that is a template argument, "call<[](int x) { return [&] { ... }(); }>(1)": counted in the body of the one it is in.
+                const Mangler before = *m;
+                const u64 before_pos = m->out->pos;
+                u32 number = 0;
+                if (lambda_ordinal(p, p->nodes.data[outer].last, c.a, &number, 0, true)) {
+                    put_lambda_name(m, 0, number, 0);
+                    put_lambda_scope(m, p->nodes.data[outer].last, c.a);
+                    if (put_lambda_call(m, outer, c.d)) {
+                        put(m, '@');
+                        return true;
+                    }
+                }
+                *m = before;
+                m->out->pos = before_pos;
+            }
             if (fd.kind == DeclKind::Var && fd.init != 0) {
                 // In a variable of a namespace's initializer: "<lambda_N>" counted in that
                 // initializer, then the variable's name and where it is.

@@ -225,7 +225,7 @@ static u32 closure_bind(Typer* t, u32 node) {
     // (A lambda inside one whose pack is bound is a class for each call, whether or not it names
     // the pack: what it captures may have its type from it, "auto a = first(xs...);".)
     bool pack = t->auto_pack != 0 && p->decls.data[t->auto_pack].tok < p->nodes.data[node].tok;
-    if (t->auto_pack != 0 ? !pack : t->auto_count == 0 && t->pack_at == 0 && t->element == 0) return 0;
+    if (!pack && t->auto_count == 0 && t->pack_at == 0 && t->element == 0) return 0;
     // (Only the parameters of the lambdas it is written in, which come before it: not those of
     // one written after it that names it, "[&Get](auto X) { Get(0); }".)
     u32 count = 0;
@@ -29871,7 +29871,6 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
 static bool typed_in_its_lambda(Sema* s, u32 node, u32 depth);
 static bool emitted_lambda_typer(Sema* s, u32 node, Env env, Typer* t);
 static bool names_local_variable(Sema* s, u32 node, u32 depth);
-static u32 lambdas_around(Sema* s, u32 tok, u32* out);
 static u32 lambdas_within(Sema* s, u32 decl, u32 tok, u32* out);
 
 // While a lambda is generated, an expression written in it is typed in it, with its "auto"
@@ -30336,7 +30335,7 @@ void lambda_spans_fill(Sema* s) {
     s->lambda_nodes_seen = seen;
 }
 
-static u32 lambdas_around(Sema* s, u32 tok, u32* out) {
+u32 lambdas_around(Sema* s, u32 tok, u32* out) {
     const Parser* p = s->p;
     lambda_spans_fill(s);
     u32 count = 0;

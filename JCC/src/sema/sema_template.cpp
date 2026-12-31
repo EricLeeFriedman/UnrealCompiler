@@ -7269,7 +7269,16 @@ int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap) {
 int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc) {
     bool a_from_b = deducible_from(s, a, b, argc, false, a_inst, b_inst);
     bool b_from_a = deducible_from(s, b, a, argc, false, b_inst, a_inst);
-    if (a_from_b != b_from_a) return b_from_a ? -1 : 1;
+    if (a_from_b != b_from_a) {
+        // (As function_template_order has it.)
+        const int better = b_from_a ? -1 : 1;
+        for (u32 i = 0; i < argc && argc > 1; ++i) {
+            if (type_reference_order(s, templated_type(s, a, a_inst), templated_type(s, b, b_inst), i + 1, false, i, a, b) == -better &&
+                deducible_from(s, a, b, i + 1, false, a_inst, b_inst, i) && deducible_from(s, b, a, i + 1, false, b_inst, a_inst, i))
+                return 0;
+        }
+        return better;
+    }
     if (!a_from_b) return 0;
     const int order = type_reference_order(s, templated_type(s, a, a_inst), templated_type(s, b, b_inst), argc, false, 0, a, b);
     return order == 2 ? 0 : order;
@@ -8758,6 +8767,15 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
         }
         return filled;
     }
+    // (A parameter that names none of the template's, "move(epsilon, Stack)" of a pop_input: refused before the body is looked at for
+    // the result, which may need this very call without end, [temp.deduct.call]/10.)
+    if (ft.a != 0 && is_unresolved(s, ft.a) && !has_explicit_object_param(s->p, fn)) {
+        for (u32 i = 0; i < argc && i < ft.c && ((skipped == 0 && !mid_pack) || i < pack_at); ++i) {
+            const QualType param = s->type_lists.data[ft.b + i];
+            if (param == 0 || is_unresolved(s, param) || args[i].is_list || args[i].type == 0 || is_unresolved(s, args[i].type)) continue;
+            if (expr_converts(s, args[i], param) == 0) return 0;
+        }
+    }
     u32 inst = shared_temp_inst(s, tmpl, parent, d.slots, d.count);
     // Its constraints, with the arguments in place: a parameter written with a concept,
     // "template <C T>", then the requires-clauses.
@@ -9211,22 +9229,12 @@ static TArg canonical_call_arg(Sema* s, TArg arg) {
 // is generic too.) That of the lambda `decl` is
 // in where one among them has it. 0 if no such lambda is
 // around it, or its call is not known (`*unknown`).
-static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown, bool make = false) {
-    enum : u32 { kMaxBound = 16, kMaxAround = 8 };
+enum : u32 { kMaxCallAround = 8 };
+
+// The instance of the bodies of the lambdas `around` (innermost first) for the calls being typed: see lambda_call_inst.
+static u32 lambda_bodies_inst(Sema* s, const u32* around, u32 around_count, u32 inst, bool type, bool* unknown) {
+    enum : u32 { kMaxBound = 16 };
     const Parser* p = s->p;
-    const DeclKind kind = p->decls.data[decl].kind;
-    const bool type = make || kind == DeclKind::Class || kind == DeclKind::Enum || kind == DeclKind::Enumerator;
-    if (!type && s->call_params.count == 0) return 0;
-    u32 around[kMaxAround] = {};
-    u32 around_count = 0;
-    for (u32 sc = p->decls.data[decl].scope; sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace; sc = p->scopes.data[sc].parent) {
-        const Scope& scope = p->scopes.data[sc];
-        if (scope.kind != ScopeKind::Function || (scope.reserved != kScopeOfLambda && scope.owner != 0)) continue;
-        const u32* lambda = p->lambda_scopes.find(sc);
-        if (lambda == nullptr) continue;
-        if (around_count == kMaxAround) return 0;
-        around[around_count++] = *lambda;
-    }
     bool expanding = false;  // some pack is at one element
     for (const PackSub& sub : s->pack_subs) expanding = expanding || ((p->decls.data[sub.param].flags & kDeclPack) && sub.arg.kind != ArgKind::Pack);
     bool generic = false;
@@ -9308,6 +9316,36 @@ static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown, bool mak
         at = made;
     }
     return generic ? at : 0;
+}
+
+static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown, bool make = false) {
+    const Parser* p = s->p;
+    const DeclKind kind = p->decls.data[decl].kind;
+    const bool type = make || kind == DeclKind::Class || kind == DeclKind::Enum || kind == DeclKind::Enumerator;
+    if (!type && s->call_params.count == 0) return 0;
+    u32 around[kMaxCallAround] = {};
+    u32 around_count = 0;
+    for (u32 sc = p->decls.data[decl].scope; sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace; sc = p->scopes.data[sc].parent) {
+        const Scope& scope = p->scopes.data[sc];
+        if (scope.kind != ScopeKind::Function || (scope.reserved != kScopeOfLambda && scope.owner != 0)) continue;
+        const u32* lambda = p->lambda_scopes.find(sc);
+        if (lambda == nullptr) continue;
+        if (around_count == kMaxCallAround) return 0;
+        around[around_count++] = *lambda;
+    }
+    return lambda_bodies_inst(s, around, around_count, inst, type, unknown);
+}
+
+u32 lambda_written_inst(Sema* s, u32 lambda, u32 inst) {
+    if (s->pack_subs.count == 0 && s->call_params.count == 0) return inst;
+    u32 found[kMaxLambdaDepth] = {};
+    const u32 count = lambdas_around(s, s->p->nodes.data[lambda].tok, found);
+    if (count == 0 || count > kMaxCallAround) return inst;
+    u32 around[kMaxCallAround] = {};
+    for (u32 i = 0; i < count; ++i) around[i] = found[count - 1 - i];
+    bool unknown = false;
+    const u32 call = lambda_bodies_inst(s, around, count, inst, true, &unknown);
+    return call != 0 && !unknown ? call : inst;
 }
 
 u32 lambda_call_instance(Sema* s, u32 decl, u32 inst) {
@@ -9543,10 +9581,12 @@ u32 shown_args(Sema* s, u32 inst, u32* base, u32* cuts, u32 cap) {
         }
         TArg def = {};
         Why why = Why::None;
-        if (!default_arg(s, ti, in.parent, shown - 1, s->targs.data + in.first_arg, shown - 1, &def, &why) || arg_is_dependent(s, def) ||
-            !args_equal(s, &def, 1, &last, 1)) {
-            break;
-        }
+        // (The program need not have what a default says for the class to be named: "int N = trait<T>::value" where N is written.)
+        const bool described = s->describing;
+        s->describing = true;
+        const bool told = default_arg(s, ti, in.parent, shown - 1, s->targs.data + in.first_arg, shown - 1, &def, &why);
+        s->describing = described;
+        if (!told || arg_is_dependent(s, def) || !args_equal(s, &def, 1, &last, 1)) break;
         if (last.kind == ArgKind::Value && count < cap) cuts[count++] = shown;
         --shown;
     }

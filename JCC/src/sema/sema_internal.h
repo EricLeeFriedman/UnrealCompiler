@@ -181,6 +181,10 @@ u32 owner_inst(Sema* s, u32 decl, u32 inst, bool* outside);
 // The instance of a generic lambda's body, inside `inst`, for the call whose types pack_subs has bound, made if it is
 // not there; `decl` is something the body declares. 0 if no generic lambda is around it.
 u32 lambda_call_instance(Sema* s, u32 decl, u32 inst);
+// The lambdas whose bodies token `tok` is in, outermost first, into out[kMaxLambdaDepth]: how many.
+u32 lambdas_around(Sema* s, u32 tok, u32* out);
+// The instance the lambda at Node `lambda` is written in: `inst`, or in generic lambdas that of the body around it for the call being typed.
+u32 lambda_written_inst(Sema* s, u32 lambda, u32 inst);
 // The arguments between "<" at `less` and its ">", as written and read in `env`, appended to
 // `out`: a pack expansion of a known pack is expanded. False with *why if they cannot be read.
 bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why);

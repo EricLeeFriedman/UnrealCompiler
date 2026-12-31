@@ -8705,6 +8705,13 @@ int const_default_inits(Sema* s, QualType type, u32 depth) {
     }
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
+        if (s->p->decls.data[field].kind == DeclKind::Class && s->p->decls.data[field].name == 0 && layout->inst == 0) {
+            // (An anonymous union or structure: its members are asked as those of any class.)
+            int one = is_union ? 1 : const_default_inits(s, type_record(s, field, 0), depth + 1);
+            if (one == 0) return 0;
+            if (one < 0) all = -1;
+            continue;
+        }
         if (s->p->decls.data[field].kind != DeclKind::Field) return -1;
         if (s->p->decls.data[field].name == 0 && canonical_type(s, decl_type(s, field, layout->inst)).kind != TypeKind::Record) continue;  // ("int : 8;" is no member)
         if (s->p->decls.data[field].init != 0) {

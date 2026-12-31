@@ -45,3 +45,13 @@ struct Redecl {
     int z;
 };
 
+
+int not_called(void);
+void cases_that_call_nothing(int c) {
+    switch (c) {
+        case sizeof(not_called()): break;
+        case _Generic(1, int: 30, default: not_called()): break;
+        case __builtin_choose_expr(1, 20, not_called()): break;
+        case (int)not_called(): break;  // error
+    }
+}

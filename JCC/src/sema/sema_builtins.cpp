@@ -291,7 +291,7 @@ void check_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     const Str rest = Str{text.data + 10, text.len - 10};
     const Row* row = nullptr;
     for (const Row& one : kRows) {
-        if (str_eq(rest, str_from_cstr(one.name))) {
+        if (one.name[0] == rest.data[0] && str_eq(rest, str_from_cstr(one.name))) {
             row = &one;
             break;
         }

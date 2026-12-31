@@ -1102,6 +1102,9 @@ static const char* wrong_number(Str text) {
         if (digits == 0) return "a hexadecimal number needs a digit";
         if (point && !exponent_written) return "a hexadecimal floating number needs an exponent";
     }
+    u32 points = 0;
+    for (u64 k = 0; k < i; ++k) points += text.data[k] == '.' ? 1 : 0;
+    if (points > 1) return "a number has two decimal points";
     if (base == 10 && !floating && eight && text.data[0] == '0') return "a number that starts with 0 is octal, which has no digit 8 or 9";
     if (i < text.len && text.data[i] == '_') return nullptr;  // (a raw literal operator takes any number)
     // ("wb": a "_BitInt" as wide as its number.)

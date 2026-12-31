@@ -26,7 +26,7 @@ struct bits {
     int fine : 3;
     char : 8;
     int c : (1 + 0.25);              // error
-    enum e0 f : 1;                   // error
+    enum e0 f : 1;                   // (an int, for clang on Windows)
     char : 10;                       // error
 };
 

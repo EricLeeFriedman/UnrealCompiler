@@ -27656,6 +27656,32 @@ static bool static_function_hidden(Typer* t, const Node& n) {
 
 static int expr_valid_inner(Typer* t, u32 node, u32 depth);
 
+// Whether the name `n` of a template, "f<...>", "T::template f<...>" or "x.f<...>", is written with arguments one of which is refused.
+// (Of anything else a "<" after it compares.)
+static bool template_id_refused(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (p->lang_c || (n.kind != NodeKind::Name && n.kind != NodeKind::Member) || !tok_is(s, n.tok + 1, Tok::Less)) return false;
+    bool named = kw_at(s, n.tok - 1) == Kw::template_;
+    u32 first = 0;
+    if (!named && n.kind == NodeKind::Member) {
+        Entity cls = {};
+        u32 quals = 0;
+        u8 category = 0;
+        u32 inst = 0;
+        Why why = Why::None;
+        if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), &cls, &quals, &category, 0) || tok_at(s, n.tok).kind != Tok::Identifier ||
+            lookup_in_class(s, cls.decl, cls.inst, tok_at(s, n.tok).ident, &first, &inst, &why, 0) != Found::Yes)
+            return false;
+    } else if (!named) {
+        first = n.ref != 0 ? n.ref : qualified_member(t, n);
+    }
+    for (u32 d = first, steps = 0; d != 0 && steps < 4096 && !named; d = p->decls.data[d].prev_named, ++steps) {
+        named = p->decls.data[d].kind == DeclKind::FunctionTemplate || p->decls.data[d].kind == DeclKind::VarTemplate;
+    }
+    return named && template_args_invalid(s, n.tok + 1, t->env);
+}
+
 int expr_valid(Typer* t, u32 node, u32 depth) {
     const int valid = expr_valid_inner(t, node, depth);
     if (valid == 0 || t->in_decltype || t->s->p->lang_c) return valid;
@@ -27721,6 +27747,7 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
         case NodeKind::Name: {
             Expr e = type_expr(t, node, 0);
             if (t->invalid || names_method_without_object(t, n) || qualified_name_refused(t, n, false, false)) return 0;
+            if (template_id_refused(t, n)) return 0;
             return e.type != 0 ? 1 : -1;
         }
         case NodeKind::Fold: {
@@ -27747,6 +27774,9 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
             const Node callee = p->nodes.data[n.first];
             int all = 1;
             if (callee.kind == NodeKind::Name && names_no_member_of_a_lambda(t, callee)) return 0;
+            u32 called_name = n.first;
+            while (p->nodes.data[called_name].kind == NodeKind::Paren && p->nodes.data[called_name].first != 0) called_name = p->nodes.data[called_name].first;
+            if (template_id_refused(t, p->nodes.data[called_name])) return 0;
             if (callee.kind == NodeKind::Member) all = expr_valid(t, callee.first, depth + 1);
             if (all != 0 && callee.kind == NodeKind::Member && member_qualifier_refused(t, callee)) return 0;
             if (all != 0 && callee.kind == NodeKind::Member && callee.op == static_cast<u16>(Tok::Arrow)) {

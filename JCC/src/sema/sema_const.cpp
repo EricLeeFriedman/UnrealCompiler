@@ -2898,7 +2898,7 @@ bool eval_name(Eval* e, const Node& n, Value* out, u32 depth) {
                 return ok || fail(e, why == Why::None ? Why::Constant : why);
             }
             default:
-                return object_of_nothing(e, decl, inst, out) || fail(e, Why::Constant);
+                return (d.kind == DeclKind::Param && object_of_nothing(e, decl, inst, out)) || fail(e, Why::Constant);
         }
     }
     (void)depth;
@@ -13223,6 +13223,12 @@ bool quiet_nan_bits(Str quoted, bool f32, u64* bits) {
     return true;
 }
 
+// The number `v` in 64 bits: an unsigned one of 32 is not below zero there.
+static u64 widened(const Value& v) {
+    if (v.width == 64) return v.bits;
+    return v.is_unsigned ? static_cast<u32>(v.bits) : static_cast<u64>(value_signed(v));
+}
+
 namespace {
 
 // "__builtin_isnan(x)", "__builtin_signbit(x)", "__builtin_fpclassify(...)", "__builtin_isless(a, b)"
@@ -13288,7 +13294,7 @@ static int number_test_builtin_call(Eval* e, Str text, u32 first_arg, Value* out
     if (named.test == Abs) {
         const u32 width = str_eq(text, str_lit("__builtin_llabs")) ? 64 : 32;
         if (is_floating(s, given[0])) return -1;
-        i64 n = given[0].width == 64 ? static_cast<i64>(given[0].bits) : static_cast<i64>(value_signed(given[0]));
+        i64 n = static_cast<i64>(widened(given[0]));
         if (width == 32) n = static_cast<i32>(n);
         // (The least of its type has no positive one: not a constant.)
         if (static_cast<u64>(n) == (width == 32 ? 0xffffffff80000000ull : 0x8000000000000000ull)) return -1;
@@ -13371,7 +13377,7 @@ static int bit_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 de
     for (u32 arg = first_arg; arg != 0; arg = s->p->nodes.data[arg].next) {
         Value v = {};
         if (count == wanted || !eval(e, arg, &v, depth + 1) || v.object != 0 || is_floating(s, v)) return -1;
-        given[count++] = (v.width == 64 ? v.bits : static_cast<u64>(static_cast<i64>(value_signed(v)))) & mask;
+        given[count++] = widened(v) & mask;
     }
     if (count != wanted) return -1;
     u64 x = given[0];

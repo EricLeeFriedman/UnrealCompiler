@@ -15282,6 +15282,21 @@ static void report_condition(Typer* t, u32 node, bool integral) {
     // ("switch (A())" too: the class is what is written, and typing that is out of no turn.)
     const Node& w = p->nodes.data[written];
     const bool made_empty = integral && w.kind == NodeKind::Construct && w.first != 0 && p->nodes.data[w.first].next == 0;
+    // (In an instance, whose statements are all typed, a call too: "if (Pred(x))" and "if (!Pred(x))" of a predicate that gives
+    // nothing, or a value that is no truth value.)
+    if (t->body_inst != 0 && !integral) {
+        const bool negated = w.kind == NodeKind::Unary && static_cast<Tok>(w.op) == Tok::Exclaim && w.first != 0;
+        u32 called = negated ? w.first : written;
+        for (u32 steps = 0; steps < 8 && p->nodes.data[called].kind == NodeKind::Paren && p->nodes.data[called].first != 0; ++steps) called = p->nodes.data[called].first;
+        if (p->nodes.data[called].kind == NodeKind::Call) {
+            const Expr value = type_expr(t, called, 0);
+            if (value.type == 0 || is_unresolved(s, value.type)) return;
+            const Type c = canonical_type(s, value.type);
+            if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::NotACondition);
+            else if (!negated) report_no_condition(t, p->nodes.data[node].tok, value, false);
+            return;
+        }
+    }
     if (w.kind == NodeKind::DeclStmt) {
         // ("if (S x = s)", "while (auto x = f())": the variable.)
         if (w.ref == 0 || p->decls.data[w.ref].kind != DeclKind::Var) return;

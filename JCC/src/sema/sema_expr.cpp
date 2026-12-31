@@ -26458,7 +26458,8 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
         // In an instance: kept by node and instance. (And in a lambda with "auto" parameters,
         // by the call's types.)
         u64 key = node_key(t, node);
-        if (const u64* kept = s->inst_exprs.find(key)) {
+        // (One typed only to ask what a body returns says nothing of what it calls, see want_body: typed again when the body is.)
+        if (const u64* kept = s->inst_exprs.find(key); kept != nullptr && (s->returns_asked != 0 || !((*kept >> 37) & 1))) {
             Expr e = {};
             e.type = static_cast<QualType>(*kept);
             e.category = static_cast<u8>((*kept >> 32) & 3);
@@ -26481,13 +26482,13 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
         if ((found_invalid || e.type == 0 || is_unresolved(s, e.type)) && cut_short(s, cuts)) return e;
         // (What failed while reports are dropped is typed again where they are not, to be said there.)
         if (s->report_muted != 0 && (e.type == 0 || is_unresolved(s, e.type))) return e;
-        s->inst_exprs.put(key, u64{e.type} | (u64{e.category} << 32) | (u64{e.is_null} << 34) | (u64{found_invalid} << 35) | (u64{e.is_string} << 36) | (u64{e.bit_width} << 40));
+        s->inst_exprs.put(key, u64{e.type} | (u64{e.category} << 32) | (u64{e.is_null} << 34) | (u64{found_invalid} << 35) | (u64{e.is_string} << 36) | (u64{s->returns_asked != 0} << 37) | (u64{e.bit_width} << 40));
         return e;
     }
     // Kept by node: an operand is asked about by each expression above it.
     if (node < s->expr_types.count) {
         u32 kept = s->expr_types.data[node];
-        if (kept != 0) {
+        if (kept != 0 && (s->returns_asked != 0 || !(s->expr_info.data[node] & 16))) {
             Expr e = {};
             if (kept != 1) {
                 e.type = kept;
@@ -26511,7 +26512,7 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
     if (t->judging && depth == 0 && s->p->nodes.data[node].kind == NodeKind::Call) return e;
     if (node < s->expr_types.count) {
         s->expr_types.data[node] = e.type != 0 ? e.type : 1;
-        s->expr_info.data[node] = static_cast<u8>(e.category | (e.is_null ? 4 : 0) | (e.is_string ? 8 : 0));
+        s->expr_info.data[node] = static_cast<u8>(e.category | (e.is_null ? 4 : 0) | (e.is_string ? 8 : 0) | (s->returns_asked != 0 ? 16 : 0));
         s->expr_bits.data[node] = e.bit_width;
     }
     return e;

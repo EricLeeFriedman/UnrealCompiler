@@ -122,6 +122,7 @@ libcxx/utilities/utility/pairs/pairs.pair/pair.tuple_element.verify.cpp
 libcxx/utilities/variant/variant.variant/variant.helper/variant_alternative.verify.cpp
 std/algorithms/alg.modifying.operations/alg.random.sample/sample.verify.cpp
 std/algorithms/alg.sorting/alg.min.max/requires_forward_iterator.verify.cpp
+std/algorithms/alg.sorting/alg.three.way/lexicographical_compare_three_way_comp.verify.cpp
 std/atomics/atomics.ref/requires-trivially-copyable.verify.cpp
 std/atomics/atomics.types.generic/trivially_copyable.verify.cpp
 std/concepts/concepts.lang/concept.default.init/default_initializable.verify.cpp
@@ -337,6 +338,8 @@ std/utilities/memory/default.allocator/allocator.members/allocate.constexpr.size
 std/utilities/memory/default.allocator/allocator.members/allocate.verify.cpp
 std/utilities/memory/default.allocator/allocator.members/allocate_at_least.verify.cpp
 std/utilities/memory/default.allocator/allocator_types.deprecated_in_cxx23.verify.cpp
+std/utilities/memory/pointer.conversion/to_address_on_funcptr.verify.cpp
+std/utilities/memory/pointer.conversion/to_address_on_function.verify.cpp
 std/utilities/memory/ptr.align/assume_aligned.nodiscard.verify.cpp
 std/utilities/memory/storage.iterator/deprecated.verify.cpp
 std/utilities/memory/temporary.buffer/depr.verify.cpp
@@ -393,5 +396,6 @@ std/utilities/utility/pairs/pairs.pair/ctor.default.explicit_LWG2510.verify.cpp
 std/utilities/utility/utility.underlying/to_underlying.verify.cpp
 std/utilities/utility/utility.unreachable/unreachable.verify.cpp
 std/utilities/variant/variant.helpers/variant_alternative.verify.cpp
+std/utilities/variant/variant.relops/relops_bool_conv.verify.cpp
 std/utilities/variant/variant.variant/variant_array.verify.cpp
 std/utilities/variant/variant.variant/variant_reference.verify.cpp

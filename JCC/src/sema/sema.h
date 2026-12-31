@@ -1385,7 +1385,7 @@ struct Sema {
     u32 depth;                    // instantiations in progress, to stop a runaway
     // Expressions, by Node, once asked about (sema_expr.cpp).
     Array<QualType> expr_types;   // the type; 1 if it is not known, 0 if not asked yet
-    Array<u8> expr_info;          // the value category, and 4 for a null pointer constant
+    Array<u8> expr_info;          // the value category, and 4 for a null pointer constant, 16 for one typed only to ask what a body returns
     Array<u8> expr_bits;          // a bit-field's width + 1
     SemaStats stats;
     Array<SemaDiag> diags;        // what sema_report was given: empty unless the program is wrong

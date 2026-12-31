@@ -34060,14 +34060,17 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
     }
     Expr first = {};
     Expr last = {};
+    // (Its begin and end are called on the variable "auto&& __range" that holds it, "for (x : make())" beside "begin(C&)".)
+    Expr held = out->over;
+    held.category = kLvalue;
     // (A class with a member of only one of the names has neither for this: [stmt.ranged]/1 since P0962.)
     if (!range_has_member(s, out->over, str_lit("begin")) || !range_has_member(s, out->over, str_lit("end"))) {
-        if (!range_free(s, t->function, out->over, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first, &out->no_call) ||
-            !range_free(s, t->function, out->over, str_lit("end"), &out->end_fn, &out->end_inst, &last, &out->no_call)) {
+        if (!range_free(s, t->function, held, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first, &out->no_call) ||
+            !range_free(s, t->function, held, str_lit("end"), &out->end_fn, &out->end_inst, &last, &out->no_call)) {
             return false;
         }
-    } else if (!range_member(s, t->function, out->over, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first, &out->no_call) ||
-               !range_member(s, t->function, out->over, str_lit("end"), &out->end_fn, &out->end_inst, &last, &out->no_call)) {
+    } else if (!range_member(s, t->function, held, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first, &out->no_call) ||
+               !range_member(s, t->function, held, str_lit("end"), &out->end_fn, &out->end_inst, &last, &out->no_call)) {
         return false;
     }
     out->iterator = canonical(s, first.type) & ~kQualMask;

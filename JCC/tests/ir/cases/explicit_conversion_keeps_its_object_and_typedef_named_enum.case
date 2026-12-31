@@ -1,0 +1,9 @@
+// "explicit operator E() &&" makes no E from an lvalue; an enumeration named by its typedef goes by that name in __FUNCSIG__.
+enum Z : int { za, zb };
+struct Key { Z value; constexpr explicit operator Z() && noexcept { return value; } };
+static_assert(!__is_constructible(Z, Key&));
+static_assert(__is_constructible(Z, Key&&));
+typedef enum : unsigned { TA } Named;
+template <class E> constexpr int length() { int n = 0; while (__FUNCSIG__[n] != 0) ++n; int k = 0; while (__FUNCSIG__[k] != '=') ++k; return n - k; }
+static_assert(length<Named>() == 8);
+int run() { return __is_constructible(Z, Key&) * 100 + __is_constructible(Z, Key) * 10 + static_cast<int>(static_cast<Z>(Key{zb})) + length<Named>() * 1000; }

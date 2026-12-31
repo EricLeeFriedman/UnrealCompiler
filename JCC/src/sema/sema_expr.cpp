@@ -8999,6 +8999,19 @@ static bool of_constants(const Parser* p, u32 node, u32 depth) {
     return true;
 }
 
+// "(void *)0", C's other null pointer constant.
+static bool c_null_of_void(Typer* t, u32 node) {
+    const Parser* p = t->s->p;
+    for (u32 steps = 0; node != 0 && steps < 16 && p->nodes.data[node].kind == NodeKind::Paren; ++steps) node = p->nodes.data[node].first;
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::CStyleCast || p->nodes.data[node].first == 0) return false;
+    const QualType to = type_expr(t, node, 0).type;
+    if (to == 0 || is_unresolved(t->s, to)) return false;
+    const Type c = canonical_type(t->s, to);
+    if (c.kind != TypeKind::Pointer) return false;
+    const Type pointee = canonical_type(t->s, c.a);
+    return pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void && type_expr(t, p->nodes.data[p->nodes.data[node].first].next, 0).is_null;
+}
+
 static bool c_never_converts(Typer* t, QualType type, u32 value_node, bool element = false) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -9010,6 +9023,16 @@ static bool c_never_converts(Typer* t, QualType type, u32 value_node, bool eleme
     const Expr value = type_expr(t, value_node, 0);
     if (value.type == 0 || is_unresolved(s, value.type)) return false;
     const Type from = canonical_type(s, value.type);
+    // (C23's "nullptr" is a pointer or a "bool", and only a null one is made of the same: "nullptr_t n = 0;".)
+    const bool from_nullptr = from.kind == TypeKind::Builtin && from.builtin == Builtin::NullPtr;
+    const bool to_nullptr = to.kind == TypeKind::Builtin && to.builtin == Builtin::NullPtr;
+    if (p->lang_c && from_nullptr && !to_nullptr && to.kind == TypeKind::Builtin) return to.builtin != Builtin::Bool;
+    if (p->lang_c && to_nullptr && !from_nullptr && (from.kind == TypeKind::Builtin || from.kind == TypeKind::Pointer)) {
+        // ("false" is a null pointer constant too.)
+        const Node& written = p->nodes.data[value_node];
+        if (written.kind == NodeKind::Bool && kw_at(s, written.tok) == Kw::false_) return false;
+        return !value.is_null && !c_null_of_void(t, value_node);
+    }
     // ("void" of a call: of "({ ... })" the type is not told well enough.)
     if (from.kind == TypeKind::Builtin && from.builtin == Builtin::Void) {
         u32 inner = value_node;
@@ -39971,8 +39994,14 @@ static void check_attribute_places(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Function && p->lang_c && d.tok > 1 && tok_is(s, d.tok + 1, Tok::LParen) && tok_is(s, d.tok + 2, Tok::RParen) && !tok_is(s, d.tok + 3, Tok::LBrace)) {
         // ("void __fastcall f();" says nothing of the parameters the convention is to pass.)
         const Str written = tok_at(s, d.tok - 1).kind == Tok::Identifier ? ident_text(s, tok_at(s, d.tok - 1).ident) : Str{};
+        // (An earlier declaration that names the parameters says it for this one.)
+        bool named = false;
+        for (u32 one = d.prev_named, steps = 0; one != 0 && steps < 64; one = p->decls.data[one].prev_named, ++steps) {
+            const Decl& o = p->decls.data[one];
+            named = named || (o.kind == DeclKind::Function && tok_is(s, o.tok + 1, Tok::LParen) && !tok_is(s, o.tok + 2, Tok::RParen));
+        }
         // (The others say nothing on this target.)
-        if (str_eq(written, str_lit("__vectorcall"))) {
+        if (!named && str_eq(written, str_lit("__vectorcall"))) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoPrototypeConvention);
         }
     }
@@ -40138,6 +40167,67 @@ static void check_c_flexible_object(Sema* s, QualType type, u32 init, bool stati
     }
 }
 
+// What kind the value of `node` has, and whether it is of C23's type of "nullptr".
+static TypeKind c_value_kind(Typer* t, u32 node, bool* is_nullptr, bool* is_null) {
+    Sema* s = t->s;
+    const Expr value = type_expr(t, node, 0);
+    *is_nullptr = false;
+    *is_null = value.is_null;
+    if (value.type == 0 || is_unresolved(s, value.type)) return TypeKind::None;
+    const Type& c = canonical_type(s, value.type);
+    *is_nullptr = c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr;
+    return c.kind;
+}
+
+// The operators of C on "nullptr": it is compared for equality with pointers and null ones, chosen between beside pointers, and no
+// more.
+static void check_c_nullptr_operands(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Tok op = static_cast<Tok>(n.op);
+    u32 left = n.first;
+    if (n.kind == NodeKind::Conditional && left != 0) left = p->nodes.data[left].next;
+    const u32 right = left != 0 ? p->nodes.data[left].next : 0;
+    if (right == 0 || (n.kind == NodeKind::Binary && (op == Tok::Comma || op == Tok::AmpAmp || op == Tok::PipePipe))) return;
+    bool left_nullptr = false, right_nullptr = false, left_null = false, right_null = false;
+    const TypeKind a = c_value_kind(t, left, &left_nullptr, &left_null);
+    const TypeKind b = c_value_kind(t, right, &right_nullptr, &right_null);
+    if ((!left_nullptr && !right_nullptr) || a == TypeKind::None || b == TypeKind::None) return;
+    const bool other_nullptr = left_nullptr ? right_nullptr : left_nullptr;
+    const TypeKind other = left_nullptr ? b : a;
+    const bool pointer = other == TypeKind::Pointer || other == TypeKind::Array || other == TypeKind::Function;
+    bool wrong;
+    if (n.kind == NodeKind::Conditional) wrong = !other_nullptr && !pointer;
+    else if (op == Tok::EqualEqual || op == Tok::ExclaimEqual) wrong = !other_nullptr && !pointer && !(left_nullptr ? right_null : left_null);
+    else wrong = true;
+    if (wrong) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+}
+
+// "(float)nullptr", "(nullptr_t)12": "nullptr" is cast to "void", "bool" and pointers, and its type made of itself alone.
+static void check_c_nullptr_cast(Typer* t, u32 node) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    const QualType to = n.first != 0 ? type_expr(t, node, 0).type : 0;
+    if (to == 0 || is_unresolved(s, to)) return;
+    bool from_nullptr = false, null = false;
+    const TypeKind from = c_value_kind(t, p->nodes.data[n.first].next, &from_nullptr, &null);
+    const Type& c = canonical_type(s, to);
+    const bool to_nullptr = c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr;
+    if (from == TypeKind::None) return;
+    if ((to_nullptr && !from_nullptr) || (from_nullptr && !to_nullptr && c.kind != TypeKind::Pointer && !(c.kind == TypeKind::Builtin && (c.builtin == Builtin::Void || c.builtin == Builtin::Bool)))) {
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+    }
+}
+
+static void check_c_nullptr_within(Typer* t, u32 node, u32 depth) {
+    const Parser* p = t->s->p;
+    if (node == 0 || depth > 32) return;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Binary || n.kind == NodeKind::Conditional) check_c_nullptr_operands(t, n);
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) check_c_nullptr_within(t, child, depth + 1);
+}
+
 static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
     const Parser* p = s->p;
     if (node == 0 || depth > 120) return;
@@ -40259,6 +40349,7 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
         case NodeKind::Binary:
         case NodeKind::Assign: {
             const Tok op = static_cast<Tok>(n.op);
+            if (n.kind == NodeKind::Binary) check_c_nullptr_operands(t, n);
             if (op == Tok::Equal && n.kind == NodeKind::Assign && n.first != 0) {
                 const Node& left = p->nodes.data[n.first];
                 if (left.kind == NodeKind::Name && left.ref != 0 && p->decls.data[left.ref].kind == DeclKind::Function) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
@@ -40288,9 +40379,11 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Conditional:
             if (c_no_scalar(t, n.first)) sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::NotACondition);
+            check_c_nullptr_operands(t, n);
             break;
         case NodeKind::CStyleCast:
             if (c_casts_to_no_member(t, node)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+            check_c_nullptr_cast(t, node);
             break;
         case NodeKind::Goto:
             // ("goto *x;" jumps to an address.)
@@ -42742,6 +42835,8 @@ static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note,
     }
 }
 
+static void check_c_nullptr_within(Typer* t, u32 node, u32 depth);
+
 static void check_static_assert(Sema* s, const StaticAssertNote& note, bool written_here) {
     const Parser* p = s->p;
     u32 scope = note.scope;
@@ -42763,6 +42858,14 @@ static void check_static_assert(Sema* s, const StaticAssertNote& note, bool writ
     if (t.in_template) return;
     s->assert_scope = p->scopes.data[scope].kind == ScopeKind::Class ? scope : 0;
     judge_static_assert(s, &t, note, owner, written_here);
+    if (p->lang_c && written_here) {
+        check_c_nullptr_within(&t, note.node, 0);
+        // ("static_assert(n)" of a "nullptr_t" variable: whatever holds it is null.)
+        const QualType type = p->nodes.data[note.node].kind == NodeKind::Name ? type_expr(&t, note.node, 0).type : 0;
+        if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Builtin && canonical_type(s, type).builtin == Builtin::NullPtr) {
+            sema_report(s, p->nodes.data[note.node].tok, DiagSeverity::Error, DiagCode::StaticAssertFailed);
+        }
+    }
     s->assert_scope = 0;
 }
 

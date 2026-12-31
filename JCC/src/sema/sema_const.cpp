@@ -18262,7 +18262,22 @@ static bool eval_through_pointer(Eval* e, u32 node, Value* out, u32 depth) {
     return ok;
 }
 
+// Whether `node` is an operator that calls a consteval function: a constant expression, its operands with it.
+static bool immediate_operator(Eval* e, u32 node) {
+    const NodeKind kind = e->s->p->nodes.data[node].kind;
+    if (kind != NodeKind::Binary && kind != NodeKind::Unary && kind != NodeKind::Postfix && kind != NodeKind::Subscript && kind != NodeKind::Assign) return false;
+    u32 fn = 0;
+    u32 inst = 0;
+    return operator_function(e->s, node, e->env, &fn, &inst, nullptr) && fn != 0 && is_immediate_function(e->s, fn, inst);
+}
+
 bool eval(Eval* e, u32 node, Value* out, u32 depth) {
+    if (e->run_time && node != 0 && immediate_operator(e, node)) {
+        e->run_time = false;  // (as eval_call has a consteval function's)
+        const bool known = eval(e, node, out, depth);
+        e->run_time = true;
+        return known;
+    }
     if (e->cells == nullptr) {
         return eval_node(e, node, out, depth) || eval_through_pointer(e, node, out, depth);
     }

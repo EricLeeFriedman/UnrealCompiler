@@ -1,0 +1,23 @@
+// The initializer of a variable that is no constant: an operator that calls a consteval function is a constant expression in it all the
+// same, what it is given with it, so "if consteval" there takes the first branch.
+constexpr int when(int a) {
+    if consteval {
+        return a + 1000;
+    } else {
+        return a + 2000;
+    }
+}
+struct Num {
+    int v;
+    consteval int operator+(int i) const { return v + i; }
+    consteval int operator[](int i) const { return v * i; }
+    consteval int operator-() const { return -v; }
+};
+consteval int operator-(Num a, int b) { return a.v - b; }
+int id(int x) { return x; }
+int plus = Num{when(4)} + 1 == 1005 ? id(8) : 7;
+int at = Num{1}[when(4)] == 1004 ? id(8) : 7;
+int less = Num{when(4)} - 1 == 1003 ? id(8) : 7;
+int minus = -Num{when(4)} == -1004 ? id(8) : 7;
+int plain = when(4) == 2004 ? id(8) : 7;
+int run() { return plus * 10000 + at * 1000 + less * 100 + minus * 10 + plain; }

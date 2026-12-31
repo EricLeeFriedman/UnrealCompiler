@@ -996,7 +996,7 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
                 fail(p, "expected the name of a class to derive from");  // (and read on)
             }
             // ("template <class A> struct D : A, A {}".)
-            if (p->tentative == 0 && n.decl != 0 && !(n.flags & (kNameHasTemplateArgs | kNameQualified)) && p->decls.data[n.decl].kind == DeclKind::TemplateTypeParam && !at(p, Tok::Ellipsis)) {
+            if (p->tentative == 0 && n.decl != 0 && !(n.flags & (kNameHasTemplateArgs | kNameQualified)) && p->decls.data[n.decl].kind == DeclKind::TemplateTypeParam && !(p->decls.data[n.decl].flags & kDeclPack) && !at(p, Tok::Ellipsis)) {
                 for (u32 i = 0; i < param_count; ++i) {
                     if (params[i] == n.decl) fail(p, "a class is named twice among the bases");  // (and read on)
                 }

@@ -9323,6 +9323,19 @@ u32 member_qualifier_start(Sema* s, u32 after) {
             start -= 2;
             continue;
         }
+        // ("this->Ts...[1]::b": a pack's index.)
+        if (tok_is(s, start - 1, Tok::RSquare)) {
+            u32 open = start - 1;
+            for (u32 limit = 0, nested = 0; open > 0 && limit < 64; --open, ++limit) {
+                nested += tok_is(s, open, Tok::RSquare) ? 1 : 0;
+                if (tok_is(s, open, Tok::LSquare) && --nested == 0) break;
+            }
+            if (open >= 3 && tok_is(s, open - 1, Tok::Ellipsis) && tok_at(s, open - 2).kind == Tok::Identifier) {
+                start = open - 3;  // (the token before the name, as below)
+                continue;
+            }
+            break;
+        }
         // ("this->SListView<ItemType>::GetItems()": a template's name and its arguments.)
         if (!tok_is(s, start - 1, Tok::Greater)) break;
         u32 at = start - 1;

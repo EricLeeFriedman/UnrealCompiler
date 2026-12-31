@@ -9992,6 +9992,8 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
             if (!function_pack) continue;
         }
         if ((!is_template_param(d.kind) && !bound_pack && !function_pack) || !(d.flags & kDeclPack)) continue;
+        // ("Ts...[I]..." expands I: Ts is named whole, for one of its elements.)
+        if (d.kind == DeclKind::TemplateTypeParam && t + 2 < s->p->toks.count && tok_is(s, t + 1, Tok::Ellipsis) && tok_is(s, t + 2, Tok::LSquare)) continue;
         if (skip_inner && expanded_within(s, t, end)) continue;
         bool seen = false;
         for (u32 i = 0; i < *found; ++i) seen = seen || out[i] == decl;

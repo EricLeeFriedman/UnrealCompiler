@@ -9043,7 +9043,7 @@ static u32 closure_param_count(const Typer* t, QualType closure);
 static bool range_has_member(Sema* s, const Expr& over, Str word);
 static void report_captures(Typer* t, u32 lambda);
 static void report_lambda_parameters(Typer* t, u32 lambda);
-static void report_jumps_out(Sema* s, u32 node, bool loop, bool in_switch, u32 depth);
+static void report_jumps_out(Sema* s, u32 body);
 static void report_declared_returns(Typer* t, Typer* body, u32 lambda);
 
 namespace {
@@ -20344,6 +20344,28 @@ static void check_declaration_form(Sema* s, u32 decl) {
 }
 
 // A "goto" to a label in a "try" block or a handler it is not in: no jump enters one.
+// Whether the '{' at `brace` opens a branch of "if constexpr" or "if consteval".
+static bool opens_constant_branch(Sema* s, u32 brace, u32 first) {
+    if (brace <= first + 2) return false;
+    if (kw_at(s, brace - 1) == Kw::consteval_) return true;
+    if (kw_at(s, brace - 1) == Kw::else_) {
+        if (!tok_is(s, brace - 2, Tok::RBrace)) return false;
+        u32 open = brace - 2;
+        for (u32 braces = 0; open > first; --open) {
+            if (tok_is(s, open, Tok::RBrace)) ++braces;
+            if (tok_is(s, open, Tok::LBrace) && --braces == 0) break;
+        }
+        return open > first && opens_constant_branch(s, open, first);
+    }
+    if (!tok_is(s, brace - 1, Tok::RParen)) return false;
+    u32 open = brace - 1;
+    for (u32 parens = 0; open > first; --open) {
+        if (tok_is(s, open, Tok::RParen)) ++parens;
+        if (tok_is(s, open, Tok::LParen) && --parens == 0) break;
+    }
+    return kw_at(s, open - 1) == Kw::constexpr_;
+}
+
 static void check_jumps_into_try(Sema* s, u32 body, const u32* gotos, u32 goto_count, const u32* labels, u32 label_count) {
     const u32 first = s->p->nodes.data[body].tok;
     for (u32 g = 0; g < goto_count; ++g) {
@@ -20365,8 +20387,9 @@ static void check_jumps_into_try(Sema* s, u32 body, const u32* gotos, u32 goto_c
                 }
                 guarded = kw_at(s, open - 1) == Kw::catch_;
             }
-            if (guarded && (gotos[g] < t || gotos[g] >= skip_group(s, t, s->p->toks.count))) {
-                sema_report(s, gotos[g], DiagSeverity::Error, DiagCode::JumpIntoHandler);
+            const bool constant = !guarded && opens_constant_branch(s, t, first);
+            if ((guarded || constant) && (gotos[g] < t || gotos[g] >= skip_group(s, t, s->p->toks.count))) {
+                sema_report(s, gotos[g], DiagSeverity::Error, constant ? DiagCode::JumpIntoConstexprIf : DiagCode::JumpIntoHandler);
                 break;
             }
         }
@@ -23946,7 +23969,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 }
                 report_captures(t, node);
                 report_lambda_parameters(t, node);
-                report_jumps_out(s, n.last, false, false, 0);
+                report_jumps_out(s, n.last);
                 report_declared_returns(t, &inside_body, node);
                 --s->reporting_lambda_count;
             } else if (t->body_inst != 0 && n.last != 0 && typed_for_code(t)) {
@@ -37640,6 +37663,7 @@ struct StatementCheck {
     bool before_case;    // what follows the statement list being walked is a case or default label (or it cannot be told)
     bool in_list;        // the statements walked are those of a block, one after another
     bool past_label;     // a case or default label of the innermost switch has been passed: what stands before the first runs never
+    u32 constant_branches;  // "if constexpr" and "if consteval" around, inside the switch
     bool computed_goto;  // "goto *p;": any label may be used
     bool local_labels;  // GNU's "__label__": the same name may be a label of each block
     bool overflow;
@@ -37781,6 +37805,7 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
             case NodeKind::Default:
                 c->past_label = true;
                 if (switches == 0) sema_report(c->s, n.tok, DiagSeverity::Error, DiagCode::CaseOutsideSwitch);
+                else if (c->constant_branches != 0) sema_report(c->s, n.tok, DiagSeverity::Error, DiagCode::JumpIntoConstexprIf);
                 // (Its values, "case n:" of a variable that is not constant.)
                 for (u32 value = switches != 0 && c->function != 0 && n.kind == NodeKind::Case ? n.first : 0; value != 0; value = p->nodes.data[value].next) {
                     if (value != n.first && n.op != 1) break;
@@ -37888,6 +37913,10 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
         const bool outer_list = c->in_list;
         const bool outer_past = c->past_label;
         if (n.kind == NodeKind::Switch) c->past_label = false;
+        // (A case label may not stand in a branch of "if constexpr" of a switch around that.)
+        const u32 outer_branches = c->constant_branches;
+        if (n.kind == NodeKind::Switch) c->constant_branches = 0;
+        if (n.kind == NodeKind::If && (kw_at(c->s, n.tok + 1) == Kw::constexpr_ || kw_at(c->s, n.tok + 1) == Kw::consteval_ || kw_at(c->s, n.tok + 2) == Kw::consteval_)) ++c->constant_branches;
         c->in_list = n.kind == NodeKind::Compound || n.kind == NodeKind::Body;
         // (The end of a switch's body is before no label; a loop's or a handler's goes where this does not follow.)
         // (A switch inside another may fall through into the outer one's next label.)
@@ -37896,6 +37925,7 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
         c->before_case = outer_before;
         c->in_list = outer_list;
         if (n.kind == NodeKind::Switch) c->past_label = outer_past;
+        c->constant_branches = outer_branches;
         if (opened) --c->scope_depth;
     }
 }
@@ -39698,24 +39728,17 @@ static void report_lambda_parameters(Typer* t, u32 lambda) {
 
 static bool is_fallthrough_statement(const Sema* s, u32 semi);
 
-// A "break" or "continue" in a lambda's body that no loop (or switch) of that body is around.
-static void report_jumps_out(Sema* s, u32 node, bool loop, bool in_switch, u32 depth) {
-    const Parser* p = s->p;
-    for (; node != 0 && depth < 100; node = p->nodes.data[node].next) {
-        const Node& n = p->nodes.data[node];
-        bool inner_loop = loop;
-        bool inner_switch = in_switch;
-        switch (n.kind) {
-            case NodeKind::Break: if (!loop && !in_switch) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::JumpOutsideLoop); continue;
-            case NodeKind::Continue: if (!loop) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::JumpOutsideLoop); continue;
-            case NodeKind::Null: if (!in_switch && is_fallthrough_statement(s, n.tok)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::FallthroughOutsideSwitch); continue;
-            case NodeKind::While: case NodeKind::Do: case NodeKind::For: case NodeKind::RangeFor: inner_loop = true; break;
-            case NodeKind::Switch: inner_switch = true; break;
-            case NodeKind::Body: case NodeKind::Compound: case NodeKind::If: case NodeKind::Label: case NodeKind::Case: case NodeKind::Default:
-            case NodeKind::Try: case NodeKind::Handler: case NodeKind::SehTry: case NodeKind::SehExcept: case NodeKind::SehFinally: break;
-            default: continue;
-        }
-        report_jumps_out(s, n.first, inner_loop, inner_switch, depth + 1);
+// A lambda's body is a function's of its own: a "break" with no loop of its own around it, a "case" with no switch,
+// a "goto" to a label outside it.
+static void report_jumps_out(Sema* s, u32 body) {
+    StatementCheck c = {};
+    c.s = s;
+    check_statements(&c, body, 0, 0, 0);
+    if (c.overflow || c.local_labels) return;
+    for (u32 g = 0; g < c.goto_count; ++g) {
+        bool found = false;
+        for (u32 l = 0; l < c.label_count && !found; ++l) found = tok_at(s, c.labels[l]).ident == tok_at(s, c.gotos[g]).ident;
+        if (!found) sema_report(s, c.gotos[g], DiagSeverity::Error, DiagCode::UndeclaredLabel);
     }
 }
 
@@ -39737,6 +39760,16 @@ static void report_case_values(Typer* t, const Expr& over, u32 node, u32 depth) 
                 const bool wrong = scoped_on ? ((c.kind == TypeKind::Enum && c.a != on.a) || c.kind == TypeKind::Builtin)
                                              : (on.kind == TypeKind::Builtin && c.kind == TypeKind::Enum && expr_is_scoped_enum(s, c));
                 if (wrong) sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+                // ("case 1.5:", "case "a":" convert to no integer. "case -1:" of an unsigned one would change its value.)
+                const bool floating = c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble);
+                if (floating || c.kind == TypeKind::Array || c.kind == TypeKind::Pointer) sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::CaseNotInteger);
+                Value v = {};
+                Why why = Why::None;
+                if (on.kind == TypeKind::Builtin && builtin_is_integer(on.builtin) && (on.builtin == Builtin::UInt || on.builtin == Builtin::ULong || on.builtin == Builtin::ULongLong) &&
+                    c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin) && eval_number_node(s, n.first, t->env, &v, &why) && v.object == 0 && !v.is_unsigned &&
+                    (v.width == 64 ? static_cast<i64>(v.bits) : static_cast<i64>(static_cast<i32>(v.bits))) < 0) {
+                    sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::CaseNarrowed);
+                }
             }
         }
         report_case_values(t, over, n.first, depth + 1);

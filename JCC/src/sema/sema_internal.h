@@ -1116,6 +1116,8 @@ bool body_closure_site(Sema* s, Typer* t, QualType closure);
 // The types of the objects (classes, arrays and other closures) the closure `closure` holds copies of, up to `cap` in `types`: what
 // decides how it is copied and ended. False if not known. (It is asked before the generator lays the closure out.)
 bool body_closure_copies(Sema* s, QualType closure, QualType* types, u32 cap, u32* count);
+// The types of all the closure holds, a reference for what it captures by reference. False if not known, as of "[=]" and "[&]".
+bool body_closure_members(Sema* s, QualType closure, QualType* types, u32 cap, u32* count);
 // The typer for the body of the lambda `closure` is the class of, called as `function`
 // (body_closure_function's): where the lambda is written, inside it, its "auto" parameters
 // standing for that call's types. False if where it is written is not known.
@@ -1301,6 +1303,8 @@ u32 hides_virtual(Sema* s, u32 cls, u32 method);
 
 // The class whose arguments local variable `decl`'s initializer, which `node` stands in, deduces in `env`, "pair p{1, 2};". 0 if that is not told.
 QualType unevaluated_class_variable(Sema* s, u32 decl, u32 node, Env env);
+// The type "decltype(auto) x = init;" declares for `decl`; 0 if not told.
+QualType unevaluated_decltype_auto(Sema* s, u32 decl, u32 node, Env env);
 
 // A range-based for, "for (T x : r) body", as the statements it stands for:
 //   auto&& range = r; auto it = begin; auto end = end;

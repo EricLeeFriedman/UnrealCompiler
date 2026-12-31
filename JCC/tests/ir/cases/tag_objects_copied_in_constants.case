@@ -1,0 +1,163 @@
+// Copying an object of a class that holds nothing reads no memory: it can be done in a constant expression with an
+// object that is not a constant.
+namespace n0 {
+template<class... T> struct L {};
+template<int V> struct C {};
+struct E {};
+constexpr int n1(...) { return 1; }
+template<class... T> constexpr int n1(L<T...>) { return (n1(T{}) + ... + 0); }
+template<int N> struct P { int u = 0; int d[N + 1]{}; constexpr P() {} constexpr void ins(int x) { d[u++] = x; } constexpr bool has(int x) const { for (int i = 0; i < u; ++i) if (d[i] == x) return true; return false; }
+ template<int V> constexpr void pop(C<V>) { ins(V); } constexpr void pop(...) { ins(-1); } template<class... T> constexpr void pop(L<T...>) { (pop(T{}), ...); } 
+ template<int V> constexpr bool ck(C<V>) { return has(V); } constexpr bool ck(...) { return has(-1); } template<class... T> constexpr bool ck(L<T...>) { return (ck(T{}) || ... || false); } };
+template<class A, class B> constexpr bool col(A a, B b) { constexpr int cap = n1(b); P<cap> s; s.pop(b); return s.ck(a); }
+int f() { if constexpr (!col(L<C<5>>{}, L<E>{})) return 1; else return 2; }
+template<class... A> int g(L<A...>) { if constexpr (!col(L<A...>{}, L<E, A...>{})) return 1; else return 2; }
+template<class... A> int h(L<A...>) { if constexpr (!col(L<A...>{}, L<>{})) return 1; else return 2; }
+constexpr bool d = col(L<C<5>>{}, L<E>{});
+int run() { return f() * 10000 + g(L<C<1>, C<2>>{}) * 100 + h(L<C<3>>{}) * 10 + d; }
+}
+namespace n1 {
+struct E {};
+constexpr int n(E) { return 3; }
+template<int N> struct P { int u = N; };
+int c1(E a) { constexpr int cap = n(a); P<cap> s; return s.u; }
+int run() { return c1(E{}); }
+}
+namespace n2 {
+struct E {};
+constexpr int n(E) { return 3; }
+template<int N> struct P { int u = N; };
+int c1(E a) { if constexpr (n(a) == 3) return 1; else return 2; }
+int run() { return c1(E{}); }
+}
+namespace n3 {
+struct E {};
+template<class T> constexpr int n(T) { return 3; }
+template<int N> struct P { int u = N; };
+int c1(E a) { if constexpr (n(a) == 3) return 1; else return 2; }
+int run() { return c1(E{}); }
+}
+namespace n4 {
+struct E {};
+template<class T> constexpr int n(T) { return 3; }
+template<int N> struct P { int u = N; };
+int c1(E a) { constexpr int cap = n(a); P<cap> s; return s.u; }
+int run() { return c1(E{}); }
+}
+namespace n5 {
+struct E {};
+template<class T> constexpr int n(T) { return 3; }
+template<int N> struct P { int u = N; };
+int c1(E a) { P<n(a)> s; return s.u; }
+int run() { return c1(E{}); }
+}
+namespace n6 {
+struct B {};
+struct E : B {};
+constexpr int n(B) { return 3; }
+template<int N> struct P { int u = N; };
+int c1(E a) { constexpr int cap = n(a); P<cap> s; return s.u; }
+int run() { return c1(E{}); }
+}
+namespace n7 {
+struct F {};
+struct E { F f; [[no_unique_address]] F g; };
+constexpr int n(E) { return 3; }
+template<int N> struct P { int u = N; };
+int c1(E a) { constexpr int cap = n(a); P<cap> s; return s.u; }
+int run() { E e; return c1(e); }
+}
+namespace n8 {
+struct F {};
+struct E { F f; };
+constexpr int n(F) { return 3; }
+template<int N> struct P { int u = N; };
+int c1(E a) { constexpr int cap = n(a.f); P<cap> s; return s.u; }
+int run() { E e; return c1(e); }
+}
+namespace n9 {
+struct E { int : 3; };
+constexpr int n(E) { return 3; }
+template<int N> struct P { int u = N; };
+int c1(E a) { constexpr int cap = n(a); P<cap> s; return s.u; }
+int run() { E e; return c1(e); }
+}
+namespace n10 {
+struct E {};
+constexpr int n(E) { return 3; }
+template<int N> struct P { int u = N; };
+int c1(E a) { constexpr E b = a; constexpr int k = n(b); P<k> s; return s.u; }
+int run() { E e; return c1(e); }
+}
+namespace n11 {
+struct E {};
+struct G { E e; int k; };
+constexpr int n(G g) { return g.k; }
+template<int N> struct P { int u = N; };
+int c1(E a) { constexpr int k = n({a, 4}) + n(G{a, 5}); P<k> s; return s.u; }
+int run() { E e; return c1(e); }
+}
+namespace n12 {
+struct E {};
+struct D { int v; constexpr D(E) : v(4) {} };
+constexpr int n(D d) { return d.v; }
+template<int N> struct P { int u = N; };
+int c1(E a) { constexpr int k = n(a); constexpr D d = a; constexpr D d2(a); constexpr D d3{a}; P<k + d.v + d2.v + d3.v> s; return s.u; }
+int run() { E e; return c1(e); }
+}
+namespace n13 {
+struct E { constexpr operator int() const { return 7; } constexpr E operator+(E) const { return {}; } };
+constexpr E operator-(E, E) { return {}; }
+template<int N> struct P { int u = N; };
+int c1(E a, E b) { constexpr int k = a + b; constexpr int j = a - b; P<k + j + a> s; return s.u; }
+int run() { E e; return c1(e, e); }
+}
+namespace n14 {
+struct E {};
+constexpr bool same(const E& x, const E& y) { return &x == &y; }
+int c1(E a, E b) { constexpr bool t = same(a, a); constexpr bool u = same(a, b); int r = 0; if constexpr (same(a, a)) r = 1; if constexpr (same(a, b)) r += 2; return t + u * 2 + r * 4; }
+int run() { return c1(E{}, E{}); }
+}
+namespace n15 {
+struct E {};
+constexpr const E* ad(const E& x) { return &x; }
+int c1(E a) { E l; const E* p = ad(a); const E* q = ad(l); auto f = [&] { return ad(a) == &a && ad(l) == &l; }; return (p == &a) + (q == &l) * 2 + (p != q) * 4 + f() * 8; }
+struct W { const E* p; E e; constexpr W(const E& x) : p(&x), e(x) {} };
+int c2(E a) { W w(a); W v = a; return (w.p == &a) + (v.p == &a) * 2 + (&w.e != &a) * 4; }
+int run() { return c1(E{}) * 100 + c2(E{}); }
+}
+namespace n16 {
+struct E { constexpr operator int() const { return 7; } };
+constexpr E operator-(E, E) { return {}; }
+template<int N> struct P { int u = N; };
+int c1(E a, E b) { constexpr int j = a - b; P<j> s; return s.u; }
+int run() { E e; return c1(e, e); }
+}
+namespace n17 {
+template<class... T> struct L {};
+struct P { int u = 0; constexpr void pop(...) {} template<class... T> constexpr void pop(L<T...>) { (pop(T{}), ...); } };
+constexpr bool col(L<> b) { P s; s.pop(b); return s.u; }
+int run() { if constexpr (!col(L<>{})) return 1; else return 2; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    h = h * 31 + n6::run();
+    h = h * 31 + n7::run();
+    h = h * 31 + n8::run();
+    h = h * 31 + n9::run();
+    h = h * 31 + n10::run();
+    h = h * 31 + n11::run();
+    h = h * 31 + n12::run();
+    h = h * 31 + n13::run();
+    h = h * 31 + n14::run();
+    h = h * 31 + n15::run();
+    h = h * 31 + n16::run();
+    h = h * 31 + n17::run();
+    return static_cast<int>(h);
+}

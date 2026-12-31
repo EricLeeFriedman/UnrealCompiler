@@ -5071,6 +5071,10 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         Entity owner = set->using_depth != 0 ? set->using_class : class_as_named(s, member_class, owner_inst);
         if (ot.kind == TypeKind::Record && owner.decl != 0 && !(ot.a == owner.decl && ot.d == owner.inst)) {
             int distance = base_distance(s, Entity{ot.a, ot.d}, owner, 0);
+            if (distance == -1) {
+                if (s->unrelated_object == 2) return;
+                s->unrelated_object = 1;
+            }
             if (distance > 0) {
                 oc.rank = Rank::Conversion;
                 oc.depth = static_cast<u8>(min_of(distance, 255));
@@ -6589,17 +6593,17 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
             return b_object ? order : -order;
         }
         const u32 given = a.conv_count - (a.has_object && !a_object ? 1u : 0u);
+        // (Two of one class template's instance: read in the instance, where what the class names is told, "typedef pair<T*, bool> nb;
+        // template <class S> int f(const nb&, S&)" beside "template <class A, class S> int f(const pair<T*, A>&, S&)", and a parameter's
+        // type the class gives is one type, "const AssignOpType&" of Eigen's Assignment beside "const AssignFunc&", the more general.)
+        if (a.tmpl_of_instance && b.tmpl_of_instance && a.tmpl_owner != 0 && a.tmpl_owner == b.tmpl_owner) {
+            const int in_instance = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, given);
+            if (in_instance != 0) return in_instance;
+        }
         // (Friends defined in two class templates, "friend int g(T)" of each: read in their instances.)
         int order = apart ? function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, a.conv_count)
                           : function_template_order(s, a.tmpl, b.tmpl, given);
         if (order != 0) return order;
-        // (Two of one class template's instance, alike as written: read in the instance, where a
-        // parameter's type the class gives is one type, "const AssignOpType&" of Eigen's
-        // Assignment beside "const AssignFunc&", which is then the more general.)
-        if (a.tmpl_of_instance && b.tmpl_of_instance && a.tmpl_owner != 0 && a.tmpl_owner == b.tmpl_owner) {
-            order = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, given);
-            if (order != 0) return order;
-        }
         // (A friend template that names its class, "friend T conv(const W<Elem>&)", beside a
         // namespace's "template <class T, class E> T conv(const W<E>&)": the class's own
         // parameters, as types of their own, leave the friend's "W<Elem>" the class template
@@ -8179,9 +8183,9 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
         if (all.count == sizeof(all.types) / sizeof(all.types[0])) return false;
         add_operand_type(&all, canonical(s, type_pointer(s, canonical(s, t.a) | pointee_quals)));
     }
-    // (No order of a pointer and a std::nullptr_t.)
+    // (No order of a pointer and a std::nullptr_t or 0: the built-in operator is weighed, and is no valid one where it is chosen.)
     const auto only_null = [&](const OperandTypes& side) { return side.count == 1 && type_of(s, side.types[0]).kind == TypeKind::Builtin && type_of(s, side.types[0]).builtin == Builtin::NullPtr; };
-    const bool no_order = compares && !equal && (only_null(sides[0]) || only_null(sides[1]));
+    const bool no_order = compares && !equal && (only_null(sides[0]) || only_null(sides[1]) || operands[0].is_null || operands[1].is_null);
     // (A number of no class keeps its type when the built-in operator is chosen, [over.match.oper]/11: a floating one counts
     // no pointer on, though the candidate is weighed. What a class gives is converted.)
     const auto counts = [&](u32 i) {
@@ -8205,7 +8209,10 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
         }
         if (only_functions && to.kind == TypeKind::Builtin && to.builtin == Builtin::Void) continue;
         if (compares && t.kind == TypeKind::Enum && compared_by_function(set, type)) continue;
-        if (compares && !(no_order && t.kind == TypeKind::Pointer) && (t.kind == TypeKind::Pointer || t.kind == TypeKind::Enum || (equal && (null || t.kind == TypeKind::MemberPointer)))) add_built_in(set, operands, type, type, false);
+        const u32 first = set->list.count;
+        if (compares && (t.kind == TypeKind::Pointer || t.kind == TypeKind::Enum || (equal && (null || t.kind == TypeKind::MemberPointer))))
+            add_built_in(set, operands, type, type, false);
+        if (set->list.count != first && no_order && t.kind == TypeKind::Pointer) set->list.data[set->list.count - 1].uncounted = true;
         if (op == Tok::Minus && objects(type)) add_built_in(set, operands, type, type, false);
         // (A pointer that the operand itself is or is made, as clang-cl has it: not the 0 of "k[0]".)
         const u32 before = set->list.count;
@@ -10979,6 +10986,38 @@ bool class_converts_by_templates_only(Sema* s, QualType cls) {
     return c.kind == TypeKind::Record && gather_conversions(s, c, 0, false, list, &count, &templates) && templates && count == 0;
 }
 
+// Whether each conversion function that class `cls` or a base of it has, templates too, gives a value: no reference to an lvalue,
+// through which a built-in "+=" or "++" would change something. False where that is not told.
+static bool converts_to_values(Sema* s, Entity cls, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 64 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* named = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+    for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        const u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
+        if (++steps > 128 || fn == 0 || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) return false;
+        const QualType to = conversion_target(s, fn, env);
+        if (to == 0 || canonical_type(s, to).kind == TypeKind::LValueRef) return false;
+    }
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].decl == 0 || !converts_to_values(s, Entity{bases[i].decl, bases[i].inst}, depth + 1)) return false;
+    }
+    return true;
+}
+
+bool class_converts_to_values_only(Sema* s, QualType cls) {
+    const Type c = canonical_type(s, cls);
+    return c.kind == TypeKind::Record && converts_to_values(s, Entity{c.a, c.d}, 0);
+}
+
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst) {
     u32 fn = 0;
     return scalar_conversion(s, cls, false, kConvertPointers, &fn, inst) == 1 ? fn : 0;
@@ -11568,11 +11607,17 @@ static bool conversions_with_template_tied(Sema* s, const Expr& object, QualType
     bool known = gather_conversions(s, canonical_type(s, object.type), canonical(s, to) & ~kQualMask, direct, list, &count, nullptr,
                                     type_reference(s, object.type, object.category != kLvalue));
     u32 templates = 0;
-    for (u32 i = 0; i < count && known; ++i) templates += list[i].is_template;
+    bool constrained = false;  // (which the more constrained is, is not looked at)
+    for (u32 i = 0; i < count && known; ++i) {
+        templates += list[i].is_template;
+        constrained = constrained || (list[i].is_template && function_template_constrained(s, s->p->decls.data[list[i].fn].parent));
+    }
     Conv after = {};
     const bool lvalue = object.category == kLvalue;
-    const bool tied = known && templates <= 1 ? pick_conversion(s, list, count, object.type, !lvalue, lvalue, canonical(s, to) & ~kQualMask, direct, &known, &after) == ~0u && known
-                                              : known && templates_alike(s, list, count);
+    const bool tied =
+        known && (templates <= 1 || !constrained)
+            ? pick_conversion(s, list, count, object.type, !lvalue, lvalue, canonical(s, to) & ~kQualMask, direct, &known, &after) == ~0u && known
+            : known && templates_alike(s, list, count);
     temp_end(temp);
     return tied;
 }

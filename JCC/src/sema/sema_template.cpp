@@ -7274,7 +7274,16 @@ int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap) {
 int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc) {
     bool a_from_b = deducible_from(s, a, b, argc, false, a_inst, b_inst);
     bool b_from_a = deducible_from(s, b, a, argc, false, b_inst, a_inst);
-    if (a_from_b != b_from_a) return b_from_a ? -1 : 1;
+    if (a_from_b != b_from_a) {
+        // (As function_template_order has it.)
+        const int better = b_from_a ? -1 : 1;
+        for (u32 i = 0; i < argc && argc > 1; ++i) {
+            if (type_reference_order(s, templated_type(s, a, a_inst), templated_type(s, b, b_inst), i + 1, false, i, a, b) == -better &&
+                deducible_from(s, a, b, i + 1, false, a_inst, b_inst, i) && deducible_from(s, b, a, i + 1, false, b_inst, a_inst, i))
+                return 0;
+        }
+        return better;
+    }
     if (!a_from_b) return 0;
     const int order = type_reference_order(s, templated_type(s, a, a_inst), templated_type(s, b, b_inst), argc, false, 0, a, b);
     return order == 2 ? 0 : order;
@@ -8763,6 +8772,15 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
         }
         return filled;
     }
+    // (A parameter that names none of the template's, "move(epsilon, Stack)" of a pop_input: refused before the body is looked at for
+    // the result, which may need this very call without end, [temp.deduct.call]/10.)
+    if (ft.a != 0 && is_unresolved(s, ft.a) && !has_explicit_object_param(s->p, fn)) {
+        for (u32 i = 0; i < argc && i < ft.c && ((skipped == 0 && !mid_pack) || i < pack_at); ++i) {
+            const QualType param = s->type_lists.data[ft.b + i];
+            if (param == 0 || is_unresolved(s, param) || args[i].is_list || args[i].type == 0 || is_unresolved(s, args[i].type)) continue;
+            if (expr_converts(s, args[i], param) == 0) return 0;
+        }
+    }
     u32 inst = shared_temp_inst(s, tmpl, parent, d.slots, d.count);
     // Its constraints, with the arguments in place: a parameter written with a concept,
     // "template <C T>", then the requires-clauses.
@@ -9189,28 +9207,39 @@ static u64 hash_call_args(const Sema* s, const TArg* args, u32 count, u64 h) {
     return h;
 }
 
+// `arg` with its types as canonical() has them, a pack's too: one call's are the same however they are written.
+static TArg canonical_call_arg(Sema* s, TArg arg) {
+    if (arg.kind == ArgKind::Type && arg.type != 0) arg.type = canonical(s, arg.type);
+    if (arg.kind != ArgKind::Pack) return arg;
+    const u32 count = pack_count(arg);
+    bool same = true;
+    for (u32 i = 0; i < count && same; ++i) {
+        const TArg one = s->targs.data[pack_first(arg) + i];
+        same = one.kind != ArgKind::Type || one.type == 0 || one.type == canonical(s, one.type);
+    }
+    if (same) return arg;
+    const u32 first = s->targs.count;
+    for (u32 i = 0; i < count; ++i) {
+        TArg one = s->targs.data[pack_first(arg) + i];
+        if (one.kind == ArgKind::Type && one.type != 0) one.type = canonical(s, one.type);
+        s->targs.push(one);
+    }
+    arg.value = (u64{first} << 32) | count;
+    return arg;
+}
+
 // What the body of a generic lambda declares, `decl`, where the types of one call are known: they are bound by pack_subs
 // (bind_auto_subs), or by an instance among `inst` and those around it. The instance of the body for those types, inside `inst`,
 // that a class declared there is made in: each call has a class of its own. (Inside that of a lambda around the lambda, if that
 // is generic too.) That of the lambda `decl` is
 // in where one among them has it. 0 if no such lambda is
 // around it, or its call is not known (`*unknown`).
-static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown, bool make = false) {
-    enum : u32 { kMaxBound = 16, kMaxAround = 8 };
+enum : u32 { kMaxCallAround = 8 };
+
+// The instance of the bodies of the lambdas `around` (innermost first) for the calls being typed: see lambda_call_inst.
+static u32 lambda_bodies_inst(Sema* s, const u32* around, u32 around_count, u32 inst, bool type, bool* unknown) {
+    enum : u32 { kMaxBound = 16 };
     const Parser* p = s->p;
-    const DeclKind kind = p->decls.data[decl].kind;
-    const bool type = make || kind == DeclKind::Class || kind == DeclKind::Enum || kind == DeclKind::Enumerator;
-    if (!type && s->call_params.count == 0) return 0;
-    u32 around[kMaxAround] = {};
-    u32 around_count = 0;
-    for (u32 sc = p->decls.data[decl].scope; sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace; sc = p->scopes.data[sc].parent) {
-        const Scope& scope = p->scopes.data[sc];
-        if (scope.kind != ScopeKind::Function || (scope.reserved != kScopeOfLambda && scope.owner != 0)) continue;
-        const u32* lambda = p->lambda_scopes.find(sc);
-        if (lambda == nullptr) continue;
-        if (around_count == kMaxAround) return 0;
-        around[around_count++] = *lambda;
-    }
     bool expanding = false;  // some pack is at one element
     for (const PackSub& sub : s->pack_subs) expanding = expanding || ((p->decls.data[sub.param].flags & kDeclPack) && sub.arg.kind != ArgKind::Pack);
     bool generic = false;
@@ -9231,8 +9260,7 @@ static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown, bool mak
                 if (sub.param != param || ((p->decls.data[param].flags & kDeclPack) && sub.arg.kind != ArgKind::Pack)) continue;
                 if (count == kMaxBound) return false;
                 params[count] = param;
-                args[count] = sub.arg;
-                if (sub.arg.kind == ArgKind::Type && sub.arg.type != 0) args[count].type = canonical(s, sub.arg.type);
+                args[count] = canonical_call_arg(s, sub.arg);
                 ++count;
                 return true;
             }
@@ -9246,8 +9274,7 @@ static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown, bool mak
                 const PackSub& sub = s->pack_subs.data[i];
                 if (sub.param != param || sub.arg.kind == ArgKind::Pack || sub.arg.kind == ArgKind::None) continue;
                 params[count] = param;
-                args[count] = sub.arg;
-                if (sub.arg.kind == ArgKind::Type && sub.arg.type != 0) args[count].type = canonical(s, sub.arg.type);
+                args[count] = canonical_call_arg(s, sub.arg);
                 ++count;
                 return true;
             }
@@ -9294,6 +9321,36 @@ static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown, bool mak
         at = made;
     }
     return generic ? at : 0;
+}
+
+static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown, bool make = false) {
+    const Parser* p = s->p;
+    const DeclKind kind = p->decls.data[decl].kind;
+    const bool type = make || kind == DeclKind::Class || kind == DeclKind::Enum || kind == DeclKind::Enumerator;
+    if (!type && s->call_params.count == 0) return 0;
+    u32 around[kMaxCallAround] = {};
+    u32 around_count = 0;
+    for (u32 sc = p->decls.data[decl].scope; sc > 1 && p->scopes.data[sc].kind != ScopeKind::Namespace; sc = p->scopes.data[sc].parent) {
+        const Scope& scope = p->scopes.data[sc];
+        if (scope.kind != ScopeKind::Function || (scope.reserved != kScopeOfLambda && scope.owner != 0)) continue;
+        const u32* lambda = p->lambda_scopes.find(sc);
+        if (lambda == nullptr) continue;
+        if (around_count == kMaxCallAround) return 0;
+        around[around_count++] = *lambda;
+    }
+    return lambda_bodies_inst(s, around, around_count, inst, type, unknown);
+}
+
+u32 lambda_written_inst(Sema* s, u32 lambda, u32 inst) {
+    if (s->pack_subs.count == 0 && s->call_params.count == 0) return inst;
+    u32 found[kMaxLambdaDepth] = {};
+    const u32 count = lambdas_around(s, s->p->nodes.data[lambda].tok, found);
+    if (count == 0 || count > kMaxCallAround) return inst;
+    u32 around[kMaxCallAround] = {};
+    for (u32 i = 0; i < count; ++i) around[i] = found[count - 1 - i];
+    bool unknown = false;
+    const u32 call = lambda_bodies_inst(s, around, count, inst, true, &unknown);
+    return call != 0 && !unknown ? call : inst;
 }
 
 u32 lambda_call_instance(Sema* s, u32 decl, u32 inst) {
@@ -9946,6 +10003,8 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         // ("sizeof...(Ts)" names a pack and expands none: "(b + sizeof...(Ts))..." is as long as b's.)
         if (t >= 3 && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t - 2, Tok::Ellipsis) && kw_at(s, t - 3) == Kw::sizeof_) continue;
         const Decl& d = p->decls.data[decl];
+        // (Nor does one that a lambda written there declares, "[]<int... I>(Num<I>...) {}": its own calls bind it.)
+        if (tok.reserved == 0 && is_template_param(d.kind) && d.tok >= first && d.tok < end) continue;
         // (Or a lambda's "auto&&... Values", bound for this reading as a pack.)
         bool bound_pack = false;
         if (d.kind == DeclKind::Param && (d.flags & kDeclPack)) {
@@ -10212,7 +10271,8 @@ bool uuid_arg(Sema* s, u32 node, Env env, TArg* out) {
 // that two bases have, one that is no static one named without its address, or a reference or a bit-field with it.
 static bool member_refused_as_arg(Sema* s, const Node& n, bool address, Env env) {
     const Parser* p = s->p;
-    if (n.kind != NodeKind::Name || n.extra == 0 || n.tok < n.extra + 2 || !tok_is(s, n.tok, Tok::Identifier) ||
+    const u32 of_operator = n.kind == NodeKind::Name ? operator_name_at(s, n.tok) : 0;
+    if (n.kind != NodeKind::Name || n.extra == 0 || n.tok < n.extra + 2 || (!tok_is(s, n.tok, Tok::Identifier) && of_operator == 0) ||
         !tok_is(s, n.tok - 1, Tok::ColonColon))
         return false;
     QualType qualifier = 0;
@@ -10221,7 +10281,7 @@ static bool member_refused_as_arg(Sema* s, const Node& n, bool address, Env env)
     if (!read_qualifier(s, n.extra, n.tok - 1, env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0 || is_unresolved(s, qualifier))
         return false;
     const Type cls = canonical_type(s, qualifier);
-    const u32 name = tok_at(s, n.tok).ident;
+    const u32 name = of_operator != 0 ? of_operator : tok_at(s, n.tok).ident;
     u32 member = 0;
     u32 inst = 0;
     // ("T::value" of a T that is no class: no such member, [temp.deduct]/11.)
@@ -11736,7 +11796,7 @@ namespace {
 // Where the search for a member name through a class's bases found it: a base subobject whose class declares it.
 struct MemberPlace {
     Entity cls;        // the class
-    u32 decl;          // the latest declaration of the name in it
+    u32 decl;          // the latest declaration of the name in it; 0 for the operator() of a lambda, whose type `cls.inst` is
     u32 decl_inst;     // and the instance it is in
     u32 virtual_first; // the virtual bases gone through to get there, itself among them: MemberPlaces::virtuals
     u32 virtual_count;
@@ -11801,7 +11861,16 @@ bool member_places(Sema* s, Entity cls, u32 name, MemberPlaces* out, u32 depth) 
             out->seen[out->seen_count++] = Entity{base.decl, base.inst};
             out->path[out->path_count++] = Entity{base.decl, base.inst};
         }
-        if (!member_places(s, Entity{base.decl, base.inst}, name, out, depth + 1)) return false;
+        if (base.decl == 0 && name != kNameOperatorCall && name != kNameConversion) {
+            // (A lambda's class: no other names are in it.)
+        } else if (base.decl == 0 && name == kNameOperatorCall) {
+            if (out->count == 8 || out->virtual_count + out->path_count > 64) return false;
+            const MemberPlace place = {Entity{0, base.inst}, 0, 0, out->virtual_count, out->path_count};
+            for (u32 k = 0; k < out->path_count; ++k) out->virtuals[out->virtual_count++] = out->path[k];
+            out->list[out->count++] = place;
+        } else if (!member_places(s, Entity{base.decl, base.inst}, name, out, depth + 1)) {
+            return false;
+        }
         if (base.is_virtual) --out->path_count;
     }
     return true;
@@ -11861,10 +11930,21 @@ static void take_unhidden(Sema* s, Entity cls, u32 name, u32* decl, u32* member_
     places.count = places.seen_count = places.virtual_count = places.path_count = 0;
     MemberPlace left[8] = {};
     u32 count = 0;
-    if (member_places(s, cls, name, &places, 0) && visible_places(s, places, left, &count) && count != 0) {
+    if (member_places(s, cls, name, &places, 0) && visible_places(s, places, left, &count) && count != 0 && left[0].decl != 0) {
         *decl = left[0].decl;
         *member_inst = left[0].decl_inst;
     }
+}
+
+QualType closure_called_by(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Closure) return canonical(s, type) & ~kQualMask;
+    if (c.kind != TypeKind::Record) return 0;
+    MemberPlaces places;  // plain-data-ok: the counts are set on the next line, and the lists read only below them
+    places.count = places.seen_count = places.virtual_count = places.path_count = 0;
+    if (!member_places(s, Entity{c.a, c.d}, kNameOperatorCall, &places, 0) || places.count != 1) return 0;
+    return places.list[0].decl == 0 ? places.list[0].cls.inst : 0;
 }
 
 bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
@@ -11875,6 +11955,10 @@ bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
     MemberPlace left[8] = {};
     u32 count = 0;
     if (!visible_places(s, places, left, &count) || count < 2) return false;
+    // (A lambda's operator() is another function than any other.)
+    for (u32 i = 0; i < count; ++i) {
+        if (left[i].decl == 0) return true;
+    }
     // What each place declares: a using-declaration, the base's function it names.
     u32 types = 0;
     u32 several = 0;           // one of the functions a using-declaration brings, where it is not one alone

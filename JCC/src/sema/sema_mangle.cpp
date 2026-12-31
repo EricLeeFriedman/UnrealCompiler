@@ -517,6 +517,22 @@ bool mangle_function_part(Mangler* m, u32 fn, u32 inst);
 bool put_array_of_arrays(Mangler* m, QualType type);
 bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened, u32* found, u32 depth);
 
+// The initializer of the first init-capture after token *tok, a lambda's "[" or an earlier one's name, "[x = f()]", or 0; *tok is moved to its name.
+static u32 next_init_capture(const Parser* p, u32* tok) {
+    u32 depth = 0;
+    for (u32 at = *tok + 1; at < p->toks.count; ++at) {
+        const Tok kind = p->toks.data[at].kind;
+        if (kind == Tok::RSquare && depth == 0) break;
+        if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++depth;
+        if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) --depth;
+        const u32 decl = depth == 0 && kind == Tok::Identifier ? p->tok_ref.data[at] : 0;
+        if (decl == 0 || p->decls.data[decl].kind != DeclKind::Var || p->decls.data[decl].tok != at || p->decls.data[decl].init == 0) continue;
+        *tok = at;
+        return p->decls.data[decl].init;
+    }
+    return 0;
+}
+
 // How many lambdas are written in the tree at `node` before the one at `lambda`, itself
 // counted: *count is that when it is found. With `own`, not those inside another lambda,
 // which are numbered in its body (nor the one at `lambda` if it is inside one). Each one counted is
@@ -525,6 +541,11 @@ bool lambda_ordinal(const Parser* p, u32 node, u32 lambda, u32* count, u32 depth
     if (depth > 256) return false;
     for (u32 at = node; at != 0; at = p->nodes.data[at].next) {
         if (p->nodes.data[at].kind == NodeKind::Lambda) {
+            // (Those that what it captures is made of come before it, "[x = [] {...}()] {...}".)
+            u32 tok = p->nodes.data[at].tok;
+            for (u32 init = next_init_capture(p, &tok); init != 0; init = next_init_capture(p, &tok)) {
+                if (lambda_ordinal(p, init, lambda, count, depth + 1, own, all)) return true;
+            }
             ++*count;
             if (all != nullptr) all->push(at);
         }
@@ -608,7 +629,11 @@ static bool lambda_scope_walk(const Parser* p, u32 node, u32 lambda, u32* counte
         }
         switch (n.kind) {
             case NodeKind::Lambda: {
-                // (Its parameters' defaults are written where it is; its body is numbered on its own.)
+                // (Its parameters' defaults, and what its captures are made of, are written where it is; its body is numbered on its own.)
+                u32 tok = n.tok;
+                for (u32 init = next_init_capture(p, &tok); init != 0; init = next_init_capture(p, &tok)) {
+                    if (lambda_scope_walk(p, init, lambda, counter, scope, found, depth + 1)) return true;
+                }
                 u32 param = n.ref;
                 for (u32 i = 0; i < n.op && param != 0; ++i, param = p->decls.data[param].next) {
                     if (p->decls.data[param].kind == DeclKind::Param && p->decls.data[param].init != 0 &&
@@ -712,6 +737,9 @@ static u64 closure_mark(Mangler* m, u32 at) {
     const u64 begin = m->out->pos;
     const u64 word = (u64{bind.pack_at} << 32) | (bind.count << 16) | bind.pack_count;
     put(m, Str{reinterpret_cast<const char*>(&word), sizeof(word)});
+    for (u32 at_element = bind.element; at_element != 0; at_element = s->closure_elements.data[at_element - 1].outer) {
+        put(m, Str{reinterpret_cast<const char*>(&s->closure_elements.data[at_element - 1].pack_at), sizeof(u32)});
+    }
     // (Each with names and types numbered of its own.)
     const auto write = [&](const TArg& arg) {
         Mangler own = {};
@@ -796,7 +824,11 @@ bool lambda_around(const Parser* p, u32 node, u32 lambda, u32 outer, u32* around
         }
         const Node& n = p->nodes.data[at];
         if (n.kind == NodeKind::Lambda) {
-            // (A lambda in its parameters' default arguments is around it, not in it.)
+            // (A lambda in its parameters' default arguments or in what a capture is made of is around it, not in it.)
+            u32 tok = n.tok;
+            for (u32 init = next_init_capture(p, &tok); init != 0; init = next_init_capture(p, &tok)) {
+                if (lambda_around(p, init, lambda, outer, around, depth + 1)) return true;
+            }
             u32 param = n.ref;
             for (u32 i = 0; i < n.op && param != 0; ++i, param = p->decls.data[param].next) {
                 if (p->decls.data[param].kind == DeclKind::Param && p->decls.data[param].init != 0 &&
@@ -2427,6 +2459,29 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 if (!ok) return false;
                 put(m, '@');
                 return true;
+            }
+            const u32 outer = static_cast<u32>(*fn >> 32);
+            bool in_argument = false;
+            for (u32 around = outer, steps = 0; around != 0 && !in_argument && steps < kMaxLambdaDepth; ++steps) {
+                in_argument = s->argument_lambdas.find(around) != nullptr;
+                const u64* further = s->lambda_functions.find(around);
+                around = further != nullptr ? static_cast<u32>(*further >> 32) : 0;
+            }
+            if (in_argument && c.b == 0) {
+                // In one that is a template argument, "call<[](int x) { return [&] { ... }(); }>(1)": counted in the body of the one it is in.
+                const Mangler before = *m;
+                const u64 before_pos = m->out->pos;
+                u32 number = 0;
+                if (lambda_ordinal(p, p->nodes.data[outer].last, c.a, &number, 0, true)) {
+                    put_lambda_name(m, 0, number, 0);
+                    put_lambda_scope(m, p->nodes.data[outer].last, c.a);
+                    if (put_lambda_call(m, outer, c.d)) {
+                        put(m, '@');
+                        return true;
+                    }
+                }
+                *m = before;
+                m->out->pos = before_pos;
             }
             if (fd.kind == DeclKind::Var && fd.init != 0) {
                 // In a variable of a namespace's initializer: "<lambda_N>" counted in that

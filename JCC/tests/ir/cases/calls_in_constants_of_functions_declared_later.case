@@ -1,0 +1,81 @@
+// A call in a template, evaluated in a constant expression, takes the function that the call's typing took, one that
+// is declared after the template among them.
+namespace n0 {
+template<class... T> struct L {};
+template<class... T> struct Q {};
+template<int V> struct C {};
+template<class... A, class... S, class... T> constexpr auto first(L<A...> l, L<Q<S...>, T...>) { return first(l, L<S..., T...>{}); }
+template<class... A, int V, class... T> constexpr auto first(L<A...>, L<C<V>, T...>) { return L<A..., C<V>>{}; }
+template<class... A> constexpr int cnt(L<A...>) { return sizeof...(A); }
+template<class... T> int a(L<T...>) { if constexpr (cnt(first(L<>{}, L<T...>{})) == 1) return 1; else return 2; }
+int run() { return a(L<Q<C<4>>, C<3>>{}); }
+}
+namespace n1 {
+template<class T> struct Q {};
+template<int V> struct C {};
+template<class T> constexpr int g(T) { return 1; }
+template<class T> constexpr int f(T t) { return g(t); }
+template<int V> constexpr int g(C<V>) { return 2; }
+constexpr int g(Q<int>) { return 3; }
+int run() { constexpr int a = f(C<1>{}), b = f(Q<int>{}); int r = 0; if constexpr (f(C<1>{}) == 2) r = 1; if constexpr (f(Q<int>{}) == 3) r += 2; static int c = f(C<1>{}); char k[f(C<1>{})]; return a + b * 10 + r * 100 + c * 1000 + sizeof k * 10000 + f(C<1>{}) * 100000 + f(Q<int>{}) * 1000000; }
+}
+namespace n2 {
+struct S { int m; };
+template<class T> constexpr int g(T) { return 1; }
+template<class T> constexpr int f(T t) { return g(t); }
+template<class T> constexpr int h(T t) { return g(T{5}) + g(t); }
+constexpr int g(S s) { return s.m; }
+constexpr int k = f(S{7});
+constexpr int j = h(S{7});
+int run() { constexpr S s{4}; static_assert(f(s) == 4); return k * 100 + j; }
+}
+namespace n3 {
+struct S { int m; };
+struct D : S { constexpr D(int i) : S{i} {} };
+constexpr int g(S s) { return s.m; }
+template<class T> constexpr int f(T t) { return g(t); }
+constexpr int g(D s) { return s.m * 2; }
+constexpr int k = f(D{7});
+int run() { return k; }
+}
+namespace n4 {
+enum class E { a, b };
+constexpr int g(...) { return 1; }
+template<class T> constexpr int f(T t) { return g(t); }
+template<class T> constexpr int f2(T t) { return g(t) + g(1); }
+constexpr int g(E e) { return e == E::b ? 5 : 6; }
+constexpr int k = f(E::b);
+int run() { static_assert(f(E::a) == 6); return k * 10 + f(E::a) + f2(E::b) * 100; }
+}
+namespace n5 {
+namespace N { struct S { int m; }; template<class T> constexpr int f(T t) { return g(t, 1); } constexpr int g(S s, int i) { return s.m + i; } }
+constexpr int k = f(N::S{3});
+int run() { int r = 0; if constexpr (f(N::S{4}) == 5) r = 1; static_assert(f(N::S{4}) == 5); return k * 10 + r; }
+}
+namespace n6 {
+struct S { int m; };
+template<class T> constexpr int f(T t) { return -t; }
+constexpr int operator-(S s) { return s.m; }
+constexpr int k = f(S{3});
+int run() { int r = 0; if constexpr (f(S{4}) == 4) r = 1; return k * 10 + r; }
+}
+namespace n7 {
+struct S { int m; };
+template<class T> constexpr int g(const T&) { return 1; }
+template<class T> constexpr int f(const T& t) { return g(t); }
+constexpr int g(const S& s) { return s.m; }
+constexpr int k = f(S{3});
+int run() { int r = 0; if constexpr (f(S{4}) == 4) r = 1; constexpr S s{8}; return k * 10 + r + f(s) * 100; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    h = h * 31 + n6::run();
+    h = h * 31 + n7::run();
+    return static_cast<int>(h);
+}

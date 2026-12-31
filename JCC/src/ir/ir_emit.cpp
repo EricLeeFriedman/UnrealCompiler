@@ -8384,6 +8384,8 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         for (u32 i = 0; i < outer.count; ++i) variant = hash_u64(variant ^ canonical(s, s->type_lists.data[outer.types + i]));
         variant |= 1;
     }
+    // (Or of a lambda in "pattern...", for each element.)
+    if (const u32 element = element_around(s, e->typer.element, d.tok); element != 0) variant = hash_u64(variant ^ (u64{element} << 32)) | 1;
     if (variant != 0) key = hash_u64(key ^ variant) | (u64{1} << 63);
     // (A thread_local one is one object for each thread, whose first value is a constant.)
     bool per_thread = has_specifier(s, decl, Kw::thread_local_);
@@ -20224,6 +20226,10 @@ static bool is_std_ordering(Sema* s, QualType type) {
     const Decl& cd = p->decls.data[c.a];
     const Str name = cd.name != 0 && cd.name < kNameSpecial ? ident_text(s, cd.name) : Str{};
     const Decl* ns = cd.parent != 0 ? &p->decls.data[cd.parent] : nullptr;
+    // (libc++'s are in "std::__1", an inline namespace of a reserved name.)
+    while (ns != nullptr && ns->kind == DeclKind::Namespace && ns->parent != 0 && ns->name != 0 && ns->name < kNameSpecial && ident_text(s, ns->name).len > 2 && ident_text(s, ns->name).data[0] == '_' && ident_text(s, ns->name).data[1] == '_') {
+        ns = &p->decls.data[ns->parent];
+    }
     if (ns == nullptr || ns->kind != DeclKind::Namespace || ns->name == 0 || ns->name >= kNameSpecial || !str_eq(ident_text(s, ns->name), str_lit("std"))) return false;
     return str_eq(name, str_lit("strong_ordering")) || str_eq(name, str_lit("weak_ordering")) || str_eq(name, str_lit("partial_ordering"));
 }
@@ -24254,8 +24260,9 @@ static Val statement_expr(Emit* e, u32 node) {
         const RecordLayout* layout = plain_layout(s, typed.type);
         Val made = expr(e, last);
         // (A prvalue's temporary, "({ a + b; })", is the value itself: no copy of it is made, as none is of any prvalue.)
-        const bool own_temporary = e->why == nullptr && made.text.len != 0 && body_expr(&e->typer, last).category == kPrvalue && needs_destruction(s, typed.type, 0) &&
-                                   e->temp_count > e->temp_floor && e->stacks.temp_flag[e->temp_count - 1].len == 0 && str_eq(e->stacks.temp_at[e->temp_count - 1], made.text);
+        const bool own_temporary = e->why == nullptr && made.text.len != 0 && body_expr(&e->typer, last).category == kPrvalue &&
+                                   needs_destruction(s, typed.type, 0) && e->temp_count > e->temp_floor &&
+                                   str_eq(e->stacks.temp_at[e->temp_count - 1], made.text);
         if (e->why != nullptr) {
         } else if (layout == nullptr) {
             fail(e, "a statement expression whose value is an object of this type");
@@ -24277,8 +24284,8 @@ static Val statement_expr(Emit* e, u32 node) {
             result.type = typed.type;
             result.is_lvalue = true;
             if (needs_destruction(s, typed.type, 0)) {
-                // (The temporary its expression made, now not that expression's to end.)
-                if (e->temp_count <= e->temp_floor || e->stacks.temp_flag[e->temp_count - 1].len != 0 || !str_eq(e->stacks.temp_at[e->temp_count - 1], made.text)) {
+                // (The temporary its expression made, now not that expression's to end; where that may not be evaluated, listed again below.)
+                if (e->temp_count <= e->temp_floor || !str_eq(e->stacks.temp_at[e->temp_count - 1], made.text)) {
                     fail(e, "a statement expression whose value is an object of this type");
                 } else {
                     --e->temp_count;
@@ -31559,7 +31566,7 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
         // a = 3; a; });".)
         for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
             const Decl& d = p->decls.data[decl];
-            if (d.kind == DeclKind::Var && d.parent == n.last && d.init != 0) put_local_slots(e, d.init, depth + 1);
+            if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.parent == n.last && d.init != 0) put_local_slots(e, d.init, depth + 1);
         }
         return;
     }
@@ -35202,8 +35209,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     e->inst = outer->inst;
     e->fn_start = from;
     e->typer = outer->typer;
-    // (Generated inside "pattern..." that steps nothing it names: "[](auto b) { f((a + b)...); }(x)...".)
-    if (e->typer.pack_at != 0 && !lambda_names_unexpanded_pack(s, info.node)) e->typer.pack_at = 0;
+    // (Generated inside "pattern...": a body for each element.)
+    if (!info.remote) enter_closure_element(&e->typer, info.bind);
     e->initializers = outer->initializers;
     const Type ft = canonical_type(s, info.fn_type);
     // (One generated where it is called: typed where it is written, for that call's types.)

@@ -12583,7 +12583,16 @@ static bool eval_bit_cast(Eval* e, const Node& n, Value* out, u32 depth) {
         made = floating_value(s, d, target);
     } else {
         bool ok = false;
-        made = convert_to(s, make_value(bytes, 64, true), target, &ok);
+        made = make_value(bytes, 64, true);
+        if (tc.kind == TypeKind::Enum) {
+            // (Read as its underlying type first, the byte 0x80 of an enum of signed char is -128.)
+            const u32 def = enum_definition_in(s, tc.a, tc.d);
+            const QualType held = enum_number_type(s, def != 0 ? def : tc.a, tc.d);
+            if (held == 0 || is_unresolved(s, held)) return fail(e, Why::Constant);
+            made = convert_to(s, made, held, &ok);
+            if (!ok) return fail(e, Why::Constant);
+        }
+        made = convert_to(s, made, target, &ok);
         if (!ok) return fail(e, Why::Constant);
     }
     if (!record) {

@@ -12537,6 +12537,8 @@ static bool written_alike(Sema* s, u32 a, u32 a_end, u32 b, u32 b_end) {
     return true;
 }
 
+static bool same_value_type(Sema* s, u32 a, u32 b);
+
 static void check_partial_defined_again(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -12550,8 +12552,11 @@ static void check_partial_defined_again(Sema* s, u32 decl) {
     if (end <= d.tok + 3 || p->scopes.data[home].kind != ScopeKind::Namespace) return;
     const bool explicit_one = mine.count == 0;
     if (explicit_one && d.kind != DeclKind::Var && d.kind != DeclKind::VarTemplate) return;
-    // (Of "class" parameters alone: the types of others tell specializations apart.)
-    const auto plain = [&](u32 param) { return p->decls.data[param].kind == DeclKind::TemplateTypeParam && param_constraint_word(s, param) == 0; };
+    // (Of "class" parameters, and values whose type is one word, "int N": other types may tell specializations apart.)
+    const auto plain = [&](u32 param) {
+        const DeclKind kind = p->decls.data[param].kind;
+        return (kind == DeclKind::TemplateTypeParam || (kind == DeclKind::TemplateValueParam && same_value_type(s, param, param))) && param_constraint_word(s, param) == 0;
+    };
     for (u32 i = 0; i < mine.count; ++i) {
         if (!plain(mine.params[i])) return;
     }
@@ -12570,7 +12575,8 @@ static void check_partial_defined_again(Sema* s, u32 decl) {
             }
             bool same = !explicit_one && theirs.count == mine.count;
             for (u32 i = 0; i < theirs.count && same; ++i) {
-                same = plain(theirs.params[i]);
+                same = plain(theirs.params[i]) && p->decls.data[theirs.params[i]].kind == p->decls.data[mine.params[i]].kind &&
+                       (p->decls.data[mine.params[i]].kind != DeclKind::TemplateValueParam || same_value_type(s, mine.params[i], theirs.params[i]));
                 // (One name at two places: "template <class T, class U> struct A<T*, U>" and "template <class U, class T> struct A<T*, U>" are two.)
                 for (u32 k = 0; k < mine.count && same; ++k) same = k == i || p->decls.data[mine.params[k]].name != p->decls.data[theirs.params[i]].name || p->decls.data[mine.params[k]].name == 0;
             }

@@ -877,6 +877,7 @@ enum class DiagCode : u16 {
     NoCoroutineTraits,
     NotACoroutine,
     ReturnInCoroutine,
+    SehInCoroutine,
     AwaitNotAllowed,
     TypedefTakesClassName,
     EnumDefinedInType,

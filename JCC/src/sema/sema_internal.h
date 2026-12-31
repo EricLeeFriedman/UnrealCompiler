@@ -1369,6 +1369,7 @@ struct Coroutine {
     CoCall return_void;       // 0 if the promise has none
     CoCall unhandled_exception;
     CoCall allocation_failure; // "get_return_object_on_allocation_failure", or 0 if it has none
+    bool traits_undefined;     // std::coroutine_traits for this function is a specialization declared and never defined
 };
 UC_ASSERT_PLAIN_DATA(Coroutine);
 

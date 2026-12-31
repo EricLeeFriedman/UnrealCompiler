@@ -748,7 +748,10 @@ SemaCXX/converting-constructor.cpp
 SemaCXX/coreturn-eh.cpp
 SemaCXX/coroutine-builtins.cpp
 SemaCXX/coroutine-dealloc.cpp
+SemaCXX/coroutine-decltype.cpp
 SemaCXX/coroutine-no-move-ctor.cpp
+SemaCXX/coroutine-seh.cpp
+SemaCXX/coroutine-traits-undefined-template.cpp
 SemaCXX/crash-GH10518.cpp
 SemaCXX/crash-GH121274.cpp
 SemaCXX/crash-GH76228.cpp

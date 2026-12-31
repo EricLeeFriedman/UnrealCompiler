@@ -33981,7 +33981,7 @@ bool body_coroutine(Typer* t, Coroutine* out) {
     if (ft.kind != TypeKind::Function || ft.c > 30) return false;
     u32 traits = std_class_template(s, str_lit("coroutine_traits"));
     u32 handle = std_class_template(s, str_lit("coroutine_handle"));
-    if (traits == 0 || handle == 0) return false;
+    if (traits == 0) return false;
     // std::coroutine_traits<R, Params...>: a member function's object first, as an lvalue
     // reference to its class, const for a const member function.
     TArg args[32] = {};
@@ -34001,7 +34001,11 @@ bool body_coroutine(Typer* t, Coroutine* out) {
     QualType traits_type = apply_template(s, template_key(s, traits), 0, args, count, tok);
     u32 promise_decl = 0;
     u32 promise_inst = 0;
-    if (traits_type == 0 || is_unresolved(s, traits_type) || !class_member(s, traits_type, str_lit("promise_type"), &promise_decl, &promise_inst)) return false;
+    if (traits_type != 0 && !is_unresolved(s, traits_type)) {
+        const Type made = canonical_type(s, traits_type);
+        out->traits_undefined = made.kind == TypeKind::Record && !(made.d != 0 && (s->insts.data[made.d].flags & (kInstDependent | kInstRaw))) && !class_defined(s, made.a, made.d);
+    }
+    if (handle == 0 || traits_type == 0 || is_unresolved(s, traits_type) || !class_member(s, traits_type, str_lit("promise_type"), &promise_decl, &promise_inst)) return false;
     QualType promise = decl_type(s, promise_decl, promise_inst);
     if (promise == 0 || is_unresolved(s, promise) || canonical_type(s, promise).kind != TypeKind::Record) return false;
     out->promise = canonical(s, promise) & ~kQualMask;
@@ -40211,6 +40215,16 @@ static void check_coroutine_places(Sema* s, u32 decl) {
         if (word.kind == Tok::Identifier && (word.ident == ids[0] || word.ident == ids[1] || word.ident == ids[2])) break;
     }
     if (tok >= block.extra || tok >= p->toks.count || decl_is_dependent(s, decl)) return;
+    // ("decltype(co_await 0)": the operand is not evaluated. Looked for in the tokens: a type is no node of the body.)
+    for (u32 at = block.tok; at + 1 < block.extra && at + 1 < p->toks.count; ++at) {
+        if (kw_at(s, at) != Kw::decltype_ || !tok_is(s, at + 1, Tok::LParen)) continue;
+        const u32 after = skip_group(s, at + 1, p->toks.count);
+        // (A lambda's body in the operand is a function of its own.)
+        for (u32 in = at + 2; in < after && !tok_is(s, in, Tok::LSquare); ++in) {
+            const PpToken& word = p->toks.data[in];
+            if (word.kind == Tok::Identifier && (word.ident == ids[0] || word.ident == ids[2])) sema_report(s, in, DiagSeverity::Error, DiagCode::AwaitNotAllowed);
+        }
+    }
     CoroutineWords w = {};
     w.s = s;
     for (u32 child = outer.first; child != 0; child = p->nodes.data[child].next) find_coroutine_words(&w, child, false, false, 0);
@@ -40227,12 +40241,22 @@ static void check_coroutine_places(Sema* s, u32 decl) {
     const Type f = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     bool never = d.name == kNameConstructor || d.name == kNameDestructor || (d.scope == 1 && d.name < kNameSpecial && str_eq(ident_text(s, d.name), str_lit("main"))) || constant ||
                  deduced || (f.kind == TypeKind::Function && (f.flags & kTypeVariadic));
-    // ("int f() { co_return; }": a type that is no class has no promise_type, unless the traits are specialized for it.)
-    if (!never && f.kind == TypeKind::Function && d.name != kNameConversion && !is_unresolved(s, f.a) && canonical_type(s, f.a).kind == TypeKind::Builtin && canonical_type(s, f.a).builtin != Builtin::Void) {
+    // ("int f() { co_return; }": a type that is no class has no promise_type, unless the traits are specialized for it. And
+    // no function has one whose specialization of the traits is only declared.)
+    if (!never && f.kind == TypeKind::Function && d.name != kNameConversion && !is_unresolved(s, f.a)) {
         Typer t = {};
         typer_begin_body(s, &t, decl);
         Coroutine co = {};
-        never = !t.in_template && f.c <= 30 && !body_coroutine(&t, &co) && co.promise == 0;
+        const bool made = !t.in_template && f.c <= 30 && body_coroutine(&t, &co);
+        const bool number = canonical_type(s, f.a).kind == TypeKind::Builtin && canonical_type(s, f.a).builtin != Builtin::Void;
+        never = !t.in_template && f.c <= 30 && !made && (co.traits_undefined || (number && co.promise == 0));
+        // ("__try" and C++ exceptions cannot share a coroutine's frame.)
+        StrId unwinds = {};
+        if (strtab_find(&p->pp->session->idents, str_lit("_CPPUNWIND"), &unwinds) && unwinds.value < p->pp->macro_of.count && p->pp->macro_of.data[unwinds.value] != 0) {
+            for (u32 at = block.tok; at < block.extra && at < p->toks.count; ++at) {
+                if (kw_at(s, at) == Kw::seh_try) sema_report(s, at, DiagSeverity::Error, DiagCode::SehInCoroutine);
+            }
+        }
     }
     if (never) sema_report(s, w.first, DiagSeverity::Error, DiagCode::NotACoroutine);
 }

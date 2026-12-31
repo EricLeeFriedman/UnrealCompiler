@@ -1378,6 +1378,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MemberNotCalled: return "a member function is named and not called";
         case DiagCode::NoCoroutineTraits: return "a coroutine needs std::coroutine_traits; include <coroutine>";
         case DiagCode::NotACoroutine: return "this function cannot be a coroutine";
+        case DiagCode::SehInCoroutine: return "\"__try\" cannot be in a coroutine while C++ exceptions are enabled";
         case DiagCode::ReturnInCoroutine: return "a coroutine cannot use 'return'; use 'co_return'";
         case DiagCode::AwaitNotAllowed: return "'co_await' and 'co_yield' cannot be used here";
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";

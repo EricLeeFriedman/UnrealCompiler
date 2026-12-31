@@ -3181,6 +3181,18 @@ static bool of_another_specialization(const Parser* p, u32 name) {
     return true;
 }
 
+// "Unknown* p = x;" and "const Unknown& r = x;" from the token `i`, of a name nothing declares: a declaration, with its type
+// misspelt. As an expression it assigns to a product, so it is an error either way.
+static bool undeclared_type_of_pointer(Parser* p, u32 i) {
+    if (p->lang_c) return false;
+    if (p->toks.data[i].reserved != 0 && kw_of(p->toks.data[i]) == Kw::const_) ++i;
+    const PpToken& type = p->toks.data[i];
+    if (type.kind != Tok::Identifier || type.reserved != 0 || lookup_unqualified(p, type.ident) != 0) return false;
+    u32 stars = 0;
+    for (++i; i < p->toks.count && (p->toks.data[i].kind == Tok::Star || p->toks.data[i].kind == Tok::Amp || p->toks.data[i].kind == Tok::AmpAmp); ++i) ++stars;
+    return stars != 0 && i + 1 < p->toks.count && p->toks.data[i].kind == Tok::Identifier && p->toks.data[i].reserved == 0 && (p->toks.data[i + 1].kind == Tok::Equal || p->toks.data[i + 1].kind == Tok::Colon);
+}
+
 bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
     ds->first_tok = p->pos;
     u32 body_close = 0;  // the "}" of a class or enum defined here
@@ -3602,6 +3614,9 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     guessed = true;
                 } else if (ctx == DeclCtx::Param && (after.kind == Tok::Star || after.kind == Tok::Amp || after.kind == Tok::AmpAmp ||
                                                      after.kind == Tok::Comma || after.kind == Tok::RParen || after.kind == Tok::Ellipsis)) {
+                    is_type = true;
+                    guessed = true;
+                } else if (ctx == DeclCtx::Block && !(n.flags & kNameQualified) && undeclared_type_of_pointer(p, n.name_tok)) {
                     is_type = true;
                     guessed = true;
                 } else if (p->in_type_default && ctx == DeclCtx::TypeOnly && !(n.flags & kNameQualified) && end == n.name_tok + 1 && after.kind != Tok::Less && !p->lang_c) {
@@ -4502,6 +4517,7 @@ bool starts_declaration(Parser* p) {
                 break;
         }
     }
+    if (undeclared_type_of_pointer(p, p->pos)) return true;
     Mark mark = look_begin(p);
     DeclSpec ds = {};
     bool result = false;

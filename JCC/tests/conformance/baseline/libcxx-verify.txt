@@ -123,8 +123,10 @@ std/atomics/atomics.types.generic/trivially_copyable.verify.cpp
 std/concepts/concepts.lang/concept.default.init/default_initializable.verify.cpp
 std/containers/associative/map/allocator_mismatch.verify.cpp
 std/containers/associative/map/map.access/empty.verify.cpp
+std/containers/associative/map/map.cons/deduct.verify.cpp
 std/containers/associative/multimap/allocator_mismatch.verify.cpp
 std/containers/associative/multimap/empty.verify.cpp
+std/containers/associative/multimap/multimap.cons/deduct.verify.cpp
 std/containers/associative/multiset/allocator_mismatch.verify.cpp
 std/containers/associative/multiset/empty.verify.cpp
 std/containers/associative/multiset/multiset.cons/deduct.verify.cpp

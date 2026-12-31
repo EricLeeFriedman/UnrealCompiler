@@ -33244,7 +33244,9 @@ static bool range_member(Sema* s, u32 function, const Expr& over, Str word, u32*
         // (Not one plain function: "using FCbFieldView::begin;", or several, as a call
         // "r.begin()" decides.)
         OverloadResult r = resolve_call(s, function, found, id.value, *inst, &over, nullptr, 0, false, nullptr, 0);
-        *none = *none || r.kind == Overload::None;
+        // (A data member may be called too, an object with an operator() or a pointer to a function: not followed.)
+        const DeclKind kind = s->p->decls.data[found].kind;
+        *none = *none || (r.kind == Overload::None && (kind == DeclKind::Function || kind == DeclKind::FunctionTemplate));
         if (r.kind != Overload::Chosen || r.value.type == 0) return false;
         *fn = r.decl;
         *inst = r.inst;

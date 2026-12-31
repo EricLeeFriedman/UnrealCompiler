@@ -10980,7 +10980,13 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
             const TypeKind kind = given.type != 0 && !is_unresolved(s, given.type) ? canonical_type(s, given.type).kind : TypeKind::None;
             const QualType declared = s->type_lists.data[c.b + at];
             // ("p(s)" where the pointer's parameter takes none.)
+            const u32 told = s->diags.count;
             if (kind != TypeKind::None && !t->judging && t->body_inst == 0 && canonical_type(s, declared).kind != TypeKind::Record) report_invalid_conversion(s, t, declared, arg, false, false);
+            // ("f(1)" where the pointer takes a class, and in an instance whatever it takes: nothing else weighs these.)
+            if (kind != TypeKind::None && kind != TypeKind::Function && !t->judging && !s->p->lang_c && typed_for_code(t) && s->diags.count == told && !given.is_list && given.address_set == 0 &&
+                !is_unresolved(s, declared) && expr_converts(s, given, canonical(s, declared)) == 0) {
+                sema_report(s, p->nodes.data[arg].tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+            }
             if (kind != TypeKind::Record && kind != TypeKind::Pointer) continue;
             if (!report_ambiguous_base(t, p->nodes.data[arg].tok, given, declared, false, false)) report_given_base(t, p->nodes.data[arg].tok, given, declared, false);
         }

@@ -1,0 +1,17 @@
+// "this->M::mix::get()": a member named through an alias of a base and the base's own name in it.
+template<class T> struct box { T v; T& get() { return v; } };
+template<class T> struct mixin : box<T> { using box<T>::get; };
+template<class T> struct it : mixin<T> {
+    using M = mixin<T>;
+    T& pos() { return this->M::mixin::get(); }
+};
+struct plain { int w; int& get() { return w; } };
+using P = plain;
+struct other : plain { int f() { return this->P::plain::get() + this->P::plain::w; } };
+int run() {
+    it<int> i;
+    i.pos() = 3;
+    other o;
+    o.w = 20;
+    return i.pos() * 100 + o.f();
+}

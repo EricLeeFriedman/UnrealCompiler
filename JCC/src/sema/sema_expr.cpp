@@ -9382,6 +9382,14 @@ static bool qualified_member_class(Typer* t, const Node& n, u32 after, Entity* c
         const u32 ident = tok_at(s, start).ident;
         qualifier = s->p->tok_ref.data[start] != 0 ? class_or_base_named(s, *cls, ident) : object_qualifier_named(t, *cls, ident);
     }
+    if (start + 3 == after - 1 && tok_is(s, start + 1, Tok::ColonColon)) {
+        // "this->M::mix::get()", M an alias the object's class declares and "mix" the name its class has of itself.
+        QualType first = object_qualifier_named(t, *cls, tok_at(s, start).ident);
+        if (first == 0) read_qualifier(s, start, start + 1, t->env, &first, &is_namespace, &qualifier_why);
+        is_namespace = false;
+        const Type f = first != 0 && !is_unresolved(s, first) ? canonical_type(s, first) : Type{};
+        if (f.kind == TypeKind::Record) qualifier = class_or_base_named(s, Entity{f.a, f.d}, tok_at(s, start + 2).ident);
+    }
     if (qualifier == 0 && !read_qualifier(s, start, after - 1, t->env, &qualifier, &is_namespace, &qualifier_why)) {
         // "this->V<T>::k()" in V itself: its own name with arguments, which no base brings in, is the object's class.
         // (With the arguments it has: "p->W<char>::s" in a W<int> names another class.)

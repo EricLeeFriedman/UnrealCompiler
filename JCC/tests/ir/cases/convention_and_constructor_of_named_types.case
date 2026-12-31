@@ -20,3 +20,9 @@ int run() {
     h = h * 100 + Named(&one, 1).n;
     return h;
 }
+// The names of operators are no template's angles, and in "(*__vectorcall d(int))(char)" the convention is of what d points to.
+bool __vectorcall operator>(Named a, Named b) { return &a == &b; }
+bool __vectorcall operator<(Named a, Named b) { return &a != &b; }
+float (*__vectorcall pointer_to(float a))(float) { return nullptr; }
+float (__vectorcall Named::*member_of(float a))(float) { return nullptr; }
+auto __vectorcall trailing(float a) -> float (*)(float) { return nullptr; }

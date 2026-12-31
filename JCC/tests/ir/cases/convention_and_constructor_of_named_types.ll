@@ -78,6 +78,47 @@ L0:
   ret i32 %t20
 }
 
+define dso_local x86_vectorcallcc zeroext i1 @"??O@YQ_NUNamed@@0@Z"(i32 %a0, i32 %a1) {
+L0:
+  %v44 = alloca [4 x i8], align 4
+  %v45 = alloca [4 x i8], align 4
+  store i32 %a0, ptr %v44, align 4
+  store i32 %a1, ptr %v45, align 4
+  %t0 = icmp eq ptr %v44, %v45
+  ret i1 %t0
+}
+
+define dso_local x86_vectorcallcc zeroext i1 @"??M@YQ_NUNamed@@0@Z"(i32 %a0, i32 %a1) {
+L0:
+  %v47 = alloca [4 x i8], align 4
+  %v48 = alloca [4 x i8], align 4
+  store i32 %a0, ptr %v47, align 4
+  store i32 %a1, ptr %v48, align 4
+  %t0 = icmp ne ptr %v47, %v48
+  ret i1 %t0
+}
+
+define dso_local ptr @"?pointer_to@@YAP6QMM@ZM@Z"(float %a0) {
+L0:
+  %v50 = alloca float, align 4
+  store float %a0, ptr %v50, align 4
+  ret ptr null
+}
+
+define dso_local ptr @"?member_of@@YAP8Named@@EAQMM@ZM@Z"(float %a0) {
+L0:
+  %v53 = alloca float, align 4
+  store float %a0, ptr %v53, align 4
+  ret ptr null
+}
+
+define dso_local x86_vectorcallcc ptr @"?trailing@@YQP6AMM@ZM@Z"(float %a0) {
+L0:
+  %v56 = alloca float, align 4
+  store float %a0, ptr %v56, align 4
+  ret ptr null
+}
+
 define internal x86_vectorcallcc i32 @"?triple@@YQHH@Z"(i32 %a0) {
 L0:
   %v13 = alloca i32, align 4

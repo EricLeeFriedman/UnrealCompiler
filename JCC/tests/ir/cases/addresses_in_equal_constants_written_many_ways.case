@@ -1,0 +1,51 @@
+// Constants of equal contents share what holds them while compiling: a pointer into one still says which variable it points into, however it
+// is written, and is written at compile time.
+struct B { int x, y; };
+struct S { int m; int a[3]; B in; };
+constexpr S one = {6, {1, 2, 3}, {4, 5}}, two = {6, {1, 2, 3}, {4, 5}};
+constexpr S rows[2] = {{1, {2, 3, 4}, {5, 6}}, {2, {3, 4, 5}, {6, 7}}};
+constexpr int grid[2][3] = {{1, 2, 3}, {4, 5, 6}};
+S made = {6, {1, 2, 3}, {4, 5}};
+template <class T> struct Held { static int h; static int l[3]; };
+template <class T> int Held<T>::h = sizeof(T);
+template <class T> int Held<T>::l[3] = {4, 5, sizeof(T)};
+
+constexpr const int* pick(int n) { return n == 0 ? one.a : n == 1 ? two.a + 1 : &rows[1].a[2]; }
+constexpr const S* pick_object(int n) { return n == 0 ? &two : n == 1 ? rows + 1 : &made; }
+struct Entry { int n; const int* p; };
+constexpr Entry entry = {2, two.a};
+constexpr const int* table[] = {one.a + 1, two.a + 1, grid[1], &Held<int>::h, Held<char>::l, rows[0].a, &made.a[1]};
+constexpr const int* p0 = pick(0);
+constexpr const int* p1 = table[1] + 1;
+constexpr const int* p2 = entry.p + 1;
+constexpr const S* object = &pick_object(1)[0];
+
+template <const int* P> int which() {
+    int r = 0;
+    if constexpr (P == one.a + 1) r += 1;
+    if constexpr (P == &*(table[1] + 0)) r += 2;
+    if constexpr (&table[2][1] == P) r += 4;
+    if constexpr (P == (pick(2) + 1) - 1) r += 8;
+    if constexpr (P == 0 + (table[4])) r += 16;
+    if constexpr (P) r += 32;
+    return r * 10 + *P;
+}
+template <const int& R> const int* at() { return &R; }
+template <const S* P> int parts() {
+    constexpr int c = P->a[1];
+    return (P == object) * 100 + (P == &two) * 200 + c;
+}
+
+int run() {
+    if (which<&pick(0)[1]>() != 332 || which<table[0]>() != 332 || which<p2>() != 342 || which<&*(pick(1) + 0)>() != 342) return 1;
+    if (which<(grid[1] + 2) - 1>() != 365 || which<&*&rows[1].a[2]>() != 405 || which<table[4]>() != 484) return 2;
+    if (which<&*(table[6] + 0)>() != 322 || which<&*table[3]>() != 324 || which<table[5]>() != 322) return 3;
+    if (at<*(p1)>() != &two.a[2] || at<table[5][1]>() != &rows[0].a[1] || at<*&*p2>() != two.a + 1) return 4;
+    if (parts<&*object>() != 104 || parts<pick_object(0)>() != 202 || parts<&one>() != 2) return 5;
+    enum { E = *&*(rows[0].a + 1) };
+    switch (E) {
+        case *&*(rows[0].a + 1): break;
+        default: return 6;
+    }
+    return p0 == one.a && p1 == two.a + 2 && p2 != one.a + 1 ? 0 : 7;
+}

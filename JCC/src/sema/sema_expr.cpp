@@ -9853,6 +9853,7 @@ static bool outlives_the_try(Sema* s, u32 tok, u32 node);
 static void report_deleted_copy(Typer* t, u32 tok, QualType param, const Expr& arg);
 static bool copy_is_deleted(Sema* s, QualType to, const Expr& value);
 static void report_condition(Typer* t, u32 node, bool integral);
+static bool converts_to_nothing(Sema* s, const Expr& object);
 static void report_no_condition(Typer* t, u32 tok, const Expr& value, bool integral);
 static void report_void_condition(Typer* t, u32 node);
 static void report_range_element(Typer* t, u32 node);
@@ -16029,7 +16030,8 @@ static void report_no_condition(Typer* t, u32 tok, const Expr& value, bool integ
     if (c.kind == TypeKind::Record) {
         Expr converted = {};
         if (!never_defined_class(s, value.type)) {
-            if (!plain_class(s, value.type)) return;
+            // (One with bases from templates too, a delegate, where its every conversion function is told.)
+            if (!plain_class(s, value.type) && (integral || !converts_to_nothing(s, value))) return;
             // (A "switch" takes an implicit conversion to an integer or an enumeration.)
             OperandWanted wanted = {};
             wanted.integer = integral;

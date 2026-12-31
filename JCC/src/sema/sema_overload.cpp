@@ -7694,7 +7694,9 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
 Assigns what_assigns(Sema* s, const Expr* operands) {
     AssignmentTold told = AssignmentTold::Nothing;
     const OverloadResult r = assignment_with_implicit(s, operands, false, &told);
-    if (told != AssignmentTold::Nothing || r.surely_none) {
+    // (Where only a refusal is told and none is chosen, what the class declares is asked below: one of them written "= delete" for
+    // other arguments, "requires"-ed away, does not make the rest untold.)
+    if (r.surely_none || (told != AssignmentTold::Nothing && !(told == AssignmentTold::Refusal && r.kind == Overload::None))) {
         if (!r.surely_none) return Assigns::Untold;
         // (The copy of a class that declares its move: chosen, and deleted whatever its members are.)
         const QualType self = canonical(s, operands[0].type) & ~kQualMask;

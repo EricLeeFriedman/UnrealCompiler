@@ -35549,6 +35549,37 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
     const QualType type = function_type_declared(s, fn);
     const Type ft = type != 0 ? canonical_type(s, type) : Type{};
     if (ft.kind != TypeKind::Function || (!structor && ft.a == 0)) return Str{};
+    // (The types as they are written, by an alias's name too.)
+    const Type written = type_of(s, type);
+    const bool as_spelled = written.kind == TypeKind::Function && written.c == ft.c;
+    // (An array parameter is kept as a "const" pointer, which clang writes without it. A class named only by the printer's
+    // "struct", "A::G &", stays as it was.)
+    auto spelled = [&](QualType one, QualType plain) {
+        if (one == 0 || is_unresolved(s, one)) return plain;
+        const QualType whole = canonical(s, one);
+        if ((whole & kQualConst) && canonical_type(s, whole).kind == TypeKind::Pointer) return plain;
+        char as_one[kPrintedType];  // plain-data-ok: filled up to `len`
+        char as_plain[kPrintedType];  // plain-data-ok: filled up to `len`
+        const u32 len = sema_print_type_cxx(s, one, as_one, sizeof(as_one));
+        const u32 other = sema_print_type_cxx(s, plain, as_plain, sizeof(as_plain));
+        // (A function type in a template's arguments prints without clang's space, "TFunction<void(int)>".)
+        for (u32 c = 1; c < len && c < kPrintedType; ++c) {
+            const char before = as_one[c - 1];
+            if (as_one[c] == '(' && (before == '>' || before == '_' || (before >= 'a' && before <= 'z') || (before >= 'A' && before <= 'Z') || (before >= '0' && before <= '9'))) return plain;
+        }
+        // (A "struct" or "class" the printer adds of itself, to a class the declaration names without one.)
+        auto tags = [](const char* text, u32 length) {
+            u32 count = 0;
+            for (u32 c = 0; c + 6 <= length && length <= kPrintedType; ++c) count += std::memcmp(text + c, "class ", 6) == 0 || std::memcmp(text + c, "truct ", 6) == 0;
+            return count;
+        };
+        if (tags(as_one, len) <= tags(as_plain, other)) return one;
+        const DeclSyntax* sx = syntax_or_null(s, fn);
+        for (u32 t = sx != nullptr ? sx->spec_first : 0; t != 0 && t < sx->decl_end && t < p->toks.count; ++t) {
+            if (kw_at(s, t) == Kw::struct_ || kw_at(s, t) == Kw::class_) return one;
+        }
+        return plain;
+    };
     const Why result_why = !structor && is_unresolved(s, ft.a) ? unresolved_why(s, ft.a) : Why::None;
     const bool deduced = result_why == Why::Auto || result_why == Why::Decltype;
     u32 chain[32] = {};
@@ -35596,7 +35627,7 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
         if (placeholder.len != 0) {
             put(placeholder);
         } else {
-            put_type(conversion ? canonical(s, conversion_target(s, fn, 0)) : ft.a);
+            put_type(conversion ? canonical(s, conversion_target(s, fn, 0)) : as_spelled ? spelled(written.a, ft.a) : ft.a);
         }
         const char last = arena->pos != start ? static_cast<char>(arena->base[arena->pos - 1]) : 0;
         if (result_why == Why::Decltype) put(str_lit("(auto)"));
@@ -35650,7 +35681,8 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
     put(signature && ft.c == 0 && !(ft.flags & kTypeVariadic) ? str_lit("(void") : str_lit("("));
     for (u32 i = 0; i < ft.c; ++i) {
         if (i != 0) put(str_lit(", "));
-        put_type(canonical(s, s->type_lists.data[ft.b + i]));
+        const QualType plain = canonical(s, s->type_lists.data[ft.b + i]);
+        put_type(as_spelled ? spelled(s->type_lists.data[written.b + i], plain) : plain);
     }
     put_after_parameters(ft, arena);
     if (!ok) {
@@ -36697,6 +36729,8 @@ Str function_name_of(Typer* t, const Node& n, Arena* arena) {
     for (u32 parent = owner; qualified && parent != 0 && count < 32; parent = around(parent)) {
         const Decl& d = p->decls.data[parent];
         if (d.kind == DeclKind::Namespace && d.parent == 0 && d.name == 0) break;
+        // (clang's own names leave an inline namespace out.)
+        if (t->clang_names && is_inline_namespace(p, parent)) continue;
         chain[count++] = d.kind == DeclKind::Namespace && d.name == kNameAnonNamespace ? 0 : d.name;
     }
     u64 start = arena->pos;

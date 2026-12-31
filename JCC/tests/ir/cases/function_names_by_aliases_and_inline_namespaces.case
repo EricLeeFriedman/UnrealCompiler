@@ -1,0 +1,9 @@
+extern "C" int strcmp(const char*, const char*);
+using Int = int;
+typedef int Three[3];
+struct A { Int f(const Int x, Int* p, Three t) { return strcmp(__PRETTY_FUNCTION__, "Int A::f(const Int, Int *, int *)") == 0; } };
+namespace N { inline namespace I { int g() { auto l = [] { return strcmp(__FUNCTION__, "N::g()::(anonymous class)::operator()") == 0; }; return l(); } } }
+int run() {
+    Three t = {};
+    return A().f(1, nullptr, t) + 2 * N::g();
+}

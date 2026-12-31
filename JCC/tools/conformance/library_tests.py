@@ -86,8 +86,9 @@ def run(command, folder, timeout, env=None):
     return done.returncode, done.stdout.decode("utf-8", errors="replace")
 
 
-def build(compiler, folder, sources, includes, flags, clang_cl, env, objects):
-    """"" or what went wrong. `objects`: {(source, flags): object file}, for the sources programs share."""
+def build(compiler, folder, sources, includes, flags, clang_cl, env, objects, left_out):
+    """"" or what went wrong. `objects`: {(source, flags): object file}, for the sources programs share. What our compiler says it
+    could not generate goes into `left_out`."""
     linked = []
     for source in sources:
         key = (source, tuple(flags))
@@ -97,6 +98,7 @@ def build(compiler, folder, sources, includes, flags, clang_cl, env, objects):
             status, output = run(command, folder, 900, env)
             if status != 0:
                 return f"{os.path.basename(source)}: {output[-3000:]}"
+            left_out += [f"{os.path.basename(source)}: {line}" for line in output.splitlines() if "; not generated" in line]
             objects[key] = obj
         linked.append(objects[key])
     status, output = run([clang_cl, "/nologo", "/MD", *linked, "/Feprogram.exe"], folder, 600)
@@ -136,13 +138,14 @@ def main():
             objects = {"ref": {}, "jcc": {}}
             for name, sources, includes, flags, arguments in programs(library, root):
                 results = {}
+                left_out = []
                 log = os.path.join(out, name, "jcc", "frontend.log")
                 env = {"JCC_REAL_COMPILER": clang_cl, "JCC_CLANG": os.path.join(os.path.dirname(clang_cl), "clang.exe"),
                        "JCC_FRONTEND_LOG": log, "JCC_CACHE_DIR": os.path.join(out, "cache"), "JCC_BACKEND": "llvm", "JCC_VERBOSE": "1"}
                 for who, compiler in (("ref", clang_cl), ("jcc", jcc)):
                     folder = os.path.join(out, name, who)
                     os.makedirs(folder, exist_ok=True)
-                    failed = build(compiler, folder, sources, includes, flags + [level], clang_cl, env if who == "jcc" else None, objects[who])
+                    failed = build(compiler, folder, sources, includes, flags + [level], clang_cl, env if who == "jcc" else None, objects[who], left_out if who == "jcc" else [])
                     if failed:
                         results[who] = (failed, None)
                     else:
@@ -165,6 +168,8 @@ def main():
                 if fallbacks:
                     result += f", {len(fallbacks)} compiled by clang-cl"
                     details.append(f"{library} {name} {level}, compiled by clang-cl:\n" + "\n".join(fallbacks[:20]))
+                if left_out:
+                    details.append(f"{library} {name} {level}, not generated:\n" + "\n".join(left_out[:20]))
                 lines.append(f"| {library} | {name} | {level} | {result} |")
                 print(lines[-1], flush=True)
     for detail in details:

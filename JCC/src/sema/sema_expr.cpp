@@ -3055,6 +3055,15 @@ QualType binding_declared_type(Typer* t, u32 decl) {
 
 QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth);
 
+// What decltype has of an expression that is no name or member not in parentheses; 0 if it has no type.
+static QualType decltype_of_value(Sema* s, const Expr& e) {
+    if (e.type == 0 || is_unresolved(s, e.type)) return 0;
+    QualType type = canonical(s, e.type);
+    if (e.category == kLvalue) return type_reference(s, type, false);
+    if (e.category != kPrvalue) return type_reference(s, type, true);
+    return canonical_type(s, type).kind == TypeKind::Record ? type : type & ~kQualMask;
+}
+
 // What "decltype(auto)" stands for where `init` is the one value it is given; 0 if that is not told. `decl` is the variable declared so, or 0.
 QualType decltype_auto_of(Typer* t, u32 init, u32 decl, u32 depth) {
     Sema* s = t->s;
@@ -3085,12 +3094,7 @@ QualType decltype_auto_of(Typer* t, u32 init, u32 decl, u32 depth) {
         QualType declared = declared_type_of_name(t, p->nodes.data[init]);
         return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
     }
-    Expr e = type_expr(t, init, depth + 1);
-    if (e.type == 0 || is_unresolved(s, e.type)) return 0;
-    QualType type = canonical(s, e.type);
-    if (e.category == kLvalue) return type_reference(s, type, false);
-    if (e.category != kPrvalue) return type_reference(s, type, true);
-    return canonical_type(s, type).kind == TypeKind::Record ? type : type & ~kQualMask;
+    return decltype_of_value(s, type_expr(t, init, depth + 1));
 }
 
 QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
@@ -3098,7 +3102,7 @@ QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
     const Parser* p = s->p;
     const DeclSyntax* sx = syntax_or_null(s, decl);
     u32 init = p->decls.data[decl].init;
-    if (sx == nullptr || init == 0 || depth > 48) return 0;
+    if (sx == nullptr || (init == 0 && range_statement_of(s, decl) == 0) || depth > 48) return 0;
     // (The specifiers end with it; before it "static", "constexpr", or a type-constraint,
     // "same_as<const I&> decltype(auto) x = ...".)
     if (sx->spec_end < sx->spec_first + 4) return 0;
@@ -3106,6 +3110,8 @@ QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
     if (kw_at(s, tok) != Kw::decltype_ || !tok_is(s, tok + 1, Tok::LParen) || kw_at(s, tok + 2) != Kw::auto_ || !tok_is(s, tok + 3, Tok::RParen)) return 0;
     Tok op = Tok::None;
     if (!simple_declarator(s, decl, &op) || op != Tok::None) return 0;
+    // (A range-based for's variable is given "*it": "for (decltype(auto) x : a)" refers to the element.)
+    if (init == 0) return decltype_of_value(s, auto_source(t, decl, depth));
     const Node in = p->nodes.data[init];
     if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
         if (in.first == 0 || in.first != in.last) return 0;
@@ -29921,6 +29927,15 @@ QualType unevaluated_class_variable(Sema* s, u32 decl, u32 node, Env env) {
     if (!unevaluated_typer(s, node, env, &t)) return 0;
     ++s->unevaluated;
     const QualType made = deduced_class_variable(&t, decl, 0);
+    --s->unevaluated;
+    return !t.invalid && made != 0 && !is_unresolved(s, made) ? made : 0;
+}
+
+QualType unevaluated_decltype_auto(Sema* s, u32 decl, u32 node, Env env) {
+    Typer t = {};
+    if (!unevaluated_typer(s, node, env, &t)) return 0;
+    ++s->unevaluated;
+    const QualType made = decltype_auto_variable(&t, decl, 0);
     --s->unevaluated;
     return !t.invalid && made != 0 && !is_unresolved(s, made) ? made : 0;
 }

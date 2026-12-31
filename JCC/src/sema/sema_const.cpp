@@ -6492,6 +6492,7 @@ static bool bind_element(Eval* e, const RangeFor& rf, Value v, u32 depth) {
     const u32 var = rf.variable;
     const Expr& x = rf.element;
     QualType type = decl_type(s, var, e->env.inst);
+    if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Decltype) type = unevaluated_decltype_auto(s, var, rf.range, e->env);
     if (type != 0 && is_unresolved(s, type)) type = 0;
     const Tok reference = declared_reference(s, var, type);
     if (e->frame->count + 2 > e->frame->cap || x.type == 0 || is_unresolved(s, x.type)) return false;
@@ -6631,6 +6632,7 @@ static Flow exec_range_for(Eval* e, u32 node, u32 first_kid, Value* result, u32 
     if (oc.kind == TypeKind::LValueRef || oc.kind == TypeKind::RValueRef) oc = canonical_type(s, oc.a);
     const Type element = oc.kind == TypeKind::Array && !is_unresolved(s, oc.a) ? canonical_type(s, oc.a) : Type{};
     QualType var_type = decl_type(s, var, e->env.inst);
+    if (var_type != 0 && is_unresolved(s, var_type) && unresolved_why(s, var_type) == Why::Decltype) var_type = unevaluated_decltype_auto(s, var, kids[1], e->env);
     const Type vc = var_type != 0 && !is_unresolved(s, var_type) ? canonical_type(s, var_type) : Type{};
     bool by_reference = vc.kind == TypeKind::LValueRef || vc.kind == TypeKind::RValueRef;
     if (vc.kind == TypeKind::None) {
@@ -7526,6 +7528,10 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                 if (type != 0 && init != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Template) {
                     // ("pair p{1, 2};": the class whose arguments the initializer deduces.)
                     if (const QualType made = unevaluated_class_variable(s, decl, init, e->env); made != 0) type = made;
+                }
+                if (type != 0 && init != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Decltype) {
+                    // ("decltype(auto) x = init;": a reference where the initializer is an lvalue or an xvalue.)
+                    if (const QualType made = unevaluated_decltype_auto(s, decl, init, e->env); made != 0) type = made;
                 }
                 if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record) {
                     // An object of a class: made by its constructor, or copied.

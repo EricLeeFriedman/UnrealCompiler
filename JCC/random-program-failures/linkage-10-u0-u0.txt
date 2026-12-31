@@ -1,0 +1,62 @@
+%% u0
+%%A
+extern "C" int printf(const char*, ...);
+typedef unsigned long long u64;
+namespace N0 {
+extern u64 h_0; __declspec(noinline) inline void mix(u64 x) { h_0 = (h_0 ^ x) * 1099511628211ull; }
+struct Loud { int v; Loud(int x) : v(x) { } int bump() { return v += 5; } };
+inline int counter = 1; inline const char* const label = "lbl2";
+inline int& tick() { static int t = 5; t += 9; return t; }
+inline Loud& shared() { static Loud l(6); return l; }
+template <class T> struct Count { static inline T n = T(3); static T next() { static T k = T(2); k += T(1); n += k; return n; } };
+template <class T, int N = 5> T* slot() { static T s[2] = { T(N), T(N + 1) }; s[0] += s[1]; return s; }
+struct Holder { static inline Loud item{4}; static Holder& get() { static Holder g; return g; } int made = item.bump(); int f() { static int calls = 1; return ++calls + made; } };
+inline auto adder() { return [](int x) { static int sum = 6; return sum += x; }; }
+template <class F> int apply_to(F f) { static int times = 5; return f(++times); }
+inline int both_lambdas() { int r = 0; auto a = [&r] { static int s = 9; r += ++s; }; auto b = [&r] { static int s = 3; r += s += 3; }; a(); b(); return r; }
+struct WithLambda { int (*fp)(int) = [](int x) { static int s = 2; return s += x; }; };
+inline int defaulted(int x = tick(), int y = []{ static int s = 6; return ++s; }()) { return x * 100 + y; }
+template <class T> inline int per_type = (int)sizeof(T) * 1;
+struct Key { virtual int k() const; virtual ~Key() = default; virtual int m() const { static int s = 3; return ++s; } };
+inline int rec(int d) { static int depth = 0; ++depth; return d ? rec(d - 1) + depth : depth; }
+u64 h_0 = 14695981039346656037ull;
+int Key::k() const { return tick() % 7; }
+namespace { int mine = 6; struct Own { int v = 8; int get() { static int s = 7; return v + ++s; } }; }
+static int local_of() { static int s = 5; return ++s + mine++; }
+static int work_a() { Own o; mix(o.get()); mix(local_of()); mix(defaulted()); mix(defaulted(3)); { Key k; const Key& r = k; mix(r.k() + r.m()); } { auto a = adder(); mix(apply_to(a)); } mix(both_lambdas()); mix(++per_type<char>); mix((u64)Count<int>::next()); mix(adder()(9)); mix(apply_to(adder())); mix(shared().bump()); mix(tick()); return 0; }
+const void* addr_a(int i) { const void* a[] = { (const void*)&counter, (const void*)&label, (const void*)&tick(), (const void*)&shared(), (const void*)&Count<char>::n, (const void*)&Count<unsigned char>::n, (const void*)&Count<int>::n, (const void*)slot<int>(), (const void*)&Holder::get(), (const void*)&Holder::item, (const void*)&per_type<char>, (const void*)&per_type<double> }; return a[i]; }
+void run_a() { work_a(); }
+}
+%%B
+extern "C" int printf(const char*, ...);
+typedef unsigned long long u64;
+namespace N0 {
+extern u64 h_0; __declspec(noinline) inline void mix(u64 x) { h_0 = (h_0 ^ x) * 1099511628211ull; }
+struct Loud { int v; Loud(int x) : v(x) { } int bump() { return v += 5; } };
+inline int counter = 1; inline const char* const label = "lbl2";
+inline int& tick() { static int t = 5; t += 9; return t; }
+inline Loud& shared() { static Loud l(6); return l; }
+template <class T> struct Count { static inline T n = T(3); static T next() { static T k = T(2); k += T(1); n += k; return n; } };
+template <class T, int N = 5> T* slot() { static T s[2] = { T(N), T(N + 1) }; s[0] += s[1]; return s; }
+struct Holder { static inline Loud item{4}; static Holder& get() { static Holder g; return g; } int made = item.bump(); int f() { static int calls = 1; return ++calls + made; } };
+inline auto adder() { return [](int x) { static int sum = 6; return sum += x; }; }
+template <class F> int apply_to(F f) { static int times = 5; return f(++times); }
+inline int both_lambdas() { int r = 0; auto a = [&r] { static int s = 9; r += ++s; }; auto b = [&r] { static int s = 3; r += s += 3; }; a(); b(); return r; }
+struct WithLambda { int (*fp)(int) = [](int x) { static int s = 2; return s += x; }; };
+inline int defaulted(int x = tick(), int y = []{ static int s = 6; return ++s; }()) { return x * 100 + y; }
+template <class T> inline int per_type = (int)sizeof(T) * 1;
+struct Key { virtual int k() const; virtual ~Key() = default; virtual int m() const { static int s = 3; return ++s; } };
+inline int rec(int d) { static int depth = 0; ++depth; return d ? rec(d - 1) + depth : depth; }
+void run_a(); const void* addr_a(int i);
+namespace { int mine = 5; struct Own { int v = 8; int get() { static int s = 9; return v + ++s; } }; }
+static int local_of() { static int s = 9; return ++s + mine++; }
+static int work_b() { Own o; mix(o.get()); mix(local_of()); mix(++per_type<char>); mix(shared().bump()); mix((u64)slot<int>()[0]); mix((u64)slot<long long, 1>()[0]); mix((u64)Count<char>::next()); mix(Holder::get().f()); mix(Holder::item.bump()); mix(tick()); mix(rec(1)); { Key k; const Key& r = k; mix(r.k() + r.m()); } mix(defaulted()); mix(defaulted(3)); mix(counter += 1); mix(label[0]); mix((u64)Count<int>::next()); mix((u64)Count<unsigned char>::next()); { auto a = adder(); mix(apply_to(a)); } return 0; }
+const void* addr_b(int i) { const void* a[] = { (const void*)&counter, (const void*)&label, (const void*)&tick(), (const void*)&shared(), (const void*)&Count<char>::n, (const void*)&Count<unsigned char>::n, (const void*)&Count<int>::n, (const void*)slot<int>(), (const void*)&Holder::get(), (const void*)&Holder::item, (const void*)&per_type<char>, (const void*)&per_type<double> }; return a[i]; }
+}
+int run() { using namespace N0;
+    for (int i = 0; i < 2; ++i) { N0::run_a(); N0::work_b(); }
+    for (int i = 0; i < 12; ++i) if (addr_a(i) != addr_b(i)) printf("different address %d\n", i);
+    printf("%llu\n", h_0);
+    return (int)(h_0 % 120);
+}
+int main() { return run(); }

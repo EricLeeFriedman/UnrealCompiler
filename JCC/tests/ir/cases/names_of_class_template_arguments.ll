@@ -273,16 +273,14 @@ L0:
 
 $"??$d@$2UA5@@3P6AHH@ZE?fq@@YAHH@Z@0A@@@H01@@@YAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$d@$2UA6@@AEAHE?gg@@3HAAEBHE?gc@@3HB@@@YAHXZ"() comdat {
+define internal i32 @"??$d@$2UA6@@AEAHE?gg@@3HAAEBHE?gc@@3HB@@@YAHXZ"() {
 L0:
-  %t0 = load i32, ptr @"?calls@?1???$d@$2UA6@@AEAHE?gg@@3HAAEBHE?gc@@3HB@@@YAHXZ@4HA", align 4
+  %t0 = load i32, ptr @"static.42.9", align 4
   %t1 = add nsw i32 %t0, 1
-  store i32 %t1, ptr @"?calls@?1???$d@$2UA6@@AEAHE?gg@@3HAAEBHE?gc@@3HB@@@YAHXZ@4HA", align 4
-  %t2 = load i32, ptr @"?calls@?1???$d@$2UA6@@AEAHE?gg@@3HAAEBHE?gc@@3HB@@@YAHXZ@4HA", align 4
+  store i32 %t1, ptr @"static.42.9", align 4
+  %t2 = load i32, ptr @"static.42.9", align 4
   ret i32 %t2
 }
-
-$"??$d@$2UA6@@AEAHE?gg@@3HAAEBHE?gc@@3HB@@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$d@$2UA7@@P6AHH@ZE?fq@@YAHH@ZPEAHE?gg@@3HA@@@YAHXZ"() comdat {
 L0:
@@ -518,9 +516,7 @@ $"?calls@?1???$d@$2UA5@@3P6AHH@ZE?fq@@YAHH@Z@0A@@@H01@@@YAHXZ@4HA" = comdat any
 
 @"?calls@?1???$d@$2UA5@@3P6AHH@ZE?fq@@YAHH@Z@0A@@@H01@@@YAHXZ@4HA" = linkonce_odr dso_local global i32 24, comdat, align 4
 
-$"?calls@?1???$d@$2UA6@@AEAHE?gg@@3HAAEBHE?gc@@3HB@@@YAHXZ@4HA" = comdat any
-
-@"?calls@?1???$d@$2UA6@@AEAHE?gg@@3HAAEBHE?gc@@3HB@@@YAHXZ@4HA" = linkonce_odr dso_local global i32 16, comdat, align 4
+@"static.42.9" = internal global i32 16, align 4
 
 $"?calls@?1???$d@$2UA7@@P6AHH@ZE?fq@@YAHH@ZPEAHE?gg@@3HA@@@YAHXZ@4HA" = comdat any
 

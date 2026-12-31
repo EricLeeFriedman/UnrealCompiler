@@ -39964,6 +39964,10 @@ static void check_names_declared(Sema* s) {
             // a function may be found by the types of the arguments then.
             if (place.templated && (place.dependent_base || call)) continue;
         }
+        // ("template <class T = B>" of a B that nothing declares: an error only where the default is asked for.)
+        bool type_default = false;
+        for (const UnfoundName& late : p->late_defaults) type_default = type_default || late.tok == t;
+        if (type_default) continue;
         if (!error_reported_at(s, t)) sema_report(s, t, DiagSeverity::Error, code);
     }
     for (u32 i = 0; i < p->unfound_names.count; ++i) {
@@ -41106,6 +41110,11 @@ static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note,
             const u32 named = p->tok_ref.data[tok];
             const DeclKind kind = named != 0 ? p->decls.data[named].kind : DeclKind::None;
             if (kind == DeclKind::Class || kind == DeclKind::Typedef) s->asked_early = s->asked_early || defined_later(s, decl_type(s, named, 0), 0);
+            // (A function of namespace std that the file itself writes: clang may have it built in, and give another answer than its body.)
+            if (kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) continue;
+            const Scope& home = p->scopes.data[p->decls.data[named].scope];
+            const PpToken word = home.kind == ScopeKind::Namespace && home.owner != 0 ? tok_at(s, p->decls.data[home.owner].tok) : PpToken{};
+            s->asked_early = s->asked_early || (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("std")) && in_main_file(s, p->decls.data[named].tok));
         }
     }
     s->assert_at = 0;

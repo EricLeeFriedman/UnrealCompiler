@@ -525,6 +525,9 @@ const Value* constant_object_slots(const Sema* s, u32 object, u32* length);
 // Whether `v` is the address of a function that is not null: its `bits` are the function and its instance << 32.
 bool constant_function_address(const Sema* s, const Value& v);
 u32 constant_address_of_variable(const Sema* s, const Value& pointer);
+// What the address `v` in a constant object is of: a function or a variable (or a part of it), `decl` in `inst`, or the function a lambda
+// converts to, by its `closure`. False if `v` is no such address.
+bool constant_address_named(const Sema* s, const Value& v, u32* decl, u32* inst, QualType* closure);
 // A pointer in such an object into a string literal's characters: where in the object it is,
 // the characters (`unit` bytes each, with the zero that ends them) and the element it points at.
 // (Or, where `function` is not 0, a pointer to that function, of instance `function_inst`.)
@@ -548,6 +551,13 @@ bool constant_object_image(Sema* s, const Value& object, u8* out, u64 size, Aren
 // A pointer `v` the evaluator made, given to a pointer of type `to`, that is a variable's
 // address (or an element's or a member's in it): that address, in *out. False if it is not one.
 bool constant_pointer_address(Sema* s, const Value& v, QualType to, ConstString* out);
+// In what a kArgSubobject was written as, a node | its instance << 32: the node gives the place's address, "arr + 1", and does not name the
+// place, "arr[1]".
+constexpr u64 kWrittenAddress = u64{1} << 31;
+// What the element or the member that kArgSubobject `arg` is holds, as a template's argument is read (eval_arg_node).
+bool value_of_place(Sema* s, const TArg& arg, Value* out, Why* why);
+// The address of a variable, or of a part of it, that the constant expression `node` read in `env`, a pointer of type `to`, gives.
+bool constant_address_given(Sema* s, u32 node, Env env, QualType to, ConstString* out);
 // Pointer `v`, the value of the constant expression `node`, moved to the part of its object that the expression's type names where `to` is
 // a pointer to void, which names none. False where that is not known.
 bool constant_pointer_for_void(Sema* s, u32 node, Env env, QualType to, Value* v);
@@ -566,6 +576,7 @@ bool floating_at(Sema* s, u32 tok, double* out);
 // The same for a template's argument, which may be a floating number too; `v` as the argument it is; and argument `in`, a
 // floating number, as a parameter of type `type` holds it (false if either is no floating one).
 bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+void note_lambdas_of_object(Sema* s, u32 object, Env env, u32 first, u32 end);
 TArg arg_of_value(Sema* s, const Value& v);
 bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out);
 bool number_fits(Sema* s, const Value& v, QualType type);

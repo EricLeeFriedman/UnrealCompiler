@@ -54,14 +54,29 @@ u32 find_tag(const Parser* p, u32 decl, bool want_enum) {
     return 0;
 }
 
+// The class or enum `name` in the bases of the class of `scope`, "struct I" where the class has a member I of its own and the base
+// a class I. (A base that depends on a template parameter is not looked in, [temp.dep]/3.)
+static u32 tag_in_bases(Parser* p, u32 scope, u32 name, bool want_enum, u32 depth) {
+    for (u32 l = p->scopes.data[scope].first_link; l != 0 && depth < 32; l = p->links.data[l].next) {
+        const u32 base = p->links.data[l].scope;
+        if (p->links.data[l].dependent || p->scopes.data[base].kind != ScopeKind::Class) continue;
+        const u32* latest = p->names.find((u64{base} << 32) | name);
+        u32 found = latest != nullptr ? find_tag(p, *latest, want_enum) : 0;
+        if (found == 0) found = tag_in_bases(p, base, name, want_enum, depth + 1);
+        if (found != 0) return found;
+    }
+    return 0;
+}
+
 // The class or enum "struct X" names where ordinary lookup finds a function or a variable: in the scopes
-// around, and in the namespaces their using-directives name.
+// around, the bases of the classes among them, and in the namespaces their using-directives name.
 static u32 tag_behind(Parser* p, u32 name, bool want_enum) {
     const u32 from = p->scope;
     u32 found = 0;
     for (u32 sc = from; sc != 0 && found == 0; sc = sc > 1 ? p->scopes.data[sc].parent : 0) {
         const u32* latest = p->names.find((u64{sc} << 32) | name);
         if (latest != nullptr) found = find_tag(p, *latest, want_enum);
+        if (found == 0 && p->scopes.data[sc].kind == ScopeKind::Class) found = tag_in_bases(p, sc, name, want_enum, 0);
         if (found != 0 || p->scopes.data[sc].kind != ScopeKind::Namespace) continue;
         p->scope = sc;
         found = find_tag(p, lookup_unqualified(p, name), want_enum);
@@ -3493,6 +3508,10 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                                                      after.kind == Tok::Comma || after.kind == Tok::RParen || after.kind == Tok::Ellipsis)) {
                     is_type = true;
                     guessed = true;
+                } else if (p->in_type_default && ctx == DeclCtx::TypeOnly && !(n.flags & kNameQualified) && end == n.name_tok + 1 && after.kind != Tok::Less && !p->lang_c) {
+                    is_type = true;
+                    guessed = true;
+                    if (p->tentative == 0) p->late_defaults.push(UnfoundName{n.name_tok, p->scope});
                 }
                 break;
             default: break;
@@ -3637,7 +3656,10 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                     u64 key = (u64{head->scope} << 32) | name;
                     bool hide = decl != 0 && name != 0;
                     if (hide) p->names.put(key, p->decls.data[decl].prev_named);
+                    const bool around = p->in_type_default;
+                    p->in_type_default = true;
                     ok = parse_type_id(p, DeclCtx::TypeOnly);
+                    p->in_type_default = around;
                     if (hide) p->names.put(key, decl);
                     parent_end(p, inner);
                     if (!ok) break;
@@ -4434,6 +4456,16 @@ bool parse_translation_unit_tokens(Parser* p) {
             bump(p);
         }
         p->scope = top_scope;
+    }
+    // ("template <class T = B> struct A {}; struct B {};": the type that is declared by now.)
+    for (; p->late_from < p->late_defaults.count; ++p->late_from) {
+        const UnfoundName late = p->late_defaults.data[p->late_from];
+        const u32 around = p->scope;
+        p->scope = late.scope;
+        const u32 found = lookup_unqualified(p, p->toks.data[late.tok].ident);
+        p->scope = around;
+        const DeclKind kind = found != 0 ? p->decls.data[found].kind : DeclKind::None;
+        if (kind == DeclKind::Class || kind == DeclKind::Enum || kind == DeclKind::Typedef) p->tok_ref.data[late.tok] = found;
     }
     if (at(p, Tok::Eof) && p->error_count == 0) return true;
     if (p->error_count == 0) fail(p, "the declaration could not be parsed");

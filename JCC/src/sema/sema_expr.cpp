@@ -404,10 +404,14 @@ static bool constructor_barred(Typer* t, const OverloadResult& r) {
     return (r.decl != 0 && r.implicit == kImplicitNone && member_access_denied(t, r.decl, 0)) || argument_hidden(t, r);
 }
 
-// Whether `r`, chosen to make an object of class `made` of `from`, is the copy the class does not declare, and that is deleted.
+static bool defaulted_function(Sema* s, u32 fn);
+
+// Whether `r`, chosen to make an object of class `made` of `from`, is the copy the class does not declare, or declares "= default", and that is
+// deleted.
 static bool given_copy_deleted(Typer* t, const OverloadResult& r, QualType made, const Expr& from) {
     Sema* s = t->s;
-    return r.kind == Overload::Chosen && r.implicit == kImplicitCopy && canonical_type(s, from.type).kind == TypeKind::Record &&
+    const bool given = r.implicit == kImplicitCopy || (r.implicit == kImplicitNone && r.decl != 0 && r.converter == 0 && defaulted_function(s, r.decl));
+    return r.kind == Overload::Chosen && given && canonical_type(s, from.type).kind == TypeKind::Record &&
            class_constructible_from(s, canonical(s, made) & ~kQualMask, from, t->in_decltype) == 0;
 }
 
@@ -25449,6 +25453,7 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         const int copied = class_constructible_from(s, self, given.values[0], true);
         if (r.implicit != kImplicitNone || copied == 0) return copied;
     }
+    if (given.count == 1 && !given.lists && given_copy_deleted(t, r, self, given.values[0])) return 0;
     const QualType type = decl_type(s, r.decl, r.inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     if (ft.kind != TypeKind::Function) return -1;

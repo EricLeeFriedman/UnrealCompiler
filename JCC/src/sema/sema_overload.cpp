@@ -7446,13 +7446,20 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
     // (Of an expression it is: the move is there, and where the copy is chosen all the same nothing is told.)
     const bool moves_only = deleted == 1 && can_move && !own_deleted;
     // (An object of the class that is no rvalue, or is const, is copied whether the move is there or not.)
-    const bool copied = !list && (canonical(s, operands[1].type) & ~kQualMask) == self && (operands[1].category == kLvalue || (qt_quals(canonical(s, operands[1].type)) & kQualConst) != 0);
+    // (Of the class or of one derived from it, and alone in braces too.)
+    const bool alone = list && operands[1].list_count == 1 && operands[1].list_items == 0 && operands[1].list_inner == 0 && operands[1].designated == 0;
+    const Expr source = alone ? list_element(s, operands[1]) : list ? Expr{} : operands[1];
+    const Type sc = source.type != 0 && !source.is_list && !is_unresolved(s, source.type) ? canonical_type(s, source.type) : Type{};
+    bool of_class = sc.kind == TypeKind::Record && (canonical(s, source.type) & ~kQualMask) == self;
+    Why source_why = Why::None;
+    if (sc.kind == TypeKind::Record && !of_class && !is_base_of(s, Entity{c.a, c.d}, Entity{sc.a, sc.d}, &of_class, &source_why, 0)) of_class = false;
+    const bool copied = of_class && (source.category == kLvalue || (qt_quals(canonical(s, source.type)) & kQualConst) != 0);
     if (deleted < 0) return out;
     if (moves_only) deleted = 0;
     bool brought_deleted[kBroughtBases] = {};
     for (u32 i = 0; i < brought.count && !constant; ++i) {
         const int state = implicit_assignment_deleted(s, brought.types[i]);
-        if (state != 0 && ((state != 1 && state != 3) || brought.moves[i])) return out;
+        if (state != 0 && state != 1 && state != 3) return out;
         brought_deleted[i] = state != 0;
     }
     Temp temp = temp_begin(&s->scratch);
@@ -7566,7 +7573,7 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
     *told = templates ? AssignmentTold::All : AssignmentTold::Refusal;
     if (out.kind == Overload::Chosen && out.implicit == kImplicitCopy && of == self && deleted != 0) out.kind = Overload::None;
     bool gone = out.kind == Overload::None && out.implicit == kImplicitCopy && of == self;
-    for (u32 i = 0; i < brought.count && of != self; ++i) gone = gone || (brought_deleted[i] && brought.types[i] == of);
+    for (u32 i = 0; i < brought.count && of != self; ++i) gone = gone || (brought_deleted[i] && out.implicit == kImplicitCopy && brought.types[i] == of);
     if (gone) out.kind = Overload::None;
     out.surely_none = all_told && (empty || gone);
     // (Chosen for an object that two constructors make, neither the better: weighed as any conversion is, and ill-formed then.)

@@ -81,7 +81,7 @@ L0:
 
 @"?b@n24@@3UB@1@B" = internal constant [4 x i8] c"\07\00\00\00", align 4
 
-@"?f@n25@@3UF@1@B" = internal constant <{ ptr, [16 x i8] }> <{ ptr getelementptr inbounds (i8, ptr @"?f@n25@@3UF@1@B", i64 12), [16 x i8] c"\04\00\00\00\05\00\00\00\06\00\00\00\0A\00\00\00" }>, align 8
+@"?f@n25@@3UF@1@B" = internal constant <{ ptr, [16 x i8] }> <{ ptr getelementptr (i8, ptr @"?f@n25@@3UF@1@B", i64 12), [16 x i8] c"\04\00\00\00\05\00\00\00\06\00\00\00\0A\00\00\00" }>, align 8
 
 define internal void @"global.init.4"() {
 L0:
@@ -206,13 +206,7 @@ L0:
 
 @"?a@n30@@3UA@1@B" = dso_local constant <{ [8 x i8], ptr }> <{ [8 x i8] c"\09\00\00\00\00\00\00\00", ptr @"?a@n30@@3UA@1@B" }>, align 8
 
-define internal void @"global.init.12"() {
-L0:
-  %t0 = call ptr @"??0U@n31@@QEAA@XZ"(ptr @"?u@n31@@3UU@1@A")
-  ret void
-}
-
-@"?u@n31@@3UU@1@A" = dso_local global [16 x i8] zeroinitializer, align 8
+@"?u@n31@@3UU@1@A" = dso_local global <{ [8 x i8], ptr }> <{ [8 x i8] c"\03\00\00\00\00\00\00\00", ptr @"?u@n31@@3UU@1@A" }>, align 8
 
 @"?v@n31@@3UV@1@A" = dso_local global <{ ptr, ptr, [8 x i8] }> <{ ptr getelementptr inbounds (i8, ptr @"?v@n31@@3UV@1@A", i64 16), ptr getelementptr inbounds (i8, ptr @"?v@n31@@3UV@1@A", i64 24), [8 x i8] c"\02\00\00\00\00\00\00\00" }>, align 8
 
@@ -977,23 +971,6 @@ L0:
 
 $"??0T@n23@@QEAA@PEBU01@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??0U@n31@@QEAA@XZ"(ptr %this) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load ptr, ptr %this.addr, align 8
-  store i32 3, ptr %t2, align 4
-  %t3 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t4 = load ptr, ptr %this.addr, align 8
-  store ptr %t4, ptr %t3, align 8
-  %t5 = load ptr, ptr %this.addr, align 8
-  ret ptr %t5
-}
-
-$"??0U@n31@@QEAA@XZ" = comdat any
-
 define linkonce_odr dso_local ptr @"??0D@n0@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -1643,7 +1620,6 @@ L0:
   call void @"global.init.9"()
   call void @"global.init.10"()
   call void @"global.init.11"()
-  call void @"global.init.12"()
   call void @"??__E?$var@J@n20@@3U?$S@J@0@B@@YAXXZ"()
   ret void
 }

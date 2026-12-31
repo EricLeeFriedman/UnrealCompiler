@@ -15,16 +15,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?rcv@@3AEAY03$$CDHEA" = dso_local constant ptr @"?tb@@3PAHA", align 8
 
-define internal void @"global.init.0"() {
-L0:
-  call void @llvm.memset.p0.i64(ptr align 8 @"?h@@3UH@@A", i8 0, i64 16, i1 false)
-  store ptr @"?tb@@3PAHA", ptr @"?h@@3UH@@A", align 8
-  %t0 = getelementptr inbounds i8, ptr @"?h@@3UH@@A", i64 8
-  store ptr @"?sa@@3PAUS@@A", ptr %t0, align 8
-  ret void
-}
-
-@"?h@@3UH@@A" = dso_local global [16 x i8] zeroinitializer, align 8
+@"?h@@3UH@@A" = dso_local global <{ ptr, ptr }> <{ ptr @"?tb@@3PAHA", ptr @"?sa@@3PAUS@@A" }>, align 8
 
 define dso_local i32 @"?f@@YAHAEAY03$$CBH@Z"(ptr %a0) {
 L0:
@@ -139,19 +130,9 @@ declare dso_local void @_Init_thread_header(ptr)
 
 declare dso_local void @_Init_thread_footer(ptr)
 
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
-
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.32.0" = internal global ptr null, align 8
 
 @"static.32.0.guard" = internal global i32 0, align 4
-
-declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

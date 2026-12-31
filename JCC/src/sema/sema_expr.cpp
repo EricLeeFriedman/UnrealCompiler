@@ -40725,11 +40725,13 @@ static bool check_c_member_value(Sema* s, u32 member, u32 list, u32 value, bool 
     if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete)) {
         // ("{ 5, {} }" gives it nothing.)
         if (braced && p->nodes.data[value].first == 0) return false;
-        // (The lists C's designators were rewritten into carry the outer brace: ".y = 2" and ".y[2] = 1" are never right.)
+        // (The lists C's designators were rewritten into carry the outer brace: ".y = 2" and ".y[2] = 1" are never right. So does the
+        // one made where the braces are left out, "{5, 1, 2, 3}", which is.)
         const bool made = braced && p->nodes.data[value].tok == p->nodes.data[list].tok;
         u32 at = value;  // (the value written, past the lists made for it)
         for (u32 steps = 0; made && steps < 8 && p->nodes.data[at].kind == NodeKind::InitList && p->nodes.data[at].first != 0; ++steps) at = p->nodes.data[at].last;
-        if (!allowed || made) sema_report(s, p->nodes.data[at].tok, DiagSeverity::Error, DiagCode::FlexibleArrayInitialized);
+        const u32 first = p->nodes.data[at].tok;
+        if (!allowed || (made && tok_is(s, first - 1, Tok::Equal))) sema_report(s, first, DiagSeverity::Error, DiagCode::FlexibleArrayInitialized);
         return false;
     }
     if (c.kind == TypeKind::Record) {

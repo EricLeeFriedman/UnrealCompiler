@@ -1,10 +1,12 @@
 name: Random programs
 
 # Random valid C++ programs through our frontend, compared with clang (docs/conformance.md, "Beside clang, outside the
-# suites"). Every night with new seeds, on what is on `main`: too long and too much left to chance for a pull request.
+# suites"), and through our backend, compared with LLVM's (docs/backend-testing.md). Every night with new seeds, on what is
+# on `main`: too long and too much left to chance for a pull request. It starts two hours before the day's release
+# (release.yml), so that a new fault is seen before it goes out.
 on:
   schedule:
-    - cron: "40 9 * * *"
+    - cron: "20 5 * * *"
   workflow_dispatch:
     inputs:
       seconds:
@@ -48,5 +50,50 @@ jobs:
         if: failure()
         with:
           name: random-program-failures
+          path: JCC/failures
+          if-no-files-found: ignore
+
+  # A fault of the optimizer can show in one program of several thousand: more than a pull request's few minutes make.
+  backend:
+    name: Random programs through our backend
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    env:
+      SECONDS_TO_RUN: ${{ inputs.seconds || '2700' }}
+      SEED: ${{ github.run_number }}000000
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build the backend, the frontend and the object runner
+        run: python3 build.py --compiler clang++ --config release --out build --programs jcc-backend,jcc-frontend,jcc-objrun
+      - name: Fetch clang from LLVM's release
+        run: tools/conformance/install_clang.sh "$PWD/llvm"
+      - name: C++ programs of many kinds
+        run: >
+          python3 tests/backend/wide_fuzz.py build/bin/jcc-backend build/bin/jcc-objrun --clang "$PWD/llvm/bin/clang" --work failures/wide
+          --jcc-frontend build/bin/jcc-frontend --backends ours-opt,ours,mixed,ours-on-O2 --seconds "$SECONDS_TO_RUN" --seeds "$SEED" "$(( SEED + 1 ))"
+      - name: C++ programs that throw
+        if: ${{ !cancelled() }}
+        run: >
+          python3 tests/backend/eh_fuzz.py build/bin/jcc-backend build/bin/jcc-objrun --clang "$PWD/llvm/bin/clang" --work failures/eh --optimize
+          --seeds "$SEED" "$(( SEED + 10000 ))"
+      - name: Functions in LLVM IR
+        if: ${{ !cancelled() }}
+        run: >
+          python3 tests/backend/ir_fuzz.py build/bin/jcc-backend build/bin/jcc-objrun --clang "$PWD/llvm/bin/clang" --work failures/ir
+          --seconds 300 --seeds "$SEED" "$(( SEED + 1 ))"
+      - name: Loops over arrays
+        if: ${{ !cancelled() }}
+        run: >
+          python3 tests/backend/loop_fuzz.py build/bin/jcc-backend build/bin/jcc-objrun --clang "$PWD/llvm/bin/clang" --work failures/loops
+          --seconds 300 --seeds "$SEED" "$(( SEED + 1 ))"
+      - name: Programs with __try, __except and __finally
+        if: ${{ !cancelled() }}
+        run: >
+          python3 tests/backend/seh_fuzz.py build/bin/jcc-backend build/bin/jcc-objrun --clang "$PWD/llvm/bin/clang" --work failures/seh
+          --jcc-frontend build/bin/jcc-frontend --seconds 300 --seeds "$SEED" "$(( SEED + 1 ))"
+      - uses: actions/upload-artifact@v4
+        if: failure()
+        with:
+          name: backend-program-failures
           path: JCC/failures
           if-no-files-found: ignore

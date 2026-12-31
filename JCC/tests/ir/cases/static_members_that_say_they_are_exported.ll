@@ -1,10 +1,6 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-$"?a@A@@2HA" = comdat any
-
-@"?a@A@@2HA" = weak_odr dso_local dllexport global i32 0, comdat, align 4
-
 $"?b@A@@2HA" = comdat any
 
 @"?b@A@@2HA" = weak_odr dso_local dllexport global i32 1, comdat, align 4
@@ -16,6 +12,10 @@ $"?c@A@@2HB" = comdat any
 $"?d@A@@2HB" = comdat any
 
 @"?d@A@@2HB" = weak_odr dso_local dllexport constant i32 3, comdat, align 4
+
+$"?a@A@@2HA" = comdat any
+
+@"?a@A@@2HA" = weak_odr dso_local dllexport global i32 0, comdat, align 4
 
 $"?n@C@B@@2HA" = comdat any
 

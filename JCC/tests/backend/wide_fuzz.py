@@ -1282,7 +1282,7 @@ class Program:
 
 # What our frontend does not know in clang 18's headers, by something of the same types.
 STAND_INS = "\n".join(f"#define {a} {b}" for a, b in (
-    ("_mm_cvtsd_ss(a, b)", "_mm_move_ss(a, _mm_castpd_ps(b))"), ("_mm_minpos_epu16(a)", "_mm_abs_epi16(a)"),
+    ("_mm_cvtsd_ss(a, b)", "_mm_move_ss(a, _mm_castpd_ps(clean(b)))"), ("_mm_minpos_epu16(a)", "_mm_abs_epi16(a)"),
     *((f"_mm_{op}_{t}", f"_mm_{to}_{t}") for op, to in (("hadd", "add"), ("hsub", "sub"), ("addsub", "div")) for t in ("ps", "pd")),
     *((f"_mm_crc32_{t}(a, b)", "((a) * 33u + (b))") for t in ("u8", "u16", "u32")),
     *((f"_mm_{op}_{t}(a, b)", f"_mm_{op}i_{t}(a, _mm_cvtsi128_si32(b) & 15)") for op in ("sll", "srl", "sra") for t in ("epi16", "epi32")),

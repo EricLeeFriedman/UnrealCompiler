@@ -1970,6 +1970,8 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             if (!parse_name(p, &n, kNameDeclarator | kNameNoGuess)) return false;
             // ("R r(T(std::begin(a)), 1);" is a variable: no parameter is named so, whatever "a" is inside std.)
             if ((flags & kDeclaratorParam) && (n.flags & kNameQualified)) return fail(p, "a parameter's name cannot be qualified");
+            // ("W w(Fn(&mul<5>));" likewise: no parameter's name has template arguments.)
+            if ((flags & kDeclaratorParam) && (n.flags & kNameHasTemplateArgs)) return fail(p, "a parameter's name cannot have template arguments");
             d->has_name = true;
             d->name = n.name;
             d->name_tok = n.name_tok;
@@ -2449,7 +2451,7 @@ bool constructor_follows(Parser* p, u32 open) {
     if (next.kind == Tok::Identifier && next.reserved != 0) {
         Kw k = kw_of(next);
         return is_builtin_type(k) || at_decl_specifier_keyword(k) || k == Kw::typename_ || k == Kw::decltype_ || k == Kw::auto_ ||
-               k == Kw::declspec || k == Kw::attribute || k == Kw::this_ || k == Kw::atomic_;
+               k == Kw::typeof_ || k == Kw::underlying_type || k == Kw::type_transform || k == Kw::declspec || k == Kw::attribute || k == Kw::this_ || k == Kw::atomic_;
     }
     Mark mark = look_begin(p);
     p->pos = open + 1;

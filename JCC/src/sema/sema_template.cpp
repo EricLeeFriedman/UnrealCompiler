@@ -19,6 +19,8 @@
 
 namespace uc {
 
+static u32 member_class_template_specialization(Sema* s, u32 tmpl, u32 parent);
+
 namespace {
 
 const u32 kMaxParams = 64;
@@ -749,6 +751,8 @@ static bool step_to_offset(Sema* s, Subobject* at, u64 offset, QualType wanted) 
 static bool pointed_place(Sema* s, u32 node, Env env, i64 index, Subobject* at, QualType* type) {
     bool invalid = false;
     if (*type == 0) *type = unevaluated_type(s, node, env, &invalid);
+    if (*type != 0 && !invalid && !is_unresolved(s, *type) && canonical_type(s, *type).kind == TypeKind::Array)
+        *type = type_pointer(s, canonical(s, canonical_type(s, *type).a) | qt_quals(canonical(s, *type)));  // (an array: its first element)
     if (*type == 0 || invalid || is_unresolved(s, *type) || canonical_type(s, *type).kind != TypeKind::Pointer) return false;
     const QualType pointee = canonical(s, canonical_type(s, *type).a) & ~kQualMask;
     ConstString place = {};
@@ -940,12 +944,12 @@ static bool subobject_arg(Sema* s, u32 node, Env env, bool references, TArg* out
         }
         if (object ? !add_past_step(s, &at, by) : !add_element_step(s, &at, by, true)) return false;
     }
-    if (at.count == 0 && (star || kind == NodeKind::Subscript) && references && !address) {
-        // ("*P" and "P[0]": the variable P points to.)
+    if (at.count == 0 && (star || kind == NodeKind::Subscript) && (references || address)) {
+        // ("*P" and "P[0]": the variable P points to. "&*P" and "&P[0]": its address.)
         *out = {};
         out->kind = ArgKind::Value;
         out->reserved = kArgVariable;
-        out->type = at.type & ~kQualMask;
+        out->type = address ? type_pointer(s, at.type) : at.type & ~kQualMask;
         out->value = at.var;
         return true;
     }
@@ -976,8 +980,15 @@ static bool subobject_arg(Sema* s, u32 node, Env env, bool references, TArg* out
 static bool computed_address_arg(Sema* s, u32 node, Env env, TArg* out, QualType type = 0) {
     const NodeKind kind = s->p->nodes.data[node].kind;
     if (kind != NodeKind::Call && kind != NodeKind::Binary && kind != NodeKind::Unary && kind != NodeKind::Conditional &&
-        kind != NodeKind::NamedCast && kind != NodeKind::CStyleCast && kind != NodeKind::Member && kind != NodeKind::Subscript)
+        kind != NodeKind::NamedCast && kind != NodeKind::CStyleCast && kind != NodeKind::Member && kind != NodeKind::Subscript &&
+        kind != NodeKind::Name)
         return false;
+    if (kind == NodeKind::Name) {
+        // ("constexpr const int* p = &om.x;" in a function: a pointer, that is, and no array of the function's own.)
+        const u32 decl = s->p->nodes.data[node].ref;
+        const QualType named = decl != 0 && s->p->decls.data[decl].kind == DeclKind::Var ? decl_type(s, decl, env.inst) : 0;
+        if (named == 0 || is_unresolved(s, named) || canonical_type(s, named).kind != TypeKind::Pointer) return false;
+    }
     Subobject at = {};
     if (!pointed_place(s, node, env, 0, &at, &type)) return false;
     *out = {};
@@ -1005,6 +1016,11 @@ static bool constexpr_pointer_arg(Sema* s, u32 decl, TArg* out) {
     if (own == 0 || is_unresolved(s, own) || canonical_type(s, own).kind != TypeKind::Pointer) return false;
     if (static_variable_arg(s, init, env, out, true)) {
         const Type made = canonical_type(s, out->type);
+        // ("constexpr const Base* b = &d;": the base's part of d, which may be some way into it.)
+        const Type part = canonical_type(s, canonical_type(s, own).a);
+        if (made.kind == TypeKind::Pointer && part.kind == TypeKind::Record && canonical_type(s, made.a).kind == TypeKind::Record &&
+            tag_key(s, part.a) != tag_key(s, canonical_type(s, made.a).a))
+            return computed_address_arg(s, init, env, out, canonical(s, own) & ~kQualMask);
         if (out->reserved != kArgVariable || (made.kind != TypeKind::Pointer && !(made.kind == TypeKind::Array && p->nodes.data[init].kind == NodeKind::Name))) return false;
     } else if ((!subobject_arg(s, init, env, false, out) || canonical_type(s, out->type).kind != TypeKind::Pointer) &&
                !computed_address_arg(s, init, env, out)) {
@@ -1120,7 +1136,12 @@ static bool member_function_variable_arg(Sema* s, const TArg& in, TArg* out) {
     if (n.kind == NodeKind::InitList && n.first != 0 && p->nodes.data[n.first].next == 0) init = n.first;
     if (!function_address_to(s, init, Env{static_cast<u32>(in.value >> 32), var}, canonical(s, member.a) & ~kQualMask, out, 0) || out->kind != ArgKind::Value ||
         out->reserved != kArgFunction) {
-        return false;
+        // (Any other expression, "static_cast<int (B::*)() const>(&D::g)": the function its value is.)
+        Value v = {};
+        Why why = Why::None;
+        if (!decl_value_any(s, var, static_cast<u32>(in.value >> 32), &v, &why)) return false;
+        *out = arg_of_value(s, v);
+        if (out->reserved != kArgFunction) return false;
     }
     // (The variable's type: "int (D::*F)() const = &B::g" holds B's function as a pointer into D.)
     out->type = canonical(s, value) & ~kQualMask;
@@ -2930,6 +2951,21 @@ static u32 member_class_qualifier(Sema* s, u32 member) {
     return c.kind == TypeKind::Record ? c.d : 0;
 }
 
+// Whether the program writes the member template `ti`, of classes or of variables by `kind`, anew for instance `parent` of the class around
+// it: "template <> template <class U> struct A<int>::B {...};".
+static bool written_anew(Sema* s, const TemplateInfo* ti, u32 parent, DeclKind kind) {
+    if (kind == DeclKind::Class) return member_class_template_specialization(s, ti->key, parent) != 0;
+    const Parser* p = s->p;
+    for (u32 x = ti->first_decl; x != 0; x = s->link.data[x]) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.kind != DeclKind::VarTemplate || xd.target == 0 || p->scopes.data[xd.scope].kind != ScopeKind::Class ||
+            xd.parent == p->scopes.data[xd.scope].owner)
+            continue;
+        if (member_template_specialization_inst(s, xd.target) == parent) return true;
+    }
+    return false;
+}
+
 // choose_spec, with no pack element bound.
 static Found choose_spec_here(Sema* s, const TemplateInfo* ti, u32 parent, const TArg* args, u32 count, DeclKind kind, Match* chosen, bool* ambiguous, Why* why) {
     const Parser* p = s->p;
@@ -2948,6 +2984,8 @@ static Found choose_spec_here(Sema* s, const TemplateInfo* ti, u32 parent, const
     // An explicit specialization for exactly these arguments is the definition, and the partial
     // specializations are then not looked at: matching one can instantiate other templates,
     // which must not happen for a specialization that is written out.
+    bool anew = false;
+    bool anew_asked = false;
     for (u32 pass = 0; pass < 2 && n == 0; ++pass) {
         for (u32 spec = ti->first_spec; spec != 0; spec = s->link.data[spec]) {
             if (p->decls.data[spec].kind != kind || has_own_params(s, spec) != (pass == 1)) continue;
@@ -2962,9 +3000,16 @@ static Found choose_spec_here(Sema* s, const TemplateInfo* ti, u32 parent, const
             // (One written outside the class for one instance, "template <> template <> int S<long>::v<int>", is
             // that instance's alone.)
             const Decl& sd = p->decls.data[spec];
+            u32 named = 0;
             if (parent != 0 && p->scopes.data[sd.scope].kind == ScopeKind::Class && sd.parent != p->scopes.data[sd.scope].owner) {
-                const u32 named = kind == DeclKind::Class ? member_class_qualifier(s, spec) : specialized_member_inst(s, spec);
+                named = kind == DeclKind::Class ? member_class_qualifier(s, spec) : specialized_member_inst(s, spec);
                 if (named != 0 && named != parent) continue;
+            }
+            // (The general template's partial specializations are not those of one written anew for this instance, [temp.spec.partial.member]/2.)
+            if (parent != 0 && pass == 1 && named == 0) {
+                if (!anew_asked) anew = written_anew(s, ti, parent, kind);
+                anew_asked = true;
+                if (anew) continue;
             }
             Match m = {};
             Why w = Why::None;
@@ -10330,11 +10375,19 @@ bool read_one_arg(Sema* s, u32 first, u32 end, Env env, TArg* out, Why* why, u32
             }
             return true;
         }
-        if (evaluated && v.type == 0 && v.bits == 0 && v.width == 64 && v.is_unsigned) {
-            // (A null pointer that a function gives, "ap<pick(0)>", is no number: of the type the expression has.)
+        const bool null = v.bits == 0 && v.width == 64 && v.is_unsigned;
+        if (evaluated && v.type == 0 && (null || may_be_narrow(p, *node))) {
+            // (A null pointer that a function gives, "ap<pick(0)>", is no number: of the type the expression has. And so is a number that was
+            // written to a member or an element, "ap<made().s>" of a short, for a parameter declared "auto".)
             bool invalid = false;
             const QualType type = unevaluated_type(s, *node, env, &invalid);
-            if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Pointer) v.type = canonical(s, type) & ~kQualMask;
+            const TypeKind kind = type != 0 && !invalid && !is_unresolved(s, type) ? canonical_type(s, type).kind : TypeKind::None;
+            if (v.bits == 0 && kind == TypeKind::Pointer) {
+                v.type = canonical(s, type) & ~kQualMask;
+                v.width = 64;  // (of a member no initializer names it is a plain 0)
+                v.is_unsigned = true;
+            }
+            if (kind == TypeKind::Builtin || kind == TypeKind::Enum) number_as(s, canonical(s, type) & ~kQualMask, &v);
         }
         if (evaluated) {
             *out = arg_of_value(s, v);

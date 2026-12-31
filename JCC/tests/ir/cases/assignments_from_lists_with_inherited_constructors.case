@@ -1,0 +1,106 @@
+// 'x = {...}' where the class and a base make an object of the list by one inherited constructor, or two constructors
+// are as good.
+namespace n0 {
+struct C0 { int m; C0(int x) : m(x) {} };
+struct C1 : C0 { C1(int x) : C0(x) {} using C0::operator=; C1& operator=(int x) { m = x; return *this; } };
+struct O { int m; O(int x = 4) : m(x) { } O(O&& o) : m(o.m + 2) { } O& operator=(O&& o) { m = o.m + 4; return *this; } };
+struct C3 : virtual C1 { using C1::operator=; using C1::C1; O o; C3(int x) : C1(x) {} };
+template <class T> int f(T& x, T& S) { return requires { x = {S}; } + 2 * requires { x = {static_cast<T&&>(S)}; } + 4 * requires { x = S; } + 8 * requires { x = {3}; } + 16 * requires { x = {T(3)}; }; }
+int run() { C3 a(1), b(2); return f(a, b); }
+}
+namespace n1 {
+struct O { int m; O(int x = 4) : m(x) { } O(O&& o) : m(o.m + 2) { } O& operator=(O&& o) { m = o.m + 4; return *this; } };
+struct C0 { O m; C0(int x) : m(x) {} };
+struct C1 : C0 { C1(int x) : C0(x) {} using C0::operator=; C1& operator=(int x) { return *this; } };
+struct C3 : virtual C1 { using C1::operator=; using C1::C1; int o; C3(int x) : C1(x) {} };
+template <class T> int f(T& x, T& S) { return requires { x = {S}; } + 2 * requires { x = {static_cast<T&&>(S)}; } + 4 * requires { x = S; } + 8 * requires { x = {3}; } + 16 * requires { x = {T(3)}; }; }
+int run() { C3 a(1), b(2); return f(a, b); }
+}
+namespace n2 {
+struct C0 { int m; C0(int x) : m(x) {} C0(int, int) : m(9) {} };
+struct C1 : C0 { using C0::C0; int k; };
+struct C2 : C0 { using C0::C0; using C0::operator=; int k; };
+struct C3 : virtual C0 { using C0::C0; using C0::operator=; int k; };
+struct P { int m; P(int x) : m(x) {} P(const P&) {} P& operator=(P&& o) { return *this; } };
+struct C4 : C0 { using C0::C0; using C0::operator=; P k{3}; };
+struct C5 : C0 { using C0::C0; using C0::operator=; const int k = 3; };
+template <class T> int f(T& x) { return requires { x = {4}; } + 2 * requires { x = {4, 5}; }  + 4 * requires { x = 4; } + 8 * requires { x = {}; }; }
+int run() { C1 a(1); C2 b(1); C3 c(1); C4 d(1); C5 e(1); return f(a) + 16 * f(b) + 256 * f(c) + 4096 * f(d) + 65536 * f(e); }
+}
+namespace n3 {
+struct O { int m; O(int x = 4) : m(x) { } O(O&& o) : m(o.m + 2) { } O& operator=(O&& o) { m = o.m + 4; return *this; } };
+struct C0 { O m; C0(int x) : m(x) {} C0(int, int) : m(9) {} };
+struct C1 : C0 { using C0::C0; int k; };
+struct C2 : C0 { using C0::C0; using C0::operator=; int k; };
+struct C3 : virtual C0 { using C0::C0; using C0::operator=; int k; };
+struct C4 : C0 { using C0::C0; using C0::operator=; C4(const C4&) = default; int k; };
+struct C5 : C0 { using C0::C0; using C0::operator=; ~C5() {} };
+template <class T> int f(T& x) { return requires { x = {4}; } + 2 * requires { x = {4, 5}; }  + 4 * requires { x = 4; } + 8 * requires { x = {}; }; }
+int run() { C1 a(1); C2 b(1); C3 c(1); C4 d(1); C5 e(1); return f(a) + 16 * f(b) + 256 * f(c) + 4096 * f(d) + 65536 * f(e); }
+}
+namespace n4 {
+struct C0 { int m; C0(int x) : m(x) {} C0& operator=(const C0&) = default; };
+struct C1 : virtual C0 { using C0::C0; using C0::operator=; int k; };
+template <class T> int f(T& x) { return requires { x = {}; } + 2 * requires { x = {{}}; }; }
+int run() { C1 a(1); C0 b(1); return f(a) + 4 * f(b); }
+}
+namespace n5 {
+struct O { int m; O(int x = 4) : m(x) { } O(O&& o) : m(o.m + 2) { } O& operator=(O&& o) { m = o.m + 4; return *this; } };
+struct C1 { int f1; C1(int x) : f1(x) {} C1& operator=(const C1&) = default; C1& operator=(int x) { f1 = 77; return *this; } C1(int x, int y) : f1(x * y) {} C1(const C1&) = default; C1& operator=(C1&&) = default; };
+struct C2 : C1 { O f2; using C1::operator=; virtual ~C2() = default; using C1::C1; };
+template <class T> int f(T& x) { return requires { x = {3, 4}; } + 2 * requires { x = {3}; } + 4 * requires { x = 3; } + 8 * requires { x = {'c'}; }; }
+int run() { C2 x(1); return f(x); }
+}
+namespace n6 {
+struct C0 { int m; C0(int x) : m(1) {} C0(char x, ...) : m(2) {} };
+struct C1 : C0 { using C0::C0; };
+struct C2 : virtual C0 { using C0::C0; C2() = default; };
+template <class T> void nop();
+void take(C0) {}
+void take2(C2) {}
+void t1(C1) {}
+template <class T> int f() { return requires { take2(T()); } + 2 * requires { C2(T()); } + 4 * __is_convertible(T, C2) + 8 * requires { t1(T()); } + 16 * requires { static_cast<C1>(T()); } + 32 * requires(C1& c) { c = T(); } + 64 * requires(C2& c) { c = T(); }; }
+int run() { return f<float>(); }
+}
+namespace n7 {
+struct C0 { int m; C0(int x) : m(x) {} C0(char x, ...) : m(x) {} C0& operator=(C0&&) = default; C0& operator=(const C0&) = default; };
+struct C1 : virtual C0 { using C0::C0; C1& operator=(const C1&) = delete; using C0::operator=; C1& operator=(C1&&) = default; C1() = default; };
+template <class T> int f(T& x) { return requires { x = 2.5f; } + 2 * requires { x = 2; } + 4 * requires { x = {2}; } + 8 * requires { x = {2.5f}; } + 16 * requires { x = 'c'; }; }
+int run() { C1 x(1); return f(x); }
+}
+namespace n8 {
+struct O { int m; O(int x = 4) : m(x) { } O(O&& o) : m(o.m + 2) { } O& operator=(O&& o) { m = o.m + 4; return *this; } };
+struct C0 { O m; C0(int x) : m(x) {} C0(int, int) : m(2) {} C0(const C0&) = default; C0(C0&&) = default; };
+struct C2 : C0 { using C0::C0; int k; C2(char x, ...) : C0(x) {} using C0::operator=; };
+template <class T> int f(T& x) { return requires { x = {3, 4}; } + 2 * requires { x = {3}; } + 4 * requires { x = 3; } + 8 * requires { x = {'c'}; }; }
+int run() { C2 x(1); C0 y(1); return f(x) + 16 * f(y); }
+}
+namespace n9 {
+struct O { int m; O(int x = 4) : m(x) { } O(O&& o) : m(o.m + 2) { } O& operator=(O&& o) { m = o.m + 4; return *this; } };
+struct C1 { int m; C1(int x) : m(x) {} C1(int, int) : m(2) {} };
+struct C2 : C1 { using C1::C1; O k; using C1::operator=; };
+struct C3 : C1 { using C1::C1; O k; using C1::operator=; ~C3() {} };
+template <class T> int f(T& x) { return requires { x = {3, 4}; } + 2 * requires { x = {3}; } + 4 * requires { x = 3; } + 8 * requires { x = {'c'}; }; }
+int run() { C2 x(1); C3 y(1); return f(x) + 16 * f(y); }
+}
+namespace n10 {
+struct C0 { C0(int x) {} C0(C0&&) = default; C0& operator=(const C0&) = default; C0(char x, ...) {} C0(const C0&) = default; };
+struct C1 : virtual C0 { C1(int x) : C0(x + 1) {} };
+struct C2 : C1 { using C1::C1; C2(int x) : C0(x + 1), C1(x) {} C2() = default; };
+int run() { return __is_assignable(C2&, float); }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    h = h * 31 + n6::run();
+    h = h * 31 + n7::run();
+    h = h * 31 + n8::run();
+    h = h * 31 + n9::run();
+    h = h * 31 + n10::run();
+    return static_cast<int>(h);
+}

@@ -1,0 +1,37 @@
+// A function pointer given to an array, a member or a "new" is what it holds by then, not what it was made with; and a pointer to an object
+// of a class that a function gives moves by whole objects as a template's argument too.
+using Fn = int (*)(int);
+constexpr int triple(int x) { return x * 3; }
+constexpr int see(Fn f) { return f != nullptr ? f(6) : -1; }
+struct Held {
+    Fn f;
+};
+constexpr int cleared() {
+    Fn x = triple;
+    x = nullptr;
+    Fn* made = new Fn[2]{triple, x};
+    int r = see(made[1]) == -1 ? 1 : 0;
+    delete[] made;
+    Held one{x};
+    Held two[2] = {{triple}, {x}};
+    if (see(one.f) == -1) r += 2;
+    if (see(two[1].f) == -1) r += 4;
+    if (see(two[0].f) == 18) r += 8;
+    return r;
+}
+struct S {
+    int m;
+    int a[2];
+};
+constexpr S constants[2] = {{1, {2, 3}}, {2, {3, 4}}};
+S variables[2];
+constexpr const S* pick(int n) { return n == 0 ? variables : n == 1 ? constants : nullptr; }
+template <const S* P>
+int second() {
+    constexpr bool same = P == constants + 1;
+    return same ? P->m : -1;
+}
+int run() {
+    constexpr int r = cleared();
+    return r * 10 + second<pick(1) + 1>();
+}

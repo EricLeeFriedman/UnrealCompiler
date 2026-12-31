@@ -216,7 +216,11 @@ jobs:
   # The public test suites (tests/conformance, docs/conformance.md): no test in
   # tests/conformance/baseline may stop passing.
   conformance:
-    name: Conformance suites
+    name: Conformance suites (${{ matrix.part }})
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [C, C++]
     needs: changes
     if: needs.changes.outputs.build == 'true'
     runs-on: ubuntu-24.04
@@ -232,68 +236,69 @@ jobs:
       - name: Fetch the suites at their pinned commits
         run: python3 tests/conformance/conformance.py fetch --cache ~/conformance-cache
       - name: GCC torture
+        if: always() && matrix.part == 'C'
         run: |
           python3 tests/conformance/conformance.py run torture --cache ~/conformance-cache --jcc-frontend build/bin/jcc-frontend --out torture.json
           python3 tests/conformance/conformance.py check torture.json
       - name: llvm-test-suite SingleSource
-        if: always()
+        if: always() && matrix.part == 'C'
         run: |
           python3 tests/conformance/conformance.py run singlesource --cache ~/conformance-cache --jcc-frontend build/bin/jcc-frontend --out singlesource.json
           python3 tests/conformance/conformance.py check singlesource.json
       - name: llvm-test-suite MultiSource
-        if: always()
+        if: always() && matrix.part == 'C'
         run: |
           python3 tests/conformance/conformance.py run multisource --cache ~/conformance-cache --jcc-frontend build/bin/jcc-frontend --out multisource.json
           python3 tests/conformance/conformance.py check multisource.json
       - name: llvm-test-suite MultiSource C++
-        if: always()
+        if: always() && matrix.part == 'C'
         run: |
           python3 tests/conformance/conformance.py run multisource-cxx --cache ~/conformance-cache --jcc-frontend build/bin/jcc-frontend --out multisource-cxx.json
           python3 tests/conformance/conformance.py check multisource-cxx.json
       - name: clang -verify
-        if: always()
+        if: always() && matrix.part == 'C++'
         run: |
           python3 tests/conformance/conformance.py run clang-verify --cache ~/conformance-cache --jcc-frontend build/bin/jcc-frontend --out clang-verify.json
           python3 tests/conformance/conformance.py check clang-verify.json
       - name: clang, valid code compiled
-        if: always()
+        if: always() && matrix.part == 'C++'
         run: |
           python3 tests/conformance/conformance.py run clang-accept --cache ~/conformance-cache --jcc-frontend build/bin/jcc-frontend --out clang-accept.json
           python3 tests/conformance/conformance.py check clang-accept.json
       - name: clang, more valid code compiled
-        if: always()
+        if: always() && matrix.part == 'C++'
         run: |
           python3 tests/conformance/conformance.py run clang-valid --cache ~/conformance-cache --jcc-frontend build/bin/jcc-frontend --out clang-valid.json
           python3 tests/conformance/conformance.py check clang-valid.json
       - name: LLVM's other test programs compiled
-        if: always()
+        if: always() && matrix.part == 'C++'
         run: |
           python3 tests/conformance/conformance.py run programs --cache ~/conformance-cache --jcc-frontend build/bin/jcc-frontend --out programs.json
           python3 tests/conformance/conformance.py check programs.json
       - name: libc++'s own tests
-        if: always()
+        if: always() && matrix.part == 'C++'
         run: |
           python3 tests/conformance/conformance.py run libcxx --cache ~/conformance-cache --jcc-frontend build/bin/jcc-frontend --out libcxx.json
           python3 tests/conformance/conformance.py check libcxx.json
       - name: GCC g++.dg, programs that run
-        if: always()
+        if: always() && matrix.part == 'C++'
         run: |
           python3 tests/conformance/conformance.py run gxx-run --cache ~/conformance-cache --jcc-frontend build/bin/jcc-frontend --out gxx-run.json
           python3 tests/conformance/conformance.py check gxx-run.json
       - name: GCC g++.dg, valid code compiled
-        if: always()
+        if: always() && matrix.part == 'C++'
         run: |
           python3 tests/conformance/conformance.py run gxx-accept --cache ~/conformance-cache --jcc-frontend build/bin/jcc-frontend --out gxx-accept.json
           python3 tests/conformance/conformance.py check gxx-accept.json
       - name: GCC g++.dg, errors
-        if: always()
+        if: always() && matrix.part == 'C++'
         run: |
           python3 tests/conformance/conformance.py run gxx-errors --cache ~/conformance-cache --jcc-frontend build/bin/jcc-frontend --out gxx-errors.json
           python3 tests/conformance/conformance.py check gxx-errors.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: conformance-results
+          name: conformance-results-${{ strategy.job-index }}
           path: "JCC/*.json"
 
   # The backend's suites (docs/backend-testing.md): each module is compiled to a Windows object by a

@@ -62,6 +62,7 @@ HOST_TRIPLE = "x86_64-pc-linux-gnu"
 # Cases that cannot match off Windows, and why. Their failures are printed but not counted, so
 # the modules can still be written there; Windows still checks them in full.
 HOST_DIFFERENCES = {
+    "static_inline_members_in_the_order_they_start": "only for Windows does clang start the members of an integer type first",
     "closures_holding_what_constructor_templates_take": "catching needs the Windows runtime",
     "thrown_local_variables_are_moved": "catching needs the Windows runtime",
     "addresses_in_a_function_that_handles_exceptions_are_formed_in_the_entry_block": "catching needs the Windows runtime",

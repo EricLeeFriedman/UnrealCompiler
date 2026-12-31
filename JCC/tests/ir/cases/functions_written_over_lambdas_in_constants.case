@@ -1,0 +1,53 @@
+// A function pointer made from a lambda holds another function once one is written to it, through a reference too.
+using Fn = int (*)(int);
+template <int K>
+constexpr int mul(int x) {
+    return x * K;
+}
+template <class K>
+constexpr void swap_them(K& a, K& b) {
+    K t = static_cast<K&&>(a);
+    a = static_cast<K&&>(b);
+    b = t;
+}
+template <class K>
+constexpr const K& pick(bool c, const K& a, const K& b) {
+    return c ? a : b;
+}
+constexpr void set(Fn& a, Fn b) { a = b; }
+struct W {
+    Fn a;
+    Fn b[2]{};
+};
+
+constexpr int swapped() {
+    Fn a = mul<3>, b = static_cast<Fn>([](int x) { return x * x; });
+    swap_them(a, b);
+    return a(5) * 10 + b(5);
+}
+constexpr int written() {
+    W w{static_cast<Fn>([](int x) { return x * x; })};
+    Fn q = w.a;
+    set(w.a, mul<3>);
+    set(q, nullptr);
+    [](Fn& a, Fn b) { a = b; }(w.b[1], w.a);
+    return w.a(5) + (q == nullptr) * 100 + w.b[1](7) + (w.b[0] == nullptr) * 200;
+}
+constexpr int picked(int n) {
+    Fn y = nullptr;
+    Fn z = pick(n % 2, y, static_cast<Fn>([](int x) { return x * x; }));
+    return z ? z(3) : 2;
+}
+constexpr int see(Fn f) { return f ? f(6) : 1; }
+constexpr int see(const char* s) { return s ? 3 : 4; }
+template <auto V>
+int seen() {
+    return see(V);
+}
+constexpr W cleared() {
+    W w{mul<3>};
+    w.a = nullptr;
+    return w;
+}
+
+int run() { return sizeof(char[swapped()]) + sizeof(char[written()]) * 3 + sizeof(char[picked(1)]) + sizeof(char[picked(2)]) * 10 + seen<cleared().a>(); }

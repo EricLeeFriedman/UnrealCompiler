@@ -9530,20 +9530,25 @@ static bool qualified_member_class(Typer* t, const Node& n, u32 after, Entity* c
     u32 start = member_qualifier_start(s, after);
     // ("p->template V<T>::k()".)
     if (start < after - 1 && kw_at(s, start) == Kw::template_) ++start;
-    const u32 before = start >= 2 && kw_at(s, start - 1) == Kw::template_ ? start - 2 : start - 1;
+    u32 before = start >= 2 && kw_at(s, start - 1) == Kw::template_ ? start - 2 : start - 1;
+    // ("p->::N::A::f()": looked up from the outermost namespace, whatever the class has of those names.)
+    const bool global = start >= 2 && tok_is(s, before, Tok::ColonColon);
+    if (global) --before;
     if (start >= after - 1 || !(tok_is(s, before, Tok::Arrow) || tok_is(s, before, Tok::Period))) return false;
     if (!object_class(t, n.first, n.op == static_cast<u16>(Tok::Arrow), cls, quals, category, depth)) return false;
     QualType qualifier = 0;
     bool is_namespace = false;
     Why qualifier_why = Why::None;
-    if (start + 1 == after - 1) {
+    if (global) {
+        --start;
+    } else if (start + 1 == after - 1) {
         // (A name of the function's own, which the parser found, hides those of the class and namespace around it.)
         const u32 ident = tok_at(s, start).ident;
         qualifier = s->p->tok_ref.data[start] != 0 ? class_or_base_named(s, *cls, ident) : object_qualifier_named(t, *cls, ident);
     }
     // ("p->Alias::Base::f()": the parser looks up no name after "." or "->", so the first is found as one name is, and each
     // after it in the class before.)
-    if (qualifier == 0 && start + 1 < after - 1) qualifier = member_qualifier_walked(t, *cls, start, after - 1);
+    if (!global && qualifier == 0 && start + 1 < after - 1) qualifier = member_qualifier_walked(t, *cls, start, after - 1);
     if (qualifier == 0 && !read_qualifier(s, start, after - 1, t->env, &qualifier, &is_namespace, &qualifier_why)) {
         // "this->V<T>::k()" in V itself: its own name with arguments, which no base brings in, is the object's class.
         // (With the arguments it has: "p->W<char>::s" in a W<int> names another class.)

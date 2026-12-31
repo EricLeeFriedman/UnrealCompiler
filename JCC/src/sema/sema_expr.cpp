@@ -397,6 +397,12 @@ static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType
 static bool report_given_base(Typer* t, u32 tok, const Expr& value, QualType to, bool direct);
 static void report_deleted_callee(Typer* t, u32 tok, u32 fn, u32 inst);
 static void check_variable_instance(Typer* t, u32 pattern, u32 inst, u32 depth);
+// Whether the instance is of a function template of a namespace: its body is one no explicit instantiation of a class leaves out.
+static bool of_namespace_function_template(Sema* s, u32 inst) {
+    const u32 tmpl = s->insts.data[inst].tmpl;
+    return tmpl != 0 && s->p->decls.data[tmpl].kind == DeclKind::FunctionTemplate && s->p->scopes.data[s->p->decls.data[tmpl].scope].kind == ScopeKind::Namespace;
+}
+
 static bool typed_for_code(const Typer* t);
 static bool only_member_functions(Sema* s, u32 found);
 // Whether functions `a` and `b` take the same: "f(int)" and "f(const int)" do. (Told by their types, or not at all.)
@@ -6481,10 +6487,10 @@ static bool resolve_name_of(Typer* t, const Node& n, u32* decl, u32* inst) {
                     if (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef ||
                         c.kind == TypeKind::Array || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Function) {
                         t->invalid = true;
-                        // (In a constant of an instance, "static const int v = T::value;" of a T that is int: said, as a missing member is.
-                        // Not in a body, which may be one an explicit instantiation leaves out.)
+                        // (In a constant of an instance or a function template's body, "return T::value;" of a T that is int: said, as a missing
+                        // member is. Not in a member's body, which may be one an explicit instantiation leaves out.)
                         if (t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) && !t->judging && !t->in_template && s->unevaluated == 0 && !s->p->lang_c &&
-                            s->typing_variables != 0 && (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer) && !in_pack_expansion(s, n.tok))
+                            (s->typing_variables != 0 || of_namespace_function_template(s, t->body_inst)) && (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer) && !in_pack_expansion(s, n.tok))
                             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::QualifierHasNoMembers);
                     }
                     return false;

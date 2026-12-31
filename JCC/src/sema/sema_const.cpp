@@ -6604,7 +6604,9 @@ static bool returned_as_declared(Eval* e, u32 node, Value* result, u32 depth) {
     const TypeKind held = result->type != 0 ? canonical_type(s, result->type).kind : TypeKind::Builtin;
     bool number = !record && result->width != 0 && result->object == 0 && e->cells != nullptr && (held == TypeKind::Builtin || held == TypeKind::Enum);
     const bool pointer = !record && result->object != 0 && held == TypeKind::Pointer;
-    if (!record && !number && !pointer) return true;
+    // ("return "abc";" of a function that returns a class made from it: the characters have no type of their own here.)
+    const bool text = !record && result->object != 0 && result->type == 0;
+    if (!record && !number && !pointer && !text) return true;
     if (e->closure == 0) fn_type = decl_type(s, e->env.of, e->env.inst);
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type)
                         ? e->closure != 0 ? canonical_type(s, fn_type) : conversion_gives(s, e->env.of, e->env.inst, canonical_type(s, fn_type))
@@ -6623,6 +6625,17 @@ static bool returned_as_declared(Eval* e, u32 node, Value* result, u32 depth) {
         return scalar_value(e, given, node, returned, false, result, depth + 1);
     }
     if (to != TypeKind::Record) return true;
+    if (text) {
+        bool invalid = false;
+        const QualType named = unevaluated_type(s, node, e->env, &invalid);
+        const TypeKind of = named != 0 && !invalid && !is_unresolved(s, named) ? canonical_type(s, named).kind : TypeKind::None;
+        if (of != TypeKind::Array && of != TypeKind::Pointer) return true;
+        Value given = *result;
+        Expr typed = value_expr(s, given);
+        typed.type = named;
+        typed.category = kLvalue;
+        return construct(e, returned, &given, &typed, 1, result, depth + 1);
+    }
     if (record && returned == (canonical(s, result->type) & ~kQualMask)) {
         return !has_own_life(s, returned) || returned_object(e, node, result, depth);
     }

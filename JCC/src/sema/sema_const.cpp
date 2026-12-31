@@ -209,6 +209,7 @@ struct Eval {
     bool by_name;               // the call about to be made names the function's class, "B::f()": that one, though it is virtual
     // The member place_of or eval_member was last asked for: how wide, if it is a bit-field (else 0), and of what type.
     u32 member_bits;
+    u32 built_in;     // the last binary expression with no value whose operands are of no class: it is of none either
     QualType member_type;
     bool run_time;  // "is_constant_evaluated()" is false: of a variable's initializer that is no constant one, worked out all the same (ir_emit.cpp's
                     // constant_value_text). Not in what is a constant expression by itself in it, a consteval function's call, say
@@ -18026,7 +18027,10 @@ static bool names_without_reading(Eval* e, u32 node, u32 depth) {
 
 static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
-    if (node == 0 || depth > 256) return fail(e, Why::Constant);
+    if (node == 0 || depth > 256) {
+        e->built_in = node;  // (nor is it asked of what an expression this deep is)
+        return fail(e, Why::Constant);
+    }
     const Node n = s->p->nodes.data[node];
     switch (n.kind) {
         case NodeKind::Pack: {
@@ -18326,9 +18330,11 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                         return true;
                     }
                     makes = plain.why != Why::Substitution && plain.why != Why::Dependent && plain.why != Why::Template &&
-                            (class_operand(e, n.first) || class_operand(e, right));
+                            ((plain.built_in != n.first && class_operand(e, n.first)) || class_operand(e, right));
                     if (!makes) {
                         *e = plain;
+                        // (Told once: a sum of thousands of terms asks at each of them.)
+                        if (plain.why != Why::Substitution && plain.why != Why::Dependent && plain.why != Why::Template) e->built_in = node;
                         return false;
                     }
                 }

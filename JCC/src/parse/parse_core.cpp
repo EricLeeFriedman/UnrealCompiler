@@ -680,6 +680,16 @@ void parse_token_error_place(Parser* p, u32 tok, Str* file, u32* line) {
     else parse_token_use(p, tok, file, line);
 }
 
+Str parse_token_macro_name(Parser* p, u32 tok) {
+    const PpCall* call = tok < p->toks.count && !parse_token_is_argument(p, tok) ? token_macro_call(p, tok) : nullptr;
+    u32 column = 0;
+    if (call == nullptr || !pp_column(p->pp, call->loc, &column) || column == 0) return {};
+    const Str line = pp_line_text(p->pp, call->loc);
+    u64 end = column - 1;
+    while (end < line.len && (line.data[end] == '_' || (line.data[end] >= '0' && line.data[end] <= '9') || ((line.data[end] | 32) >= 'a' && (line.data[end] | 32) <= 'z'))) ++end;
+    return end > column - 1 ? Str{line.data + column - 1, end - (column - 1)} : Str{};
+}
+
 u32 parse_token_error_loc(const Parser* p, u32 tok) { return parse_token_is_argument(p, tok) ? p->toks.data[tok].loc : token_use_loc(p, tok); }
 
 Str parse_token_use_file(const Parser* p, u32 tok, u32* near) { return tok < p->toks.count ? pp_presumed_file(p->pp, token_use_loc(p, tok), near) : Str{}; }

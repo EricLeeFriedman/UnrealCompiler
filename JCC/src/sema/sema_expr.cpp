@@ -14979,7 +14979,7 @@ static QualType bare_type(Sema* s, QualType type, u32 depth) {
     const Type c = canonical_type(s, plain);
     if (depth > 8) return plain;
     if (c.kind == TypeKind::Array) return type_pointer(s, bare_type(s, c.a, depth + 1));
-    if (c.kind == TypeKind::Pointer) return type_pointer(s, bare_type(s, c.a, depth + 1));
+    if (c.kind == TypeKind::Pointer) return type_pointer(s, bare_type(s, c.a, depth + 1), c.flags & kPointerWidth);
     if (c.kind == TypeKind::MemberPointer) return type_member_pointer(s, bare_type(s, c.a, depth + 1), c.b);
     if (c.kind == TypeKind::Function) return type_without_noexcept(s, plain);
     return plain;
@@ -14993,6 +14993,8 @@ static bool pointers_meet(Sema* s, QualType a, QualType b) {
     const Type x = canonical_type(s, one);
     const Type y = canonical_type(s, two);
     if (x.kind != y.kind || (x.kind != TypeKind::Pointer && x.kind != TypeKind::MemberPointer)) return true;
+    // (One of 32 bits and one of 64, or widened otherwise.)
+    if (x.kind == TypeKind::Pointer && canonical(s, x.a) == canonical(s, y.a)) return true;
     // (Pointers to members: to the same member type, "noexcept" or not, in classes one of which derives from the other.)
     if (x.kind == TypeKind::MemberPointer && bare_type(s, x.a, 0) != bare_type(s, y.a, 0)) return false;
     const QualType left = x.kind == TypeKind::Pointer ? x.a : x.b;
@@ -15052,8 +15054,11 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
             bad = apart(a) || apart(b) || (address(a) ? a != Scalar::Object || b != Scalar::Integer : !number(b));
             break;
         case Tok::Minus:
-            bad = apart(a) || apart(b) || (address(b) && (a != Scalar::Object || b != Scalar::Object || bare_type(s, operands[0].type, 0) != bare_type(s, operands[1].type, 0))) ||
-                  (address(a) && !address(b) && (a != Scalar::Object || b != Scalar::Integer));
+            bad =
+                apart(a) || apart(b) ||
+                (address(b) && (a != Scalar::Object || b != Scalar::Object ||
+                                bare_type(s, canonical_type(s, operands[0].type).a, 0) != bare_type(s, canonical_type(s, operands[1].type).a, 0))) ||
+                (address(a) && !address(b) && (a != Scalar::Object || b != Scalar::Integer));
             break;
         case Tok::EqualEqual: case Tok::ExclaimEqual: case Tok::Less: case Tok::Greater: case Tok::LessEqual: case Tok::GreaterEqual: {
             // (C++: errors. C only warns.)

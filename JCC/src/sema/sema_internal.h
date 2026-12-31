@@ -17,7 +17,9 @@ UC_ASSERT_PLAIN_DATA(Env);
 // ---- types (sema_types.cpp) -----------------------------------------------------------------
 
 QualType type_builtin(Sema* s, Builtin b);
-QualType type_pointer(Sema* s, QualType pointee);
+// (`width`: kTypePointer32 and kTypePointerUnsigned, of the pointer.)
+QualType type_pointer(Sema* s, QualType pointee, u16 width = 0);
+constexpr u16 kPointerWidth = kTypePointer32 | kTypePointerUnsigned;
 QualType type_reference(Sema* s, QualType referee, bool rvalue);
 QualType type_member_pointer(Sema* s, QualType pointee, QualType cls);
 bool same_but_qualifiers(const Sema* s, QualType from, QualType to);  // (but for qualifiers, an array element's too)

@@ -78,6 +78,8 @@ enum : u16 {
     kTypeVectorcall = 1 << 10,  // Function: __vectorcall, a calling convention of its own (the others are one on x64)
     kTypeNoexcept = 1 << 8,    // Function: noexcept, noexcept(true), throw() (part of the type from C++17)
     kTypeNoexceptParam = 1 << 9,  // Function: noexcept(E) of a template value parameter E (d), whose value is not known
+    kTypePointer32 = 1 << 11,  // Pointer: __ptr32, of 4 bytes
+    kTypePointerUnsigned = 1 << 12,  // ... and __uptr: widened with zeros, not with its sign
     kTypeVariable = 1 << 7,    // Array, in C: a variable-length array, b the node of its bound, which is
                                //   evaluated where it is declared
     kTypeUnresolvedPart = 1 << 15,  // an Unresolved type, or a parameter without an argument, is part of it

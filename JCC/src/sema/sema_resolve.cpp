@@ -2122,8 +2122,8 @@ void skip_declarator_id(Reader* r) {
                     const PpToken& x = tok_at(s, sub.pos);
                     Kw xk = kw_of(x);
                     u32 cls_end = 0;
-                    if (x.kind == Tok::Star || x.kind == Tok::Amp || x.kind == Tok::AmpAmp || xk == Kw::const_ || xk == Kw::volatile_ || xk == Kw::restrict_ || xk == Kw::unaligned ||
-                        xk == Kw::ptr32 || xk == Kw::ptr64) {
+                    if (x.kind == Tok::Star || x.kind == Tok::Amp || x.kind == Tok::AmpAmp || xk == Kw::const_ || xk == Kw::volatile_ ||
+                        xk == Kw::restrict_ || xk == Kw::unaligned || xk == Kw::ptr32 || xk == Kw::ptr64 || xk == Kw::sptr || xk == Kw::uptr) {
                         ++sub.pos;
                     } else if ((x.kind == Tok::Identifier || x.kind == Tok::ColonColon) && member_pointer_at(&sub, &cls_end, &sub.pos)) {
                         continue;  // ("operator int A::*()")
@@ -2229,7 +2229,8 @@ bool is_grouping(Reader* r) {
     return false;
 }
 
-u32 read_pointer_quals(Reader* r) {
+// (`width`: where __ptr32 may be, the flags of the pointer it makes, see type_pointer.)
+u32 read_pointer_quals(Reader* r, u16* width = nullptr) {
     Sema* s = r->s;
     u32 quals = 0;
     while (r->pos < r->end) {
@@ -2242,7 +2243,11 @@ u32 read_pointer_quals(Reader* r) {
             quals |= kQualRestrict;
         } else if (k == Kw::atomic_ && !tok_is(s, r->pos + 1, Tok::LParen)) {
             quals |= kQualAtomic;  // ("int* _Atomic p")
-        } else if (k == Kw::ptr32 || k == Kw::ptr64 || k == Kw::unaligned || k == Kw::sptr || k == Kw::uptr || is_calling_convention(k)) {
+        } else if (k == Kw::ptr32) {
+            if (width != nullptr) *width |= kTypePointer32;
+        } else if (k == Kw::uptr) {
+            if (width != nullptr) *width |= kTypePointerUnsigned;
+        } else if (k == Kw::ptr64 || k == Kw::unaligned || k == Kw::sptr || is_calling_convention(k)) {
         } else if (k == Kw::declspec || k == Kw::attribute ||
                    (tok_is(s, r->pos, Tok::LSquare) && r->pos + 1 < r->end && tok_is(s, r->pos + 1, Tok::LSquare))) {
             r->pos = skip_attribute(s, r->pos, r->end);
@@ -2551,8 +2556,9 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 read_pointer_quals(r);
                 continue;
             }
-            base = type_pointer(s, base);
-            base = add_quals(s, base, read_pointer_quals(r));
+            u16 width = 0;
+            const u32 quals = read_pointer_quals(r, &width);
+            base = add_quals(s, type_pointer(s, base, width & kTypePointer32 ? width : u16{0}), quals);
             continue;
         }
         if (tok.kind == Tok::Amp || tok.kind == Tok::AmpAmp) {

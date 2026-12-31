@@ -1561,7 +1561,8 @@ static i64 unique_bits(Sema* s, QualType type, Why* why, u32 depth, bool any_cop
             if (!sema_size_align(s, type, &size, &align, why)) return -2;
             return static_cast<i64>(size * 8);
         }
-        case TypeKind::Pointer: return 64;
+        case TypeKind::Pointer:
+            return c.flags & kTypePointer32 ? 32 : 64;
         case TypeKind::LValueRef: case TypeKind::RValueRef: return depth == 0 ? -1 : 64;  // (a member; no reference alone)
         case TypeKind::Array: {
             // (Of unknown bound: its elements' answer, remove_all_extents as the library asks.)

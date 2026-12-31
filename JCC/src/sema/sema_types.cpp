@@ -84,10 +84,10 @@ const Type& type_of(const Sema* s, QualType t) { return s->types.data[qt_index(t
 
 QualType type_builtin(Sema* s, Builtin b) { return s->builtin[static_cast<u32>(b)]; }
 
-QualType type_pointer(Sema* s, QualType pointee) {
+QualType type_pointer(Sema* s, QualType pointee, u16 width) {
     QualType canon = canonical(s, pointee);
-    QualType c = canon == pointee ? 0 : type_pointer(s, canon);
-    return make(s, TypeKind::Pointer, Builtin::None, 0, pointee, 0, 0, nullptr, 0, c);
+    QualType c = canon == pointee ? 0 : type_pointer(s, canon, width);
+    return make(s, TypeKind::Pointer, Builtin::None, width, pointee, 0, 0, nullptr, 0, c);
 }
 
 QualType type_reference(Sema* s, QualType referee, bool rvalue) {
@@ -575,8 +575,8 @@ static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, W
         case TypeKind::Pointer:
         case TypeKind::LValueRef:
         case TypeKind::RValueRef:
-            *size = 8;
-            *align = 8;
+            *size = ty.flags & kTypePointer32 ? 4 : 8;
+            *align = static_cast<u32>(*size);
             return true;
         case TypeKind::MemberPointer: {
             u32 model = 0;

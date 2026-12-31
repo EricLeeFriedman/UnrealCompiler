@@ -5295,7 +5295,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                         const Candidate& c = set->list.data[k];
                         if (c.is_template || p->decls.data[c.decl].kind != DeclKind::Function) continue;
                         QualType other = expr_decl_type(s, c.decl, c.inst);
-                        have = other != 0 && type_without_noexcept(s, other) == type_without_noexcept(s, type);
+                        have = other != 0 && type_without_noexcept(s, other) == type_without_noexcept(s, type) && same_trailing_clause(s, x, c.decl);
                     }
                     if (!have) add_candidate(set, x, of, object, args, argc, reversed);
                 }
@@ -6557,7 +6557,8 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
         bool friend_beside_free = a.tmpl_of_instance != b.tmpl_of_instance && !a.has_object;
         // A base's member template brought in by a using-declaration, beside the class's own:
         // the base's parameters read in the instance it is a member of.
-        if ((a.tmpl_of_instance || b.tmpl_of_instance) && a.has_object && a.inherited != b.inherited &&
+        // (Or two brought from two bases.)
+        if ((a.tmpl_of_instance || b.tmpl_of_instance) && a.has_object && (a.inherited || b.inherited) &&
             s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) {
             u32 argc = a.conv_count - 1;
             const int order = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, argc);
@@ -6719,6 +6720,13 @@ static bool argument_tied(Sema* s, const Candidate& a, const Candidate& b, u32 i
     return known && !x.list_not_judged && !y.list_not_judged && compare_conversions(s, a, i, b, i) == 0;
 }
 
+// Whether two candidates are one member template of a class template, each of another instance of that.
+static bool of_two_instances(const Sema* s, const Candidate& a, const Candidate& b) {
+    if (a.tmpl == 0 || a.tmpl != b.tmpl || a.tmpl_owner == b.tmpl_owner || a.decl == 0) return false;
+    const Decl& fn = s->p->decls.data[a.decl];
+    return s->p->scopes.data[fn.scope].kind == ScopeKind::Class && (fn.flags & kDeclFriend) == 0;
+}
+
 // Whether two candidates, each a function template, are certainly as good as each other for the arguments and as specialized.
 static bool templates_tied(Sema* s, const Candidate& a, const Candidate& b) {
     const u32 given = a.conv_count - (a.has_object ? 1u : 0u);
@@ -6728,18 +6736,29 @@ static bool templates_tied(Sema* s, const Candidate& a, const Candidate& b) {
                              s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope;
     // (Friends defined in a class template, of its instance: the same of their parameters.)
     const bool of_friend = !own_alone && !a.has_object && !b.has_object && a.tmpl != 0 && b.tmpl != 0;
+    // (Members that using-declarations bring from two classes, or one of them.)
+    const bool of_bases = !own_alone && !of_instance && a.has_object && b.has_object && (a.inherited || b.inherited);
     bool tied = a.is_template && b.is_template && a.tmpl != 0 && b.tmpl != 0 && a.reversed == b.reversed &&
                 (!a.has_object || !b.has_object || a.inherited || b.inherited || s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope) &&
-                (a.has_object != b.has_object || own_alone || of_instance || of_friend) && !a.maybe_hidden && !b.maybe_hidden &&
+                (a.has_object != b.has_object || own_alone || of_instance || of_friend || of_bases) && !a.maybe_hidden && !b.maybe_hidden &&
                 a.implicit == kImplicitNone && b.implicit == kImplicitNone && a.conv_count == b.conv_count && pack_order(s, a, b) == 0;
     for (u32 i = object_compared(a, b) ? 0 : 1; i < a.conv_count && tied; ++i) {
         tied = argument_tied(s, a, b, i);
     }
+    const bool one_instance = a.tmpl_of_instance && b.tmpl_of_instance && a.tmpl_owner == b.tmpl_owner;
+    const u32 beside_a = one_instance ? b.tmpl : 0;
+    const u32 beside_b = one_instance ? a.tmpl : 0;
     if (tied && of_friend &&
-        ((a.tmpl_of_instance && !names_own_parameters_alone(s, a.tmpl, given)) ||
-         (b.tmpl_of_instance && !names_own_parameters_alone(s, b.tmpl, given))))
+        ((a.tmpl_of_instance && !names_own_parameters_alone(s, a.tmpl, given, beside_a)) ||
+         (b.tmpl_of_instance && !names_own_parameters_alone(s, b.tmpl, given, beside_b))))
         return false;
-    if (!tied || (of_instance && (!names_own_parameters_alone(s, a.tmpl, given) || !names_own_parameters_alone(s, b.tmpl, given)))) return false;
+    if (tied && of_bases) {
+        if (of_two_instances(s, a, b)) return true;
+        if (!names_own_parameters_alone(s, a.tmpl, given) || !names_own_parameters_alone(s, b.tmpl, given)) return false;
+    }
+    if (!tied ||
+        (of_instance && (!names_own_parameters_alone(s, a.tmpl, given, beside_a) || !names_own_parameters_alone(s, b.tmpl, given, beside_b))))
+        return false;
     if (a.has_object != b.has_object) return member_and_free_apart(s, a, b);
     return function_templates_surely_tied(s, a.tmpl, b.tmpl, given);
 }
@@ -6875,8 +6894,8 @@ OverloadResult choose(Set* set) {
             // (Of a result deduced from the body, "constexpr auto f(...)" declared and then defined,
             // each declaration's instance has a result of its own, a local class's among them: one
             // template all the same.)
-            // (Not a constructor template inherited from two instances of a class template: one of each.)
-            const bool two_classes = c.tmpl == other.tmpl && c.tmpl_owner != other.tmpl_owner && c.decl != 0 && s->p->decls.data[c.decl].name == kNameConstructor;
+            // (Not a member template brought from two instances of a class template: one of each.)
+            const bool two_classes = of_two_instances(s, c, other);
             if (k > i && !two_classes && c.tmpl != 0 && other.tmpl != 0 && c.reversed == other.reversed && c.result != 0 && other.result != 0 &&
                 (canonical(s, c.result) == canonical(s, other.result) || (deduced_result(s, c.tmpl) && deduced_result(s, other.tmpl))) &&
                 function_template_again(s, c.tmpl, other.tmpl)) {
@@ -6970,9 +6989,12 @@ OverloadResult choose(Set* set) {
         // (None is the best where each is beaten or as good as another one.)
         bool each_tied = two;
         for (u32 i = 0; i < found && each_tied; ++i) {
+            // (One that may be hidden is no matter where it is, and tied with one that is not hidden where it is not.)
+            Candidate one = set->list.data[pair[i]];
+            one.maybe_hidden = false;
             bool tied = false;
             for (u32 k = 0; k < set->list.count && !tied; ++k) {
-                tied = k != pair[i] && set->list.data[k].state == kViable && surely_tied(s, set->list.data[pair[i]], set->list.data[k]);
+                tied = k != pair[i] && set->list.data[k].state == kViable && surely_tied(s, one, set->list.data[k]);
             }
             each_tied = tied;
         }

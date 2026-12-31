@@ -7732,6 +7732,43 @@ Expr member_operator(Sema* s, Entity cls, u32 quals, u8 category, u32 name, u32 
     return call_result(s, fn, inst);
 }
 
+// How many operator== functions, declared or given by a defaulted operator<=>, the lookup in the class `type` finds, each in another object of
+// a base. 0 where that is not told, with virtual bases for one.
+static u32 equalities_in_bases(Sema* s, QualType type, u32 depth) {
+    const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 16 || c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why) || def == 0) return 0;
+    if (s->p->names.find((u64{s->p->decls.data[def].own_scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::EqualEqual))) != nullptr) return 1;
+    if (base_given_equality(s, type, 1) == type) return 1;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    u32 found = 0;
+    for (u32 i = 0; class_bases(s, def, env, &bases, &count, &why) && i < count; ++i) {  // (read again: asking may move the list)
+        if (bases[i].is_virtual || bases[i].decl == 0) return 0;
+        found += equalities_in_bases(s, type_record(s, bases[i].decl, bases[i].inst), depth + 1);
+    }
+    return found;
+}
+
+// Whether the lookup of an operator in the class `type` finds it in two of its bases, no one function set: the expression at `tok` is an error
+// then, whatever its operands and whichever other functions could take them.
+bool operator_in_two_bases(Typer* t, u32 name, QualType type, u32 tok) {
+    Sema* s = t->s;
+    if (type == 0 || is_unresolved(s, type) || s->p->lang_c || !(t->judging || typed_for_code(t))) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record) return false;
+    // (A defaulted operator<=> gives its class an operator== too.)
+    const bool given = name == kNameOperatorTok + static_cast<u32>(Tok::EqualEqual) && base_given_equality(s, canonical(s, type) & ~kQualMask, 1) != 0;
+    if (given ? equalities_in_bases(s, canonical(s, type) & ~kQualMask, 0) < 2 : !member_in_unrelated_bases(s, c.a, c.d, name)) return false;
+    if (t->judging)
+        t->invalid = true;
+    else if (tok != 0)
+        sema_report(s, tok, DiagSeverity::Error, DiagCode::OperatorInTwoBases);
+    return true;
+}
+
 // The class an object expression is, for member access: through "->" its pointee.
 bool object_class(Typer* t, u32 node, bool arrow, Entity* cls, u32* quals, u8* category, u32 depth) {
     Sema* s = t->s;
@@ -7744,6 +7781,7 @@ bool object_class(Typer* t, u32 node, bool arrow, Entity* cls, u32* quals, u8* c
         for (u32 steps = 0; canonical_type(s, type).kind == TypeKind::Record; ++steps) {
             const Type c = canonical_type(s, type);
             if (steps == 8) return false;
+            if (operator_in_two_bases(t, kNameOperatorTok + static_cast<u32>(Tok::Arrow), type, s->p->nodes.data[node].tok)) return false;
             Expr next = member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, type)), *category, kNameOperatorTok + static_cast<u32>(Tok::Arrow), 0);
             if (next.type == 0) return false;
             if (t->judging) {
@@ -10428,6 +10466,7 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         return of_declared(s, *result, false);
     }
     if (c.kind == TypeKind::Record) {
+        if (operator_in_two_bases(t, kNameOperatorCall, object.type, s->p->nodes.data[callee].tok)) return unknown();
         CallCandidates candidates = {};
         add_call_candidates(s, Entity{c.a, c.d}, 0, &candidates);
         if (candidates.closures != 0) return call_closure_bases(t, call, callee, argc, depth, candidates, object);
@@ -15848,6 +15887,18 @@ QualType base_given_equality(Sema* s, QualType type, u32 depth) {
 namespace {
 
 Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
+    if (op != Tok::Equal) {  // (a class has an operator= of its own)
+        // ("a == b" looks for one in the class of b too, and "a != b" and "a < b" for an operator== and an operator<=>.)
+        const bool turned = count == 2 && !t->s->p->before_cxx20;
+        const Tok by = op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual ? Tok::Spaceship
+                       : op == Tok::ExclaimEqual                                                                ? Tok::EqualEqual
+                                                                                                                : op;
+        bool twice = operator_in_two_bases(t, name, operands[0].type, t->op_tok);
+        if (turned && !twice && by != op) twice = operator_in_two_bases(t, kNameOperatorTok + static_cast<u32>(by), operands[0].type, t->op_tok);
+        if (turned && !twice && (by == Tok::EqualEqual || by == Tok::Spaceship))
+            twice = operator_in_two_bases(t, kNameOperatorTok + static_cast<u32>(by), operands[1].type, t->op_tok);
+        if (twice) return unknown();
+    }
     const Expr result = operator_chosen(t, op, name, operands, count, rewritten);
     // (Of "=", the function is chosen by who asked.)
     if (t->op_key == 0 || op == Tok::Equal || !as_written(t)) return result;
@@ -24062,6 +24113,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
                 }
             }
+            if (oc.kind == TypeKind::Record && operator_in_two_bases(t, kNameOperatorSubscript, object.type, n.tok)) return unknown();
             if (oc.kind == TypeKind::Record && index.type == 0 && !t->in_template && p->nodes.data[index_node].kind == NodeKind::InitList) {
                 // "m[{a, b}]": the operator[] the list makes an argument for (fTetWild's
                 // "map_edge_to_intersecting_point[{{v1_id, v2_id}}]").

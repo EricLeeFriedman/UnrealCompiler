@@ -1,0 +1,53 @@
+// Templates given a static function, a static variable, or an object that holds the address of one: another file may have its own of the
+// same name, so what is made of them is this file's alone (internal), as clang has it. Given what every file shares, it is shared.
+static int one(int x) { return x + 1; }
+int every(int x) { return x + 2; }
+static int counter = 5;
+int shared_counter = 6;
+struct Table {
+    int (*call)(int);
+    const int* from;
+};
+template <int (*F)(int)>
+int through(int x) {
+    return F(x);
+}
+template <int (*... F)(int)>
+int all(int x) {
+    static int times = 0;
+    return (F(x) + ...) + ++times;
+}
+template <int* P>
+int read() {
+    return *P;
+}
+template <Table T>
+const Table* table() {
+    return &T;
+}
+template <int (*F)(int)>
+struct Holder {
+    static int start;
+    static inline int twice = F(2);
+    static int go() { return F(start) + twice; }
+};
+template <int (*F)(int)>
+int Holder<F>::start = F(1);
+template <int (*F)(int)>
+int kept = F(3);
+template <class T>
+int size() {
+    return static_cast<int>(sizeof(T));
+}
+template <class R>
+struct Signature;
+template <class R, class A>
+struct Signature<R(A)> {
+    static int count() { return 1; }
+};
+int run() {
+    int sum = through<one>(1) + through<every>(1) + all<one>(2) + all<every, one>(2) + all<every>(3) + read<&counter>() + read<&shared_counter>();
+    sum += table<Table{one, nullptr}>()->call(4) + table<Table{every, &counter}>()->call(4) + *table<Table{every, &shared_counter}>()->from;
+    sum += Holder<one>::go() * 10 + Holder<every>::go() * 100 + kept<one> + kept<every>;
+    return sum * 100 + size<Holder<one>>() + size<Holder<Holder<every>::go == nullptr ? every : one>>() + Signature<int(Holder<one>*)>::count();
+}

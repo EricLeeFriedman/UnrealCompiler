@@ -1,0 +1,109 @@
+// A template's pointer parameter given the address of a variable, an element or a member: compared, read and moved in constant expressions,
+// and given on to another template in every way of writing it.
+struct Desc {
+    const char* name;
+    int id;
+};
+struct Shape {
+    int sides;
+    int lengths[3];
+};
+struct Base {
+    int b;
+};
+struct Derived : Base {
+    int d;
+};
+constexpr Desc table[] = {{"one", 1}, {"two", 2}, {nullptr, 0}};
+constexpr Shape fixed = {3, {4, 5, 6}};
+Shape shape = {2, {7, 8, 9}};
+Derived both = {{10}, 11};
+int numbers[4] = {1, 2, 3, 4};
+int rows[2][3] = {{1, 2, 3}, {4, 5, 6}};
+int single = 12;
+
+template <const Desc* D>
+constexpr int sum() {
+    if constexpr (D->name == nullptr) {
+        return 0;
+    } else {
+        return D->id + sum<D + 1>();
+    }
+}
+template <const int* P>
+int which() {
+    if constexpr (P == nullptr) {
+        return 1;
+    } else if constexpr (P == numbers) {
+        return 2;
+    } else if constexpr (P == &numbers[2]) {
+        return 3;
+    } else if constexpr (P == &shape.lengths[1]) {
+        return 4;
+    } else if constexpr (P == &fixed.lengths[1]) {
+        return *P;
+    } else {
+        return 6;
+    }
+}
+template <int* P>
+int read() {
+    return P != nullptr ? *P : -1;
+}
+template <int& R>
+int refer() {
+    return R;
+}
+template <int* P, int N>
+int moved() {
+    return read<P + N>() * 10 + read<&P[N]>() + (&read<P + N> == &read<&P[N]>) * 100;
+}
+template <Shape* S>
+int members() {
+    return read<&S->sides>() + read<S->lengths>() * 10 + read<&S->lengths[2]>() * 100 + refer<S->lengths[1]>() * 1000 + refer<(*S).sides>() * 10000;
+}
+template <Derived* D>
+int bases() {
+    return read<&D->b>() + read<&D->d>() * 100;
+}
+template <int (*R)[3]>
+int row() {
+    return read<R[1]>() + read<*R>() * 10 + read<&R[1][2]>() * 100;
+}
+template <int* P>
+int kept() {
+    return read<(P ? P : nullptr)>() + refer<*P>() * 100;
+}
+constexpr int* find(int at) { return at < 4 ? &numbers[at] : nullptr; }
+
+template <class T>
+struct Holder {
+    static T value;
+    static T list[2];
+};
+template <class T>
+T Holder<T>::value = 20;
+template <class T>
+T Holder<T>::list[2] = {21, 22};
+template <int* P>
+int held() {
+    if constexpr (P == &Holder<int>::value) {
+        return 1;
+    } else if constexpr (P == Holder<int>::list) {
+        return 2;
+    } else {
+        return *P;
+    }
+}
+
+int run() {
+    static int local = 13;
+    int total = sum<table>() + sum<&table[1]>() * 10;
+    total = total * 3 + which<nullptr>() + which<numbers>() * 10 + which<numbers + 2>() * 100 + which<&shape.lengths[1]>() * 1000 + which<&fixed.lengths[1]>() * 10000 +
+            which<&single>() * 100000;
+    total = total * 3 + moved<numbers, 2>() + moved<&numbers[1], 2>() * 1000;
+    total = total * 3 + members<&shape>() + bases<&both>();
+    total = total * 3 + row<rows>() + kept<&single>() + kept<&local>();
+    total = total * 3 + read<find(3)>() + read<find(9)>() * 100;
+    return total * 3 + held<&Holder<int>::value>() + held<Holder<int>::list>() * 10 + held<&Holder<int>::list[1]>() * 100;
+}

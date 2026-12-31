@@ -23,21 +23,18 @@ L0:
 
 define dso_local void @"?pick@@YA?AUA@@H@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) {
 L0:
-  %m0 = alloca [4 x i8], align 4
   %v29 = alloca i32, align 4
   store i32 %a0, ptr %v29, align 4
   %t0 = load i32, ptr %v29, align 4
   %t1 = icmp ne i32 %t0, 0
   br i1 %t1, label %L1, label %L2
 L1:
-  %t2 = call ptr @"??0A@@QEAA@H@Z"(ptr %m0, i32 1)
+  %t2 = call ptr @"??0A@@QEAA@H@Z"(ptr %ret, i32 1)
   br label %L3
 L2:
-  %t3 = call ptr @"??0A@@QEAA@H@Z"(ptr %m0, i32 0)
+  %t3 = call ptr @"??0A@@QEAA@H@Z"(ptr %ret, i32 0)
   br label %L3
 L3:
-  %t4 = call ptr @"??0A@@QEAA@AEBU0@@Z"(ptr %ret, ptr %m0)
-  call void @"??1A@@QEAA@XZ"(ptr %m0)
   ret void
 }
 
@@ -135,13 +132,12 @@ L8:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [4 x i8], align 4
-  %m1 = alloca [4 x i8], align 4
-  %m2 = alloca [1 x i8], align 1
-  store i8 0, ptr %m2, align 1
+  %m1 = alloca [1 x i8], align 1
+  store i8 0, ptr %m1, align 1
+  %m2 = alloca [8 x i8], align 4
   %m3 = alloca [8 x i8], align 4
   %m4 = alloca [8 x i8], align 4
   %m5 = alloca [8 x i8], align 4
-  %m6 = alloca [8 x i8], align 4
   %v44 = alloca i32, align 4
   %v45 = alloca [4 x i8], align 4
   %v46 = alloca [4 x i8], align 4
@@ -161,96 +157,94 @@ L2:
   store i32 %t5, ptr %v44, align 4
   %t6 = call ptr @"??0A@@QEAA@H@Z"(ptr %v46, i32 1)
   %t7 = call ptr @"??0A@@QEAA@H@Z"(ptr %v47, i32 2)
-  %t8 = call ptr @"??0A@@QEAA@AEBU0@@Z"(ptr %m0, ptr %v46)
+  %t8 = call ptr @"??0A@@QEAA@AEBU0@@Z"(ptr %v45, ptr %v46)
   call void @"??1A@@QEAA@XZ"(ptr %v47)
   call void @"??1A@@QEAA@XZ"(ptr %v46)
-  %t9 = call ptr @"??0A@@QEAA@AEBU0@@Z"(ptr %v45, ptr %m0)
-  call void @"??1A@@QEAA@XZ"(ptr %m0)
-  %t10 = load i32, ptr %v45, align 4
-  %t11 = icmp eq i32 %t10, 1
-  br i1 %t11, label %L3, label %L4
+  %t9 = load i32, ptr %v45, align 4
+  %t10 = icmp eq i32 %t9, 1
+  br i1 %t10, label %L3, label %L4
 L3:
-  call void @"?pick@@YA?AUA@@H@Z"(ptr sret([4 x i8]) align 4 %m1, i32 1)
-  store i8 1, ptr %m2, align 1
-  %t12 = load i32, ptr %m1, align 4
-  %t13 = icmp eq i32 %t12, 1
+  call void @"?pick@@YA?AUA@@H@Z"(ptr sret([4 x i8]) align 4 %m0, i32 1)
+  store i8 1, ptr %m1, align 1
+  %t11 = load i32, ptr %m0, align 4
+  %t12 = icmp eq i32 %t11, 1
   br label %L4
 L4:
-  %t14 = phi i1 [ false, %L2 ], [ %t13, %L3 ]
-  %t15 = zext i1 %t14 to i32
-  %t16 = mul nsw i32 %t15, 2
-  %t17 = load i32, ptr %v44, align 4
-  %t18 = add nsw i32 %t17, %t16
-  store i32 %t18, ptr %v44, align 4
-  %t19 = load i8, ptr %m2, align 1
-  %t20 = icmp ne i8 %t19, 0
-  br i1 %t20, label %L5, label %L6
+  %t13 = phi i1 [ false, %L2 ], [ %t12, %L3 ]
+  %t14 = zext i1 %t13 to i32
+  %t15 = mul nsw i32 %t14, 2
+  %t16 = load i32, ptr %v44, align 4
+  %t17 = add nsw i32 %t16, %t15
+  store i32 %t17, ptr %v44, align 4
+  %t18 = load i8, ptr %m1, align 1
+  %t19 = icmp ne i8 %t18, 0
+  br i1 %t19, label %L5, label %L6
 L5:
-  call void @"??1A@@QEAA@XZ"(ptr %m1)
-  store i8 0, ptr %m2, align 1
+  call void @"??1A@@QEAA@XZ"(ptr %m0)
+  store i8 0, ptr %m1, align 1
   br label %L6
 L6:
-  %t21 = insertvalue { i32, i32 } poison, i32 0, 0
-  %t22 = insertvalue { i32, i32 } %t21, i32 2, 1
-  %t23 = extractvalue { i32, i32 } %t22, 0
-  %t24 = extractvalue { i32, i32 } %t22, 1
-  %t25 = add nsw i32 1, %t23
-  %t26 = insertvalue { i32, i32 } poison, i32 %t25, 0
-  %t27 = insertvalue { i32, i32 } %t26, i32 %t24, 1
-  store { i32, i32 } %t27, ptr %v48, align 4
-  %t28 = load { i32, i32 }, ptr %v48, align 4
-  store { i32, i32 } %t28, ptr %m3, align 4
-  %t29 = load i64, ptr %m3, align 4
-  %t30 = call i64 @"?same@@YAU?$_Complex@H@__clang@@U12@@Z"(i64 %t29)
-  store i64 %t30, ptr %m4, align 4
-  %t31 = getelementptr inbounds { i32, i32 }, ptr %m4, i32 0, i32 0
-  %t32 = load i32, ptr %t31, align 4
-  %t33 = icmp eq i32 %t32, 1
-  br i1 %t33, label %L7, label %L8
+  %t20 = insertvalue { i32, i32 } poison, i32 0, 0
+  %t21 = insertvalue { i32, i32 } %t20, i32 2, 1
+  %t22 = extractvalue { i32, i32 } %t21, 0
+  %t23 = extractvalue { i32, i32 } %t21, 1
+  %t24 = add nsw i32 1, %t22
+  %t25 = insertvalue { i32, i32 } poison, i32 %t24, 0
+  %t26 = insertvalue { i32, i32 } %t25, i32 %t23, 1
+  store { i32, i32 } %t26, ptr %v48, align 4
+  %t27 = load { i32, i32 }, ptr %v48, align 4
+  store { i32, i32 } %t27, ptr %m2, align 4
+  %t28 = load i64, ptr %m2, align 4
+  %t29 = call i64 @"?same@@YAU?$_Complex@H@__clang@@U12@@Z"(i64 %t28)
+  store i64 %t29, ptr %m3, align 4
+  %t30 = getelementptr inbounds { i32, i32 }, ptr %m3, i32 0, i32 0
+  %t31 = load i32, ptr %t30, align 4
+  %t32 = icmp eq i32 %t31, 1
+  br i1 %t32, label %L7, label %L8
 L7:
-  %t34 = load { i32, i32 }, ptr %v48, align 4
-  store { i32, i32 } %t34, ptr %m5, align 4
-  %t35 = load i64, ptr %m5, align 4
-  %t36 = call i64 @"?same@@YAU?$_Complex@H@__clang@@U12@@Z"(i64 %t35)
-  store i64 %t36, ptr %m6, align 4
-  %t37 = getelementptr inbounds { i32, i32 }, ptr %m6, i32 0, i32 1
-  %t38 = load i32, ptr %t37, align 4
-  %t39 = icmp eq i32 %t38, 2
+  %t33 = load { i32, i32 }, ptr %v48, align 4
+  store { i32, i32 } %t33, ptr %m4, align 4
+  %t34 = load i64, ptr %m4, align 4
+  %t35 = call i64 @"?same@@YAU?$_Complex@H@__clang@@U12@@Z"(i64 %t34)
+  store i64 %t35, ptr %m5, align 4
+  %t36 = getelementptr inbounds { i32, i32 }, ptr %m5, i32 0, i32 1
+  %t37 = load i32, ptr %t36, align 4
+  %t38 = icmp eq i32 %t37, 2
   br label %L8
 L8:
-  %t40 = phi i1 [ false, %L6 ], [ %t39, %L7 ]
-  %t41 = zext i1 %t40 to i32
-  %t42 = mul nsw i32 %t41, 4
-  %t43 = load i32, ptr %v44, align 4
-  %t44 = add nsw i32 %t43, %t42
-  store i32 %t44, ptr %v44, align 4
+  %t39 = phi i1 [ false, %L6 ], [ %t38, %L7 ]
+  %t40 = zext i1 %t39 to i32
+  %t41 = mul nsw i32 %t40, 4
+  %t42 = load i32, ptr %v44, align 4
+  %t43 = add nsw i32 %t42, %t41
+  store i32 %t43, ptr %v44, align 4
   store i32 10, ptr %v49, align 4
-  %t45 = call ptr @"?chosen@@YAAEAHXZ"()
-  %t46 = load i32, ptr %t45, align 4
-  %t47 = icmp ne i32 %t46, 0
-  br i1 %t47, label %L10, label %L9
+  %t44 = call ptr @"?chosen@@YAAEAHXZ"()
+  %t45 = load i32, ptr %t44, align 4
+  %t46 = icmp ne i32 %t45, 0
+  br i1 %t46, label %L10, label %L9
 L9:
   br label %L10
 L10:
-  %t48 = phi ptr [ %t45, %L8 ], [ %v49, %L9 ]
-  call void @"?bump@@YAXAEAH@Z"(ptr %t48)
-  %t49 = load i32, ptr @"?global@@3HA", align 4
-  %t50 = icmp eq i32 %t49, 2
-  %t51 = zext i1 %t50 to i32
-  %t52 = mul nsw i32 %t51, 8
-  %t53 = load i32, ptr %v44, align 4
-  %t54 = add nsw i32 %t53, %t52
-  store i32 %t54, ptr %v44, align 4
-  %t55 = call i32 @"?sum_to@@YAHH@Z"(i32 5)
-  %t56 = icmp eq i32 %t55, 10
-  %t57 = zext i1 %t56 to i32
-  %t58 = mul nsw i32 %t57, 16
-  %t59 = load i32, ptr %v44, align 4
-  %t60 = add nsw i32 %t59, %t58
-  store i32 %t60, ptr %v44, align 4
-  %t61 = load i32, ptr %v44, align 4
+  %t47 = phi ptr [ %t44, %L8 ], [ %v49, %L9 ]
+  call void @"?bump@@YAXAEAH@Z"(ptr %t47)
+  %t48 = load i32, ptr @"?global@@3HA", align 4
+  %t49 = icmp eq i32 %t48, 2
+  %t50 = zext i1 %t49 to i32
+  %t51 = mul nsw i32 %t50, 8
+  %t52 = load i32, ptr %v44, align 4
+  %t53 = add nsw i32 %t52, %t51
+  store i32 %t53, ptr %v44, align 4
+  %t54 = call i32 @"?sum_to@@YAHH@Z"(i32 5)
+  %t55 = icmp eq i32 %t54, 10
+  %t56 = zext i1 %t55 to i32
+  %t57 = mul nsw i32 %t56, 16
+  %t58 = load i32, ptr %v44, align 4
+  %t59 = add nsw i32 %t58, %t57
+  store i32 %t59, ptr %v44, align 4
+  %t60 = load i32, ptr %v44, align 4
   call void @"??1A@@QEAA@XZ"(ptr %v45)
-  ret i32 %t61
+  ret i32 %t60
 }
 
 define linkonce_odr dso_local ptr @"??0Counted@@QEAA@XZ"(ptr %this) comdat {

@@ -662,7 +662,8 @@ bool void_parameter_is_wrong(Sema* s, u32 fn, const Type& ft) {
         const QualType type = decl_type(s, c, 0);
         if (type == 0 || is_unresolved(s, type) || !is_void(canonical_type(s, type))) continue;
         found = true;
-        wrong = wrong || qt_quals(canonical(s, type)) != 0 || p->decls.data[c].name != 0;
+        // ("this void" says nothing is taken: an explicit object parameter cannot be that.)
+        wrong = wrong || qt_quals(canonical(s, type)) != 0 || p->decls.data[c].name != 0 || (p->decls.data[c].reserved & kParamExplicitObject) != 0;
     }
     return found && (wrong || variadic || params != 1);
 }

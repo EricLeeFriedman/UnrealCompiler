@@ -5217,6 +5217,15 @@ static int hides_brought(Sema* s, u32 first, u32 scope, u32 inst, u32 brought, u
     return hides;
 }
 
+// Whether function `fn` is written with a result that depends on more than its class's arguments say at once: "auto", "decltype(auto)" or a decltype.
+static bool result_not_written(Sema* s, u32 fn) {
+    const QualType written = decl_type_written(s, fn);
+    const Type ft = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
+    if (ft.kind != TypeKind::Function || ft.a == 0 || !is_unresolved(s, ft.a)) return false;
+    const Why why = unresolved_why(s, ft.a);
+    return why == Why::Auto || why == Why::Decltype;
+}
+
 void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed, bool friends_too,
                           const u32* friend_defs, u32 friend_def_count) {
     Sema* s = set->s;
@@ -5308,6 +5317,12 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 }
                 continue;
             }
+        }
+        if (d.kind == DeclKind::Function && inst != 0 && result_not_written(s, x) && has_trailing_requires(s, x) && trailing_clause_holds(s, x, inst) == 0) {
+            // (No candidate, and its body is not read for what it returns: that may be wrong where the clause does not hold.)
+            ++set->declared;
+            if (!is_friend || friends_too) ++set->visible;
+            continue;
         }
         if (d.kind == DeclKind::Function) {
             // Declared before in this scope with the same type? (Not a base's function a

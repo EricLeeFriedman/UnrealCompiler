@@ -9602,6 +9602,7 @@ static void report_captures(Typer* t, u32 lambda);
 static void report_lambda_parameters(Typer* t, u32 lambda);
 static void report_jumps_out(Sema* s, u32 body);
 static void report_declared_returns(Typer* t, Typer* body, u32 lambda);
+static void check_conditions(Sema* s, Typer* t, u32 node, u32 depth);
 
 namespace {
 
@@ -16451,6 +16452,13 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         return builtin;
     }
     OverloadResult r = typed_operator(t, name, operands, count, op == Tok::EqualEqual || op == Tok::Spaceship);
+    // (A built-in "+=" takes its left operand as it stands, or what a conversion function refers to: none takes a class with none.)
+    if (r.kind == Overload::None && count == 2 && !t->judging && (op == Tok::PlusEqual || op == Tok::MinusEqual || op == Tok::StarEqual || op == Tok::SlashEqual) &&
+        operands[0].type != 0 && !is_unresolved(s, operands[0].type) && canonical_type(s, operands[0].type).kind == TypeKind::Record && class_has_no_conversions(s, canonical_type(s, operands[0].type))) {
+        t->invalid = true;
+        report_invalid_operands(t, op, operands, count);
+        return unknown();
+    }
     // (Judged: whether one of all the candidates is the best. Not asked where a function takes each operand as it is, which no built-in operator
     // does for a class; but one of "==" may do so with its operands swapped as well.)
     const bool surely_best = any_class && r.kind == Overload::Chosen && r.worst == 1 && op != Tok::EqualEqual && op != Tok::ExclaimEqual;
@@ -25523,6 +25531,13 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     QualType first = 0;
                     report_return_types(s, &inside_body, n.last, &first, false, 0);
                 }
+                // Its conditions and range-fors, as a function's: not of a generic lambda, whose types are not known.
+                bool generic = tok_is(s, skip_group(s, n.tok, p->toks.count), Tok::Less);
+                for (u32 param = n.ref, k = 0; !generic && param != 0 && k < n.op; param = p->decls.data[param].next, ++k) {
+                    const QualType type = expr_decl_type(s, param, 0);
+                    generic = type == 0 || is_unresolved(s, type);
+                }
+                if (!generic) check_conditions(s, &inside_body, n.last, 0);
                 report_captures(t, node);
                 report_lambda_parameters(t, node);
                 report_jumps_out(s, n.last);

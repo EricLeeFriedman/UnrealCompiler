@@ -17084,11 +17084,36 @@ static bool operator_of_functions(Typer* t, u32 name, const Expr& object, u32 no
     return true;
 }
 
+// Two vectors of different sizes take no operator, and no compound assignment.
+static void report_vector_sizes(Typer* t, const Node& n, const Expr* operands) {
+    Sema* s = t->s;
+    const Tok op = static_cast<Tok>(n.op);
+    if (op == Tok::Equal || op == Tok::Comma || t->judging || !checked_here(t)) return;
+    if (operands[0].type == 0 || operands[1].type == 0 || is_unresolved(s, operands[0].type) || is_unresolved(s, operands[1].type)) return;
+    const Type a = canonical_type(s, operands[0].type);
+    const Type b = canonical_type(s, operands[1].type);
+    if (a.kind != TypeKind::Vector || b.kind != TypeKind::Vector) return;
+    u64 many_a = a.b;
+    u64 many_b = b.b;
+    // (A shift takes elements of different sizes, as many of each.)
+    if (op == Tok::LessLess || op == Tok::GreaterGreater || op == Tok::LessLessEqual || op == Tok::GreaterGreaterEqual) {
+        u64 one_a = 0;
+        u64 one_b = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (!sema_size_align(s, a.a, &one_a, &align, &why) || !sema_size_align(s, b.a, &one_b, &align, &why) || one_a == 0 || one_b == 0) return;
+        many_a /= one_a;
+        many_b /= one_b;
+    }
+    if (many_a != many_b) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+}
+
 Expr binary_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     Tok op = static_cast<Tok>(n.op);
     u32 right_node = s->p->nodes.data[n.first].next;
     Expr operands[2] = {type_expr(t, n.first, depth + 1), type_expr(t, right_node, depth + 1)};
+    report_vector_sizes(t, n, operands);
     if ((s->options.warnings.words[0] & kWarnSignCompare) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) check_sign_compare(t, n, operands);
     if (s->p->lang_c && !t->judging && s->unevaluated == 0) check_pointer_integer(t, n, operands);
     if (!s->p->lang_c && (s->options.warnings.words[1] & (kMoreEnumCompare | kMoreAnonEnumConversion | kMoreEnumEnumConversion | kMoreEnumFloatConversion)) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0)
@@ -20263,7 +20288,7 @@ static bool variable_types_conflict(const Sema* s, QualType a, QualType b, bool 
     if ((qt_quals(ca) ^ qt_quals(cb)) & (kQualConst | kQualVolatile)) return true;
     const Type& ta = canonical_type(s, a);
     const Type& tb = canonical_type(s, b);
-    auto sure = [](TypeKind k) { return k == TypeKind::Builtin || k == TypeKind::Pointer || k == TypeKind::Record || k == TypeKind::Array; };
+    auto sure = [](TypeKind k) { return k == TypeKind::Builtin || k == TypeKind::Pointer || k == TypeKind::Record || k == TypeKind::Array || k == TypeKind::Vector || k == TypeKind::Complex; };
     if (ta.kind != tb.kind) {
         if (ta.kind == TypeKind::Enum || tb.kind == TypeKind::Enum) return false;
         return sure(ta.kind) && sure(tb.kind);
@@ -20276,7 +20301,8 @@ static bool variable_types_conflict(const Sema* s, QualType a, QualType b, bool 
             }
             return ta.builtin != tb.builtin;
         }
-        case TypeKind::Pointer: return variable_types_conflict(s, ta.a, tb.a, lang_c, depth + 1);
+        case TypeKind::Pointer: case TypeKind::Complex: return variable_types_conflict(s, ta.a, tb.a, lang_c, depth + 1);
+        case TypeKind::Vector: return ta.b != tb.b || variable_types_conflict(s, ta.a, tb.a, lang_c, depth + 1);
         case TypeKind::Array: {
             if ((ta.flags | tb.flags) & kTypeVariable) return false;
             if (!((ta.flags | tb.flags) & kTypeIncomplete) && ta.b != tb.b) return true;
@@ -22395,6 +22421,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         return unknown();
     }
     operands[1] = type_expr(t, right_node, depth + 1);
+    report_vector_sizes(t, n, operands);
     // (An operator function may take a value and an object of a class or an enumeration, "1.0 += x".)
     const TypeKind beside = operands[1].type != 0 ? canonical_type(s, operands[1].type).kind : TypeKind::None;
     if (to_const && ca.kind != TypeKind::Enum && beside != TypeKind::Record && beside != TypeKind::Enum) {
@@ -40339,7 +40366,9 @@ static bool c_points_to_no_size(Typer* t, u32 node) {
     const Parser* p = s->p;
     while (p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
     const Node& n = p->nodes.data[node];
-    return n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Var && p->decls.data[n.ref].prev_named == 0 &&
+    if (n.kind != NodeKind::Name || n.ref == 0) return false;
+    if (p->decls.data[n.ref].kind == DeclKind::Param) return true;
+    return p->decls.data[n.ref].kind == DeclKind::Var && p->decls.data[n.ref].prev_named == 0 &&
            !(has_specifier(s, n.ref, Kw::extern_) && p->decls.data[n.ref].parent != p->global_decl);
 }
 
@@ -40733,7 +40762,9 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
             // (An array declared twice has the bound either gives it, so only one declared once, or written as a type, is known to have none.)
             const bool once = of.kind == NodeKind::Type || of.kind == NodeKind::Member || (of.kind == NodeKind::Name && of.ref != 0 && p->decls.data[of.ref].prev_named == 0 &&
                                                                  !(has_specifier(s, of.ref, Kw::extern_) && p->decls.data[of.ref].parent != p->global_decl));
-            if ((measured.kind == TypeKind::Record && never_defined_class(s, type)) || (n.kind == NodeKind::Sizeof && measured.kind == TypeKind::Array && (measured.flags & kTypeIncomplete) && once)) {
+            // ("sizeof *x" of "int (*x)[]".)
+            const bool pointed = of.kind == NodeKind::Unary && tok_is(s, of.tok, Tok::Star) && measured.kind == TypeKind::Array && c_points_to_no_size(t, of.first);
+            if ((measured.kind == TypeKind::Record && never_defined_class(s, type)) || (n.kind == NodeKind::Sizeof && measured.kind == TypeKind::Array && (measured.flags & kTypeIncomplete) && (once || pointed))) {
                 sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
             }
             return;

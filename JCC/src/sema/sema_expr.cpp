@@ -7326,6 +7326,8 @@ static bool only_function_of_namespace(Sema* s, u32 decl) {
     return latest == nullptr || *latest == decl;
 }
 
+static bool builtin_argument(Sema* s, u32 tok);
+
 Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     if (n.extra != 0 && n.extra < n.tok && !t->in_template && !t->judging && t->body_inst == 0 && !t->s->p->lang_c)
         check_name_qualified_by_template(t->s, n.extra, n.tok, t->function != 0 ? t->s->p->decls.data[t->function].scope : 0);  // "TA::x"
@@ -7339,6 +7341,12 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     const DeclKind kind_named = t->s->p->decls.data[decl].kind;
     if (kind_named == DeclKind::Namespace || kind_named == DeclKind::NamespaceAlias) {
         if (!t->in_template && !t->judging && t->body_inst == 0) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::NamespaceAsValue);
+        return unknown();
+    }
+    // ("g(TSharedRef)": a class template named with no arguments, where only "R(…)" and "R{…}" would deduce them.)
+    if (kind_named == DeclKind::ClassTemplate && n.kind == NodeKind::Name && !t->judging && t->body_inst == 0 && !t->s->p->lang_c && tok_at(t->s, n.tok).kind == Tok::Identifier &&
+        !tok_is(t->s, n.tok + 1, Tok::LParen) && !tok_is(t->s, n.tok + 1, Tok::LBrace) && !tok_is(t->s, n.tok + 1, Tok::Less) && !tok_is(t->s, n.tok + 1, Tok::ColonColon) && !builtin_argument(t->s, n.tok)) {
+        sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::TypeAsValue);
         return unknown();
     }
     // (A function by name may be one of several: the one a call chooses is reported there.)

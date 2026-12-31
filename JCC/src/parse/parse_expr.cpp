@@ -1801,6 +1801,8 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 bump(p);
                 u32 saved = nest_begin(p);
                 p->node = 0;
+                // ("s[]" gives no argument to an "operator[]" before C++23, which first lets it take none.)
+                if (at(p, Tok::RSquare) && !p->cxx23 && !p->lang_c && p->tentative == 0) fail(p, "expected an expression between '[' and ']'");  // (and read on)
                 bool ok = at(p, Tok::RSquare) || parse_expression_list(p, Tok::RSquare);
                 if (ok && p->toks.data[p->pos - 1].kind != Tok::RSquare) ok = expect(p, Tok::RSquare, "expected ']'");
                 nest_end(p, saved);

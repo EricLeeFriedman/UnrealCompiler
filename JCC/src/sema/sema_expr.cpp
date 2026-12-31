@@ -29131,10 +29131,14 @@ static bool head_typer(Sema* s, u32 tok, u32 fn, Env env, Typer* out) {
     return true;
 }
 
+static u64 pack_variant(Sema* s, u64 variant);
+
 static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand, bool* invalid) {
     const Parser* p = s->p;
     Typer t = {};
     if (!head_typer(s, tok, fn, env, &t)) return 0;
+    // (Inside "pattern...", "-> list<decltype(get<I>(0))...>", each element's operand is its own.)
+    if (s->pack_subs.count != 0) t.variant = pack_variant(s, t.variant);
     ++s->unevaluated;
     QualType out = 0;
     int holds = alone_valid(&t, operand, 0);
@@ -31731,6 +31735,8 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         typer_begin(s, &t, fn);
     }
     bind_call_types(&t, fn);
+    // (A leading return type of a function template too: "list<decltype(get<I>(0))...> f(seq<I...>)", each element's operand its own.)
+    if (s->pack_subs.count != 0) t.variant = pack_variant(s, t.variant);
     if (t.lambda_count == 0 && (typed_in_its_lambda(s, *kept, 0) || names_local_variable(s, *kept, 0))) {
         // Inside a lambda, of a variable its capture list declares, "decltype(Callback(T{}, 0))"
         // of "[Callback = Forward<Func>(InCallback)]": typed in that lambda, as its body is.

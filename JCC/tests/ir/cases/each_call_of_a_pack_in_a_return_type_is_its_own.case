@@ -1,0 +1,10 @@
+// "list<decltype(get<I>(0))...>" of a function template's return type, leading or trailing: each element is the type of its own call.
+template <int N> struct K { int n = N; };
+template <int N> K<N> get(int) { return {}; }
+template <int... I> struct seq {};
+template <class... T> struct list { static constexpr int count = sizeof...(T); };
+template <int... I> auto trailing(seq<I...>) -> list<decltype(get<I>(0))...> { return {}; }
+template <int... I> list<decltype(get<I>(0))...> leading(seq<I...>) { return {}; }
+int weigh(list<K<0>, K<1>, K<2>>) { return 1; }
+int weigh(list<K<0>, K<0>, K<0>>) { return 2; }
+int run() { return weigh(trailing(seq<0, 1, 2>{})) * 10 + weigh(leading(seq<0, 1, 2>{})); }

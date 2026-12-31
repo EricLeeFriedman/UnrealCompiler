@@ -629,6 +629,12 @@ QualType given_equality_class(Sema* s, QualType type);
 // *by: the function that is called for it, an operator<=> where one stands for "op"; 0 if none is.
 int part_compares(Sema* s, u32 fn, u32 inst, Tok op, QualType part, QualType* gives, u32* by = nullptr, u32* by_inst = nullptr);
 bool never_constant_initializer(Sema* s, u32 node, Env env, bool pointer);
+// Whether the function `fn` of instance `inst` is an immediate function: one written consteval, or a constexpr template's (or a class template's
+// member) that calls an immediate function in what is no constant expression, "template <class T> constexpr int twice(T a) { return f(a) * 2; }"
+// of a consteval f ([expr.const]).
+bool is_immediate_function(Sema* s, u32 fn, u32 inst);
+// The same of the lambda at `lambda`, in instance `inst`.
+bool is_immediate_lambda(Sema* s, u32 lambda, u32 inst);
 // Whether the number, enumerator or pointer that `node` gives is read from an object or an array that is not constexpr, "s.b" and "a[1]" (const or not):
 // no constant expression, though its value may be known, so that a bound of an array takes it as an extension.
 bool reads_runtime_object(Sema* s, u32 node, Env env, u32 depth = 0);
@@ -1189,6 +1195,9 @@ u32 bind_call_subs(Sema* s, u32 inst);
 // before the function it is in was typed, or in a declaration: a template parameter's default, a
 // constraint.
 void note_lambda_site(Sema* s, u32 node, Env env);
+// Notes where lambda `node` is written: in function `fn`, or, where that is 0, in the initializer of the variable or member env.of, or in that of
+// a variable of a lambda in one's.
+void note_in_initializer(Sema* s, u32 node, Env env, u32 fn);
 // The lambda's parameter pack, or 0.
 u32 lambda_pack_param(Sema* s, u32 lambda);
 u32 lambda_required(const Parser* p, u32 lambda);

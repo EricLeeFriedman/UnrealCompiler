@@ -8,56 +8,40 @@ L0:
   %v40 = alloca i32, align 4
   %v41 = alloca i32, align 4
   %v42 = alloca [4 x i8], align 4
-  %t0 = call ptr @"??$?0$05@Checked@@QEAA@AEAY05$$CBD@Z"(ptr %m0, ptr @.str.0)
-  %t1 = load i64, ptr %m0, align 8
-  %t2 = call i32 @"?Length@@YAHUChecked@@@Z"(i64 %t1)
-  store i32 %t2, ptr %v40, align 4
-  %t3 = call ptr @"??$?0$03@Checked@@QEAA@AEAY03$$CBD@Z"(ptr %m1, ptr @.str.1)
-  %t4 = load i64, ptr %m1, align 8
-  %t5 = call i32 @"?Length@@YAHUChecked@@@Z"(i64 %t4)
-  store i32 %t5, ptr %v41, align 4
-  %t6 = call ptr @"??0Doubled@@QEAA@H@Z"(ptr %v42, i32 21)
-  %t7 = load i32, ptr %v40, align 4
-  %t8 = icmp eq i32 %t7, 5
-  br i1 %t8, label %L1, label %L2
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m0, ptr align 8 @.const.0, i64 8, i1 false)
+  %t0 = load i64, ptr %m0, align 8
+  %t1 = call i32 @"?Length@@YAHUChecked@@@Z"(i64 %t0)
+  store i32 %t1, ptr %v40, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 @.const.1, i64 8, i1 false)
+  %t2 = load i64, ptr %m1, align 8
+  %t3 = call i32 @"?Length@@YAHUChecked@@@Z"(i64 %t2)
+  store i32 %t3, ptr %v41, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v42, ptr align 4 @.const.2, i64 4, i1 false)
+  %t4 = load i32, ptr %v40, align 4
+  %t5 = icmp eq i32 %t4, 5
+  br i1 %t5, label %L1, label %L2
 L1:
-  %t9 = load i32, ptr %v41, align 4
-  %t10 = icmp eq i32 %t9, 3
+  %t6 = load i32, ptr %v41, align 4
+  %t7 = icmp eq i32 %t6, 3
   br label %L2
 L2:
-  %t11 = phi i1 [ false, %L0 ], [ %t10, %L1 ]
-  br i1 %t11, label %L3, label %L4
+  %t8 = phi i1 [ false, %L0 ], [ %t7, %L1 ]
+  br i1 %t8, label %L3, label %L4
 L3:
-  %t12 = load i32, ptr %v42, align 4
-  %t13 = icmp eq i32 %t12, 42
+  %t9 = load i32, ptr %v42, align 4
+  %t10 = icmp eq i32 %t9, 42
   br label %L4
 L4:
-  %t14 = phi i1 [ false, %L2 ], [ %t13, %L3 ]
-  br i1 %t14, label %L5, label %L6
+  %t11 = phi i1 [ false, %L2 ], [ %t10, %L3 ]
+  br i1 %t11, label %L5, label %L6
 L5:
   br label %L7
 L6:
   br label %L7
 L7:
-  %t15 = phi i32 [ 0, %L5 ], [ 1, %L6 ]
-  ret i32 %t15
+  %t12 = phi i32 [ 0, %L5 ], [ 1, %L6 ]
+  ret i32 %t12
 }
-
-define linkonce_odr dso_local ptr @"??$?0$05@Checked@@QEAA@AEAY05$$CBD@Z"(ptr %this, ptr %a0) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v25 = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v25, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load ptr, ptr %v25, align 8
-  store ptr %t2, ptr %t1, align 8
-  %t3 = load ptr, ptr %this.addr, align 8
-  ret ptr %t3
-}
-
-$"??$?0$05@Checked@@QEAA@AEAY05$$CBD@Z" = comdat any
 
 define internal i32 @"?Length@@YAHUChecked@@@Z"(i64 %a0) {
 L0:
@@ -85,42 +69,15 @@ L3:
   ret i32 %t9
 }
 
-define linkonce_odr dso_local ptr @"??$?0$03@Checked@@QEAA@AEAY03$$CBD@Z"(ptr %this, ptr %a0) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v25 = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  store ptr %a0, ptr %v25, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load ptr, ptr %v25, align 8
-  store ptr %t2, ptr %t1, align 8
-  %t3 = load ptr, ptr %this.addr, align 8
-  ret ptr %t3
-}
-
-$"??$?0$03@Checked@@QEAA@AEAY03$$CBD@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??0Doubled@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v34 = alloca i32, align 4
-  store ptr %this, ptr %this.addr, align 8
-  store i32 %a0, ptr %v34, align 4
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  store i32 0, ptr %t1, align 4
-  %t2 = load i32, ptr %v34, align 4
-  %t3 = mul nsw i32 %t2, 2
-  %t4 = load ptr, ptr %this.addr, align 8
-  store i32 %t3, ptr %t4, align 4
-  %t5 = load ptr, ptr %this.addr, align 8
-  ret ptr %t5
-}
-
-$"??0Doubled@@QEAA@H@Z" = comdat any
-
 @.str.0 = private unnamed_addr constant [6 x i8] c"hello\00", align 1
 
 @.str.1 = private unnamed_addr constant [4 x i8] c"abc\00", align 1
+
+@.const.0 = private unnamed_addr constant <{ ptr }> <{ ptr @.str.0 }>, align 8
+
+@.const.1 = private unnamed_addr constant <{ ptr }> <{ ptr @.str.1 }>, align 8
+
+@.const.2 = private unnamed_addr constant [4 x i8] c"*\00\00\00", align 4
+
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

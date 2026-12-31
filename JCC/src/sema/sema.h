@@ -1174,6 +1174,9 @@ struct Sema {
                                         //   read it (a constexpr function, one whose return type is deduced)
     HashMap<u64, u8> branch_values;  // the condition of an "if constexpr" << 32 | the instance whose body it is in, to 1 if it holds, 2 if not, 0 if that is not told
     HashMap<u64, u8> branches_run;   // the same key to the same 1 or 2, of those that constant evaluation ran into
+    HashMap<u32, u8> immediate_names;  // the names of consteval functions, and of constexpr ones and lambdas that name one of these in turn: gathered when
+    bool immediate_names_gathered;     //   first asked for
+    HashMap<u64, u8> immediate_known;  // a constexpr function << 32 | its instance, or a lambda's node | 1 << 31 << 32 and its instance, to 1 if it is immediate, 2 if not
     HashMap<u32, u8> moves_fine;     // the class types whose move constructor, or the copy that stands for it, was found usable where it was first asked
     Array<u32> virtual_asked;    // the members of class templates with a base clause that say "override", or "final" without "virtual"
     Array<Entity> never_values;   // the variables whose values are worked out by what no constant expression does (kInfoValueNever)
@@ -1328,6 +1331,8 @@ struct Sema {
     bool instances_too_deep;            // more than may be: reported, and nothing after it is
     u64 instances_stack;                // where the stack was at the outermost of them
     u32 depth_cuts;                     // how many times the limit on that nesting cut an operand short
+    u32 local_addresses;                // inside the value of a constant that can hold no address (an integer, a bool): a
+                                        // block's own array has one there, "constexpr auto n = (a + 3) - a;"
     HashMap<u64, u64> argument_lambdas;  // the Lambda nodes whose closures are template arguments (closure_value_arg), and how: ArgumentLambda
     HashMap<u64, u64> lambda_functions;  // a Lambda node to the function its expression is written in, and
                                          //   << 32 the Lambda whose body it is in, if any

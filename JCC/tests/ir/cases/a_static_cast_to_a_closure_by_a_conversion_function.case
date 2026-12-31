@@ -1,0 +1,29 @@
+// "static_cast<F&>(box)" with F a lambda's closure and box a class with "operator F&()": what the function returns. The const
+// and the non-const function give different objects, to show which ran.
+template <class T> struct Box {
+    T first;
+    T second;
+    operator T&() { return first; }
+    operator const T&() const { return second; }
+};
+template <class F> struct View {
+    Box<F> box;
+    struct Cursor {
+        View* parent;
+        int next(int x) { auto& f = static_cast<F&>(parent->box); return f(x); }
+    };
+};
+template <class F> int both(F f, F g) {
+    View<F> v{{f, g}};
+    typename View<F>::Cursor c{&v};
+    const View<F>& cv = v;
+    return c.next(1) * 100 + static_cast<const F&>(cv.box)(1);
+}
+int run() {
+    int k = 3;
+    auto make = [](int k) { return [k](int x) { return x + k; }; };
+    auto l = [k](int x) { return x * k; };
+    Box<decltype(l)> b{l, l};
+    auto& f = static_cast<decltype(l)&>(b);
+    return both(make(5), make(8)) * 100 + f(2) + (&f == &b.first);
+}

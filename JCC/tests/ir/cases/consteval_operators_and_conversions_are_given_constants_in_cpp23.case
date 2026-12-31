@@ -1,0 +1,34 @@
+// The operators and conversion functions that are consteval: what they are given is worked out while compiling too.
+inline unsigned total = 0;
+template <class... T> void say(const char*, T... a) { ((total = total * 31 + static_cast<unsigned>(static_cast<int>(a))), ...); }
+constexpr int w(int a) { if consteval { return a + 1000; } else { return a + 2000; } }
+
+namespace n0 {
+template<class T> struct O { T v; consteval O operator+(O o) const { return {v + o.v}; } consteval int operator[](T i) const { return v * i; } consteval int operator()(T i) const { return v - i; } consteval int m(T i) const { return v * 3 + i; } consteval operator int() const { return v; } friend consteval int operator-(O a, O b) { return a.v - 2 * b.v; } consteval int operator!() const { return v * 5; } consteval O* operator->() const { return nullptr; } };
+struct N { int v; consteval int operator+(N o) const { return v + 2 * o.v; } };
+int run() {
+  say("%d\n", (O<int>{w(1)} + O<int>{w(1)}).v);
+  say("%d\n", O<int>{w(1)}[w(1)]);
+  say("%d\n", O<int>{w(1)}(w(1)));
+  say("%d\n", O<int>{w(1)}.m(w(1)));
+  say("%d\n", int(O<int>{w(1)}));
+  say("%d\n", O<int>{w(1)} - O<int>{w(1)});
+  say("%d\n", !O<int>{w(1)});
+  say("%d\n", N{w(1)} + N{w(1)});
+  return static_cast<int>(total & 0x7FFFFFFF); }
+}
+
+namespace n1 {
+template<class T> struct O { T v; consteval operator int() const { return v; } };
+struct B { int v; consteval operator bool() const { return w(v) > 1500; } };
+struct L { int v; consteval operator double() const { return w(v) + 0.5; } };
+int run() {
+  int k = O<int>{w(5)}; say("%d %d %d\n", int(O<int>{w(1)}), O<int>{w(1)} + 2, k);
+  say("%d %d\n", B{3} ? 1 : 2, B{800} ? 1 : 2); if (B{4}) say("", 1);
+  double d = L{4}; say("%f %f\n", d, L{w(1)} * 2);
+  const int& r = O<int>{w(9)}; say("%d\n", r);
+  switch (O<int>{w(1)}) { case 1001: say("", 2); break; default: say("", 3); }
+  return static_cast<int>(total & 0x7FFFFFFF); }
+}
+
+int run() { return (n0::run() ^ n1::run()) & 0x7FFFFFFF; }

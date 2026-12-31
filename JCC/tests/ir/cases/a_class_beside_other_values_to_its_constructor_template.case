@@ -1,0 +1,22 @@
+// "C(W... w)" is never the constructor that copies a C, from one alone: with another value beside it, it takes the C as any other.
+struct Counted {
+    int n;
+    template<class... W> Counted(W... w) : n(sizeof...(w)) {}
+};
+
+struct Sized {
+    int n;
+    Sized() : n(5) {}
+    template<class T> Sized(T, int k = 3) : n(k) {}
+};
+
+int run() {
+    Counted a;
+    Counted b(a, 1);
+    Counted c(Counted(1, 2), 3, 4);
+    Counted d = b;
+    Sized x;
+    Sized y(x, 1);
+    Sized z(x);
+    return a.n + b.n * 2 + c.n * 5 + d.n * 11 + (x.n + y.n * 7 + z.n * 13) * 2;
+}

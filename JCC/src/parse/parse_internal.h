@@ -249,6 +249,7 @@ struct DeclSpec {
     bool defines_tag;    // a class or enum with a body
     bool is_alias_target;     // set by the caller: the type after "using A ="
     bool is_virtual;
+    bool is_consteval;
     bool named_type;     // the type is one that a name says
     u32 type_decl;       // the declaration the type's name refers to, if it is a single name
     u32 tag_decl;        // the class or enum declared or defined in the specifiers

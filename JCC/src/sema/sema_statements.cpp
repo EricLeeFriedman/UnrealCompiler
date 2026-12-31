@@ -1892,6 +1892,9 @@ void check_bitfield_value(BugWalk* w, u64 width, QualType field, u32 value, u32 
     if (eval_node(s, node, w->t->env, &v, &why)) {
         const u64 bytes = bytes_of(s, given.type);
         if (v.object != 0 || bytes == 0 || bytes > 8) return;
+        // (C: "bit = true" of a signed bit-field of one bit: clang says nothing of <stdbool.h>'s "true". Any macro that
+        // is 1 is taken for it.)
+        if (p->lang_c && width == 1 && v.bits == 1 && p->nodes.data[node].kind == NodeKind::Number && !written_here(p, p->nodes.data[node].tok)) return;
         const bool from_signed = builtin_is_signed(number.builtin);
         u64 bits = number.builtin == Builtin::Bool ? 1 : bytes * 8;
         const u64 raw = bits < 64 ? v.bits & ((u64{1} << bits) - 1) : v.bits;
@@ -2138,6 +2141,8 @@ u32 sizeof_of(BugWalk* w, u32 node) {
     return unparenthesized(p, n.first);
 }
 
+bool is_comparison(Tok op) { return is_relational(op) || op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Spaceship; }
+
 // Whether what stands under a "!" is a truth value already, which clang takes to be negated on purpose: "!!x == y".
 bool is_truth_value(BugWalk* w, u32 node, u32 depth) {
     Sema* s = w->s;
@@ -2148,13 +2153,14 @@ bool is_truth_value(BugWalk* w, u32 node, u32 depth) {
     if (type.kind == TypeKind::Builtin && type.builtin == Builtin::Bool) return true;
     if (depth > 20) return false;
     if (n.kind == NodeKind::Unary && tok_is(s, n.tok, Tok::Plus)) return is_truth_value(w, n.first, depth + 1);
+    // (C: these are "int".)
+    if (p->lang_c && ((n.kind == NodeKind::Unary && tok_is(s, n.tok, Tok::Exclaim)) || (n.kind == NodeKind::Binary && (is_comparison(static_cast<Tok>(n.op)) || static_cast<Tok>(n.op) == Tok::AmpAmp || static_cast<Tok>(n.op) == Tok::PipePipe)))) return true;
     if (n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::Amp) || tok_is(s, n.tok, Tok::Pipe) || tok_is(s, n.tok, Tok::Caret))) {
         return is_truth_value(w, n.first, depth + 1) && is_truth_value(w, n.last, depth + 1);
     }
     return (n.kind == NodeKind::Comma || n.kind == NodeKind::Assign) && is_truth_value(w, n.last, depth + 1);
 }
 
-bool is_comparison(Tok op) { return is_relational(op) || op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Spaceship; }
 bool is_bitwise(Tok op) { return op == Tok::Amp || op == Tok::Pipe || op == Tok::Caret; }
 
 // Whether the two-sided operator at `node` is the language's own, of no class's values.
@@ -2435,13 +2441,21 @@ void check_bool_and_char(BugWalk* w, const Node& n) {
         if (type.kind == TypeKind::Builtin && type.builtin == Builtin::Bool) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::BoolNegatedBitwise);
     } else {
         if (!(s->options.warnings.words[0] & kWarnCharSubscripts) || n.first == 0 || n.last == 0 || n.first == n.last) return;
-        const Type base = value_type(w, n.first);
-        const Type index = value_type(w, n.last);
+        Type base = value_type(w, n.first);
+        Type index = value_type(w, n.last);
+        u32 at = n.last;
+        // ("c[array]" is "array[c]".)
+        if (base.kind == TypeKind::Builtin) {
+            const Type other = base;
+            base = index;
+            index = other;
+            at = n.first;
+        }
         if ((base.kind != TypeKind::Pointer && base.kind != TypeKind::Array) || index.kind != TypeKind::Builtin || index.builtin != Builtin::Char || !written_here(p, n.tok)) return;
-        // (A constant that is not negative is a fine index.)
+        // (A constant that is not negative is a fine index. C: a "const" variable is none.)
         Value value = {};
         Why why = Why::None;
-        if (eval_node(s, n.last, w->t->env, &value, &why) && static_cast<signed char>(value.bits) >= 0) return;
+        if (!(p->lang_c && p->nodes.data[unparenthesized(p, at)].kind == NodeKind::Name) && eval_node(s, at, w->t->env, &value, &why) && static_cast<signed char>(value.bits) >= 0) return;
         sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::CharSubscript);
     }
 }
@@ -3575,7 +3589,8 @@ void check_logical_constant(BugWalk* w, const Node& n) {
     Value value = {};
     Why why = Why::None;
     if (!eval_node(s, right, w->t->env, &value, &why)) return;
-    const bool plain = right_type.builtin != Builtin::Bool && written_here(p, p->nodes.data[right].tok);
+    // (C: a comparison is an "int" too, so only a constant that is no truth value says it.)
+    const bool plain = !p->lang_c && right_type.builtin != Builtin::Bool && written_here(p, p->nodes.data[right].tok);
     if (plain || (value.bits != 0 && value.bits != 1)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::LogicalOfConstant);
 }
 
@@ -3739,6 +3754,11 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
         return;
     }
     if (object.kind != TypeKind::Record || !(s->options.warnings.words[1] & (kMoreMissingFieldInitializers | kMoreMissingDesignated)) || object.a == 0 || object.a >= p->decls.count || (p->decls.data[object.a].flags & kDeclUnion) || has_bases(s, object.a) || !class_is_aggregate(s, type)) return;
+    // (C: "{0}" is how all of an object is zeroed.)
+    u64 zero = 1;
+    if (p->lang_c && p->nodes.data[n.first].next == 0 && integer_literal(w, n.first, &zero) && zero == 0) return;
+    // (C: clang says nothing of a list that names members. The tree may hold it put in the members' order.)
+    if (p->lang_c && tok_is(s, n.tok + 1, Tok::Period)) return;
     u32 field = p->decls.data[object.a].first_child;
     // ("{.a = 1}": every member that no name is given to, and that has no value of its own.)
     if (p->nodes.data[n.first].kind == NodeKind::Designator) {
@@ -3956,6 +3976,24 @@ static void check_floating_truth(BugWalk* w, u32 node) {
     if (floating_rank(value_type(w, node)) != 0) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::FloatToInteger);
 }
 
+// "x + ok ? 1 : 2", which adds before it chooses: the operator's right side reads as the question (-Wparentheses).
+void check_conditional_precedence(BugWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings.words[0] & kWarnParentheses) || n.first == 0 || !own_code(p, n.tok)) return;
+    const Node& condition = p->nodes.data[n.first];
+    if (condition.kind != NodeKind::Binary) return;
+    const Tok op = static_cast<Tok>(condition.op);
+    if (op != Tok::Plus && op != Tok::Minus && op != Tok::Star && op != Tok::Slash && op != Tok::Percent && op != Tok::LessLess && op != Tok::GreaterGreater && op != Tok::Amp && op != Tok::Pipe) return;
+    const u32 right = unparenthesized(p, condition.last);
+    const Type type = value_type(w, right);
+    const Node& last = p->nodes.data[right];
+    const bool asks = (type.kind == TypeKind::Builtin && type.builtin == Builtin::Bool) || type.kind == TypeKind::Pointer ||
+                      (last.kind == NodeKind::Unary && tok_is(s, last.tok, Tok::Exclaim)) ||
+                      (last.kind == NodeKind::Binary && (is_comparison(static_cast<Tok>(last.op)) || static_cast<Tok>(last.op) == Tok::AmpAmp || static_cast<Tok>(last.op) == Tok::PipePipe));
+    if (asks) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ConditionalPrecedence);
+}
+
 // The places of `n` whose value is taken as true or false.
 void check_truth_values(BugWalk* w, u32 node) {
     Sema* s = w->s;
@@ -3973,7 +4011,9 @@ void check_truth_values(BugWalk* w, u32 node) {
             break;
         }
         case NodeKind::Conditional:
-            check_truth(w, n.first); check_floating_truth(w, n.first); check_constant_beside_float(w, node);
+            // ("&a ?: b" gives the address itself.)
+            if (w->s->p->nodes.data[n.first].next != n.last) check_truth(w, n.first);
+            check_floating_truth(w, n.first); check_constant_beside_float(w, node); check_conditional_precedence(w, n);
             if (w->s->options.warnings.words[1] & (kMoreEnumCompareConditional | kMoreAnonEnumConversion)) {
                 const u32 then = w->s->p->nodes.data[n.first].next;
                 if (then != 0 && then != n.last) check_enum_mix(w->s, n.tok, body_expr(w->t, then), body_expr(w->t, n.last), false, true);
@@ -4173,12 +4213,12 @@ void check_pointer_cast(BugWalk* w, u32 node) {
         const u32 size = number_size(s, given.type, &is_signed);
         Value value = {};
         Why why = Why::None;
-        if (size != 0 && size < 8 && !eval_node(s, n.last, w->t->env, &value, &why)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::IntegerToPointer);
+        if (size != 0 && size < 8 && (s->options.warnings.words[1] & kMoreIntToPointerCast) && !eval_node(s, n.last, w->t->env, &value, &why)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::IntegerToPointer);
         return;
     }
     if (to.kind == TypeKind::Builtin && (from.kind == TypeKind::Pointer || from.kind == TypeKind::Array)) {
         const u32 size = number_size(s, made.type, &is_signed);
-        if (size != 0 && size < 8) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::PointerToSmallerInteger);
+        if (size != 0 && size < 8 && (s->options.warnings.words[1] & kMorePointerToIntCast)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::PointerToSmallerInteger);
     }
 }
 
@@ -5204,7 +5244,7 @@ void check_statement_mistakes(Sema* s, u32 decl) {
     statements(&w, d.init, nullptr, false, 0);
     if (t.in_template && !p->lang_c) check_templated_captures(&t, d.init, 0);
     if (t.in_template && !p->lang_c && ((s->options.warnings.words[1] & (kMoreConstantToFloat | kMoreConstantConversion | kMoreLiteralConversion | kMoreWritableStrings)) || (s->options.warnings.words[2] & kThirdConversions))) check_templated_locals(s, d.init, 0);
-    if ((s->options.warnings.words[0] & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum | kWarnShadow) || s->options.warnings.words[1] != 0 || (s->options.warnings.words[2] & kThirdConversions)) && !t.in_template && !p->lang_c && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
+    if ((s->options.warnings.words[0] & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum | kWarnShadow) || s->options.warnings.words[1] != 0 || (s->options.warnings.words[2] & kThirdConversions)) && !t.in_template && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
         BugWalk bugs = {};
         bugs.s = s;
         bugs.t = &t;

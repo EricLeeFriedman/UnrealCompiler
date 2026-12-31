@@ -47,10 +47,11 @@ Options:
 
 `check` compares a run with `tests/conformance/baseline/<suite>.<ir>.<candidate>.txt`, the tests
 that passed when it was last updated, and fails if any of them no longer passes. `check --update`
-records the ones that pass now. CI runs all seven combinations (the "Backend suites" job) on `main` after every
-merge, and on a pull request that changes the backend, the object runner or the suites' runner: LLVM makes the
+records the ones that pass now. CI runs all seven combinations (the "Backend suites" job) on `main` after
+merges, and on a pull request that changes the backend, the object runner or the suites' runner: LLVM makes the
 code on both sides here, and what a change to the frontend breaks shows in the other backend jobs too. Those run on every pull
-request, except on one labelled `errors-only`: it only adds errors or warnings, and they run on `main` after it.
+request, except on one labelled `errors-only`: it only adds errors or warnings, and they run on `main` after it
+(a run there covers every merge since the last one that passed).
 
 One module by hand:
 

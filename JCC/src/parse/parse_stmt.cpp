@@ -126,6 +126,19 @@ bool parse_for(Parser* p) {
                 const Kw word = kw_of(p->toks.data[tok]);
                 if (word == Kw::static_ || word == Kw::extern_ || word == Kw::thread_local_) fail(p, "a loop's variable has no storage class");  // (and read on)
             }
+            // (C: the first part of a "for" declares variables, "auto" or "register", and the condition declares nothing.)
+            if (ok && p->lang_c && p->tentative == 0) {
+                const Kw word = kw_of(p->toks.data[tok]);
+                bool variable = false;
+                bool other = part == 1 || word == Kw::static_ || word == Kw::extern_ || word == Kw::thread_local_;
+                for (u32 one = static_cast<u32>(first); one < p->decls.count; ++one) {
+                    const Decl& d = p->decls.data[one];
+                    if (d.scope != p->scope) continue;
+                    variable = variable || d.kind == DeclKind::Var;
+                    other = other || d.kind == DeclKind::Function || d.kind == DeclKind::Typedef;
+                }
+                if (other || !variable) fail(p, "a for loop declares only variables");  // (and read on)
+            }
             if (range) {
                 range_decl = made;
                 range_first = static_cast<u32>(first);
@@ -326,16 +339,20 @@ bool parse_compound_statement(Parser* p) {
             // so the statements after it are still checked, as clang does.
             p->scope = block_scope;
             u32 start = p->pos;
+            // (A '}' with no '{' of the skipped part's ends the block, whatever parentheses are left open: "f)(;".)
             u32 depth = 0;
+            u32 braces = 0;
             while (!at(p, Tok::Eof)) {
-                if (at(p, Tok::LParen) || at(p, Tok::LSquare) || at(p, Tok::LBrace)) {
+                if (at(p, Tok::LParen) || at(p, Tok::LSquare)) {
                     ++depth;
                 } else if (at(p, Tok::RParen) || at(p, Tok::RSquare)) {
                     if (depth != 0) --depth;
+                } else if (at(p, Tok::LBrace)) {
+                    ++braces;
                 } else if (at(p, Tok::RBrace)) {
-                    if (depth == 0) break;
-                    --depth;
-                } else if (at(p, Tok::Semi) && depth == 0) {
+                    if (braces == 0) break;
+                    --braces;
+                } else if (at(p, Tok::Semi) && depth == 0 && braces == 0) {
                     bump(p);
                     break;
                 }

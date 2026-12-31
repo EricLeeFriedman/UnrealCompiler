@@ -535,6 +535,7 @@ cpp2a/concepts-return-req3.C
 cpp2a/concepts-syntax1.C
 cpp2a/concepts-traits1.C
 cpp2a/concepts-traits2.C
+cpp2a/concepts-traits3.C
 cpp2a/concepts-uneval5.C
 cpp2a/concepts1.C
 cpp2a/concepts2.C

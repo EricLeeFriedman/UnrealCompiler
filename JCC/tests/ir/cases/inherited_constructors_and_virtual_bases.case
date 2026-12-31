@@ -1,0 +1,98 @@
+// A constructor inherited by a class with virtual bases, which the whole object makes itself: from a base that has
+// them, through one, and through several, where the default constructor of those between runs. What is thrown on the
+// way ends what is made.
+namespace n0 {
+struct T { int v; T(int x) : v(x) {} T(const T& o) : v(o.v + 1) {} ~T() {} };
+struct V { int q; V(int x = 1) : q(x) {} };
+struct A : virtual V { int s; A(T a, T b, int k = 3) : V(9), s(a.v * b.v + k) {} };
+struct B : A { using A::A; };
+int run() { B b(T(2), 3); return b.s * 10 + b.q; }
+}
+namespace n1 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct C0 { int m; C0(int x) : m(x) { printf("C0(%d) ", x); } C0() : m(0) { printf("C0() "); } };
+struct C1 : virtual C0 { using C0::C0; C1() { printf("C1() "); } };
+struct C2 : virtual C1 { using C1::C1; C2() { printf("C2() "); } };
+struct C4 : C2 { using C2::C2; };
+struct C5 : virtual C2 { using C2::C2; C5() { printf("C5() "); } };
+struct C6 : C5 { using C5::C5; int k = 3; };
+int run() { C1 a(1); C2 b(2); C4 d(4); C5 e(5); C6 f(6); return a.m + b.m + d.m + e.m + f.m; }
+}
+namespace n2 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct C0 { int m; C0(int x) : m(x) { printf("C0(%d) ", x); } };
+struct B1 : C0 { using C0::C0; B1() : C0(9) { printf("B1() "); } };
+struct B2 : virtual B1 { using B1::B1; B2() { printf("B2() "); } };
+struct B4 : B2 { using B2::B2; };
+struct B5 : virtual B2 { using B2::B2; B5() { printf("B5() "); } };
+struct B6 : B5 { using B5::B5; };
+int run() { B1 a(1); B2 b(2); B4 d(4); B5 e(5); B6 f(6); return a.m + b.m + d.m + e.m + f.m; }
+}
+namespace n3 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+unsigned h;
+int ev(int x) { h = h * 7 + x; return x; }
+struct F { int f; F(int x) : f(x) { ev(x + 1); } };
+struct A { F q; A(int x = 9) : q(x) {} A(int x, int y) : q(x + y) {} A(const F& f, char) : q(f) {} };
+struct P { F p{3}; };
+struct D : P, virtual A { using A::A; F k{5}; };
+struct D2 : P, D { using D::D; F l{6}; virtual int v() { return l.f; } };
+struct E : D { E(int x) : D(ev(x)) {} E(int x, int y) : A(1), D(ev(x), y) {} E() : D(F(8), 'c') {} F e{7}; };
+struct G : D2 { G(int x) : A(x), D2(ev(x)) {} int v() override { return 2; } };
+struct H : virtual D2 { using D2::D2; H(int x) : D2(x, x) {} };
+int run() { E e(1); int r = e.q.f + e.k.f; E f(2, 3); r += f.q.f * 3; E g; r += g.q.f; G k(4); r += k.q.f * 5 + k.v(); H i(5); r += i.q.f * 7 + i.v(); H j(5, 6); r += j.q.f * 11; return int(h % 100000) + r; }
+}
+namespace n4 {
+struct A { int a; A(int x) : a(x) {} A() = default; };
+struct B { int b; B(int x) : b(x) {} };
+struct D : A { using A::A; };
+struct C : D, virtual B { C(int x) : D(x), B(x) {} using D::D; int c = 2; };
+template <class T> constexpr int op() { return requires { T(); } + requires { T{}; } * 2 + requires { new T(); } * 4 + requires { new T{}; } * 8 + requires { new T; } * 16 + requires { new T[2]; } * 32 + __is_constructible(T) * 64 + requires (T& x) { x = {}; } * 128; }
+int run() { return op<C>() * 1000 + op<D>(); }
+}
+namespace n5 {
+struct A { int a; A(int x) : a(x) {} A() = default; };
+struct D : virtual A { using A::A; };
+struct C : D { C(int x) : A(x), D(x) {} using D::D; int c = 2; };
+template <class T> constexpr int op() { return requires { T(); } + requires { T{}; } * 2 + requires { new T(); } * 4 + requires { new T{}; } * 8 + requires { new T; } * 16 + requires { new T[2]; } * 32 + __is_constructible(T) * 64 + requires (T& x) { x = {}; } * 128; }
+int run() { C c, d{}; return op<C>() * 1000 + op<D>() + c.c + d.a; }
+}
+namespace n6 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct N { int v; N(int x = 0) : v(x) { printf("N%d ", x); } N(const N& o) : v(o.v + 1) { printf("c%d ", v); } virtual ~N() { printf("~N%d ", v); } virtual int id() { return v; } };
+struct V1 : N { V1() : N(1) { printf("V1 "); } ~V1() { printf("~V1 "); } };
+struct V2 : virtual V1 { int k = 5; V2() { printf("V2 "); } ~V2() { printf("~V2 "); } int id() override { return k; } };
+struct V3 { virtual int h() { return 3; } V3() { printf("V3 "); } ~V3() { printf("~V3 "); } };
+struct A : virtual V2, virtual V3 { N a; int b; A(N x, int y) : a(x), b(y) { printf("A "); } A(const char* s, ...) : a(s[0]), b(s[1]) { printf("A... "); } ~A() { printf("~A "); } int id() override { return 7; } };
+struct M { N m{50}; };
+struct B : M, A, N { using A::A; N t{4}; int id() override { return 9; } };
+struct C : V3, B { using B::B; N z{6}; int h() override { return 77; } };
+struct W1 : virtual A { using A::A; N w{70}; };
+struct W2 : M, W1, virtual V3 { using W1::W1; N u{80}; int h() override { return 78; } };
+struct E : C { E() : C(N(3), 8) { printf("E "); } int e = b; };
+int look(V1& v, V3& w) { return v.id() * 100 + w.h(); }
+int run() { int r = 0; { B b(N(2), 3); r = look(b, b); } printf("%d ", r); return r; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n1::said;
+    h = h * 31 + n2::run();
+    h = h * 31 + n2::said;
+    h = h * 31 + n3::run();
+    h = h * 31 + n3::said;
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    h = h * 31 + n6::run();
+    h = h * 31 + n6::said;
+    return static_cast<int>(h);
+}

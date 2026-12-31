@@ -104,6 +104,7 @@ QualType closure_pointed_function(Sema* s, QualType closure);  // the same, noex
 int closure_noexcept(Sema* s, QualType closure);  // the same of a closure's type, a condition worked out where it depends on no "auto" parameter
 int lambda_noexcept(Sema* s, u32 lambda);  // whether it is declared noexcept: 1, 0, or -1 for a condition
 QualType std_list_element(Sema* s, QualType type);
+Expr list_element(Sema* s, const Expr& list);  // the one initializer of a list, "{x}", as an argument itself
 bool is_character(const Type& c);
 int lambda_generic(Sema* s, u32 lambda, u32 env);
 bool lambda_is_mutable(Sema* s, u32 lambda);
@@ -699,6 +700,10 @@ bool copied_from_nonconst(Sema* s, QualType type, bool assign);
 bool returned_as_lvalue(Sema* s, QualType type);
 // Whether class `type` is an aggregate, as __is_aggregate says. False where not told.
 bool class_not_aggregate(Sema* s, QualType type);  // (certainly none)
+// Whether an object of class `cls` would be made of `value`, which is of no class, by two of its constructors alike.
+bool made_by_several(Sema* s, QualType cls, const Expr& value);
+// Whether constructor `fn` (in `inst`), which class `made` inherits, is deleted in it for what else the class holds.
+bool inherited_constructor_deleted(Sema* s, QualType made, u32 fn, u32 inst);
 bool class_is_aggregate(Sema* s, QualType type);
 // Whether the class `type` has a default constructor, its own or the one it is given, deleted or not; false if that is not known.
 bool class_has_default_constructor(Sema* s, QualType type);

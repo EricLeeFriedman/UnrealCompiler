@@ -19830,7 +19830,7 @@ Val call_expr(Emit* e, u32 node) {
                                                    "_xgetbv", "__readgsqword", "__readgsdword", "__readgsword", "__readgsbyte",
                                                    "__shiftright128", "__shiftleft128", "_mm_getcsr", "_mm_setcsr", "_mm_prefetch",
                                                    // (clang-cl's too, for most of which the runtime has no function.)
-                                                   "_AddressOfReturnAddress", "__emulu", "__emul", "__fastfail", "__popcnt16",
+                                                   "_AddressOfReturnAddress", "__emulu", "__emul", "__fastfail", "__popcnt16", "__popcnt", "__popcnt64", "__lzcnt16", "__lzcnt", "__lzcnt64",
                                                    "_byteswap_ushort", "_byteswap_ulong", "_byteswap_uint64", "_rotl8", "_rotr8",
                                                    "_rotl16", "_rotr16", "_rotl", "_rotr", "_lrotl", "_lrotr", "_rotl64", "_rotr64", "__GetExceptionInfo", "__debugbreak"};
             bool locked = false;

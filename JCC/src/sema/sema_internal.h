@@ -1286,6 +1286,7 @@ QualType deduced_class_local(Sema* s, u32 decl);
 // Whether the program declares an "operator," anywhere: where it declares none, a comma is the
 // built-in one whatever its operands are.
 bool declares_comma_operator(Sema* s);
+bool declares_logical_operator(Sema* s);
 // Whether the requires-clause after function `fn`'s declarator holds in `inst`: 1 (also if it
 // has none), 0, or -1 if it is not evaluated.
 bool has_trailing_requires(const Sema* s, u32 fn);

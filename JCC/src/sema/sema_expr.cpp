@@ -35902,17 +35902,22 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
     return type & ~kQualMask;
 }
 
-bool declares_comma_operator(Sema* s) {
-    if (s->comma_operators == 0) {
-        s->comma_operators = 1;
+static bool declares_operator(Sema* s, u8 which) {
+    if (s->declared_operators == 0) {
+        s->declared_operators = 1;
         const Parser* p = s->p;
-        u32 comma = kNameOperatorTok + static_cast<u32>(Tok::Comma);
-        for (u32 decl = 1; decl < p->decls.count && s->comma_operators == 1; ++decl) {
-            if (p->decls.data[decl].name == comma) s->comma_operators = 2;
+        for (u32 decl = 1; decl < p->decls.count; ++decl) {
+            const u32 name = p->decls.data[decl].name;
+            if (name == kNameOperatorTok + static_cast<u32>(Tok::Comma)) s->declared_operators |= 2;
+            if (name == kNameOperatorTok + static_cast<u32>(Tok::AmpAmp) || name == kNameOperatorTok + static_cast<u32>(Tok::PipePipe))
+                s->declared_operators |= 4;
         }
     }
-    return s->comma_operators == 2;
+    return (s->declared_operators & which) != 0;
 }
+
+bool declares_comma_operator(Sema* s) { return declares_operator(s, 2); }
+bool declares_logical_operator(Sema* s) { return declares_operator(s, 4); }
 
 static QualType body_auto_type_of(Typer* t, u32 decl);
 

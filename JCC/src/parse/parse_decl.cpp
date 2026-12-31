@@ -2215,6 +2215,16 @@ static u32 template_home(const Parser* p, u32 decl, u32 scope) {
     return home;
 }
 
+// Whether "template <>" is among the heads written before the declaration that begins at `first`.
+static bool specialized_head_before(const Parser* p, u32 first) {
+    for (u32 t = first; t > 2 && first - t < 64; --t) {
+        const Tok kind = p->toks.data[t - 1].kind;
+        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) break;
+        if (kind == Tok::Greater && p->toks.data[t - 2].kind == Tok::Less && kw_of(p->toks.data[t - 3]) == Kw::template_) return true;
+    }
+    return false;
+}
+
 // Declares what a declarator with its specifiers declares.
 u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (p->tentative != 0) return 0;
@@ -2253,7 +2263,8 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     } else if (d->is_function || (d->plain && !ds->is_friend && names_function_typedef(p, ds->type_decl))) {
         // ("typedef int F(int); F f;" declares a function f.)
         kind = DeclKind::Function;
-    } else if (ctx == DeclCtx::Class && !ds->is_static && !qualified) {
+    } else if (ctx == DeclCtx::Class && !ds->is_static && !qualified && !(d->has_template_args && specialized_head_before(p, ds->first_tok))) {
+        // ("template<> constexpr int x<1> = 1;" specializes a static member, and says "static" nowhere.)
         kind = p->property_clause != 0 && p->property_clause >= ds->first_tok ? DeclKind::Property : DeclKind::Field;
     }
     u32 name = d->name;
@@ -2488,16 +2499,6 @@ bool constructor_follows(Parser* p, u32 open) {
                    (n.kind == NameKind::Unknown && is_ident(cur(p))));
     look_end(p, mark);
     return result;
-}
-
-// Whether "template <>" is among the heads written before the declaration that begins at `first`.
-static bool specialized_head_before(const Parser* p, u32 first) {
-    for (u32 t = first; t > 2 && first - t < 64; --t) {
-        const Tok kind = p->toks.data[t - 1].kind;
-        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) break;
-        if (kind == Tok::Greater && p->toks.data[t - 2].kind == Tok::Less && kw_of(p->toks.data[t - 3]) == Kw::template_) return true;
-    }
-    return false;
 }
 
 bool at_binding(const Parser* p, const DeclSpec* ds) {

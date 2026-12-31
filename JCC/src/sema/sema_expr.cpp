@@ -24823,6 +24823,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 Expr list = type_expr(t, n.first, depth + 1);
                 QualType to = node_type(t, s->p->nodes.data[n.first].next);
                 if (list.type == 0 || to == 0 || is_unresolved(s, to)) return unknown();
+                // (No object of "void" or of a class never defined is taken.)
+                if (!t->judging && !t->in_template && t->body_inst == 0) {
+                    const Type c = canonical_type(s, to);
+                    if ((c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) || (c.kind == TypeKind::Record && never_defined_class(s, to))) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
+                }
                 return prvalue(to & ~kQualMask);
             }
             return unknown();
@@ -39303,6 +39308,52 @@ static bool c_has_const_member(Sema* s, QualType type, u32 depth) {
     return false;
 }
 
+// Whether the attributes that end just before `tok` ("[[clang::likely]]") name "likely" or "unlikely": those are of statements.
+static bool says_likely_before(Sema* s, u32 tok) {
+    for (u32 at = tok; at > 4 && tok_is(s, at - 1, Tok::RSquare) && tok_is(s, at - 2, Tok::RSquare);) {
+        u32 open = at - 3;
+        while (open > 1 && at - open < 12 && !tok_is(s, open, Tok::LSquare)) {
+            if (tok_at(s, open).kind == Tok::Identifier) {
+                const Str text = ident_text(s, tok_at(s, open).ident);
+                if (str_eq(text, str_lit("likely")) || str_eq(text, str_lit("unlikely"))) return true;
+            }
+            --open;
+        }
+        if (!tok_is(s, open, Tok::LSquare) || !tok_is(s, open - 1, Tok::LSquare)) break;
+        at = open - 1;
+    }
+    return false;
+}
+
+// "[[likely]] int x;" and "int a[10] [[maybe_unused]];": the one is of statements and not of a declaration, the other here of a type.
+static void check_attribute_places(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    // ("void __builtin_va_end(__builtin_va_list);" declares one of the compiler's own functions again.)
+    if ((d.kind == DeclKind::Var || d.kind == DeclKind::Function) && d.name != 0 && d.name < kNameSpecial && d.tok != 0 && p->scopes.data[d.scope].kind == ScopeKind::Namespace) {
+        const Str name = ident_text(s, d.name);
+        if (str_eq(name, str_lit("__builtin_va_start")) || str_eq(name, str_lit("__builtin_va_end")) ||
+            str_eq(name, str_lit("__builtin_va_copy"))) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::BuiltinRedeclared);
+        }
+    }
+    if (d.kind != DeclKind::Var || d.tok == 0 || (d.flags & kDeclHidden)) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x != nullptr && x->spec_first != 0 && says_likely_before(s, x->spec_first)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AttributeNotOfDeclaration);
+    u32 at = d.tok + 1;
+    for (u32 bounds = 0; bounds < 8 && tok_is(s, at, Tok::LSquare) && !tok_is(s, at + 1, Tok::LSquare); ++bounds) {
+        u32 nested = 0;
+        for (u32 steps = 0; steps < 256; ++steps, ++at) {
+            if (tok_is(s, at, Tok::LSquare)) ++nested;
+            else if (tok_is(s, at, Tok::RSquare) && --nested == 0) break;
+        }
+        ++at;
+        if (tok_is(s, at, Tok::LSquare) && tok_is(s, at + 1, Tok::LSquare) && tok_at(s, at + 2).kind == Tok::Identifier && str_eq(ident_text(s, tok_at(s, at + 2).ident), str_lit("maybe_unused"))) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AttributeNotOfDeclaration);
+        }
+    }
+}
+
 static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
     const Parser* p = s->p;
     if (node == 0 || depth > 120) return;
@@ -39343,6 +39394,9 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
             if (record != 0 && canonical_type(s, record).kind == TypeKind::Record && never_defined_class(s, record)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
             break;
         }
+        case NodeKind::Label:
+            if (says_likely_before(s, n.tok)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AttributeNotOfDeclaration);
+            break;
         case NodeKind::DeclStmt:
             for (u32 d = n.ref; d < n.extra && d < p->decls.count; ++d) {
                 if (p->decls.data[d].kind == DeclKind::Var) check_c_expression(s, t, p->decls.data[d].init, depth + 1);
@@ -39360,6 +39414,11 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
             for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next, ++count) {
                 if (count < function.c && c_never_converts(t, s->type_lists.data[function.b + count], arg)) {
                     sema_report(s, p->nodes.data[arg].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+                }
+                // ("junk(1, (void)0)": "..." takes objects.)
+                const QualType given = count >= function.c && (function.flags & kTypeVariadic) ? type_expr(t, arg, 0).type : 0;
+                if (given != 0 && !is_unresolved(s, given) && canonical_type(s, given).kind == TypeKind::Builtin && canonical_type(s, given).builtin == Builtin::Void) {
+                    sema_report(s, p->nodes.data[arg].tok, DiagSeverity::Error, DiagCode::IncompleteType);
                 }
             }
             if (count < function.c || (count > function.c && !(function.flags & kTypeVariadic))) {
@@ -42433,6 +42492,14 @@ static u32 c_reads_or_calls(Sema* s, u32 node, u32 depth) {
         case NodeKind::Binary:
             if (n.op == static_cast<u16>(Tok::AmpAmp) || n.op == static_cast<u16>(Tok::PipePipe) || n.op == static_cast<u16>(Tok::Comma)) return c_reads_or_calls(s, n.first, depth + 1);
             [[fallthrough]];
+        case NodeKind::StmtExpr: {
+            // ("({ static int x; &x; })" declares something: no constant.)
+            const u32 body = n.first;
+            for (u32 child = body != 0 ? p->nodes.data[body].first : 0; child != 0; child = p->nodes.data[child].next) {
+                if (p->nodes.data[child].kind == NodeKind::DeclStmt) return node;
+            }
+            return 0;
+        }
         case NodeKind::Paren: case NodeKind::InitList:
             for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                 if (const u32 found = c_reads_or_calls(s, child, depth + 1)) return found;
@@ -42735,6 +42802,33 @@ static u32 c_narrows_address(Typer* t, u32 node, bool* address, u32 depth) {
     return 0;
 }
 
+// "struct { short n; } x = {(long long)u};": the braced values that are addresses, given in turn to the members of a structure:
+// the first whose member cannot hold one, or 0.
+static u32 c_narrowed_member(Typer* t, u32 decl, u32 list) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return 0;
+    const u32 record = canonical_type(s, type).a;
+    if (record == 0 || record >= p->decls.count) return 0;
+    u32 member = p->decls.data[record].first_child;
+    for (u32 value = p->nodes.data[list].first; value != 0; value = p->nodes.data[value].next, member = p->decls.data[member].next) {
+        while (member != 0 && p->decls.data[member].kind != DeclKind::Field) member = p->decls.data[member].next;
+        const NodeKind kind = p->nodes.data[value].kind;
+        if (member == 0 || kind == NodeKind::InitList || kind != NodeKind::CStyleCast) return 0;
+        bool address = false;
+        if (const u32 found = c_narrows_address(t, value, &address, 0)) return found;
+        const QualType to = decl_type(s, member, 0);
+        if (!address || to == 0 || is_unresolved(s, to)) continue;
+        const Type& c = canonical_type(s, to);
+        u64 size = 0;
+        u32 align = 0;
+        Why why = Why::None;
+        if (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin) && sema_size_align(s, to, &size, &align, &why) && size < 4) return value;
+    }
+    return 0;
+}
+
 // Of a variable of C that lives as long as the program: its initializer is a constant, and at file scope it is defined once
 // and its array bound is a constant that is not negative.
 static void check_c_static_variable(Sema* s, u32 decl) {
@@ -42751,7 +42845,9 @@ static void check_c_static_variable(Sema* s, u32 decl) {
         Typer t = {};
         typer_begin(s, &t, decl);
         bool address = false;
-        if (const u32 found = c_narrows_address(&t, d.init, &address, 0)) sema_report(s, p->nodes.data[found].tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
+        u32 found = c_narrows_address(&t, d.init, &address, 0);
+        if (found == 0 && p->nodes.data[d.init].kind == NodeKind::InitList) found = c_narrowed_member(&t, decl, d.init);
+        if (found != 0) sema_report(s, p->nodes.data[found].tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
     }
     if (!file) return;
     if (d.init != 0) {
@@ -44352,6 +44448,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_c_static_variable(s, decl);
     for (u32 decl : checked.decls) check_c_declaration(s, decl);
     for (u32 decl : checked.decls) check_c_unnamed_members(s, decl);
+    for (u32 decl : checked.decls) check_attribute_places(s, decl);
     for (u32 decl : checked.decls) check_array_size(s, decl);
     for (u32 decl : checked.decls) check_unknown_type(s, decl);
     for (u32 decl : checked.decls) check_written_types_in_scope(s, decl);

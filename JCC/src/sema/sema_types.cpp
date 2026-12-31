@@ -1573,6 +1573,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NoreturnNotFunction: return "'noreturn' can only be written on a function";
         case DiagCode::NoreturnNotFirst: return "a function declared 'noreturn' must say so on its first declaration";
         case DiagCode::FallthroughOutsideSwitch: return "'fallthrough' is only allowed inside a switch";
+        case DiagCode::AttributeNotOfDeclaration: return "this attribute cannot be applied where it is written";
+        case DiagCode::BuiltinRedeclared: return "a name of the compiler's own is declared again";
         case DiagCode::FallthroughOnDeclaration: return "'fallthrough' is written on an empty statement, not on a declaration";
         case DiagCode::AttributeBeforeFriend: return "an attribute list cannot stand before 'friend' unless the friend is defined";
         case DiagCode::AlignasCannotBeWritten: return "'alignas' cannot be written on an enumeration, a typedef, a function, a parameter, a handler's variable or a bit-field";

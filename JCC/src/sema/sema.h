@@ -841,6 +841,8 @@ enum class DiagCode : u16 {
     NoreturnNotFirst,
     FallthroughOutsideSwitch,
     FallthroughOnDeclaration,
+    AttributeNotOfDeclaration,
+    BuiltinRedeclared,
     AlignasTooSmall,
     AlignasCannotBeWritten,
     AttributeBeforeFriend,

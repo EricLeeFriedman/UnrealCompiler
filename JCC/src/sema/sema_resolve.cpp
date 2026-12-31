@@ -2495,10 +2495,12 @@ struct Suffix {
 
 // Whether "__vectorcall" is written for the function whose parameters open at `open`: before it
 // back to where the declaration starts, "float __vectorcall f(", or in the parentheses of the
-// declarator before it, "(__vectorcall *p)(".
+// declarator before it, "(__vectorcall *p)(". Not one written in a type the declaration names,
+// "__typeof__(int (__vectorcall *)())* f(" or "S<int (__vectorcall *)()> f(".
 static bool written_vectorcall(const Sema* s, u32 open) {
     u32 depth = 0;
     u32 angles = 0;
+    bool declarator = false;  // in the parentheses just before `open`
     for (u32 t = open, steps = 0; t > 1 && steps < 64; ++steps) {
         const PpToken& tok = tok_at(s, --t);
         if (depth == 0 && (tok.kind == Tok::Greater || tok.kind == Tok::GreaterGreater)) {
@@ -2508,14 +2510,17 @@ static bool written_vectorcall(const Sema* s, u32 open) {
             if (angles == 0) return false;
             --angles;
         } else if (tok.kind == Tok::RParen) {
+            if (depth == 0) declarator = t + 1 == open;
             ++depth;
         } else if (tok.kind == Tok::LParen) {
             if (depth == 0) return false;
             --depth;
         } else if (depth == 0 && (tok.kind == Tok::Semi || tok.kind == Tok::LBrace || tok.kind == Tok::RBrace || tok.kind == Tok::Comma)) {
             return false;
-        } else if (kw_of(tok) == Kw::vectorcall_) {
-            return true;
+        } else if (kw_of(tok) == Kw::vectorcall_ && angles == 0 && (depth == 0 || declarator)) {
+            // ("(__vectorcall *d(int))(char)": before a "*", it is of the pointer d returns, not of d.)
+            const Tok after = tok_at(s, t + 1).kind;
+            if (depth != 0 || (after != Tok::Star && after != Tok::Amp && after != Tok::AmpAmp)) return true;
         }
     }
     return false;

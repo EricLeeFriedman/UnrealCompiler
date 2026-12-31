@@ -1,0 +1,22 @@
+// "__vectorcall" in a type a declaration names is that type's, not the function's; and a constructor whose first parameter's type
+// is written "__typeof__(T)" is a constructor.
+typedef int (__vectorcall *Fast)(int);
+static int __vectorcall triple(int x) { return x * 3; }
+template<class T> struct Box { T t; };
+__typeof__(int (__vectorcall *)(int))* where(Fast* p) { return p; }
+Box<int (__vectorcall *)(int)> boxed(float a, float b) { return { a < b ? triple : nullptr }; }
+decltype(static_cast<int (__vectorcall *)(int)>(nullptr))* also(Fast* p) { return p; }
+void (__vectorcall *gives(int (*p)(int)))(int);
+struct Named {
+    int n;
+    Named(__typeof__(int)* p, int k) : n(*p + k) {}
+};
+int run() {
+    Fast f = triple;
+    int one = 5;
+    int h = (*where(&f))(2);
+    h = h * 100 + boxed(1.0f, 2.0f).t(3);
+    h = h * 100 + (*also(&f))(4);
+    h = h * 100 + Named(&one, 1).n;
+    return h;
+}

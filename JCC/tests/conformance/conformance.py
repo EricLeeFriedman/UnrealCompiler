@@ -24,6 +24,9 @@ Suites:
                  passes with no error. Every failure is a false positive.
   libcxx         libc++'s own tests (libcxx/test/std and test/libcxx, the `.pass.cpp`), each compiled by
                  `jcc-frontend --check` against libc++'s headers: passes with no error.
+  libcxx-verify  libc++'s `.verify.cpp` tests, wrong uses of the standard library: what each expects is said at its line
+                 (or, of "@file:*", in that file) and no other error is. Wording is not compared. Those that need a
+                 hardening mode or modules are not counted.
   clang-accept   Of those, the tests that expect no diagnostics, compiled by `jcc-frontend --ir`
                  for each such RUN line: no error, and every function generated. Valid code is
                  accepted and compiled, not only not rejected.
@@ -2085,14 +2088,14 @@ LIBCXX_RUN_FEATURES = {"long_tests", "large_tests", "c++experimental"} | {
     "locale." + name for name in ("en_US.UTF-8", "fr_FR.UTF-8", "ja_JP.UTF-8", "ru_RU.UTF-8", "zh_CN.UTF-8", "fr_CA.ISO8859-1", "cs_CZ.ISO8859-2")}
 
 
-def libcxx_tests(cache):
+def libcxx_tests(cache, suffix=".pass.cpp"):
     root = os.path.join(cache, LIBCXX, "test")
     found = []
     for top in ("std", "libcxx"):
         for folder, dirs, files in os.walk(os.path.join(root, top)):
             dirs[:] = [d for d in dirs if d not in LIBCXX_SKIP_DIRS]
             for name in files:
-                if name.endswith(".pass.cpp"):
+                if name.endswith(suffix):
                     found.append(os.path.relpath(os.path.join(folder, name), root).replace(os.sep, "/"))
     return sorted(found)
 
@@ -2152,6 +2155,99 @@ def libcxx_standard(text):
     return None, [], "no standard it supports"
 
 
+def write_libcxx_job(args, folder, path, std, flags):
+    """The job that compiles a test of libc++'s against its headers, as `std` with the test's own flags."""
+    macros = "".join(f"#define {m.group(1)} {m.group(2) if m.group(2) is not None else 1}\n" for f in flags for m in [re.match(r"^-D([^=]+)(?:=(.*))?$", f)] if m)
+    root = os.path.join(args.cache, LIBCXX)
+    includes = [os.path.join(HERE, "libcxx"), os.path.join(root, "include"), os.path.join(root, "test", "support"), os.path.dirname(path)]
+    # (The language feature macros of the newer standards the machine's predefines, those of C++20, do not have.)
+    newer = {"23": 202211, "26": 202406}.get(std)
+    std_macros = f"#undef __cpp_constexpr\n#define __cpp_constexpr {newer}L\n" if newer else ""
+    # (clang's C++14 and later sized deallocation: "operator delete(void*, size_t)".)
+    if std in ("14", "17", "20", "23", "26"):
+        std_macros += "#define __cpp_sized_deallocation 201309L\n"
+    write_job(folder, path, "c++", std_defines(f"-std=c++{std}", True) + std_macros + LIBCXX_PREDEFINES + macros, includes)
+    # (The machine's C library, and clang's own headers, instead of the sysroot's few.)
+    job = [l for l in open(os.path.join(folder, "t.job")).read().split("\n") if l and not (l.startswith("S ") and l[2:].startswith(SYSROOT))]
+    job += [f"S {os.path.join(args.cache, 'llvm-project', 'clang', 'lib', 'Headers')}", "S /usr/include", "S /usr/include/x86_64-linux-gnu"]
+    with open(os.path.join(folder, "t.job"), "w") as f:
+        f.write("\n".join(job) + "\n")
+
+
+# A diagnostic that a .verify.cpp expects in a header, "expected-error@array:* {{...}}", or in no file in particular,
+# "expected-error@*:* {{...}}": the severity, the file, the line or "*", and a count ("2", "0-1", "1+").
+ELSEWHERE = re.compile(r"expected-(error|warning)(?:-re)?@(?!#)(\S+?):(\d+|\*)(?:\s+(\d+)(?:[-+]\d*)?)?(?=\s*\{\{)")
+
+
+def expected_elsewhere(text):
+    """[(severity, file, line or "*", whether it need not be given)]."""
+    return [(m.group(1), m.group(2), m.group(3), m.group(4) == "0" or m.group(2) == "optional") for m in ELSEWHERE.finditer(text)]
+
+
+def in_file(expected, path, line):
+    """Whether a diagnostic at `path` (ours), `line` is where `expected` (of expected_elsewhere) says."""
+    _, name, at, _ = expected
+    if name in ("*", "any", "optional"):
+        return at == "*" or int(at) == line
+    return ("/" + path.replace("\\", "/")).endswith("/" + name) and (at == "*" or int(at) == line)
+
+
+def run_libcxx_verify_test(args, relative):
+    """One of libc++'s .verify.cpp tests: what it expects must be said at the line it expects it, or, of "@*:*", anywhere;
+    and no error may be said that it does not expect. The wording is not compared, and neither are warnings nobody
+    asked for (libc++'s runner turns on more warnings than we know)."""
+    path = os.path.join(args.cache, LIBCXX, "test", relative)
+    text = open(path, encoding="utf-8", errors="replace").read()
+    for tail, reason in LIBCXX_NOT_COUNTED:
+        if relative.endswith(tail):
+            return "not-counted", reason
+    if relative.startswith("libcxx/assertions/") or re.search(r"ADDITIONAL_COMPILE_FLAGS:.*_LIBCPP_HARDENING_MODE", text):
+        return "not-counted", "needs a hardening mode, which we do not compile in this suite"
+    std, flags, why = libcxx_standard(text)
+    if std is None:
+        return "not-counted", why
+    if any(f.startswith(("-fmodules", "-fcxx-modules")) for f in flags):
+        return "not-counted", "a language, target or mode we do not compile"
+    folder = tempfile.mkdtemp(prefix="uc-conf-")
+    try:
+        write_libcxx_job(args, folder, path, std, flags)
+        warn_flags = ["--strict", "-Wdeprecated-declarations", "-Wunused-result", "-Wunused-value", "-Wunused-comparison"]
+        warn_flags += CLANG_DEFAULT_WARNINGS + [f for f in flags if f.startswith("-W")]
+        rc, out = run_frontend(args.jcc_frontend, folder, ir=False, check=True, warn_flags=warn_flags)
+        if rc is None:
+            return "crash", out[-800:]
+        got, headers = collections.Counter(), []
+        for m in re.finditer(r"^\s*(error|warning) (.*?)\((\d+)\): ", out, re.M):
+            if os.path.realpath(m.group(2)) == os.path.realpath(path):
+                got[(m.group(1), int(m.group(3)))] += 1
+            else:
+                headers.append((m.group(1), m.group(2), int(m.group(3))))
+        expected, _ = expected_diagnostics(text, {"expected"})
+        labelled = labelled_diagnostics(text, {"expected"})
+        missed = sorted(set(expected) - set(got))
+        elsewhere = expected_elsewhere(text)
+        # (What a header or "anywhere" is expected to say may also be said at a line of the test that expects nothing.)
+        loose = headers + [(s, path, line) for s, line in got if (s, line) not in expected]
+        for e in elsewhere:
+            if not e[3] and not any(s == e[0] and in_file(e, f, line) for s, f, line in loose):
+                missed.append((e[0], 0))
+        missed = sorted(set(missed))
+        unwanted = [(s, f, line) for s, f, line in loose if s == "error" and (f != path or (s, line) not in labelled)
+                    and not any(e[0] == s and in_file(e, f, line) for e in elsewhere)]
+        extra = [(f, line) for _, f, line in unwanted]
+        ignored = any(f.startswith("-verify-ignore-unexpected") and ("=" not in f or "error" in f) for f in flags)
+        if ignored:
+            extra = []
+        if missed:
+            status = "missing-error" if any(s == "error" for s, _ in missed) else "missing-warning"
+            return status, json.dumps({"miss": missed, "extra": len(extra)})
+        if extra:
+            return "unexpected-diagnostic", "\n".join(l.strip() for l in out.splitlines() if l.strip().startswith("error "))[:800]
+        return "pass", ""
+    finally:
+        shutil.rmtree(folder, ignore_errors=True)
+
+
 def run_libcxx_test(args, relative):
     path = os.path.join(args.cache, LIBCXX, "test", relative)
     text = open(path, encoding="utf-8", errors="replace").read()
@@ -2166,23 +2262,10 @@ def run_libcxx_test(args, relative):
         return "not-counted", why
     if any("%{LOCALE_CONV" in f for f in flags):
         return "not-counted", "needs a locale's separators, which libc++'s own runner reads from the machine"
-    macros = "".join(f"#define {m.group(1)} {m.group(2) if m.group(2) is not None else 1}\n" for f in flags for m in [re.match(r"^-D([^=]+)(?:=(.*))?$", f)] if m)
     root = os.path.join(args.cache, LIBCXX)
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
-        includes = [os.path.join(HERE, "libcxx"), os.path.join(root, "include"), os.path.join(root, "test", "support"), os.path.dirname(path)]
-        # (The language feature macros of the newer standards the machine's predefines, those of C++20, do not have.)
-        newer = {"23": 202211, "26": 202406}.get(std)
-        std_macros = f"#undef __cpp_constexpr\n#define __cpp_constexpr {newer}L\n" if newer else ""
-        # (clang's C++14 and later sized deallocation: "operator delete(void*, size_t)".)
-        if std in ("14", "17", "20", "23", "26"):
-            std_macros += "#define __cpp_sized_deallocation 201309L\n"
-        write_job(folder, path, "c++", std_defines(f"-std=c++{std}", True) + std_macros + LIBCXX_PREDEFINES + macros, includes)
-        # (The machine's C library, and clang's own headers, instead of the sysroot's few.)
-        job = [l for l in open(os.path.join(folder, "t.job")).read().split("\n") if l and not (l.startswith("S ") and l[2:].startswith(SYSROOT))]
-        job += [f"S {os.path.join(args.cache, 'llvm-project', 'clang', 'lib', 'Headers')}", "S /usr/include", "S /usr/include/x86_64-linux-gnu"]
-        with open(os.path.join(folder, "t.job"), "w") as f:
-            f.write("\n".join(job) + "\n")
+        write_libcxx_job(args, folder, path, std, flags)
         rc, out = run_frontend(args.jcc_frontend, folder, ir=False, check=True)
         if rc is None:
             return "crash", out[-800:]
@@ -2386,6 +2469,9 @@ def run(args):
     elif args.suite == "libcxx":
         tests = libcxx_tests(args.cache)
         one = lambda t: run_libcxx_test(args, t)
+    elif args.suite == "libcxx-verify":
+        tests = libcxx_tests(args.cache, ".verify.cpp")
+        one = lambda t: run_libcxx_verify_test(args, t)
     elif args.suite == "multisource":
         root = os.path.join(args.cache, MULTI_SOURCE)
         tests = multi_source_programs(root)
@@ -2546,7 +2632,7 @@ def main():
     p = sub.add_parser("fetch-stl", help="the MSVC STL's tests, for the STL on INCLUDE (Windows)")
     p.add_argument("--cache", required=True)
     p = sub.add_parser("run")
-    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "multisource-cxx", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "programs", "libcxx", "gxx-run", "gxx-accept", "gxx-errors",
+    p.add_argument("suite", choices=["torture", "singlesource", "multisource", "multisource-cxx", "singlesource-cxx", "msvc-stl", "clang-verify", "clang-accept", "clang-valid", "programs", "libcxx", "libcxx-verify", "gxx-run", "gxx-accept", "gxx-errors",
                                     "backend-torture", "backend-singlesource", "backend-singlesource-cxx", "backend-cases"])
     p.add_argument("--objrun", help="backend suites: jcc-objrun (default: the one in build/)")
     p.add_argument("--reference", default="llvm-O2", help="backend suites: the backend whose object is right (tools/backend/backends.py)")

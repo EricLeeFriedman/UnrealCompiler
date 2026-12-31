@@ -1251,6 +1251,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
         case DiagCode::TypeTraitArguments: return "this type trait does not take that number of operands";
         case DiagCode::TemplateTooDeep: return "instances of templates need one another without end, or too many levels deep";
+        case DiagCode::UsingConflicts: return "a using-declaration names what the scope already declares otherwise";
         case DiagCode::UsingNotABase: return "a using-declaration in a class names a member of a class that is not its base";
         case DiagCode::UnqualifiedUsing: return "a using-declaration names its member with what it is a member of, \"using N::name;\"";
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
@@ -1564,7 +1565,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ReferenceToReference: return "a reference to a reference is declared";
         case DiagCode::AutoInOwnInitializer: return "a variable declared \"auto\" is used in its own initializer";
         case DiagCode::JumpIntoHandler: return "a jump into a try block or a handler";
-        case DiagCode::BoolSigned: return "\"bool\" cannot be signed or unsigned";
+        case DiagCode::BoolSigned: return "\"bool\", or a type that is named, cannot be signed or unsigned";
         case DiagCode::LeaveOutsideTry: return "\"__leave\" outside a \"__try\" block";
         case DiagCode::TypeDefinedInAlias: return "a class cannot be defined in an alias template";
         case DiagCode::NamespaceAsValue: return "a namespace is named where a value is needed";
@@ -1595,6 +1596,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ThisNotCaptured: return "'this' is used in a lambda that does not capture it";
         case DiagCode::DeducedVoid: return "a variable cannot take its type from a value of type void";
         case DiagCode::TypedefTakesClassName: return "a typedef gives the name of a class to another type";
+        case DiagCode::MemberWithTemplateArguments: return "a data member cannot have template arguments";
         case DiagCode::MemberIsType: return "a member that is a type cannot be named after '.' or '->'";
         case DiagCode::CatchRValueReference: return "an exception cannot be caught by rvalue reference";
         case DiagCode::NoexceptMissing: return "this function is declared again without the \"noexcept\" it was declared with";
@@ -1609,6 +1611,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AttributeNotOfDeclaration: return "this attribute cannot be applied where it is written";
         case DiagCode::BuiltinRedeclared: return "a name of the compiler's own is declared again";
         case DiagCode::FlexibleArrayInitialized: return "a flexible array member cannot be initialized here";
+        case DiagCode::OffsetOfBitField: return "the offset of a bit-field cannot be computed";
+        case DiagCode::NoPrototypeConvention: return "a function with no prototype cannot use this calling convention";
+        case DiagCode::AutoCannotBeWritten: return "'auto' cannot be written here in C";
         case DiagCode::FallthroughOnDeclaration: return "'fallthrough' is written on an empty statement, not on a declaration";
         case DiagCode::AttributeBeforeFriend: return "an attribute list cannot stand before 'friend' unless the friend is defined";
         case DiagCode::AlignasCannotBeWritten: return "'alignas' cannot be written on an enumeration, a typedef, a function, a parameter, a handler's variable or a bit-field";

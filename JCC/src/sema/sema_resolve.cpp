@@ -2289,6 +2289,21 @@ static bool is_plain_void(Sema* s, QualType type) {
     return c.kind == TypeKind::Builtin && c.builtin == Builtin::Void;
 }
 
+// Whether a "..." stands between `tok` and `end` that is in no brackets or template arguments of those tokens.
+static bool ellipsis_outside_brackets(Sema* s, u32 tok, u32 end) {
+    for (; tok < end; ++tok) {
+        const Tok kind = tok_at(s, tok).kind;
+        if (kind == Tok::Ellipsis) return true;
+        if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) {
+            tok = skip_group(s, tok, end) - 1;
+        } else if (kind == Tok::Less) {
+            const u32 after = skip_template_args(s, tok);
+            if (after != 0 && after <= end) tok = after - 1;
+        }
+    }
+    return false;
+}
+
 // Whether the tokens [start, stop) of a parameter are the name of a type, "V", "N::V" or "Id<void>", and declare no name.
 static bool names_type_alone(const Sema* s, u32 start, u32 stop) {
     bool named = false;
@@ -2436,6 +2451,11 @@ QualType read_function(Reader* r, u32 open, u32 close, QualType ret, u16 flags) 
                         stop = i;
                         break;
                     }
+                }
+                // ("A......": the pack's expansion, and then "..." with no comma before it.)
+                if (stop == t && t > start + 2 && tok_is(s, t - 1, Tok::Ellipsis) && ellipsis_outside_brackets(s, start, t - 1)) {
+                    --stop;
+                    flags |= kTypeVariadic;
                 }
                 bool expands = false;
                 QualType type = read_parameter(r, start, stop, &expands);

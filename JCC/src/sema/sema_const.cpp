@@ -1169,9 +1169,7 @@ bool eval_char(Sema* s, u32 tok, Value* out) {
     Builtin b = Builtin::Char;
     switch (t.kind) {
         case Tok::WideCharConstant: b = Builtin::WChar; break;
-        case Tok::Utf8CharConstant:
-            b = s->p->before_cxx20 || s->p->lang_c ? Builtin::Char : Builtin::Char8;
-            break;
+        case Tok::Utf8CharConstant: b = s->p->lang_c ? (s->p->c23 ? Builtin::UChar : Builtin::Char) : s->p->before_cxx20 ? Builtin::Char : Builtin::Char8; break;
         case Tok::Utf16CharConstant: b = Builtin::Char16; break;
         case Tok::Utf32CharConstant: b = Builtin::Char32; break;
         default: break;
@@ -15332,7 +15330,9 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         const Decl& f = p->decls.data[chosen];
         // (The program's own "::operator new" stands for the language's in std::allocator's functions, where a constant may call it.)
         const bool allocates = f.name == kNameOperatorNew || f.name == kNameOperatorDelete;
-        if (body_inst == 0 && f.init != 0 && !(f.flags & (kDeclTemplated | kDeclSpecialization)) && !allocates && !decl_is_dependent(s, chosen)) return not_constant(e);
+        // (And a member of a class template's instance that is defined in the class without "constexpr".)
+        const bool member_of_instance = f.kind == DeclKind::Function && f.name < kNameSpecial && !(f.flags & (kDeclSpecialization | kDeclLambda | kDeclFriend | kDeclLocal)) && p->scopes.data[f.scope].kind == ScopeKind::Class;
+        if (f.init != 0 && !allocates && (member_of_instance || (body_inst == 0 && !(f.flags & (kDeclTemplated | kDeclSpecialization)) && !decl_is_dependent(s, chosen)))) return not_constant(e);
     }
     if (chosen == 0 && candidates == 1 && call_node != 0 && runtime_alone(s, call_node, e->env)) return not_constant(e);
     if (chosen == 0 || ambiguous || !is_constexpr_function(s, chosen)) return fail(e, Why::Call);

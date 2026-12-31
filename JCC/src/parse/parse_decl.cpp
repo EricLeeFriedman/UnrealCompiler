@@ -1522,7 +1522,9 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     bool qualified = (n.flags & kNameQualified) != 0;
     u32 under_first = 0;
     u32 under_end = 0;
-    if (at(p, Tok::Colon) && named) {
+    // (In a structure of C "enum E : 3;" is a bit-field without a name.)
+    const bool bits = p->lang_c && p->scopes.data[p->scope].kind == ScopeKind::Class && (peek(p).kind == Tok::Number || peek(p).kind == Tok::LParen);
+    if (at(p, Tok::Colon) && named && !bits) {
         bump(p);
         DeclSpec underlying = {};
         if (!parse_decl_specifiers(p, &underlying, DeclCtx::TypeOnly)) return false;
@@ -3054,6 +3056,8 @@ bool parse_type_id(Parser* p, DeclCtx ctx) {
     if (ds.defines_tag && !p->lang_c && p->tentative == 0) p->odd_forms.push(ds.first_tok);
     Declarator d = {};
     bool ok = parse_declarator(p, &d, kDeclaratorAbstract);
+    // ("sizeof(auto)", "(auto*)p", "U<auto>": nothing is there for "auto" to be told from. "F<auto(int) -> int>" tells it.)
+    if (ok && ds.is_auto && !d.has_trailing_return && ctx == DeclCtx::TypeId && !p->lang_c && p->tentative == 0) fail(p, "'auto' is not allowed here");  // (and read on)
     give(p, &ds.orphans);
     give(p, &d.params);
     return ok;
@@ -3509,6 +3513,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     if (is_builtin_type(k)) {
                         // ("V int x;": a type named and then a type written.)
                         if (ds->named_type && !p->lang_c && p->tentative == 0) fail(p, "a type cannot follow another type");  // (and read on)
+                        // ("typedef int T; T signed x;": a named type is neither signed nor unsigned.)
+                        if (ds->named_type && p->lang_c && (k == Kw::signed_ || k == Kw::unsigned_)) p->odd_forms.push(p->pos);
                         if (k == Kw::bool_ || k == Kw::signed_ || k == Kw::unsigned_) {
                             const Kw after = kw_of(peek(p));
                             if (after == Kw::bool_ || after == Kw::signed_ || after == Kw::unsigned_) p->odd_forms.push(p->pos);

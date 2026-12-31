@@ -861,6 +861,9 @@ enum class DiagCode : u16 {
     FallthroughOnDeclaration,
     AttributeNotOfDeclaration,
     BuiltinRedeclared,
+    OffsetOfBitField,
+    NoPrototypeConvention,
+    AutoCannotBeWritten,
     FlexibleArrayInitialized,
     AlignasTooSmall,
     AlignasCannotBeWritten,
@@ -898,6 +901,7 @@ enum class DiagCode : u16 {
     SehInCoroutine,
     AwaitNotAllowed,
     TypedefTakesClassName,
+    MemberWithTemplateArguments,
     EnumDefinedInType,
     ClassDefinedInType,
     TypeDefinedInExpression,
@@ -956,6 +960,7 @@ enum class DiagCode : u16 {
     ConstexprNoLiteral,
     OverloadedNameUnused,  // "f;" of several functions: nothing tells which, and none is called
     ConditionalPrecedence,
+    UsingConflicts,  // "int x; using N::x;": the scope already has another thing by the name
     BuiltinArgument,
     ArrayTooLarge,
     CStorageAtFileScope,

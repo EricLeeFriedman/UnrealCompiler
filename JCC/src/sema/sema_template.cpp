@@ -11355,7 +11355,27 @@ bool instance_of_no_definition(Sema* s, u32 inst) {
     const Inst& in = s->insts.data[inst];
     if ((in.flags & (kInstDependent | kInstRaw)) || in.tmpl == 0 || s->p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate) return false;
     const TemplateInfo* ti = info_or_null(s, in.tmpl);
-    return ti != nullptr && ti->definition == 0 && ti->first_spec == 0 && tag_definition(s, s->p->decls.data[in.tmpl].target) == 0;
+    if (ti == nullptr) return false;
+    if (ti->definition != 0) {
+        // ("template <> class X<int>;" and nothing more: X<int> has no definition, though X has one. Asked only where
+        // some specialization is declared and not defined, so that no other class is made by asking.)
+        bool declared_only = false;
+        for (u32 spec = ti->first_spec; spec != 0 && !declared_only; spec = s->link.data[spec]) {
+            // (A full specialization's: a partial one may have been chosen here because a substitution that should fail did not.)
+            u32 own[1];  // plain-data-ok: template_params fills what it counts
+            declared_only = s->p->decls.data[spec].kind == DeclKind::Class && !(s->p->decls.data[spec].flags & kDeclDefinition) && tag_definition(s, spec) == 0 &&
+                            template_params(s, spec, own, 1) == 0;
+        }
+        Why why = Why::None;
+        return declared_only && !inst_complete(s, inst, &why) && why == Why::Incomplete;
+    }
+    // (The definition found for the name may be a partial specialization's.)
+    const u32 defined = tag_definition(s, s->p->decls.data[in.tmpl].target);
+    if (defined != 0 && !(s->p->decls.data[defined].flags & kDeclSpecialization)) return false;
+    if (ti->first_spec == 0) return true;
+    // ("template <class T> struct Only; template <class T> struct Only<T*> {}; Only<int> b;": no specialization takes these.)
+    Why why = Why::None;
+    return !inst_complete(s, inst, &why) && why == Why::Incomplete;
 }
 
 bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why) {
@@ -12683,6 +12703,8 @@ static bool written_alike(Sema* s, u32 a, u32 a_end, u32 b, u32 b_end) {
     return true;
 }
 
+static bool same_value_type(Sema* s, u32 a, u32 b);
+
 static void check_partial_defined_again(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -12696,8 +12718,11 @@ static void check_partial_defined_again(Sema* s, u32 decl) {
     if (end <= d.tok + 3 || p->scopes.data[home].kind != ScopeKind::Namespace) return;
     const bool explicit_one = mine.count == 0;
     if (explicit_one && d.kind != DeclKind::Var && d.kind != DeclKind::VarTemplate) return;
-    // (Of "class" parameters alone: the types of others tell specializations apart.)
-    const auto plain = [&](u32 param) { return p->decls.data[param].kind == DeclKind::TemplateTypeParam && param_constraint_word(s, param) == 0; };
+    // (Of "class" parameters, and values whose type is one word, "int N": other types may tell specializations apart.)
+    const auto plain = [&](u32 param) {
+        const DeclKind kind = p->decls.data[param].kind;
+        return (kind == DeclKind::TemplateTypeParam || (kind == DeclKind::TemplateValueParam && same_value_type(s, param, param))) && param_constraint_word(s, param) == 0;
+    };
     for (u32 i = 0; i < mine.count; ++i) {
         if (!plain(mine.params[i])) return;
     }
@@ -12716,7 +12741,8 @@ static void check_partial_defined_again(Sema* s, u32 decl) {
             }
             bool same = !explicit_one && theirs.count == mine.count;
             for (u32 i = 0; i < theirs.count && same; ++i) {
-                same = plain(theirs.params[i]);
+                same = plain(theirs.params[i]) && p->decls.data[theirs.params[i]].kind == p->decls.data[mine.params[i]].kind &&
+                       (p->decls.data[mine.params[i]].kind != DeclKind::TemplateValueParam || same_value_type(s, mine.params[i], theirs.params[i]));
                 // (One name at two places: "template <class T, class U> struct A<T*, U>" and "template <class U, class T> struct A<T*, U>" are two.)
                 for (u32 k = 0; k < mine.count && same; ++k) same = k == i || p->decls.data[mine.params[k]].name != p->decls.data[theirs.params[i]].name || p->decls.data[mine.params[k]].name == 0;
             }

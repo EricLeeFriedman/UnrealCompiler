@@ -69,6 +69,7 @@ constexpr Row kRows[] = {
     {"object_size", 2, 2, {kPtr, {Takes::Constant, 0, 3}}},
     {"dynamic_object_size", 2, 2, {kPtr, {Takes::Constant, 0, 3}}},
     {"assume_separate_storage", 2, 2, {kPtr, kPtr}},
+    {"call_with_static_chain", 2, 2, {kAny, kAny}},
     {"preserve_access_index", 1, 1, {kAny}},
     {"ia32_palignr", 3, 3, {kAny, kAny, kSize}},
     {"ia32_palignr128", 3, 3, {kAny, kAny, kSize}},
@@ -200,7 +201,7 @@ void check_argument(Typer* t, const Arg& want, u32 node, Str name, u32 depth) {
             return;
         }
         case Takes::IntExactly:
-            if (is != Is::Integer || builtin == Builtin::UInt || builtin == Builtin::Long || builtin == Builtin::ULong || builtin == Builtin::LongLong || builtin == Builtin::ULongLong) reject(s, tok, name);
+            if (is != Is::Integer || builtin == Builtin::UInt || builtin == Builtin::Long || builtin == Builtin::ULong || builtin == Builtin::LongLong || builtin == Builtin::ULongLong || builtin == Builtin::Int128 || builtin == Builtin::UInt128 || builtin == Builtin::BitInt || builtin == Builtin::UBitInt) reject(s, tok, name);
             return;
         case Takes::Result: {
             const Type& pointer = canonical_type(s, given.type);
@@ -230,6 +231,53 @@ void check_argument(Typer* t, const Arg& want, u32 node, Str name, u32 depth) {
 
 }  // namespace
 
+// "__builtin_convertvector(x, T)": a vector made of a vector with as many elements. (A "T" that is no vector is told where its type is.)
+static void check_convertvector(Typer* t, u32 tok, u32 first_arg, u32 depth) {
+    Sema* s = t->s;
+    const u32 second = first_arg != 0 ? s->p->nodes.data[first_arg].next : 0;
+    if (second == 0) return;
+    const QualType from = builtin_argument(t, first_arg, depth + 1).type;
+    const QualType to = builtin_type_argument(t, second);
+    if (from == 0 || to == 0 || is_unresolved(s, from) || is_unresolved(s, to)) return;
+    const Type a = canonical_type(s, from);
+    const Type b = canonical_type(s, to);
+    if (b.kind != TypeKind::Vector) return;
+    u64 from_element = 0, to_element = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (a.kind == TypeKind::Vector) {
+        if (!sema_size_align(s, a.a, &from_element, &align, &why) || !sema_size_align(s, b.a, &to_element, &align, &why) || from_element == 0 || to_element == 0) return;
+        if (a.b / from_element == b.b / to_element) return;
+        // (Code written where "long" is 8 bytes counts its lanes so: taken as it is, as before.)
+        const QualType lanes[] = {a.a, b.a};
+        for (QualType one : lanes) {
+            const Type lane = canonical_type(s, one);
+            if (lane.kind == TypeKind::Builtin && (lane.builtin == Builtin::Long || lane.builtin == Builtin::ULong)) return;
+        }
+    }
+    reject(s, tok, str_lit("__builtin_convertvector"));
+}
+
+// "__annotation(L\"a\", L\"b\")": one wide string literal or more.
+static void check_annotation(Typer* t, u32 tok, u32 first_arg) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (first_arg == 0) return reject(s, tok, str_lit("__annotation"));
+    for (u32 arg = first_arg; arg != 0; arg = p->nodes.data[arg].next) {
+        const Node& n = p->nodes.data[arg];
+        QualType type = 0;
+        if (n.kind == NodeKind::String) type = builtin_argument(t, arg, 1).type;
+        Builtin of = Builtin::Void;
+        if (type != 0 && !is_unresolved(s, type)) {
+            const Type& c = canonical_type(s, type);
+            const Type element = c.kind == TypeKind::Array || c.kind == TypeKind::Pointer ? canonical_type(s, c.a) : Type{};
+            if (element.kind == TypeKind::Builtin) of = element.builtin;
+        }
+        // ("wchar_t" is "unsigned short" in C.)
+        if (n.kind != NodeKind::String || (of != Builtin::WChar && of != Builtin::UShort)) reject(s, n.tok, str_lit("__annotation"));
+    }
+}
+
 void check_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -237,6 +285,8 @@ void check_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     const PpToken& token = tok_at(s, tok);
     if (token.kind != Tok::Identifier) return;
     const Str text = ident_text(s, token.ident);
+    if (str_eq(text, str_lit("__annotation"))) return check_annotation(t, tok, first_arg);
+    if (str_eq(text, str_lit("__builtin_convertvector"))) return check_convertvector(t, tok, first_arg, depth);
     if (text.len <= 10 || std::memcmp(text.data, "__builtin_", 10) != 0) return;
     const Str rest = Str{text.data + 10, text.len - 10};
     const Row* row = nullptr;
@@ -256,6 +306,21 @@ void check_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     }
     if (count < row->least || count > row->most) return reject(s, tok, text);
     for (u32 i = 0; i < count; ++i) check_argument(t, row->args[i], args[i], text, depth);
+    if (str_eq(rest, str_lit("call_with_static_chain"))) {
+        // (A call that names no member and none of the compiler's own, and a pointer for the chain.)
+        const Node& call = p->nodes.data[args[0]];
+        const Node* callee = call.kind == NodeKind::Call && call.first != 0 ? &p->nodes.data[call.first] : nullptr;
+        bool builtin = false;
+        if (callee != nullptr && callee->kind == NodeKind::Name && tok_at(s, callee->tok).kind == Tok::Identifier) {
+            const Str called = ident_text(s, tok_at(s, callee->tok).ident);
+            builtin = called.len > 10 && std::memcmp(called.data, "__builtin_", 10) == 0;
+        }
+        const Expr chain = builtin_argument(t, args[1], depth + 1);
+        if (callee == nullptr || callee->kind == NodeKind::Member || builtin) reject(s, tok, text);
+        // (A function or an array becomes a pointer.)
+        const TypeKind given = chain.type != 0 && !is_unresolved(s, chain.type) ? canonical_type(s, chain.type).kind : TypeKind::None;
+        if (given == TypeKind::Builtin || given == TypeKind::Record || given == TypeKind::Enum) reject(s, tok, text);
+    }
     if (str_eq(rest, str_lit("va_start")) || str_eq(rest, str_lit("ms_va_start"))) {
         // Only in a function that takes more arguments than it names. (A lambda's own "..." is not looked for.)
         if (t->function == 0 || t->lambda_count != 0) return;

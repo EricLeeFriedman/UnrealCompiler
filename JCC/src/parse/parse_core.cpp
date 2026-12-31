@@ -849,7 +849,7 @@ bool close_angle(Parser* p) {
 // alignas(...) at the current token: its operand is parsed, so semantic analysis can evaluate
 // it, and kept in Parser::bounds under the alignas token. Looked at first, so that an operand
 // this cannot parse is only stepped over, as it was before.
-static bool number_is_alignment(Str digits);
+static bool number_is_alignment(Str digits, u64 most);
 static bool parse_alignas(Parser* p) {
     if (p->tentative != 0 || peek(p).kind != Tok::LParen) return false;
     u32 keyword = p->pos;
@@ -880,7 +880,7 @@ static bool parse_alignas(Parser* p) {
     if (ok && is_value) {
         const bool negated = p->toks.data[first].kind == Tok::Minus && first + 1 < p->pos && p->toks.data[first + 1].kind == Tok::Number && p->toks.data[first + 2].kind == Tok::RParen;
         const bool alone = p->toks.data[first].kind == Tok::Number && p->toks.data[first + 1].kind == Tok::RParen;
-        if (negated || (alone && !number_is_alignment(pp_spelling(p->pp, &p->arena, p->toks.data[first])))) {
+        if (negated || (alone && !number_is_alignment(pp_spelling(p->pp, &p->arena, p->toks.data[first]), 8192))) {
             const u32 saved_pos = p->pos;
             p->pos = first;
             fail(p, "the requested alignment is not a power of two, or is too large");
@@ -903,7 +903,7 @@ struct AttrArity {
 static constexpr AttrArity kAttrArity[] = {
     // takes no arguments
     {"align", 1, 1}, {"noreturn", 0, 0}, {"cdecl", 0, 0}, {"fastcall", 0, 0}, {"stdcall", 0, 0}, {"thiscall", 0, 0}, {"vectorcall", 0, 0},
-    {"noinline", 0, 0}, {"nomerge", 0, 0}, {"always_inline", 0, 0}, {"unused", 0, 0}, {"loader_uninitialized", 0, 0},
+    {"noinline", 0, 0}, {"malloc", 0, 0}, {"nomerge", 0, 0}, {"always_inline", 0, 0}, {"unused", 0, 0}, {"loader_uninitialized", 0, 0},
     {"mig_server_routine", 0, 0}, {"nocf_check", 0, 0}, {"internal_linkage", 0, 0}, {"xray_always_instrument", 0, 0},
     {"xray_never_instrument", 0, 0}, {"flatten", 0, 0}, {"no_speculative_load_hardening", 0, 0}, {"no_split_stack", 0, 0},
     {"speculative_load_hardening", 0, 0}, {"guarded_var", 0, 0}, {"pt_guarded_var", 0, 0}, {"const", 0, 0},
@@ -938,12 +938,13 @@ static constexpr auto kAttrArityLengths = name_lengths(kAttrArity);
 // Whether every argument of the attribute is a string literal in Attr.td.
 static bool attribute_takes_strings(Str name) {
     return str_eq(name, str_lit("alias")) || str_eq(name, str_lit("section")) || str_eq(name, str_lit("visibility")) ||
-           str_eq(name, str_lit("tls_model")) || str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("unavailable"));
+           str_eq(name, str_lit("tls_model")) || str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("unavailable")) || str_eq(name, str_lit("warning")) || str_eq(name, str_lit("error"));
 }
 
-// Whether a number written as an alignment is one: a power of two no larger than 2^32 (0 is left
-// to mean the default).
-static bool number_is_alignment(Str digits) {
+// Whether a number written as an alignment is one: a power of two no larger than `most` (0 is left
+// to mean the default). "alignas" and __declspec(align) take 8192, the most an object file for
+// Windows can ask for; GNU's "aligned" is let pass to 2^32, which clang refuses for Windows too but takes for other targets.
+static bool number_is_alignment(Str digits, u64 most) {
     u64 base = 10;
     u64 i = 0;
     if (digits.len > 1 && digits.data[0] == '0') {
@@ -957,9 +958,9 @@ static bool number_is_alignment(Str digits) {
         if (c == '\'') continue;
         u64 digit = c >= '0' && c <= '9' ? u64(c - '0') : c >= 'a' && c <= 'f' ? u64(c - 'a' + 10) : c >= 'A' && c <= 'F' ? u64(c - 'A' + 10) : base;
         if (digit >= base) break;  // (the suffix)
-        if (value <= 0x100000000ull) value = value * base + digit;
+        if (value <= most) value = value * base + digit;
     }
-    return value <= 0x100000000ull && (value & (value - 1)) == 0;
+    return value <= most && (value & (value - 1)) == 0;
 }
 
 static bool is_underscored(Str s) { return s.len > 4 && s.data[0] == '_' && s.data[1] == '_' && s.data[s.len - 1] == '_' && s.data[s.len - 2] == '_'; }
@@ -1081,6 +1082,7 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
         u32 count = 0;
         bool has_args = false;
         u32 not_string = 0;  // the first argument that does not start with a string literal, parentheses aside
+        u32 first_argument = 0;  // the first token of the first argument, parentheses aside
         bool judged = false;
         if (i < last && p->toks.data[i].kind == Tok::LParen) {
             has_args = true;
@@ -1103,6 +1105,7 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
                 }
                 if (!judged && k != Tok::LParen) {
                     judged = true;
+                    if (first_argument == 0) first_argument = i;
                     if (not_string == 0 && (k < Tok::StringLiteral || k > Tok::Utf32StringLiteral)) not_string = i;
                 }
                 any = true;
@@ -1126,12 +1129,12 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
                 if (count < a.min || count > a.max + (replacement ? 1u : 0u)) {
                     p->pos = name_tok;
                     fail(p, has_args || a.min == 0 ? "attribute has the wrong number of arguments" : "attribute needs arguments");
-                } else if (not_string != 0 && attribute_takes_strings(name)) {
+                } else if (not_string != 0 && (attribute_takes_strings(name) || (str_eq(name, str_lit("annotate")) && not_string == first_argument))) {
                     p->pos = not_string;
                     fail(p, "the argument of this attribute must be a string literal");
                 }
                 if ((str_eq(name, str_lit("aligned")) || (!brackets && str_eq(name, str_lit("align")))) && count == 1 && not_string != 0 && p->toks.data[not_string].kind == Tok::Number &&
-                    p->toks.data[not_string + 1].kind == Tok::RParen && p->toks.data[not_string - 1].kind == Tok::LParen && p->toks.data[not_string - 2].kind == Tok::Identifier && !number_is_alignment(pp_spelling(p->pp, &p->arena, p->toks.data[not_string]))) {
+                    p->toks.data[not_string + 1].kind == Tok::RParen && p->toks.data[not_string - 1].kind == Tok::LParen && p->toks.data[not_string - 2].kind == Tok::Identifier && !number_is_alignment(pp_spelling(p->pp, &p->arena, p->toks.data[not_string]), str_eq(name, str_lit("align")) ? 8192 : 0x100000000ull)) {
                     p->pos = not_string;
                     fail(p, "the requested alignment is not a power of two, or is too large");
                 }
@@ -1780,7 +1783,8 @@ u32 lookup_unqualified(Parser* p, u32 name) {
                     deferred.scope[i] = 0;
                     follow_deferred(p, &deferred);
                 }
-            } else if (u32 found = lookup_linked(p, scope, name)) {
+            // (In C a member is in another name space than the types and variables: "typedef int x; struct S { int x; x z; };".)
+            } else if (u32 found = lookup_linked(p, scope, name); found != 0 && !(p->lang_c && p->decls.data[found].kind == DeclKind::Field)) {
                 // (A member of a base that depends on the template's parameters is not found
                 // where a template parameter of that name is, [temp.local]: "IndexSize" in
                 // "template <int IndexSize> class TBufferArchive : public TMemoryWriter<IndexSize>,

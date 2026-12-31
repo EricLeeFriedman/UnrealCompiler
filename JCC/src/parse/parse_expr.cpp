@@ -1152,7 +1152,7 @@ static u32 literal_digit(char c) {
 
 // What is wrong inside the quotes of a character or string literal of `bits` to the unit, or nullptr. `*units` counts what it holds,
 // and `*wide` is set if one of them takes more than a unit of a narrow literal.
-static const char* quoted_error(const char* text, u64 length, u32 bits, u64* units, bool* wide, bool* astral) {
+static const char* quoted_error(const char* text, u64 length, u32 bits, u64* units, bool* wide, bool* astral, bool cpp) {
     const u64 limit = bits >= 32 ? 0xffffffffull : (1ull << bits) - 1;
     u64 n = 0;
     u64 i = 0;
@@ -1196,6 +1196,8 @@ static const char* quoted_error(const char* text, u64 length, u32 bits, u64* uni
         if (universal) {
             if (!braced && read != digits) return "a universal character name is cut short";
             if (value > 0x10ffff || (value >= 0xd800 && value <= 0xdfff)) return "a universal character name names no character";
+            // (C writes these as themselves, but for "$", "@" and "`".)
+            if (!cpp && value < 0xa0 && value != 0x24 && value != 0x40 && value != 0x60) return "a universal character name cannot name this character";
             if (value > 0x7f) *wide = true;
             if (value > 0xffff) *astral = true;
         } else {
@@ -1224,7 +1226,7 @@ static const char* literal_error(Str text, Tok kind, bool cpp) {
     u64 units = 0;
     bool wide = false;
     bool astral = false;  // a character past the first 65536, which takes two units of 16 bits
-    const char* wrong = quoted_error(text.data + first + 1, end - first - 2, bits, &units, &wide, &astral);
+    const char* wrong = quoted_error(text.data + first + 1, end - first - 2, bits, &units, &wide, &astral, cpp);
     if (wrong != nullptr || !character) return wrong;
     if (cpp && units > 1 && (kind != Tok::CharConstant)) return "a character literal with a prefix holds one character";
     if (wide && units == 1 && bits == 8 && cpp) return "the character does not fit in a narrow character literal";
@@ -1513,6 +1515,14 @@ bool parse_primary(Parser* p) {
             u32 type_first = p->pos;
             bool ok = parse_type_id(p, DeclCtx::TypeOnly);
             p->no_greater = saved;
+            // ("static_cast<auto*>(p)": told by nothing. "static_cast<auto (*)(int) -> int>(f)" tells it.)
+            if (ok && !p->lang_c && p->tentative == 0) {
+                u32 word = type_first;
+                while (kw_of(p->toks.data[word]) == Kw::const_ || kw_of(p->toks.data[word]) == Kw::volatile_) ++word;
+                bool told = kw_of(p->toks.data[word]) != Kw::auto_;
+                for (u32 k = word; k < p->pos && !told; ++k) told = p->toks.data[k].kind == Tok::Arrow;
+                if (!told) fail(p, "'auto' is not allowed here");  // (and read on)
+            }
             if (ok) node_add(p, made, node_type(p, type_first));
             if (!ok || !close_angle(p)) return false;
             if (!expect(p, Tok::LParen, "expected '(' after a cast's type")) return false;
@@ -1749,7 +1759,7 @@ namespace {
 // declared in the translation unit's scope, so later calls find it too. And in C or C++,
 // "__builtin_abort()" and the like call the C library's function: the one declared, or one
 // declared here with its type (kCLibrary), which lookup does not find. The other built-ins are
-// typed where they are called.
+// typed where they are called, "_alloca" among them.
 static void implicit_c_declaration(Parser* p, u32 callee) {
     if (p->tentative != 0 || callee == 0) return;
     const Node& n = p->nodes.data[callee];
@@ -1777,7 +1787,7 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
             p->nodes.data[callee].ref = declared;
             return;
         }
-    } else if (!p->lang_c || (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') || (text.len > 4 && std::memcmp(text.data, "_mm_", 4) == 0) ||
+    } else if (!p->lang_c || str_eq(text, str_lit("_alloca")) || (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') || (text.len > 4 && std::memcmp(text.data, "_mm_", 4) == 0) ||
                (text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0)) {
         return;
     } else {

@@ -41790,6 +41790,60 @@ static bool takes_nonconst(Sema* s, u32 fn, u32 inst) {
     return taken.kind == TypeKind::LValueRef && !(qt_quals(canonical(s, taken.a)) & kQualConst);
 }
 
+// Whether the destructors of `type`, a member's, all do nothing as they are written: "~E() {}", or given or "= default", and so for each member
+// and base. One whose body is not seen counts as doing something.
+static bool ends_with_empty_bodies(Emit* e, QualType type, u32 depth) {
+    Sema* s = e->s;
+    if (type == 0 || is_unresolved(s, type) || depth > kMaxObjectNesting) return false;
+    if (!needs_destruction(s, type, 0)) return true;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) return ends_with_empty_bodies(e, c.a, depth + 1);
+    if (const LambdaInfo* held = closure_with_objects(e->m, s, type)) {
+        const LambdaInfo info = *held;
+        ClosureObject objects[kMaxClosureObjects] = {};
+        for (u32 i = closure_objects(e, &info, objects); i-- > 0;) {
+            if (!ends_with_empty_bodies(e, objects[i].type, depth + 1)) return false;
+        }
+        return e->why == nullptr;
+    }
+    if (c.kind != TypeKind::Record) return false;
+    Why why = Why::None;
+    const RecordLayout* found = sema_type_layout(s, type, &why);
+    if (found == nullptr) return false;
+    const RecordLayout layout = *found;
+    if (const u32 own = own_special(s, &layout, kNameDestructor)) {
+        const Parser* p = s->p;
+        const u32 body = p->decls.data[definition_of(s, own, layout.inst)].init;
+        if (body == 0 || p->nodes.data[body].kind != NodeKind::Body || p->nodes.data[body].op != 0) return false;
+        const u32 block = p->nodes.data[body].first;
+        if (block == 0 || p->nodes.data[block].kind != NodeKind::Compound || p->nodes.data[block].first != 0) return false;
+    }
+    for (u32 i = 0; i < layout.base_count; ++i) {
+        const BasePlace base = s->bases.data[layout.first_base + i];
+        const RecordLayout* bl = base.decl != 0 ? layout_of_base(s, base) : nullptr;
+        if (!ends_with_empty_bodies(e, base.decl == 0 ? base.inst & ~kQualMask : bl != nullptr ? layout_type(s, bl) : 0, depth + 1)) return false;
+    }
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        if (is_object_member(s->p, field) && !ends_with_empty_bodies(e, object_member_type(s, field, layout.inst), depth + 1)) return false;
+    }
+    return true;
+}
+
+// Whether a destructor that nobody wrote, of the class laid out as `layout`, stores the class's table: what its members' destructors do may call a
+// virtual function of it. Where they do nothing, or the class is final and the table is there already, it is left out, as clang does: a store
+// names every virtual function of the class, and this DLL may not have them.
+static bool given_destructor_stores_table(Emit* e, const RecordLayout layout) {
+    Sema* s = e->s;
+    const DeclSyntax* syntax = syntax_or_null(s, layout.decl);
+    if (syntax != nullptr && (syntax->extra & kSyntaxFinal) != 0) return false;
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        if (is_object_member(s->p, field) && !ends_with_empty_bodies(e, object_member_type(s, field, layout.inst), 0)) return true;
+    }
+    return false;
+}
+
 // (`complete`: the name of the function that ends a whole object of a class with virtual bases, "??_D", to be made in
 // the destructor's place.)
 static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_virtual, IrStats* stats, bool exported, bool strong = false, Str complete = Str{}) {
@@ -41925,7 +41979,8 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
             e->part = true;
             // (The object is one of this class again while its members end, as a destructor
             // written for it has it: its table, for virtual calls made meanwhile.)
-            if (!closure && (plain_layout(s, type)->flags & kLayoutPolymorphic)) store_table(e, str_lit("%this"), plain_layout(s, type));
+            if (!closure && (plain_layout(s, type)->flags & kLayoutPolymorphic) && given_destructor_stores_table(e, *plain_layout(s, type)))
+                store_table(e, str_lit("%this"), plain_layout(s, type));
             destroy_object(e, str_lit("%this"), type, 0);
             break;
         default: fail(e, "a special member of this kind"); break;

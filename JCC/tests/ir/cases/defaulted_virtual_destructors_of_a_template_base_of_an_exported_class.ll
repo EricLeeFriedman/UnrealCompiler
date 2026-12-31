@@ -137,7 +137,6 @@ define weak_odr dso_local dllexport void @"??1Mine@@UEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  store ptr @"??_7Mine@@6B@", ptr %this, align 8
   %t0 = getelementptr inbounds i8, ptr %this, i64 16
   call void @"??1Mem@@QEAA@XZ"(ptr %t0)
   call void @"??1Base@@UEAA@XZ"(ptr %this)

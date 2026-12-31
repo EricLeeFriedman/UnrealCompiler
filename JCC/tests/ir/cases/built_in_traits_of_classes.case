@@ -1,0 +1,158 @@
+// Built-in type traits of classes: with const and volatile members of class types, private and deleted destructors,
+// arrays of unknown bound, aggregates made from several values, and what may be moved by copying its bytes.
+namespace n0 {
+static unsigned said;
+static void say(const char*) {}
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct A { int v; };
+struct A2 { int v; A2& operator=(const A2&) const; };
+struct A3 { int v; const A3& operator=(const A3&) const = delete; A3& operator=(const A3&) = default; };
+struct A4 { int v; template <class T> A4& operator=(T&&) const; };
+struct A5 { int v; A5& operator=(const A5&) = delete; };
+struct A6 { const int v; };
+struct T1 { const A m; };
+struct T2 { const A m[2]; };
+struct T3 { const A m; T3(const T3&) = default; };
+struct T4 { const A m; T4& operator=(const T4&) = delete; T4& operator=(T4&&) = delete; };
+struct T5 { const A m; T5& operator=(const T5&) = default; };
+struct T6 { const A m; T6& operator=(T6&&) = default; };
+struct T7 { T1 m; };
+struct T8 : T1 {};
+struct T9 { const T1 m; };
+struct U1 { const A2 m; };
+struct U2 { const A3 m; };
+struct U3 { const A4 m; };
+struct U4 { const A5 m; };
+struct U5 { const A6 m; };
+struct U6 { A6 m; };
+struct U7 { const A m; ~U7() = default; };
+struct U8 { A& r; const A m; };
+struct U9 { volatile A m; };
+union V1 { const A m; int b; };
+struct V2 { union { const A m; int b; }; };
+struct V3 { struct { const A m; int b; }; };
+struct V4 { const struct { int b; } m; };
+struct V5 { A5 m; };
+struct V6 { const A m; T1& operator=(int); };
+template <class T> struct W { const T m; };
+struct E { ~E() = delete; };
+struct V7 { const E m; };
+enum X { x };
+struct V8 { const X m; int A::* const p; };
+struct V9 { A m; const int n; };
+template <class T> void p() { printf("%d%d%d%d%d%d ", __is_trivially_copyable(T), __is_trivial(T), __is_standard_layout(T), __is_pod(T), __has_trivial_assign(T), __has_trivial_copy(T)); }
+template <class... T> void ps() { (p<T>(), ...); }
+int run() { ps<A, A2, A3, A4, A5, A6, T1, T2, T3, T4, T5, T6, T7, T8, T9>(); printf("\n"); ps<U1, U2, U4, U5, U6, U7, U8, U9>(); printf("\n"); ps<V1, V2, V3, V4, V5, V6, V8, V9, W<A>, W<int>, W<A*>, W<T1>>(); return 0; }
+}
+namespace n1 {
+static unsigned said;
+static void say(const char*) {}
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct A { int v; };
+struct D { private: ~D() = default; };
+struct E { ~E() = delete; };
+struct F { protected: ~F(); };
+struct G : D {};
+struct H { D d; };
+struct I { ~I() = default; private: int x; };
+union U { D d; int i; };
+struct J { ~J(); };
+union K { J j; int i; };
+struct K2 { K k; };
+template <class T> void p() { printf("%d%d%d%d%d%d%d%d%d ", __is_trivially_destructible(T), __is_destructible(T), __is_nothrow_destructible(T), __has_trivial_destructor(T), __is_trivially_copyable(T), __is_trivially_destructible(T[2]), __is_literal_type(T), __is_trivially_destructible(T[]), __is_destructible(T[])); }
+template <class... T> void ps() { (p<T>(), ...); }
+int run() { ps<A, D, E, F, G, H, I, U, J, K, K2, int, int*>(); printf("%d%d%d%d", __is_trivially_destructible(int&), __is_trivially_destructible(D&), __is_trivially_destructible(void), __is_trivially_destructible(int())); return 0; }
+}
+namespace n2 {
+static unsigned said;
+static void say(const char*) {}
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct A { int v; };
+struct P2 { int a, b; };
+struct Q { constexpr Q(int, int) {} };
+struct P3 { P2 a; int b; };
+struct M { M(M&&); M(int); int v; };
+struct P4 { M a; int b; };
+struct P5 { P3 a; const P2 b; };
+struct P6 { int a; int b = 3; };
+struct P7 { int a; M b = 3; };
+struct P8 { int a; A b; };
+struct A9 { int a; A9(int, int); int b; };
+struct P9 : public P2 { int c; };
+struct O { operator int() const; };
+struct N { ~N(); int a, b; };
+struct NN { int a; N b; };
+template <class T> void p() { printf("%d%d%d%d%d%d%d%d%d ", __is_trivially_constructible(T, int, int), __is_trivially_constructible(T, P2, int), __is_trivially_constructible(T, P2&, char), __is_trivially_constructible(T, M, int), __is_trivially_constructible(T, int, double), __is_trivially_constructible(T, O, int), __is_trivially_constructible(T, int, A), __is_trivially_constructible(T, int, int, int), __is_trivially_constructible(T, int)); }
+template <class... T> void ps() { (p<T>(), ...); }
+int run() { ps<A, P2, Q, P3, M, P4, P5, P6, P8, A9, P9, N, NN, int, int*, int[3], int[], A[2], M[2]>(); return 0; }
+}
+namespace n3 {
+static unsigned said;
+static void say(const char*) {}
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct A { int v; };
+struct D { private: ~D() = default; int v; };
+struct B9 { B9(B9&&); int a; };
+struct B8 { ~B8(); int a; };
+struct B7 { ~B7(); int a[4]; };
+struct B6 { B6(const B6&) = default; B6(B6&&); int a; };
+struct B5 { B5(const B5&) = delete; int a; };
+struct B4 { B4(B4&&) = default; int a[6]; };
+struct B3 { virtual ~B3(); };
+struct B2 { virtual void f(); int a; };
+struct C1 { B7 m; };
+struct C2 { B4 m; };
+struct C3 : B8 { };
+struct C4 { B8 a, b; };
+struct C5 { B8 a, b, c; };
+union C6 { B8 a; int b; };
+struct C7 { C7(C7&); int a; };
+struct C8 { C8(C8&) = default; int a[9]; };
+auto l = [x = 1] { return x; };
+auto l2 = [b = 3, c = 1.0, d = 4] { return b; };
+struct C9 : virtual A {};
+struct D1 { D1& operator=(const D1&); int a[8]; };
+struct D2 { ~D2() = delete; int a[5]; };
+struct D3 { private: D3(const D3&) = default; int a[5]; };
+struct D4 { const A m; int a[7]; };
+struct D5 { int& r; int a[7]; };
+template <class T> void p() { printf("%d%d ", __is_trivially_relocatable(T), __is_trivially_relocatable(const T[2])); }
+template <class... T> void ps() { (p<T>(), ...); }
+int run() { ps<A, D, B9, B8, B7, B6, B5, B4, B3, B2, C1, C2, C3, C4, C5, C6, C7, C8, C9>(); ps<decltype(l), decltype(l2), int, int*, decltype(nullptr), D1, D2, D3, D4, D5>(); printf("%d%d%d%d%d", __is_trivially_relocatable(int&), __is_trivially_relocatable(void), __is_trivially_relocatable(int()), __is_trivially_relocatable(int[]), __is_trivially_relocatable(B7[])); return 0; }
+}
+namespace n4 {
+static unsigned said;
+static void say(const char*) {}
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct S0 { int v; };
+class A { public: union { int a; float b; }; private: int c; };
+class B { public: int a; private: int : 0; };
+class C { public: int a; private: int : 3; int b; };
+class D { private: struct { int x; }; int y; };
+struct E { int a; private: static int s; int : 5; };
+struct F { union { int a; }; protected: union { int b; }; };
+struct G { const int a = 2; private: int : 0; };
+struct H { int a; private: struct T { int x; }; public: int b; };
+template <class T> void p() { printf("%d%d%d%d ", __is_standard_layout(T), __is_aggregate(T), __is_pod(T), __is_trivially_copyable(T)); }
+template <class... T> void ps() { (p<T>(), ...); }
+int run() { ps<A, B, C, D, E, F, G, H>(); return 0; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n0::said;
+    h = h * 31 + n1::run();
+    h = h * 31 + n1::said;
+    h = h * 31 + n2::run();
+    h = h * 31 + n2::said;
+    h = h * 31 + n3::run();
+    h = h * 31 + n3::said;
+    h = h * 31 + n4::run();
+    h = h * 31 + n4::said;
+    return static_cast<int>(h);
+}

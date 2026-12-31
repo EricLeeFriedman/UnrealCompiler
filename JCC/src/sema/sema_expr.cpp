@@ -10535,7 +10535,7 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         // A lambda's object: what its body returns, if it takes that many arguments. The
         // result was worked out where the lambda is written.
         const Parser* p = s->p;
-        Expr expanded[kMaxCallArgs] = {};
+        Expr expanded[kMaxCallArgs];  // plain-data-ok: only the first expanded_count are read, which typed_arguments has written whole
         u32 expanded_count = 0;
         bool packs = false;
         for (u32 arg = p->nodes.data[callee].next; arg != 0; arg = p->nodes.data[arg].next) packs = packs || p->nodes.data[arg].kind == NodeKind::Pack;

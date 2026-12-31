@@ -677,6 +677,7 @@ struct Parser {
     u32 class_depth;    // classes being defined around the current token
     bool body_again;    // C: the structure read next is read again for a member of its type with no name, "INFO;", so has none itself
     u32 template_depth; // template parameter lists around the current token
+    bool nested_function_told;  // of the function being read, that one is defined inside it
     u8 module_unit;     // after "module M;": 1 for an implementation unit, 2 for "export module M;", 0 before any
     bool module_imported;  // after "import M;" or "import <h>;", whose declarations are not read
     u32 no_greater;     // > 0: a top-level '>' ends the expression (inside template arguments)

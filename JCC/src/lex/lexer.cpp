@@ -408,6 +408,38 @@ static const char* skip_block_comment(const char* p, const char* begin, const ch
     }
 }
 
+// The start of the line after the first one at or after `from` that begins with `marker`; null if none does.
+static const char* past_marker_line(const char* from, const char* end, const char* marker, u64 length) {
+    for (const char* p = from; p + length <= end; ++p) {
+        if (memcmp(p, marker, length) != 0 || (p != from && p[-1] != '\n')) continue;
+        while (p != end && *p != '\n' && *p != '\r') ++p;
+        return p;
+    }
+    return nullptr;
+}
+
+// What a merge left at `p`, the start of a line, as clang takes it: the marker "<<<<<<<" (Perforce's ">>>> ") is told,
+// and the first side kept; from "=======" (or "|||||||"; Perforce's "====") to the closing marker all is left out. Returns
+// where to go on, or null where `p` is no such marker. `open` is 1 or 2 between a marker of git's or Perforce's and its end.
+static const char* past_conflict_marker(const char* p, const char* begin, const char* end, u32* open, CommentWarnings* comments) {
+    if (end - p < 5) return nullptr;
+    const bool git = memcmp(p, "<<<<<<<", end - p < 7 ? 5 : 7) == 0 && end - p >= 7;
+    const bool perforce = memcmp(p, ">>>> ", 5) == 0;
+    if (*open == 0 && (git || perforce)) {
+        if (past_marker_line(p + 5, end, git ? ">>>>>>>" : "<<<<\n", git ? 7 : 5) == nullptr) return nullptr;
+        if (comments->count == 64) --comments->count;
+        note_comment(comments, static_cast<u32>(p - begin) | kCommentConflict);
+        *open = git ? 1 : 2;
+        while (p != end && *p != '\n' && *p != '\r') ++p;
+        return p;
+    }
+    const bool middle = (*open == 1 && end - p >= 7 && (memcmp(p, "=======", 7) == 0 || memcmp(p, "|||||||", 7) == 0)) || (*open == 2 && memcmp(p, "====", 4) == 0);
+    if (!middle) return nullptr;
+    const char* past = past_marker_line(p, end, *open == 1 ? ">>>>>>>" : "<<<<\n", *open == 1 ? 7 : 5);
+    *open = 0;
+    return past;
+}
+
 // ---- the lexer ----------------------------------------------------------------------------
 
 void lex_file(Array<Token>* out, Str text, CommentWarnings* comments) {
@@ -423,10 +455,17 @@ void lex_file(Array<Token>* out, Str text, CommentWarnings* comments) {
 
     // Flags gathered from white space and comments for the next token.
     u8 pending = kTokStartOfLine;
+    u32 conflict = 0;
 
     for (;;) {
         const char* start = c.p;
         c.flags = pending;
+        if (comments != nullptr && (*start == '<' || *start == '=' || *start == '>' || *start == '|') && (start == begin || start[-1] == '\n')) {
+            if (const char* next = past_conflict_marker(start, begin, end, &conflict, comments)) {
+                c.p = next;
+                continue;
+            }
+        }
         char ch = advance(&c);
         Tok kind = Tok::Unknown;
         u32 size = 0;

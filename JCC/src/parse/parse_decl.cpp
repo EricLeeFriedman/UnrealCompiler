@@ -3998,7 +3998,9 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             // ("if (int f());", not what comes before the condition: "if (int f(); f())".)
             if (ctx == DeclCtx::Condition && d.is_function && at(p, Tok::RParen) && !p->lang_c && p->tentative == 0) fail(p, "a condition cannot declare a function");  // (and read on)
             // ("void N::f();" among the statements of a function.)
-            if (ctx == DeclCtx::Block && d.is_function && !ds.is_typedef && !p->lang_c && p->tentative == 0 && d.name_tok > 0 && p->toks.data[d.name_tok - 1].kind == Tok::ColonColon) {
+            // (With a body it is told as a function defined there, once.)
+            if (ctx == DeclCtx::Block && d.is_function && !ds.is_typedef && !p->lang_c && p->tentative == 0 && d.name_tok > 0 && p->toks.data[d.name_tok - 1].kind == Tok::ColonColon &&
+                !at(p, Tok::LBrace) && !at(p, Tok::Colon) && !at_kw(p, Kw::try_)) {
                 fail(p, "a qualified function cannot be declared inside a function");  // (and read on)
             }
             // ("extern" on a member.)
@@ -4076,7 +4078,13 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                         return ok;
                     }
                 } else if (ok && (at(p, Tok::LBrace) || at(p, Tok::Colon) || at_kw(p, Kw::try_))) {
-                    if (ctx == DeclCtx::Block) fail(p, "a function cannot be defined inside another function");  // (and read on)
+                    // (Said once for a function that lost its '}', not of every definition after it, as clang does.)
+                    if (ctx != DeclCtx::Block) {
+                        p->nested_function_told = false;
+                    } else if (p->tentative == 0 && !p->nested_function_told) {
+                        p->nested_function_told = true;
+                        fail(p, "a function cannot be defined inside another function");  // (and read on)
+                    }
                     // ("void f() : x(0) {}": a constructor has no type written, and only it initializes members.)
                     if (at(p, Tok::Colon) && ds.has_type && !p->lang_c && p->tentative == 0) fail(p, "only a constructor takes member initializers");  // (and read on)
                     if (decl != 0 && p->decls.data[decl].name == kNameDeductionGuide && p->tentative == 0) fail(p, "a deduction guide has no body");  // (and read on)

@@ -822,7 +822,7 @@ def run_lines(text):
     return lines
 
 
-DIRECTIVE = re.compile(r"\b([\w-]+?)-(error|warning|note|remark)(-re)?(?:@([+-]?\d+|\*|[\w./-]+:\d+|[\w./-]+:\*))?\s*(\d+\+?|\+)?\s*\{\{")
+DIRECTIVE = re.compile(r"\b([\w-]+?)-(error|warning|note|remark)(-re)?(?:@([+-]?\d+|\*|[\w./-]+:\d+|[\w./-]+:\*))?\s*([1-9]\d*-\d+|\d+\+?|\+)?\s*\{\{")  # ("10-11": given, at least ten times)
 
 
 CHECKED = ("error", "warning")  # notes and wording are not compared yet

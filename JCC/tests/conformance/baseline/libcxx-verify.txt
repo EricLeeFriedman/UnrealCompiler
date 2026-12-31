@@ -317,7 +317,6 @@ std/utilities/any/any.nonmembers/any.cast/reference_types.verify.cpp
 std/utilities/any/any.nonmembers/any.cast/void.verify.cpp
 std/utilities/charconv/charconv.from.chars/integral.bool.verify.cpp
 std/utilities/charconv/charconv.to.chars/integral.bool.verify.cpp
-std/utilities/format/format.arguments/format.arg/visit_format_arg.deprecated.verify.cpp
 std/utilities/format/format.functions/format.locale.verify.cpp
 std/utilities/format/format.functions/format.verify.cpp
 std/utilities/format/format.functions/format_to.locale.verify.cpp
@@ -402,6 +401,7 @@ std/utilities/utility/pairs/pair.astuple/pairs.by.type3.verify.cpp
 std/utilities/utility/pairs/pair.astuple/tuple_element.verify.cpp
 std/utilities/utility/pairs/pair.piecewise/piecewise_construct_t.verify.cpp
 std/utilities/utility/pairs/pairs.pair/ctor.default.explicit_LWG2510.verify.cpp
+std/utilities/utility/utility.intcmp/intcmp.verify.cpp
 std/utilities/utility/utility.underlying/to_underlying.verify.cpp
 std/utilities/utility/utility.unreachable/unreachable.verify.cpp
 std/utilities/variant/variant.helpers/variant_alternative.verify.cpp

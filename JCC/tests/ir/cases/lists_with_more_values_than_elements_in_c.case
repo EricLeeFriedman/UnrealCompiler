@@ -8,6 +8,9 @@ static struct Bits first = {4, {5, 6, 7}, {8}};
 static union U u = {1, 2};
 static union U* q = &(union U){sizeof(int)};
 static struct Outer* outer = &(struct Outer){3, 4, 5, 6};
+struct Pair { int a; double d; };
+struct Pairs { struct Pair m[2]; };
+static struct Pairs* pairs = &(struct Pairs){{6}};
 static signed char text[] = ("abc");
 int run(void) {
     int v = 3;
@@ -20,5 +23,5 @@ int run(void) {
     unsigned char local[] = ("de");
     int sum = number + row[0][1] * 2 + row[1][0] * 3 + flat[1] * 5 + (int)s.in.wide * 7 + s.in.a * 11 + w.a * 13;
     sum += global[1] * 17 + (int)first.wide * 19 + first.b * 23 + u.a * 29 + q->a * 31 + outer->in.b * 37;
-    return sum + (int)sizeof text + text[2] + (int)sizeof wide + wide[1] + (int)sizeof local + local[1];
+    return sum + (int)sizeof text + text[2] + (int)sizeof wide + wide[1] + (int)sizeof local + local[1] + pairs->m[0].a * 41 + (int)pairs->m[1].d;
 }

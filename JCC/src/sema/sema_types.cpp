@@ -790,6 +790,9 @@ u64 sema_third_warning_bit(DiagCode code) {
     switch (code) {
         case DiagCode::FloatPrecision: return kThirdFloatPrecision;
         case DiagCode::FloatToInteger: return kThirdFloatToInt;
+        case DiagCode::IntegerPrecision: return kThirdIntPrecision;
+        case DiagCode::Shorten64: return kThirdShorten;
+        case DiagCode::IntToFloat: return kThirdIntToFloat;
         default: return 0;
     }
 }
@@ -1296,6 +1299,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ConstantNotExact: return "this constant changes value as a floating number";
         case DiagCode::FloatPrecision: return "this conversion loses floating-point precision";
         case DiagCode::FloatToInteger: return "this conversion turns a floating-point number into an integer";
+        case DiagCode::IntegerPrecision: return "this conversion loses integer precision";
+        case DiagCode::Shorten64: return "this conversion loses the upper half of a 64-bit integer";
+        case DiagCode::IntToFloat: return "this integer may lose precision as a floating-point number";
         case DiagCode::BitwiseOfTruths: return "both sides are evaluated: \"||\" or \"&&\" was likely meant";
         case DiagCode::UnqualifiedFriend: return "this friend is of a namespace outside, which its name should say";
         case DiagCode::InlineReopened: return "this namespace was declared inline and is opened again without \"inline\"";

@@ -37,6 +37,7 @@ conversion/pr100635.C
 conversion/pr16333.C
 conversion/pr41426.C
 conversion/pr66211.C
+conversion/ptrmem3.C
 conversion/ptrmem6.C
 conversion/ptrmem7.C
 conversion/ptrmem9.C
@@ -220,6 +221,7 @@ cpp0x/lambda/lambda-ice30.C
 cpp0x/lambda/lambda-ice4.C
 cpp0x/lambda/lambda-ice5.C
 cpp0x/lambda/lambda-ice6.C
+cpp0x/lambda/lambda-ice7.C
 cpp0x/lambda/lambda-ice8.C
 cpp0x/lambda/lambda-in-class-neg.C
 cpp0x/lambda/lambda-initlist3.C
@@ -437,6 +439,7 @@ cpp1z/constexpr-if30.C
 cpp1z/decomp-bitfield1.C
 cpp1z/decomp25.C
 cpp1z/decomp26.C
+cpp1z/decomp35.C
 cpp1z/decomp43.C
 cpp1z/decomp51.C
 cpp1z/fold12.C
@@ -447,6 +450,7 @@ cpp1z/init-statement9.C
 cpp1z/nested-namespace-def1.C
 cpp1z/noexcept-type4.C
 cpp1z/noexcept-type6.C
+cpp1z/noexcept-type7.C
 cpp1z/noexcept-type9.C
 cpp1z/nontype-auto6.C
 cpp1z/pr81016.C

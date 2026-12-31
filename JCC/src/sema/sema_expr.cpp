@@ -44485,6 +44485,16 @@ static void check_c_atomic_written(Sema* s, u32 decl) {
     }
 }
 
+// Whether some name, such as a typedef's, is among the specifiers of `decl`.
+static bool names_a_type(const Sema* s, u32 decl) {
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr) return true;
+    for (u32 tok = sx->spec_first; tok < sx->spec_end; ++tok) {
+        if (tok_at(s, tok).kind == Tok::Identifier && tok_at(s, tok).reserved == 0) return true;
+    }
+    return false;
+}
+
 // The variables and functions of a C file that have linkage, one name one thing: "int f(int); void g(void) { extern int f; }",
 // "void g(void) { extern float x; } int x;". `linked` has, by name, the last declaration with linkage seen.
 static void check_c_linkage(Sema* s, u32 decl, HashMap<u32, u32>* linked) {
@@ -44511,6 +44521,11 @@ static void check_c_linkage(Sema* s, u32 decl, HashMap<u32, u32>* linked) {
     const QualType theirs = decl_type(s, before, 0);
     if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) return;
     if (apart && variable_types_conflict(s, mine, theirs, true, 0)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableConflicting);
+    // ("int __unaligned *p; int *p;": what is pointed to is another type. Not told where a typedef may say it.)
+    if (d.kind == DeclKind::Var && canonical_type(s, mine).kind == TypeKind::Pointer && has_specifier(s, decl, Kw::unaligned) != has_specifier(s, before, Kw::unaligned) &&
+        !names_a_type(s, decl) && !names_a_type(s, before)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableConflicting);
+    }
     // (An array's length, once said, is kept.)
     const Type& m = canonical_type(s, mine);
     if (!(m.kind == TypeKind::Array && (m.flags & kTypeIncomplete))) *last = decl;

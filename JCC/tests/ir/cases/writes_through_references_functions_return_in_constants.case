@@ -1,0 +1,56 @@
+// A number written through a reference that a function returns keeps the width of its own type, and an element no one has written yet can be
+// read, written and passed on by such a reference.
+template <class T>
+struct V {
+    T d[4]{};
+    constexpr T& operator[](int i) { return d[i]; }
+};
+template <class T>
+constexpr int narrow() {
+    V<T> v{};
+    v[1] = 200;
+    v[1] += 100;
+    v[2] -= 1;
+    v[3] = v[2] + v[1];
+    v[1]++;
+    --v[3];
+    int r = 7;
+    for (T x : v.d) r = (r * 31 + int(x)) % 1009;
+    return r + 1009;
+}
+
+template <class K>
+constexpr void swap_them(K& a, K& b) {
+    K t = static_cast<K&&>(a);
+    a = static_cast<K&&>(b);
+    b = t;
+}
+template <class K>
+constexpr K exchange(K& a, K b) {
+    K o = a;
+    a = b;
+    return o;
+}
+enum class E { a = 1, b = 200 };
+struct S {
+    int a = 3, b = 5;
+};
+constexpr S cs{};
+
+template <class K>
+constexpr int unwritten(K x, K other) {
+    V<K> v{};
+    swap_them(x, v[1]);
+    int r = (x == K{}) + (v[1] != K{}) * 2;
+    r += (exchange(v[2], other) == K{}) * 4 + (v[2] == other) * 8;
+    [](K& a, K b) { a = b; }(v[3], v[0]);
+    return r + (v[3] == K{}) * 16 + (exchange(v[3], other) == v[0]) * 32;
+}
+
+constexpr int inc(int x) { return x + 1; }
+
+int run() {
+    return sizeof(char[narrow<short>()]) + sizeof(char[narrow<unsigned char>()]) * 3 + sizeof(char[narrow<int>()]) * 5 + sizeof(char[narrow<char16_t>()]) * 7 +
+           sizeof(char[unwritten(5, 6)]) + sizeof(char[unwritten(E::a, E::b)]) * 11 + sizeof(char[unwritten(&S::a, &S::b)]) * 13 +
+           sizeof(char[unwritten(&cs.a, &cs.b)]) * 17 + sizeof(char[unwritten<int (*)(int)>(inc, [](int x) { return x * 2; })]) * 19;
+}

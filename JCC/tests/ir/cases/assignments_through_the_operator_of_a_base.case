@@ -1,0 +1,124 @@
+// What an assignment calls where a base's operator= is brought in by a using-declaration, declared or given, beside
+// the class's own; and whether a class can be assigned whose bases, virtual ones too, take "T&", or of which only a
+// deleted constructor makes an object of the value.
+namespace n0 {
+struct M { int m; M(int x) : m(x) {} M(M&& o) : m(o.m) { o.m = -1; } M& operator=(M&& o) { m = o.m + 100; o.m = -2; return *this; } };
+struct A { M b; int c = 1; A(int x) : b(x) {} A(A&&) = default; A& operator=(A&&) = default; };
+struct P { int p = 5; virtual ~P() {} };
+struct B : P, A { using A::A; using A::operator=; int k = 1; };
+struct D : A { using A::A; int z = 9; };
+int run() { B b(8); b.p = 77; b.k = 33; b = A(10); int r = b.b.m; D d(4); b = (D&&)d; r = r * 3 + b.b.m + d.b.m * 7; A a(6); b = (A&&)a; r = r * 3 + b.b.m + a.b.m; b = B(12); r = r * 3 + b.b.m + b.p; return r * 3 + b.b.m + b.p + b.k; }
+}
+namespace n1 {
+struct M { int m; M(int x = 3) : m(x) {} M(const M& o) : m(o.m + 1) {} M& operator=(const M& o) { m = o.m + 100; return *this; } };
+struct A { M b; int c = 1; A(int x) : b(x) { } A(const A&) = default; A& operator=(const A&) = default; };
+struct P { int p = 5; virtual ~P() {} };
+struct B : P, virtual A { B(int x) : A(x) {} using A::operator=; int k = 1; };
+struct D : A { using A::A; int z = 9; };
+int run() { B b(8); b.p = 77; b.k = 33; A a(10); b = a; int r = b.b.m; D d(4); b = d; r = r * 3 + b.b.m + b.k + b.p; return r; }
+}
+namespace n2 {
+struct M { int m; M(int x = 3) : m(x) {} M& operator=(M&& o) { m = o.m + 100; o.m = 7; return *this; } M(M&&) = default; };
+struct A { M b; int c = 1; A(int x) : b(x) { } A& operator=(A&&) = default; A(A&&) = default; };
+struct P { int p = 5; virtual ~P() {} };
+struct B : P, virtual A { B(int x) : A(x) {} using A::operator=; int k = 1; };
+struct D : A { using A::A; int z = 9; };
+int run() { B b(8); b.p = 77; b.k = 33; A a(10); b = (A&&)a; int r = b.b.m + a.b.m; D d(4); b = (D&&)d; r = r * 3 + b.b.m + b.k + b.p; b = A(70); return r * 3 + b.b.m; }
+}
+namespace n3 {
+struct M { int m; M(int x) : m(x) {} M(M&& o) : m(o.m) { o.m = -1; } M& operator=(M&& o) { m = o.m + 100; o.m = -2; return *this; } };
+struct A { M b; int c = 1; A(int x) : b(x) {} A(A&&) = default; A& operator=(A&&) = default; };
+struct C { operator A() const { return A(21); } };
+struct B : A { using A::A; using A::operator=; int k = 1; };
+struct E : private B { E() : B(1) {} using B::operator=; int f() { return b.m; } };
+int run() { B b(8); b = C(); return b.b.m; }
+}
+namespace n4 {
+struct O { int m; O(int x) : m(x) {} O(O&& o) : m(o.m) {} O& operator=(O&& o) { m = o.m + 4; return *this; } };
+struct M { int m; M(int x) : m(x) {} M(const M&) = default; M& operator=(const M& o) { m = o.m + 3; return *this; } M& operator=(M&& o) { m = o.m + 4; o.m = 1; return *this; } };
+struct C0 { O f0; C0& operator=(C0&&) = default; C0(int x) : f0(x) {} C0(C0&&) = default; };
+struct C1 : C0 { M f1; C1(int x) : C0(x), f1(x) {} C1& operator=(int x) { f1 = M(x); return *this; } using C0::operator=; };
+struct C2 : C1 { using C1::C1; using C1::operator=; int k = 2; };
+struct C3 : C1 { using C1::C1; int j = 1; };
+int run() { C2 x(3); C3 y(5), z(6), w(7); x = {(C3&&)y}; int r = x.f0.m + x.f1.m * 10; x = (C3&&)z; r = r * 3 + x.f0.m + x.f1.m * 10; x = C3(11); r = r * 3 + x.f0.m + x.f1.m * 10; x = {C3(12)}; return r * 3 + x.f0.m + x.f1.m * 10; }
+}
+namespace n5 {
+struct A { int f; A(int x) : f(x) {} };
+struct B : A { using A::A; };
+struct C : B { C(int x) : B(x) {} using B::operator=; C(const C&) = default; C& operator=(const C&) = default; C& operator=(C&&) = default; };
+template <class T, class S> constexpr int op() { return requires (T& x, S& s) { x = s; } + requires (T& x, S& s) { x = {s}; } * 2 + requires (T& x, S& s) { x = S(3); } * 4 + requires (T& x, S& s) { x = {S(3)}; } * 8 + requires (T& x, S& s) { x = {3}; } * 16; }
+int run() { return op<C, B>() * 1000 + op<C, A>() * 100 + op<C, C>(); }
+}
+namespace n6 {
+struct A { int f; A(int x) : f(x) {} };
+struct B : A { using A::A; };
+struct C : B { int z = 2; C(int x) : B(x) {} using B::operator=; C(const C&) = default; C& operator=(const C&) = default; C& operator=(C&&) = default; };
+int run() { C c(4); B b(6); c.z = 5; c = {b}; int r = c.f; c = {B(7)}; return r * 10 + c.f + c.z; }
+}
+namespace n7 {
+struct A { int f; A(int x) : f(x) {} };
+struct C : A { int z = 2; C(int x) : A(x) {} using A::operator=; };
+int run() { C c(4); A b(6); c.z = 5; c = {b}; int r = c.f; c = {A(7)}; return r * 10 + c.f + c.z; }
+}
+namespace n8 {
+struct A { int f; A(int x) : f(x) {} A& operator=(int x) { f = x * 2; return *this; } };
+struct C : A { int z = 2; C(int x) : A(x) {} using A::operator=; };
+int run() { C c(4); A b(6); c.z = 5; c = {b}; int r = c.f; c = {A(7)}; c = 4; return r * 10 + c.f + c.z; }
+}
+namespace n9 {
+struct F { F& operator=(F&) { return *this; } };
+struct V { V& operator=(const V&) { return *this; } };
+struct A : F {};
+struct B : F, virtual V {};
+struct C : F { F m[2]; };
+struct D { F m; };
+struct E { F m[2]; };
+struct G : F { union { int x; float f[3]; }; };
+template <class T> int f(T& x, T& y) { return requires { x = y; } + 2 * __is_assignable(T&, T&) + 4 * __is_assignable(T&, const T&); }
+template <class T> int g() { T x, y; return f(x, y); }
+int run() { return g<A>() + 8 * g<B>() + 64 * g<C>() + 512 * g<D>() + 4096 * g<E>() + 32768 * g<G>(); }
+}
+namespace n10 {
+struct F { F& operator=(F&) { return *this; } };
+struct V { V& operator=(const V&) { return *this; } };
+struct W { W& operator=(W&) { return *this; } };
+struct X { X& operator=(X&&) { return *this; } };
+struct Y { Y& operator=(const Y&) = delete; };
+struct A : virtual F {};
+struct B : V, virtual W {};
+struct C : virtual A { V v; };
+struct D : virtual V { X x; };
+struct E : virtual V { union { int a; float b; }; Y y; };
+struct G : virtual V { union { int x; float f[3]; }; W w; };
+struct H : A { H& operator=(H&) = default; };
+struct I : virtual V { const int k = 1; };
+template <class T> int f(T& x) { return __is_assignable(T&, T&) + 2 * __is_assignable(T&, const T&) + 4 * __is_assignable(T&, T) + 8 * __is_nothrow_assignable(T&, T&); }
+template <class T> int g() { T x; return f(x); }
+int run() { int n = g<A>(); n = n * 13 + g<B>(); n = n * 13 + g<C>(); n = n * 13 + g<D>(); n = n * 13 + g<E>(); n = n * 13 + g<G>(); n = n * 13 + g<H>(); n = n * 13 + g<I>(); return n; }
+}
+namespace n11 {
+template <class C> struct SV;
+template <class C> struct Tr {};
+template <class T> struct RR { using type = T; };
+template <class T> struct RR<T&> { using type = T; };
+template <class T> struct RR<T&&> { using type = T; };
+template <class C> struct SV { SV() {} SV(const SV&) = default; SV& operator=(const SV&) = default; template <class R> requires (!__is_same(typename RR<R>::type, SV) && !__is_convertible(R, const C*)) explicit SV(R&&) {} SV(const C*) {} SV(decltype(nullptr)) = delete; };
+using S = SV<char>;
+int run() { return __is_assignable(S, decltype(nullptr)); }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    h = h * 31 + n6::run();
+    h = h * 31 + n7::run();
+    h = h * 31 + n8::run();
+    h = h * 31 + n9::run();
+    h = h * 31 + n10::run();
+    h = h * 31 + n11::run();
+    return static_cast<int>(h);
+}

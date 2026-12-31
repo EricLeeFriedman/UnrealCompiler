@@ -133,12 +133,30 @@ $"?Members@@YAHH@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"?NotConstant@@YAHXZ"() comdat {
 L0:
-  %t0 = sext i32 0 to i64
-  %t1 = mul i64 %t0, 8
-  %t2 = getelementptr inbounds i8, ptr @"?T@?1??NotConstant@@YAHXZ@4QBQ6AHH@ZB", i64 %t1
-  %t3 = load ptr, ptr %t2, align 8
-  %t4 = call i32 %t3(i32 3)
-  ret i32 %t4
+  %t0 = load atomic i32, ptr @"?$TSS0@?1??NotConstant@@YAHXZ@4HA" unordered, align 4
+  %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
+  %t2 = load i32, ptr %t1, align 4
+  %t3 = icmp sgt i32 %t0, %t2
+  br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
+L1:
+  call void @_Init_thread_header(ptr @"?$TSS0@?1??NotConstant@@YAHXZ@4HA")
+  %t4 = load atomic i32, ptr @"?$TSS0@?1??NotConstant@@YAHXZ@4HA" unordered, align 4
+  %t5 = icmp eq i32 %t4, -1
+  br i1 %t5, label %L2, label %L3
+L2:
+  %v58 = getelementptr inbounds i8, ptr @"?T@?1??NotConstant@@YAHXZ@4QBQ6AHH@ZB", i64 0
+  call void @llvm.memset.p0.i64(ptr align 8 %v58, i8 0, i64 8, i1 false)
+  %t6 = load ptr, ptr @"?Changing@@3P6AHH@ZEA", align 8
+  store ptr %t6, ptr %v58, align 8
+  call void @_Init_thread_footer(ptr @"?$TSS0@?1??NotConstant@@YAHXZ@4HA")
+  br label %L3
+L3:
+  %t7 = sext i32 0 to i64
+  %t8 = mul i64 %t7, 8
+  %t9 = getelementptr inbounds i8, ptr @"?T@?1??NotConstant@@YAHXZ@4QBQ6AHH@ZB", i64 %t8
+  %t10 = load ptr, ptr %t9, align 8
+  %t11 = call i32 %t10(i32 3)
+  ret i32 %t11
 }
 
 $"?NotConstant@@YAHXZ" = comdat any
@@ -274,6 +292,14 @@ L0:
 
 $"??$Apply@$08@@YAHH@Z" = comdat any
 
+@_Init_thread_epoch = external thread_local global i32, align 4
+
+declare dso_local void @_Init_thread_header(ptr)
+
+declare dso_local void @_Init_thread_footer(ptr)
+
+declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
+
 $"?Invokers@?1???$Visit@UWrapper@@$0A@$00$01$02@@YAHHHU?$Seq@$0A@$00$01$02@@@Z@4QBQ6AHH@ZB" = comdat any
 
 @"?Invokers@?1???$Visit@UWrapper@@$0A@$00$01$02@@YAHHHU?$Seq@$0A@$00$01$02@@@Z@4QBQ6AHH@ZB" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr }> <{ ptr @"??$Apply@$0A@@@YAHH@Z", ptr @"??$Apply@$00@@YAHH@Z", ptr @"??$Apply@$01@@YAHH@Z", ptr @"??$Apply@$02@@YAHH@Z" }>, comdat, align 16
@@ -288,5 +314,11 @@ $"?T@?1??Members@@YAHH@Z@4QBQ6AHH@ZB" = comdat any
 
 $"?T@?1??NotConstant@@YAHXZ@4QBQ6AHH@ZB" = comdat any
 
-@"?T@?1??NotConstant@@YAHXZ@4QBQ6AHH@ZB" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @"??$Apply@$05@@YAHH@Z" }>, comdat, align 8
+@"?T@?1??NotConstant@@YAHXZ@4QBQ6AHH@ZB" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 8
+
+$"?$TSS0@?1??NotConstant@@YAHXZ@4HA" = comdat any
+
+@"?$TSS0@?1??NotConstant@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+
+declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

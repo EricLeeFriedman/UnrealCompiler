@@ -2496,7 +2496,7 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
                 // type, [temp.deduct.type]/9. A value of another kind of type, "S<0>", matches neither.)
                 QualType declared = decl_type_written(s, static_cast<u32>(pattern.value));
                 const TypeKind kind = declared != 0 && is_unresolved(s, declared) ? canonical_type(s, declared).kind : TypeKind::Builtin;
-                if (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer) return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
+                if (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer) return deduce_type(d, declared & ~kQualMask, canonical(s, arg.type) & ~kQualMask, 0);  // ("T* const P": its own "const" says nothing)
                 // (And "template <class T, T V>" given the number of a parameter declared "auto", whose type is its
                 // own: T is that type.)
                 if (kind == TypeKind::Param) return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);

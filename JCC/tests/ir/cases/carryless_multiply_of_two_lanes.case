@@ -1,0 +1,8 @@
+// The function of the compiler behind <immintrin.h>'s _mm256_clmulepi64_epi128, zlib's wide CRC.
+typedef long long q4 __attribute__((__vector_size__(32)));
+__attribute__((target("pclmul,avx2,vpclmulqdq"), noinline)) long long wide(long long k) {
+    q4 a = {k, 0, k + 1, 0}, b = {3, 0, 3, 0};
+    q4 c = __builtin_ia32_pclmulqdq256(a, b, 0x00);
+    return c[0] * 100 + c[2];
+}
+int run() { return static_cast<int>(wide(4)); }

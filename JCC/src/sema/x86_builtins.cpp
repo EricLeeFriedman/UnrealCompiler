@@ -191,6 +191,8 @@ constexpr X86Builtin kX86Builtins[] = {
     {"pblendvb128", "x86.sse41.pblendvb", {X86Type::B16, X86Type::B16, X86Type::B16}, X86Type::B16, 0, 3, 0, 0, kX86Call},
     {"pblendvb256", "x86.avx2.pblendvb", {X86Type::B32, X86Type::B32, X86Type::B32}, X86Type::B32, 0, 3, 0, kX86Avx2, kX86Call},
     {"pclmulqdq128", "x86.pclmulqdq", {X86Type::Q2, X86Type::Q2, X86Type::I8}, X86Type::Q2, 0, 3, 4, kX86Pclmul, kX86Call},
+    {"pclmulqdq256", "x86.pclmulqdq.256", {X86Type::Q4, X86Type::Q4, X86Type::I8}, X86Type::Q4, 0, 3, 4, kX86Pclmul, kX86Call},
+    {"pclmulqdq512", "x86.pclmulqdq.512", {X86Type::Q8, X86Type::Q8, X86Type::I8}, X86Type::Q8, 0, 3, 4, kX86Pclmul, kX86Call},
     {"pcmpestri128", "x86.sse42.pcmpestri128", {X86Type::B16, X86Type::I32, X86Type::B16, X86Type::I32, X86Type::I8}, X86Type::I32, 0, 5, 16, 0, kX86Call},
     {"pcmpestria128", "x86.sse42.pcmpestria128", {X86Type::B16, X86Type::I32, X86Type::B16, X86Type::I32, X86Type::I8}, X86Type::I32, 0, 5, 16, 0, kX86Call},
     {"pcmpestric128", "x86.sse42.pcmpestric128", {X86Type::B16, X86Type::I32, X86Type::B16, X86Type::I32, X86Type::I8}, X86Type::I32, 0, 5, 16, 0, kX86Call},

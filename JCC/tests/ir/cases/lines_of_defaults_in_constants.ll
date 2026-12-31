@@ -148,29 +148,28 @@ L0:
   %t3 = getelementptr inbounds i8, ptr %v70, i64 4
   store i32 3, ptr %t3, align 4
   %t4 = call i32 @"?k@@YAHHH@Z"(i32 1, i32 41)
-  %t5 = call i64 @"?current@Place@@SA?AU1@HH@Z"(i32 41, i32 20)
-  store i64 %t5, ptr %m0, align 4
-  %t6 = load i64, ptr %m0, align 4
-  %t7 = call i32 @"?outer@@YAHHUPlace@@@Z"(i32 2, i64 %t6)
-  %t8 = add nsw i32 %t4, %t7
-  store i32 %t8, ptr %v71, align 4
-  %t9 = load i32, ptr %v66, align 4
-  %t10 = load i32, ptr %v67, align 4
-  %t11 = load i32, ptr %v68, align 4
-  %t12 = load i32, ptr %v69, align 4
-  %t13 = load i32, ptr %v70, align 4
-  %t14 = srem i32 %t13, 7
-  %t15 = mul nsw i32 60, %t14
-  %t16 = add nsw i32 %t12, %t15
-  %t17 = mul nsw i32 60, %t16
-  %t18 = add nsw i32 %t11, %t17
-  %t19 = mul nsw i32 60, %t18
-  %t20 = add nsw i32 %t10, %t19
-  %t21 = mul nsw i32 60, %t20
-  %t22 = add nsw i32 %t9, %t21
-  %t23 = load i32, ptr %v71, align 4
-  %t24 = add nsw i32 %t22, %t23
-  ret i32 %t24
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 @.const.1, i64 8, i1 false)
+  %t5 = load i64, ptr %m0, align 4
+  %t6 = call i32 @"?outer@@YAHHUPlace@@@Z"(i32 2, i64 %t5)
+  %t7 = add nsw i32 %t4, %t6
+  store i32 %t7, ptr %v71, align 4
+  %t8 = load i32, ptr %v66, align 4
+  %t9 = load i32, ptr %v67, align 4
+  %t10 = load i32, ptr %v68, align 4
+  %t11 = load i32, ptr %v69, align 4
+  %t12 = load i32, ptr %v70, align 4
+  %t13 = srem i32 %t12, 7
+  %t14 = mul nsw i32 60, %t13
+  %t15 = add nsw i32 %t11, %t14
+  %t16 = mul nsw i32 60, %t15
+  %t17 = add nsw i32 %t10, %t16
+  %t18 = mul nsw i32 60, %t17
+  %t19 = add nsw i32 %t9, %t18
+  %t20 = mul nsw i32 60, %t19
+  %t21 = add nsw i32 %t8, %t20
+  %t22 = load i32, ptr %v71, align 4
+  %t23 = add nsw i32 %t21, %t22
+  ret i32 %t23
 }
 
 $"?inside@@YAHXZ" = comdat any
@@ -217,29 +216,6 @@ L0:
 
 $"?k@@YAHHH@Z" = comdat any
 
-define linkonce_odr dso_local i64 @"?current@Place@@SA?AU1@HH@Z"(i32 %a0, i32 %a1) comdat {
-L0:
-  %m0 = alloca [8 x i8], align 4
-  %v34 = alloca i32, align 4
-  %v35 = alloca i32, align 4
-  %v37 = alloca [8 x i8], align 4
-  store i32 %a0, ptr %v34, align 4
-  store i32 %a1, ptr %v35, align 4
-  store i32 0, ptr %v37, align 4
-  %t0 = getelementptr inbounds i8, ptr %v37, i64 4
-  store i32 0, ptr %t0, align 4
-  %t1 = load i32, ptr %v34, align 4
-  store i32 %t1, ptr %v37, align 4
-  %t2 = load i32, ptr %v35, align 4
-  %t3 = getelementptr inbounds i8, ptr %v37, i64 4
-  store i32 %t2, ptr %t3, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %m0, ptr align 4 %v37, i64 8, i1 false)
-  %t4 = load i64, ptr %m0, align 4
-  ret i64 %t4
-}
-
-$"?current@Place@@SA?AU1@HH@Z" = comdat any
-
 define linkonce_odr dso_local i32 @"?outer@@YAHHUPlace@@@Z"(i32 %a0, i64 %a1) comdat {
 L0:
   %v41 = alloca i32, align 4
@@ -256,6 +232,8 @@ L0:
 $"?outer@@YAHHUPlace@@@Z" = comdat any
 
 @.const.0 = private unnamed_addr constant [8 x i8] c"0\00\00\00\1C\00\00\00", align 4
+
+@.const.1 = private unnamed_addr constant [8 x i8] c")\00\00\00\14\00\00\00", align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

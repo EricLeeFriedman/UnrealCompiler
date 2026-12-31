@@ -2391,6 +2391,10 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         syntax->extra |= kSyntaxVirtual;
         p->virtual_names.push(name);
     }
+    // (A constructor is called by its class's name.)
+    if (ds->is_consteval)
+        p->consteval_names.push(
+            name == kNameConstructor && p->scopes.data[scope].kind == ScopeKind::Class ? p->decls.data[p->scopes.data[scope].owner].name : name);
     if (ds->is_static) syntax->extra |= kSyntaxStatic;
     // A function whose first parameter is "this T self" takes its object as that parameter, as a
     // static member does.
@@ -3193,11 +3197,18 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     continue;
                 case Kw::constexpr_: ds->is_constexpr = true; bump(p); continue;
                 case Kw::virtual_: ds->is_virtual = true; bump(p); continue;
+                case Kw::consteval_:
+                    ds->is_consteval = true;
+                    bump(p);
+                    continue;
                 case Kw::mutable_: case Kw::register_: case Kw::thread_local_: case Kw::thread:
                     friend_storage(p, ds);
                     bump(p);
                     continue;
-                case Kw::inline_: case Kw::consteval_: case Kw::constinit_: case Kw::forceinline: case Kw::noreturn_:
+                case Kw::inline_:
+                case Kw::constinit_:
+                case Kw::forceinline:
+                case Kw::noreturn_:
                 case Kw::extension: case Kw::const_: case Kw::volatile_: case Kw::restrict_: case Kw::unaligned:
                 case Kw::w64: case Kw::ptr32: case Kw::ptr64: case Kw::sptr: case Kw::uptr:
                 // (A calling convention first, "__stdcall int f();": it names the function's, as it does after the type.)

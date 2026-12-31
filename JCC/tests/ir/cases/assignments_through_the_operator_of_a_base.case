@@ -1,5 +1,6 @@
 // What an assignment calls where a base's operator= is brought in by a using-declaration, declared or given, beside
-// the class's own; and whether a class can be assigned whose bases, virtual ones too, take "T&".
+// the class's own; and whether a class can be assigned whose bases, virtual ones too, take "T&", or of which only a
+// deleted constructor makes an object of the value.
 namespace n0 {
 struct M { int m; M(int x) : m(x) {} M(M&& o) : m(o.m) { o.m = -1; } M& operator=(M&& o) { m = o.m + 100; o.m = -2; return *this; } };
 struct A { M b; int c = 1; A(int x) : b(x) {} A(A&&) = default; A& operator=(A&&) = default; };
@@ -95,6 +96,16 @@ template <class T> int f(T& x) { return __is_assignable(T&, T&) + 2 * __is_assig
 template <class T> int g() { T x; return f(x); }
 int run() { int n = g<A>(); n = n * 13 + g<B>(); n = n * 13 + g<C>(); n = n * 13 + g<D>(); n = n * 13 + g<E>(); n = n * 13 + g<G>(); n = n * 13 + g<H>(); n = n * 13 + g<I>(); return n; }
 }
+namespace n11 {
+template <class C> struct SV;
+template <class C> struct Tr {};
+template <class T> struct RR { using type = T; };
+template <class T> struct RR<T&> { using type = T; };
+template <class T> struct RR<T&&> { using type = T; };
+template <class C> struct SV { SV() {} SV(const SV&) = default; SV& operator=(const SV&) = default; template <class R> requires (!__is_same(typename RR<R>::type, SV) && !__is_convertible(R, const C*)) explicit SV(R&&) {} SV(const C*) {} SV(decltype(nullptr)) = delete; };
+using S = SV<char>;
+int run() { return __is_assignable(S, decltype(nullptr)); }
+}
 int run() {
     unsigned h = 7;
     h = h * 31 + n0::run();
@@ -108,5 +119,6 @@ int run() {
     h = h * 31 + n8::run();
     h = h * 31 + n9::run();
     h = h * 31 + n10::run();
+    h = h * 31 + n11::run();
     return static_cast<int>(h);
 }

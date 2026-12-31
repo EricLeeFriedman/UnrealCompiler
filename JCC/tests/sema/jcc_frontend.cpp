@@ -411,8 +411,9 @@ int main(int argc, char** argv) {
                 // line above.)
                 const char* msg = parser.diags.data[i].message;
                 bool after_previous = tok > 0 && strncmp(msg, "expected '", 10) == 0 && strchr(";)],(", msg[10]) != nullptr && msg[11] == '\'';
-                parse_token_place(&parser, after_previous ? tok - 1 : tok, &file, &line);
-                printf("  error %.*s(%u): %s, at:", static_cast<int>(file.len), file.data, line, parser.diags.data[i].message);
+                parse_token_error_place(&parser, after_previous ? tok - 1 : tok, &file, &line);  // (a macro's: where it is used)
+                const Str macro = parse_token_macro_name(&parser, after_previous ? tok - 1 : tok);
+                printf("  error %.*s(%u): %s%s%.*s, at:", static_cast<int>(file.len), file.data, line, parser.diags.data[i].message, macro.len != 0 ? " in the macro " : "", static_cast<int>(macro.len), macro.data);
                 // (The tokens around it, as macros made them.)
                 for (u32 k = tok >= 6 ? tok - 6 : 0; k < tok + 4 && k < parser.toks.count; ++k) {
                     Str spelled = pp_spelling(&pp, &arena, parser.toks.data[k]);
@@ -432,8 +433,9 @@ int main(int argc, char** argv) {
                 // (What a macro writes is reported at the macro's use, as clang does.)
                 if (sema.diags.data[i].severity == static_cast<u8>(DiagSeverity::Error)) parse_token_error_place(&parser, sema.diags.data[i].tok, &file, &line);
                 else parse_token_use(&parser, sema.diags.data[i].tok, &file, &line);
-                printf("  %s %.*s(%u): %s\n", sema.diags.data[i].severity == static_cast<u8>(DiagSeverity::Error) ? "error" : "warning",
-                       static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(sema.diags.data[i].code)));
+                const Str macro = sema.diags.data[i].severity == static_cast<u8>(DiagSeverity::Error) ? parse_token_macro_name(&parser, sema.diags.data[i].tok) : Str{};
+                printf("  %s %.*s(%u): %s%s%.*s\n", sema.diags.data[i].severity == static_cast<u8>(DiagSeverity::Error) ? "error" : "warning",
+                       static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(sema.diags.data[i].code)), macro.len != 0 ? " in the macro " : "", static_cast<int>(macro.len), macro.data);
             }
             if (write_messages) {
                 messages.cwd = job.options.cwd;

@@ -617,7 +617,7 @@ static bool not_constant(Eval* e, u8 kind = kNeverConstant) {
 static bool call_failed(Eval* e, const Eval& inner) {
     if (inner.why != Why::None && inner.why != Why::Constant) return fail(e, inner.why);
     if (inner.never != 0 && e->why == Why::None && e->never != kNeverConstant) e->never = inner.never;
-    return fail(e, inner.never == kNeverConstant && e->calls != 0 ? Why::Constant : Why::Call);  // (an answer for the call around it, too)
+    return fail(e, inner.never != 0 && e->calls != 0 ? Why::Constant : Why::Call);  // (an answer for the call around it, too)
 }
 
 // A call whose body, run by `inner`, gave a value: one worked out past an overflow is none a constant expression has.
@@ -664,8 +664,9 @@ static bool declared_constant(Sema* s, u32 decl) {
 // Whether `decl` is a variable that is neither const nor constexpr nor a reference: no constant
 // expression reads it. A variable of a namespace or a static member; and, where nothing is being
 // called (`outside`), a local or a parameter of the function the expression is written in.
-// (`depth`: how many constants' initializers have been followed to here, "const int n = g(); const int m = n;".)
-static bool never_readable(Sema* s, u32 decl, u32 inst, bool outside, u32 depth) {
+// (`depth`: how many constants' initializers have been followed to here, "const int n = g(); const int m = n;". `told`: the type of one declared
+// auto.)
+static bool never_readable(Sema* s, u32 decl, u32 inst, bool outside, u32 depth, QualType told) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Param) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclPack))) return false;
@@ -675,7 +676,7 @@ static bool never_readable(Sema* s, u32 decl, u32 inst, bool outside, u32 depth)
     const DeclSyntax* sx = syntax_or_null(s, decl);
     if (sx == nullptr) return false;
     if (declared_constant(s, decl)) return false;
-    QualType type = decl_type(s, decl, inst);
+    QualType type = told != 0 ? told : decl_type(s, decl, inst);
     if (type == 0 || is_unresolved(s, type)) return false;
     const Type c = canonical_type(s, type);
     const u32 quals = qt_quals(canonical(s, type));
@@ -5717,6 +5718,13 @@ static bool declared_in_functions(Sema* s, const Value& a, const Value& b) {
 }
 
 // Pointer arithmetic and comparison: a pointer into an array and an integer, or two pointers.
+// Whether the pointer `v` is to a place of what it points into, or to the end of that.
+static bool within_block(Eval* e, const Value& v) {
+    if (static_cast<i64>(v.bits) < 0) return false;
+    u64 length = 0;
+    return opaque_variable_block(e->s, v.object) || block_slots(e, v.object, &length) == nullptr || v.bits <= length;
+}
+
 bool pointer_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
     Sema* s = e->s;
     if (is_record_value(s, a) || is_record_value(s, b)) return fail(e, Why::Constant);
@@ -5730,12 +5738,12 @@ bool pointer_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
         // (Never before the array's first element: "Name + InOutLen - 1" of Unreal's
         // ParseNumberFromName given "" is no constant, so clang makes FLazyName("") when the
         // program starts.)
-        return static_cast<i64>(out->bits) >= 0 || fail(e, Why::Constant);
+        return within_block(e, *out) || not_constant(e);
     }
     if (a.object == 0 && b.object != 0 && op == Tok::Plus) {
         *out = b;
         out->bits = b.bits + offset(a);
-        return static_cast<i64>(out->bits) >= 0 || fail(e, Why::Constant);
+        return within_block(e, *out) || not_constant(e);
     }
     if (a.object != 0 && b.object != 0 && a.object == b.object) {
         if (op == Tok::Minus) {
@@ -6175,6 +6183,11 @@ static Value* find_place(Eval* e, u32 node, u32 depth) {
                 return nullptr;
             }
             if (within) return &slots[at];
+            // (Nor "p[i]" of a pointer, past the end of all that it points into.)
+            if (node != e->addressed && base.object != 0 && !opaque_variable_block(s, base.object)) {
+                not_constant(e);
+                return nullptr;
+            }
         }
     }
     if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star && n.first != 0 && !class_operand(e, n.first)) {
@@ -6196,6 +6209,10 @@ static Value* find_place(Eval* e, u32 node, u32 depth) {
         bool scalar = held != 0 && !is_unresolved(s, held) ? slot_count(s, held, 0) == 1 && canonical_type(s, held).kind != TypeKind::Record
                                                            : slots != nullptr && base.bits < length && slots[base.bits].width != 0 && !is_record_value(s, slots[base.bits]);
         if (scalar && base.bits < length) return &slots[base.bits];
+        if (scalar && node != e->addressed && !opaque_variable_block(s, base.object)) {
+            not_constant(e);
+            return nullptr;
+        }
     }
     Value object = {};
     const bool of_object = n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star && n.first != 0 && e->cells != nullptr && p->nodes.data[n.first].kind != NodeKind::This &&
@@ -6438,7 +6455,8 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
     if (place == nullptr || is_persistent_slot(s, place)) {
         const Node& target = s->p->nodes.data[n.first];
         const Decl* const d = target.kind == NodeKind::Name && target.ref != 0 ? &s->p->decls.data[target.ref] : nullptr;
-        if (e->calls != 0 && d != nullptr && d->kind == DeclKind::Var && s->p->scopes.data[d->scope].kind == ScopeKind::Namespace && never_readable(s, target.ref, 0, false, 0)) {
+        if (e->calls != 0 && d != nullptr && d->kind == DeclKind::Var && s->p->scopes.data[d->scope].kind == ScopeKind::Namespace &&
+            never_readable(s, target.ref, 0, false, 0, 0)) {
             e->never = kNeverConstant;
             e->why = Why::Constant;  // (an answer: see call_failed)
             return false;
@@ -12991,6 +13009,14 @@ static int copy_bytes_call(Eval* e, const Node& callee, u32 first_arg, Value* ou
     return 1;
 }
 
+// Whether a call of `callee` is of a builtin that no constant expression gets to.
+static bool never_returns(const Sema* s, const Node& callee) {
+    if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return false;
+    const PpToken& word = tok_at(s, callee.tok);
+    const Str text = word.kind == Tok::Identifier ? ident_text(s, word.ident) : Str{};
+    return str_eq(text, str_lit("__builtin_unreachable")) || str_eq(text, str_lit("__builtin_trap"));
+}
+
 // "__builtin_expect(x, c)" and "__builtin_expect_with_probability(x, c, p)" (Unreal's
 // LIKELY/UNLIKELY, in "check(expr)" of a constexpr constructor, TArrayView's): the value of x.
 // 1 if it is worked out, -1 if not, 0 for a call that is neither.
@@ -14662,6 +14688,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (compared != 0) return compared > 0 || fail(e, Why::Constant);
         int copied = copy_bytes_call(e, callee, first_arg, out, depth);
         if (copied != 0) return copied > 0 || fail(e, Why::Constant);
+        if (never_returns(s, callee)) return not_constant(e);
         int expected = expect_call(e, callee, first_arg, out, depth);
         if (expected == 0) expected = constant_p_call(e, callee, first_arg, out, depth);
         if (expected == 0) expected = classify_type_call(e, callee, first_arg, out);
@@ -17309,6 +17336,8 @@ static bool holds_variables(Sema* s, u32 object, QualType type) {
     return c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void);
 }
 
+static QualType deduced_object_type(Eval* e, u32 decl, u32 node, QualType type);
+
 // Called where the value of the expression at `node` could not be had and is wanted, an operand
 // of a built-in operator: a variable named there that is not constant is never one. (Not asked of
 // every name: one bound to a reference is not read.)
@@ -17352,7 +17381,12 @@ static void note_read(Eval* e, u32 node) {
     if (kind != NodeKind::Name) return;
     u32 decl = 0;
     u32 inst = 0;
-    if (resolve_name(&probe, p->nodes.data[node], &decl, &inst) && never_readable(s, value_decl(s, decl), inst, e->frame == nullptr && e->calls == 0, e->followed)) e->never = kNeverConstant;
+    if (!resolve_name(&probe, p->nodes.data[node], &decl, &inst)) return;
+    decl = value_decl(s, decl);
+    const QualType declared = p->decls.data[decl].kind == DeclKind::Var ? decl_type(s, decl, inst) : 0;
+    if (never_readable(s, decl, inst, e->frame == nullptr && e->calls == 0, e->followed,
+                       declared != 0 && is_unresolved(s, declared) ? deduced_object_type(e, decl, node, declared) : 0))
+        e->never = kNeverConstant;
 }
 
 // "static_cast<Base*>(p) == static_cast<void*>(p)": whether the base is at the start of the class, which its layout says; the evaluator's
@@ -18914,7 +18948,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 u64 length = 0;
                 Value* slots = !is_record_value(s, v) ? block_slots(e, v.object, &length) : nullptr;
                 if (slots == nullptr) return fail(e, Why::Constant);
-                if (v.bits >= length) return fail(e, Why::Call);
+                if (v.bits >= length) return read && !opaque_variable_block(s, v.object) ? not_constant(e) : fail(e, Why::Call);
                 if (slots[v.bits].width == kWidthUnknown || !place_in_use(e, node, &slots[v.bits], depth)) return fail(e, Why::Constant);
                 *out = slots[v.bits];
                 return true;

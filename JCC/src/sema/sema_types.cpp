@@ -1512,6 +1512,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::TooManyInitializers: return "more initializers than there is something to initialize";
         case DiagCode::MemberInitializedTwice: return "a member is initialized twice";
         case DiagCode::TemplatePackNotLast: return "a template parameter pack is the last parameter of a class, alias or variable template";
+        case DiagCode::TemplateParamNotStructural:
+            return "a template parameter of a class whose bases and members are not all public (and not mutable): no value of it can be an argument";
+        case DiagCode::UnderlyingTypeOfNoEnum:
+            return "only an enumeration has an underlying type";
         case DiagCode::TemplateDefaultMissing: return "this template parameter needs a default argument, as one before it has";
         case DiagCode::TemplateDefaultRepeated: return "this template parameter's default argument is given twice";
         case DiagCode::TemplateParamsDiffer: return "the template parameters differ from those of an earlier declaration";

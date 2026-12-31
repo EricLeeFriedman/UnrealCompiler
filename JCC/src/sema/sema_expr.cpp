@@ -3528,9 +3528,10 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
     // (As written outside a template, only the guides declared before it are there.)
     const bool as_written = !p->lang_c && !t->in_template && t->body_inst == 0 && t->env.inst == 0;
     const u32 guides_before = as_written ? name_tok : 0;
-    s->deducing_copy = d.init != 0 && in.kind != NodeKind::ParenInit && in.kind != NodeKind::InitList;
+    const bool copies = d.init != 0 && in.kind != NodeKind::ParenInit && in.kind != NodeKind::InitList;
+    s->deducing_copy = copies;
     QualType made = deduce_class_arguments(s, template_key(s, named), owner, args, argc, name_tok, guides_before);
-    s->deducing_copy = false;
+    s->deducing_copy = copies && made == 0;  // (which the deduction has taken)
     // ("X x;" of a class template none of whose arguments is given by default or by a guide: nothing to deduce them from,
     // [over.match.class.deduct]; as written, not in a template nor only judged.)
     // (Or of any whose guides, written and made from its constructors, all certainly refuse the arguments.)
@@ -3540,6 +3541,7 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
          class_deduction_fails(s, template_key(s, named), owner, args, argc, d.init != 0 && in.kind == NodeKind::InitList, guides_before))) {
         sema_report(s, name_tok, DiagSeverity::Error, DiagCode::NoDeductionGuide);
     }
+    s->deducing_copy = false;
     return made;
 }
 
@@ -14327,7 +14329,19 @@ static void report_consteval_call(Typer* t, u32 node, u32 fn, u32 inst) {
     if (whole && !reads && consteval_runs_alone(t, node) && never_constant_node(s, node, env) != 0) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
 }
 
-// "F v(x);", "F v = x;": the same of a variable made by a consteval constructor.
+// The same of the object of class `type` that a consteval constructor makes of `arg`.
+static void report_made_by_consteval(Typer* t, u32 arg, QualType type) {
+    Sema* s = t->s;
+    bool bound = false;
+    if (t->in_template || !made_by_consteval(t, arg, type, &bound) || !consteval_runs_alone(t, arg)) return;
+    const Env env = {0, t->function};
+    if (never_given_constant(s, arg, bound, env) ||
+        (!(bound && never_constant_node(s, arg, env) != 0) && never_constant_object(s, arg, canonical(s, type) & ~kQualMask, env) != 0)) {
+        sema_report(s, s->p->nodes.data[arg].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
+    }
+}
+
+// "F v(x);", "F v = x;": a variable made by one.
 static void check_consteval_initializer(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -14350,10 +14364,7 @@ static void check_consteval_initializer(Sema* s, u32 decl) {
     }
     Typer t = {};
     typer_begin(s, &t, owner);
-    bool bound = false;
-    if (t.in_template || !made_by_consteval(&t, arg, type, &bound) || !consteval_runs_alone(&t, arg)) return;
-    const Env env = {0, t.function};
-    if (never_given_constant(s, arg, bound, env) || (!(bound && never_constant_node(s, arg, env) != 0) && never_constant_object(s, arg, canonical(s, type) & ~kQualMask, env) != 0)) sema_report(s, p->nodes.data[arg].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
+    report_made_by_consteval(&t, arg, type);
 }
 
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
@@ -24526,11 +24537,27 @@ static void report_trait_of_incomplete(Typer* t, const Node& n) {
     if (p->lang_c || t->in_template || !typed_for_code(t) || n.first == 0 || p->nodes.data[n.first].kind != NodeKind::Type || tok_at(s, n.tok).kind != Tok::Identifier) return;
     const Str name = ident_text(s, tok_at(s, n.tok).ident);
     // (The first eleven take an array of no bound of such a class; the first three of those, a union that is only declared.)
-    const Str traits[] = {str_lit("__is_empty"), str_lit("__is_polymorphic"), str_lit("__is_abstract"), str_lit("__is_constructible"), str_lit("__is_trivially_constructible"),
-                          str_lit("__is_nothrow_constructible"), str_lit("__is_trivially_destructible"), str_lit("__is_destructible"), str_lit("__is_nothrow_destructible"),
-                          str_lit("__is_aggregate"), str_lit("__is_final"), str_lit("__is_trivially_copyable"), str_lit("__is_assignable"), str_lit("__is_pod"),
-                          str_lit("__is_trivial"), str_lit("__has_virtual_destructor"), str_lit("__is_standard_layout"), str_lit("__is_literal_type"),
-                          str_lit("__has_unique_object_representations"), str_lit("__is_trivially_relocatable")};
+    const Str traits[] = {str_lit("__is_empty"),
+                          str_lit("__is_polymorphic"),
+                          str_lit("__is_abstract"),
+                          str_lit("__is_constructible"),
+                          str_lit("__is_trivially_constructible"),
+                          str_lit("__is_nothrow_constructible"),
+                          str_lit("__is_trivially_destructible"),
+                          str_lit("__is_destructible"),
+                          str_lit("__is_nothrow_destructible"),
+                          str_lit("__is_aggregate"),
+                          str_lit("__is_final"),
+                          str_lit("__is_trivially_copyable"),
+                          str_lit("__is_assignable"),
+                          str_lit("__is_pod"),
+                          str_lit("__is_trivial"),
+                          str_lit("__has_virtual_destructor"),
+                          str_lit("__is_standard_layout"),
+                          str_lit("__is_literal_type"),
+                          str_lit("__has_unique_object_representations"),
+                          str_lit("__is_trivially_relocatable"),
+                          str_lit("__builtin_is_implicit_lifetime")};
     u32 at = 0;
     while (at < sizeof(traits) / sizeof(traits[0]) && !str_eq(name, traits[at])) ++at;
     if (at == sizeof(traits) / sizeof(traits[0])) return;
@@ -35050,7 +35077,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         if (direct) report_constructor_called(s, t, d.tok, d.init, r);
         bool copied = false;
         // ("T b = a;" of a T that is there already: a copy, by the constructor chosen.)
-        if (d.init != 0 && !direct && p->nodes.data[d.init].kind == NodeKind::Name) {
+        if (d.init != 0 && !direct) {
             const Expr value = type_expr(t, d.init, 0);
             copied = value.type != 0 && !is_unresolved(s, value.type) && value.category != kPrvalue && ((canonical(s, value.type) ^ canonical(s, type)) & ~kQualMask) == 0;
         }
@@ -35136,6 +35163,13 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
     // ("T()" and "new T[3]", where nothing makes a part. "new T": judged where its type is.)
     if (r.implicit == kImplicitDefault && (n.kind != NodeKind::New || array)) report_made_by_deleted(s, t, n.tok, type, r);
     report_private_constructor(s, t, n.tok, type, r);
+    // ("std::format_string<int>{"{:s}"}".)
+    if (n.kind != NodeKind::New && r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 &&
+        has_specifier(s, r.decl, Kw::consteval_)) {
+        u32 arg = n.first != 0 ? p->nodes.data[n.first].next : 0;
+        if (arg != 0 && p->nodes.data[arg].next == 0 && p->nodes.data[arg].kind == NodeKind::InitList) arg = p->nodes.data[arg].first;
+        if (arg != 0 && p->nodes.data[arg].next == 0) report_made_by_consteval(t, arg, type);
+    }
     if (r.kind != Overload::Chosen) {
         const char* why = overload_why_name(r.why);
         u64 length = std::strlen(why);
@@ -41851,6 +41885,41 @@ static void check_global_initializer(Sema* s, u32 decl) {
     }
 }
 
+// Whether `type` is a class, or an array of objects of one, certainly not structural, [temp.param]/7: a base or a member of it is not
+// public, or a member is mutable or a reference to an rvalue, or is itself of such a class.
+bool certainly_not_structural(Sema* s, QualType type, u32 depth) {
+    if (type == 0 || is_unresolved(s, type) || depth > 16) return false;
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
+    if (c.kind != TypeKind::Record) return depth != 0 && c.kind == TypeKind::RValueRef;
+    Why why = Why::None;
+    const RecordLayout* found = layout_of(s, c.a, c.d, &why);
+    if (found == nullptr) return false;
+    const RecordLayout layout = *found;
+    u32 def = 0;
+    u32 env = 0;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        // (Asked again: looking into one may move them.)
+        if (!class_bases(s, def, env, &bases, &count, &why) || i >= count) return false;
+        const BaseSpec base = bases[i];
+        if (base.access != kBaseSpecPublic || (base.decl != 0 && certainly_not_structural(s, type_record(s, base.decl, base.inst), depth + 1)))
+            return true;
+    }
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        const Decl d = s->p->decls.data[field];
+        if (d.kind != DeclKind::Field || d.name == 0) continue;
+        const u32 access = d.reserved & kDeclAccessMask;
+        if (access == kDeclPrivate || access == kDeclProtected || has_specifier(s, field, Kw::mutable_) ||
+            certainly_not_structural(s, decl_type(s, field, layout.inst), depth + 1))
+            return true;
+    }
+    return false;
+}
+
 // report_auto_not_deduced of a variable at namespace scope or a static member; one in a block is judged with its statement.
 static void check_auto_deduced(Sema* s, u32 decl) {
     const Decl& d = s->p->decls.data[decl];
@@ -42175,6 +42244,11 @@ static void check_attribute_places(Sema* s, u32 decl) {
             str_eq(name, str_lit("__builtin_va_copy"))) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::BuiltinRedeclared);
         }
+    }
+    // ("template <Money M>" of a class with a private member.)
+    if (d.kind == DeclKind::TemplateValueParam && !p->lang_c) {
+        const QualType type = decl_type_written(s, decl);
+        if (type != 0 && certainly_not_structural(s, type, 0)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TemplateParamNotStructural);
     }
     // ("int = ({ 1; })" as a parameter's or a template parameter's default: there is no block to run it in.)
     if ((d.kind == DeclKind::Param || d.kind == DeclKind::TemplateValueParam) && d.init != 0) {

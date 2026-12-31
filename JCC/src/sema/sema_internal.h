@@ -2226,6 +2226,8 @@ bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg);
 // Whether a value of type `source` can be assigned to `target` (a reference type for an lvalue),
 // as __is_assignable says: 1, 0, or -1 where that is not decided.
 int assignable_types(Sema* s, QualType target, QualType source);
+// Whether no template parameter is of the class `type`, [temp.param]/6 (`depth`: 0).
+bool certainly_not_structural(Sema* s, QualType type, u32 depth);
 bool class_may_use(Sema* s, Entity cls, u32 user);
 // Whether `member`, a constructor or a conversion function of an object of type `object`, is not public there: private or protected in its
 // class, or of a base that is.

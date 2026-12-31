@@ -825,6 +825,8 @@ enum class DiagCode : u16 {
     DelegatingNotAlone,  // "D() : D(1), x(2)"
     TemplatePackNotLast,
     TemplateDefaultMissing,
+    TemplateParamNotStructural,
+    UnderlyingTypeOfNoEnum,
     TemplateDefaultRepeated,
     TemplateParamsDiffer,
     TemplateKindRedeclared,

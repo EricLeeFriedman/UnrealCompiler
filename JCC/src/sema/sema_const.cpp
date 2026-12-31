@@ -4118,9 +4118,11 @@ static bool base_slot_of(Sema* s, QualType derived, QualType base, u32* at, u32 
 // The class that the qualifier of the member named by `n` names, "B" of "B::x" and of "a.B::x" with an object of class `object`; 0 if none.
 static QualType named_class(Eval* e, const Node& n, QualType object) {
     Sema* s = e->s;
-    if (n.tok < 2 || !tok_is(s, n.tok - 1, Tok::ColonColon)) return 0;
-    const u32 end = n.tok - 1;
-    const u32 start = n.kind == NodeKind::Member ? member_qualifier_start(s, n.tok) : n.extra;
+    // ("B::template get<0>()" as "B::get<0>()".)
+    const u32 name = n.tok > 2 && kw_at(s, n.tok - 1) == Kw::template_ ? n.tok - 1 : n.tok;
+    if (name < 2 || !tok_is(s, name - 1, Tok::ColonColon)) return 0;
+    const u32 end = name - 1;
+    const u32 start = n.kind == NodeKind::Member ? member_qualifier_start(s, name) : n.extra;
     if (start == 0 || start >= end) return 0;
     const Type oc = canonical_type(s, object);
     QualType named = n.kind == NodeKind::Member && start + 1 == end && oc.kind == TypeKind::Record ? class_or_base_named(s, Entity{oc.a, oc.d}, tok_at(s, start).ident) : 0;

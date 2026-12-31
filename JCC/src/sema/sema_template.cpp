@@ -7016,6 +7016,14 @@ static bool value_type_may_order(Sema* s, Deduction* d, u32 fn, u32 argc) {
 // Whether two function templates are not compared by their constraints, [temp.func.order]/6: their parameters, the template's or the
 // function's, differ in number, kind or type ("f(T)" and "f(T&&)"), so that neither is the more specialized whatever is required.
 static bool constraints_not_compared(Sema* s, u32 a_fn, const Deduction* da, u32 b_fn, const Deduction* db) {
+    // ("g(T) const" beside "g(T) volatile": the object is a parameter of another type in each.)
+    const QualType a_type = decl_type_written(s, a_fn);
+    const QualType b_type = decl_type_written(s, b_fn);
+    if (a_type != 0 && b_type != 0) {
+        const u32 a_quals = canonical_type(s, a_type).flags & (kTypeConst | kTypeVolatile);
+        const u32 b_quals = canonical_type(s, b_type).flags & (kTypeConst | kTypeVolatile);
+        if ((a_quals & ~b_quals) != 0 && (b_quals & ~a_quals) != 0) return true;
+    }
     if (parameter_lists_differ(s, da, db)) return true;
     const Type at = canonical_type(s, decl_type_written(s, a_fn));
     const Type bt = canonical_type(s, decl_type_written(s, b_fn));

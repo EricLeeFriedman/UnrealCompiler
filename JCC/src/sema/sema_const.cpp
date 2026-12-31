@@ -20424,7 +20424,13 @@ static bool reads_own(Sema* s, u32 node, Env env, u32 depth) {
                 return false;
             const QualType type = decl_type(s, n.ref, env.inst);
             if (type == 0 || is_unresolved(s, type)) return kind == DeclKind::Param;
-            return canonical_type(s, type).kind != TypeKind::Record && (kind == DeclKind::Param || !declared_constant(s, n.ref));
+            const Type c = canonical_type(s, type);
+            if (c.kind == TypeKind::Record || (kind != DeclKind::Param && declared_constant(s, n.ref))) return false;
+            // ("const int size = 5;" is a constant where what it is made of is.)
+            const bool number = c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin));
+            if (kind == DeclKind::Var && number && (qt_quals(canonical(s, type)) & (kQualConst | kQualVolatile)) == kQualConst && p->decls.data[n.ref].init != 0)
+                return reads_own(s, p->decls.data[n.ref].init, env, depth + 1);
+            return true;
         }
         default:
             break;

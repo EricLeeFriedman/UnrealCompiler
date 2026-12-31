@@ -3377,7 +3377,8 @@ QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
     const DeclSyntax* sx = syntax_or_null(t->s, decl);
     u32 quals = 0;
     for (u32 tok = sx != nullptr ? sx->spec_first : 0; tok < (sx != nullptr ? sx->spec_end : 0); ++tok) {
-        if (kw_at(t->s, tok) == Kw::const_ || kw_at(t->s, tok) == Kw::constexpr_) quals = kQualConst;
+        if (kw_at(t->s, tok) == Kw::const_ || kw_at(t->s, tok) == Kw::constexpr_) quals |= kQualConst;
+        if (kw_at(t->s, tok) == Kw::volatile_) quals |= kQualVolatile;
     }
     return made | quals;
 }

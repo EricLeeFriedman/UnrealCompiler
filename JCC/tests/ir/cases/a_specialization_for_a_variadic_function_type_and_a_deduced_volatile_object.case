@@ -1,0 +1,20 @@
+// "R(A......)" is the pack's expansion and then "..."; "volatile C v = c;" deduces the arguments and keeps the volatile.
+template<class S> struct Signature { static const int kind = 1; };
+template<class R, class... A> struct Signature<R(A...)> { static const int kind = 2; };
+template<class R, class... A> struct Signature<R(A......)> { static const int kind = 3; };
+
+template<class T> struct Box { T value; };
+
+int kind_of(Box<int>&) { return 4; }
+int kind_of(const Box<int>&) { return 5; }
+int kind_of(volatile Box<int>&) { return 6; }
+int kind_of(const volatile Box<int>&) { return 7; }
+
+int run() {
+    Box<int> box{1};
+    volatile Box v = box;
+    const volatile Box cv = box;
+    int n = Signature<int>::kind * 100000 + Signature<int(char)>::kind * 10000;
+    n += Signature<int(double, char...)>::kind * 1000 + Signature<int(...)>::kind * 100;
+    return n + kind_of(v) * 10 + kind_of(cv);
+}

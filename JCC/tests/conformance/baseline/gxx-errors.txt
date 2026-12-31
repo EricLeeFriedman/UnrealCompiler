@@ -221,6 +221,7 @@ cpp0x/lambda/lambda-ice30.C
 cpp0x/lambda/lambda-ice4.C
 cpp0x/lambda/lambda-ice5.C
 cpp0x/lambda/lambda-ice6.C
+cpp0x/lambda/lambda-ice7.C
 cpp0x/lambda/lambda-ice8.C
 cpp0x/lambda/lambda-in-class-neg.C
 cpp0x/lambda/lambda-initlist3.C
@@ -438,6 +439,7 @@ cpp1z/constexpr-if30.C
 cpp1z/decomp-bitfield1.C
 cpp1z/decomp25.C
 cpp1z/decomp26.C
+cpp1z/decomp35.C
 cpp1z/decomp43.C
 cpp1z/decomp51.C
 cpp1z/fold12.C

@@ -756,9 +756,9 @@ L0:
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
-@"static.318.0" = internal global i32 9, align 4
+@"static.318.0" = internal constant i32 9, align 4
 
-@"static.321.1" = internal global i32 3, align 4
+@"static.321.1" = internal constant i32 3, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

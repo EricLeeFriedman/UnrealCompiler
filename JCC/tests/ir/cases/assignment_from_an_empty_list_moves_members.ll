@@ -78,14 +78,7 @@ L0:
   %t5 = call ptr @"??4U@@QEAAAEAU0@$$QEAU0@@Z"(ptr %t4, ptr %m0)
   %t6 = getelementptr inbounds i8, ptr %t4, i64 8
   %t7 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t8 = load ptr, ptr %t7, align 8
-  store ptr %t8, ptr %t6, align 8
-  %t9 = getelementptr inbounds i8, ptr %t4, i64 16
-  %t10 = getelementptr inbounds i8, ptr %m0, i64 16
-  %t11 = load i8, ptr %t10, align 1
-  %t12 = trunc i8 %t11 to i1
-  %t13 = zext i1 %t12 to i8
-  store i8 %t13, ptr %t9, align 1
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %t6, ptr align 8 %t7, i64 9, i1 false)
   call void @"??1U@@QEAA@XZ"(ptr %m0)
   ret void
 }
@@ -133,6 +126,8 @@ L3:
 }
 
 $"??4U@@QEAAAEAU0@$$QEAU0@@Z" = comdat any
+
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

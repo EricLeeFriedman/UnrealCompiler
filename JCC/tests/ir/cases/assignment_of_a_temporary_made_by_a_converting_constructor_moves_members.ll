@@ -23,18 +23,12 @@ L0:
   store i32 3, ptr %m1, align 4
   %t3 = call ptr @"??$?0UE@@@?$A@UE@@@@QEAA@AEBUE@@@Z"(ptr %m0, ptr %m1)
   %t4 = load ptr, ptr %this.addr, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t4, ptr align 4 %m0, i64 4, i1 false)
-  %t5 = getelementptr inbounds i8, ptr %t4, i64 4
-  %t6 = getelementptr inbounds i8, ptr %m0, i64 4
-  %t7 = load i8, ptr %t6, align 1
-  %t8 = trunc i8 %t7 to i1
-  %t9 = zext i1 %t8 to i8
-  store i8 %t9, ptr %t5, align 1
-  %t10 = getelementptr inbounds i8, ptr %t4, i64 8
-  %t11 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t12 = call ptr @"??4R@@QEAAAEAU0@$$QEAU0@@Z"(ptr %t10, ptr %t11)
-  %t13 = load ptr, ptr %this.addr, align 8
-  ret ptr %t13
+  call void @llvm.memcpy.p0.p0.i64(ptr align 8 %t4, ptr align 8 %m0, i64 5, i1 false)
+  %t5 = getelementptr inbounds i8, ptr %t4, i64 8
+  %t6 = getelementptr inbounds i8, ptr %m0, i64 8
+  %t7 = call ptr @"??4R@@QEAAAEAU0@$$QEAU0@@Z"(ptr %t5, ptr %t6)
+  %t8 = load ptr, ptr %this.addr, align 8
+  ret ptr %t8
 }
 
 $"??0S@@QEAA@XZ" = comdat any

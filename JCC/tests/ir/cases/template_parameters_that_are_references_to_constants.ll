@@ -240,7 +240,7 @@ $"??$fits@$0?0@@YAHJ@Z" = comdat any
 
 @"?m@@3HB" = internal constant [4 x i8] c"\07\00\00\00", align 4
 
-@"static.64.0" = internal global i32 9, align 4
+@"static.64.0" = internal constant i32 9, align 4
 
-@"static.64.1" = internal global i32 9, align 4
+@"static.64.1" = internal constant i32 9, align 4
 

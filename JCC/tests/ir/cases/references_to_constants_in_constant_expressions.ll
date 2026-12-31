@@ -154,7 +154,7 @@ $"??$fits@H@@YAHXZ" = comdat any
 
 $"?kept@?1???$fits@H@@YAHXZ@4HB" = comdat any
 
-@"?kept@?1???$fits@H@@YAHXZ@4HB" = linkonce_odr dso_local global i32 9, comdat, align 4
+@"?kept@?1???$fits@H@@YAHXZ@4HB" = linkonce_odr dso_local constant i32 9, comdat, align 4
 
 $"?c@S@@2HB" = comdat any
 

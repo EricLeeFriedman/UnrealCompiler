@@ -820,6 +820,7 @@ bool is_simple_return(const FnCg* c, const Inst& inst);  // of a constant, or of
 
 // ---- constants kept in registers (cg_loop_const.cpp) ----------------------------------------------
 
+bool returns_at(const FnCg* c, u32 offset);
 void place_code(FnCg* c);  // the last block of a loop before its first, where that takes fewer jumps, and what seldom runs at the end
 
 // ---- returning at once (cg_early.cpp) -------------------------------------------------------------

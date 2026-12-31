@@ -511,7 +511,7 @@ static bool compile_options(Arena* arena, const CcSettings& settings, const CcCo
     options->system_dirs = copies(arena, cc_system_dirs(arena, cc, resource_include, utf8_of(arena, os_getenv(arena, "INCLUDE")),
                                                         utf8_of(arena, os_getenv(arena, "EXTERNAL_INCLUDE"))));
     options->lang_c = cc.lang_c;
-    options->warnings = sema_pp_warnings(cc.warnings, cc.warnings_more);
+    options->warnings = sema_pp_warnings(cc.warnings);
     date_and_time(arena, &options->date, &options->time);
     return true;
 }
@@ -931,7 +931,6 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
     sema_options.default_pack = cc.pack;
     sema_options.vtordisp = cc.vtordisp;
     sema_options.warnings = cc.warnings;
-    sema_options.warnings_more = cc.warnings_more;
     // JCC_CHECK: which code is checked after it is generated; unset, what source files have.
     const Str check = utf8_of(arena, os_getenv(arena, "JCC_CHECK"));
     sema_options.source_files_only = str_eq(check, str_lit("all")) ? 0u : 1u;

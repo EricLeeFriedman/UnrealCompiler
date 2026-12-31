@@ -435,8 +435,7 @@ struct SemaOptions {
     // clang's rule but not always clang's order. 1: printed between "`[" and "]`", for a
     // comparison that accepts both.
     u32 mark_defaulted_values;
-    u64 warnings;  // the kWarn bits of the warnings that are on: none unless -W flags turn them on
-    u64 warnings_more;  // the kMore bits, the second word of them
+    WarningSet warnings;  // the warnings that are on: none unless -W flags turn them on
     // 0: what clang-cl accepts is accepted, with its -fms-compatibility and -fms-extensions, as Unreal
     // is built. 1: the standard's rules, as clang has them without those two.
     u32 strict;
@@ -705,7 +704,7 @@ enum class DiagCode : u16 {
     HandlerOfBaseFirst,
     ThrowFromNoexcept, UnqualifiedStdCast, SwitchMissesValue, MissingOverride, BufferOverflow, EnumCompare, AnonEnumConversion, EnumEnumConversion, EnumCompareConditional, EnumFloatConversion, OutOfRangeCompare, NullToNonnull, NullReturned, UnusedFunction, PointerIntegerCompare, SwitchValueNotListed, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
     ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
-    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString,
+    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, FloatPrecision, FloatToInteger, IntegerPrecision, Shorten64, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString,
     SelfAssignOverloaded,
     ShadowedFieldChanged,
     UninitializedSelf,
@@ -871,6 +870,10 @@ enum class DiagCode : u16 {
     ExternOnStaticMember,
     ThreadLocalDiffers,
     ThisNotCaptured,
+    NoCoroutineTraits,
+    NotACoroutine,
+    ReturnInCoroutine,
+    AwaitNotAllowed,
     TypedefTakesClassName,
     EnumDefinedInType,
     ClassDefinedInType,
@@ -1386,6 +1389,8 @@ const char* sema_diag_text(DiagCode code);
 // The kWarn or kMore bit that turns the warning `code` on (one of the two is 0; both, for what no flag turns off).
 u64 sema_warning_bit(DiagCode code);
 u64 sema_more_warning_bit(DiagCode code);
+u64 sema_third_warning_bit(DiagCode code);
+WarningSet sema_warning_bits(DiagCode code);  // the two together: none set for what no flag turns off
 
 // The type of a declaration (Var, Field, Function, Typedef, Param, Class, Enum), or 0.
 QualType sema_decl_type(Sema* s, u32 decl);

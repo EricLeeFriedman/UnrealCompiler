@@ -21,7 +21,7 @@ int s8(int a) { return 0 && a / 0; }
 int s9(int a) { return 1 || a / 0; }
 int s10(int a) { if (a) a = 1 / 0; return a; }  // error
 int s11(int a) { switch (a) { case 1: return 1; case 2: a /= 0; } return a; }  // error
-int s12(int a) { switch (a) { case 1: a = 1; break; case 2: a /= 0; break; } return a / 0; }
+int s12(int a) { switch (a) { case 1: a = 1; break; case 2: a /= 0; break; } return a / 0; }  // error
 int w1(int a) { while (true) { if (a) break; } return a / 0; }  // error
 int w2(int a) { while (1) { if (a) return 1; } return a / 0; }
 int w3(int a) { for (;;) { switch (a) { case 1: break; } } return a / 0; }

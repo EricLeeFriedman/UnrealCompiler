@@ -244,8 +244,7 @@ static Str join(Arena* arena, Str a, const char* b) {
 static void cc_warning_flag(CcCompile* cc, Str given) {
     char buffer[80];  // plain-data-ok: sema_apply_error_flag fills what it uses
     const Str flag = sema_apply_error_flag(&cc->as_errors, given, buffer);
-    cc->warnings = sema_apply_warning_flag(cc->warnings, flag);
-    cc->warnings_more = sema_apply_more_warning_flag(cc->warnings_more, flag);
+    sema_apply_warning_flag(&cc->warnings, flag);
 }
 
 // The options about how messages are written; the last of each kind counts.
@@ -302,8 +301,7 @@ static Str known_std(Str arg) {
 
 CcCompile cc_read(Arena* arena, Slice<Str> args) {
     CcCompile cc = {};
-    cc.warnings = kWarnClangDefault;
-    cc.warnings_more = kMoreClangDefault;
+    cc.warnings = sema_default_warnings();
     bool compile_only = false;
     bool creates_pch = false;
     bool uses_pch = false;
@@ -452,8 +450,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
         else if (is(flag, "vd0") || is(flag, "vd1") || is(flag, "vd2")) cc.vtordisp = static_cast<u32>(flag.data[2] - '0') + 1;
     }
     if (quiet) {
-        cc.warnings = 0;
-        cc.warnings_more = 0;
+        cc.warnings = WarningSet{};
     }
     if (!no_default_libs) {
         Str* libs = push_array<Str>(arena, 2);
@@ -467,7 +464,7 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
     cc.rest = to_slice(rest);
 
     // ("-w" silences C's errors that are warnings turned into errors, too.)
-    if (quiet && (as_c || ends_with_nocase(cc.source, ".c"))) cc.warnings_more = kMoreErrorsOff;
+    if (quiet && (as_c || ends_with_nocase(cc.source, ".c"))) cc.warnings.words[1] = kMoreErrorsOff;
 
     if (sources == 1) cc.object = object_path(arena, cc.object, cc.source);
 

@@ -8131,7 +8131,12 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             const bool doubtful = from.kind == TypeKind::Record && bases_doubtful(s, Entity{from.a, from.d});
             const OverloadResult weighed = doubtful ? assignment_with_implicit(s, operands, false, &told) : OverloadResult{};
             const bool copies = told == AssignmentTold::All && weighed.kind == Overload::Chosen && weighed.implicit != kImplicitNone;
-            const OverloadResult r = copies ? weighed : resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+            OverloadResult r = copies ? weighed : resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+            // (A base's own is hidden by those the class is given.)
+            if (r.kind == Overload::Chosen && r.decl != 0 && !copies) {
+                const u32 owner = s->p->scopes.data[s->p->decls.data[r.decl].scope].owner;
+                if (owner != 0 && tag_key(s, owner) != tag_key(s, to.a) && !class_uses_base_assignment(s, canonical(s, operands[0].type) & ~kQualMask)) r = {};
+            }
             if (r.kind == Overload::Chosen && (r.deleted_arg || (r.hidden_maker != 0 && s->access_inside == 0))) result = Answer::No;
             // (Or by a copy declared "= default" that is deleted, given an object of a class derived from it.)
             if (from.kind == TypeKind::Record && r.kind == Overload::Chosen && r.decl != 0 && declared_default(s, r.decl) && assignment_refused(s, r, operands[1], operands[0].type)) result = Answer::No;

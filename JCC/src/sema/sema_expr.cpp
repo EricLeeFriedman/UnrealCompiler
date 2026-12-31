@@ -25642,6 +25642,7 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         if (!given.values[i].is_list) return -1;
     }
     const OverloadResult r = constructors_for(s, self, given.values, given.count, form == Form::CopyBraces, braces, true);
+    if (itself && given.values[0].category == kPrvalue && r.list_element == 0) return 1;  // (The object itself: nothing copies it.)
     if (r.kind == Overload::None || constructor_barred(t, r)) return 0;
     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) return 0;
     if (r.kind == Overload::Chosen && r.list_element != 0) {
@@ -25657,7 +25658,6 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         const bool copies = (r.implicit == kImplicitCopy || r.implicit == kImplicitMove) && gc.kind == TypeKind::Record && class_reaches_base(s, gc.a, gc.d, c.a, c.d, false, 0);
         return copies ? class_constructible_from(s, self, given.values[0], true) : -1;
     }
-    if (itself && given.values[0].category == kPrvalue) return 1;  // (The object itself: nothing copies it.)
     if (itself && (r.implicit != kImplicitNone || defaulted_function(s, r.decl))) {
         const int copied = class_constructible_from(s, self, given.values[0], true);
         if (r.implicit != kImplicitNone || copied == 0) return copied;
@@ -25937,7 +25937,8 @@ static int list_assignment_valid(Typer* t, const Expr& left, u32 list, u32 depth
             }
             // (A number the list narrows to; or a class beside the copy or move it is given, which an object the list makes is as good for.)
             if (canonical_type(s, param).kind != TypeKind::Record) return object_made(t, param, Form::CopyBraces, first, depth) == 0 ? 0 : 1;
-            const int as_itself = declares ? 0 : object_made(t, self, Form::CopyBraces, first, depth);
+            // (Weighed beside those already.)
+            const int as_itself = declares || weighed.kind == Overload::Chosen ? 0 : object_made(t, self, Form::CopyBraces, first, depth);
             return as_itself == 0 ? 1 : as_itself < 0 ? -1 : 0;
         }
         // (None of them: by the one the class is given, or which takes the class itself, from an object the list makes.)

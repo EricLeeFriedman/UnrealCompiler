@@ -31728,6 +31728,14 @@ static u32 value_in_class(Sema* s, u32 decl) {
 }
 static bool member_of_explicit_specialization(Sema* s, u32 decl, u32 inst);
 
+// Whether a mangled name names what only this file can: its "?A0x" and the hash of the file's name (sema_mangle.cpp).
+static bool names_this_file(Str name) {
+    for (u64 i = 0; i + 4 <= name.len; ++i) {
+        if (name.data[i] == '?' && std::memcmp(name.data + i, "?A0x", 4) == 0) return true;
+    }
+    return false;
+}
+
 // Whether `decl` is declared in an unnamed namespace, "namespace { T Instance; }", or in a class
 // inside one: nothing outside this translation unit can name it, so it is this object file's
 // alone, as clang makes it.
@@ -41838,9 +41846,12 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     // (Kept for other object files where an explicit instantiation asks for it.)
     bool comdat = false;
     const bool kept = decl != 0 && decl_inst != 0 && linkage_of(s, decl, decl_inst, true, &comdat)[0] == 'w';
+    // (Of a class that is this object file's alone, as its other members are, or of an instance given one, "TArray<FMine>": another file may give
+    // another class the same name.)
+    const bool own_file = names_this_file(name) || (layout != nullptr && layout->decl != 0 && (in_unnamed_namespace(s, layout->decl) || object_file_class(s, layout->decl, layout->inst)));
     putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) %s{\nL0:\n",
-         strong ? (exported ? "dso_local dllexport" : "dso_local") : exported ? "weak_odr dso_local dllexport" : kept ? "weak_odr dso_local" : "linkonce_odr dso_local",
-         destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "", strong ? "" : "comdat ");
+         own_file ? "internal" : strong ? (exported ? "dso_local dllexport" : "dso_local") : exported ? "weak_odr dso_local dllexport" : kept ? "weak_odr dso_local" : "linkonce_odr dso_local",
+         destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "", strong || own_file ? "" : "comdat ");
     if (shift != 0) putf(m->out, "  %%this = getelementptr i8, ptr %%this.in, i64 -%llu\n", static_cast<unsigned long long>(shift));
     e->slots_at = arena_pos(e->out);
     if (!destructor) {
@@ -41944,7 +41955,8 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
         putf(m->out, "; not generated: %.*s: %s\n\n", S(name), e->why);
         return;
     }
-    putf(m->out, "}\n\n$\"%.*s\" = comdat any\n\n", S(name));
+    put(m->out, str_lit("}\n\n"));
+    if (!own_file) putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
     m->used.data[index].defined = true;
     ++stats->generated;
 }

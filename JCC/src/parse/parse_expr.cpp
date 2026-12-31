@@ -1729,7 +1729,7 @@ namespace {
 // declared in the translation unit's scope, so later calls find it too. And in C or C++,
 // "__builtin_abort()" and the like call the C library's function: the one declared, or one
 // declared here with its type (kCLibrary), which lookup does not find. The other built-ins are
-// typed where they are called.
+// typed where they are called, "_alloca" among them.
 static void implicit_c_declaration(Parser* p, u32 callee) {
     if (p->tentative != 0 || callee == 0) return;
     const Node& n = p->nodes.data[callee];
@@ -1757,7 +1757,7 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
             p->nodes.data[callee].ref = declared;
             return;
         }
-    } else if (!p->lang_c || (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') || (text.len > 4 && std::memcmp(text.data, "_mm_", 4) == 0) ||
+    } else if (!p->lang_c || str_eq(text, str_lit("_alloca")) || (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') || (text.len > 4 && std::memcmp(text.data, "_mm_", 4) == 0) ||
                (text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0)) {
         return;
     } else {

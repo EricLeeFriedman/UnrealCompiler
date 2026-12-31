@@ -1595,6 +1595,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ThisNotCaptured: return "'this' is used in a lambda that does not capture it";
         case DiagCode::DeducedVoid: return "a variable cannot take its type from a value of type void";
         case DiagCode::TypedefTakesClassName: return "a typedef gives the name of a class to another type";
+        case DiagCode::MemberWithTemplateArguments: return "a data member cannot have template arguments";
         case DiagCode::MemberIsType: return "a member that is a type cannot be named after '.' or '->'";
         case DiagCode::CatchRValueReference: return "an exception cannot be caught by rvalue reference";
         case DiagCode::NoexceptMissing: return "this function is declared again without the \"noexcept\" it was declared with";
@@ -1609,6 +1610,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AttributeNotOfDeclaration: return "this attribute cannot be applied where it is written";
         case DiagCode::BuiltinRedeclared: return "a name of the compiler's own is declared again";
         case DiagCode::FlexibleArrayInitialized: return "a flexible array member cannot be initialized here";
+        case DiagCode::OffsetOfBitField: return "the offset of a bit-field cannot be computed";
+        case DiagCode::NoPrototypeConvention: return "a function with no prototype cannot use this calling convention";
         case DiagCode::FallthroughOnDeclaration: return "'fallthrough' is written on an empty statement, not on a declaration";
         case DiagCode::AttributeBeforeFriend: return "an attribute list cannot stand before 'friend' unless the friend is defined";
         case DiagCode::AlignasCannotBeWritten: return "'alignas' cannot be written on an enumeration, a typedef, a function, a parameter, a handler's variable or a bit-field";

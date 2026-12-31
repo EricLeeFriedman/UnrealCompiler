@@ -800,8 +800,22 @@ bool skip_ms_asm(Parser* p) {
     }
 }
 
+// Whether a ')' follows soon that closes the '(' still open at the '}' here: then the brace is a stray one, "if (} <= x) {",
+// which ends nothing.
+static bool closes_after_brace(const Parser* p) {
+    u32 open = 1;
+    for (u32 i = p->pos + 1; i < p->pos + 40 && i < p->toks.count; ++i) {
+        const Tok kind = p->toks.data[i].kind;
+        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::Eof) return false;
+        if (kind == Tok::LParen) ++open;
+        if (kind == Tok::RParen && --open == 0) return true;
+    }
+    return false;
+}
+
 bool skip_balanced(Parser* p) {
     u32 depth = 0;
+    u64 braces = 0;  // of the last 64 brackets open, a bit for each, the innermost lowest: set for a '{'
     for (;;) {
         if (depth != 0 && at_kw(p, Kw::asm_)) {
             bump(p);
@@ -810,13 +824,26 @@ bool skip_balanced(Parser* p) {
         }
         switch (tk(p)) {
             case Tok::LParen:
-            case Tok::LSquare:
-            case Tok::LBrace: ++depth; break;
+            case Tok::LSquare: ++depth; braces <<= 1; break;
+            case Tok::LBrace: ++depth; braces = braces << 1 | 1; break;
+            // (In code that parses every closer matches. One that does not is taken as clang takes it, so that one
+            // mistake does not move the end of every body around it: a ')' or ']' where a '{' is open closes nothing,
+            // and a '}' where a '(' is open ends the block it was in, unless its ')' follows.)
             case Tok::RParen:
             case Tok::RSquare:
+                if (depth == 0) return false;
+                if (depth <= 64 && (braces & 1)) break;
+                --depth;
+                braces >>= 1;
+                break;
             case Tok::RBrace:
+                if (depth != 0 && depth <= 64 && !(braces & 1)) {
+                    if (closes_after_brace(p)) break;
+                    for (; depth != 0 && !(braces & 1); braces >>= 1) --depth;
+                }
                 if (depth == 0) return false;
                 --depth;
+                braces >>= 1;
                 break;
             case Tok::Eof: return false;
             default: break;

@@ -62,3 +62,7 @@ struct X; using Y = X; namespace n { enum E : int; } void f(Y*); void f(struct X
 struct S { int x; }; enum E { e }; auto f() -> struct S { return S(); } auto g() -> const enum E { return e; } struct C { int h() { auto l = [] () -> struct C { return C(); }; auto m = []() -> struct S { return {}; }; return 0; } auto i() -> struct S { return {}; } }; S* j(bool b) { return b ? new struct S : new struct S{1}; } struct O { struct I; }; struct O::I {}; using A0 = struct O::I;
 //--- a member of an unnamed union brought into a class by "using"
 struct A { union { int x; float y; }; struct { int p; int q; }; }; struct B : private A { using A::x; using A::p; } b; void f() { b.x = 1; b.p = 2; } class K : private A { using A::x; }; void g(K k) { k.x = 1; }
+//--- "T* const P": the template parameter's own "const" is nothing to what is deduced
+int arr[1]; int n; template <class E, const E* V> struct U {}; template <class E, const E* const V> void k(U<E, V>&) {} template <class T, T* const P> struct X {}; template <class T, T* const P> void j(X<T, P>) {} void t() { U<int, arr> u; k(u); j(X<int, &n>{}); }
+//--- a _Generic association of "struct T": its ':' starts no base clause
+struct T { int v; }; int k(T t) { return _Generic(t, struct T : 1, default : 3); }

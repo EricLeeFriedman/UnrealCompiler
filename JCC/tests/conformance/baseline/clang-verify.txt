@@ -230,6 +230,7 @@ CXX/over/over.built/p6.cpp
 CXX/over/over.built/p7.cpp
 CXX/over/over.built/p8.cpp
 CXX/over/over.built/p9.cpp
+CXX/over/over.built/spaceship.cpp
 CXX/over/over.match/over.match.best/over.best.ics/over.ics.list/p6.cpp
 CXX/over/over.match/over.match.best/over.best.ics/over.ics.user/p3-0x.cpp
 CXX/over/over.match/over.match.best/over.ics.rank/p3-0x.cpp
@@ -343,6 +344,7 @@ CXX/temp/temp.spec/temp.expl.spec/p18.cpp
 CXX/temp/temp.spec/temp.expl.spec/p19.cpp
 CXX/temp/temp.spec/temp.expl.spec/p20-2.cpp
 CXX/temp/temp.spec/temp.expl.spec/p20.cpp
+CXX/temp/temp.spec/temp.expl.spec/p21.cpp
 CXX/temp/temp.spec/temp.expl.spec/p3.cpp
 CXX/temp/temp.spec/temp.expl.spec/p5.cpp
 CXX/temp/temp.spec/temp.expl.spec/p8.cpp

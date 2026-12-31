@@ -294,7 +294,8 @@ void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32
             if (l.kind != NodeKind::Case && l.kind != NodeKind::Default && l.kind != NodeKind::Label) break;
             if (l.kind != NodeKind::Label && labels != nullptr) {
                 if (past && !p->lang_c) sema_report(s, l.tok, DiagSeverity::Error, DiagCode::CaseBypassesVariable);
-                if (l.kind == NodeKind::Case && !w->t->in_template) case_label(w, labels, at);
+                // (In a template, a value the parameters have no part in can be told to be written twice.)
+                if (l.kind == NodeKind::Case && (!w->t->in_template || (!p->lang_c && l.first != 0 && surely_independent(s, l.first, 0)))) case_label(w, labels, at);
                 if (l.kind == NodeKind::Default) labels->has_default = true;
             }
             if (l.last == 0) break;
@@ -324,7 +325,8 @@ void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32
                         if (!wrong) {
                             const Expr value = body_expr(w->t, a.first);
                             const Type v = value.type != 0 && !is_unresolved(s, value.type) ? canonical_type(s, value.type) : Type{};
-                            wrong = v.kind == TypeKind::Builtin && (builtin_is_integer(v.builtin) || v.builtin == Builtin::Float || v.builtin == Builtin::Double);
+                            wrong = (v.kind == TypeKind::Builtin && (builtin_is_integer(v.builtin) || v.builtin == Builtin::Float || v.builtin == Builtin::Double)) ||
+                                    v.kind == TypeKind::Pointer || v.kind == TypeKind::Array;
                         }
                         if (wrong) sema_report(s, a.tok, DiagSeverity::Error, DiagCode::ValueReturnedFromVoid);
                     }
@@ -3349,6 +3351,20 @@ static void check_unevaluated_operand(BugWalk* w, const Node& size) {
 }
 
 // "x = 300" of a "char", and "f += 16777217" of a "float".
+// "new char(i)": the value goes into the object made, as into a variable.
+static void check_new_value(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (n.last == 0 || p->nodes.data[n.last].kind != NodeKind::ParenInit) return;
+    const u32 value = p->nodes.data[n.last].first;
+    if (value == 0 || value != p->nodes.data[n.last].last) return;
+    const Type made = value_type(w, node);
+    if (made.kind != TypeKind::Pointer || made.a == 0 || is_unresolved(s, made.a)) return;
+    const TypeKind kind = canonical_type(s, made.a).kind;
+    if (kind == TypeKind::Builtin || kind == TypeKind::Enum) check_constant_conversion(w, value, made.a);
+}
+
 static void check_constant_assigned(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -4649,6 +4665,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         const Expr made = body_expr(w->t, node);
         if (made.category == kPrvalue && !body_callee(w->t, node, &decl, &inst)) check_constructed_arguments(w, made.type, node, p->nodes.data[n.first].next, false);
     }
+    if (n.kind == NodeKind::New) check_new_value(w, node);
     // ("new S{1}", "new C({1})".)
     if (n.kind == NodeKind::New && n.last != 0 && (p->nodes.data[n.last].kind == NodeKind::InitList || p->nodes.data[n.last].kind == NodeKind::ParenInit)) {
         const Type made = value_type(w, node);
@@ -5185,6 +5202,7 @@ void check_statement_mistakes(Sema* s, u32 decl) {
     }
     if (t.in_template && d.name == kNameConstructor && !p->lang_c) check_scalar_member_initializers(&t, d.init);
     statements(&w, d.init, nullptr, false, 0);
+    if (t.in_template && !p->lang_c) check_templated_captures(&t, d.init, 0);
     if (t.in_template && !p->lang_c && ((s->options.warnings.words[1] & (kMoreConstantToFloat | kMoreConstantConversion | kMoreLiteralConversion | kMoreWritableStrings)) || (s->options.warnings.words[2] & kThirdConversions))) check_templated_locals(s, d.init, 0);
     if ((s->options.warnings.words[0] & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum | kWarnShadow) || s->options.warnings.words[1] != 0 || (s->options.warnings.words[2] & kThirdConversions)) && !t.in_template && !p->lang_c && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
         BugWalk bugs = {};
@@ -5238,6 +5256,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
     if (node == 0 || depth > 200) return;
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
+        case NodeKind::New: check_new_value(w, node); break;
         case NodeKind::Sizeof: check_unevaluated_operand(w, n); return;
         case NodeKind::Type: case NodeKind::Noexcept: case NodeKind::Requires: return;
         case NodeKind::Lambda: {
@@ -5465,7 +5484,10 @@ void check_const_variable_given_value(Sema* s, u32 decl) {
     if (p->lang_c || d.kind != DeclKind::Var || d.init != 0 || d.name == 0 || d.name >= kNameSpecial) return;
     if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclPack | kDeclLambda)) return;
     const Scope& home = p->scopes.data[d.scope];
-    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams) return;
+    if (home.kind == ScopeKind::TemplateParams) return;
+    // (A local of a template whose type the parameters have no part in is wrong in the template itself.)
+    const bool templated_local = (home.kind == ScopeKind::Block || home.kind == ScopeKind::Function) && decl_is_dependent(s, decl);
+    if ((home.flags & kScopeTemplated) && !templated_local) return;
     if (home.kind == ScopeKind::Class) {
         // "const S C::m;" outside the class defines the member, which needs the value unless the class gave it one.
         if (d.tok == 0 || !tok_is(s, d.tok - 1, Tok::ColonColon)) return;
@@ -5486,8 +5508,9 @@ void check_const_variable_given_value(Sema* s, u32 decl) {
     // ('extern "C" const int x;' only declares it, [dcl.link]/8.)
     if (x->spec_first >= 2 && tok_is(s, x->spec_first - 1, Tok::StringLiteral) && kw_at(s, x->spec_first - 2) == Kw::extern_) return;
     // (With "__declspec(dllimport)" or "selectany" it may be defined elsewhere. "auto [a, b]" declares its names with no value of their own.)
-    if (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_) || has_specifier(s, decl, Kw::declspec) || has_specifier(s, decl, Kw::auto_) || decl_is_dependent(s, decl)) return;
-    QualType type = decl_type(s, decl, 0);
+    if (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_) || has_specifier(s, decl, Kw::declspec) || has_specifier(s, decl, Kw::auto_)) return;
+    if (decl_is_dependent(s, decl) && !(templated_local && local_of_fixed_type(s, decl, 0))) return;
+    QualType type = templated_local ? decl_type_written(s, decl) : decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
     while (!(canonical(s, type) & kQualConst) && canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;
     if (!(canonical(s, type) & kQualConst) || const_default_inits(s, type, 0) != 0) return;

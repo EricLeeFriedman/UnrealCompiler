@@ -2496,7 +2496,7 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
                 // type, [temp.deduct.type]/9. A value of another kind of type, "S<0>", matches neither.)
                 QualType declared = decl_type_written(s, static_cast<u32>(pattern.value));
                 const TypeKind kind = declared != 0 && is_unresolved(s, declared) ? canonical_type(s, declared).kind : TypeKind::Builtin;
-                if (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer) return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
+                if (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer) return deduce_type(d, declared & ~kQualMask, canonical(s, arg.type) & ~kQualMask, 0);  // ("T* const P": its own "const" says nothing)
                 // (And "template <class T, T V>" given the number of a parameter declared "auto", whose type is its
                 // own: T is that type.)
                 if (kind == TypeKind::Param) return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
@@ -7672,6 +7672,26 @@ static bool written_value_refused(Sema* s, u32 param, QualType type, const TArg&
     Why unknown = Why::None;
     return in.reserved == kArgVariable && !declared_reference(s, param, type) && canonical_type(s, in.type).kind != TypeKind::Pointer &&
            decl_value(s, static_cast<u32>(in.value), static_cast<u32>(in.value >> 32), &number, &unknown) && number.object == 0 && value_does_not_fit(s, type, arg_of_value(s, number));
+}
+
+// Whether a value argument written for class template `tmpl`, whose arguments are all known, is certainly none of its parameter's
+// values, "C<-1>" of an unsigned N or "C<1.5>" of an int.
+bool template_value_refused(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count) {
+    u32 params[32];  // plain-data-ok: template_params fills `known`
+    const u32 known = template_params(s, tmpl, params, 32);
+    for (u32 i = 0, at = 0; i < count && at < known; ++i) {
+        const u32 param = params[at];
+        const bool pack = s->p->decls.data[param].flags & kDeclPack;
+        at += pack ? 0 : 1;
+        if (s->p->decls.data[param].kind != DeclKind::TemplateValueParam || args[i].kind != ArgKind::Value) continue;
+        // (A number, or a constant variable's: of another argument even asking for the parameter's type may make something.)
+        if (args[i].reserved != 0 && args[i].reserved != kArgVariable) continue;
+        const TypeKind written = args[i].type != 0 && !is_unresolved(s, args[i].type) ? canonical_type(s, args[i].type).kind : TypeKind::Builtin;
+        if (written != TypeKind::Builtin && written != TypeKind::Enum) continue;
+        const QualType type = value_param_type(s, tmpl, parent, param, args, i);
+        if (written_value_refused(s, param, type, args[i])) return true;
+    }
+    return false;
 }
 
 // The type of `fn`, the function of template `tmpl`, a member of instance `parent` where that is not 0, with the template's own parameters still in it

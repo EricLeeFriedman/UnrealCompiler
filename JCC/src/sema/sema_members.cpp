@@ -886,8 +886,7 @@ static void check_bases_are_classes(Sema* s, u32 cls) {
             if (tok_is(s, end, Tok::Less) || tok_is(s, end, Tok::ColonColon)) base = 0;
         }
         if (end == t || base == 0 || is_unresolved(s, base)) continue;
-        const TypeKind kind = canonical_type(s, base).kind;
-        if (kind == TypeKind::Builtin || kind == TypeKind::Pointer || kind == TypeKind::Enum) sema_report(s, t, DiagSeverity::Error, DiagCode::NoBaseClass);
+        if (certainly_no_class(s, base)) sema_report(s, t, DiagSeverity::Error, DiagCode::NoBaseClass);
     }
 }
 

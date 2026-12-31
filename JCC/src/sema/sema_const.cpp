@@ -4297,7 +4297,7 @@ static u32 pointed_stride(Eval* e, u32 node, QualType* element, TypeKind* as, bo
         return slot_count(s, *element, 0);
     }
     QualType type = expression_type(e, node, depth + 1);
-    if (type == 0 && e->cells != nullptr && node != 0) {
+    if (type == 0 && node != 0) {
         // ("list.front()->a", "static_cast<D*>(p)->a": of the type the call or the cast has.)
         bool invalid = false;
         type = unevaluated_expr(s, node, e->env, &invalid).type;
@@ -9818,6 +9818,13 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
 static bool function_of_type(Eval* e, u32 node, QualType function, Value* out) {
     Sema* s = e->s;
     if (node == 0 || is_unresolved(s, function) || canonical_type(s, function).kind != TypeKind::Function) return false;
+    // (A pointer's name is no function's: what it holds now, which may not be what it was made with.)
+    u32 named = node;
+    while (s->p->nodes.data[named].kind == NodeKind::Paren && s->p->nodes.data[named].first != 0) named = s->p->nodes.data[named].first;
+    if (const Node& n = s->p->nodes.data[named]; n.kind == NodeKind::Name && n.ref != 0) {
+        const DeclKind kind = s->p->decls.data[n.ref].kind;
+        if (kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field || kind == DeclKind::Binding) return false;
+    }
     TArg arg = {};
     if (!function_address_to(s, node, e->env, canonical(s, function) & ~kQualMask, &arg, 0) || arg.kind != ArgKind::Value ||
         arg.reserved != kArgFunction || arg.type == 0 || canonical_type(s, arg.type).kind != TypeKind::Pointer) {

@@ -250,6 +250,8 @@ std/language.support/support.dynamic/new.delete/new.delete.single/nodiscard.veri
 std/language.support/support.dynamic/nothrow_t.verify.cpp
 std/language.support/support.dynamic/ptr.launder/launder.types.verify.cpp
 std/language.support/support.exception/uncaught/uncaught_exeption.depr_in_cxx17.verify.cpp
+std/localization/locale.categories/category.ctype/locale.codecvt/codecvt_char16_t_char.depr_in_cxx20.verify.cpp
+std/localization/locale.categories/category.ctype/locale.codecvt/codecvt_char32_t_char.depr_in_cxx20.verify.cpp
 std/localization/locale.stdcvt/depr.verify.cpp
 std/localization/locale.stdcvt/remove.verify.cpp
 std/localization/locales/locale.convenience/conversions/conversions.buffer/depr.verify.cpp

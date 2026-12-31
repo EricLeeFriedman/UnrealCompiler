@@ -7801,6 +7801,22 @@ static void report_typedefs_written(Sema* s, DeprecatedClasses* known, u32 decl,
     }
 }
 
+// "Box<Old> b;": a class that is marked deprecated, among the arguments of the template the declaration's type is made of.
+static void report_argument_classes_written(Sema* s, DeprecatedClasses* known, u32 decl, QualType type, u32 first, u32 end, u32 use, u32 depth) {
+    type = under_declarators(s, type);
+    if (type == 0 || depth > 3) return;
+    const Type object = canonical_type(s, type);
+    if (object.kind != TypeKind::Record || object.d == 0 || object.d >= s->insts.count) return;
+    const Inst& in = s->insts.data[object.d];
+    for (u32 i = 0; i < in.arg_count && i < 8; ++i) {
+        const TArg arg = s->targs.data[in.first_arg + i];
+        if (arg.kind != ArgKind::Type) continue;
+        const u32 cls = deprecated_class_named(s, known, arg.type, use);
+        if (cls != 0) report_class_written(s, decl, cls, first, end, false, false);
+        report_argument_classes_written(s, known, decl, arg.type, first, end, use, depth + 1);
+    }
+}
+
 // "Old o;", "void f(Old*);", "Old* f();" and "typedef Old T;" where the class is marked deprecated, written where
 // nothing marked so holds it.
 static void check_deprecated_class_written(Sema* s, DeprecatedClasses* known, u32 decl) {
@@ -7837,6 +7853,8 @@ static void check_deprecated_class_written(Sema* s, DeprecatedClasses* known, u3
     }
     const u32 cls = deprecated_class_named(s, known, type, d.tok);
     if (cls != 0) report_class_written(s, decl, cls, alias ? d.tok + 2 : x->spec_first, alias ? d.tok + 24 : d.tok, false, alias);
+    // (Not of an alias: what it names may be written somewhere else.)
+    if (!alias) report_argument_classes_written(s, known, decl, type, x->spec_first, d.tok, d.tok, 0);
 }
 
 // Whether a using-declaration, or the namespaces qualified lookup goes on to, give the name of `decl` functions of types other

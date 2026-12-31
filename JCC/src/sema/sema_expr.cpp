@@ -20423,6 +20423,61 @@ static void check_jumps_into_try(Sema* s, u32 body, const u32* gotos, u32 goto_c
     }
 }
 
+// Whether a type, or what it is an array of or points to, is an array whose length is found as the program runs.
+static bool has_variable_length(Sema* s, QualType type) {
+    for (u32 steps = 0; type != 0 && !is_unresolved(s, type) && steps < 16; ++steps) {
+        const Type& c = canonical_type(s, type);
+        if (c.kind == TypeKind::Array && (c.flags & kTypeVariable)) return true;
+        if (c.kind != TypeKind::Array && c.kind != TypeKind::Pointer) return false;
+        type = c.a;
+    }
+    return false;
+}
+
+// Whether a parameter of this type is passed as another where there is no prototype: a char or short as an int, a float as a double.
+static bool promoted_when_passed(Sema* s, QualType type) {
+    const Type& t = canonical_type(s, type);
+    if (t.kind != TypeKind::Builtin) return false;
+    return t.builtin == Builtin::Bool || t.builtin == Builtin::Char || t.builtin == Builtin::SChar || t.builtin == Builtin::UChar ||
+           t.builtin == Builtin::Short || t.builtin == Builtin::UShort || t.builtin == Builtin::Float;
+}
+
+// Whether a C function with a prototype, of type `prototype`, conflicts with the same function declared with none, of type `other`
+// by `other_decl`: with "()", or by a definition with a list of names, whose parameters are those declared after it. `before`: the
+// prototype came first, and then a parameter may be written as the definition declares it.
+static bool c_prototype_conflicts(Sema* s, QualType prototype, QualType other, u32 other_decl, bool before) {
+    const Parser* p = s->p;
+    const Type& with = canonical_type(s, prototype);
+    const Type& without = canonical_type(s, other);
+    if (with.flags & kTypeVariadic) return true;
+    if (without.c != 0 && with.c != without.c) return true;
+    u32 named = without.c != 0 ? p->decls.data[other_decl].first_child : 0;
+    for (u32 k = 0; k < with.c; ++k) {
+        const QualType pa = s->type_lists.data[with.b + k];
+        if (pa == 0 || is_unresolved(s, pa)) return false;
+        // (A union may be a transparent union, which is compatible with each of its members.)
+        const Type& of = canonical_type(s, pa);
+        if (of.kind == TypeKind::Record && (p->decls.data[of.a].flags & kDeclUnion)) {
+            if (named != 0) named = p->decls.data[named].next;
+            continue;
+        }
+        if (without.c == 0) {
+            if (promoted_when_passed(s, pa)) return true;
+            continue;
+        }
+        while (named != 0 && p->decls.data[named].kind != DeclKind::Param) named = p->decls.data[named].next;
+        const QualType declared = named != 0 ? decl_type(s, named, 0) : 0;
+        if (named != 0) named = p->decls.data[named].next;
+        const QualType passed = s->type_lists.data[without.b + k];
+        if (passed == 0 || declared == 0 || is_unresolved(s, passed) || is_unresolved(s, declared)) return false;
+        if (canonical_type(s, declared).kind == TypeKind::Record && (p->decls.data[canonical_type(s, declared).a].flags & kDeclUnion)) continue;
+        // (The parameter as it is passed, or, the prototype first, as declared: clang takes either.)
+        if (variable_types_conflict(s, canonical(s, pa) & ~kQualMask, canonical(s, passed) & ~kQualMask, true, 0) &&
+            (!before || variable_types_conflict(s, canonical(s, pa) & ~kQualMask, canonical(s, declared) & ~kQualMask, true, 0))) return true;
+    }
+    return false;
+}
+
 static void check_redefinition(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -20561,7 +20616,8 @@ static void check_redefinition(Sema* s, u32 decl) {
                 QualType mine = decl_type(s, decl, 0);
                 QualType theirs = decl_type(s, before, 0);
                 if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) continue;
-                if (!variable_types_conflict(s, mine, theirs, p->lang_c, 0)) continue;
+                // (In C a type whose size is found as the program runs is named once.)
+                if (!(p->lang_c && has_variable_length(s, mine)) && !variable_types_conflict(s, mine, theirs, p->lang_c, 0)) continue;
                 sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::TypedefConflicting, o.tok, Str{});
                 // (What is declared with the name after this has the first type, as clang has it.)
                 info_of(s, decl, 0)->type = theirs;
@@ -20631,7 +20687,9 @@ static void check_redefinition(Sema* s, u32 decl) {
         const Scope& lhome = p->scopes.data[d.scope];
         // (In a template too: what the two are does not matter.)
         if (lhome.kind != ScopeKind::Block && lhome.kind != ScopeKind::Function) return;
-        if (variable_is_extern(s, decl) || has_specifier(s, decl, Kw::typedef_) || declared_with_attribute_list(s, decl)) return;
+        // (In C, "static int i;" after "extern int i;" in one block is declared twice too.)
+        const bool static_c = p->lang_c && has_specifier(s, decl, Kw::static_);
+        if ((!static_c && variable_is_extern(s, decl)) || has_specifier(s, decl, Kw::typedef_) || declared_with_attribute_list(s, decl)) return;
         // (And those of the region around the outermost block of a function, "void f(int a) { int a; }", or of
         // a statement's substatement, "if (int x = f()) { int x; }": C has the second only for none of them.)
         u32 outer = 0;
@@ -20652,7 +20710,7 @@ static void check_redefinition(Sema* s, u32 decl) {
             for (u32 before = first, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
                 const Decl& o = p->decls.data[before];
                 if (o.scope != (pass == 0 ? d.scope : pass == 1 ? outer : outer2) || (o.kind != DeclKind::Var && o.kind != DeclKind::Param) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
-                if (o.kind == DeclKind::Var && (variable_is_extern(s, before) || has_specifier(s, before, Kw::typedef_))) continue;
+                if (o.kind == DeclKind::Var && (((!static_c || pass != 0) && variable_is_extern(s, before)) || has_specifier(s, before, Kw::typedef_))) continue;
                 if (is_placeholder_name(s, d.name) && !has_specifier(s, decl, Kw::static_)) return;
                 sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined, o.tok, Str{});
                 return;
@@ -20734,6 +20792,8 @@ static void check_redefinition(Sema* s, u32 decl) {
                                 conflict = variable_types_conflict(s, canonical(s, pa) & ~kQualMask, canonical(s, pb) & ~kQualMask, true, 0);
                             }
                         }
+                    } else if (!conflict && (fa.flags ^ fb.flags) & kTypeNoProto) {
+                        conflict = (fa.flags & kTypeNoProto) ? c_prototype_conflicts(s, theirs, mine, decl, true) : c_prototype_conflicts(s, mine, theirs, before, false);
                     }
                     if (!conflict) continue;
                     sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionConflicting, o.tok, Str{});

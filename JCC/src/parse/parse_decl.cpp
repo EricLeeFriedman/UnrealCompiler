@@ -3801,6 +3801,8 @@ static bool knr_declarations(Parser* p, u32 fn, u32 open) {
             if (param == 0) return fail(p, "a declaration of a name that is not a parameter");
             adopt(p, &pd.params, param);
             DeclSyntax* syntax = syntax_of(p, param);
+            // ("int x, x;": a declaration after the ")" has given it its type already.)
+            if (p->tentative == 0 && syntax->spec_first > p->decls.data[param].tok) fail(p, "the parameter is declared twice");  // (and read on)
             syntax->spec_first = ds.first_tok;
             syntax->spec_end = ds.end_tok;
             syntax->decl_first = pd.first_tok;

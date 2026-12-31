@@ -95,6 +95,7 @@ cpp0x/constexpr-70204b.C
 cpp0x/constexpr-77482.C
 cpp0x/constexpr-79822.C
 cpp0x/constexpr-84449.C
+cpp0x/constexpr-95307.C
 cpp0x/constexpr-99.C
 cpp0x/constexpr-array-ptr7.C
 cpp0x/constexpr-array5.C

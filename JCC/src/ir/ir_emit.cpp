@@ -39493,7 +39493,7 @@ static Str object_value_text(Emit* e, const Value& object, u64 size) {
 // The constant an object of `type` (`size` bytes) is that variable `var`'s initializer makes,
 // as LLVM's type and value in e->scratch: "[n x i8] c"..."", or "<{ [n x i8] c"...", ptr @x,
 // ... }>" where it holds addresses. False if a part of it is not a constant.
-static bool constant_value_text_as_asked(Emit* e, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text,
+static bool constant_value_text_as_asked(Emit* e, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, bool run_time, Str* value_text,
                                          Temporaries* temporaries) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -39518,8 +39518,8 @@ static bool constant_value_text_as_asked(Emit* e, QualType type, u32 var, u32 in
     // implicit constructor makes, image_default. So too of one with a destructor, "static
     // FVHACDProfiler VHACDProfiler;" with "virtual ~FVHACDProfiler() {}": that constructor is
     // constexpr, [class.default.ctor]/4.)
-    const bool made_by_default = init == 0 && image_default(e, &image, type, 0, 0);
-    if (!made_by_default && (evaluated_only || !listed || !image_value(e, &image, type, init, 0, 0))) {
+    const bool made_by_default = init == 0 && !run_time && image_default(e, &image, type, 0, 0);
+    if (!made_by_default && (evaluated_only || run_time || !listed || !image_value(e, &image, type, init, 0, 0))) {
         // (The string literals it wrote stay, unused: LLVM drops them.)
         e->why = nullptr;
         image.address_at.count = 0;
@@ -39537,7 +39537,7 @@ static bool constant_value_text_as_asked(Emit* e, QualType type, u32 var, u32 in
         u32 string_cap = static_cast<u32>(size / 8 < (1u << 16) ? size / 8 + 1 : (1u << 16));
         ConstString* strings = push_array_zero<ConstString>(e->scratch, string_cap);
         u32 string_count = 0;
-        if (!constant_variable_image(s, var, inst, type, image.bytes, size, e->scratch, strings, string_cap, &string_count)) return false;
+        if (!constant_variable_image(s, var, inst, type, image.bytes, size, e->scratch, strings, string_cap, &string_count, run_time)) return false;
         if (!image_sunk(e, &image, strings, string_count, 0)) return false;
     }
     *value_text = image_text(e, &image);
@@ -39550,16 +39550,20 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
     Sema* s = e->s;
     const bool asked = s->asked_whether_constant;
     s->asked_whether_constant = false;
-    bool made = constant_value_text_as_asked(e, type, var, inst, size, evaluated_only, value_text, temporaries);
+    bool made = constant_value_text_as_asked(e, type, var, inst, size, evaluated_only, false, value_text, temporaries);
+    // ("M m;" that leaves a member of M without a value is no constant initialization: the question's answer in it is no, when the program starts.)
+    const RecordLayout* left =
+        made && s->asked_whether_constant && s->p->decls.data[var].init == 0 && canonical_type(s, type).kind == TypeKind::Record
+            ? plain_layout(s, type)
+            : nullptr;
+    const bool computed = left != nullptr && default_leaves_indeterminate(s, left, 0);
+    made = made && !computed;
     // (One that is no constant where "is_constant_evaluated()" is true, "int n = is_constant_evaluated() ? other : 7;", may have a value
     // where it is false, as it is in the initializer of a variable with no constant initialization: that one from the start, as clang has it.)
-    if (!made && s->asked_whether_constant && !s->not_constant_evaluated && !has_specifier(s, var, Kw::constexpr_) &&
-        !has_specifier(s, var, Kw::constinit_)) {
+    if (!made && !computed && s->asked_whether_constant && !has_specifier(s, var, Kw::constexpr_) && !has_specifier(s, var, Kw::constinit_)) {
         const char* why = e->why;
         e->why = nullptr;
-        s->not_constant_evaluated = true;
-        made = constant_value_text_as_asked(e, type, var, inst, size, evaluated_only, value_text, temporaries);
-        s->not_constant_evaluated = false;
+        made = constant_value_text_as_asked(e, type, var, inst, size, evaluated_only, true, value_text, temporaries);
         if (!made) e->why = why;
     }
     s->asked_whether_constant = s->asked_whether_constant || asked;
@@ -44619,9 +44623,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         if (d.kind != DeclKind::Var || (where != ScopeKind::Namespace && where != ScopeKind::Class)) continue;
         // An explicit specialization of a variable template is a variable like any other, used here
         // or not (an inline one only where used).
-        if (where == ScopeKind::Namespace && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && !has_specifier(s, decl, Kw::extern_) &&
-            !(m->pch_object) && decl >= m->prefix_decls) {
-            const bool shared = declared_inline(s, decl);
+        // (Or of a class's variable template, "template <> int S::s<int> = f();".)
+        const bool of_member = where == ScopeKind::Class && d.init != 0 && d.parent != p->scopes.data[d.scope].owner;
+        if ((where == ScopeKind::Namespace || of_member) && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) &&
+            !has_specifier(s, decl, Kw::extern_) && !(m->pch_object) && decl >= m->prefix_decls) {
+            const bool shared = of_member ? has_specifier(s, decl, Kw::inline_) : declared_inline(s, decl);
             const u32 inst = specialized_variable(s, decl);
             const QualType type = inst != 0 ? decl_type(s, decl, inst) : 0;
             const bool known = type != 0 && !is_unresolved(s, type);

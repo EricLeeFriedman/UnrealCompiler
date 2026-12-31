@@ -17,6 +17,9 @@ namespace {
 constexpr i32 SIZE_PLAIN = 45, SIZE_HINT = 65, SIZE_ONLY_ONCE = 400, SIZE_COLD = 0;
 // For a call in a clean-up. It seldom runs, but an object whose destructor is copied in need not be in memory.
 constexpr i32 SIZE_CLEAN_UP = 25;
+// What each call but one counts for that the callee makes itself, above its own instructions. A function that mostly calls others takes long
+// next to being called, so little is gained, and all of its calls are written again in each caller.
+constexpr i32 SIZE_CALL_IN_IT = 12;
 // A function that has grown to this many takes in only what must be.
 constexpr u32 SIZE_CALLER = 20000;
 // Bytes of stack slots that a function takes in. A slot of a callee is there for as long as the caller runs, also when
@@ -205,6 +208,17 @@ bool ends_anyway(const Opt* o, const View& v, const Inst& inst, u32 callee) {
     return inst.op == OP_CALL && is_value(funclet) && v.insts[op_payload(funclet) - 1].op == OP_CLEANUPPAD && o->info[callee].only_ends;
 }
 
+// Whether an address is in a slot of the function.
+bool in_own_slot(const View& v, Operand o) {
+    while (is_value(o)) {
+        const Inst& x = v.insts[op_payload(o) - 1];
+        if (x.op == OP_ALLOCA) return true;
+        if (x.op != OP_PTRADD && x.op != OP_GEP) return false;
+        o = x.a;
+    }
+    return false;
+}
+
 // Whether a call is replaced by the body of what it calls. `cold`: where it is, the program seldom is.
 bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size, u32 taken_in, u32* callee) {
     Module* m = o->m;
@@ -240,12 +254,13 @@ bool wanted(Opt* o, const View& v, const Inst& inst, bool cold, u32 caller_size,
     i32 most = cold ? SIZE_COLD : to.only_once ? SIZE_ONLY_ONCE : to.hint ? SIZE_HINT : SIZE_PLAIN;
     if (to.straight) most += most / 2;
     if (to.of_vectors) most += to.of_vectors * most / 2;
-    if (is_value(call->funclet) && v.insts[op_payload(call->funclet) - 1].op == OP_CLEANUPPAD) most = SIZE_CLEAN_UP;
+    if (is_value(call->funclet) && v.insts[op_payload(call->funclet) - 1].op == OP_CLEANUPPAD) most = call->arg_count && in_own_slot(v, args[0].value) ? SIZE_CLEAN_UP : SIZE_COLD;
     if (caller_size > SIZE_CALLER) most = SIZE_COLD;
     if (size > most && most && size <= most * static_cast<i32>(LOOKED_AT) && call->arg_count) {
         const u32 here = size_here(o, v, inst, body);
         if (here != ~0u) size = static_cast<i32>(here) - call_size;
     }
+    if (to.calls > 1 && most && !to.only_once) size += SIZE_CALL_IN_IT * static_cast<i32>(to.calls - 1);
     return size <= most;
 }
 

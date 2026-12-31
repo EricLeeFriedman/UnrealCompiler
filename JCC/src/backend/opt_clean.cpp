@@ -678,6 +678,13 @@ Operand given_to(Clean* c, u32 i, u32 block, u32 k) {
 
 }  // namespace
 
+// The clean-up that an exception goes on to after the one that `end` ends, where both are of one function or handler, or NO_BLOCK.
+static u32 next_clean_up(const View& in, const Inst& end) {
+    if (end.op != OP_CLEANUPRET || end.b == NO_BLOCK || !is_value(end.a)) return NO_BLOCK;
+    const Inst &pad = in.insts[op_payload(end.a) - 1], &next = in.insts[in.blocks[end.b].first_inst];
+    return pad.op == OP_CLEANUPPAD && next.op == OP_CLEANUPPAD && pad.a == next.a ? end.b : NO_BLOCK;
+}
+
 bool opt_clean(Opt* o, const View& in, Body* out) {
     Clean clean = {};
     Clean* c = &clean;
@@ -740,9 +747,10 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
     }
     for (u32 b : c->order) {
         const Inst& end = block_end(in, b);
-        if (end.op != OP_BR || c->first_test[b] || c->edges[end.a] != 1 || !opt_may(o, OPT_BRANCH)) continue;
-        c->joined[b] = end.a + 1;
-        c->is_joined[end.a] = 1;
+        const u32 to = end.op == OP_BR ? end.a : next_clean_up(in, end);
+        if (to == NO_BLOCK || c->first_test[b] || c->edges[to] != 1 || !opt_may(o, OPT_BRANCH)) continue;
+        c->joined[b] = to + 1;
+        c->is_joined[to] = 1;
     }
     if (opt_on(o, OPT_REUSE)) {
         for (u32 b : c->order) find_halves(c, b);
@@ -760,6 +768,7 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
     for (u32 start : c->order) {
         if (c->is_joined[start]) continue;
         body_open(out);
+        Operand before = 0;  // the clean-up of the block before
         for (u32 b = start;;) {
             c->first[b] = c->last[b] = out->blocks.count - 1;
             const Block& block = in.blocks[b];
@@ -792,6 +801,10 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                     out->insts.data[at].flags = inst.flags & (PHI_NOT_NEGATIVE | PHI_MOST_MASK << PHI_MOST_SHIFT);
                     phis.push(PhiPatch{at, i, b});
                     c->map[i] = op_value(at + 1);
+                    continue;
+                }
+                if (inst.op == OP_CLEANUPPAD && b != start) {
+                    c->map[i] = get(c, before);
                     continue;
                 }
                 // (One that only loads and stores use is written where they are.)
@@ -840,6 +853,7 @@ bool opt_clean(Opt* o, const View& in, Body* out) {
                 if (!c->joined[b]) body_put(out, block_end(in, b), end_loc);
             }
             if (!c->joined[b]) break;
+            if (block_end(in, b).op == OP_CLEANUPRET) before = block_end(in, b).a;
             b = c->joined[b] - 1;
         }
         body_close(out);

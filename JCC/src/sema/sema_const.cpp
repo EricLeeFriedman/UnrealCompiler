@@ -20336,8 +20336,16 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out) {
         // ("h<f<short>>()" of several templates f: with the arguments written, which the set keeps after the template.)
         const DeclKind kind = p->decls.data[decl].kind;
         if (kind != DeclKind::FunctionTemplate && kind != DeclKind::Function && kind != DeclKind::UsingDecl) return false;
-        if (one_read) {
-            // (Of one that ends in a pack, "f<int>" of "f(T...)": what the parameter's type goes on with.)
+        Temp temp = temp_begin(&s->scratch);
+        Array<TArg> written = {};
+        written.init(&s->scratch, 8);
+        Why why = Why::None;
+        bool ok = read_template_args(s, n.tok + 1, env, &written, &why);
+        for (u32 i = 0; ok && i < written.count; ++i) ok = !arg_is_dependent(s, written.data[i]);
+        ok = ok && written.count < 64;
+        if (ok && one_read) {
+            // (Of one that ends in a pack, "f<int>" of "f(T...)", or beside another that has parameters left, "template <class R, class T>
+            // R f(T)": what the parameter's type goes on with.)
             u32 heads[kMostNamespaces] = {};
             u32 insts[kMostNamespaces] = {};
             const u32 head_count = named_chains(s, decl, inst, name_place(n), heads, insts);
@@ -20348,17 +20356,11 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out) {
                     u32 params[64] = {};
                     const u32 count = template_params(s, x, params, 64);
                     open = count != 0 && (p->decls.data[params[count - 1]].flags & kDeclPack);
+                    for (u32 i = written.count; i < count && !open; ++i) open = !template_param_has_default(s, x, params[i], i);
                 }
             }
-            if (!open) return false;
+            ok = open;
         }
-        Temp temp = temp_begin(&s->scratch);
-        Array<TArg> written = {};
-        written.init(&s->scratch, 8);
-        Why why = Why::None;
-        bool ok = read_template_args(s, n.tok + 1, env, &written, &why);
-        for (u32 i = 0; ok && i < written.count; ++i) ok = !arg_is_dependent(s, written.data[i]);
-        ok = ok && written.count < 64;
         if (ok) {
             TArg only = {};
             only.kind = ArgKind::Value;

@@ -396,6 +396,7 @@ static bool as_written(const Typer* t);
 static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType to, bool cast, bool dynamic, bool any_access = false);
 static bool report_given_base(Typer* t, u32 tok, const Expr& value, QualType to, bool direct);
 static void report_deleted_callee(Typer* t, u32 tok, u32 fn, u32 inst);
+static void check_variable_instance(Typer* t, u32 pattern, u32 inst, u32 depth);
 static bool typed_for_code(const Typer* t);
 static bool only_member_functions(Sema* s, u32 found);
 // Whether functions `a` and `b` take the same: "f(int)" and "f(const int)" do. (Told by their types, or not at all.)
@@ -6493,7 +6494,7 @@ static bool resolve_name_of(Typer* t, const Node& n, u32* decl, u32* inst) {
                     // A name that no member of the class (or a base) has, "T::error" in an instance where T is a class known whole:
                     // an error, where it is typed as written (not where it is only judged or asked about).
                     if (t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
-                        (c.d == 0 || !(s->insts.data[c.d].flags & (kInstDependent | kInstRaw))) && name.kind == Tok::Identifier && ident == name.ident && !conversion && class_defined(s, c.a, c.d) &&
+                        (c.d == 0 || !(s->insts.data[c.d].flags & (kInstDependent | kInstRaw))) && name.kind == Tok::Identifier && ident == name.ident && !conversion && (class_defined(s, c.a, c.d) || (c.d != 0 && instance_of_no_definition(s, c.d))) &&
                         !t->judging && !t->in_template && s->unevaluated == 0 && !s->p->lang_c && !tok_is(s, n.tok + 1, Tok::Less) && !in_pack_expansion(s, n.tok)) {
                         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
                     }
@@ -7944,6 +7945,7 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
                 t->invalid = true;  // (without its arguments it is no expression)
             return unknown();
         }
+        if (var_inst != 0) check_variable_instance(t, pattern, var_inst, depth);
         QualType type = expr_decl_type(t->s, pattern, var_inst);
         if (var_inst != 0 && type != 0 && is_unresolved(t->s, type) && unresolved_why(t->s, type) == Why::Auto) {
             // "template <...> constexpr auto v = init;": as its initializer is typed in the instance.
@@ -9232,6 +9234,22 @@ static bool typed_for_code(const Typer* t) {
     // (Nor a function template with none of its own arguments, whose return type is looked at to deduce them.)
     const Inst& in = t->s->insts.data[t->body_inst];
     return !(in.flags & (kInstDependent | kInstRaw)) && (in.bind_count != 0 || in.tmpl == 0 || t->s->p->decls.data[in.tmpl].kind != DeclKind::FunctionTemplate);
+}
+
+// A variable template's specialization used in code is instantiated: its initializer is typed with the arguments, for what is wrong
+// there, "constexpr int v = size<T>::value;" of a `size` with no such member.
+static void check_variable_instance(Typer* t, u32 pattern, u32 inst, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (!typed_for_code(t) || s->returns_asked != 0 || s->report_muted != 0 || (s->insts.data[inst].flags & (kInstDependent | kInstRaw))) return;
+    const u32 init = p->decls.data[pattern].init;
+    if (init == 0 || s->typing_variables >= 32) return;
+    Typer there = {};
+    typer_begin_inst(s, &there, pattern, inst);
+    if (there.in_template) return;
+    ++s->typing_variables;
+    type_expr(&there, init, depth + 1);
+    --s->typing_variables;
 }
 
 // Whether the member function `fn`, an operator or a conversion function used on an object of the type `object`, is certainly private or

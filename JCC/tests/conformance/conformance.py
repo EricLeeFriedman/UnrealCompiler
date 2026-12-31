@@ -2185,12 +2185,13 @@ def write_libcxx_job(args, folder, path, std, flags):
 
 # A diagnostic that a .verify.cpp expects in a header, "expected-error@array:* {{...}}", or in no file in particular,
 # "expected-error@*:* {{...}}": the severity, the file, the line or "*", and a count ("2", "0-1", "1+").
-ELSEWHERE = re.compile(r"expected-(error|warning)(?:-re)?@(?!#)(\S+?):(\d+|\*)(?:\s+(\d+)(?:[-+]\d*)?)?(?=\s*\{\{)")
+# ("@file:line", and "@*" alone: any line of any file.)
+ELSEWHERE = re.compile(r"expected-(error|warning)(?:-re)?@(?!#)(?:\*(?=[\s{])|(\S+?):(\d+|\*))(?:\s+(\d+)(?:[-+]\d*)?)?(?=\s*\{\{)")
 
 
 def expected_elsewhere(text):
     """[(severity, file, line or "*", whether it need not be given)]."""
-    return [(m.group(1), m.group(2), m.group(3), m.group(4) == "0" or m.group(2) == "optional") for m in ELSEWHERE.finditer(text)]
+    return [(m.group(1), m.group(2) or "*", m.group(3) or "*", m.group(4) == "0" or m.group(2) == "optional") for m in ELSEWHERE.finditer(text)]
 
 
 def in_file(expected, path, line):

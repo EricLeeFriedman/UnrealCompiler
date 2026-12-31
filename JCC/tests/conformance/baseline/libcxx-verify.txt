@@ -169,8 +169,8 @@ std/containers/sequences/list/list.cons/deduct.verify.cpp
 std/containers/sequences/vector.bool/empty.verify.cpp
 std/containers/sequences/vector/allocator_mismatch.verify.cpp
 std/containers/sequences/vector/vector.capacity/empty.verify.cpp
-std/containers/sequences/vector/vector.cons/copy.move_only.verify.cpp
 std/containers/sequences/vector/vector.cons/deduct.verify.cpp
+std/containers/sequences/vector/vector.modifiers/resize_not_move_insertable.verify.cpp
 std/containers/unord/unord.map/allocator_mismatch.verify.cpp
 std/containers/unord/unord.map/empty.verify.cpp
 std/containers/unord/unord.map/unord.map.cnstr/deduct.verify.cpp
@@ -366,6 +366,7 @@ std/utilities/optional/optional.syn/optional_in_place_t.verify.cpp
 std/utilities/optional/optional.syn/optional_nullopt_t.verify.cpp
 std/utilities/ratio/ratio.arithmetic/R1_R2_requirement.verify.cpp
 std/utilities/ratio/ratio.comparison/R1_R2_requirement.verify.cpp
+std/utilities/ratio/ratio.comparison/R1_R2_requirement_v.verify.cpp
 std/utilities/smartptr/adapt/inout_ptr/inout_ptr.verify.cpp
 std/utilities/smartptr/adapt/inout_ptr/inout_ptr_t.verify.cpp
 std/utilities/smartptr/adapt/out_ptr/out_ptr.verify.cpp
@@ -384,6 +385,7 @@ std/utilities/tuple/tuple.tuple/tuple.cnstr/default.lazy.verify.cpp
 std/utilities/tuple/tuple.tuple/tuple.cnstr/default.verify.cpp
 std/utilities/tuple/tuple.tuple/tuple.elem/get_const_rv.verify.cpp
 std/utilities/tuple/tuple.tuple/tuple.elem/tuple.by.type.verify.cpp
+std/utilities/tuple/tuple.tuple/tuple.helper/tuple_size_v.verify.cpp
 std/utilities/tuple/tuple.tuple/tuple.rel/size_incompatible_comparison.verify.cpp
 std/utilities/utility/declval/declval.verify.cpp
 std/utilities/utility/forward/forward.verify.cpp

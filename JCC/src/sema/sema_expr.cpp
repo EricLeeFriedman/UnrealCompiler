@@ -8014,6 +8014,7 @@ u32 operator_name_at(Sema* s, u32 tok) {
     if (kw_at(s, tok) != Kw::operator_) return 0;
     const PpToken& next = tok_at(s, tok + 1);
     Kw word = kw_of(next);
+    if (word == Kw::co_await_) return kNameOperatorCoAwait;
     if (word == Kw::new_ || word == Kw::delete_) {
         bool array = tok_is(s, tok + 2, Tok::LSquare) && tok_is(s, tok + 3, Tok::RSquare);
         if (word == Kw::new_) return array ? kNameOperatorNewArray : kNameOperatorNew;

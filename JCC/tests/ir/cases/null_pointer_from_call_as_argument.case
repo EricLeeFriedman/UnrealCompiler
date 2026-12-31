@@ -1,0 +1,33 @@
+// A null pointer that a call gives, for a parameter declared "auto": the argument has the pointer's type.
+typedef int (*FP)();
+int h() { return 5; }
+struct S { int m; int f() { return 1; } };
+constexpr FP gc() { return nullptr; }
+constexpr FP gh() { return &h; }
+constexpr int* gp() { return nullptr; }
+constexpr const char* gs() { return nullptr; }
+constexpr int S::* gm() { return nullptr; }
+constexpr int (S::*gf())() { return nullptr; }
+constexpr long long gl() { return 0; }
+constexpr unsigned long long gu() { return 0; }
+struct H { int* p; void* q; }; constexpr H hh{};
+template<class A, class B> constexpr bool same = __is_same(A, B);
+template<auto V> struct T { using t = decltype(V); static constexpr int n = sizeof(t); };
+static_assert(same<T<gc()>::t, FP>);
+static_assert(same<T<gh()>::t, FP>);
+static_assert(same<T<gp()>::t, int*>);
+static_assert(same<T<gs()>::t, const char*>);
+static_assert(same<T<gm()>::t, int S::*>);
+static_assert(same<T<gf()>::t, int (S::*)()>);
+static_assert(same<T<gl()>::t, long long>);
+static_assert(same<T<gu()>::t, unsigned long long>);
+static_assert(same<T<hh.p>::t, int*>);
+static_assert(same<T<hh.q>::t, void*>);
+static_assert(same<T<(gp())>::t, int*>);
+static_assert(same<T<0>::t, int>);
+static_assert(same<T<gp()>, T<(int*)0>>);
+static_assert(!same<T<gp()>, T<(char*)0>>);
+template<class A, auto F = gp()> auto a(A) -> decltype(F) { return F; }
+template<class A, auto F = gc()> auto b(A) -> decltype(F()) { return 1; }
+template<auto P> int k() { return P == nullptr ? 2 : 3; }
+int run() { return (a(1) == nullptr) + b(1) * 10 + k<gp()>() * 100 + k<gh()>() * 1000 + k<gm()>() * 10000 + T<hh.p>::n * 100000; }

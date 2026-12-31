@@ -19688,6 +19688,15 @@ bool number_as(Sema* s, QualType type, Value* v) {
 bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     Eval e = {s, env, Why::None, nullptr, 0};
     if (eval(&e, node, out, 0)) {
+        if (out->type == 0 && out->object == 0 && out->width == 64 && out->bits == 0 && s->p->nodes.data[node].kind != NodeKind::Number) {
+            // (A null pointer that a call gives, "B<none()>": the value alone does not say it is a pointer.)
+            bool invalid = false;
+            const QualType type = unevaluated_expr(s, node, env, &invalid).type;
+            if (type != 0 && !invalid && !is_unresolved(s, type)) {
+                const TypeKind kind = canonical_type(s, type).kind;
+                if (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer) out->type = canonical(s, type) & ~kQualMask;
+            }
+        }
         if (is_floating(s, *out) || !own_kind(s, *out)) return true;
         // (A pointer to the function a lambda converts to, "src.f" of "constexpr T src = {[](int q) { return q - 7; }};".)
         bool invalid = false;

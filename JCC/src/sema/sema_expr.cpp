@@ -10759,7 +10759,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_debugtrap", Builtin::Void},   {"__faststorefence", Builtin::Void},
         {"__builtin_verbose_trap", Builtin::Void},
         {"__va_start", Builtin::Void},            {"__builtin_va_start", Builtin::Void},
-        {"__builtin_va_end", Builtin::Void},      {"__builtin_va_copy", Builtin::Void},
+        {"__builtin_va_end", Builtin::Void},      {"__builtin_va_copy", Builtin::Void},   {"__builtin_ms_va_start", Builtin::Void},
         {"__builtin_unreachable", Builtin::Void}, {"__builtin_expect", Builtin::Long},
         {"__builtin_assume", Builtin::Void},      {"_mm_prefetch", Builtin::Void},
         {"__assume", Builtin::Void},              {"__fastfail", Builtin::Void},
@@ -10857,6 +10857,9 @@ Expr builtin_call(Sema* s, u32 tok) {
         // What std::coroutine_handle is written with: a coroutine's frame resumed, destroyed, asked.
         {"__builtin_coro_resume", Builtin::Void}, {"__builtin_coro_destroy", Builtin::Void}, {"__builtin_coro_done", Builtin::Bool},
         {"__builtin_coro_alloc", Builtin::Bool},
+        {"__builtin_popcountg", Builtin::Int},   {"__builtin_clzg", Builtin::Int},      {"__builtin_ctzg", Builtin::Int},
+        {"__builtin_memcpy_inline", Builtin::Void}, {"__builtin_memset_inline", Builtin::Void},
+        {"__builtin_expect_with_probability", Builtin::Long}, {"__builtin_assume_separate_storage", Builtin::Void},
     };
     static constexpr auto lengths = name_lengths(known);
     for (u32 i = 0; i < sizeof(known) / sizeof(known[0]); ++i) {
@@ -13497,6 +13500,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             Expr builtin = operator_name == 0 ? builtin_call(s, target->tok) : unknown();
             if (builtin.type == 0 && operator_name == 0) builtin = vector_builtin_call(t, target->tok, callee.next, depth);
             if (builtin.type == 0 && operator_name == 0) builtin = atomic_builtin_call(t, target->tok, callee.next, depth);
+            if (operator_name == 0) check_builtin_call(t, target->tok, callee.next, depth);
             if (builtin.type != 0) {
                 s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);  // the compiler's own: no function to name
                 return builtin;
@@ -44218,6 +44222,8 @@ QualType deduced_class_local(Sema* s, u32 decl) {
 }
 
 void body_typer_begin(Sema* s, Typer* t, u32 function) { typer_begin_body(s, t, function); }
+
+Expr builtin_argument(Typer* t, u32 node, u32 depth) { return type_expr(t, node, depth); }
 
 }  // namespace uc
 

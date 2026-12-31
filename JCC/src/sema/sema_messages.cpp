@@ -237,6 +237,7 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::UninitializedSelf: return "'%' is used within its own initialization, before it has a value";
         case DiagCode::UninitializedMember: return "the member '%' is used before it has a value";
         case DiagCode::DesignatorOutOfOrder: return "the member '%' is named out of the order the class declares it in";
+        case DiagCode::BuiltinArgument: return "'%' cannot take these arguments";
         case DiagCode::VexingParse: return "this declares '%' as a function, not a variable";
         case DiagCode::UnknownAttribute: return "the attribute '%' is not known, and is ignored";
         case DiagCode::InfiniteRecursion: return "every way through '%' calls it again";
@@ -591,6 +592,7 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::VexingParse: return str_lit("vexing-parse");
         case DiagCode::MismatchedTags: return str_lit("mismatched-tags");
         case DiagCode::DefaultedDeleted: return str_lit("defaulted-function-deleted");
+        case DiagCode::BuiltinArgument: return str_lit("builtin-argument");
         case DiagCode::DesignatorOutOfOrder: return str_lit("reorder-init-list");
         case DiagCode::AddressAlwaysTrue: return str_lit("pointer-bool-conversion");
         case DiagCode::ReferenceAlwaysTrue: case DiagCode::ThisAlwaysTrue: return str_lit("undefined-bool-conversion");

@@ -775,7 +775,15 @@ u64 sema_more_warning_bit(DiagCode code) {
 }
 
 WarningSet sema_warning_bits(DiagCode code) {
-    return WarningSet{{sema_warning_bit(code), sema_more_warning_bit(code)}};
+    return WarningSet{{sema_warning_bit(code), sema_more_warning_bit(code), sema_third_warning_bit(code)}};
+}
+
+u64 sema_third_warning_bit(DiagCode code) {
+    switch (code) {
+        case DiagCode::FloatPrecision: return kThirdFloatPrecision;
+        case DiagCode::FloatToInteger: return kThirdFloatToInt;
+        default: return 0;
+    }
 }
 
 u64 sema_warning_bit(DiagCode code) {
@@ -1278,6 +1286,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NothingDeclared: return "this declaration declares nothing";
         case DiagCode::TypedefNoName: return "this typedef names nothing";
         case DiagCode::ConstantNotExact: return "this constant changes value as a floating number";
+        case DiagCode::FloatPrecision: return "this conversion loses floating-point precision";
+        case DiagCode::FloatToInteger: return "this conversion turns a floating-point number into an integer";
         case DiagCode::BitwiseOfTruths: return "both sides are evaluated: \"||\" or \"&&\" was likely meant";
         case DiagCode::UnqualifiedFriend: return "this friend is of a namespace outside, which its name should say";
         case DiagCode::InlineReopened: return "this namespace was declared inline and is opened again without \"inline\"";

@@ -1136,7 +1136,7 @@ TEST(every_warning_a_flag_turns_off_has_that_flags_name) {
     // What "[-W<name>]" after its text says (sema_messages.cpp, sema_warning_name): the way to turn it off.
     for (u32 i = 1; i < 2048; ++i) {
         const DiagCode code = static_cast<DiagCode>(i);
-        if ((sema_warning_bit(code) | sema_more_warning_bit(code)) == 0) continue;
+        if ((sema_warning_bit(code) | sema_more_warning_bit(code) | sema_third_warning_bit(code)) == 0) continue;
         if (sema_warning_name(code).len == 0) std::printf("DiagCode %u has no name: %s\n", i, sema_diag_text(code));
         CHECK(sema_warning_name(code).len != 0);
     }

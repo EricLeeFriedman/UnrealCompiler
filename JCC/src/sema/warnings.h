@@ -210,7 +210,10 @@ enum : u64 {
 
 // The third word, for which there is no room in the two above.
 enum : u64 {
-    kThirdComment = u64{1} << 0,  // "/*" inside a comment, a "//" comment that goes on (the preprocessor's)
+    kThirdComment = u64{1} << 0,         // "/*" inside a comment, a "//" comment that goes on (the preprocessor's)
+    kThirdFloatToInt = u64{1} << 1,      // "int x = d;"
+    kThirdFloatPrecision = u64{1} << 2,  // "float f = d;"
+    kThirdConversions = kThirdFloatToInt | kThirdFloatPrecision,  // what the walk of a body is asked for
 };
 
 // The same of the third word: returns `third` with the flag applied.
@@ -220,7 +223,8 @@ inline u64 sema_apply_third_warning_flag(u64 third, Str flag) {
         u64 bits;
     };
     static const Named kNamed[] = {
-        {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdComment}, {"most", kThirdComment}, {"everything", kThirdComment},
+        {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdComment}, {"most", kThirdComment}, {"everything", kThirdComment | kThirdConversions},
+        {"float-conversion", kThirdFloatToInt}, {"implicit-float-conversion", kThirdFloatPrecision}, {"conversion", kThirdConversions},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return third;
     Str name = {flag.data + 2, flag.len - 2};

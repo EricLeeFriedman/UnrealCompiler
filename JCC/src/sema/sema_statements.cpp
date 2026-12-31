@@ -2906,12 +2906,42 @@ static bool only_sign_changes(BugWalk* w, u32 value, QualType to) {
     return value != 0 && size != 0 && size < 8 && eval_node(w->s, value, w->t->env, &v, &why) && v.bits < (u64{1} << (size * 8));
 }
 
+// How much a floating type holds: 0 for any other type.
+static u32 floating_rank(const Type& t) {
+    if (t.kind != TypeKind::Builtin) return 0;
+    return t.builtin == Builtin::Float ? 1u : t.builtin == Builtin::Double ? 2u : t.builtin == Builtin::LongDouble ? 3u : 0u;
+}
+
+// "float f = d;" and "int x = d;": the floating value at `node`, put in the type `to`. A constant that a "float" holds as
+// it is loses nothing; a number written out that becomes an integer is -Wliteral-conversion's.
+static void check_float_value(BugWalk* w, u32 node, QualType to) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings.words[2] & kThirdConversions) || to == 0 || is_unresolved(s, to)) return;
+    const u32 from = floating_rank(value_type(w, node));
+    if (from == 0) return;
+    const Type wanted = canonical_type(s, to);
+    if (wanted.kind != TypeKind::Builtin) return;
+    const Node& n = p->nodes.data[node];
+    if (builtin_is_integer(wanted.builtin)) {
+        const u32 number = n.kind == NodeKind::Unary && tok_is(s, n.tok, Tok::Minus) ? unparenthesized(p, n.first) : node;
+        if (number != 0 && p->nodes.data[number].kind == NodeKind::Number) return;
+        if (s->options.warnings.words[2] & kThirdFloatToInt) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::FloatToInteger);
+        return;
+    }
+    const u32 rank = floating_rank(wanted);
+    if (rank == 0 || rank >= from || !(s->options.warnings.words[2] & kThirdFloatPrecision)) return;
+    double v = 0;
+    if (!never_constant(w, node, 0) && eval_floating_node(s, node, w->t->env, &v) && (rank > 1 || static_cast<double>(static_cast<float>(v)) == v || v != v)) return;
+    sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::FloatPrecision);
+}
+
 // "char c = 300;" and "int x = 3.7;": a constant that is something else in the type it is put in.
 void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
     Sema* s = w->s;
     const Parser* p = s->p;
     check_writable_string(w, value, to);
-    if (!(s->options.warnings.words[1] & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat)) || value == 0) return;
+    if ((!(s->options.warnings.words[1] & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat)) && !(s->options.warnings.words[2] & kThirdConversions)) || value == 0) return;
     const u32 node = unparenthesized(p, value);
     if (node == 0 || !own_code(p, p->nodes.data[node].tok)) return;
     const Node& chosen = p->nodes.data[node];
@@ -2935,6 +2965,7 @@ void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
             return;
         }
     }
+    check_float_value(w, node, to);
     check_constant_to_float(w, node, to);
     bool to_signed = false;
     const u32 size = number_size(s, to, &to_signed);
@@ -3037,6 +3068,18 @@ static void check_constant_assigned(BugWalk* w, const Node& n) {
         return;
     }
     if ((tok_is(s, n.tok, Tok::PlusEqual) || tok_is(s, n.tok, Tok::MinusEqual) || tok_is(s, n.tok, Tok::StarEqual) || tok_is(s, n.tok, Tok::SlashEqual)) && own_code(p, p->nodes.data[n.last].tok)) {
+        // (What is worked out in the wider of the two types goes back into the left one.)
+        if (s->options.warnings.words[2] & kThirdConversions) {
+            const u32 from = floating_rank(value_type(w, n.last));
+            const Type to = value_type(w, n.first);
+            if (from != 0 && to.kind == TypeKind::Builtin) {
+                if (builtin_is_integer(to.builtin)) {
+                    if (s->options.warnings.words[2] & kThirdFloatToInt) sema_report(s, p->nodes.data[n.last].tok, DiagSeverity::Warning, DiagCode::FloatToInteger);
+                } else if (floating_rank(to) != 0 && floating_rank(to) < from && (s->options.warnings.words[2] & kThirdFloatPrecision)) {
+                    sema_report(s, p->nodes.data[n.last].tok, DiagSeverity::Warning, DiagCode::FloatPrecision);
+                }
+            }
+        }
         check_constant_to_float(w, unparenthesized(p, n.last), body_expr(w->t, n.first).type);
     }
 }
@@ -3144,7 +3187,7 @@ void check_converted_arguments(BugWalk* w, u32 node) {
     const u32 callee = p->nodes.data[node].first;
     u32 decl = 0;
     u32 inst = 0;
-    if (!(s->options.warnings.words[1] & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat | kMoreWritableStrings)) || callee == 0 || p->nodes.data[callee].next == 0 || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return;
+    if ((!(s->options.warnings.words[1] & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat | kMoreWritableStrings)) && !(s->options.warnings.words[2] & kThirdConversions)) || callee == 0 || p->nodes.data[callee].next == 0 || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count) return;
     const QualType made = decl_type(s, decl, inst);
     const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
     if (function.kind != TypeKind::Function) return;
@@ -4738,8 +4781,8 @@ void check_statement_mistakes(Sema* s, u32 decl) {
     }
     if (t.in_template && d.name == kNameConstructor && !p->lang_c) check_scalar_member_initializers(&t, d.init);
     statements(&w, d.init, nullptr, false, 0);
-    if (t.in_template && !p->lang_c && (s->options.warnings.words[1] & (kMoreConstantToFloat | kMoreConstantConversion | kMoreLiteralConversion | kMoreWritableStrings))) check_templated_locals(s, d.init, 0);
-    if ((s->options.warnings.words[0] & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum | kWarnShadow) || s->options.warnings.words[1] != 0) && !t.in_template && !p->lang_c && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
+    if (t.in_template && !p->lang_c && ((s->options.warnings.words[1] & (kMoreConstantToFloat | kMoreConstantConversion | kMoreLiteralConversion | kMoreWritableStrings)) || (s->options.warnings.words[2] & kThirdConversions))) check_templated_locals(s, d.init, 0);
+    if ((s->options.warnings.words[0] & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum | kWarnShadow) || s->options.warnings.words[1] != 0 || (s->options.warnings.words[2] & kThirdConversions)) && !t.in_template && !p->lang_c && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
         BugWalk bugs = {};
         bugs.s = s;
         bugs.t = &t;
@@ -4919,7 +4962,7 @@ void initializer_lambdas(BugWalk* w, u32 decl, u32 node, u32 depth) {
 void check_initializer_moves(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (!(s->options.warnings.words[0] & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove | kWarnBitfieldEnum | kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnDangling | kWarnUninitialized | kWarnDivisionByZero | kWarnShiftCountOverflow) || s->options.warnings.words[1] != 0) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param) || d.init == 0) return;
+    if (!(s->options.warnings.words[0] & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnPessimizingMove | kWarnBitfieldEnum | kWarnBitfieldConstant | kWarnSingleBitfieldConstant | kWarnDangling | kWarnUninitialized | kWarnDivisionByZero | kWarnShiftCountOverflow) || s->options.warnings.words[1] != 0 || (s->options.warnings.words[2] & kThirdConversions)) || p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param) || d.init == 0) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) {
         // (A number written for a member whose type no parameter changes is judged where it stands.)
         if (d.kind == DeclKind::Field && !(d.flags & kDeclHidden)) check_templated_member_number(s, decl);
@@ -4938,7 +4981,7 @@ void check_initializer_moves(Sema* s, u32 decl) {
             instance_walk(&w, d.init, 0);
         }
         // (And for a constant that its type does not hold.)
-        if ((s->options.warnings.words[1] & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat | kMoreWritableStrings)) && !decl_is_dependent(s, decl) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
+        if (((s->options.warnings.words[1] & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat | kMoreWritableStrings)) || (s->options.warnings.words[2] & kThirdConversions)) && !decl_is_dependent(s, decl) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
             body_begin_variable(s, &t, decl);
             const QualType type = decl_type(s, decl, 0);
             if (type != 0 && !is_unresolved(s, type)) check_constant_conversion(&w, d.init, type);
@@ -4961,7 +5004,7 @@ void check_initializer_moves(Sema* s, u32 decl) {
         check_member_value(&w, decl, d.init);
     }
     // ("uint8 g = 300;" at namespace scope, and of a static member.)
-    if (d.kind == DeclKind::Var && (s->options.warnings.words[1] & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat | kMoreWritableStrings)) && !decl_is_dependent(s, decl) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
+    if (d.kind == DeclKind::Var && ((s->options.warnings.words[1] & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat | kMoreWritableStrings)) || (s->options.warnings.words[2] & kThirdConversions)) && !decl_is_dependent(s, decl) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
         body_begin_variable(s, &t, decl);
         const QualType type = decl_type(s, decl, 0);
         const Node& given = p->nodes.data[d.init];
@@ -4969,7 +5012,7 @@ void check_initializer_moves(Sema* s, u32 decl) {
         if (type != 0 && !is_unresolved(s, type) && value != 0 && p->nodes.data[value].kind != NodeKind::InitList) check_constant_conversion(&w, value, type);
     }
     // (What no function holds has its lists looked at here.)
-    if ((s->options.warnings.words[1] != 0 || (s->options.warnings.words[0] & (kWarnBitfieldConstant | kWarnSingleBitfieldConstant))) && d.kind == DeclKind::Var && home == ScopeKind::Namespace) {
+    if ((s->options.warnings.words[1] != 0 || (s->options.warnings.words[2] & kThirdConversions) || (s->options.warnings.words[0] & (kWarnBitfieldConstant | kWarnSingleBitfieldConstant))) && d.kind == DeclKind::Var && home == ScopeKind::Namespace) {
         body_begin_variable(s, &t, decl);
         if (p->nodes.data[d.init].kind == NodeKind::InitList) check_listed(&w, d.init, decl_type(s, decl, 0));
         if (p->nodes.data[d.init].kind == NodeKind::ParenInit) check_constructed_strings(&w, decl_type(s, decl, 0), d.init, p->nodes.data[d.init].first, true);

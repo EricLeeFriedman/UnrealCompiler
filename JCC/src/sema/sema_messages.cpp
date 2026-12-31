@@ -355,7 +355,8 @@ bool is_on(const Sema* s, const SemaDiag& diag) {
     const DiagCode code = static_cast<DiagCode>(diag.code);
     const u64 bit = sema_warning_bit(code);
     const u64 more = sema_more_warning_bit(code);
-    return diag.severity == static_cast<u8>(DiagSeverity::Warning) && ((bit == 0 && more == 0) || warnings_any(s->options.warnings, WarningSet{{bit, more}}));
+    const u64 third = sema_third_warning_bit(code);
+    return diag.severity == static_cast<u8>(DiagSeverity::Warning) && ((bit == 0 && more == 0 && third == 0) || warnings_any(s->options.warnings, WarningSet{{bit, more, third}}));
 }
 
 bool pp_warning_is_error(const Pp* pp, u32 index, const WarningsAsErrors& as) {
@@ -597,6 +598,8 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::ConstantChanged: return str_lit("constant-conversion");
         case DiagCode::LiteralChanged: return str_lit("literal-conversion");
         case DiagCode::ConstantNotExact: return str_lit("implicit-const-int-float-conversion");
+        case DiagCode::FloatPrecision: return str_lit("implicit-float-conversion");
+        case DiagCode::FloatToInteger: return str_lit("float-conversion");
         case DiagCode::LogicalOfConstant: return str_lit("constant-logical-operand");
         case DiagCode::MainReturnType: return str_lit("main-return-type");
         case DiagCode::WritableString: return str_lit("writable-strings");

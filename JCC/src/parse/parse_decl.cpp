@@ -2431,7 +2431,7 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     syntax->decl_first = d->first_tok;
     syntax->decl_end = d->end_tok;
     if (ds->is_virtual) {
-        syntax->extra |= kSyntaxVirtual;
+        if (kind != DeclKind::Field) syntax->extra |= kSyntaxVirtual;  // (of a field, "virtual int x;", it is the node of a width)
         p->virtual_names.push(name);
     }
     if (ds->is_static) syntax->extra |= kSyntaxStatic;

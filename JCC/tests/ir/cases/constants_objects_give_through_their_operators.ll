@@ -1361,7 +1361,7 @@ L0:
 
 @.const.5 = private unnamed_addr constant [8 x i8] c"\02\00\00\00\04\00\00\00", align 4
 
-@"static.157.2" = internal global i32 8, align 4
+@"static.157.2" = internal constant i32 8, align 4
 
 $"?u@?$St@UQ@operators@@@operators@@2UQ@2@B" = comdat any
 
@@ -1388,7 +1388,7 @@ L0:
 
 $"?d@?1???$t2@UQ@operators@@@operators@@YAHXZ@4HB" = comdat any
 
-@"?d@?1???$t2@UQ@operators@@@operators@@YAHXZ@4HB" = linkonce_odr dso_local global i32 8, comdat, align 4
+@"?d@?1???$t2@UQ@operators@@@operators@@YAHXZ@4HB" = linkonce_odr dso_local constant i32 8, comdat, align 4
 
 @.const.14 = private unnamed_addr constant [4 x i8] c"\09\00\00\00", align 4
 

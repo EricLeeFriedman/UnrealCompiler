@@ -15,35 +15,30 @@ L0:
   store i32 2, ptr %v37, align 4
   %t1 = getelementptr inbounds i8, ptr %v37, i64 4
   store i32 2, ptr %t1, align 4
-  %t2 = load i32, ptr %v37, align 4
-  store i32 %t2, ptr %v36, align 4
-  %t3 = getelementptr inbounds i8, ptr %v36, i64 4
-  %t4 = getelementptr inbounds i8, ptr %v37, i64 4
-  %t5 = load i32, ptr %t4, align 4
-  store i32 %t5, ptr %t3, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v36, ptr align 4 %v37, i64 8, i1 false)
   call void @llvm.memset.p0.i64(ptr align 4 %v38, i8 0, i64 8, i1 false)
   call void @llvm.memset.p0.i64(ptr align 4 %v38, i8 0, i64 4, i1 false)
   store i32 1, ptr %v38, align 4
-  %t6 = getelementptr inbounds i8, ptr %v38, i64 4
-  store i32 1, ptr %t6, align 4
+  %t2 = getelementptr inbounds i8, ptr %v38, i64 4
+  store i32 1, ptr %t2, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v39, i8 0, i64 8, i1 false)
   call void @llvm.memset.p0.i64(ptr align 4 %v39, i8 0, i64 4, i1 false)
   store i32 2, ptr %v39, align 4
-  %t7 = getelementptr inbounds i8, ptr %v39, i64 4
-  store i32 2, ptr %t7, align 4
-  %t8 = call ptr @"??4?$Box@UOdd@@@@QEAAAEAU0@AEBU0@@Z"(ptr %v38, ptr %v39)
-  %t9 = getelementptr inbounds i8, ptr %v36, i64 4
-  %t10 = load i32, ptr %t9, align 4
-  %t11 = mul nsw i32 %t10, 10000
-  %t12 = getelementptr inbounds i8, ptr %v38, i64 4
-  %t13 = load i32, ptr %t12, align 4
-  %t14 = mul nsw i32 %t13, 100
-  %t15 = add nsw i32 %t11, %t14
-  %t16 = load i32, ptr %v38, align 4
-  %t17 = add nsw i32 %t15, %t16
-  %t18 = mul nsw i32 1, 10
-  %t19 = add nsw i32 %t17, %t18
-  ret i32 %t19
+  %t3 = getelementptr inbounds i8, ptr %v39, i64 4
+  store i32 2, ptr %t3, align 4
+  %t4 = call ptr @"??4?$Box@UOdd@@@@QEAAAEAU0@AEBU0@@Z"(ptr %v38, ptr %v39)
+  %t5 = getelementptr inbounds i8, ptr %v36, i64 4
+  %t6 = load i32, ptr %t5, align 4
+  %t7 = mul nsw i32 %t6, 10000
+  %t8 = getelementptr inbounds i8, ptr %v38, i64 4
+  %t9 = load i32, ptr %t8, align 4
+  %t10 = mul nsw i32 %t9, 100
+  %t11 = add nsw i32 %t7, %t10
+  %t12 = load i32, ptr %v38, align 4
+  %t13 = add nsw i32 %t11, %t12
+  %t14 = mul nsw i32 1, 10
+  %t15 = add nsw i32 %t13, %t14
+  ret i32 %t15
 }
 
 define linkonce_odr dso_local ptr @"??4?$Box@UOdd@@@@QEAAAEAU0@AEBU0@@Z"(ptr %this, ptr %a0) comdat {
@@ -84,6 +79,8 @@ L0:
 }
 
 $"??4Odd@@QEAAAEAU0@AEBU0@@Z" = comdat any
+
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

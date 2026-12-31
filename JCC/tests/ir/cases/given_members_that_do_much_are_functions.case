@@ -1,0 +1,112 @@
+// given_members_that_do_much_are_functions: a class's copies, moves, assignments and destructor that it does not declare, and that do more than a few things: functions of their own, called where an
+// object is copied or ends. Its neighbouring members of plain bytes are copied at once, a volatile one by itself.
+unsigned sum = 1;
+void add(int v) { sum = sum * 31 + (unsigned)v; }
+template <class... T>
+void add(T... v) { (add((int)v), ...); }
+int live;
+int made;
+struct Part {
+    int id;
+    Part(int i) : id(i) { ++live; }
+    Part(const Part& o) : id(o.id) {
+        ++live;
+        ++made;
+    }
+    Part(Part&& o) noexcept : id(o.id) {
+        o.id = -o.id;
+        ++live;
+    }
+    Part& operator=(const Part& o) {
+        id = o.id + 100;
+        return *this;
+    }
+    Part& operator=(Part&& o) noexcept {
+        id = o.id + 1000;
+        o.id = 0;
+        return *this;
+    }
+    ~Part() { --live; }
+};
+struct Plain {
+    short s;
+    char c;
+};
+struct Big {
+    unsigned a : 1, b : 3, : 4, c : 9;
+    unsigned long long wide : 40;
+    float x[3];
+    Plain plain;
+    Part one, two;
+    volatile int seen;
+    int after, last;
+    Part more[2];
+    const char* name;
+    int& where;
+    Part three;
+};
+struct Base {
+    Base() : p(70), q(71) {}
+    Part p, q;
+    virtual int kind() { return 1; }
+    virtual ~Base() = default;
+};
+struct Derived : Base {
+    Part r, s, t;
+    int n;
+    Derived(int i) : r(i), s(i + 1), t(i + 2), n(i) {}
+    int kind() override { return 2; }
+};
+struct Changes {
+    Part a, b, c, d;
+    mutable int taken = 0;
+    struct Taken {
+        int v = 7;
+        Taken() = default;
+        Taken(Taken& o) : v(o.v + 1) { ++o.v; }
+        Taken(const Taken& o) : v(o.v) {}
+        Taken& operator=(const Taken&) = default;
+    } t;
+    Changes(Changes&) = default;
+    Changes(int i) : a(i), b(i), c(i), d(i) {}
+};
+template <class T>
+struct Holds {
+    T a, b;
+    Part c, d;
+    int n;
+};
+void show(const Big& b) {
+    add(b.a, b.b, b.c, (int)b.wide, b.x[0], b.x[2], b.plain.s, b.plain.c, b.one.id, b.two.id, b.more[0].id,
+           b.more[1].id, b.three.id, b.seen, b.after, b.last, b.name[1], b.where);
+}
+int run() {
+    int here = 5;
+    {
+        Big b{1, 5, 300, 123456789, {1, 2, 3}, {4, 5}, 11, 12, 13, 14, 15, {16, 17}, "big", here, 18};
+        Big c = b;
+        show(c);
+        Big d = static_cast<Big&&>(b);
+        show(d);
+        show(b);
+        add(live, made);
+    }
+    {
+        Holds<Part> x{1, 2, 3, 4, 5}, y{6, 7, 8, 9, 10};
+        x = y;
+        add(x.a.id, x.b.id, x.c.id, x.d.id, x.n);
+        x = static_cast<Holds<Part>&&>(y);
+        add(x.a.id, x.b.id, x.c.id, x.d.id, x.n, y.a.id);
+        Derived d(20), e = d;
+        Base& f = e;
+        f = d;
+        add(f.kind(), e.p.id, e.q.id, e.r.id, e.t.id, e.n);
+        e = static_cast<Derived&&>(d);
+        add(e.q.id, e.s.id, d.s.id, e.n);
+        Changes one(3);
+        Changes two = one;
+        add(two.t.v, one.t.v, two.d.id);
+    }
+    add(live);
+    return (int)sum;
+}

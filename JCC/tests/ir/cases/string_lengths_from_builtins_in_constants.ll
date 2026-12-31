@@ -61,5 +61,5 @@ L0:
 
 @.str.1 = private unnamed_addr constant [12 x i16] [i16 84, i16 79, i16 98, i16 106, i16 101, i16 99, i16 116, i16 80, i16 116, i16 114, i16 60, i16 0], align 2
 
-@"static.33.0" = internal global i64 3, align 8
+@"static.33.0" = internal constant i64 3, align 8
 

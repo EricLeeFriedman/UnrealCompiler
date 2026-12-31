@@ -328,7 +328,7 @@ $"?Each@?1???$sized@H@@YAHXZ@4QBHB" = comdat any
 
 $"?Bytes@?1???$sized@H@@YAHXZ@4HB" = comdat any
 
-@"?Bytes@?1???$sized@H@@YAHXZ@4HB" = linkonce_odr dso_local global i32 16, comdat, align 4
+@"?Bytes@?1???$sized@H@@YAHXZ@4HB" = linkonce_odr dso_local constant i32 16, comdat, align 4
 
 $"?Each@?1???$sized@D@@YAHXZ@4QBDB" = comdat any
 
@@ -336,7 +336,7 @@ $"?Each@?1???$sized@D@@YAHXZ@4QBDB" = comdat any
 
 $"?Bytes@?1???$sized@D@@YAHXZ@4HB" = comdat any
 
-@"?Bytes@?1???$sized@D@@YAHXZ@4HB" = linkonce_odr dso_local global i32 4, comdat, align 4
+@"?Bytes@?1???$sized@D@@YAHXZ@4HB" = linkonce_odr dso_local constant i32 4, comdat, align 4
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

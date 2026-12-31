@@ -4816,10 +4816,20 @@ bool has_effects(BugWalk* w, u32 node, u32 depth) {
     if (node == 0 || depth > 60) return false;
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
-        case NodeKind::Call: case NodeKind::Assign: case NodeKind::Postfix: case NodeKind::New: case NodeKind::Delete: case NodeKind::Throw: return true;
+        case NodeKind::Call: {
+            u32 called = 0;
+            u32 in = 0;
+            if (!body_callee(w->t, node, &called, &in) || called == 0 || !expr_says_no_effects(w->s, called)) return true;
+            break;
+        }
+        case NodeKind::Assign: case NodeKind::Postfix: case NodeKind::New: case NodeKind::Delete: case NodeKind::Throw: return true;
         case NodeKind::Sizeof: case NodeKind::Alignof: case NodeKind::Noexcept: case NodeKind::Lambda: case NodeKind::Type: case NodeKind::Requires: return false;
         case NodeKind::Unary: if (tok_is(w->s, n.tok, Tok::PlusPlus) || tok_is(w->s, n.tok, Tok::MinusMinus)) return true; break;
         default: break;
+    }
+    if (n.kind == NodeKind::Name || n.kind == NodeKind::Member || n.kind == NodeKind::Subscript || (n.kind == NodeKind::Unary && tok_is(w->s, n.tok, Tok::Star))) {
+        const Expr e = body_expr(w->t, node);
+        if (e.type != 0 && !is_unresolved(w->s, e.type) && e.category == kLvalue && (e.type & kQualVolatile)) return true;
     }
     // (An operator of the program's own is a call.)
     u32 decl = 0;
@@ -4832,15 +4842,30 @@ bool has_effects(BugWalk* w, u32 node, u32 depth) {
     return false;
 }
 
+// Whether `node` is a truth value as clang takes one: of type "bool", or in C what a comparison, "!", "&&" or "||"
+// gives.
+static bool is_truth(BugWalk* w, u32 node, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    node = unparenthesized(p, node);
+    if (node == 0 || depth > 60) return false;
+    const Node& n = p->nodes.data[node];
+    const Type type = value_type(w, node);
+    if (type.kind != TypeKind::Builtin) return false;
+    if (type.builtin == Builtin::Bool) return true;
+    if (!p->lang_c) return false;
+    if (n.kind == NodeKind::Unary) return tok_is(s, n.tok, Tok::Exclaim);
+    return n.kind == NodeKind::Binary && (tok_is(s, n.tok, Tok::EqualEqual) || tok_is(s, n.tok, Tok::ExclaimEqual) || tok_is(s, n.tok, Tok::Less) || tok_is(s, n.tok, Tok::Greater) ||
+                                          tok_is(s, n.tok, Tok::LessEqual) || tok_is(s, n.tok, Tok::GreaterEqual) || tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe));
+}
+
 // "f() | g()" of two truth values: both are asked, where "||" was likely meant.
 void check_bitwise_of_truths(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
     if (!(s->options.warnings.words[1] & kMoreBitwiseForLogical) || !(tok_is(s, n.tok, Tok::Pipe) || tok_is(s, n.tok, Tok::Amp)) || !written_here(p, n.tok) || n.first == n.last) return;
     if (!has_effects(w, n.last, 0) || !has_effects(w, n.first, 0)) return;
-    const Type left = value_type(w, n.first);
-    const Type right = value_type(w, n.last);
-    if (left.kind != TypeKind::Builtin || left.builtin != Builtin::Bool || right.kind != TypeKind::Builtin || right.builtin != Builtin::Bool) return;
+    if (!is_truth(w, n.first, 0) || !is_truth(w, n.last, 0)) return;
     sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::BitwiseOfTruths);
 }
 

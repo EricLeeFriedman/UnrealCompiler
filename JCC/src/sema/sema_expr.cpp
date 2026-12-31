@@ -39387,6 +39387,12 @@ bool expr_says_own_return(Sema* s, u32 decl) {
     return attribute_names(s, first, x->decl_end, str_lit("naked"), str_lit("__naked__")) || attribute_names(s, first, x->decl_end, str_lit("cpu_dispatch"), str_lit("__cpu_dispatch__"));
 }
 
+// Whether calling the function `decl` changes nothing: declared "const" or "pure".
+bool expr_says_no_effects(Sema* s, u32 decl) {
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    return x != nullptr && (attribute_names(s, x->spec_first, x->decl_end, str_lit("const"), str_lit("__const__")) || attribute_names(s, x->spec_first, x->decl_end, str_lit("pure"), str_lit("__pure__")));
+}
+
 // Whether `decl` is declared weak: there may be none of it.
 bool expr_says_weak(Sema* s, u32 decl) {
     const DeclSyntax* x = syntax_or_null(s, decl);

@@ -89,6 +89,7 @@ QualType enum_number_type(Sema* s, u32 decl, u32 inst);
 bool enum_type_is_fixed(Sema* s, u32 decl, u32 inst);
 bool enum_type_written(const Sema* s, u32 decl);  // "enum E : int"
 bool says_packed(Sema* s, u32 def);
+bool says_trivial_abi(const Sema* s, u32 def);
 QualType member_class_type(Sema* s, u32 cls, u32 inst);
 u32 specialized_member_class(Sema* s, u32 cls, u32 inst);
 QualType enumerator_type(Sema* s, u32 enumeration, u32 inst);

@@ -84,6 +84,7 @@ L3:
   %t38 = icmp ult i64 %t37, 2
   %t42 = load i8, ptr %m2, align 1
   %t41 = icmp ne i8 %t42, 0
+  store i8 0, ptr %m2, align 1
   %t43 = and i1 %t41, %t38
   %t44 = xor i1 %t38, true
   %t45 = and i1 %t41, %t44
@@ -97,6 +98,7 @@ L3:
   %t49 = icmp ult i64 %t48, 4
   %t53 = load i8, ptr %m4, align 1
   %t52 = icmp ne i8 %t53, 0
+  store i8 0, ptr %m4, align 1
   %t54 = and i1 %t52, %t49
   %t55 = xor i1 %t49, true
   %t56 = and i1 %t52, %t55
@@ -244,6 +246,7 @@ L2:
   %t32 = icmp ult i64 %t31, 4
   %t36 = load i8, ptr %m2, align 1
   %t35 = icmp ne i8 %t36, 0
+  store i8 0, ptr %m2, align 1
   %t37 = and i1 %t35, %t32
   %t38 = xor i1 %t32, true
   %t39 = and i1 %t35, %t38

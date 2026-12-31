@@ -1,0 +1,21 @@
+// The third lambda stands in the initializer of a variable of the second one's body, which stands in that of the first one's: it is named with
+// the variable of the namespace, not with the one of the body.
+template<class T> int uid() {
+    static int mine = 0;
+    return ++mine;
+}
+template<class T> int uid_of(const T&) { return uid<T>(); }
+
+int b = [](auto v) mutable {
+    int a = [](auto f) { return f.template operator()<int, char>(1) * 7 + f.template operator()<char, long long>('a'); }([&]<class T5, class... U5>(int w) {
+        int a = [](auto f) { return f.template operator()<1>() * 7 + f.template operator()<2>(); }([]<int N>() {
+            auto loc = [](int z) { return z + 8; };
+            return loc(1) + uid_of(loc) * 1000;
+        });
+        int b = [](auto f) { return f(1, 2) * 7 + f(2LL); }([](auto... p) { return static_cast<int>(sizeof...(p)); });
+        return a * 3 + b;
+    });
+    return a * 3;
+}(2LL);
+
+int run() { return b % 251; }

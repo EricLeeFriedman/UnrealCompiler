@@ -177,6 +177,7 @@ L15:
   %t42 = icmp ult i64 %t41, 12
   %t46 = load i8, ptr %m7, align 1
   %t45 = icmp ne i8 %t46, 0
+  store i8 0, ptr %m7, align 1
   %t47 = and i1 %t45, %t42
   %t48 = xor i1 %t42, true
   %t49 = and i1 %t45, %t48
@@ -210,6 +211,7 @@ L20:
   %t59 = icmp ult i64 %t58, 12
   %t63 = load i8, ptr %m11, align 1
   %t62 = icmp ne i8 %t63, 0
+  store i8 0, ptr %m11, align 1
   %t64 = and i1 %t62, %t59
   %t65 = xor i1 %t59, true
   %t66 = and i1 %t62, %t65

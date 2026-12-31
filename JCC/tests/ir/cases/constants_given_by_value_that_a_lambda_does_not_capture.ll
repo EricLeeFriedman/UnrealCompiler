@@ -446,7 +446,7 @@ L0:
   ret i32 %t2
 }
 
-define internal i32 @"lambda.19"(ptr %closure, i1 zeroext %a0) {
+define internal i32 @"lambda.20"(ptr %closure, i1 zeroext %a0) {
 L0:
   %v114 = alloca i8, align 1
   %t0 = zext i1 %a0 to i8
@@ -458,7 +458,7 @@ L0:
   ret i32 %t4
 }
 
-define internal i32 @"lambda.20"(ptr %closure) {
+define internal i32 @"lambda.19"(ptr %closure) {
 L0:
   %v113 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -481,7 +481,7 @@ L0:
   store i8 %t0, ptr %v112, align 1
   call void @llvm.memset.p0.i64(ptr align 8 %v113, i8 0, i64 8, i1 false)
   store ptr null, ptr %v113, align 8
-  store ptr @"lambda.19.invoke", ptr %v113, align 8
+  store ptr @"lambda.20.invoke", ptr %v113, align 8
   store ptr %v113, ptr %m2, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m1, ptr align 8 %m2, i64 8, i1 false)
   %t1 = load i64, ptr %m1, align 8
@@ -1231,7 +1231,7 @@ define linkonce_odr dso_local i32 @"??$Z@V<lambda_2>@?1??b5@@YAHXZ@@@YAHV<lambda
 L0:
   %v12 = alloca [8 x i8], align 8
   store i64 %a0, ptr %v12, align 8
-  %t0 = call i32 @"lambda.20"(ptr %v12)
+  %t0 = call i32 @"lambda.19"(ptr %v12)
   %t1 = mul nsw i32 %t0, 1000
   %t2 = trunc i64 8 to i32
   %t3 = add nsw i32 %t1, %t2
@@ -1816,9 +1816,9 @@ L0:
   ret void
 }
 
-define internal i32 @"lambda.19.invoke"(i1 zeroext %a0) {
+define internal i32 @"lambda.20.invoke"(i1 zeroext %a0) {
 L0:
-  %r = call i32 @"lambda.19"(ptr null, i1 zeroext %a0)
+  %r = call i32 @"lambda.20"(ptr null, i1 zeroext %a0)
   ret i32 %r
 }
 

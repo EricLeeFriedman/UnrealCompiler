@@ -573,13 +573,14 @@ bool needs_rewrite(Sema* s, u32 list, QualType type, Env env) {
     return has_designator(s->p, list) || elides_braces(s, list, type) || has_excess(s, list, type, 0);
 }
 
-// Whether `list`, of a struct or union of `type`, may leave out the braces of a member that is an aggregate.
+// Whether `list`, of a struct or union of `type`, may leave out the braces of a member that is an aggregate, or of one in it.
 bool elides_member_braces(Sema* s, u32 list, QualType type) {
     const Parser* p = s->p;
     const u32 only = p->nodes.data[list].first;
     if (only == 0 || type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return false;
     for (u32 item = only; item != 0; item = p->nodes.data[item].next) {
-        if (p->nodes.data[unparen(p, item)].kind != NodeKind::InitList) return true;
+        const Node& n = p->nodes.data[unparen(p, item)];
+        if (n.kind != NodeKind::InitList || n.first != 0) return true;
     }
     return false;
 }

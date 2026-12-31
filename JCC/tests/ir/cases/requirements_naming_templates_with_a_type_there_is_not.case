@@ -1,0 +1,16 @@
+// "requires { t<typename T::x>; }", in parentheses, with "&", called, or a member of an object: false where T has no x, whatever the
+// template does with its parameter. (A "<" after what is no template compares.)
+template<class T> void t() {}
+struct S { template<class T> void m(); template<class T> static int s(int); };
+struct X { using x = int; static const int v = 3; operator int(); };
+template<class T> concept named = requires { t<typename T::x>; };
+template<class T> concept in_parentheses = requires { (t<typename T::x>); };
+template<class T> concept address = requires { &t<typename T::x>; };
+template<class T> concept called = requires { t<typename T::x>(); };
+template<class T> concept called_in_parentheses = requires { (t<typename T::x>)(); };
+template<class T> concept of_an_object = requires(S x, S* p) { x.m<typename T::x>(); p->s<typename T::x>(1); };
+template<class T> concept compares = requires(T a) { a < T::v; };
+template<class T> int all() {
+    return named<T> + in_parentheses<T> * 2 + address<T> * 4 + called<T> * 8 + called_in_parentheses<T> * 16 + of_an_object<T> * 32 + compares<T> * 64;
+}
+int run() { return all<X>() * 1000 + all<int>() * 10 + compares<X*>; }

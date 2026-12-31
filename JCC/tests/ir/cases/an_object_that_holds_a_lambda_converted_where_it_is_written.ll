@@ -40,8 +40,8 @@ define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [8 x i8], align 8
-  %m2 = alloca [8 x i8], align 8
-  %m3 = alloca [16 x i8], align 8
+  %m2 = alloca [16 x i8], align 8
+  %m3 = alloca [8 x i8], align 8
   %v56 = alloca i32, align 4
   %v57 = alloca [24 x i8], align 8
   %v59 = alloca [4 x i8], align 4
@@ -49,9 +49,9 @@ L0:
   store ptr %v56, ptr %m1, align 8
   call void @"??$holds@V<lambda_1>@?1??run@@YAHXZ@@@YA?AU?$Holds@V<lambda_1>@?1??run@@YAHXZ@@@$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr sret([8 x i8]) align 8 %m0, ptr %m1)
   call void @"??B?$Holds@V<lambda_1>@?1??run@@YAHXZ@@@QEHAA?AUAny@@XZ"(ptr %m0, ptr sret([24 x i8]) align 8 %v57)
-  store ptr %v56, ptr %m2, align 8
-  call void @"??$derived@V<lambda_2>@?1??run@@YAHXZ@@@YA?AU?$Derived@V<lambda_2>@?1??run@@YAHXZ@@@$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr sret([16 x i8]) align 8 %m3, ptr %m2)
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v59, ptr align 4 %m3, i64 4, i1 false)
+  store ptr %v56, ptr %m3, align 8
+  call void @"??$derived@V<lambda_2>@?1??run@@YAHXZ@@@YA?AU?$Derived@V<lambda_2>@?1??run@@YAHXZ@@@$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr sret([16 x i8]) align 8 %m2, ptr %m3)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v59, ptr align 4 %m2, i64 4, i1 false)
   %t0 = load ptr, ptr %v57, align 8
   %t1 = call i32 %t0(i32 1)
   %t2 = load i32, ptr %v59, align 4

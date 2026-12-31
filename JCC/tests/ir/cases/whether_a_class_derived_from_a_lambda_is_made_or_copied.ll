@@ -1,12 +1,12 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal i32 @"lambda.0"(ptr %closure) {
+define internal i32 @"lambda.3"(ptr %closure) {
 L0:
   ret i32 1
 }
 
-define internal i32 @"lambda.1"(ptr %closure) {
+define internal i32 @"lambda.0"(ptr %closure) {
 L0:
   %v58 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -16,7 +16,7 @@ L0:
   ret i32 %t1
 }
 
-define internal i32 @"lambda.2"(ptr %closure) {
+define internal i32 @"lambda.1"(ptr %closure) {
 L0:
   %v58 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -27,7 +27,7 @@ L0:
   ret i32 %t1
 }
 
-define internal i32 @"lambda.3"(ptr %closure) {
+define internal i32 @"lambda.2"(ptr %closure) {
 L0:
   %v59 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0

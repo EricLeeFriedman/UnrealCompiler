@@ -98,7 +98,7 @@ def prog(R):
             st="static constexpr" if R.random()<.5 else "static"
             if st=="static": d=d.replace("const ","")
             s=f'{st} {d} {bl}{init if src!="o" else " = "+(m if not arr else "o")}; {show}'
-        elif f<.93: s=f'{make} {decl} auto g = [&]() -> decltype({R.choice([x,"("+x+")"])}) {{ return {R.choice([x,"static_cast<decltype("+x+")&&>("+x+")"])}; }}; printf("%d ", ty<decltype(g())>); {"auto&& z = g(); SHOW(z);"} {show}'
+        elif f<.93: s=f'{make} {decl} auto g = [&]() -> decltype({R.choice([x,"("+x+")"])}) {{ return {R.choice([x,"static_cast<decltype("+x+")&&>("+x+")"])}; }}; printf("%d ", ty<decltype(g())>); {"g();" if any(" : " in l for l in L if l.startswith(("struct", "template <class Z> struct"))) else "auto&& z = g(); SHOW(z);"} {show}'  # (a const reference to a bit-field is to a temporary that has ended)
         else: s=f'{make} {decl} {{ auto {x} = val({names[0]}) + 1; SHOW({x}); }} struct W {{ decltype({x}) q; }}; printf("%d ", (int)sizeof(W)); auto w = {x}; SHOW(w); {show}'
         body.append(f'void f{q}() {{ {{ {s} }} printf("|\\n"); }}')
     return L,body

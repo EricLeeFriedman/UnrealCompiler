@@ -14,9 +14,9 @@ L0:
   store i64 %t1, ptr %v14, align 8
   %t2 = sext i32 10 to i64
   %t3 = atomicrmw nand ptr %v14, i64 %t2 seq_cst, align 8
-  %t4 = and i64 %t3, %t2
-  %t5 = xor i64 %t4, -1
-  store i64 %t5, ptr %v15, align 8
+  %t5 = and i64 %t3, %t2
+  %t4 = xor i64 %t5, -1
+  store i64 %t4, ptr %v15, align 8
   %t6 = load i32, ptr %v13, align 4
   %t7 = mul nsw i32 %t6, 31
   %t8 = load i32, ptr %v12, align 4

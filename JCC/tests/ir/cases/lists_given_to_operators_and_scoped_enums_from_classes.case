@@ -1,0 +1,41 @@
+// Compound assignments, indexes and calls of objects given a list in braces, and "K(x)" of a scoped enumeration by an explicit
+// conversion function, also where a template asks whether they are valid.
+enum class K { k, l };
+enum E { A, B };
+struct P { int a, b; };
+struct From { explicit operator K() const { return K::l; } };
+struct Refused { operator E() = delete; };
+struct Q {
+    int k = 0;
+    Q& operator+=(P p) { k = p.a * 10 + p.b; return *this; }
+    Q& operator+=(int i) { k = i; return *this; }
+    int operator[](P p) const { return p.a + p.b; }
+    int operator()(P p, int more = 1) const { return p.b * more; }
+};
+static E& operator+=(E& e, P p) { e = E(p.a + p.b); return e; }
+template <class T> static int added(T a) { if constexpr (requires { a += {}; }) return 1; else return 2; }
+template <class T> static int indexed(T a) { if constexpr (requires { a[{1, 2}]; }) return 1; else return 2; }
+template <class T> static int made(T a) { if constexpr (requires { K(a); }) return int(K(a)) + 3; else return 5; }
+template <class T> static void take(T);
+template <class T> static int taken(T a) { if constexpr (requires { take<int>(a); }) return 7; else return 8; }
+constexpr int folded(int k) { int i = 5; i += {3}; i *= {}; i -= {k}; double d = 1; d /= {4}; return i * 100 + (d == 0.25); }
+int run() {
+    int i = 5;
+    i += {3};
+    i <<= {2};
+    double d = 1.5;
+    d += {};
+    d -= {2};
+    unsigned char c = 250;
+    c += {10};
+    E e = A;
+    e += {1, 2};
+    Q q;
+    q += {3, 4};
+    int r = q.k;
+    q += {5};
+    int* p = &i;
+    constexpr int known = folded(4);
+    r = r * 3 + q.k + q[{5, 6}] * 7 + q({7, 8}) + q({7, 9}, 2) + i + int(d * 10) + c + e * 11 + known;
+    return r + added(i) + added(p) * 2 + added(q) * 4 + indexed(p) * 8 + indexed(q) * 16 + made(From{}) * 32 + made(Refused{}) * 64 + taken(Refused{}) * 128;
+}

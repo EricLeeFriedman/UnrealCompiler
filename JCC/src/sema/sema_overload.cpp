@@ -10813,6 +10813,10 @@ bool conversion_binds_better(Sema* s, QualType cls, u32 a, u32 a_inst, u32 b, u3
 }
 
 int class_scalar_conversion_to(Sema* s, const Expr& object, QualType to) {
+    // (To a scoped enumeration, only by a conversion function to itself.)
+    const Type wanted = canonical_type(s, to);
+    Expr value = {};
+    if (wanted.kind == TypeKind::Enum && expr_is_scoped_enum(s, wanted)) return class_makes_value(s, object, to, true, &value);
     u32 fn = 0;
     u32 inst = 0;
     bool by_closure = false;
@@ -11629,7 +11633,8 @@ int closure_is_base(Sema* s, const Type& cls, QualType closure) {
     return d > 0 ? 1 : d == -1 ? 0 : -1;
 }
 
-bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct) {
+// class_conversion_tied, and *chosen the one that is best, where none is tied with it (its `decl` 0 where that is not told).
+static bool conversion_tied(Sema* s, const Expr& object, QualType to, bool direct, ConversionFound* chosen) {
     const Type c = canonical_type(s, object.type);
     const u32 quals = qt_quals(canonical(s, object.type));
     if (c.kind != TypeKind::Record) return false;
@@ -11639,13 +11644,18 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
     if (value.kind != TypeKind::Builtin && value.kind != TypeKind::Enum && value.kind != TypeKind::Pointer) return false;
     ConversionFound found[kConversionsKept] = {};
     u32 count = 0;
-    if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) return !refers && conversions_with_template_tied(s, object, to, direct);
+    if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) {
+        // (One that is deleted is chosen among the others all the same.)
+        count = 0;
+        if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count, true))
+            return !refers && conversions_with_template_tied(s, object, to, direct);
+    }
     // (A reference that none gives an object of its type for is bound to a value made of it, "const long long& r = a;".)
     bool binds = false;
     if (refers) {
         const QualType held = canonical(s, wanted.a);
         for (u32 i = 0; i < count; ++i) {
-            if (!takes_object(found[i], quals, object.category)) continue;
+            if ((found[i].is_explicit && !direct) || !takes_object(found[i], quals, object.category)) continue;
             const Expr given = expr_of_declared(s, found[i].target, false);
             if (given.type == 0) return false;
             binds = binds || ((canonical(s, given.type) ^ held) & ~kQualMask) == 0;
@@ -11709,9 +11719,17 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
             if (order == 0 && after[i].to_void && after[j].to_void) order = nearer_to_void(s, found[i].target, found[j].target);
             best = order < 0;
         }
-        if (best) return found[i].repeated;
+        if (best) {
+            *chosen = found[i];
+            return found[i].repeated;
+        }
     }
     return true;
+}
+
+bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct) {
+    ConversionFound chosen = {};
+    return conversion_tied(s, object, to, direct, &chosen);
 }
 
 u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to) {
@@ -12295,17 +12313,20 @@ u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too,
     if (maker == 0) {
         if (oc.kind != TypeKind::Record) return 0;
         // (To a number, an enumeration or a pointer, by two conversion functions that are equally good.)
-        if (tc.kind != TypeKind::Record && class_conversion_tied(s, value, to, explicit_too)) {
+        ConversionFound chosen = {};
+        if (tc.kind != TypeKind::Record && conversion_tied(s, value, to, explicit_too, &chosen)) {
             *ambiguous = true;
             return 0;
         }
-        if (class_conversion_deleted(s, object, target, explicit_too)) {
+        if (chosen.decl == 0 && class_conversion_deleted(s, object, target, explicit_too)) {
             *deleted = true;
             return 0;
         }
         u32 inst = 0;
         const QualType given = type_reference(s, object, value.category != kLvalue);
-        if (tc.kind == TypeKind::Record) {
+        if (chosen.decl != 0) {
+            maker = chosen.decl;
+        } else if (tc.kind == TypeKind::Record) {
             maker = class_converter(s, given, target, &inst, explicit_too, Bound::Value);
         } else {
             maker = class_conversion_to(s, given, target, &inst, explicit_too);

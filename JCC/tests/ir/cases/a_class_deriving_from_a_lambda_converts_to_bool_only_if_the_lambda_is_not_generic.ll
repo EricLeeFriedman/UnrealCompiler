@@ -1,14 +1,14 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal void @"lambda.1"(ptr %closure, i32 %a0) {
+define internal void @"lambda.2"(ptr %closure, i32 %a0) {
 L0:
   %v55 = alloca i32, align 4
   store i32 %a0, ptr %v55, align 4
   ret void
 }
 
-define internal void @"lambda.2"(ptr %closure, i32 %a0) {
+define internal void @"lambda.0"(ptr %closure, i32 %a0) {
 L0:
   %v53 = alloca ptr, align 8
   %v56 = alloca i32, align 4

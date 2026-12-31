@@ -352,7 +352,7 @@ static bool attribute_arithmetic(Sema* s, u32* at, u32 end, Env env, u64* out, u
 }
 
 // The vector_size / ext_vector_type attribute among [first, end), in bytes or elements.
-static bool read_vector_attribute(Sema* s, u32 first, u32 end, Env env, u32* size, bool* elements) {
+static bool read_vector_attribute(Sema* s, u32 first, u32 end, Env env, u32* size, bool* elements, u32* dependent_on = nullptr) {
     for (u32 t = first; t + 3 < end; ++t) {
         bool bytes = text_is(s, t, "vector_size") || text_is(s, t, "__vector_size__");
         bool count = text_is(s, t, "ext_vector_type") || text_is(s, t, "__ext_vector_type__");
@@ -365,13 +365,27 @@ static bool read_vector_attribute(Sema* s, u32 first, u32 end, Env env, u32* siz
             Value v = {};
             Why reason = Why::None;
             if (!eval_number_node(s, *operand, env, &v, &reason)) {
+                // ("ext_vector_type(N)", N a template parameter alone: what a pattern matches.)
+                const Node& n = s->p->nodes.data[*operand];
+                if (dependent_on != nullptr && reason == Why::Dependent && n.kind == NodeKind::Name && n.ref != 0 && s->p->decls.data[n.ref].kind == DeclKind::TemplateValueParam) {
+                    u32 param = n.ref;
+                    TArg bound = {};
+                    if (env.inst != 0 && find_binding(s, env.inst, param, &bound) && bound.kind == ArgKind::ValueParam) param = static_cast<u32>(bound.value);
+                    *dependent_on = param;
+                }
                 *size = 0;
                 *elements = count;
                 return true;
             }
             value = v.bits;
         } else if (!attribute_arithmetic(s, &at, end, env, &value, 0) || at >= end || !tok_is(s, at, Tok::RParen)) {
-            return false;
+            // ("T __attribute__((ext_vector_type(N)))" in a template argument, which the parser read no operand of.)
+            const u32 param = t + 3 < end && tok_is(s, t + 3, Tok::RParen) ? s->p->tok_ref.data[t + 2] : 0;
+            if (dependent_on == nullptr || param == 0 || s->p->decls.data[param].kind != DeclKind::TemplateValueParam) return false;
+            *dependent_on = param;
+            *size = 0;
+            *elements = count;
+            return true;
         }
         *size = static_cast<u32>(value);
         *elements = count;
@@ -2340,8 +2354,13 @@ QualType read_parameter(Reader* r, u32 start, u32 stop, bool* expands) {
         u32 size = 0;
         bool elements = false;
         bool plain = !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Builtin && canonical_type(s, type).builtin != Builtin::Void;
-        if (read_vector_attribute(s, start, stop, r->env, &size, &elements) && !plain) return type_unresolved(s, Why::Syntax, start);
-        if (plain && read_vector_attribute(s, start, stop, r->env, &size, &elements)) {
+        u32 count_param = 0;
+        const bool written = read_vector_attribute(s, start, stop, r->env, &size, &elements, &count_param);
+        if (written && count_param != 0) {
+            type = type_dependent_vector(s, type, count_param, !elements);
+        } else if (written && !plain) {
+            return type_unresolved(s, Why::Syntax, start);
+        } else if (written) {
             u32 bytes = size;
             if (elements) {
                 u64 element = 0;
@@ -2918,9 +2937,17 @@ QualType read_type_id(Sema* s, u32 first, u32 end, Env env) {
     // (GNU's "(__attribute__((vector_size(16))) float){...}": a vector of the type.)
     u32 vector_size = 0;
     bool elements = false;
-    if (!is_unresolved(s, spec) && canonical_type(s, spec).kind == TypeKind::Builtin && read_vector_attribute(s, first, r.pos, env, &vector_size, &elements) && !elements &&
-        vector_size != 0) {
-        spec = type_vector(s, spec, vector_size);
+    u32 count_param = 0;
+    // (Written before the type, or after it: "T __attribute__((ext_vector_type(N)))".)
+    if (read_vector_attribute(s, first, r.pos, env, &vector_size, &elements, &count_param) || read_vector_attribute(s, r.pos, end, env, &vector_size, &elements, &count_param)) {
+        if (count_param != 0) {
+            spec = type_dependent_vector(s, spec, count_param, !elements);
+        } else if (!is_unresolved(s, spec) && canonical_type(s, spec).kind == TypeKind::Builtin && vector_size != 0) {
+            u64 element = 1;
+            u32 align = 0;
+            Why why = Why::None;
+            if (!elements || sema_size_align(s, spec, &element, &align, &why)) spec = type_vector(s, spec, static_cast<u32>((elements ? element : 1) * vector_size));
+        }
     }
     bool named = false;
     spec = apply_mode_attribute(s, first, r.pos, spec);
@@ -3478,17 +3505,25 @@ static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written) 
                 result = apply_mode_attribute(s, syntax->spec_first, syntax->spec_end, result);
                 result = apply_mode_attribute(s, syntax->decl_first, syntax->decl_end, result);
                 if (alias_end != 0) result = apply_mode_attribute(s, d.tok + 1, alias_end, result);
-                if (read_vector_attribute(s, syntax->spec_first, syntax->spec_end, env, &size, &elements) ||
-                    read_vector_attribute(s, syntax->decl_first, syntax->decl_end, env, &size, &elements) ||
-                    (alias_end != 0 && read_vector_attribute(s, d.tok + 1, alias_end, env, &size, &elements))) {
-                    u32 bytes = size;
-                    if (elements) {
-                        u64 element = 0;
-                        u32 element_align = 0;
-                        Why why = Why::None;
-                        bytes = sema_size_align(s, result, &element, &element_align, &why) ? static_cast<u32>(element * size) : 0;
+                // (Not one among the arguments of the specialization declared, "int sz<T __attribute__((ext_vector_type(N)))> = N;".)
+                const u32 named_args_end = d.tok != 0 && tok_is(s, d.tok + 1, Tok::Less) ? skip_template_args(s, d.tok + 1) : 0;
+                u32 count_param = 0;
+                if (read_vector_attribute(s, syntax->spec_first, syntax->spec_end, env, &size, &elements, &count_param) ||
+                    read_vector_attribute(s, syntax->decl_first, named_args_end == 0 ? syntax->decl_end : d.tok, env, &size, &elements, &count_param) ||
+                    (named_args_end != 0 && read_vector_attribute(s, named_args_end, syntax->decl_end, env, &size, &elements, &count_param)) ||
+                    (alias_end != 0 && read_vector_attribute(s, d.tok + 1, alias_end, env, &size, &elements, &count_param))) {
+                    if (count_param != 0) {
+                        result = type_dependent_vector(s, result, count_param, !elements);
+                    } else {
+                        u32 bytes = size;
+                        if (elements) {
+                            u64 element = 0;
+                            u32 element_align = 0;
+                            Why why = Why::None;
+                            bytes = sema_size_align(s, result, &element, &element_align, &why) ? static_cast<u32>(element * size) : 0;
+                        }
+                        result = bytes != 0 ? type_vector(s, result, bytes) : type_unresolved(s, Why::Syntax, d.tok);
                     }
-                    result = bytes != 0 ? type_vector(s, result, bytes) : type_unresolved(s, Why::Syntax, d.tok);
                 }
             }
             if (d.kind == DeclKind::Function && !p->lang_c && result != 0 && !is_unresolved(s, result)) {

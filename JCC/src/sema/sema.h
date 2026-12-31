@@ -59,6 +59,8 @@ enum class TypeKind : u8 {
                     // call of that one), or 0. Nothing is known of it but how it is called.
     Complex,        // C's "_Complex T": a: T, a floating (or GNU's integer) type. Two of T, the
                     // real part first.
+    DependentVector,  // a: the element, b: the template parameter that says how many elements (with kTypeCountsBytes: bytes):
+                      // "__attribute__((ext_vector_type(N)))", deduced from a vector
 };
 
 enum class Builtin : u8 {
@@ -69,6 +71,7 @@ enum class Builtin : u8 {
 
 enum : u16 {
     kTypeIncomplete = 1 << 0,  // Array: no bound
+    kTypeCountsBytes = 1 << 0,  // DependentVector: of "vector_size(N)"
     kTypeVariadic = 1 << 1,    // Function
     kTypeConst = 1 << 2,       // Function: a const member function
     kTypeVolatile = 1 << 3,

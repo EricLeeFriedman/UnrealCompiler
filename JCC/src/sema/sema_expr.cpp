@@ -21425,11 +21425,13 @@ static bool array_of_abstract_class(Sema* s, u32 decl) {
         return false;
     QualType type = decl_type(s, decl, 0);
     bool behind = d.kind == DeclKind::Typedef;
+    // (Not an attribute, "I& Session [[msvc::lifetimebound]]".)
+    const bool array_parameter = d.kind == DeclKind::Param && tok_is(s, d.tok + 1, Tok::LSquare) && !tok_is(s, d.tok + 2, Tok::LSquare);
     for (u32 steps = 0; type != 0 && !is_unresolved(s, type) && steps < 16; ++steps) {
         const Type t = canonical_type(s, type);
         if (t.kind == TypeKind::Pointer || t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef) {
-            behind = behind || t.kind != TypeKind::Pointer || !(d.kind == DeclKind::Param && steps == 0 && tok_is(s, d.tok + 1, Tok::LSquare));
-            if (d.kind == DeclKind::Param && steps == 0 && tok_is(s, d.tok + 1, Tok::LSquare)) {
+            behind = behind || t.kind != TypeKind::Pointer || !(array_parameter && steps == 0);
+            if (array_parameter && steps == 0) {
                 const Type element = canonical_type(s, t.a);
                 if (element.kind == TypeKind::Record && abstract_by_now(s, t.a, d)) return true;
             }
@@ -45648,7 +45650,7 @@ static void check_c_declaration(Sema* s, u32 decl) {
         if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record && c_still_incomplete(s, canonical_type(s, type).a, decl)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteObject);
     }
     // ("void f(struct s z[])" where "struct s" is never defined, "void g(void l[])": an array's elements have a size.)
-    if (d.kind == DeclKind::Param && tok_is(s, d.tok + 1, Tok::LSquare)) {
+    if (d.kind == DeclKind::Param && tok_is(s, d.tok + 1, Tok::LSquare) && !tok_is(s, d.tok + 2, Tok::LSquare)) {
         const QualType type = decl_type(s, decl, 0);
         if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Pointer) {
             const QualType element = canonical_type(s, type).a;

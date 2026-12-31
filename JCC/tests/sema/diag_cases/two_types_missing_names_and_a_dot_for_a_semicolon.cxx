@@ -30,3 +30,8 @@ void statements(V& v) {
     V kept = V();
     kept = v;
 }
+template <int N> struct Holder { void use(); Holder(); ~Holder(); operator int(); };
+template <int N> Holder<N>::Holder() {}
+template <int N> Holder<N>::~Holder() {}
+template <int N> Holder<N>::operator int() { return N; }
+template <int N> Holder<N>::use() {}  // error

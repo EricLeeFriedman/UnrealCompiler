@@ -20349,7 +20349,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         // (Not a reserved name, "__add_rvalue_reference(T) f()": a type trait this parser does not know is read as a function.)
         Str name = d.name < kNameSpecial ? ident_text(s, d.name) : Str{};
         bool reserved = name.len >= 2 && name.data[0] == '_' && name.data[1] == '_';
-        if (x != nullptr && (x->extra & kSyntaxNoType) && !reserved && !(p->scopes.data[d.scope].flags & kScopeTemplated)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionWithoutType);
+        if (x != nullptr && (x->extra & kSyntaxNoType) && !reserved) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FunctionWithoutType);
     }
     bool is_class = d.kind == DeclKind::Class;
     bool is_function = d.kind == DeclKind::Function;

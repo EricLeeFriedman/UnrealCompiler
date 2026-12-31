@@ -695,6 +695,11 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
 
         // "Ts...[N]" (C++26): a type of a pack, which is the whole name's component. The index is kept at its "[".
         bool indexed = false;
+        // ("this->Ts...[1]::b": what follows "->" is not looked up, a pack's name before an index is.)
+        if (decl == 0 && (mode & kNameMember) && !qualified && at(p, Tok::Ellipsis) && peek(p).kind == Tok::LSquare) {
+            decl = lookup_unqualified(p, name);
+            if (decl != 0) p->tok_ref.data[p->pos - 1] = decl;
+        }
         if (decl != 0 && at(p, Tok::Ellipsis) && peek(p).kind == Tok::LSquare && p->decls.data[decl].kind == DeclKind::TemplateTypeParam && (p->decls.data[decl].flags & kDeclPack)) {
             bump(p);
             const u32 open = p->pos;

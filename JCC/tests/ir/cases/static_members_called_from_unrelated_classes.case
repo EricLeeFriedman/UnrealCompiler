@@ -1,0 +1,134 @@
+// A::m(0) in a member function of a class that is no A: the functions that need an object are left out, as *this is
+// none, and the static one is called, though another takes the argument better.
+namespace n0 {
+struct A { int v; template <class T0> constexpr int m(T0 p0) const { return 100; } static constexpr int m(...) { return 400; } };
+template <class T> struct S3 { T t; template <class U> constexpr int call(U u) const { if constexpr (requires { T::m(0); }) return T::m(0); else return -1; } };
+int run() { return S3<A>{A{0}}.call(short(1)); }
+}
+namespace n1 {
+struct A { int v; constexpr int m(int p0) const { return 100; } static constexpr int m(...) { return 400; } };
+template <class T> struct S3 { T t; template <class U> constexpr int call(U u) const { if constexpr (requires { T::m(u); }) return T::m(u); else return -1; } };
+int run() { return S3<A>{A{0}}.call(0); }
+}
+namespace n2 {
+struct A { int v; template <class T0> constexpr int m(T0 p0) const { return 100; } static constexpr int m(...) { return 400; } };
+template <class T> struct S3 { T t; template <class U> constexpr int call(U u) const { return T::m(0); } };
+int run() { return S3<A>{A{0}}.call(short(1)); }
+}
+namespace n3 {
+struct A { int v; template <class T0> constexpr int m(T0 p0) const { return 100; } static constexpr int m(...) { return 400; } };
+struct S3 { A t; constexpr int call(int u) const { return A::m(0); } };
+int run() { return S3{A{0}}.call(short(1)); }
+}
+namespace n4 {
+struct A { int v; template <class T0> constexpr int m(T0 p0) const { return 100; } constexpr int m(long long) const { return 5; } static constexpr int m(...) { return 400; } };
+template <class T> struct S3 { T t; template <class U> constexpr int call(U u) const { if constexpr (requires { T::m(0); }) return T::m(0); else return -1; } };
+int run() { return S3<A>{A{0}}.call(short(1)); }
+}
+namespace n5 {
+struct A { int v; template <class T0> constexpr int m(T0 p0) { return 100; } static constexpr int m(...) { return 400; } };
+template <class T> struct S3 { T t; template <class U> constexpr int call(U u) const { if constexpr (requires { T::m(0); }) return T::m(0); else return -1; } };
+int run() { return S3<A>{A{0}}.call(short(1)); }
+}
+namespace n6 {
+struct A { int v; template <class T0> constexpr int m(T0 p0) const { return 100; } static constexpr int m(...) { return 400; } };
+struct S3 { int call() { return [&] { return A::m(0); }(); } int c2() { return [] { return A::m(0) + 1; }(); } };
+int run() { return S3{}.call() * 1000 + S3{}.c2(); }
+}
+namespace n7 {
+struct A { int v; int m(int) const { return 100; } static int m(...) { return 400; } };
+struct B : A { int call() { return A::m(0); } };
+struct D : A { struct I { int c() { return A::m(0); } }; };
+int run() { return B{}.call() * 1000 + D::I{}.c(); }
+}
+namespace n8 {
+struct A { int v; int m(int) const { return 100; } static int m(...) { return 400; } };
+struct C : A { using A::m; struct I { int c() { return m(0); } int d() { return C::m(0); } }; };
+int run() { return C::I{}.c() + C::I{}.d(); }
+}
+namespace n9 {
+struct A { int v; int m(int) const { return 100; } static int m(...) { return 400; } };
+template <class T> struct C : T { int c() { return A::m(0); } int d() { return T::m(0); } };
+int run() { return C<A>{}.c() + C<A>{}.d(); }
+}
+namespace n10 {
+struct A { int v; int m(int) const { return 100; } static int m(...) { return 400; } };
+template <class T> struct C : private T { int c() { return T::m(0); } };
+int run() { return C<A>{}.c(); }
+}
+namespace n11 {
+struct A { int v; int m(int) const { return 100; } static int m(...) { return 400; } };
+template <class T> struct C { int x; C() : x(T::m(0)) {} ~C() { x = T::m(0); } operator int() { return T::m(0); } };
+int run() { C<A> c; return c.x + int(c); }
+}
+namespace n12 {
+struct A { int v; int m(int) const { return 100; } static int m(...) { return 400; } };
+template <class T> struct C { static int c() { return requires { T::m(0); }; } int d() { return requires { T::m(0); }; } };
+int run() { return C<A>::c() * 10 + C<A>{}.d(); }
+}
+namespace n13 {
+struct A { int v; int m(int) const { return 100; } static int m(...) { return 400; } };
+struct S3 { int call() { struct L { int g() { return A::m(0); } }; return L{}.g(); } };
+int run() { return S3{}.call(); }
+}
+namespace n14 {
+struct A { int v; int m(int) const { return 100; } static int m(...) { return 400; } };
+struct S3 { int x = A::m(0); };
+int run() { return S3{}.x; }
+}
+namespace n15 {
+struct A { int v; char m(int) const { return 100; } static int m(...) { return 400; } };
+struct S3 { int f() { decltype(A::m(0)) y = 300; return y; } };
+int run() { return S3{}.f(); }
+}
+namespace n16 {
+template <class T> struct A { int v; int m(int) const { return 100; } static int m(...) { return 400; } };
+struct S3 : A<int> { int f() { return A<char>::m(0) + A<int>::m(1); } };
+int run() { return S3{}.f(); }
+}
+namespace n17 {
+struct A { int v; int m(int) const { return 100; } static int m(...) { return 400; } };
+struct S3 { template<class T> auto f(T t) -> decltype(A::m(t)) { return A::m(t); } };
+int run() { return S3{}.f(0); }
+}
+namespace n18 {
+struct Z { int m(int) const { return 100; } static int m(...) { return 400; } };
+struct A : Z { };
+struct S3 : Z { int f() { return A::m(0); } };
+int run() { return S3{}.f(); }
+}
+namespace n19 {
+struct A { int v; template<class T> int m(int) const { return 100; } template<class T> static int m(...) { return 400; } };
+struct S3 { int f() { return A::m<int>(0); } };
+int run() { return S3{}.f(); }
+}
+namespace n20 {
+struct A { int v; int m(int, int = 0) const { return 100; } static int m(...) { return 400; } int m(long) { return 3; } static int m(short) { return 5; } };
+struct S3 { int f() { return A::m(0L) + A::m(short(1)) + A::m(2); } };
+int run() { return S3{}.f(); }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    h = h * 31 + n6::run();
+    h = h * 31 + n7::run();
+    h = h * 31 + n8::run();
+    h = h * 31 + n9::run();
+    h = h * 31 + n10::run();
+    h = h * 31 + n11::run();
+    h = h * 31 + n12::run();
+    h = h * 31 + n13::run();
+    h = h * 31 + n14::run();
+    h = h * 31 + n15::run();
+    h = h * 31 + n16::run();
+    h = h * 31 + n17::run();
+    h = h * 31 + n18::run();
+    h = h * 31 + n19::run();
+    h = h * 31 + n20::run();
+    return static_cast<int>(h);
+}

@@ -1,0 +1,10 @@
+// "??_D", which ends an object with its virtual bases, says in its name whether the destructor is public, protected or private.
+struct D { virtual ~D(); };
+struct __declspec(dllexport) Open : virtual D { virtual ~Open(); };
+struct __declspec(dllexport) Guarded : virtual D { protected: ~Guarded() override; };
+class __declspec(dllexport) Closed : virtual D { ~Closed() override; };
+Open::~Open() {}
+Guarded::~Guarded() {}
+Closed::~Closed() {}
+D::~D() {}
+int run() { return sizeof(Open) + sizeof(Closed); }

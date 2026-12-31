@@ -1,0 +1,24 @@
+// (A call by a name alone in a template finds by its arguments what is declared after the template too, in a constant as at run time.)
+namespace ctre {
+struct end_ {}; struct ch {};
+template <typename T> constexpr int g(T) noexcept { return 0; }
+constexpr int h(long) { return 0; }
+template <typename R> constexpr int f(R r) noexcept { return g(r); }
+template <typename R> constexpr int k(R r) noexcept { return h(r, 0); }
+template <typename R> constexpr int m(R r) noexcept { return q(r); }
+constexpr int g(end_) noexcept { return 1; }
+template <typename T> constexpr int g(T*) noexcept { return 2; }
+constexpr int q(end_) noexcept { return 3; }
+constexpr int h(end_, int) { return 4; }
+}
+static_assert(ctre::f(ctre::end_()) == 1, "later non-template");
+static_assert(ctre::f(static_cast<ctre::ch*>(nullptr)) == 2, "later more specialized");
+static_assert(ctre::m(ctre::end_()) == 3, "later only");
+static_assert(ctre::k(ctre::end_()) == 4, "later arity");
+int run() {
+    constexpr int a = ctre::f(ctre::end_());
+    constexpr int b = ctre::f(static_cast<ctre::ch*>(nullptr));
+    constexpr int c = ctre::m(ctre::end_());
+    constexpr int d = ctre::k(ctre::end_());
+    return a + b * 10 + c * 100 + d * 1000;
+}

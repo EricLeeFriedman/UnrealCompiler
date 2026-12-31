@@ -216,20 +216,23 @@ L0:
   store ptr %t3, ptr %m0, align 8
   %v28 = alloca double, i64 %t2, align 16
   store i32 1, ptr %v26, align 4
+  %t4 = load i32, ptr %v26, align 4
+  %t5 = add nsw i32 %t4, 2
+  %t6 = sext i32 %t5 to i64
   store ptr null, ptr %v29, align 8
-  %t4 = mul i64 %t2, 8
-  %t5 = trunc i64 %t4 to i32
-  %t6 = trunc i64 8 to i32
-  %t7 = add nsw i32 %t5, %t6
-  %t8 = load i32, ptr %v26, align 4
-  %t9 = add nsw i32 %t7, %t8
-  %t10 = load ptr, ptr %v29, align 8
-  %t11 = icmp eq ptr %t10, null
-  %t12 = zext i1 %t11 to i32
-  %t13 = add nsw i32 %t9, %t12
-  %t14 = load ptr, ptr %m0, align 8
-  call void @llvm.stackrestore.p0(ptr %t14)
-  ret i32 %t13
+  %t7 = mul i64 %t2, 8
+  %t8 = trunc i64 %t7 to i32
+  %t9 = trunc i64 8 to i32
+  %t10 = add nsw i32 %t8, %t9
+  %t11 = load i32, ptr %v26, align 4
+  %t12 = add nsw i32 %t10, %t11
+  %t13 = load ptr, ptr %v29, align 8
+  %t14 = icmp eq ptr %t13, null
+  %t15 = zext i1 %t14 to i32
+  %t16 = add nsw i32 %t12, %t15
+  %t17 = load ptr, ptr %m0, align 8
+  call void @llvm.stackrestore.p0(ptr %t17)
+  ret i32 %t16
 }
 
 declare ptr @llvm.stacksave.p0()

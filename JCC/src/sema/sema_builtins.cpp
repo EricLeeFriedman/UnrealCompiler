@@ -12,7 +12,11 @@ namespace {
 
 enum class Takes : u8 {
     Any,
-    Pointer,       // a pointer, an array, a function or a null constant
+    // Those the builtin declares a type for: whatever converts to it, a class by its conversion function too.
+    ToPointer,     // "const void*"
+    ToInteger,     // a whole number's
+    ToDouble,      // "double"
+    // Those checked by their own kind.
     RealPointer,   // the same, but not "0"
     Integer,       // a whole number or an enumeration
     Arithmetic,    // a number
@@ -42,7 +46,9 @@ struct Row {
 };
 
 constexpr Arg kAny = {Takes::Any, 0, 0};
-constexpr Arg kPtr = {Takes::Pointer, 0, 0};
+constexpr Arg kPtr = {Takes::ToPointer, 0, 0};
+constexpr Arg kToInt = {Takes::ToInteger, 0, 0};
+constexpr Arg kToDouble = {Takes::ToDouble, 0, 0};
 constexpr Arg kRealPtr = {Takes::RealPointer, 0, 0};
 constexpr Arg kInt = {Takes::Integer, 0, 0};
 constexpr Arg kNum = {Takes::Arithmetic, 0, 0};
@@ -57,9 +63,9 @@ constexpr Row kRows[] = {
     {"prefetch", 1, 3, {kPtr, {Takes::Constant, 0, 1}, {Takes::Constant, 0, 3}}},
     {"return_address", 1, 1, {{Takes::Constant, 0, 0xFFFF}}},
     {"frame_address", 1, 1, {{Takes::Constant, 0, 0xFFFF}}},
-    {"alloca_with_align", 2, 2, {kInt, {Takes::Alignment, 8, 0x80000000u}}},
-    {"alloca_with_align_uninitialized", 2, 2, {kInt, {Takes::Alignment, 8, 0x80000000u}}},
-    {"assume_aligned", 2, 3, {kRealPtr, {Takes::Alignment, 1, ~u64{0}}, kInt}},
+    {"alloca_with_align", 2, 2, {kToInt, {Takes::Alignment, 8, 0x80000000u}}},
+    {"alloca_with_align_uninitialized", 2, 2, {kToInt, {Takes::Alignment, 8, 0x80000000u}}},
+    {"assume_aligned", 2, 3, {kRealPtr, {Takes::Alignment, 1, ~u64{0}}, kToInt}},
     {"object_size", 2, 2, {kPtr, {Takes::Constant, 0, 3}}},
     {"dynamic_object_size", 2, 2, {kPtr, {Takes::Constant, 0, 3}}},
     {"assume_separate_storage", 2, 2, {kPtr, kPtr}},
@@ -85,19 +91,19 @@ constexpr Row kRows[] = {
     {"popcountg", 1, 1, {kUns}},
     {"clzg", 1, 2, {kUns, kIntX}},
     {"ctzg", 1, 2, {kUns, kIntX}},
-    {"memcpy_inline", 3, 3, {kRealPtr, kRealPtr, kSize}},
-    {"memset_inline", 3, 3, {kRealPtr, kInt, kSize}},
-    {"expect_with_probability", 3, 3, {kInt, kInt, {Takes::Probability, 0, 1}}},
-    {"fmin", 2, 2, {kSca, kSca}},
-    {"fminf", 2, 2, {kSca, kSca}},
-    {"fminl", 2, 2, {kSca, kSca}},
-    {"fmax", 2, 2, {kSca, kSca}},
-    {"fmaxf", 2, 2, {kSca, kSca}},
-    {"fmaxl", 2, 2, {kSca, kSca}},
-    {"copysign", 2, 2, {kSca, kSca}},
-    {"copysignf", 2, 2, {kSca, kSca}},
-    {"fabs", 1, 1, {kSca}},
-    {"fabsf", 1, 1, {kSca}},
+    {"memcpy_inline", 3, 3, {kPtr, kPtr, kSize}},
+    {"memset_inline", 3, 3, {kPtr, kToInt, kSize}},
+    {"expect_with_probability", 3, 3, {kToInt, kToInt, {Takes::Probability, 0, 1}}},
+    {"fmin", 2, 2, {kToDouble, kToDouble}},
+    {"fminf", 2, 2, {kToDouble, kToDouble}},
+    {"fminl", 2, 2, {kToDouble, kToDouble}},
+    {"fmax", 2, 2, {kToDouble, kToDouble}},
+    {"fmaxf", 2, 2, {kToDouble, kToDouble}},
+    {"fmaxl", 2, 2, {kToDouble, kToDouble}},
+    {"copysign", 2, 2, {kToDouble, kToDouble}},
+    {"copysignf", 2, 2, {kToDouble, kToDouble}},
+    {"fabs", 1, 1, {kToDouble}},
+    {"fabsf", 1, 1, {kToDouble}},
     {"va_start", 2, 2, {kAny, kAny}},
     {"ms_va_start", 2, 2, {kAny, kAny}},
     {"va_end", 1, 1, {kAny}},
@@ -158,10 +164,15 @@ void check_argument(Typer* t, const Arg& want, u32 node, Str name, u32 depth) {
     Why why = Why::None;
     switch (want.takes) {
         case Takes::Any: return;
-        case Takes::Pointer:
+        case Takes::ToPointer:
+            if (is == Is::Pointer) return;
             // ("0" is a null pointer.)
             if (is == Is::Integer && eval_node(s, node, t->env, &value, &why) && value.object == 0 && value.bits == 0) return;
-            if (is != Is::Pointer) reject(s, tok, name);
+            if (is == Is::Integer || expr_converts(s, given, type_pointer(s, type_builtin(s, Builtin::Void) | kQualConst)) == 0) reject(s, tok, name);
+            return;
+        case Takes::ToInteger: case Takes::ToDouble:
+            if (is == Is::Integer || is == Is::Floating) return;
+            if (expr_converts(s, given, type_builtin(s, want.takes == Takes::ToDouble ? Builtin::Double : Builtin::ULongLong)) == 0) reject(s, tok, name);
             return;
         case Takes::RealPointer:
             if (is != Is::Pointer) reject(s, tok, name);

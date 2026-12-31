@@ -40865,7 +40865,9 @@ static bool may_declare_name(Sema* s, u32 tok) {
     switch (before) {
         case Tok::Period: case Tok::Arrow: case Tok::ColonColon: case Tok::Star: case Tok::Amp: case Tok::AmpAmp: case Tok::Greater:
         case Tok::GreaterGreater: case Tok::RSquare: return true;
-        case Tok::Identifier: return !(kw == Kw::return_ || kw == Kw::throw_ || kw == Kw::const_ || kw == Kw::volatile_ || kw == Kw::typename_);
+        case Tok::Identifier:
+            return !(kw == Kw::return_ || kw == Kw::throw_ || kw == Kw::const_ || kw == Kw::volatile_ || kw == Kw::typename_ || kw == Kw::typedef_ || kw == Kw::static_ || kw == Kw::mutable_ ||
+                     kw == Kw::virtual_ || kw == Kw::public_ || kw == Kw::private_ || kw == Kw::protected_);
         case Tok::LSquare: return kw_at(s, tok - 2) == Kw::auto_ || tok_is(s, tok - 2, Tok::Amp) || tok_is(s, tok - 2, Tok::AmpAmp);
         case Tok::LBrace: return kw_at(s, tok - 2) == Kw::enum_ || kw_at(s, tok - 3) == Kw::enum_;
         case Tok::Comma: {
@@ -40999,6 +41001,12 @@ static void check_unexpanded_packs(Sema* s, u32 decl) {
     }
     const u32 count = p->toks.count;
     if (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate) {
+        if (d.init == 0 && d.kind == DeclKind::Function) {
+            // "void m(T);" of a pack T: a declaration with no body.
+            const DeclSyntax* x = syntax_or_null(s, decl);
+            if (x != nullptr) report_unexpanded_in(s, x->spec_first, count);
+            return;
+        }
         if (d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return;
         const u32 open = p->nodes.data[d.init].tok;
         if (!tok_is(s, open, Tok::LBrace)) return;
@@ -41011,6 +41019,11 @@ static void check_unexpanded_packs(Sema* s, u32 decl) {
         if (d.flags & kDeclLocal) return;  // (a statement of a body)
         const DeclSyntax* x = syntax_or_null(s, decl);
         if (x != nullptr) report_unexpanded_in(s, x->spec_first, count);
+    } else if (d.kind == DeclKind::Class && d.tok + 1 < count && tok_is(s, d.tok + 1, Tok::Colon)) {
+        // "struct C : public T {};" of a pack T: the base clause, up to the body.
+        u32 open = d.tok + 2;
+        while (open < count && !tok_is(s, open, Tok::LBrace) && !tok_is(s, open, Tok::Semi)) ++open;
+        report_unexpanded_in(s, d.tok + 2, open);
     }
 }
 

@@ -5012,8 +5012,25 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         // default. (Not where a guide is written for it, or the class is an alias's: those are not judged.)
         const Decl& td0 = p->decls.data[tmpl];
         const u32* written = p->names.find((u64{td0.scope} << 32) | kNameDeductionGuide);
-        for (u32 g = written != nullptr ? *written : 0; g != 0; g = p->decls.data[g].prev_named) {
-            if (p->decls.data[g].target == td0.name) return false;
+        // (A guide takes no argument where each of its parameters has a default or is a pack.)
+        for (u32 g = written != nullptr ? *written : 0, steps = 0; g != 0; g = p->decls.data[g].prev_named) {
+            const Decl& gd = p->decls.data[g];
+            if (gd.target != td0.name || gd.scope != td0.scope || (guides_before != 0 && gd.tok > guides_before)) continue;
+            if (++steps > 64) return false;
+            u32 fn = g;
+            if (gd.kind == DeclKind::FunctionTemplate) {
+                fn = 0;
+                for (u32 c = gd.first_child; c != 0 && fn == 0; c = p->decls.data[c].next) {
+                    if (p->decls.data[c].kind == DeclKind::Function) fn = c;
+                }
+                if (fn == 0) return false;
+            }
+            bool needs_one = false;
+            for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+                const Decl& param = p->decls.data[c];
+                needs_one |= param.kind == DeclKind::Param && param.init == 0 && !(param.flags & kDeclPack);
+            }
+            if (!needs_one) return false;
         }
         Deduction none = {};
         deduction_begin(s, &none, tmpl);

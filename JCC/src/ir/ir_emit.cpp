@@ -9372,6 +9372,32 @@ static bool names_referred_type(Emit* e, u32 node, QualType referred) {
     return typed.type != 0 && !is_unresolved(e->s, typed.type) && (canonical(e->s, typed.type) & ~kQualMask) == (canonical(e->s, referred) & ~kQualMask);
 }
 
+// `node` as a reference is bound to it, for Emit::place_of: a name, a member, or a choice between such; 0 else.
+static u32 place_root(const Parser* p, u32 node) {
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    return n.kind == NodeKind::Name || n.kind == NodeKind::Member || n.kind == NodeKind::Conditional || n.kind == NodeKind::Comma ? node : 0;
+}
+
+// `node`, bound to a reference to `referred`, for Emit::place_of: place_root of it, where it names an object of that type; 0 else.
+static u32 bound_name(Emit* e, u32 node, QualType referred) {
+    const Parser* p = e->s->p;
+    const u32 named = place_root(p, node);
+    if (named == 0) return 0;
+    if (p->nodes.data[named].kind == NodeKind::Name) {
+        // (A variable of a namespace, one of a variable template, or a static member.)
+        u32 decl = 0;
+        u32 inst = 0;
+        if (!body_name(&e->typer, named, &decl, &inst)) decl = p->nodes.data[named].ref;
+        if (decl == 0) return 0;
+        const Decl& held = p->decls.data[decl];
+        const ScopeKind where = p->scopes.data[held.scope].kind;
+        if (held.kind != DeclKind::VarTemplate && !(held.kind == DeclKind::Var && (where == ScopeKind::Namespace || where == ScopeKind::Class)))
+            return 0;
+    }
+    return names_referred_type(e, named, referred) ? named : 0;
+}
+
 // Whether the name at `node` is what the object of Emit::place_of may be: it itself, or an operand that its value can come
 // from, "b ? M : N", "(f(), M)".
 static bool wants_place(const Emit* e, u32 node) {
@@ -9393,13 +9419,6 @@ static bool wants_place(const Emit* e, u32 node) {
         for (; from != 0 && count < 16; from = p->nodes.data[from].next) stack[count++] = from;
     }
     return false;
-}
-
-// `node` as a reference is bound to it, for Emit::place_of: a name, a member, or a choice between such; 0 else.
-static u32 place_root(const Parser* p, u32 node) {
-    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
-    const Node& n = p->nodes.data[node];
-    return n.kind == NodeKind::Name || n.kind == NodeKind::Member || n.kind == NodeKind::Conditional || n.kind == NodeKind::Comma ? node : 0;
 }
 
 // Whether an initializer is a lambda (in parentheses, or after "+"), whose closure converts to
@@ -14472,18 +14491,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 // (A name of the type referred to: the object it names, a constant's too, "f(M)" of
                 // "const int M = 5;" for "const int&", where "&M" is the same object.)
                 u32 outer_place = e->place_of;
-                // (A variable of a namespace, or a static member given its value in its class: a member of another kind is one
-                // whose value this does not always make at the program's start.)
-                u32 named_decl = 0;
-                u32 named_inst = 0;
-                const u32 named_arg = place_root(p, arg);
-                bool placed = named_arg != 0 && p->nodes.data[named_arg].kind != NodeKind::Name;
-                if (named_arg != 0 && !placed && body_name(&e->typer, named_arg, &named_decl, &named_inst) && named_decl != 0 && p->decls.data[named_decl].kind == DeclKind::Var) {
-                    const Decl& held = p->decls.data[named_decl];
-                    const ScopeKind where = p->scopes.data[held.scope].kind;
-                    placed = where == ScopeKind::Namespace || (where == ScopeKind::Class && held.init != 0);
-                }
-                e->place_of = given_here == nullptr && placed && names_referred_type(e, named_arg, canonical_type(s, param).a) ? named_arg : 0;
+                e->place_of = given_here == nullptr ? bound_name(e, arg, canonical_type(s, param).a) : 0;
                 Val referred = with_address(e, given_here != nullptr ? given_here[at] : expr(e, arg));
                 e->place_of = outer_place;
                 if (e->why != nullptr) return Val{};
@@ -23573,7 +23581,11 @@ Val cast_expr(Emit* e, u32 node) {
         // class, the base's part of it.
         // (To a reference to a function: the function's address, "static_cast<F&&>(f)".)
         if (canonical_type(s, typed.type).kind == TypeKind::Function) return function_bound(e, operand_node, typed.type);
+        // (A constant is that object too, "static_cast<const int&>(M)", also as one of another type.)
+        const u32 outer_place = e->place_of;
+        e->place_of = bound_name(e, operand_node, by_static_cast ? typed.type : body_expr(&e->typer, operand_node).type);
         Val object = expr(e, operand_node);
+        e->place_of = outer_place;
         if (e->why != nullptr) return Val{};
         if (!object.is_lvalue) {
             // "(const T&)(uint8)x" of a number: a temporary of T made from it, which the

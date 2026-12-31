@@ -679,6 +679,7 @@ struct Parser {
     bool cxx23;         // C++23 or later: what a range-based for's range is made from lives as long as the loop, [class.temporary]/7
     bool cxx26;         // C++26: fold expressions over constraints are ordered by what they repeat, [temp.constr.order]/2
     u32 class_depth;    // classes being defined around the current token
+    u32 elaborated_only;  // 1 + the class or enum key of "-> struct S" or "new struct S": a '{' or ':' after it starts no definition
     bool body_again;    // C: the structure read next is read again for a member of its type with no name, "INFO;", so has none itself
     u32 template_depth; // template parameter lists around the current token
     u8 module_unit;     // after "module M;": 1 for an implementation unit, 2 for "export module M;", 0 before any

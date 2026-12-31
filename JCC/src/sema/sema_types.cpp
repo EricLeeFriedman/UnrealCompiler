@@ -889,7 +889,7 @@ void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u3
     for (u32 i = 0; i < s->diags.count; ++i) {
         if (s->diags.data[i].tok == tok && s->diags.data[i].code == static_cast<u16>(code)) return;
     }
-    SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code), note, detail.len != 0 ? push_str(&s->arena, detail) : Str{}};
+    SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code), note, detail.len != 0 ? push_str(&s->arena, detail) : Str{}, 0};
     s->diags.push(diag);
     s->error_count += severity == DiagSeverity::Error;
 }
@@ -1213,6 +1213,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NoDeductionGuide: return "no viable constructor or deduction guide for deduction of template arguments";
         case DiagCode::CastNotAllowed: return "this cast is not allowed between these types";
         case DiagCode::UndeclaredIdentifier: return "a name that is not declared";
+        case DiagCode::QualifierHasNoMembers: return "what is before \"::\" is a type that has no members";
         case DiagCode::UnknownTypeName: return "a type name that is not declared";
         case DiagCode::CMemberFunction: return "C has no member functions";
         case DiagCode::CArrayOfFunctions: return "there is no array of functions";
@@ -1398,6 +1399,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NoValueReturned: return "\"return;\" in a function that returns a value";
         case DiagCode::CaseRepeated: return "a case of this value is in the switch already";
         case DiagCode::CaseNotConstant: return "the value of a case is not a constant";
+        case DiagCode::CaseNotInteger: return "the value of a case must be an integer or an enumerator";
+        case DiagCode::JumpIntoConstexprIf: return "a jump cannot enter a branch of 'if constexpr' or 'if consteval'";
+        case DiagCode::CaseNarrowed: return "a negative value cannot be a case of a switch on an unsigned number";
         case DiagCode::CaseBypassesVariable: return "the switch jumps to this label past the declaration of a variable that is initialized or has a non-trivial constructor or destructor";
         case DiagCode::SwitchNotOnInteger: return "a switch needs a value of an integer or enumeration type";
         case DiagCode::HandlerAfterAll: return "catch (...) must be the last handler";
@@ -1543,6 +1547,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::IncompleteTypeid: return "\"typeid\" of a class that is only declared";
         case DiagCode::IncompleteTrait: return "a type trait asks about a class that is only declared";
         case DiagCode::ClassDefinedInType: return "a class cannot be defined in a parameter or a result type (is a ';' missing after it?)";
+        case DiagCode::TypeDefinedInExpression: return "a type cannot be defined in a cast, a template argument, \"sizeof\" or the like";
         case DiagCode::EnumDefinedInType: return "an enumeration cannot be defined in a parameter or a result type";
         case DiagCode::BindingNoValue: return "a structured binding needs an initializer";
         case DiagCode::BindingConstexpr: return "a structured binding cannot be declared \"constexpr\"";
@@ -1553,6 +1558,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::SubscriptEmpty: return "there is no index between \"[\" and \"]\"";
         case DiagCode::DefaultArgumentNotOfFunction: return "a default argument is written only in a declaration of the function itself";
         case DiagCode::DefaultArgumentAddedOutside: return "a member of a class template is given its default arguments in the class";
+        case DiagCode::DefaultArgumentOfSpecialization: return "an explicit specialization takes no default arguments";
         case DiagCode::DefaultArgumentUsesLocal: return "a default argument cannot use a local variable or \"this\"";
         case DiagCode::StringOfOtherCharacters: return "an array cannot be initialized by a string of characters of another type";
         case DiagCode::AutoFromEmptyList: return "\"auto\" cannot be deduced from an empty list";
@@ -1564,6 +1570,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::TypedefTakesClassName: return "a typedef gives the name of a class to another type";
         case DiagCode::MemberIsType: return "a member that is a type cannot be named after '.' or '->'";
         case DiagCode::CatchRValueReference: return "an exception cannot be caught by rvalue reference";
+        case DiagCode::NoexceptMissing: return "this function is declared again without the \"noexcept\" it was declared with";
+        case DiagCode::ConstexprNoLiteral: return "a constexpr variable or function uses a class that no constant expression can make";
         case DiagCode::ConstexprMismatch: return "one declaration of the function says \"constexpr\" and another does not";
         case DiagCode::ConstinitNotConstant: return "a constinit variable is not given a constant value";
         case DiagCode::ConstevalNotConstant: return "a call of a consteval function is given what is no constant";
@@ -1600,7 +1608,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::OverridesOtherReturn: return "a virtual function returns another type than the function it overrides";
         case DiagCode::BitFieldForm: return "a bit-field needs an integer type and a width from 1 to that type's";
         case DiagCode::StaticMemberValue: return "a static member that is not inline is given a value in its class only if it is a const number, and a constexpr one always";
-        case DiagCode::NoBaseClass: return "a base cannot be a union, a final class, one that is not complete or one named twice, and a union has none";
+        case DiagCode::NoBaseClass: return "a base cannot be anything but a class, nor a union, a final class, one that is not complete or one named twice, and a union has none";
         case DiagCode::TypeCannotBe: return "there is no such type: an array of references, functions, void or arrays without a bound, a pointer to a reference, a reference to void, or a function that returns an array or a function";
         case DiagCode::VoidParameter: return "void as a parameter means that there is none: it stands alone, with no name and no qualifiers";
         case DiagCode::DefaultArgumentMissing: return "a parameter after one with a default argument needs one too";

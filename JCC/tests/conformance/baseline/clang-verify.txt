@@ -40,6 +40,7 @@ CXX/basic/basic.link/p2.cpp
 CXX/basic/basic.link/p6.cpp
 CXX/basic/basic.lookup/basic.lookup.argdep/p2-inline-namespace.cpp
 CXX/basic/basic.lookup/basic.lookup.argdep/p2-template-id.cpp
+CXX/basic/basic.lookup/basic.lookup.argdep/p2.cpp
 CXX/basic/basic.lookup/basic.lookup.argdep/p4-friend-in-reachable-class.cpp
 CXX/basic/basic.lookup/basic.lookup.classref/p1-cxx11.cpp
 CXX/basic/basic.lookup/basic.lookup.classref/p3.cpp
@@ -60,6 +61,7 @@ CXX/basic/basic.scope/basic.scope.local/p4-0x.cpp
 CXX/basic/basic.scope/basic.scope.pdecl/p3.cpp
 CXX/basic/basic.scope/basic.scope.pdecl/p9.cpp
 CXX/basic/basic.start/basic.start.init/p2.cpp
+CXX/basic/basic.start/basic.start.main/p2.cpp
 CXX/basic/basic.stc/basic.stc.dynamic/p2-nodef.cpp
 CXX/basic/basic.stc/basic.stc.dynamic/p2-noexceptions.cpp
 CXX/class.access/class.access.base/p5.cpp
@@ -69,8 +71,10 @@ CXX/class.access/class.protected/p1-cxx11.cpp
 CXX/class.derived/class.abstract/p4.cpp
 CXX/class.derived/class.abstract/p5.cpp
 CXX/class.derived/class.member.lookup/gh22413.cpp
+CXX/class.derived/class.member.lookup/p11.cpp
 CXX/class.derived/class.member.lookup/p8.cpp
 CXX/class.derived/class.member.lookup/p9.cpp
+CXX/class.derived/p1.cpp
 CXX/class.derived/p2.cpp
 CXX/class/class.base/class.base.init/p5-0x.cpp
 CXX/class/class.bit/p1.cpp
@@ -122,6 +126,7 @@ CXX/dcl.dcl/dcl.spec/dcl.inline/p5.cpp
 CXX/dcl.dcl/dcl.spec/dcl.stc/p9.cpp
 CXX/dcl.dcl/dcl.spec/dcl.type/dcl.spec.auto/p3-1z.cpp
 CXX/dcl.dcl/dcl.spec/dcl.type/dcl.type.decltype/p1.cpp
+CXX/dcl.dcl/dcl.spec/dcl.type/dcl.type.simple/p4-cxx0x.cpp
 CXX/dcl.dcl/dcl.spec/dcl.typedef/p3.cpp
 CXX/dcl.dcl/dcl.spec/dcl.typedef/p4.cpp
 CXX/dcl.decl/dcl.decomp/p2.cpp
@@ -163,6 +168,7 @@ CXX/expr/expr.cond/p4.cpp
 CXX/expr/expr.const/p3-0x-nowarn.cpp
 CXX/expr/expr.const/p8-2a.cpp
 CXX/expr/expr.post/expr.call/p4.cpp
+CXX/expr/expr.post/expr.dynamic.cast/p3-0x.cpp
 CXX/expr/expr.post/expr.ref/p3.cpp
 CXX/expr/expr.post/expr.reinterpret.cast/p1-0x.cpp
 CXX/expr/expr.post/expr.static.cast/p3-0x.cpp
@@ -175,6 +181,7 @@ CXX/expr/expr.prim/expr.prim.id/mixed-constraints.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p11.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p15.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p18.cpp
+CXX/expr/expr.prim/expr.prim.lambda/p19.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p20.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p21.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p9.cpp
@@ -226,6 +233,7 @@ CXX/over/over.built/p6.cpp
 CXX/over/over.built/p7.cpp
 CXX/over/over.built/p8.cpp
 CXX/over/over.built/p9.cpp
+CXX/over/over.built/spaceship.cpp
 CXX/over/over.match/over.match.best/over.best.ics/over.ics.list/p6.cpp
 CXX/over/over.match/over.match.best/over.best.ics/over.ics.user/p3-0x.cpp
 CXX/over/over.match/over.match.best/over.ics.rank/p3-0x.cpp
@@ -339,6 +347,7 @@ CXX/temp/temp.spec/temp.expl.spec/p18.cpp
 CXX/temp/temp.spec/temp.expl.spec/p19.cpp
 CXX/temp/temp.spec/temp.expl.spec/p20-2.cpp
 CXX/temp/temp.spec/temp.expl.spec/p20.cpp
+CXX/temp/temp.spec/temp.expl.spec/p21.cpp
 CXX/temp/temp.spec/temp.expl.spec/p3.cpp
 CXX/temp/temp.spec/temp.expl.spec/p5.cpp
 CXX/temp/temp.spec/temp.expl.spec/p8.cpp
@@ -757,6 +766,7 @@ SemaCXX/cxx11-unused.cpp
 SemaCXX/cxx1z-init-statement.cpp
 SemaCXX/cxx20-constinit.cpp
 SemaCXX/cxx23-assume-disabled.cpp
+SemaCXX/cxx2a-lambda-default-ctor-assign.cpp
 SemaCXX/cxx2a-lambda-equals-this.cpp
 SemaCXX/cxx2a-virtual-base-used.cpp
 SemaCXX/cxx2b-deducing-this-constexpr.cpp
@@ -787,6 +797,7 @@ SemaCXX/err-missing-noreturn-2.cpp
 SemaCXX/err_reference_bind_drops_quals.cpp
 SemaCXX/explicitly-defaulted.cpp
 SemaCXX/fntype-decl.cpp
+SemaCXX/for-range-crash.cpp
 SemaCXX/format-strings-0x-nopedantic.cpp
 SemaCXX/friend-out-of-line.cpp
 SemaCXX/function-overload-typo-crash.cpp
@@ -871,6 +882,7 @@ SemaCXX/recursive-lambda.cpp
 SemaCXX/ref-init-ambiguous.cpp
 SemaCXX/restrict-this.cpp
 SemaCXX/return-void.cpp
+SemaCXX/rval-references-examples.cpp
 SemaCXX/short-wchar-sign.cpp
 SemaCXX/single-element-init-list.cpp
 SemaCXX/source_location.cpp

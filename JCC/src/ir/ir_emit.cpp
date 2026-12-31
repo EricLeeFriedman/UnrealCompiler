@@ -721,6 +721,7 @@ struct Emit {
     u32 goto_scope[kMaxGotoLabels];    //   for one reached: the statement it is in,
     bool goto_placed[kMaxGotoLabels];  //   and whether the label itself has been reached
     bool goto_addressed[kMaxGotoLabels];  //   and whether "&&label" takes its address (GNU's label values)
+    bool goto_only_addressed[kMaxGotoLabels];  //   and no more is known of it, neither a goto nor the label is met
     u32 goto_depth[kMaxGotoLabels];
     u32 goto_count;
     Str clean_at[128];     // the objects alive that have destructors to run, in the order they were made:
@@ -11737,9 +11738,11 @@ Str binary_arithmetic(Emit* e, Tok op, Val a, Val b, Scalar* result) {
         if (op == Tok::Plus && b.scalar.kind == kPointer && a.scalar.kind != kPointer) return pointer_add(e, b, a, false);
         if (op == Tok::Minus && a.scalar.kind == kPointer && b.scalar.kind != kPointer) return pointer_add(e, a, b, true);
         if (op == Tok::Minus && a.scalar.kind == kPointer && b.scalar.kind == kPointer) {
-            u64 size = pointee_size(e, a.type);
-            if (size == 0) {
-                fail(e, "a difference of pointers to something of no known size");
+            const Type ac = a.type != 0 ? canonical_type(e->s, a.type) : Type{};
+            const Str variable = ac.kind == TypeKind::Pointer && contains_variable_array(e->s, ac.a) ? variable_bytes(e, ac.a, 0) : Str{};
+            u64 size = variable.len != 0 ? 0 : pointee_size(e, a.type);
+            if (size == 0 && variable.len == 0) {
+                if (e->why == nullptr) fail(e, "a difference of pointers to something of no known size");
                 return Str{};
             }
             ensure_block(e);
@@ -11749,7 +11752,11 @@ Str binary_arithmetic(Emit* e, Tok op, Val a, Val b, Scalar* result) {
             putf(e->out, "  %.*s = ptrtoint ptr %.*s to i64\n", S(x), S(a.text));
             putf(e->out, "  %.*s = ptrtoint ptr %.*s to i64\n", S(y), S(b.text));
             putf(e->out, "  %.*s = sub i64 %.*s, %.*s\n", S(made), S(x), S(y));
-            if (size != 1) {
+            if (variable.len != 0) {
+                Str divided = temp_name(e);
+                putf(e->out, "  %.*s = sdiv exact i64 %.*s, %.*s\n", S(divided), S(made), S(variable));
+                made = divided;
+            } else if (size != 1) {
                 Str divided = temp_name(e);
                 putf(e->out, "  %.*s = sdiv exact i64 %.*s, %llu\n", S(divided), S(made), static_cast<unsigned long long>(size));
                 made = divided;
@@ -12449,7 +12456,7 @@ static Str atomic_object_copy(Emit* e, Val object, bool write, Str from) {
 // Returns false (with `e->why` set) where it is not of a kind done this way.
 static bool atomic_update(Emit* e, Val left, Tok inner, Val right, Val* old) {
     Scalar sc = left.scalar;
-    if (!atomic_scalar(sc) || sc.kind == kBool) {
+    if (!atomic_scalar(sc)) {
         fail(e, "a read and write of an _Atomic object that is not a number or a pointer in one operation");
         return false;
     }
@@ -12480,9 +12487,10 @@ static bool atomic_update(Emit* e, Val left, Tok inner, Val right, Val* old) {
     Str current = temp_name(e);
     Str seen = temp_name(e);
     Val value = before;
-    value.text = sc.kind == kFloat ? temp_name(e) : current;
+    value.text = sc.kind == kFloat || sc.kind == kBool ? temp_name(e) : current;
     putf(e->out, "  %.*s = phi %s [ %.*s, %%L%u ], [ %.*s, %%L%u ]\n", S(current), mem, S(first), start, S(seen), loop);
     if (sc.kind == kFloat) putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(value.text), mem, S(current), reg_type(sc));
+    if (sc.kind == kBool) putf(e->out, "  %.*s = trunc %s %.*s to i1\n", S(value.text), mem, S(current));
     Scalar made = {};
     Val computed = {};
     computed.text = binary_arithmetic(e, inner, value, right, &made);
@@ -12500,6 +12508,9 @@ static bool atomic_update(Emit* e, Val left, Tok inner, Val right, Val* old) {
         // (A float is exchanged as the integer of the same size.)
         put = temp_name(e);
         putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(put), reg_type(sc), S(next.text), mem);
+    } else if (sc.kind == kBool) {
+        put = temp_name(e);
+        putf(e->out, "  %.*s = zext i1 %.*s to %s\n", S(put), S(next.text), mem);
     }
     Str pair = temp_name(e);
     putf(e->out, "  %.*s = cmpxchg%s ptr %.*s, %s %.*s, %s %.*s seq_cst seq_cst, align %u\n", S(pair), vol, S(left.text), mem, S(want), mem, S(put), scalar_align(sc));
@@ -30374,8 +30385,7 @@ void gnu_asm(Emit* e, u32 node) {
 }
 
 // The label named `name` that "&&name" takes the address of: its place among the function's
-// labels (goto_names), made if it is not met yet, as a goto forward to it from where nothing is
-// alive would.
+// labels (goto_names), made if it is not met yet.
 static u32 addressed_label(Emit* e, u32 name) {
     u32 at = 0;
     while (at < e->goto_count && e->goto_names[at] != name) ++at;
@@ -30386,8 +30396,7 @@ static u32 addressed_label(Emit* e, u32 name) {
         }
         e->goto_names[at] = name;
         e->goto_labels[at] = e->labels++;
-        e->goto_clean[at] = 0;
-        e->goto_last[at] = 0;
+        e->goto_only_addressed[at] = true;
         ++e->goto_count;
     }
     e->goto_addressed[at] = true;
@@ -30416,12 +30425,10 @@ static void find_addressed_labels(Emit* e, u32 node, u32 depth) {
 }
 
 // GNU's "goto *p": to the label whose address p is, one of those "&&label" names in the
-// function. (Not from where objects with destructors are alive, which it would have to end.)
+// function. (Clang has no way out of the scope of an object with a destructor here, and leaves the
+// stack that variable-length arrays took as it is.)
 static void computed_goto(Emit* e, u32 target) {
-    if (e->clean_count != 0) {
-        fail(e, "a goto to a computed place where objects with destructors are alive");
-        return;
-    }
+    const Parser* p = e->s->p;
     Val to = rvalue(e, target);
     if (e->why != nullptr) return;
     if (to.scalar.kind != kPointer) {
@@ -30429,6 +30436,20 @@ static void computed_goto(Emit* e, u32 target) {
         return;
     }
     find_addressed_labels(e, e->body, 0);
+    for (u32 at = 0; at < e->goto_count && e->clean_count != 0; ++at) {
+        if (!e->goto_addressed[at]) continue;
+        u32 alive = e->clean_count;
+        if (e->goto_placed[at]) {
+            alive = e->goto_clean[at];
+        } else {
+            u32 i = e->scope_depth;
+            while (i > 0 && !has_label(p, e->scope_nodes[i - 1], e->goto_names[at], 0)) --i;
+            if (i < e->scope_depth) alive = e->scope_clean[i];
+        }
+        for (; alive < e->clean_count; ++alive) {
+            if (e->clean_type[alive] != 0) fail(e, "a goto to a computed place out of the scope of an object with a destructor");
+        }
+    }
     if (e->why != nullptr) return;
     ensure_block(e);
     putf(e->out, "  indirectbr ptr %.*s, [", S(to.text));
@@ -30497,6 +30518,9 @@ static void label_or_goto(Emit* e, const Node& n) {
         e->goto_names[at] = name;
         e->goto_labels[at] = e->labels++;
         ++e->goto_count;
+    } else if (e->goto_only_addressed[at]) {
+        e->goto_only_addressed[at] = false;
+        is_new = true;
     }
     u32 out_of = 0;
     while (n.kind == NodeKind::Goto && out_of < e->jumped_count && !has_label(p, e->jumped[e->jumped_count - 1 - out_of].block, name, 0)) ++out_of;
@@ -37863,6 +37887,8 @@ static bool field_bits_in(Sema* s, const RecordLayout* layout, u32 field, u64* b
     return found == 1;
 }
 
+static Str compound_literal_object(Emit* e, u32 node, QualType* of);
+
 static bool constant_lvalue(Emit* e, u32 node, Str* base, u64* offset, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -37875,6 +37901,12 @@ static bool constant_lvalue(Emit* e, u32 node, Str* base, u64* offset, u32 depth
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
         case NodeKind::Paren: return constant_lvalue(e, n.first, base, offset, depth + 1);
+        case NodeKind::CompoundLiteral: {
+            QualType of = 0;
+            *base = compound_literal_object(e, node, &of);
+            *offset = 0;
+            return base->len != 0;
+        }
         case NodeKind::String: {
             Val v = string_literal(e, node);
             if (e->why != nullptr || v.text.len == 0 || v.text.data[0] != '@') return false;
@@ -38142,6 +38174,35 @@ static Str image_address(Emit* e, u32 node, QualType pointer) {
     return moved.len != 0 && own != 0 ? converted_address(e, moved, own, pointer) : Str{};
 }
 
+// C's compound literal of a namespace at `node`, "(struct A){1, 2}" or "(int[]){3, 4}": an object in static storage of type *of,
+// whose address is a constant, as clang has it (".compoundliteral"). Empty for any other expression.
+static Str compound_literal_object(Emit* e, u32 node, QualType* of) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Node lit = p->nodes.data[node];
+    if (!p->lang_c || e->body != 0 || lit.kind != NodeKind::CompoundLiteral || lit.last == 0 || p->nodes.data[lit.last].kind != NodeKind::InitList)
+        return Str{};
+    *of = body_expr(&e->typer, node).type;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (*of == 0 || is_unresolved(s, *of) || !sema_size_align(s, *of, &size, &align, &why) || size == 0 || size > (1u << 22)) return Str{};
+    const Type oc = canonical_type(s, *of);
+    ConstImage made = {};
+    made.size = size;
+    made.bytes = push_array_zero<u8>(e->scratch, size);
+    made.address_at.init(e->scratch, 4);
+    made.address_of.init(e->scratch, 4);
+    if (!image_value(e, &made, *of, lit.last, 0, 0)) return Str{};
+    const Str value = image_text(e, &made);
+    const bool is_constant = ((qt_quals(canonical(s, *of)) | (oc.kind == TypeKind::Array ? qt_quals(canonical(s, oc.a)) : 0)) & kQualConst) != 0;
+    const u32 number = e->m->compound_literals++;
+    putf(e->m->out, "@.compoundliteral.%u = internal %s %.*s, align %u\n\n", number, is_constant ? "constant" : "global", S(value), align);
+    const u64 at = arena_pos(e->scratch);
+    putf(e->scratch, "@.compoundliteral.%u", number);
+    return Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+}
+
 static Str written_address(Emit* e, u32 node, QualType pointer) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -38162,41 +38223,9 @@ static Str written_address(Emit* e, u32 node, QualType pointer) {
         bool address_of = p->nodes.data[literal].kind == NodeKind::Unary && p->nodes.data[literal].op == static_cast<u16>(Tok::Amp);
         if (address_of) literal = p->nodes.data[literal].first;
         for (u32 steps = 0; steps < 8 && literal != 0 && p->nodes.data[literal].kind == NodeKind::Paren; ++steps) literal = p->nodes.data[literal].first;
-        const Node lit = literal != 0 ? p->nodes.data[literal] : Node{};
-        if (lit.kind == NodeKind::CompoundLiteral && lit.first != 0 && lit.last != 0 && p->nodes.data[lit.first].kind == NodeKind::Type &&
-            p->nodes.data[lit.last].kind == NodeKind::InitList) {
-            const Node t = p->nodes.data[lit.first];
-            QualType of = read_type_id(s, t.tok, t.extra, e->typer.env);
-            if (of == 0 || is_unresolved(s, of)) return Str{};
-            Type oc = canonical_type(s, of);
-            if (!address_of && oc.kind != TypeKind::Array) return Str{};
-            if (oc.kind == TypeKind::Array && (oc.flags & kTypeIncomplete)) {
-                // ("(int[]){3, 4}": as many as its list has.)
-                u32 count = 0;
-                for (u32 item = p->nodes.data[lit.last].first; item != 0; item = p->nodes.data[item].next, ++count) {
-                    if (p->nodes.data[item].kind == NodeKind::Designator) return Str{};
-                }
-                of = type_array(s, oc.a, count, false);
-                oc = canonical_type(s, of);
-            }
-            u64 size = 0;
-            u32 align = 0;
-            Why why = Why::None;
-            if (!sema_size_align(s, of, &size, &align, &why) || size == 0 || size > (1u << 22)) return Str{};
-            ConstImage made = {};
-            made.size = size;
-            made.bytes = push_array_zero<u8>(e->scratch, size);
-            made.address_at.init(e->scratch, 4);
-            made.address_of.init(e->scratch, 4);
-            if (!image_value(e, &made, of, lit.last, 0, 0)) return Str{};
-            Str value = image_text(e, &made);
-            bool is_constant = ((qt_quals(canonical(s, of)) | (oc.kind == TypeKind::Array ? qt_quals(canonical(s, oc.a)) : 0)) & kQualConst) != 0;
-            u32 number = e->m->compound_literals++;
-            putf(e->m->out, "@.compoundliteral.%u = internal %s %.*s, align %u\n\n", number, is_constant ? "constant" : "global", S(value), align);
-            u64 at = arena_pos(e->scratch);
-            putf(e->scratch, "@.compoundliteral.%u", number);
-            return Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
-        }
+        QualType of = 0;
+        const Str made = literal != 0 ? compound_literal_object(e, literal, &of) : Str{};
+        if (made.len != 0 || e->why != nullptr) return address_of || canonical_type(s, of).kind == TypeKind::Array ? made : Str{};
     }
     if (inner != 0 && e->body != 0) {
         // A static local of the function being generated, "static int gx[100]; static int* hx =
@@ -38489,7 +38518,7 @@ static u32 literal_list_of(Emit* e, u32 node, QualType* type, u32 depth) {
         if (lit.first == 0 || lit.last == 0 || p->nodes.data[lit.last].kind != NodeKind::InitList) return 0;
         const Node t = p->nodes.data[lit.first];
         if (t.kind != NodeKind::Type) return 0;
-        *type = read_type_id(s, t.tok, t.extra, e->typer.env);
+        *type = body_expr(&e->typer, inner).type;  // (with the bound its list gives it, "(int[]){1, 2}")
         return *type != 0 && !is_unresolved(s, *type) ? lit.last : 0;
     }
     QualType member_type = 0;
@@ -38655,6 +38684,7 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
     if (e->s->p->lang_c && depth <= 8) {
         QualType member_type = 0;
         u32 item = literal_member(e, node, &member_type, 0);
+        if (item != ~0u && canonical_type(e->s, member_type).kind == TypeKind::Array) item = ~0u;  // (the address of the literal's member)
         if (item == 0) return true;  // (no initializer: zero)
         if (item != ~0u) {
             const Node& in = e->s->p->nodes.data[item];
@@ -39284,6 +39314,9 @@ static bool image_bits(Emit* e, ConstImage* image, QualType field_type, u32 valu
         if (given == ~0u) return false;
         value_node = given;
     }
+    // (A number in braces, "{5}", or none, "{}": zero, as for one C's designators pass over.)
+    if (value_node != 0 && p->nodes.data[value_node].kind == NodeKind::InitList && p->nodes.data[value_node].first == p->nodes.data[value_node].last)
+        value_node = p->nodes.data[value_node].first;
     if (value_node == 0) return true;
     Value value = {};
     Why why = Why::None;
@@ -39834,6 +39867,7 @@ static bool image_value_here(Emit* e, ConstImage* image, QualType type, u32 node
         if (p->nodes.data[literal].kind == NodeKind::InitList && p->nodes.data[literal].first != 0 && p->nodes.data[literal].first == p->nodes.data[literal].last) {
             literal = p->nodes.data[literal].first;
         }
+        while (p->nodes.data[literal].kind == NodeKind::Paren && p->nodes.data[literal].first != 0) literal = p->nodes.data[literal].first;
         Scalar element = scalar_of(s, c.a);
         if (p->nodes.data[literal].kind == NodeKind::String && element.kind == kInt) {
             Val chars = string_literal(e, literal);

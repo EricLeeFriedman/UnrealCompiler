@@ -1185,6 +1185,7 @@ u32 bind_call_subs(Sema* s, u32 inst);
 void note_lambda_site(Sema* s, u32 node, Env env);
 // The lambda's parameter pack, or 0.
 u32 lambda_pack_param(Sema* s, u32 lambda);
+u32 lambda_required(const Parser* p, u32 lambda);
 // The name the operator at `tok`, "operator()", is declared under (kNameOperatorCall); 0 if there is none.
 u32 operator_name_at(Sema* s, u32 tok);
 // "__FUNCTION__", "__func__" or "L__FUNCTION__", token `tok` of the literal at `node`: the name it is, on `arena`; empty if

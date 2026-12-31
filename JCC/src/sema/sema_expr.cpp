@@ -224,8 +224,16 @@ static u32 closure_bind(Typer* t, u32 node) {
     // a different element in each.)
     // (A lambda inside one whose pack is bound is a class for each call, whether or not it names
     // the pack: what it captures may have its type from it, "auto a = first(xs...);".)
-    bool pack = t->auto_pack != 0 && p->decls.data[t->auto_pack].tok < p->nodes.data[node].tok;
-    if (!pack && t->auto_count == 0 && t->pack_at == 0 && t->element == 0) return 0;
+    OuterPack around_pack = {t->auto_pack, t->auto_pack_types, t->auto_pack_count, t->outer_packs};
+    // (Asked in the body of the lambda itself, or of one after it, whose own pack is bound there: the pack of one around it.)
+    while (around_pack.param != 0 && p->decls.data[around_pack.param].tok >= p->nodes.data[node].tok) {
+        around_pack = around_pack.next != 0 ? s->outer_packs.data[around_pack.next - 1] : OuterPack{};
+    }
+    const bool pack = around_pack.param != 0;
+    // (Or whose own template parameter that is a value is, "[]<int N>() { return [] { static int n; ... }(); }".)
+    bool own_values = false;
+    for (u32 i = 0; i < t->own_value_count && !own_values; ++i) own_values = p->decls.data[t->own_values[i]].tok < p->nodes.data[node].tok;
+    if (!pack && !own_values && t->auto_count == 0 && t->pack_at == 0 && t->element == 0) return 0;
     // (Only the parameters of the lambdas it is written in, which come before it: not those of
     // one written after it that names it, "[&Get](auto X) { Get(0); }".)
     u32 count = 0;
@@ -238,23 +246,25 @@ static u32 closure_bind(Typer* t, u32 node) {
         pack_at = s->closure_elements.data[t->element - 1].pack_at;
         around = s->closure_elements.data[t->element - 1].outer;
     }
-    if (count == 0 && pack_at == 0 && !pack && around == 0) return 0;
+    if (count == 0 && pack_at == 0 && !pack && !own_values && around == 0) return 0;
     ClosureBind bind = {};
     bind.lambda = node;
     bind.inst = t->body_inst;
     bind.count = count;
-    bind.variant = pack ? t->variant : count != 0 ? t->auto_variants[count - 1] : 0;
+    bind.variant = pack || own_values ? t->variant : count != 0 ? t->auto_variants[count - 1] : 0;
     bind.pack_at = pack_at;
     bind.element = around;
     if (pack) {
-        bind.pack_param = t->auto_pack;
-        bind.pack_types = t->auto_pack_types;
-        bind.pack_count = t->auto_pack_count;
-        bind.outer_packs = t->outer_packs;
-        bind.own_value_count = t->own_value_count;
+        bind.pack_param = around_pack.param;
+        bind.pack_types = around_pack.types;
+        bind.pack_count = around_pack.count;
+        bind.outer_packs = around_pack.next;
+    }
+    if (own_values) {
         for (u32 i = 0; i < t->own_value_count; ++i) {
-            bind.own_values[i] = t->own_values[i];
-            bind.own_value_args[i] = t->own_value_args[i];
+            if (p->decls.data[t->own_values[i]].tok >= p->nodes.data[node].tok) continue;
+            bind.own_values[bind.own_value_count] = t->own_values[i];
+            bind.own_value_args[bind.own_value_count++] = t->own_value_args[i];
         }
     }
     // (Not by `variant`: the same types make the same class however they came to be read, "decltype(Bound)" of a variable and the
@@ -278,10 +288,10 @@ static u32 closure_bind(Typer* t, u32 node) {
         if (arg.kind == ArgKind::Pack) {
             for (u32 k = 0; k < pack_count(arg); ++k) {
                 const TArg& element = s->targs.data[pack_first(arg) + k];
-                key = hash_u64(key) ^ (element.type != 0 ? canonical(s, element.type) : element.value);
+                key = hash_u64(hash_u64(key) ^ (element.type != 0 ? canonical(s, element.type) : 0)) ^ element.value;
             }
         } else {
-            key = hash_u64(key) ^ (arg.type != 0 ? canonical(s, arg.type) : arg.value);
+            key = hash_u64(hash_u64(key) ^ (arg.type != 0 ? canonical(s, arg.type) : 0)) ^ arg.value;  // (a value has a type too)
         }
     }
     const u32* known = s->closure_binds.find(key);
@@ -3985,6 +3995,17 @@ u32 lambda_pack_param(Sema* s, u32 lambda) {
     return 0;
 }
 
+// How many arguments a call of the lambda gives at least: its parameters before the first with a default argument, or before its pack,
+// "[](auto a, int b = 3, auto... rest)".
+u32 lambda_required(const Parser* p, u32 lambda) {
+    const Node n = p->nodes.data[lambda];
+    u32 required = 0;
+    for (u32 param = n.ref; param != 0 && required < n.op && p->decls.data[param].init == 0; param = p->decls.data[param].next, ++required) {
+        // (Parameters after a pack each need one: "(const Ts&... in, const N& next)".)
+        if (p->decls.data[param].flags & kDeclPack) return n.op - 1;
+    }
+    return required;
+}
 
 // Whether the lambda's parameters end in a C ellipsis, "[X](...) { return X; }" (Sequencer's
 // FChannelGroupModel tooltip): it takes any number of arguments past its own.
@@ -4366,7 +4387,18 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
             fits = deduce_own_packs(s, own, own_count, declared, given, bound_count - i, slots);
             break;
         }
+        // (Those of the lambdas around it stay, the outermost only where there is room.)
+        u32 of_values = 0;
+        for (u32 k = 0; k < own_count; ++k) of_values += slots[k].kind == ArgKind::Value || slots[k].kind == ArgKind::Pack;
+        const u32 bound_before = inner->own_value_count;
         inner->own_value_count = 0;
+        for (u32 j = bound_before + of_values > 4 ? bound_before + of_values - 4 : 0; j < bound_before; ++j) {
+            bool of_this = false;
+            for (u32 k = 0; k < own_count && !of_this; ++k) of_this = inner->own_values[j] == own[k];
+            if (of_this) continue;
+            inner->own_values[inner->own_value_count] = inner->own_values[j];
+            inner->own_value_args[inner->own_value_count++] = inner->own_value_args[j];
+        }
         for (u32 k = 0; k < own_count && fits; ++k) {
             if (slots[k].kind == ArgKind::Value || slots[k].kind == ArgKind::Pack) {
                 // (One of values, "[]<uint32... I>(TIntegerSequence<uint32, I...>)": its value, or
@@ -4415,7 +4447,17 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
                 // (A value, "f.operator()<EBlend::Push>()".)
                 if (p->decls.data[written[k]].kind != DeclKind::TemplateValueParam || inner->own_value_count == 4) continue;
                 TArg typed = arg;
+                // (Of a type written before it, "f.operator()<int, 1>()" of "[]<class T, T N>()".)
+                const u32 subs = s->pack_subs.count;
+                for (u32 j = first; j < inner->auto_count; ++j) {
+                    PackSub sub = {};
+                    sub.param = inner->auto_params[j];
+                    sub.arg.kind = ArgKind::Type;
+                    sub.arg.type = inner->auto_types[j];
+                    s->pack_subs.push(sub);
+                }
                 typed.type = written_value_type(s, typed, written[k], inner->env.inst);
+                s->pack_subs.truncate(subs);
                 if (typed.type == 0) continue;
                 inner->own_values[inner->own_value_count] = written[k];
                 inner->own_value_args[inner->own_value_count++] = typed;
@@ -10709,13 +10751,9 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         if (explicit_object) ++argc;
         const QualType* result = s->closure_results.find(closure_key(c.a, c.d, c.b));
         // (Parameters with defaults may be left out.)
-        u32 required = 0;
-        for (u32 param = s->p->nodes.data[c.a].ref, i = 0; param != 0 && i < s->p->nodes.data[c.a].op; param = s->p->decls.data[param].next, ++i) {
-            if (s->p->decls.data[param].init != 0) break;
-            ++required;
-        }
+        const u32 required = lambda_required(s->p, c.a);
         bool any_more = lambda_c_variadic(s, c.a);
-        if (lambda_pack_param(s, c.a) == 0 ? ((argc > s->p->nodes.data[c.a].op && !any_more) || argc < required) : argc + 1 < s->p->nodes.data[c.a].op) {
+        if (argc < required || (lambda_pack_param(s, c.a) == 0 && argc > s->p->nodes.data[c.a].op && !any_more)) {
             // (A lambda does not take that many: no call, which a requirement or a
             // substitution asks about, "can TUniqueFunction<void(A, B)> hold []() {}".)
             return no_such_call(t, callee);
@@ -30961,6 +30999,27 @@ static bool emitted_lambda_typer(Sema* s, u32 node, Env env, Typer* t) {
     return true;
 }
 
+// Whether the token `tok` of function `fn`'s declaration is in the default argument of one of its parameters.
+static bool in_default_argument(Sema* s, u32 fn, u32 tok) {
+    const Parser* p = s->p;
+    u32 init = 0;
+    for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& param = p->decls.data[c];
+        if (param.kind != DeclKind::Param) continue;
+        const DeclSyntax* sx = syntax_or_null(s, c);
+        if (sx != nullptr && sx->spec_first > tok) break;
+        init = param.init;
+    }
+    if (init == 0) return false;
+    u32 at = first_token(p, init, 0);
+    // (Not what follows the parameters, "-> decltype(...)".)
+    while (at < tok && !tok_is(s, at, Tok::RParen)) {
+        const Tok kind = tok_at(s, at).kind;
+        at = kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare ? skip_group(s, at, p->toks.count) : at + 1;
+    }
+    return at >= tok;
+}
+
 static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
     const Parser* p = s->p;
     if (node == 0 || env.of == 0 || unevaluated_too_deep(s)) return false;
@@ -31002,7 +31061,7 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         // "auto y = [q = 5]() { return q + 1; }();": typed in that lambda, as its body is.)
         if (typed_in_its_lambda(s, node, 0)) t->lambda_count = lambdas_within(s, env.of, p->nodes.data[node].tok, t->lambdas);
         // (In one with "auto" parameters being run: as below.)
-        if (of.kind == DeclKind::Var) bind_call_types(t, env.of);
+        if (of.kind == DeclKind::Var || of.kind == DeclKind::Field) bind_call_types(t, env.of);
         return true;
     }
     // (In the function's own declaration the typer cannot begin: it reads the function's type.)
@@ -31013,12 +31072,18 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         // (Its parameters' types, in an instance of a template being deduced, "enable_if<
         // (sizeof(return_ptr<C>()->operator()()) > 0)>::type*" in Eigen's has_nullary_operator:
         // as an initializer outside any function is. Or a default argument in a call of the function, whose type is known.)
-        if (env.inst == 0 && !s->types_default_argument) return false;
+        // (Nor does one written in a default argument, "int f(int b = N<sizeof(g(1))>::value)", need the function's type.)
+        const bool in_default = in_default_argument(s, fn, tok);
+        if (env.inst == 0 && !s->types_default_argument && !in_default) return false;
         t->s = s;
         t->env = env;
         t->function = env.of;
         t->body_inst = env.inst;
         t->judging = true;
+        if (in_default) {
+            if (typed_in_its_lambda(s, node, 0)) t->lambda_count = lambdas_within(s, fn, tok, t->lambdas);
+            if (s->pack_subs.count != 0) bind_call_types(t, fn);
+        }
         return true;
     }
     if (env.inst != 0) {
@@ -31590,17 +31655,18 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
     if (fn == 0 && env.of != 0 && ((p->decls.data[env.of].flags & kDeclLocal) || of_local)) {
         // (Or a member of a class in such a lambda, "auto l = 3; struct W { decltype(l) f; };".)
         // A local of a lambda in a variable's initializer ("static FAutoConsoleCommand Cmd(...,
-        // [](...) { UE_LOGF(...); })", whose static record's type is decltype(Format)): read
+        // [](...) { UE_LOGF(...); })", whose static record's type is decltype(Format)), or in a member's: read
         // where that initializer is, as the lambda's body is.
         for (u32 x = p->decls.data[env.of].parent, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].parent, ++steps) {
-            if ((p->decls.data[x].kind == DeclKind::Var || (of_local && p->decls.data[x].kind == DeclKind::Field)) && !(p->decls.data[x].flags & kDeclLocal)) {
+            if ((p->decls.data[x].kind == DeclKind::Var || p->decls.data[x].kind == DeclKind::Field) && !(p->decls.data[x].flags & kDeclLocal)) {
                 fn = x;
                 break;
             }
         }
     }
-    if (fn == 0 && env.inst == 0 && env.of != 0 && p->decls.data[env.of].kind == DeclKind::Var && !(p->decls.data[env.of].flags & kDeclLocal)) {
-        // A lambda with "auto" parameters written in a variable's initializer, read for one call's
+    if (fn == 0 && env.of != 0 && ((env.inst == 0 && p->decls.data[env.of].kind == DeclKind::Var) || p->decls.data[env.of].kind == DeclKind::Field) &&
+        !(p->decls.data[env.of].flags & kDeclLocal)) {
+        // A lambda with "auto" parameters written in a variable's or a member's initializer, read for one call's
         // types (bind_auto_subs): typed where that initializer is, as its body is.
         for (u32 i = 0; i < s->pack_subs.count && fn == 0; ++i) {
             u32 owner = p->decls.data[s->pack_subs.data[i].param].kind == DeclKind::Param ? p->decls.data[s->pack_subs.data[i].param].parent : 0;
@@ -35909,12 +35975,7 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
     u32 pack = lambda_pack_param(s, c.a);
     // (Parameters with defaults may be left out, "[](auto& Old, FExpressionInput& New, uint32
     // OperationType = SUBSTRATE_MOVE_CONNECTION)" called with two.)
-    u32 required = 0;
-    for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
-        if (p->decls.data[param].init != 0) break;
-        ++required;
-    }
-    if (pack == 0 ? argc > n.op || argc < required : argc + 1 < n.op) return 0;
+    if ((pack == 0 && argc > n.op) || argc < lambda_required(p, c.a)) return 0;
     if (pack == 0 && typed_for_code(t) && t->body_inst == 0) check_generic_lambda_members(s, c.a, args, argc);
     Typer there = {};
     bool here = false;
@@ -35973,7 +36034,8 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
                 // ("ArgsType... Args": the types the enclosing template's pack has, with the
                 // parameters after it, "const Ts&... In, const N& Next", after them.)
                 u32 after = n.op - written - 1;
-                if (count + expanded_count + after != argc) return 0;
+                // (Fewer where defaults before an empty pack are left out.)
+                if (count + expanded_count + after != argc && (count < argc || expanded_count + after != 0)) return 0;
                 for (u32 k = 0; k < expanded_count; ++k) params[count++] = expanded[k];
                 if (after == 0) break;
                 --count;  // (the loop's step)
@@ -36086,7 +36148,7 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
         params[count] = type;
     }
     // (Every parameter, those left to their defaults too: the function's type is the lambda's.)
-    if (count != argc && !(pack == 0 && count == n.op && argc >= required && argc < count)) return 0;
+    if (count != argc && !(count == (pack == 0 ? u32{n.op} : n.op - 1u) && argc >= lambda_required(p, c.a) && argc < count)) return 0;
     if (own_count != 0) {
         // (What a parameter's type names may be deduced from one after it, "[]<class C, class... A>(view<C> v, type_identity_t<format<C,
         // A...>> f, A&&... a)".)

@@ -1,0 +1,38 @@
+// Classes, static variables and lambdas of one name declared in lambdas in lambdas are others for each call's types and values of the
+// lambdas around them, wherever the outermost is written: a member's, a variable's or a static member's initializer, or a default argument.
+template<class T> int number_of() { static int unused; static int of = 0; return of += 1 + (&unused == nullptr); }
+template<int N> struct Num {};
+
+struct Member {
+    int q = [](auto f) { return f(1) * 100 + f(2LL); }([](auto v) {
+        return [&] { struct Loc { decltype(v) r; int size() { return sizeof(r); } }; Loc g{v}; return g.size() * 10 + number_of<Loc>(); }();
+    });
+    int w = [](auto&& z) { return static_cast<decltype(z)>(z) + static_cast<int>(sizeof(decltype(z))); }(3);
+};
+inline int variable = [](auto f) { return f(1, 2) * 100 + f(2LL); }([](auto... v) {
+    if (sizeof...(v) > 5) return 0;
+    return [] { struct Loc { int r; }; return static_cast<int>(sizeof(Loc)) * 10 + number_of<Loc*>(); }();
+});
+template<class T> struct Shared {
+    static inline int a = [](auto f) { return f(1) * 100 + f(2LL); }([](auto v) { return [&] { static T n = sizeof(v); return static_cast<int>(n += 1); }(); });
+};
+int defaulted(int q = [](auto f) { return f(1) * 100 + f(2LL); }([](auto v) { return [&] { struct Loc { decltype(v) r; }; return sizeof(Loc) * 10 + number_of<Loc>(); }(); })) { return q; }
+int written() {
+    auto one = []<int N>() { return [&] { static int n = 5; return ++n; }(); };
+    auto two = []<class T, T N>() { return [&] { struct S { static int f() { static int n = 6; return n += N; } }; return S::f(); }(); };
+    auto deduced = []<int N>(Num<N>) { return []<int M>(Num<M>) { static int n = 0; n += 1; return n * 100 + N * 10 + M; }(Num<4>{}); };
+    return one.operator()<1>() * 1000 + one.operator()<2>() * 100 + two.operator()<int, 1>() * 10 + two.operator()<int, 2>() + deduced(Num<1>{}) + deduced(Num<2>{});
+}
+int plain_parameters() {
+    auto sized = []<class T>(T a, int b) { struct Loc { int k; T t; }; Loc g{b, a}; return g.k + static_cast<int>(sizeof(g)); };
+    return sized('a', 5) * 100 + [](int a = 3, auto... r) { return a + static_cast<int>(sizeof...(r)); }();
+}
+
+int run() {
+    int sum = Member{}.q * 3 + Member{}.w;
+    sum = sum * 3 + variable;
+    sum = sum * 3 + Shared<int>::a + Shared<long long>::a * 7;
+    sum = sum * 3 + defaulted();
+    sum = sum * 3 + written();
+    return sum * 3 + plain_parameters();
+}

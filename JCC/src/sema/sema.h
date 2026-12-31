@@ -1293,6 +1293,8 @@ struct Sema {
     u32 taken_depth;                    // how many taken_without_throwing ask one another: two classes made of each other never end
     u32 access_inside;                  // inside constructing_throws: a private constructor may be reachable (the code's own
                                         //   class or friends), not the outside's
+    DefaultSite call_site;              // while the generator has a call worked out in a default argument or a default member initializer: what
+                                        // that is written in (Env::of, in `member`), and where the outermost call or object is that takes it
     DefaultSite default_site;           // the default member initializer the generator puts in an object's image
     // Whether "__builtin_is_constant_evaluated()" was asked for in a value worked out since this was cleared.
     bool asked_whether_constant;

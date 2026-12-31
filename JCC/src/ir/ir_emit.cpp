@@ -219,6 +219,7 @@ struct ClosureCall {
     bool with_this;    // the result is passed as a member function's of that kind is
     bool pointer;      // not a closure: a call through a pointer to function, which `name` is the value of
     bool member;       // such a call through a pointer to a member function: `object` is the object's address
+    u32 left_out;      // how many of the last arguments are defaults, written in the lambda
     u32 default_count; // the last arguments are defaults of a lambda generated where it is called:
     u32 lambda;        // typed in that lambda (Module::lambdas), for its template's arguments
 };
@@ -679,6 +680,7 @@ struct Emit {
     bool object_last;      // set for one call of a member function: the arguments are evaluated before the object
                            //   (C++17's "b = a" and "b += a": the right operand first)
     bool args_in_order;    // set for one call: its arguments are evaluated first to last (see emit_call)
+    bool from_no_list;     // while an object that a braced list leaves out is made: as if from "{}", whose default arguments are too
     u32 call_site;         // while a call's default arguments are generated: the call's token, which is
                            //   where "__builtin_LINE()" written in one of them is
     u32 list_site;         // while a list makes an object: the braced list with kSiteList (its closing brace is looked for only when
@@ -8457,6 +8459,18 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         for (u32 i = 0; i < outer.count; ++i) variant = hash_u64(variant ^ canonical(s, s->type_lists.data[outer.types + i]));
         variant |= 1;
     }
+    // (Or by its own template parameters that are values, or packs: "[]<int N>() { static int count; }".)
+    for (u32 k = 0; k < e->typer.own_value_count; ++k) {
+        if (p->decls.data[e->typer.own_values[k]].tok >= d.tok) continue;
+        const TArg& arg = e->typer.own_value_args[k];
+        const u32 count = arg.kind == ArgKind::Pack ? pack_count(arg) : 1;
+        variant = hash_u64(variant ^ (u64{count} + 1));
+        for (u32 i = 0; i < count; ++i) {
+            const TArg& one = arg.kind == ArgKind::Pack ? s->targs.data[pack_first(arg) + i] : arg;
+            variant = hash_u64(hash_u64(variant ^ (one.type != 0 ? canonical(s, one.type) : 0)) ^ one.value);
+        }
+        variant |= 1;
+    }
     // (Or of a lambda in "pattern...", for each element.)
     if (const u32 element = element_around(s, e->typer.element, d.tok); element != 0) variant = hash_u64(variant ^ (u64{element} << 32)) | 1;
     if (variant != 0) key = hash_u64(key ^ variant) | (u64{1} << 63);
@@ -14803,6 +14817,10 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 e->call_site = call_begins(p, p->nodes.data[node].first != 0 ? p->nodes.data[node].first : node);
             }
         }
+        if (closure != nullptr && node != 0 && site_before == 0) {
+            const bool left_out = at + closure->left_out >= all_count;
+            e->call_site = left_out ? call_begins(p, p->nodes.data[node].first != 0 ? p->nodes.data[node].first : node) : 0;
+        }
         if (closure_default && !in_defaults) {
             in_defaults = true;
             const LambdaInfo& lambda = e->m->lambdas.data[closure->lambda];
@@ -20235,6 +20253,18 @@ static bool expanded_library_call(Sema* s, u32 callee) {
     return false;
 }
 
+// The value of the call of an immediate function at `node`, worked out here. (In a default argument the places its own default arguments
+// ask for are where the outermost call is.)
+static bool immediate_value(Emit* e, u32 node, Value* value) {
+    Sema* s = e->s;
+    const DefaultSite outer = s->call_site;
+    s->call_site = DefaultSite{e->typer.env.of, e->call_site};
+    Why why = Why::None;
+    const bool known = scalar_node(s, node, e->typer.env, value, &why);
+    s->call_site = outer;
+    return known;
+}
+
 // "f(a, b)", "a.f(b)", "p->f(b)", and "a(b)" where a is an object with operator().
 Val call_expr(Emit* e, u32 node) {
     Sema* s = e->s;
@@ -20784,8 +20814,7 @@ Val call_expr(Emit* e, u32 node) {
         QualType type = body_expr(&e->typer, node).type;
         Scalar scalar = scalar_of(s, type);
         Value value = {};
-        Why why = Why::None;
-        if ((scalar.kind == kInt || scalar.kind == kBool) && scalar_node(s, node, e->typer.env, &value, &why)) return constant_of(e, type, value);
+        if ((scalar.kind == kInt || scalar.kind == kBool) && immediate_value(e, node, &value)) return constant_of(e, type, value);
         if (scalar.kind == kVoid) {
             // (Returning nothing, it has no effect a program can see: the call is judged where it
             // is written, "static_assert"s in it included, and leaves no code.)
@@ -21533,6 +21562,8 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
     if (e->why == nullptr && index < c.b && object_layout != nullptr && !special_trivial(s, object_layout, kSpecialDefault, 0) &&
         sema_size_align(s, object, &object_size, &align, &why) && object_size != 0) {
         const u32 site_before = e->object_site;
+        const bool left_out_before = e->from_no_list;
+        e->from_no_list = true;
         if (e->list_site != 0) e->object_site = e->list_site;
         // (Those made are counted with the listed ones; of a row left out, the elements made are a list of their own until
         // the row is whole, and so ended first, as clang has it.)
@@ -21545,6 +21576,7 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
             make_elements(e, object & ~kQualMask, offset_address(e, to, index * element_size), (c.b - index) * element_size / object_size, object_size);
         }
         e->object_site = site_before;
+        e->from_no_list = left_out_before;
     }
     // (With `keeps`, the elements stay listed, first, for the caller to count its own in.)
     e->kept_elements = keeps ? made.slot : Str{};
@@ -21699,9 +21731,12 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             // (By its default constructor where it has one: "struct S : std::vector<int> {}; S s{};".)
             e->part = true;
             const u32 site_before = e->object_site;
+            const bool left_out_before = e->from_no_list;
+            e->from_no_list = true;
             if (e->list_site != 0) e->object_site = e->list_site;
             construct_into(e, base_type, 0, true, at);
             e->object_site = site_before;
+            e->from_no_list = left_out_before;
             made_part(e, at, 0, base_type);
             continue;
         }
@@ -22551,12 +22586,15 @@ static void default_member_of(Emit* e, const RecordLayout* layout, u32 i, Str to
             return;
         }
         Str array = offset_address(e, to, bits / 8);
+        const bool left_out_before = e->from_no_list;
+        e->from_no_list = e->list_site != 0;
         if (total <= 8) {
             make_elements(e, element & ~kQualMask, array, total, element_size);
         } else {
             ensure_block(e);
             construct_each(e, element, 0, array, number_text(e, total), element_size);
         }
+        e->from_no_list = left_out_before;
         return;
     }
     if (fd.init == 0 && kind != TypeKind::Record) return;
@@ -22577,7 +22615,8 @@ static void default_member_of(Emit* e, const RecordLayout* layout, u32 i, Str to
     const u32 class_before = e->site_class;
     const u32 inst_before = e->site_inst;
     const u32 object_before = e->object_site;
-    if (e->call_site == 0) {
+    // (A constructor's is its own, whatever the object is made for: "struct D { E e = E(); };", where E() is what E's members see.)
+    if (e->call_site == 0 || e->list_site == 0) {
         bool implicit = false;
         e->object_site = part_site(e, *layout, &implicit);
         if (fd.init != 0) {
@@ -22588,6 +22627,12 @@ static void default_member_of(Emit* e, const RecordLayout* layout, u32 i, Str to
             }
         }
     }
+    // (The list around it leaves the member out, not what the member's own initializer makes; and a class that is no aggregate is made by
+    // its constructor.)
+    const u32 list_before = e->list_site;
+    const bool left_out_before = e->from_no_list;
+    e->from_no_list = fd.init == 0 && list_before != 0;
+    if (fd.init != 0 || (kind == TypeKind::Record && !class_is_aggregate(s, field_type))) e->list_site = 0;
     if (fd.init != 0) {
         body_begin(s, &e->typer, field, layout->inst);
         e->this_class = type_record(s, tag_key(s, layout->name_decl != 0 ? layout->name_decl : layout->decl), layout->inst);
@@ -22610,6 +22655,8 @@ static void default_member_of(Emit* e, const RecordLayout* layout, u32 i, Str to
     e->site_class = class_before;
     e->site_inst = inst_before;
     e->object_site = object_before;
+    e->list_site = list_before;
+    e->from_no_list = left_out_before;
 }
 
 void default_member_from(Emit* e, const RecordLayout* layout, u32 field, QualType field_type, TypeKind kind, u64 bits, Str address) {
@@ -22726,6 +22773,11 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
         call_special(e, type, kSpecialDefault, to, Str{}, part);
         return;
     }
+    // (Its bases and members are each made by a full-expression of its own, as its constructor makes them. But an aggregate that a
+    // braced list leaves out is one of that list's parts.)
+    const bool in_list = e->from_no_list && class_is_aggregate(s, type);
+    const bool left_out_before = e->from_no_list;
+    e->from_no_list = in_list;
     const u32 parts = e->temp_count;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count && e->why == nullptr; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
@@ -22741,7 +22793,10 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
         const u32 site_before = e->object_site;
         bool implicit = false;
         e->object_site = part_site(e, *layout, &implicit);
-        construct_into(e, made, 0, true, offset_address(e, to, offset));
+        if (in_list)
+            construct_into(e, made, 0, true, offset_address(e, to, offset));
+        else
+            construct_element(e, made, 0, offset_address(e, to, offset));
         e->object_site = site_before;
         made_base(e, to, offset, made, has_virtual);
         layout = plain_layout(s, type);  // (making the base may have laid out more classes)
@@ -22750,10 +22805,15 @@ void default_into(Emit* e, QualType type, Str to, bool zero, u32 depth) {
     const bool first = class_is_aggregate(s, type) && first_of_union_made(e, layout, to);
     layout = plain_layout(s, type);
     for (u32 i = 0; i < layout->field_count && e->why == nullptr && !first; ++i) {
+        const u32 floor = e->temp_floor;
+        if (!in_list) e->temp_floor = e->temp_count;
         default_member(e, layout, i, to);
+        if (!in_list) flush_temps(e);
+        e->temp_floor = floor;
         layout = plain_layout(s, type);
         if (i + 1 < layout->field_count) made_member(e, layout, i, to);
     }
+    e->from_no_list = left_out_before;
     parts_done(e, parts);
 }
 
@@ -23085,9 +23145,12 @@ static Val statement_expr(Emit* e, u32 node);
 void construct_into(Emit* e, QualType type, u32 init, bool direct, Str to) {
     const u32 site_before = e->object_site;
     const u32 list_before = e->list_site;
+    const bool left_out_before = e->from_no_list;
+    if (init != 0) e->from_no_list = false;
     if (init != 0 && site_is_initializer(e->s, init)) e->object_site = kSiteStart | init;
     if (init != 0) e->list_site = 0;  // (written, "M()" in "{M(), 1}": not left out by the list around it)
     construct_here(e, type, init, direct, to);
+    e->from_no_list = left_out_before;
     e->object_site = site_before;
     e->list_site = list_before;
 }
@@ -23724,7 +23787,10 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
         return;
     }
     // (What is written in braces is evaluated in the order written, [dcl.init.list]/4.)
-    const bool braced = init != 0 && p->nodes.data[init].kind == NodeKind::InitList;
+    const bool braced = init != 0 ? p->nodes.data[init].kind == NodeKind::InitList : e->from_no_list;
+    // (What the constructor's arguments make is in no list around the object.)
+    e->from_no_list = false;
+    e->list_site = 0;
     if (inherited_into(e, type, r, args, argc, braced, to, part)) return;
     e->part_call = part;
     e->delegate_call = delegate;
@@ -35696,8 +35762,7 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
             QualType type = body_expr(&e->typer, node).type;
             Scalar scalar = scalar_of(s, type);
             Value value = {};
-            Why why = Why::None;
-            if ((scalar.kind == kInt || scalar.kind == kBool) && scalar_node(s, node, e->typer.env, &value, &why)) return constant_of(e, type, value);
+            if ((scalar.kind == kInt || scalar.kind == kBool) && immediate_value(e, node, &value)) return constant_of(e, type, value);
         }
     }
     // (The closure first: a lambda called where it is written is made, and generated, here.)
@@ -35824,6 +35889,7 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         args[argc++] = p->decls.data[param].init;
         ++defaults;
     }
+    call.left_out = defaults;
     if (any_unalike) {
         call.default_count = defaults;
         call.lambda = static_cast<u32>(info - e->m->lambdas.data);
@@ -39656,7 +39722,8 @@ static bool image_left_out(Emit* e, ConstImage* image, const RecordLayout& layou
     Sema* s = e->s;
     const Typer around = e->typer;
     const DefaultSite site_before = s->default_site;
-    if (site_before.member == 0) s->default_site.tok = e->list_site != 0 ? site_token(s, e->list_site) : implicit_constructor_token(s, layout);
+    if (site_before.member == 0 || e->list_site == 0)
+        s->default_site.tok = e->list_site != 0 ? site_token(s, e->list_site) : implicit_constructor_token(s, layout);
     s->default_site.member = field;
     body_begin(s, &e->typer, field, layout.inst);
     const bool made = image_value(e, image, type, member_init, offset, depth + 1);
@@ -41538,7 +41605,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         u32 element_align = 0;
         Why element_why = Why::None;
         if (!sema_size_align(s, element, &element_size, &element_align, &element_why)) fail(e, "a variable with no initializer");
-        for (u32 i = 0; i < hc.b && e->why == nullptr; ++i) construct_into(e, element, 0, false, offset_address(e, place, i * element_size));
+        for (u32 i = 0; i < hc.b && e->why == nullptr; ++i) construct_element(e, element, 0, offset_address(e, place, i * element_size));
     } else if (canonical_type(s, held).kind == TypeKind::Array) {
         // An array of arrays of objects, or a longer array of them, with no initializer
         // ("static TArray<FPooledGLUniformBuffer> Pools[3][45][2];"): each object made by its

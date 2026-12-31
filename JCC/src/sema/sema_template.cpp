@@ -9368,7 +9368,8 @@ static u32 lambda_bodies_inst(Sema* s, const u32* around, u32 around_count, u32 
         };
         bool known = true;
         for (u32 param = n.ref, i = 0; param != 0 && i < n.op && known; param = p->decls.data[param].next, ++i) {
-            const QualType declared = decl_type(s, param, inst);
+            // (As written where no template is around: "int b" of "[]<class T>(T a, int b)" is no parameter of a type to be bound.)
+            const QualType declared = inst == 0 ? decl_type_written(s, param) : decl_type(s, param, inst);
             if (declared == 0 || is_unresolved(s, declared)) known = bind(param);
         }
         u32 own[8] = {};

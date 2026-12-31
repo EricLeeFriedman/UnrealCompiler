@@ -203,6 +203,8 @@ struct Eval {
     u8 object_category;  // for a call of a function that takes its object as a parameter: the object's category plus 1, or 0 where it is not known
     u32 named_at;              // for local_object, which takes it: the token that names the object, or 0
     u32 made_at;               // for construct, which takes it: where the object is made (as call_site, for the constructor's defaults), or 0
+    bool made_of_list;         // with `made_at`: of an empty list, whose place an aggregate's default member initializers see; else those see
+                               // their constructor's (init_fields: `call_site` is that of the list)
     const Value* made_from_places;  // the same for the constructor `construct` is about to run
     QualType closure;           // inside a lambda's call: the lambda's type
     QualType closure_function;  // ... and of a generic one, the type its function has in this call
@@ -247,12 +249,27 @@ static u32 site_of(const Eval* e) {
     return e->call_site == 0 && at.member != 0 && e->env.of == at.member ? at.tok : e->call_site;
 }
 
+// The same for the default arguments of what is called there: the generator may be in a default argument itself (Sema::call_site).
+static u32 outer_site(const Eval* e) {
+    const u32 site = site_of(e);
+    const DefaultSite& at = e->s->call_site;
+    return site == 0 && at.tok != 0 && e->frame == nullptr && e->env.of == at.member ? at.tok : site;
+}
+
 // Goes on to the default initializer of member `field` (of instance `inst` of its class), which an object made at token `site` takes.
 static void enter_default_member(Eval* e, u32 inst, u32 field, u32 site) {
-    e->call_site = site_of(e);
+    e->call_site = outer_site(e);
     if (e->call_site == 0) e->call_site = site != 0 ? site : kNoSite;
     e->env = Env{inst, field};
     e->frame = nullptr;
+}
+
+// The same where a constructor takes it, at `site` (0 where that is not known): the place is that constructor's own, whatever the object
+// is made for.
+static void enter_constructor_member(Eval* e, u32 inst, u32 field, u32 site) {
+    enter_default_member(e, inst, field, site);
+    if (site != 0 && !e->made_of_list) e->call_site = site;
+    e->made_of_list = false;
 }
 
 // A parameter declared inside a function's body, not one of the function's own: a
@@ -1644,7 +1661,8 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                 }
                 TArg bound = {};
                 if (find_binding(s, e->env.inst, n.ref, &bound) && bound.kind == ArgKind::Type) return bound.type;
-                return decl_type(s, n.ref, e->env.inst);
+                // (As written where no instance is: "int v" of "[]<class T>(T a, int v) { return N<sizeof(v)>::value; }".)
+                return e->env.inst == 0 ? decl_type_written(s, n.ref) : decl_type(s, n.ref, e->env.inst);
             }
             if (kind == DeclKind::TemplateValueParam) {
                 // (One that refers to a variable, "template <auto& E>" given "perm4": the variable's
@@ -8848,7 +8866,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
         }
         if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
             Eval in_class = *e;
-            if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
+            if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site);
             Value bound = {};
             u32 at = 0;
             QualType slot_type = 0;
@@ -8869,7 +8887,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
             // ("m()" and "m{}" value-initialize it: by its constructor, or as an aggregate.)
             u32 value_node = listed && in.first != 0 && in.first == in.last ? in.first : init;
             Eval in_class = *e;
-            if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
+            if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site);
             in_class.bare = bare && init == 0;
             Value v = {};
             // (Arguments that are not one object of its type initialize it as an aggregate, or
@@ -8920,7 +8938,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 // default constructor, or zeros), the same for each, "Bytes InlineData[64];" of
                 // a TInlineAllocator.
                 Eval in_class = *e;
-                enter_default_member(&in_class, leaf_insts[i], field, site);
+                enter_constructor_member(&in_class, leaf_insts[i], field, site);
                 if (!ends_trivially(s, element)) {
                     // (Each by itself, for what it does.)
                     const u32 one_slots = slot_count(s, element, 0);
@@ -8967,7 +8985,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 u32 at = 0;
                 QualType slot_type = 0;
                 Eval in_class = *e;
-                if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
+                if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site);
                 u32 item = in.first;
                 if (!field_slot(s, record, field, &at, &slot_type, 0) || !fill_slots_of(&in_class, type, e->this_value.object, static_cast<u32>(e->this_value.bits) + at, init, &item, depth + 1) || item != 0) {
                     return part_failed(e, in_class);
@@ -8981,7 +8999,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 u32 at = 0;
                 QualType slot_type = 0;
                 Eval in_class = *e;
-                if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
+                if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site);
                 if (!field_slot(s, record, field, &at, &slot_type, 0) || !fill_array(&in_class, type, in, e->this_value.object, static_cast<u32>(e->this_value.bits) + at, depth + 1)) {
                     return part_failed(e, in_class);
                 }
@@ -9006,7 +9024,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
         if (value_node != 0) {
             // (A default member initializer is read in the class, not in the constructor.)
             Eval in_class = *e;
-            if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
+            if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site);
             if (!eval(&in_class, value_node, &v, depth + 1)) return part_failed(e, in_class);
             call_done(e, in_class);
         }
@@ -9117,6 +9135,7 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
     e->made_at = 0;
     e->into = 0;
     bool done = construct_inner(e, type, args, typed, places, argc, site, into, into_at, out, depth);
+    e->made_of_list = false;
     --s->open_made_count;
     return done;
 }
@@ -9353,6 +9372,8 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
         inner.this_value = *out;
         inner.run_time = e->run_time;
         inner.bare = bare;
+        inner.made_of_list = e->made_of_list && class_is_aggregate(s, record);
+        inner.call_site = inner.made_of_list ? site : 0;
         const u32 zeroed = e->cells->zeroed;
         e->cells->zeroed += bare ? 0 : 1;
         const bool filled = init_fields(&inner, record, 0, depth + 1);
@@ -9464,7 +9485,7 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
         Eval given = {s, Env{r.inst, ctor}, Why::None, nullptr, e->calls, e->cells, Value{}};
         given.in_default_argument = true;
         given.run_time = e->run_time && !has_specifier(s, ctor, Kw::consteval_);
-        given.call_site = site_of(e) != 0 ? site_of(e) : site != 0 ? site : kNoSite;
+        given.call_site = outer_site(e) != 0 ? outer_site(e) : site != 0 ? site : kNoSite;
         filled = full_count < kMaxCallArgs && pd.init != 0 && eval(&given, pd.init, &full[full_count], depth + 1);
         ++full_count;
     }
@@ -11804,12 +11825,14 @@ static bool default_argument(Eval* e, u32 param, Env env, QualType type, u32 sit
     Eval inner = {s, env, Why::None, nullptr, e->calls, e->cells, Value{}};
     inner.in_default_argument = true;
     inner.run_time = e->run_time;
-    inner.call_site = site_of(e) != 0 ? site_of(e) : site;
+    inner.call_site = outer_site(e) != 0 ? outer_site(e) : site;
     const Node given = s->p->nodes.data[d.init];
     const bool empty = given.kind == NodeKind::InitList && given.first == 0;
     if (empty && type == 0) type = decl_type(s, param, env.inst);
     if (empty && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record && e->cells != nullptr) {
         // "_Pj _Proj = {}" of a class: the object made of nothing, as "T{}" is.
+        e->made_at = inner.call_site;
+        e->made_of_list = true;
         return construct(e, canonical(s, type) & ~kQualMask, nullptr, nullptr, 0, out, depth + 1) || fail(e, Why::Call);
     }
     if (!eval(&inner, d.init, out, depth + 1)) return part_failed(e, inner);
@@ -11828,18 +11851,17 @@ static bool default_argument(Eval* e, u32 param, Env env, QualType type, u32 sit
 // "f(args)" where f is a local variable holding a lambda's closure: the lambda's body run on the
 // arguments. What it captured by name (`captured`, lambda_value's block, or 0) is put back; what
 // else the body reads from around it must be constant. `typed`: the arguments as expressions, of a generic
-// lambda. `places` and `place_types`: where each that is a number or a pointer is (a frame's entry), and its type.
-bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, const Expr* typed, const Value* places, const QualType* place_types, u32 argc, Value* out, u32 depth) {
+// lambda. `places` and `place_types`: where each that is a number or a pointer is (a frame's entry), and its type. `site`: where the call
+// begins.
+bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, const Expr* typed, const Value* places, const QualType* place_types,
+                 u32 argc, u32 site, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Type ct = canonical_type(s, closure);
     const Node ln = p->nodes.data[ct.a];
     if (ln.kind != NodeKind::Lambda || e->calls >= 32 || e->cells == nullptr) return fail(e, Why::Call);
     const u32 pack = lambda_pack_param(s, ct.a);
-    if (pack == 0 ? argc > ln.op : argc + 1 < ln.op || ln.op == 0) return fail(e, Why::Call);
-    for (u32 param = ln.ref, i = 0; pack == 0 && param != 0 && i < ln.op; param = p->decls.data[param].next, ++i) {
-        if (i >= argc && p->decls.data[param].init == 0) return fail(e, Why::Call);
-    }
+    if ((pack == 0 && argc > ln.op) || argc < lambda_required(p, ct.a)) return fail(e, Why::Call);
     u32 body = 0;
     for (u32 child = ln.first; child != 0; child = p->nodes.data[child].next) body = child;
     if (body == 0) return fail(e, Why::Call);
@@ -11874,7 +11896,7 @@ bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, con
     bool placed = true;
     for (u32 param = ln.ref, i = 0; param != 0 && i < ln.op; param = p->decls.data[param].next, ++i) {
         // (A parameter pack: an entry for each of its arguments, as fill_frame has them.)
-        const u32 each = param == pack ? argc + 1 - ln.op : 1u;
+        const u32 each = param != pack ? 1u : argc + 1 > ln.op ? argc + 1 - ln.op : 0u;
         for (u32 k = 0; k < each && frame.count < frame.cap; ++k) {
             types[frame.count] = lambda_param_type(s, param, ct.d, k);
             frame.decls[frame.count] = param;
@@ -11882,7 +11904,7 @@ bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, con
                 // (Not given: its default argument.)
                 Value given = {};
                 u8 given_told = 0;
-                if (!default_argument(e, param, Env{ct.d, p->decls.data[param].parent}, types[frame.count], 0, &given, &given_told, depth)) {
+                if (!default_argument(e, param, Env{ct.d, p->decls.data[param].parent}, types[frame.count], site, &given, &given_told, depth)) {
                     pack_end(s, bound + restored);
                     temp_end(temp);
                     return fail(e, Why::Call);
@@ -14026,6 +14048,19 @@ static bool names_lvalue(const Parser* p, u32 node) {
     return n.kind == NodeKind::Subscript || n.kind == NodeKind::Member;
 }
 
+// Whether the call of a member function at `callee` (node `whole`: the object itself, for "object(args)") is of an lvalue: "x.f()", "p->f()", "f()".
+static bool names_object_lvalue(Eval* e, const Node& callee, u32 whole) {
+    const bool member = callee.kind == NodeKind::Member;
+    if (member && static_cast<Tok>(callee.op) == Tok::Arrow) return true;
+    const Node& at = e->s->p->nodes.data[whole];
+    if (!member && at.ref != 0 && e->s->p->decls.data[at.ref].kind == DeclKind::Function) return true;  // (of "this")
+    const u32 object = member ? callee.first : whole;
+    bool invalid = false;
+    const Expr x = object != 0 ? unevaluated_expr(e->s, object, e->env, &invalid) : Expr{};
+    if (x.type != 0 && !invalid && !is_unresolved(e->s, x.type)) return x.category == kLvalue;
+    return names_lvalue(e->s->p, object);
+}
+
 // Argument `arg`, of value `v`, as the call of a generic lambda takes it: with the type and the
 // category the expression has.
 static Expr lambda_arg(Eval* e, u32 arg, const Value& v, u32 depth) {
@@ -14043,8 +14078,8 @@ static QualType closure_param_type(Sema* s, const Type& ct, u32 index) {
 }
 
 // A call of a lambda's closure held in `closure`, on the arguments from `first_arg` on (a pack
-// expansion among them gives one for each element).
-static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Value* out, u32 depth) {
+// expansion among them gives one for each element). `site`: where the call begins.
+static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, u32 site, Value* out, u32 depth) {
     const Parser* p = e->s->p;
     const Type ct = canonical_type(e->s, closure.type);
     const bool generic = ct.kind == TypeKind::Closure && lambda_generic(e->s, ct.a, ct.d) != 0;
@@ -14111,7 +14146,7 @@ static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Val
     e->s->explicit_own_count = written_count;
     e->returned_place = wanted;
     e->arg_converted = told;
-    const bool done = call_lambda(e, closure.type, closure.object, args, generic ? typed : nullptr, places, place_types, argc, out, depth);
+    const bool done = call_lambda(e, closure.type, closure.object, args, generic ? typed : nullptr, places, place_types, argc, site, out, depth);
     e->returned_place = nullptr;
     e->arg_converted = nullptr;
     e->s->explicit_own_count = 0;
@@ -14148,7 +14183,7 @@ static int object_operator_call(Eval* e, const Eval& probe, bool known, const Va
     *e = probe;
     if (is_closure_value(s, object) && name == kNameOperatorCall) {
         e->returned_place = wanted;
-        return call_closure_value(e, object, first_arg, out, depth) ? 1 : 0;
+        return call_closure_value(e, object, first_arg, call_begins(s->p, callee_node), out, depth) ? 1 : 0;
     }
     const bool told = as_expression_names(e, callee_node, name, &object, depth);
     const Type oc = is_record_value(s, object) ? canonical_type(s, object.type) : Type{};
@@ -14280,7 +14315,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         Value closure = {};
         if (!lambda_value(e, callee_node, &closure)) return false;
         e->returned_place = wanted;
-        return call_closure_value(e, closure, first_arg, out, depth);
+        return call_closure_value(e, closure, first_arg, call_begins(p, n.first), out, depth);
     }
     if (callee.kind == NodeKind::Member && callee.first != 0 && callee.tok > 0 && first_arg == 0 && tok_is(s, callee.tok - 1, Tok::Tilde)) return destructor_call(e, callee, out, depth);
     u32 found = 0;
@@ -14375,7 +14410,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         held.type = closure;
         held.object = captured;
         e->returned_place = wanted;
-        return call_closure_value(e, held, first_arg, out, depth);
+        return call_closure_value(e, held, first_arg, call_begins(p, n.first), out, depth);
     }
     u32 typed_choice = 0;  // (the function the call's typing chose, a template's with its arguments in `inst`)
     u32 named_object = 0;  // (the variable the object is, "Vertex_class_data_.base()", where held here)
@@ -14395,7 +14430,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 *e = probe;
                 if (!unevaluated_explicit_args(s, callee_node, e->env)) return fail(e, Why::Call);
                 e->returned_place = wanted;
-                return call_closure_value(e, closure, first_arg, out, depth);
+                return call_closure_value(e, closure, first_arg, call_begins(p, n.first), out, depth);
             }
             // (Or a class's own "operator()", as any member function.)
         }
@@ -14965,6 +15000,11 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             continue;
         }
         const Type ft = type != 0 ? canonical_type(s, type) : Type{};
+        if (in_class && (ft.flags & (kTypeRefLValue | kTypeRefRValue)) != 0) {
+            // ("get() const&" beside "get() &&": the one that takes the object as the call names it.)
+            const bool lvalue = names_object_lvalue(e, callee, n.first);
+            if ((ft.flags & kTypeRefRValue) ? lvalue : !lvalue && !(ft.flags & kTypeConst)) continue;
+        }
         if (ft.kind != TypeKind::Function || ft.c != (pack ? argc : params) || (ft.c < argc && !(ft.flags & kTypeVariadic))) continue;
         bool viable = true;
         bool by_conversion = false;

@@ -28,6 +28,21 @@ int q(const char* path) {
     struct stat stat_buffer = {};
     return stat(path, &stat_buffer);
 }
+enum class Kind { T2, U };
+struct T2 {};
+void k() {
+    g(T2, 1);  // error
+}
+void m() { int Entry = 0; static_cast<void>(Entry); }
+void n() {
+    Entry::Div(1);  // error
+}
+int Ch;
+void c() {
+    int x = Ch::Frag;  // error
+    static_cast<void>(x);
+}
+struct Outer { struct Nested { static int Div(int); }; void f() { Nested::Div(1); } };
 struct A {
     int count;
 };

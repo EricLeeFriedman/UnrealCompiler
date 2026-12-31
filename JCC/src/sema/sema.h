@@ -939,6 +939,8 @@ enum class DiagCode : u16 {
     ConstexprNoLiteral,
     OverloadedNameUnused,  // "f;" of several functions: nothing tells which, and none is called
     ConditionalPrecedence,
+    BuiltinArgument,
+    ArrayTooLarge,
     Count,
 };
 struct SemaDiag {

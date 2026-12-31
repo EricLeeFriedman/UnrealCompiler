@@ -6660,7 +6660,7 @@ static bool left_out_scope(Typer* t, const Node& n, u32 ident) {
 // Whether a name in a function's body cannot mean any declaration of it: each is a member of a class that the function's classes do not
 // have it from, or is declared in a block, which would have been found if it could be seen. "Info" after the line that declared it is
 // gone, where another function has an "Info" of its own.
-static bool only_elsewhere(Typer* t, u32 ident) {
+static bool only_elsewhere(Typer* t, u32 ident, bool qualifier) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (p->module_unit != 0 || p->module_imported || t->function == 0 || t->lambda_count != 0) return false;
@@ -6682,6 +6682,11 @@ static bool only_elsewhere(Typer* t, u32 ident) {
     for (u32 i = 1; i < p->decls.count; ++i) {
         const Decl& d = p->decls.data[i];
         if (d.name != ident) continue;
+        // (Before "::" only a namespace or a type counts: a variable of the name is passed over.)
+        if (qualifier && (d.kind == DeclKind::Var || d.kind == DeclKind::Param || d.kind == DeclKind::Field || d.kind == DeclKind::Function || d.kind == DeclKind::Enumerator) && !(d.flags & kDeclFriend)) {
+            declared = true;
+            continue;
+        }
         const Scope& home = p->scopes.data[d.scope];
         if ((home.kind != ScopeKind::Class && home.kind != ScopeKind::Block && home.kind != ScopeKind::Function) || (d.flags & kDeclFriend)) return false;
         // (A member of a class or union without a name is a name of what is around it.)
@@ -6732,7 +6737,7 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
     // function. Declared in a block, only that.)
     const Parser* p = s->p;
     if (left_out_scope(t, n, word.ident)) return true;
-    if (!tok_is(s, n.tok + 1, Tok::LParen) && only_elsewhere(t, word.ident)) return true;
+    if (!tok_is(s, n.tok + 1, Tok::LParen) && only_elsewhere(t, word.ident, false)) return true;
     if (t->cls != 0 || t->function == 0 || t->this_known) return false;
     const Decl& fn = p->decls.data[t->function];
     if (fn.kind != DeclKind::Function || p->scopes.data[fn.scope].kind != ScopeKind::Namespace || (fn.flags & (kDeclTemplated | kDeclLambda | kDeclFriend)) || (p->scopes.data[fn.scope].flags & kScopeTemplated)) return false;
@@ -6800,6 +6805,12 @@ static void report_missing_namespace_member(Typer* t, const Node& n) {
 }
 
 static void report_undeclared_name(Typer* t, const Node& n) {
+    // ("Entry::Div(1)" where the only "Entry" is a local or a nested class of some other function or class.)
+    if (n.extra != 0 && n.extra < n.tok && n.ref == 0 && !t->in_template && !t->judging && t->body_inst == 0 && t->s->unevaluated == 0 && !t->s->p->lang_c && tok_is(t->s, n.extra + 1, Tok::ColonColon)) {
+        const PpToken& first = tok_at(t->s, n.extra);
+        if (first.kind == Tok::Identifier && first.reserved == 0 && (t->s->p->tok_ref.data[n.extra] == 0 || t->s->p->decls.data[t->s->p->tok_ref.data[n.extra]].kind == DeclKind::Var) && only_elsewhere(t, first.ident, true))
+            sema_report(t->s, n.extra, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
+    }
     if (name_is_undeclared(t, n)) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
 }
 
@@ -6815,9 +6826,10 @@ static void report_type_as_value(Typer* t, u32 tok) {
     const auto is_type = [](DeclKind k) { return k == DeclKind::Class || k == DeclKind::Enum || k == DeclKind::Typedef || k == DeclKind::ClassTemplate || k == DeclKind::AliasTemplate; };
     const Decl& named = p->decls.data[ref];
     if (!is_type(named.kind) || pp_in_system_header(p->pp, p->toks.data[tok].loc)) return;
-    // (Another declaration of the name may be what is meant, "struct stat stat;".)
+    // (Another declaration of the name may be what is meant, "struct stat stat;". An enumerator or a local elsewhere is not.)
     for (u32 i = 1; i < p->decls.count; ++i) {
-        if (p->decls.data[i].name == named.name && !is_type(p->decls.data[i].kind) && !(p->decls.data[i].flags & kDeclHidden)) return;
+        const Decl& d = p->decls.data[i];
+        if (d.name == named.name && !is_type(d.kind) && !(d.flags & kDeclHidden) && (d.scope == named.scope || p->scopes.data[d.scope].kind == ScopeKind::Class)) return;
     }
     sema_report(s, tok, DiagSeverity::Error, DiagCode::TypeAsValue);
 }
@@ -10883,7 +10895,7 @@ Expr builtin_call(Sema* s, u32 tok) {
         {"__builtin_debugtrap", Builtin::Void},   {"__faststorefence", Builtin::Void},
         {"__builtin_verbose_trap", Builtin::Void},
         {"__va_start", Builtin::Void},            {"__builtin_va_start", Builtin::Void},
-        {"__builtin_va_end", Builtin::Void},      {"__builtin_va_copy", Builtin::Void},
+        {"__builtin_va_end", Builtin::Void},      {"__builtin_va_copy", Builtin::Void},   {"__builtin_ms_va_start", Builtin::Void},
         {"__builtin_unreachable", Builtin::Void}, {"__builtin_expect", Builtin::Long},
         {"__builtin_assume", Builtin::Void},      {"_mm_prefetch", Builtin::Void},
         {"__assume", Builtin::Void},              {"__fastfail", Builtin::Void},
@@ -10981,6 +10993,9 @@ Expr builtin_call(Sema* s, u32 tok) {
         // What std::coroutine_handle is written with: a coroutine's frame resumed, destroyed, asked.
         {"__builtin_coro_resume", Builtin::Void}, {"__builtin_coro_destroy", Builtin::Void}, {"__builtin_coro_done", Builtin::Bool},
         {"__builtin_coro_alloc", Builtin::Bool},
+        {"__builtin_popcountg", Builtin::Int},   {"__builtin_clzg", Builtin::Int},      {"__builtin_ctzg", Builtin::Int},
+        {"__builtin_memcpy_inline", Builtin::Void}, {"__builtin_memset_inline", Builtin::Void},
+        {"__builtin_expect_with_probability", Builtin::Long}, {"__builtin_assume_separate_storage", Builtin::Void},
     };
     static constexpr auto lengths = name_lengths(known);
     for (u32 i = 0; i < sizeof(known) / sizeof(known[0]); ++i) {
@@ -13621,6 +13636,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             Expr builtin = operator_name == 0 ? builtin_call(s, target->tok) : unknown();
             if (builtin.type == 0 && operator_name == 0) builtin = vector_builtin_call(t, target->tok, callee.next, depth);
             if (builtin.type == 0 && operator_name == 0) builtin = atomic_builtin_call(t, target->tok, callee.next, depth);
+            if (operator_name == 0) check_builtin_call(t, target->tok, callee.next, depth);
             if (builtin.type != 0) {
                 s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);  // the compiler's own: no function to name
                 return builtin;
@@ -16981,8 +16997,10 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
                 if (((object_quals & kQualConst) && !(fn.flags & kTypeConst)) || ((object_quals & kQualVolatile) && !(fn.flags & kTypeVolatile)) ||
                     ((fn.flags & kTypeRefRValue) && lvalue_object) ||
                     ((fn.flags & kTypeRefLValue) && (!(fn.flags & kTypeConst) || (fn.flags & kTypeVolatile)) && !lvalue_object)) {
-                    // ("(a.*p)()" of a const object and a member function that is not.)
-                    if (checked_here(t) && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && (object_quals & kQualConst) && !(fn.flags & kTypeConst)) {
+                    // ("(a.*p)()" of a const object and a member function that is not, or of a temporary and one that is "&".)
+                    const bool const_lost = (object_quals & kQualConst) && !(fn.flags & kTypeConst);
+                    const bool category_wrong = ((fn.flags & kTypeRefRValue) && lvalue_object) || ((fn.flags & kTypeRefLValue) && !(fn.flags & kTypeConst) && !lvalue_object);
+                    if (checked_here(t) && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && (const_lost || category_wrong)) {
                         sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
                     }
                     t->invalid = true;
@@ -20698,6 +20716,61 @@ static void check_jumps_into_try(Sema* s, u32 body, const u32* gotos, u32 goto_c
     }
 }
 
+// Whether a type, or what it is an array of or points to, is an array whose length is found as the program runs.
+static bool has_variable_length(Sema* s, QualType type) {
+    for (u32 steps = 0; type != 0 && !is_unresolved(s, type) && steps < 16; ++steps) {
+        const Type& c = canonical_type(s, type);
+        if (c.kind == TypeKind::Array && (c.flags & kTypeVariable)) return true;
+        if (c.kind != TypeKind::Array && c.kind != TypeKind::Pointer) return false;
+        type = c.a;
+    }
+    return false;
+}
+
+// Whether a parameter of this type is passed as another where there is no prototype: a char or short as an int, a float as a double.
+static bool promoted_when_passed(Sema* s, QualType type) {
+    const Type& t = canonical_type(s, type);
+    if (t.kind != TypeKind::Builtin) return false;
+    return t.builtin == Builtin::Bool || t.builtin == Builtin::Char || t.builtin == Builtin::SChar || t.builtin == Builtin::UChar ||
+           t.builtin == Builtin::Short || t.builtin == Builtin::UShort || t.builtin == Builtin::Float;
+}
+
+// Whether a C function with a prototype, of type `prototype`, conflicts with the same function declared with none, of type `other`
+// by `other_decl`: with "()", or by a definition with a list of names, whose parameters are those declared after it. `before`: the
+// prototype came first, and then a parameter may be written as the definition declares it.
+static bool c_prototype_conflicts(Sema* s, QualType prototype, QualType other, u32 other_decl, bool before) {
+    const Parser* p = s->p;
+    const Type& with = canonical_type(s, prototype);
+    const Type& without = canonical_type(s, other);
+    if (with.flags & kTypeVariadic) return true;
+    if (without.c != 0 && with.c != without.c) return true;
+    u32 named = without.c != 0 ? p->decls.data[other_decl].first_child : 0;
+    for (u32 k = 0; k < with.c; ++k) {
+        const QualType pa = s->type_lists.data[with.b + k];
+        if (pa == 0 || is_unresolved(s, pa)) return false;
+        // (A union may be a transparent union, which is compatible with each of its members.)
+        const Type& of = canonical_type(s, pa);
+        if (of.kind == TypeKind::Record && (p->decls.data[of.a].flags & kDeclUnion)) {
+            if (named != 0) named = p->decls.data[named].next;
+            continue;
+        }
+        if (without.c == 0) {
+            if (promoted_when_passed(s, pa)) return true;
+            continue;
+        }
+        while (named != 0 && p->decls.data[named].kind != DeclKind::Param) named = p->decls.data[named].next;
+        const QualType declared = named != 0 ? decl_type(s, named, 0) : 0;
+        if (named != 0) named = p->decls.data[named].next;
+        const QualType passed = s->type_lists.data[without.b + k];
+        if (passed == 0 || declared == 0 || is_unresolved(s, passed) || is_unresolved(s, declared)) return false;
+        if (canonical_type(s, declared).kind == TypeKind::Record && (p->decls.data[canonical_type(s, declared).a].flags & kDeclUnion)) continue;
+        // (The parameter as it is passed, or, the prototype first, as declared: clang takes either.)
+        if (variable_types_conflict(s, canonical(s, pa) & ~kQualMask, canonical(s, passed) & ~kQualMask, true, 0) &&
+            (!before || variable_types_conflict(s, canonical(s, pa) & ~kQualMask, canonical(s, declared) & ~kQualMask, true, 0))) return true;
+    }
+    return false;
+}
+
 static void check_redefinition(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -20836,7 +20909,8 @@ static void check_redefinition(Sema* s, u32 decl) {
                 QualType mine = decl_type(s, decl, 0);
                 QualType theirs = decl_type(s, before, 0);
                 if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) continue;
-                if (!variable_types_conflict(s, mine, theirs, p->lang_c, 0)) continue;
+                // (In C a type whose size is found as the program runs is named once.)
+                if (!(p->lang_c && has_variable_length(s, mine)) && !variable_types_conflict(s, mine, theirs, p->lang_c, 0)) continue;
                 sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::TypedefConflicting, o.tok, Str{});
                 // (What is declared with the name after this has the first type, as clang has it.)
                 info_of(s, decl, 0)->type = theirs;
@@ -20906,7 +20980,9 @@ static void check_redefinition(Sema* s, u32 decl) {
         const Scope& lhome = p->scopes.data[d.scope];
         // (In a template too: what the two are does not matter.)
         if (lhome.kind != ScopeKind::Block && lhome.kind != ScopeKind::Function) return;
-        if (variable_is_extern(s, decl) || has_specifier(s, decl, Kw::typedef_) || declared_with_attribute_list(s, decl)) return;
+        // (In C, "static int i;" after "extern int i;" in one block is declared twice too.)
+        const bool static_c = p->lang_c && has_specifier(s, decl, Kw::static_);
+        if ((!static_c && variable_is_extern(s, decl)) || has_specifier(s, decl, Kw::typedef_) || declared_with_attribute_list(s, decl)) return;
         // (And those of the region around the outermost block of a function, "void f(int a) { int a; }", or of
         // a statement's substatement, "if (int x = f()) { int x; }": C has the second only for none of them.)
         u32 outer = 0;
@@ -20927,7 +21003,7 @@ static void check_redefinition(Sema* s, u32 decl) {
             for (u32 before = first, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
                 const Decl& o = p->decls.data[before];
                 if (o.scope != (pass == 0 ? d.scope : pass == 1 ? outer : outer2) || (o.kind != DeclKind::Var && o.kind != DeclKind::Param) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
-                if (o.kind == DeclKind::Var && (variable_is_extern(s, before) || has_specifier(s, before, Kw::typedef_))) continue;
+                if (o.kind == DeclKind::Var && (((!static_c || pass != 0) && variable_is_extern(s, before)) || has_specifier(s, before, Kw::typedef_))) continue;
                 if (is_placeholder_name(s, d.name) && !has_specifier(s, decl, Kw::static_)) return;
                 sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined, o.tok, Str{});
                 return;
@@ -21009,6 +21085,8 @@ static void check_redefinition(Sema* s, u32 decl) {
                                 conflict = variable_types_conflict(s, canonical(s, pa) & ~kQualMask, canonical(s, pb) & ~kQualMask, true, 0);
                             }
                         }
+                    } else if (!conflict && (fa.flags ^ fb.flags) & kTypeNoProto) {
+                        conflict = (fa.flags & kTypeNoProto) ? c_prototype_conflicts(s, theirs, mine, decl, true) : c_prototype_conflicts(s, mine, theirs, before, false);
                     }
                     if (!conflict) continue;
                     sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionConflicting, o.tok, Str{});
@@ -21248,10 +21326,21 @@ static bool marked_unused_in_front(Sema* s, u32 first, bool parameter) {
 
 static bool declared_with_attribute_list(Sema* s, u32 decl);
 
-// "#pragma unused(a, b)" marks what has these names as used.
-static bool named_by_pragma_unused(const Parser* p, u32 name) {
+// "#pragma unused(a, b)" marks what has these names, and is seen where the pragma stands, as used.
+static bool named_by_pragma_unused(const Parser* p, u32 decl) {
+    const Decl& d = p->decls.data[decl];
     for (u32 k = 0; k < p->pragma_unused.count; ++k) {
-        if (p->pragma_unused.data[k] == name) return true;
+        const PragmaUnused said = p->pragma_unused.data[k];
+        if (said.name != d.name) continue;
+        if (said.at == PragmaUnused::kAnywhere) return true;
+        if (said.at <= d.tok) continue;
+        // (Seen there: no block that holds the declaration has closed on the way.)
+        i32 depth = 0;
+        for (u32 t = d.tok; t < said.at && t < p->toks.count && depth >= 0; ++t) {
+            if (p->toks.data[t].kind == Tok::LBrace) ++depth;
+            else if (p->toks.data[t].kind == Tok::RBrace) --depth;
+        }
+        if (depth >= 0) return true;
     }
     return false;
 }
@@ -21274,7 +21363,7 @@ static bool is_plain_local(Sema* s, u32 decl, bool templated = false) {
         if (o.kind == DeclKind::Class && (o.flags & (kDeclTemplated | kDeclSpecialization))) return false;
         if (o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::ClassTemplate) return false;
     }
-    if (!in_function || named_by_pragma_unused(p, d.name)) return false;
+    if (!in_function || named_by_pragma_unused(p, decl)) return false;
     if (declared_with_attribute_list(s, decl)) return false;
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x == nullptr || kw_at(s, x->spec_first) == Kw::extern_) return false;
@@ -21377,7 +21466,7 @@ static VariableUses variable_uses(Sema* s, Arena* arena) {
             u32 range = p->nodes.data[at].next;
             while (range != 0 && p->nodes.data[range].kind == NodeKind::Paren) range = p->nodes.data[range].first;
             const u32 named_range = range != 0 && p->nodes.data[range].kind == NodeKind::Name ? p->nodes.data[range].ref : 0;
-            const QualType held = named_range != 0 && named_range < p->decls.count && (p->decls.data[named_range].kind == DeclKind::Var || p->decls.data[named_range].kind == DeclKind::Param) ? decl_type_written(s, named_range) : 0;
+            const QualType held = named_range != 0 && named_range < p->decls.count && (p->decls.data[named_range].kind == DeclKind::Var || p->decls.data[named_range].kind == DeclKind::Param || p->decls.data[named_range].kind == DeclKind::Field) ? decl_type_written(s, named_range) : 0;
             Type of = held != 0 ? canonical_type(s, held) : Type{};
             if ((of.kind == TypeKind::LValueRef || of.kind == TypeKind::RValueRef) && of.a != 0) of = canonical_type(s, of.a);
             if (of.kind == TypeKind::Array || (range != 0 && p->nodes.data[range].kind == NodeKind::InitList)) also = kDeclaredByArrayRange;
@@ -21483,9 +21572,72 @@ static void check_instance_unused_variables(Sema* s, const VariableUses& uses, u
     }
 }
 
+// -Wunused-variable of a variable only this file can name, "static int x;" or one of an unnamed namespace, whose name
+// stands nowhere else. clang says nothing of a "const" one (that is -Wunused-const-variable), of one an attribute may
+// keep, or of one whose making may do something.
+static void check_unused_file_variables(Sema* s, const u8* here) {
+    const Parser* p = s->p;
+    const u64 mark = arena_pos(&s->scratch);
+    Array<u32> found = {};
+    found.init(&s->scratch);
+    u32 idents = 0;
+    for (u32 decl = checks_begin(s); decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (!here[decl] || d.kind != DeclKind::Var || d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclLocal | kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclDependent))) continue;
+        if (p->scopes.data[d.scope].kind != ScopeKind::Namespace || !(p->toks.data[d.tok].flags & kPpFileLoc) || !in_main_file(s, d.tok)) continue;
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (x == nullptr || x->decl_end > p->toks.count || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::constexpr_)) continue;
+        bool internal = has_specifier(s, decl, Kw::static_);
+        for (u32 scope = d.scope; !internal && scope != 0 && p->scopes.data[scope].kind == ScopeKind::Namespace; scope = p->scopes.data[scope].parent) {
+            const u32 owner = p->scopes.data[scope].owner;
+            internal = owner != 0 && p->decls.data[owner].name == kNameAnonNamespace;
+        }
+        if (!internal) continue;
+        bool marked = false;
+        for (u32 t = x->spec_first; t < x->decl_end && !marked; ++t) marked = kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec || (tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare));
+        if (marked) continue;
+        found.push(decl);
+        if (d.name >= idents) idents = d.name + 1;
+    }
+    if (found.count != 0) {
+        u8* seen = push_array_zero<u8>(&s->scratch, idents);  // for a candidate's name: 1, and 1 more for each token of it, up to 3
+        for (u32 decl : found.slice()) seen[p->decls.data[decl].name] = 1;
+        const PpToken* toks = p->toks.data;
+        for (u32 t = 0, end = static_cast<u32>(p->toks.count); t < end; ++t) {
+            if (toks[t].kind == Tok::Identifier && toks[t].ident < idents && seen[toks[t].ident] != 0 && seen[toks[t].ident] < 3) ++seen[toks[t].ident];
+        }
+        for (u32 decl : found.slice()) {
+            const Decl& d = p->decls.data[decl];
+            if (seen[d.name] != 2 || named_by_pragma_unused(p, decl)) continue;
+            QualType type = decl_type(s, decl, 0);
+            if (type == 0 || is_unresolved(s, type)) continue;
+            Type c = canonical_type(s, type);
+            while (c.kind == TypeKind::Array && c.a != 0) {
+                type = c.a;
+                c = canonical_type(s, type);
+            }
+            if ((type & kQualConst) != 0) continue;
+            if (c.kind == TypeKind::Record) {
+                if (!class_variable_is_told_of(s, decl, decl_type(s, decl, 0))) continue;
+            } else if (c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && c.kind != TypeKind::Enum && !is_arithmetic(c)) {
+                continue;
+            } else if (d.init != 0) {
+                Value value = {};
+                Why why = Why::None;
+                const NodeKind kind = p->nodes.data[d.init].kind;
+                if (kind != NodeKind::Number && kind != NodeKind::Char && kind != NodeKind::String && kind != NodeKind::InitList && !eval_node(s, d.init, Env{}, &value, &why)) continue;
+            }
+            if (type_marked_unused(s, decl, c)) continue;
+            sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::UnusedVariable);
+        }
+    }
+    arena_reset_to(&s->scratch, mark);
+}
+
 static void check_unused_variables(Sema* s, const VariableUses& uses, const u8* here) {
     if (!(s->options.warnings.words[0] & kWarnUnusedVariable)) return;
     const Parser* p = s->p;
+    check_unused_file_variables(s, here);
     for (u32 decl = checks_begin(s); decl < p->decls.count; ++decl) {
         if (!here[decl]) continue;
         // (A condition reads what it declares, "if (T* p = find())"; a range-for does not. clang says nothing of a handler's variable.)
@@ -21643,7 +21795,7 @@ static void check_unused_parameters(Sema* s, const VariableUses& uses, const u8*
         const Decl& d = p->decls.data[decl];
         if (d.kind != DeclKind::Param || uses.named[decl] != 0 || d.name == 0 || d.name >= kNameSpecial || d.parent == 0) continue;
         if (d.flags & (kDeclHidden | kDeclPack | kDeclDependent)) continue;
-        if (named_by_pragma_unused(p, d.name)) continue;
+        if (named_by_pragma_unused(p, decl)) continue;
         const Decl& fn = p->decls.data[d.parent];
         if (fn.kind != DeclKind::Function || fn.init == 0 || p->nodes.data[fn.init].kind != NodeKind::Body || (fn.flags & kDeclLambda)) continue;
         if (declared_with_attribute_list(s, decl)) continue;
@@ -22933,7 +23085,7 @@ static void report_trait_of_incomplete(Typer* t, const Node& n) {
                           str_lit("__is_nothrow_constructible"), str_lit("__is_trivially_destructible"), str_lit("__is_destructible"), str_lit("__is_nothrow_destructible"),
                           str_lit("__is_aggregate"), str_lit("__is_final"), str_lit("__is_trivially_copyable"), str_lit("__is_assignable"), str_lit("__is_pod"),
                           str_lit("__is_trivial"), str_lit("__has_virtual_destructor"), str_lit("__is_standard_layout"), str_lit("__is_literal_type"),
-                          str_lit("__has_unique_object_representations")};
+                          str_lit("__has_unique_object_representations"), str_lit("__is_trivially_relocatable")};
     u32 at = 0;
     while (at < sizeof(traits) / sizeof(traits[0]) && !str_eq(name, traits[at])) ++at;
     if (at == sizeof(traits) / sizeof(traits[0])) return;
@@ -32722,6 +32874,10 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         while (c.kind == TypeKind::Array) {
             type = c.a;
             c = canonical_type(s, type);
+        }
+        // ("decltype(x) y;" of a lambda that captures: its class has no default constructor.)
+        if (c.kind == TypeKind::Closure && d.init == 0 && !has_specifier(s, decl, Kw::extern_) && !has_specifier(s, decl, Kw::typedef_) && !(d.flags & kDeclHidden) && !lambda_captures_nothing(s, c.a)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
         }
         if (c.kind != TypeKind::Record) {
             report_invalid_initialization(s, t, decl, is_array ? canonical(s, declared) : type);
@@ -42825,6 +42981,39 @@ static void check_c_declaration(Sema* s, u32 decl) {
     }
 }
 
+// "int a[2147483647][2147483647];": an array of 2^61 bytes or more, which no address space holds (clang's limit). The bounds
+// are read from the declarator, since a type keeps a count of 32 bits.
+static void check_array_size(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Typedef) || d.tok == 0 || !tok_is(s, d.tok + 1, Tok::LSquare)) return;
+    if ((d.flags & kDeclTemplated) || (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
+    constexpr u64 kLimit = u64{1} << 61;
+    u64 elements = 1;
+    u32 open = d.tok + 1;
+    for (u32 dimensions = 0; dimensions < 16 && tok_is(s, open, Tok::LSquare); ++dimensions) {
+        const u32* node = p->bounds.find(open);
+        Value v = {};
+        Why why = Why::None;
+        if (node == nullptr || !number_expression(s, *node) || !eval_number_node(s, *node, Env{0, decl}, &v, &why) || v.object != 0 || (!v.is_unsigned && value_signed(v) < 0)) return;
+        if (v.bits == 0) return;
+        elements = elements > (kLimit - 1) / v.bits ? kLimit : elements * v.bits;
+        u32 depth = 0;
+        for (; open < p->toks.count; ++open) {
+            if (tok_is(s, open, Tok::LSquare)) ++depth;
+            if (tok_is(s, open, Tok::RSquare) && --depth == 0) break;
+        }
+        ++open;
+    }
+    QualType type = decl_type(s, decl, 0);
+    while (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (type == 0 || is_unresolved(s, type) || !sema_size_align(s, type, &size, &align, &why) || size == 0) return;
+    if (elements > (kLimit - 1) / size) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ArrayTooLarge);
+}
+
 // Of a variable of C that lives as long as the program: its initializer is a constant, and at file scope it is defined once
 // and its array bound is a constant that is not negative.
 static void check_c_static_variable(Sema* s, u32 decl) {
@@ -44549,6 +44738,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_consteval_initializer(s, decl);
     for (u32 decl : checked.decls) check_c_static_variable(s, decl);
     for (u32 decl : checked.decls) check_c_declaration(s, decl);
+    for (u32 decl : checked.decls) check_array_size(s, decl);
     for (u32 decl : checked.decls) check_unknown_type(s, decl);
     for (u32 decl : checked.decls) check_written_types_in_scope(s, decl);
     for (u32 decl : checked.decls) check_union_initializers(s, decl);
@@ -44812,6 +45002,8 @@ QualType deduced_class_local(Sema* s, u32 decl) {
 }
 
 void body_typer_begin(Sema* s, Typer* t, u32 function) { typer_begin_body(s, t, function); }
+
+Expr builtin_argument(Typer* t, u32 node, u32 depth) { return type_expr(t, node, depth); }
 
 }  // namespace uc
 

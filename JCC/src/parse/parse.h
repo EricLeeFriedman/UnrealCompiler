@@ -510,6 +510,14 @@ inline u32 written_tokens(const PpToken* toks, u32 first, u32 end, u32* out, u32
     return n;
 }
 
+// A name said to be used, and the token where "#pragma unused" says it (kAnywhere: it is not said of a place).
+struct PragmaUnused {
+    static constexpr u32 kAnywhere = 0xFFFFFFFFu;
+    u32 name;
+    u32 at;
+};
+UC_ASSERT_PLAIN_DATA(PragmaUnused);
+
 // #pragma pack from token `tok` on: the maximum field alignment, 0 for the default.
 struct PackChange {
     u32 tok;
@@ -611,7 +619,7 @@ struct Parser {
                                     //   on the classes after it (0: best_case, the class's own)
     Array<PackChange> early_members; // each "X::*" of a class X that is not defined there: its token and X's declaration
     Array<PackChange> vtordisps;    // #pragma vtordisp, in token order: its mode + 1
-    Array<u32> pragma_unused;       // the identifiers named by #pragma unused(a, b), or in an unread __if_exists statement
+    Array<PragmaUnused> pragma_unused;  // the identifiers named by #pragma unused(a, b), or in an unread __if_exists statement
     Array<DiagChange> diag_changes; // #pragma clang/GCC diagnostic and MSVC warning, in token order: the warnings turned off
                                     //   after it (kWarn bits; MSVC's numbers as sema_msvc_warning has them)
     WarningSet diag_off;            // the same after the tokens taken so far, and what pushes kept
@@ -678,6 +686,7 @@ struct Parser {
     u32 elaborated_only;  // 1 + the class or enum key of "-> struct S" or "new struct S": a '{' or ':' after it starts no definition
     bool body_again;    // C: the structure read next is read again for a member of its type with no name, "INFO;", so has none itself
     u32 template_depth; // template parameter lists around the current token
+    bool nested_function_told;  // of the function being read, that one is defined inside it
     u8 module_unit;     // after "module M;": 1 for an implementation unit, 2 for "export module M;", 0 before any
     bool module_imported;  // after "import M;" or "import <h>;", whose declarations are not read
     u32 no_greater;     // > 0: a top-level '>' ends the expression (inside template arguments)

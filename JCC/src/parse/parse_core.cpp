@@ -235,7 +235,7 @@ void pragma_unused(Parser* p, const PpToken* t, u32 count) {
     const u32* words = p->keywords->words;
     if (count < 3 || t[0].kind != Tok::Identifier || t[0].ident != words[kWord_unused_pragma] || t[1].kind != Tok::LParen) return;
     for (u32 i = 2; i < count; ++i) {
-        if (t[i].kind == Tok::Identifier) p->pragma_unused.push(t[i].ident);
+        if (t[i].kind == Tok::Identifier) p->pragma_unused.push(PragmaUnused{t[i].ident, static_cast<u32>(p->toks.count)});
     }
 }
 

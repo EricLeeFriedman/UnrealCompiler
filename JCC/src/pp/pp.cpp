@@ -1596,10 +1596,13 @@ void pass_comments(Pp* pp, PpContext* c, u32 offset, bool read) {
     const PpFile* file = c->file;
     while (c->comment_next < file->comment_warning_count) {
         const u32 mark = file->comment_warnings[c->comment_next];
-        const u32 at = mark & ~(kCommentGoesOn | kCommentOpen);
+        const u32 at = mark & ~(kCommentGoesOn | kCommentOpen | kCommentConflict);
         if (at >= offset) return;
         ++c->comment_next;
         if (mark & kCommentOpen) pp_error(pp, c->loc_base + at, "unterminated /* comment");
+        else if (mark & kCommentConflict) {
+            if (read) pp_error(pp, c->loc_base + at, "version control conflict marker in file");
+        }
         else if (read) pp_warn(pp, c->loc_base + at, 1, kPpWarnComment, (mark & kCommentGoesOn) ? "this '//' comment goes on to the next line" : "'/*' is written inside this comment", Str{}, "", 0);
     }
 }

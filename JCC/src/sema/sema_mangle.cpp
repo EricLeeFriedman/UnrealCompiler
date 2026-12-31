@@ -2497,14 +2497,23 @@ bool put_type(Mangler* m, QualType type, bool is_parameter) {
                 put(m, '@');
                 return true;
             }
-            const u32 outer = static_cast<u32>(*fn >> 32);
+            u32 outer = static_cast<u32>(*fn >> 32);
+            if (outer == 0 && c.b == 0 && (fd.kind != DeclKind::Function || fd.init == 0 || p->nodes.data[c.a].tok < p->nodes.data[fd.init].tok)) {
+                // (Typed by itself first, as a constant's part is: the one it is in is looked for.)
+                u32 around[kMaxLambdaDepth] = {};
+                const u32 count = lambdas_around(s, p->nodes.data[c.a].tok, around);
+                if (count != 0 && p->nodes.data[around[count - 1]].tok > fd.tok) outer = around[count - 1];
+            }
             bool in_argument = false;
             for (u32 around = outer, steps = 0; around != 0 && !in_argument && steps < kMaxLambdaDepth; ++steps) {
                 in_argument = s->argument_lambdas.find(around) != nullptr;
                 const u64* further = s->lambda_functions.find(around);
                 around = further != nullptr ? static_cast<u32>(*further >> 32) : 0;
             }
-            if (in_argument && c.b == 0) {
+            // (Or is in the initializer of a variable or a member, or in a default argument: "int q = [](auto v) { return [&] { struct S { ... }; ...
+            // }(); }(1);", whose S is another for each call.)
+            const bool in_body = fd.kind == DeclKind::Function && fd.init != 0 && lambda_in_body_around(s, fd.init, c.a) != 0;
+            if (outer != 0 && (in_argument || !in_body) && c.b == 0) {
                 // In one that is a template argument, "call<[](int x) { return [&] { ... }(); }>(1)": counted in the body of the one it is in.
                 const Mangler before = *m;
                 const u64 before_pos = m->out->pos;

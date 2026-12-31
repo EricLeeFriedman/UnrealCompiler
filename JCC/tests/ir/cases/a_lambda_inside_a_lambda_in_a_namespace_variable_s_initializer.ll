@@ -19,7 +19,7 @@ L0:
   %t0 = call ptr @"?tool@@YAAEAUTool@@XZ"()
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t1 = load i8, ptr %m0, align 1
-  call void @"??$Register@V<lambda_2>@Measure@?A0x74C3D617@Net@@@Tool@@QEAAXV<lambda_2>@Measure@?A0x74C3D617@Net@@@Z"(ptr %t0, i8 %t1)
+  call void @"??$Register@V<lambda_1>@?1???R1Measure@?A0x74C3D617@Net@@QEBA@H@Z@@Tool@@QEAAXV<lambda_1>@?1???R1Measure@?A0x74C3D617@Net@@QEBA@H@Z@@Z"(ptr %t0, i8 %t1)
   %t2 = load i32, ptr %v38, align 4
   %t3 = add nsw i32 %t2, 4
   ret i32 %t3
@@ -54,7 +54,7 @@ L0:
   ret i32 %t4
 }
 
-define linkonce_odr dso_local void @"??$Register@V<lambda_2>@Measure@?A0x74C3D617@Net@@@Tool@@QEAAXV<lambda_2>@Measure@?A0x74C3D617@Net@@@Z"(ptr %this, i8 %a0) comdat {
+define linkonce_odr dso_local void @"??$Register@V<lambda_1>@?1???R1Measure@?A0x74C3D617@Net@@QEBA@H@Z@@Tool@@QEAAXV<lambda_1>@?1???R1Measure@?A0x74C3D617@Net@@QEBA@H@Z@@Z"(ptr %this, i8 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   %v25 = alloca [1 x i8], align 1
@@ -68,7 +68,7 @@ L0:
   ret void
 }
 
-$"??$Register@V<lambda_2>@Measure@?A0x74C3D617@Net@@@Tool@@QEAAXV<lambda_2>@Measure@?A0x74C3D617@Net@@@Z" = comdat any
+$"??$Register@V<lambda_1>@?1???R1Measure@?A0x74C3D617@Net@@QEBA@H@Z@@Tool@@QEAAXV<lambda_1>@?1???R1Measure@?A0x74C3D617@Net@@QEBA@H@Z@@Z" = comdat any
 
 define linkonce_odr dso_local void @"??$Create@V<lambda_1>@Measure@?A0x74C3D617@Net@@@Delegate@@SA?AU0@V<lambda_1>@Measure@?A0x74C3D617@Net@@@Z"(ptr sret([16 x i8]) align 8 %ret, i8 %a0) comdat {
 L0:

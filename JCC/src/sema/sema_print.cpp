@@ -182,7 +182,7 @@ void put_qualified(Sema* s, Buf* out, u32 decl, u32 inst, bool later, u8 brief) 
     if (d.name != 0 && d.name < kNameSpecial) {
         put(out, ident_text(s, d.name));
         if (self_inst != 0) put_args(s, out, self_inst, brief, true);
-    } else if (later && d.kind == DeclKind::Class && (d.flags & kDeclTypedefName)) {
+    } else if (later && (d.kind == DeclKind::Class || d.kind == DeclKind::Enum) && (d.flags & kDeclTypedefName)) {
         // "typedef struct { ... } X;": once the typedef is seen, the struct goes by its name.
         put(out, ident_text(s, d.target));
     } else if (brief == kPrintDebug) {
@@ -1218,8 +1218,11 @@ void put_type_inner(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
         case TypeKind::Record: put_record_name(s, out, ty.a, ty.d, true, brief); break;
         case TypeKind::Enum: {
             u32 def = enum_definition_in(s, ty.a, ty.d);
-            if (brief == 0 || brief == kPrintTagged) put(out, "enum ");
-            put_qualified(s, out, def != 0 ? def : ty.a, ty.d, false, brief);
+            // ("typedef enum { A } X;": it goes by the typedef's name, with no "enum".)
+            const Decl& named = s->p->decls.data[def != 0 ? def : ty.a];
+            const bool by_typedef = named.name == 0 && (named.flags & kDeclTypedefName);
+            if ((brief == 0 || brief == kPrintTagged) && !by_typedef) put(out, "enum ");
+            put_qualified(s, out, def != 0 ? def : ty.a, ty.d, by_typedef, brief);
             break;
         }
         case TypeKind::Typedef: put_qualified(s, out, ty.a, ty.d, false, brief); break;

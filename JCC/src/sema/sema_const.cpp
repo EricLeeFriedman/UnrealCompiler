@@ -14358,13 +14358,14 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 return false;
             }
         }
-        // (A function that the arguments' namespaces, an inline namespace or a using-directive adds is the one the call's typing chose.)
+        // (A function that the arguments' namespaces, an inline namespace or a using-directive adds is the one the call's typing
+        // chose. So is one declared after the template the call is in, which those namespaces alone find.)
         u32 chosen = 0;
         u32 chosen_inst = 0;
         if (found != 0 && call_node != 0 && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Namespace &&
             operator_function(s, call_node, e->env, &chosen, &chosen_inst, nullptr) && chosen != 0 &&
             (p->decls.data[found].kind == DeclKind::UsingDecl || p->decls.data[chosen].scope != p->decls.data[found].scope ||
-             ((p->decls.data[chosen].flags & kDeclFriend) && chosen > found))) {
+             (chosen > found && ((p->decls.data[chosen].flags & kDeclFriend) || (e->env.of != 0 && p->decls.data[chosen].tok > p->decls.data[e->env.of].tok))))) {
             typed_choice = chosen;
             found = chosen;
             inst = chosen_inst;

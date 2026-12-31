@@ -6944,14 +6944,13 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                         // (None that converts implicitly: an explicit one is used only where it
                         // gives the type itself, [over.match.conv]; "explicit operator bool" makes
                         // a bool, never a float.)
+                        // (Asked of the object as it is given: a "&&" one is not called on an lvalue.)
                         u32 converter_inst = 0;
-                        QualType class_type = source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1]);
-                        result = answer(class_conversion_to(s, class_type, types[0], &converter_inst, true) != 0);
+                        result = answer(class_conversion_to(s, types[1], types[0], &converter_inst, true) != 0);
                     } else if (trait == Trait::IsConstructible && converts(s, types[1], types[0], why) == Answer::Yes) {
                         result = Answer::Yes;
                     } else if (trait == Trait::IsConstructible && object.type != 0 &&
-                               class_conversion_to(s, source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1]),
-                                                   types[0], &explicit_inst, true) != 0) {
+                               class_conversion_to(s, types[1], types[0], &explicit_inst, true) != 0) {
                         // (Or an explicit one that gives the type itself: TObjectPtr's "template
                         // <typename U> explicit operator U*() const" for
                         // "std::is_constructible_v<const FProperty*, TObjectPtr<UScriptStruct>&>",

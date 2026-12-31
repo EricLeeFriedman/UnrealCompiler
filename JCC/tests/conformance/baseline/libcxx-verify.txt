@@ -259,8 +259,12 @@ std/numerics/numbers/illformed.verify.cpp
 std/numerics/numeric.ops/numeric.ops.midpoint/midpoint.verify.cpp
 std/numerics/rand/rand.eng/rand.eng.lcong/params.verify.cpp
 std/numerics/rand/rand.util/rand.util.seedseq/iterator.verify.cpp
+std/ranges/range.access/begin.verify.cpp
 std/ranges/range.access/data.verify.cpp
 std/ranges/range.access/empty.verify.cpp
+std/ranges/range.access/end.verify.cpp
+std/ranges/range.access/rbegin.verify.cpp
+std/ranges/range.access/rend.verify.cpp
 std/ranges/range.access/size.verify.cpp
 std/ranges/range.access/ssize.verify.cpp
 std/re/re.regex/re.regex.construct/deduct.verify.cpp

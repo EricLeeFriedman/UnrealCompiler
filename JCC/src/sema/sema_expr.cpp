@@ -385,6 +385,7 @@ static bool report_base_access(Typer* t, u32 tok, Entity derived, Entity base);
 static bool as_written(const Typer* t);
 static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType to, bool cast, bool dynamic, bool any_access = false);
 static bool report_given_base(Typer* t, u32 tok, const Expr& value, QualType to, bool direct);
+static void report_deleted_callee(Typer* t, u32 tok, u32 fn, u32 inst);
 static bool typed_for_code(const Typer* t);
 static bool only_member_functions(Sema* s, u32 found);
 // Whether functions `a` and `b` take the same: "f(int)" and "f(const int)" do. (Told by their types, or not at all.)
@@ -11330,6 +11331,15 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
     return of_declared(s, c.a, false);
 }
 
+// The function chosen for a call is declared "= delete", or a template's that is, "void operator()(auto&&) const = delete;" (not where
+// the program specializes it for these arguments).
+static void report_deleted_callee(Typer* t, u32 tok, u32 fn, u32 inst) {
+    Sema* s = t->s;
+    const DeclSyntax* x = syntax_or_null(s, fn);
+    if (x != nullptr && (x->extra & kSyntaxDeleted) && inst != 0) x = syntax_or_null(s, function_definition(s, fn, inst));
+    if (x != nullptr && (x->extra & kSyntaxDeleted)) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+}
+
 Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object_node = 0) {
     const Expr result = call_object_chosen(t, call, callee, argc, depth, object_node);
     const u64* chosen = call != 0 && as_written(t) ? t->s->callees.find(call) : nullptr;
@@ -11337,6 +11347,7 @@ Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object
     report_function_access(t, t->s->p->nodes.data[callee].tok, static_cast<u32>(*chosen),
                            type_expr(t, object_node != 0 ? object_node : callee, depth + 1).type, static_cast<u32>(*chosen >> 32));
     report_deprecated_use(t, t->s->p->nodes.data[callee].tok, static_cast<u32>(*chosen));
+    report_deleted_callee(t, t->s->p->nodes.data[callee].tok, static_cast<u32>(*chosen), static_cast<u32>(*chosen >> 32));
     return result;
 }
 
@@ -15197,12 +15208,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             report_deleted_copy_argument(t, target->tok, r.decl, 0, i, args[i]);
         }
     }
-    if (r.kind == Overload::Chosen && r.inst != 0 && set_n == 0 && templates_n == 0 && target->kind == NodeKind::Name && p->decls.data[r.decl].kind == DeclKind::Function && typed_for_code(t)) {
+    if (r.kind == Overload::Chosen && r.inst != 0 && set_n == 0 && templates_n == 0 && p->decls.data[r.decl].kind == DeclKind::Function && typed_for_code(t) &&
+        (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0))) {
         // (A template's too, "template <class T> void f(T) = delete;". Not where the program specializes it for these arguments,
         // "template <> UEnum* StaticEnum<EPixelFormat>();".)
-        const DeclSyntax* dx = syntax_or_null(s, r.decl);
-        if (dx != nullptr && (dx->extra & kSyntaxDeleted)) dx = syntax_or_null(s, function_definition(s, r.decl, r.inst));
-        if (dx != nullptr && (dx->extra & kSyntaxDeleted)) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+        report_deleted_callee(t, target->tok, r.decl, r.inst);
     }
     if (r.kind == Overload::Chosen && r.inst != 0 && !any_list && templates_n == 0) {
         for (u32 i = 0; i < argc; ++i) report_instance_argument_base(t, target->tok, r.decl, r.inst, i, args[i]);

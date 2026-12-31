@@ -1130,6 +1130,8 @@ struct Sema {
                                   //   expr_types, expr_info and expr_bits hold for a body outside every instance
     HashMap<u32, u32> closure_layouts;  // a lambda's closure type to its layout as a base in `layouts`, + 1: that one has no `decl`,
                                         //   and its type as its `inst`
+    HashMap<u64, u64> closure_told;     // the same key to size | alignment << 32 as told from the captures before the generator
+                                        // laid the closure out (closure_told_size), 0 while being told and for one not told
     HashMap<u64, u64> closure_sizes;    // a Lambda node | instance << 32 to its closure's size | alignment << 32,
                                         //   as the generator lays the closure out (| kClosureHasObjects, | kClosureEndsObjects, | kClosureHoldsNothing)
     HashMap<u64, u32> plain_classes;    // a class definition | instance << 32 the generator has found plain

@@ -1131,6 +1131,9 @@ bool body_closure_site(Sema* s, Typer* t, QualType closure);
 // The types of the objects (classes, arrays and other closures) the closure `closure` holds copies of, up to `cap` in `types`: what
 // decides how it is copied and ended. False if not known. (It is asked before the generator lays the closure out.)
 bool body_closure_copies(Sema* s, QualType closure, QualType* types, u32 cap, u32* count);
+// The size and alignment of a closure the generator has not laid out, told from its captures: only for one all of whose
+// captures are the local variables it names, by copy or by reference. False for any other.
+bool closure_told_size(Sema* s, QualType closure, u64* size, u32* align);
 // The types of all the closure holds, a reference for what it captures by reference. False if not known, as of "[=]" and "[&]".
 bool body_closure_members(Sema* s, QualType closure, QualType* types, u32 cap, u32* count);
 // The typer for the body of the lambda `closure` is the class of, called as `function`

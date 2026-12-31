@@ -37206,6 +37206,102 @@ bool body_closure_members(Sema* s, QualType closure, QualType* types, u32 cap, u
     return closure_holds(s, closure, types, cap, count, true);
 }
 
+// The captures of `closure`, each with the type it is held as, in the order the generator lays them out: those of the list, then
+// those a default takes, as first named. False where one is not a local variable, or is not known.
+static bool closure_captures_told(Sema* s, QualType closure, QualType* types, u32 cap, u32* count) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, closure);
+    ClosureCopies found = {};
+    *count = 0;
+    if (c.kind != TypeKind::Closure || !closure_site(s, &found.there, closure)) return false;
+    found.lambda = c.a;
+    found.every = true;
+    const Node& n = p->nodes.data[c.a];
+    if (n.last == 0 || found.there.pack_at != 0) return false;
+    const u32 end = skip_group(s, n.tok, p->toks.count);
+    bool by_default = false;
+    for (u32 tok = n.tok + 1; tok + 1 < end; ++tok) {
+        const u32 first = tok;
+        u32 name = 0;
+        for (; tok + 1 < end && !tok_is(s, tok, Tok::Comma); ++tok) {
+            const Tok kind = tok_at(s, tok).kind;
+            if (kind == Tok::Ellipsis) return false;
+            if (name == 0 && kind == Tok::Identifier) name = tok;
+            if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) {
+                tok = skip_group(s, tok, end) - 1;
+            } else if (kind == Tok::Less) {
+                const u32 after = skip_template_args(s, tok);
+                if (after != 0 && after < end) tok = after - 1;
+            }
+        }
+        if (tok_is(s, first, Tok::Star) || kw_at(s, first) == Kw::this_) return false;
+        if (tok_is(s, first, Tok::Equal) || (tok_is(s, first, Tok::Amp) && name == 0)) {
+            by_default = true;
+            continue;
+        }
+        if ((name != first && !(tok_is(s, first, Tok::Amp) && name == first + 1)) || p->tok_ref.data[name] == 0 || !closure_copy_of(&found, p->tok_ref.data[name])) return false;
+    }
+    if (by_default) {
+        // (A default takes "this" too where a member is named: not told where that may be.)
+        const u32 body_end = skip_group(s, p->nodes.data[n.last].tok, p->toks.count);
+        for (u32 tok = p->nodes.data[n.last].tok; tok < body_end; ++tok) {
+            if (kw_at(s, tok) == Kw::this_) return false;
+            const u32 named = p->tok_ref.data[tok];
+            if (named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Class) return false;
+        }
+        for (u32 sc = p->decls.data[found.there.env.of].scope, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
+            if (p->scopes.data[sc].kind == ScopeKind::Class) return false;
+        }
+        if (!closure_copies_under(&found, n.last, 0)) return false;
+    }
+    if (found.count > cap) return false;
+    // (A constant named for its value alone is not captured, "const int i = 42; [=] { return i + i; }": not told what is.)
+    for (u32 i = 0; i < found.count; ++i) {
+        const u32 decl = found.decls[i];
+        const QualType declared = decl_type(s, decl, found.there.body_inst != 0 ? found.there.env.inst : 0);
+        if (by_default && (has_specifier(s, decl, Kw::constexpr_) || (declared != 0 && (qt_quals(canonical(s, declared)) & kQualConst) != 0))) return false;
+    }
+    for (u32 i = 0; i < found.count; ++i) types[i] = found.types[i];
+    *count = found.count;
+    return true;
+}
+
+bool closure_told_size(Sema* s, QualType closure, u64* size, u32* align) {
+    const Type c = canonical_type(s, closure);
+    if (c.kind != TypeKind::Closure) return false;
+    const u64 key = closure_key(c.a, c.d, c.b);
+    if (const u64* known = s->closure_told.find(key)) {
+        *size = *known & 0xFFFFFFFFu;
+        *align = static_cast<u32>(*known >> 32);
+        return *size != 0;
+    }
+    // (Kept as not told while it is being told: a capture's type may ask for this closure's size.)
+    s->closure_told.put(key, 0);
+    QualType types[16] = {};
+    u32 count = 0;
+    if (!closure_captures_told(s, closure, types, 16, &count)) return false;
+    u64 at = 0;
+    u32 most = 1;
+    for (u32 i = 0; i < count; ++i) {
+        const TypeKind kind = canonical_type(s, types[i]).kind;
+        // (A copy of an object may make the closure one that copies and ends it, which its size does not say: not told.)
+        if (kind == TypeKind::Record || kind == TypeKind::Array || kind == TypeKind::Closure) return false;
+        u64 bytes = 8;
+        u32 needs = 8;
+        Why why = Why::None;
+        if (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef && (!sema_size_align(s, types[i], &bytes, &needs, &why) || bytes == 0 || needs == 0)) return false;
+        at = (at + needs - 1) / needs * needs + bytes;
+        if (needs > most) most = needs;
+    }
+    at = (at + most - 1) / most * most;
+    if (at == 0) at = 1;  // ("[=]" that takes nothing)
+    if (at > 0xFFFFFFFFu) return false;
+    s->closure_told.put(key, at | (u64{most} << 32));
+    *size = at;
+    *align = most;
+    return true;
+}
+
 bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, closure);

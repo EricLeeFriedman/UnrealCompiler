@@ -643,6 +643,7 @@ static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, W
                 return true;
             }
             if (known == nullptr) {
+                if (closure_told_size(s, type_closure(s, ty.a, ty.d, ty.b), size, align)) return true;
                 *why = Why::Closure;
                 return false;
             }
@@ -1760,6 +1761,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->no_conversions.init(&s->arena, 1 << 8);
     s->closure_results.init(&s->arena, 1 << 8);
     s->closure_sizes.init(&s->arena, 1 << 6);
+    s->closure_told.init(&s->arena, 1 << 6);
     s->closure_layouts.init(&s->arena, 1 << 6);
     s->plain_classes.init(&s->arena, 1 << 8);
     s->vtables_kept.init(&s->arena, 1 << 8);

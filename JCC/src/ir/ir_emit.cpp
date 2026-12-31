@@ -1379,6 +1379,14 @@ bool slot_this(Sema* s, const RecordLayout* layout, u64 offset, const VSlot& slo
 bool vbtable_index(Sema* s, const RecordLayout* layout, const RecordLayout* vbase, u32* index, u32 depth);
 u64 deleter_shift(Sema* s, const RecordLayout* layout);
 
+// What is known of a closure's bytes: as the generator laid it out, or as told from its captures
+// (then it holds only numbers and addresses, so it is copied as bytes and ended by doing nothing).
+static const u64* closure_known(Sema* s, u64 key) {
+    if (const u64* known = s->closure_sizes.find(key)) return known;
+    const u64* told = s->closure_told.find(key);
+    return told != nullptr && *told != 0 ? told : nullptr;
+}
+
 // Whether objects of this type are plain bytes: a scalar, or an array or a plain class of them.
 bool plain_type(Sema* s, QualType type, u32 depth) {
     if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
@@ -1392,8 +1400,9 @@ bool plain_type(Sema* s, QualType type, u32 depth) {
     if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return false;
     if (c.kind == TypeKind::Closure) {
         // A lambda's closure the generator has laid out: so many bytes, and the objects it
-        // holds copies of, copied and ended with it. (Or one that captures nothing.)
-        return lambda_captures_nothing(s, c.a) || s->closure_sizes.find(closure_key(c.a, c.d, c.b)) != nullptr;
+        // holds copies of, copied and ended with it. (Or one that captures nothing, or one
+        // whose size was told: that one holds only numbers and addresses.)
+        return lambda_captures_nothing(s, c.a) || closure_known(s, closure_key(c.a, c.d, c.b)) != nullptr;
     }
     Scalar sc = scalar_of(s, type);
     return sc.kind != kNone && sc.kind != kVoid;
@@ -1528,7 +1537,7 @@ bool bytes_type(Sema* s, QualType type, u32 depth) {
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Array) return bytes_type(s, c.a, depth + 1);
     if (c.kind == TypeKind::Closure) {
-        const u64* known = s->closure_sizes.find(closure_key(c.a, c.d, c.b));
+        const u64* known = closure_known(s, closure_key(c.a, c.d, c.b));
         return known == nullptr || !(*known & kClosureHasObjects);
     }
     if (c.kind != TypeKind::Record) return true;
@@ -1749,7 +1758,7 @@ static bool ends_with_destructor(Sema* s, QualType type, u32 depth, bool* sure) 
     if (c.kind == TypeKind::Array) return ends_with_destructor(s, c.a, depth + 1, sure);
     if (c.kind == TypeKind::Closure) {
         // (A closure that holds copies of objects with destructors: they are ended with it.)
-        const u64* known = s->closure_sizes.find(closure_key(c.a, c.d, c.b));
+        const u64* known = closure_known(s, closure_key(c.a, c.d, c.b));
         if (known == nullptr) *sure = false;
         return known != nullptr && (*known & kClosureEndsObjects);
     }
@@ -5342,7 +5351,7 @@ static u32 part_steps(Emit* e, QualType type, u32 kind, bool* bytes, u32 depth) 
     }
     if (c.kind == TypeKind::Closure) {
         *bytes = false;
-        if (s->closure_sizes.find(closure_key(c.a, c.d, c.b)) == nullptr) return kStepsUnknown;
+        if (closure_known(s, closure_key(c.a, c.d, c.b)) == nullptr) return kStepsUnknown;
         return destroys ? (needs_destruction(s, type, 0) ? 1u : 0u) : 1u | kStepsThrow;
     }
     if (destroys && !needs_destruction(s, type, 0)) return 0;
@@ -35197,6 +35206,11 @@ i32 lambda_info(Emit* e, u32 lambda) {
     info.size = (info.size + info.align - 1) / info.align * info.align;
     const bool nothing = info.size == 0;
     if (nothing) info.size = 1;
+    // (What was told of its size before now is what something may have been chosen by: it must be what it is.)
+    if (const u64* told = s->closure_told.find(closure_key(lambda, info.inst, info.bind)); told != nullptr && *told != 0 && *told != (u64{info.size} | (u64{info.align} << 32))) {
+        fail(e, "a lambda whose size was told otherwise from its captures");
+        return -1;
+    }
     // (Known to semantic analysis now: a class with a member of the closure's type is laid out.)
     s->closure_sizes.put(closure_key(lambda, info.inst, info.bind),
                          u64{info.size} | (u64{info.align} << 32) | (u64{required} << kClosureRequiredShift) | (info.has_objects ? kClosureHasObjects : 0) | (info.ends_objects ? kClosureEndsObjects : 0) |

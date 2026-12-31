@@ -11233,7 +11233,14 @@ bool instance_of_no_definition(Sema* s, u32 inst) {
     const Inst& in = s->insts.data[inst];
     if ((in.flags & (kInstDependent | kInstRaw)) || in.tmpl == 0 || s->p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate) return false;
     const TemplateInfo* ti = info_or_null(s, in.tmpl);
-    return ti != nullptr && ti->definition == 0 && ti->first_spec == 0 && tag_definition(s, s->p->decls.data[in.tmpl].target) == 0;
+    if (ti == nullptr || ti->definition != 0) return false;
+    // (The definition found for the name may be a partial specialization's.)
+    const u32 defined = tag_definition(s, s->p->decls.data[in.tmpl].target);
+    if (defined != 0 && !(s->p->decls.data[defined].flags & kDeclSpecialization)) return false;
+    if (ti->first_spec == 0) return true;
+    // ("template <class T> struct Only; template <class T> struct Only<T*> {}; Only<int> b;": no specialization takes these.)
+    Why why = Why::None;
+    return !inst_complete(s, inst, &why) && why == Why::Incomplete;
 }
 
 bool class_pattern(Sema* s, u32 decl, u32 inst, u32* def, u32* member_inst, Why* why) {

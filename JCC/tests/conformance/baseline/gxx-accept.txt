@@ -2205,6 +2205,7 @@ cpp1y/lambda-generic-variadic19.C
 cpp1y/lambda-generic-variadic20.C
 cpp1y/lambda-generic-variadic3.C
 cpp1y/lambda-generic-variadic4.C
+cpp1y/lambda-generic-variadic5.C
 cpp1y/lambda-generic-variadic6.C
 cpp1y/lambda-generic-variadic7.C
 cpp1y/lambda-generic-variadic8.C
@@ -3779,6 +3780,8 @@ ext/stmtexpr5.C
 ext/stmtexpr7.C
 ext/stmtexpr9.C
 ext/strncpy-chk1.C
+ext/sync-1.C
+ext/sync-2.C
 ext/sync-3.C
 ext/timevar2.C
 ext/tmplattr1.C
@@ -4392,6 +4395,7 @@ overload/rvalue2.C
 overload/rvalue3.C
 overload/scope1.C
 overload/template1.C
+overload/template3.C
 overload/template6.C
 overload/using1.C
 overload/virtual1.C

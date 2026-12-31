@@ -76,5 +76,5 @@ L0:
   ret i32 %t6
 }
 
-@"static.14.0" = internal global i32 5, align 4
+@"static.14.0" = internal constant i32 5, align 4
 

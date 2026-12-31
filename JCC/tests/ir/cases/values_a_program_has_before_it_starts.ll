@@ -2270,7 +2270,7 @@ $"??$e@D@n1@@3HA" = comdat any
 
 @"static.318.33" = internal constant ptr getelementptr inbounds (i8, ptr @"static.310.26", i64 4), align 8
 
-@"static.339.34" = internal global i32 74, align 4
+@"static.339.34" = internal constant i32 74, align 4
 
 @"static.340.35" = internal constant ptr @"static.339.34", align 8
 

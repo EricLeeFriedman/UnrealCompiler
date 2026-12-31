@@ -81,7 +81,6 @@ define weak_odr dso_local dllexport void @"??1Impl@@UEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  store ptr @"??_7Impl@@6B@", ptr %this, align 8
   call void @"??1?$Commands@UImpl@@@@UEAA@XZ"(ptr %this)
   ret void
 }
@@ -145,7 +144,6 @@ define weak_odr dso_local dllexport void @"??1?$ToolCommands@UImpl@@@@UEAA@XZ"(p
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
-  store ptr @"??_7?$ToolCommands@UImpl@@@@6B@", ptr %this, align 8
   call void @"??1?$Commands@UImpl@@@@UEAA@XZ"(ptr %this)
   ret void
 }

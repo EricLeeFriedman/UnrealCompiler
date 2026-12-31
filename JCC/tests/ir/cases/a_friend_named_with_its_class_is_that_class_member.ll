@@ -42,12 +42,7 @@ L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load i32, ptr %t0, align 4
-  store i32 %t1, ptr %ret, align 4
-  %t2 = getelementptr inbounds i8, ptr %ret, i64 4
-  %t3 = getelementptr inbounds i8, ptr %t0, i64 4
-  %t4 = load i32, ptr %t3, align 4
-  store i32 %t4, ptr %t2, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %t0, i64 8, i1 false)
   ret void
 }
 
@@ -73,6 +68,8 @@ L0:
 }
 
 $"??0M@@QEAA@AEBUN@@@Z" = comdat any
+
+declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

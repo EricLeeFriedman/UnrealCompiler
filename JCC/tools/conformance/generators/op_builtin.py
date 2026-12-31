@@ -17,6 +17,11 @@ for case in range(count):
     out=[PRE]+ENUMS
     conv=R.sample(['int','A','B','C','double','char*','const char*','bool','D','long long','void*'],R.randint(1,2))
     out.append('struct S{%s};'%''.join('%soperator %s()const{return %s;}'%(R.choice(['','','','explicit ']),c,'{}' if c in 'ABCD' else '0') for c in conv))
+    if R.random()<.35:
+        # (A conversion function template beside them. Not "operator T*()" beside a pointer: clang takes "const volatile char*" for one too; nor beside a scoped enumeration.)
+        extra=R.choice((['template<class T>operator T*()const{return nullptr;}'] if not any(x in out[-1] for x in ('*()const','operator A','operator D')) else [])+
+                       ['struct Z{};template<class T,class=T>operator Z()const{return {};}','template<class T>explicit operator T()const{return T{};}'])
+        out[-1]=out[-1][:-2]+extra+'};'
     out.append('struct M{M(%s){}%s};'%(R.choice(['int','A','B','double','const char*']),R.choice(['','operator int()const{return 1;}','operator B()const{return p;}'])))
     ops=R.sample(CMP,2)+R.sample(ARITH,2)+R.sample(LOGIC,1)+R.sample(ASSIGN,1); types=['A','B','C','D','S','M']; n=10
     signs=R.sample(UNARY,2)

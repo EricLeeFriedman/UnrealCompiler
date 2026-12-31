@@ -126,6 +126,13 @@ struct Cells {
     bool misused;      // "new" or "delete" was used as no constant evaluation may (misuses_heap)
     Living* living;    // room for kMostLiving, in the order they were begun
     u32 living_count;
+    // A number or a pointer in an object made here was given no value (Eval::bare). Those a constructor's body may still give one: the slots.
+    // (Not told of what is in a base or a member of an object whose constructor's body does something: `bodies` of them are being made.)
+    bool left;
+    u32 unset[8];
+    u32 unset_count;
+    u32 bodies;
+    u32 zeroed;  // objects being made whose bytes are all zero first, "M()": what is made in them has a value
 };
 
 // An evaluation whose expression may have to be evaluated another way after it. What it wrote meanwhile stays written, and
@@ -198,6 +205,8 @@ struct Eval {
     QualType member_type;
     bool run_time;  // "is_constant_evaluated()" is false: of a variable's initializer that is no constant one, worked out all the same (ir_emit.cpp's
                     // constant_value_text). Not in what is a constant expression by itself in it, a consteval function's call, say
+    bool bare;      // for construct, local_object and init_fields, which take it: the object is made with nothing written, "M m;", and what no
+                    // initializer gives a value then has none
     u32 addressed;  // the node whose address is taken, or whose value nothing reads (not_read): "&a[3]" of an int[3] is a place, and "a[3]" is not
 };
 
@@ -6052,7 +6061,11 @@ bool eval_write(Eval* e, const Node& n, Value* out, u32 depth) {
     // the right operand is sequenced before the left).
     Value value = {};
     u8 never = e->never;
-    if (!stepped && !eval(e, s->p->nodes.data[n.first].next, &value, depth + 1)) {
+    const u32 right_side = stepped ? 0 : s->p->nodes.data[n.first].next;
+    // ("n = {};" of a number or a pointer: zero.)
+    if (op == Tok::Equal && right_side != 0 && s->p->nodes.data[right_side].kind == NodeKind::InitList && s->p->nodes.data[right_side].first == 0)
+        unset_as_zero(e, n.first, &value, depth);
+    if (!stepped && value.width == 0 && !eval(e, right_side, &value, depth + 1)) {
         // "p = &f<A>" to a pointer to a function: what it points to is not held here.
         QualType target = op == Tok::Equal ? expression_type(e, n.first, depth + 1) : 0;
         const Type tc = target != 0 && !is_unresolved(s, target) ? canonical_type(s, target) : Type{};
@@ -8420,9 +8433,39 @@ bool init_fields(Eval* e, QualType record, u32 body, u32 depth, bool bases_made 
     return done;
 }
 
+// Notes that member `field` of the object being made, a number, a pointer or an array of them, is given no value: in a constructor whose body
+// is `body`, which may give it one still, or by none (0). Not one of a union, which then holds no member.
+static void note_unset(Eval* e, QualType record, u32 field, u32 inst, u32 body) {
+    Sema* s = e->s;
+    const Decl& d = s->p->decls.data[field];
+    if (d.name == 0 || e->cells == nullptr || e->cells->left || e->cells->zeroed != 0) return;  // (nor an unnamed bit-field)
+    Why why = Why::None;
+    const RecordLayout* owner = layout_of(s, tag_key(s, s->p->scopes.data[d.scope].owner), inst, &why);
+    if (owner == nullptr || (owner->flags & kLayoutUnion)) return;
+    if (body == 0) {
+        e->cells->left = e->cells->bodies == 0;
+        return;
+    }
+    u32 at = 0;
+    QualType slot_type = 0;
+    u64 have = 0;
+    const Value* slots = block_slots(e, e->this_value.object, &have);
+    if (e->cells->unset_count == sizeof(e->cells->unset) / sizeof(e->cells->unset[0]) || slots == nullptr ||
+        !field_slot(s, record, field, &at, &slot_type, 0) || e->this_value.bits + at >= have || slots < e->cells->data ||
+        slots >= e->cells->data + e->cells->end)
+        return;
+    // (Of an array the last, which a body that fills the array gives a value too.)
+    const QualType type = decl_type(s, field, inst);
+    const u32 last = at + max_of(slot_count(s, type, 0), 1u) - 1;
+    if (e->this_value.bits + last >= have) return;
+    e->cells->unset[e->cells->unset_count++] = static_cast<u32>(slots + e->this_value.bits + last - e->cells->data);
+}
+
 static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, bool bases_made) {
     Sema* s = e->s;
     const Parser* p = s->p;
+    const bool bare = e->bare;
+    e->bare = false;
     const Type c = canonical_type(s, record);
     Why why = Why::None;
     const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
@@ -8442,6 +8485,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 BaseExpansion expansion = {};
                 u32 mi = base_mem_init(s, body, b.decl, b.inst, e->env, &expansion);
                 if (mi != 0 && expansion.element == 0) ++used_bases;
+                e->bare = bare && mi == 0;
                 bool made = construct_base_element(e, base_type, mi, expansion, base_slot, depth + 1);
                 if (!made) return false;
                 base_slot += slot_count(s, base_type, 0);
@@ -8449,6 +8493,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
             }
             // (By its default constructor, which must be constexpr: "Reg() { ++Count; }" is run
             // when the program starts.)
+            e->bare = bare;
             if (!construct_base(e, base_type, 0, base_slot, depth + 1)) return false;
         } else {
             // (An empty base, made by its default constructor: one that does something when the
@@ -8541,6 +8586,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
             u32 value_node = listed && in.first != 0 && in.first == in.last ? in.first : init;
             Eval in_class = *e;
             if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
+            in_class.bare = bare && init == 0;
             Value v = {};
             // (Arguments that are not one object of its type initialize it as an aggregate, or
             // by its constructor: "_Storage{_Value}" of an _Atomic_padded<bool>, "Element(Value)"
@@ -8576,7 +8622,10 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
             // ("Hash{}" and "Hash()" are zeros too.)
             const Node in = init != 0 ? p->nodes.data[init] : Node{};
             bool zeros = init == 0 || ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit || in.kind == NodeKind::MemInit) && in.first == 0);
-            if (zeros && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer || inner == TypeKind::MemberPointer)) continue;
+            if (zeros && (inner == TypeKind::Builtin || inner == TypeKind::Enum || inner == TypeKind::Pointer || inner == TypeKind::MemberPointer)) {
+                if (init == 0 && bare) note_unset(e, record, field, leaf_insts[i], body);
+                continue;
+            }
             const Type at_type = canonical_type(s, type);
             if (zeros && at_type.kind == TypeKind::Array && inner == TypeKind::Record) {
                 // An array of objects given nothing or "()": each made as one is by "{}" (its
@@ -8594,6 +8643,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                         Value one = {};
                         Value part = e->this_value;
                         part.bits += at + k;
+                        in_class.bare = bare && init == 0;
                         if (!local_object(&in_class, canonical(s, element) & ~kQualMask, 0, &one, depth + 1) || !is_record_value(s, one) || !move_slots(e, element, one, part)) {
                             return part_failed(e, in_class);
                         }
@@ -8602,6 +8652,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                     continue;
                 }
                 Value one = {};
+                in_class.bare = bare && init == 0;
                 if (!local_object(&in_class, canonical(s, element) & ~kQualMask, 0, &one, depth + 1) || !is_record_value(s, one)) {
                     return part_failed(e, in_class);
                 }
@@ -8649,7 +8700,10 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
             }
             return fail(e, Why::Call);
         }
-        if (init == 0) continue;
+        if (init == 0) {
+            if (bare) note_unset(e, record, field, leaf_insts[i], body);
+            continue;
+        }
         const Node in = p->nodes.data[init];
         u32 value_node = init;
         Value v = int_value(0);
@@ -8836,6 +8890,8 @@ static bool made_by_conversion(Eval* e, QualType record, const Value& v, const E
 }
 
 static bool construct_inner(Eval* e, QualType type, const Value* args, const Expr* typed, const Value* places, u32 argc, u32 site, Value* out, u32 depth) {
+    const bool bare = e->bare;
+    e->bare = false;
     Sema* s = e->s;
     const Parser* p = s->p;
     QualType record = canonical(s, type) & ~kQualMask;
@@ -8990,7 +9046,12 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
         Eval inner = {s, e->env, Why::None, nullptr, e->calls + 1, e->cells};
         inner.this_value = *out;
         inner.run_time = e->run_time;
-        if (!init_fields(&inner, record, 0, depth + 1)) return part_failed(e, inner);
+        inner.bare = bare;
+        const u32 zeroed = e->cells->zeroed;
+        e->cells->zeroed += bare ? 0 : 1;
+        const bool filled = init_fields(&inner, record, 0, depth + 1);
+        e->cells->zeroed = zeroed;
+        if (!filled) return part_failed(e, inner);
         call_done(e, inner);
         return true;
     }
@@ -9127,10 +9188,22 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
     frame.living = e->cells->living_count;
     Value result = {};
     u32 delegated = delegating_init(s, fd.init, record, inner.env);
+    const u32 unset = e->cells->unset_count;
+    const u32 bodies = e->cells->bodies;
+    const u32 block = p->nodes.data[fd.init].kind == NodeKind::Body ? p->nodes.data[fd.init].last : fd.init;
+    const bool does = delegated == 0 && block != 0 && p->nodes.data[block].kind != NodeKind::MemInit && p->nodes.data[block].first != 0;
+    e->cells->bodies += does ? 1 : 0;
+    inner.bare = delegated == 0;
     bool made = filled && (delegated != 0 ? construct_delegated(&inner, record, delegated, depth + 1) : init_fields(&inner, record, fd.init, depth + 1));
     Flow flow = made ? exec(&inner, fd.init, &result, depth + 1) : Flow::Fail;
     if ((flow == Flow::Next || flow == Flow::Return) && !end_objects(e, living, false, depth)) flow = Flow::Fail;
     temp_end(temp);
+    e->cells->bodies = bodies;
+    for (u32 i = unset; i < e->cells->unset_count; ++i) {
+        const Value& slot = e->cells->data[e->cells->unset[i]];
+        e->cells->left = e->cells->left || (bodies == 0 && slot.width == 0 && slot.object == 0 && slot.type == 0);
+    }
+    if (unset < e->cells->unset_count) e->cells->unset_count = unset;
     if (e->cells->spoiled) return fail(e, Why::Call);
     if (flow != Flow::Next && flow != Flow::Return) return call_failed(e, inner);
     call_done(e, inner);
@@ -10585,7 +10658,9 @@ bool local_object(Eval* e, QualType type, u32 init, Value* out, u32 depth) {
     Expr* typed = push_array<Expr>(&s->scratch, kMaxCallArgs);
     const u32 site = init != 0 && site_is_initializer(s, init) ? kSiteStart | init : e->named_at;
     e->named_at = 0;
+    e->bare = e->bare && init == 0;
     bool ok = local_object_in(e, type, init, site, out, depth, args, typed);
+    e->bare = false;
     temp_end(temp);
     return ok;
 }
@@ -11935,19 +12010,23 @@ bool run_function(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* a
 
 static bool run_function_impl(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth) {
     Sema* s = e->s;
+    const bool left = e->cells != nullptr && e->cells->left;  // (what a call leaves in objects of its own, where it gives none)
     const u64 here = UC_STACK_HERE();
     if (s->eval_stack == 0) {
         s->eval_stack = here;
         s->eval_cut = false;
         bool ok = run_function_body(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
         s->eval_stack = 0;
+        if (e->cells != nullptr && (!ok || !is_record_value(s, *out))) e->cells->left = left;
         return ok;
     }
     // (A function that calls itself without end by way of a requires-expression is otherwise run again at every level on the way
     // back, which takes exponential time.)
     s->eval_cut = s->eval_cut || s->eval_stack - here > kEvalStackBytes;
     if (s->eval_cut) return fail(e, Why::Call);
-    return run_function_body(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
+    const bool ran = run_function_body(e, chosen, body_inst, fn_type, args, argc, this_value, out, depth);
+    if (e->cells != nullptr && (!ran || !is_record_value(s, *out))) e->cells->left = left;
+    return ran;
 }
 
 bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth) {
@@ -21382,7 +21461,7 @@ const Value* constant_object_slots(const Sema* s, u32 object, u32* length) {
 }
 
 bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count,
-                             bool run_time) {
+                             bool run_time, bool* left) {
     *count = 0;
     const Decl& d = s->p->decls.data[decl];
     QualType record = canonical(s, type) & ~kQualMask;
@@ -21410,12 +21489,21 @@ bool constant_variable_image(Sema* s, u32 decl, u32 inst, QualType type, u8* out
     e.named_at = d.tok;
     e.run_time = run_time;
     Value v = {};
+    e.bare = d.init == 0 && !array;
     u32 item = d.init;
     if (alone && s->p->nodes.data[item].kind == NodeKind::ParenInit) item = s->p->nodes.data[item].first;
     bool ok = alone ? item != 0 && new_block(&e, record, 1, &v) && fill_slots(&e, record, v.object, 0, &item, false, 1) && item == 0
               : array ? aggregate_object(&e, record, d.init, d.init != 0 ? s->p->nodes.data[d.init].first : 0, &v, 1)
                     : local_object(&e, record, d.init, &v, 1) && is_record_value(s, v) && (canonical(s, v.type) & ~kQualMask) == record;
     ok = ok && all_deleted(&e, v);
+    if (ok && array && d.init == 0 && left != nullptr && !own.left) {
+        // (An element of an array with nothing written, by itself.)
+        Eval one = {s, Env{inst, decl}, Why::None, nullptr, 0, &own};
+        one.bare = true;
+        Value element = {};
+        (void)local_object(&one, canonical(s, innermost_element(s, record)) & ~kQualMask, 0, &element, 1);
+    }
+    if (left != nullptr) *left = own.left;
     u64 have = 0;
     const Value* slots = ok ? block_slots(&e, v.object, &have) : nullptr;
     u32 at = static_cast<u32>(v.bits);

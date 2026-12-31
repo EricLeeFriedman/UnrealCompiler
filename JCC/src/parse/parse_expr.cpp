@@ -1877,6 +1877,27 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 left = made;
                 break;
             }
+            case Tok::Ellipsis: {
+                // "t...[N]" (C++26): the pack's N-th element, of a name that is a pack's: of types it is read with the name.
+                // (By the token before: a look ahead that makes no nodes reads this too, "decltype(t...[0]) r;".)
+                const PpToken& before = p->toks.data[p->pos - 1];
+                const u32 named = before.kind == Tok::Identifier ? lookup_unqualified(p, before.ident) : 0;
+                if (named == 0 || peek(p).kind != Tok::LSquare || !(p->decls.data[named].flags & kDeclPack) || p->decls.data[named].kind == DeclKind::TemplateTypeParam) {
+                    p->node = left;
+                    return true;
+                }
+                const u32 made = node_wrap(p, NodeKind::PackIndex, p->pos, left);
+                bump(p);
+                bump(p);
+                const u32 saved = nest_begin(p);
+                p->node = 0;
+                const bool ok = parse_assignment_expression(p);
+                nest_end(p, saved);
+                if (!ok || !expect(p, Tok::RSquare, "expected ']' after the pack's index")) return false;
+                node_add(p, made, p->node);
+                left = made;
+                break;
+            }
             case Tok::LParen: {
                 drop_builtin_qualifier(p, left);
                 implicit_c_declaration(p, left);

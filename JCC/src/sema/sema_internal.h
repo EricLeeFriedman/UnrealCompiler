@@ -1117,6 +1117,9 @@ UC_ASSERT_PLAIN_DATA(PackUse);
 // The packs that the initializer of an init-capture pack names, "[...xs = f(args)]".
 bool body_capture_pack(Typer* t, u32 init, PackUse* out);
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
+// "t...[N]" (C++26), `n` a PackIndex: the pack the name is of and in *element N. 1 if so; -1 if it has no element N; 0 if
+// the pack or N is not known here.
+int body_pack_index(Typer* t, const Node& n, PackUse* use, u32* element);
 // "throw x", in parentheses or not.
 bool is_throw_operand(const Parser* p, u32 node);
 // Whether the parameter type `pattern` certainly cannot be made the type `given`, whatever its

@@ -8831,8 +8831,6 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
     for (u32 i = 0; i < m->making_globals.count; ++i) {
         if (m->making_globals.data[i] == index) return true;
     }
-    u32 making = m->making_globals.count;
-    m->making_globals.push(index);
     // (Inside a pack's expansion, "(Bases<I>::Name, ...)": the instance names every argument,
     // and the expansion's substitutions are set aside while it is made, then put back.)
     u32 subs = s->pack_subs.count;
@@ -8842,7 +8840,6 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
     u64 at = arena_pos(m->out);
     u32 failed = m->failed_globals.count;
     emit_global_made(m, pattern, type, var_inst);
-    m->making_globals.truncate(making);
     s->pack_subs.truncate(0);
     for (u32 i = 0; i < subs; ++i) s->pack_subs.push(kept[i]);
     if (m->failed_globals.count != failed) {
@@ -39946,7 +39943,9 @@ void closure_laid_out_at_site(Emit* e, QualType type, bool generated) {
 
 void emit_global_made(Module* m, u32 var, QualType type, u32 inst, bool specialized) {
     u64 from = arena_pos(m->out);
+    const u32 making = m->making_globals.count;
     emit_global_made_here(m, var, type, inst, specialized);
+    m->making_globals.truncate(making);
     // (A thread_local one's definition says so: a static member's, "static thread_local T* p;",
     // made for an instance, too.)
     Sema* s = m->s;
@@ -40126,6 +40125,11 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
     u32 index = note_used(m, name, var, inst, false);
     if (m->used.data[index].defined) return;
+    // (One being made now, further out, whose initializer names it, "const int V = f(&V);".)
+    for (u32 i = 0; i < m->making_globals.count; ++i) {
+        if (m->making_globals.data[i] == index) return;
+    }
+    m->making_globals.push(index);
     if (const u32* explicitly = inst != 0 ? m->instantiated_names.find(hash_str(name)) : nullptr) {
         shared_linkage = *explicitly == 2 ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
     }

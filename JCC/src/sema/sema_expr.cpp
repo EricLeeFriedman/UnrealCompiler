@@ -24944,6 +24944,11 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             tok = skip_group(s, tok, tn.extra) - 1;
             continue;
         }
+        // ("new Ts...[1]": a pack's index, no bound.)
+        if (kind == Tok::Ellipsis && tok + 1 < tn.extra && tok_is(s, tok + 1, Tok::LSquare)) {
+            tok = skip_group(s, tok + 1, tn.extra) - 1;
+            continue;
+        }
         if (kind == Tok::LSquare && !(tok + 1 < tn.extra && tok_is(s, tok + 1, Tok::LSquare))) {
             end = tok;
             array = true;

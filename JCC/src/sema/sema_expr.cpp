@@ -40739,6 +40739,76 @@ static void check_asm_operands(Sema* s, const Node& statement) {
     }
 }
 
+// The enumerations of C: redeclarations agree on the underlying type.
+static void check_c_enum(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!p->lang_c || (d.flags & kDeclHidden)) return;
+    if (d.kind == DeclKind::Enum) {
+        if (d.name == 0 || d.name >= kNameSpecial) return;
+        const bool fixed = tok_is(s, d.tok + 1, Tok::Colon);
+        for (u32 one = d.prev_named, steps = 0; one != 0 && steps < 64; one = p->decls.data[one].prev_named, ++steps) {
+            const Decl& o = p->decls.data[one];
+            if (o.kind != DeclKind::Enum || o.scope != d.scope) continue;
+            const bool other = tok_is(s, o.tok + 1, Tok::Colon);
+            bool wrong = fixed && !other;
+            if (fixed && other) {
+                const QualType mine = decl_type(s, decl, 0);
+                const QualType theirs = decl_type(s, one, 0);
+                wrong = mine != 0 && theirs != 0 && !is_unresolved(s, mine) && !is_unresolved(s, theirs) && (canonical(s, mine) & ~kQualMask) != (canonical(s, theirs) & ~kQualMask);
+            }
+            if (wrong) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableConflicting);
+            return;
+        }
+        return;
+    }
+}
+
+// The alignment "_Alignas" gives the variable `decl`, 0 where it says none or it cannot be told.
+static u32 c_alignas_of(Sema* s, u32 decl) {
+    if (!sema_alignas_written(s, decl)) return 0;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    Why why = Why::None;
+    bool unused = false;
+    return read_align_attributes(s, leading_attributes(s, sx->spec_first), sx->spec_end, Env{0, decl}, &unused, &why);
+}
+
+// Redeclarations of a C variable agree on "_Alignas", which a definition says where any declaration does. And a definition's
+// parameters are of complete types.
+static void check_c_alignment_and_parameters(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (!p->lang_c || (d.flags & kDeclHidden)) return;
+    if (d.kind == DeclKind::Function) {
+        if (!(d.flags & kDeclDefinition)) return;
+        for (u32 child = d.first_child; child != 0; child = p->decls.data[child].next) {
+            const Decl& one = p->decls.data[child];
+            if (one.kind != DeclKind::Param || p->scopes.data[one.scope].kind != ScopeKind::Function || p->scopes.data[one.scope].owner != decl) continue;
+            const QualType type = decl_type(s, child, 0);
+            if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record && never_defined_class(s, type)) sema_report(s, one.tok, DiagSeverity::Error, DiagCode::IncompleteType);
+        }
+        return;
+    }
+    if (d.kind != DeclKind::Var || p->scopes.data[d.scope].kind != ScopeKind::Namespace) return;
+    u32 before = d.prev_named;
+    for (u32 steps = 0; before != 0 && steps < 64 && (p->decls.data[before].kind != DeclKind::Var || p->decls.data[before].scope != d.scope); ++steps) before = p->decls.data[before].prev_named;
+    if (before == 0 || p->decls.data[before].kind != DeclKind::Var) return;
+    const bool mine = sema_alignas_written(s, decl);
+    const bool theirs = sema_alignas_written(s, before);
+    bool wrong = false;
+    u32 at = d.tok;
+    if (mine && theirs) {
+        const u32 a = c_alignas_of(s, decl);
+        const u32 b = c_alignas_of(s, before);
+        wrong = a != 0 && b != 0 && a != b;
+    } else if (theirs) {
+        wrong = !has_specifier(s, decl, Kw::extern_);
+    } else if (mine && p->decls.data[before].init != 0) {
+        wrong = true;
+        at = p->decls.data[before].tok;
+    }
+    if (wrong) sema_report(s, at, DiagSeverity::Error, DiagCode::VariableConflicting);
+}
 
 // The rules of C that no other walk asks of an expression: how many arguments a call gives and whether a structure is one of
 // them where a number is taken, and no structure or "void" where a number or a pointer is needed.
@@ -40769,6 +40839,13 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
             if ((measured.kind == TypeKind::Record && never_defined_class(s, type)) || (n.kind == NodeKind::Sizeof && measured.kind == TypeKind::Array && (measured.flags & kTypeIncomplete) && (once || pointed))) {
                 sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
             }
+            return;
+        }
+        case NodeKind::Name: {
+            // ("register int a[4];": the array has no address to be used by, and only "sizeof" asks no address of it.)
+            if (n.ref == 0 || p->decls.data[n.ref].kind != DeclKind::Var || !has_specifier(s, n.ref, Kw::register_)) return;
+            const QualType type = decl_type(s, n.ref, 0);
+            if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
             return;
         }
         case NodeKind::Subscript:
@@ -44822,6 +44899,12 @@ static void check_c_static_variable(Sema* s, u32 decl) {
 static void check_constant_operands(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    // ("enum E : unsigned short { a = 65535, b };" holds in C too.)
+    if (p->lang_c && d.kind == DeclKind::Enumerator && d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Enum && tok_is(s, p->decls.data[d.parent].tok + 1, Tok::Colon)) {
+        // (A written value that does not fit is only warned of for MSVC's C.)
+        if (d.init == 0) check_next_enumerator(s, decl);
+        return;
+    }
     if (p->lang_c || (d.flags & kDeclTemplated) || (p->scopes.data[d.scope].flags & kScopeTemplated) || in_generic_lambda(s, d.scope)) return;
     if (d.kind == DeclKind::Enumerator) {
         if (d.init == 0 && !decl_is_dependent(s, decl)) check_next_enumerator(s, decl);
@@ -46609,6 +46692,8 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_c_static_variable(s, decl);
     for (u32 decl : checked.decls) check_c_declaration(s, decl);
     for (u32 decl : checked.decls) check_c_unnamed_members(s, decl);
+    for (u32 decl : checked.decls) check_c_enum(s, decl);
+    for (u32 decl : checked.decls) check_c_alignment_and_parameters(s, decl);
     for (u32 decl : checked.decls) check_attribute_places(s, decl);
     for (u32 decl : checked.decls) check_array_size(s, decl);
     for (u32 decl : checked.decls) check_unknown_type(s, decl);

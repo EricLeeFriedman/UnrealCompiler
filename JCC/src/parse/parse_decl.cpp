@@ -1522,7 +1522,9 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     bool qualified = (n.flags & kNameQualified) != 0;
     u32 under_first = 0;
     u32 under_end = 0;
-    if (at(p, Tok::Colon) && named) {
+    // (In a structure of C "enum E : 3;" is a bit-field without a name.)
+    const bool bits = p->lang_c && p->scopes.data[p->scope].kind == ScopeKind::Class && (peek(p).kind == Tok::Number || peek(p).kind == Tok::LParen);
+    if (at(p, Tok::Colon) && named && !bits) {
         bump(p);
         DeclSpec underlying = {};
         if (!parse_decl_specifiers(p, &underlying, DeclCtx::TypeOnly)) return false;

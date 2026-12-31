@@ -41506,8 +41506,10 @@ static void check_set_but_unused(Sema* s, Arena* arena, const VariableUses& uses
     for (u32 decl = checks_begin(s); decl < p->decls.count; ++decl) {
         if (!here[decl]) continue;
         const Decl& d = p->decls.data[decl];
-        // (A condition reads what it declares, "if (int x = g())", and clang says nothing of a range-for's variable.)
-        if (sets[decl] == 0 || sets[decl] != uses.named[decl] || (uses.declared[decl] & (kDeclaredByCondition | kDeclaredByRange))) continue;
+        // (What a condition declares and nothing names, "if (T* p = f()) {}", is read only by the condition, which clang does not
+        // count. It says nothing of a range-for's variable.)
+        const bool unnamed_condition = (uses.declared[decl] & kDeclaredByCondition) && uses.named[decl] == 0;
+        if ((uses.declared[decl] & kDeclaredByRange) || (!unnamed_condition && (sets[decl] == 0 || sets[decl] != uses.named[decl] || (uses.declared[decl] & kDeclaredByCondition)))) continue;
         const bool parameter = d.kind == DeclKind::Param;
         if (!(s->options.warnings.words[0] & (parameter ? kWarnUnusedButSetParameter : kWarnUnusedButSetVariable))) continue;
         const DeclSyntax* x = syntax_or_null(s, decl);
@@ -44431,7 +44433,8 @@ static bool quiet_initializer(Sema* s, u32 decl, QualType type) {
     const u32 init = p->decls.data[decl].init;
     if (init == 0) return made_constantly(s, type, 0);
     const Node& n = p->nodes.data[init];
-    if (n.kind == NodeKind::Construct || n.kind == NodeKind::Call || n.kind == NodeKind::Name) {
+    const bool read = n.kind == NodeKind::Name || n.kind == NodeKind::Member || n.kind == NodeKind::Subscript || n.kind == NodeKind::Unary;  // "T a = p->held;"
+    if (n.kind == NodeKind::Construct || n.kind == NodeKind::Call || read) {
         // (Of what is another type's the class is made by a constructor, which may do anything.)
         Typer typer = {};
         body_begin_variable(s, &typer, decl);
@@ -44440,6 +44443,17 @@ static bool quiet_initializer(Sema* s, u32 decl, QualType type) {
         const Type from = canonical_type(s, given);
         const Type to = canonical_type(s, type);
         if (from.kind != TypeKind::Record || from.a != to.a || from.d != to.d) return false;
+    }
+    if (n.kind == NodeKind::ParenInit && n.first != 0 && p->nodes.data[n.first].next == 0) {
+        // ("T b(p->held);": a copy.)
+        Typer typer = {};
+        body_begin_variable(s, &typer, decl);
+        const Expr given = body_expr(&typer, n.first);
+        if (given.type != 0 && !is_unresolved(s, given.type) && given.category != kPrvalue) {
+            const Type from = canonical_type(s, given.type);
+            const Type to = canonical_type(s, type);
+            if (from.kind == TypeKind::Record && from.a == to.a && from.d == to.d) return copies_trivially(s, type);
+        }
     }
     switch (n.kind) {
         case NodeKind::ParenInit: return made_constantly(s, type, 0, n.first != 0) && constant_arguments(s, decl, n.first, 0);
@@ -44451,7 +44465,7 @@ static bool quiet_initializer(Sema* s, u32 decl, QualType type) {
         }
         // (One that a function gives, or a copy of another by no more than its bytes.)
         case NodeKind::Call: return true;
-        case NodeKind::Name: return copies_trivially(s, type);
+        case NodeKind::Name: case NodeKind::Member: case NodeKind::Subscript: case NodeKind::Unary: return copies_trivially(s, type);
         default: return false;
     }
 }

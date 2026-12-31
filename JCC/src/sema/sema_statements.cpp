@@ -5520,8 +5520,9 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
         case NodeKind::Sizeof: check_unevaluated_operand(w, n); return;
         case NodeKind::Type: case NodeKind::Noexcept: case NodeKind::Requires: return;
         case NodeKind::Lambda: {
-            // (A lambda's body is looked into for a division or shift that may be wrong, as an "if constexpr" is. Not a generic one's.)
-            if (n.last == 0 || w->t->body_inst == 0 || w->t->lambda_count >= kMaxLambdaDepth || !may_be_wrong_arithmetic(w, n.last, 0)) return;
+            // (A lambda's body is looked into for a division or shift that may be wrong, as an "if constexpr" is, or where
+            // conversion warnings are on. Not a generic one's.)
+            if (n.last == 0 || w->t->body_inst == 0 || w->t->lambda_count >= kMaxLambdaDepth || (!(w->s->options.warnings.words[2] & kThirdConversions) && !may_be_wrong_arithmetic(w, n.last, 0))) return;
             const u32 captures_end = skip_group(w->s, n.tok, p->toks.count);
             if (captures_end < p->toks.count && tok_is(w->s, captures_end, Tok::Less)) return;
             for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {

@@ -1493,6 +1493,12 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         }
         p->scopes.data[class_scope].flags |= kScopeComplete;
         if (p->class_depth == 0) ok = run_deferred(p, deferred_from);
+    } else if (p->class_depth == 0 && p->tentative == 0 && at(p, Tok::Eof) && p->deferred.count > deferred_from && p->decls.data[cls].name != 0) {
+        // (The '}' was left out: the members' bodies are read all the same, or every name in them is said to be undeclared.)
+        p->scopes.data[class_scope].flags |= kScopeComplete;
+        const u32 end = p->pos;
+        run_deferred(p, deferred_from);
+        p->pos = end;
     }
     nest_end(p, saved_greater);
     p->head_first = saved_first;

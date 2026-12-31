@@ -3158,7 +3158,7 @@ u32 range_statement_of(Sema* s, u32 decl) {
 
 // What a variable declared with auto is made from: its initializer, or for the variable of a
 // range-based for an element of the range.
-Expr auto_source(Typer* t, u32 decl, u32 depth) {
+static Expr auto_source_written(Typer* t, u32 decl, u32 depth) {
     Sema* s = t->s;
     u32 init = s->p->decls.data[decl].init;
     if (init == 0) {
@@ -3173,6 +3173,15 @@ Expr auto_source(Typer* t, u32 decl, u32 depth) {
         init = in.first;
     }
     return type_expr(t, init, depth + 1);
+}
+// The initializer of a variable declared with "auto", typed where it is written: a name in it is not named at the place
+// the variable is used (the "&Point::y" of "auto ys = ps | transform(&Point::y)" was said to be "ys" without an object).
+Expr auto_source(Typer* t, u32 decl, u32 depth) {
+    const u32 use_around = t->use_tok;
+    t->use_tok = 0;
+    const Expr e = auto_source_written(t, decl, depth);
+    t->use_tok = use_around;
+    return e;
 }
 
 // "decltype(auto) x = init;": the variable's type, which is the initializer's as decltype has

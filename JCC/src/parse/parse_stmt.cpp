@@ -339,16 +339,20 @@ bool parse_compound_statement(Parser* p) {
             // so the statements after it are still checked, as clang does.
             p->scope = block_scope;
             u32 start = p->pos;
+            // (A '}' with no '{' of the skipped part's ends the block, whatever parentheses are left open: "f)(;".)
             u32 depth = 0;
+            u32 braces = 0;
             while (!at(p, Tok::Eof)) {
-                if (at(p, Tok::LParen) || at(p, Tok::LSquare) || at(p, Tok::LBrace)) {
+                if (at(p, Tok::LParen) || at(p, Tok::LSquare)) {
                     ++depth;
                 } else if (at(p, Tok::RParen) || at(p, Tok::RSquare)) {
                     if (depth != 0) --depth;
+                } else if (at(p, Tok::LBrace)) {
+                    ++braces;
                 } else if (at(p, Tok::RBrace)) {
-                    if (depth == 0) break;
-                    --depth;
-                } else if (at(p, Tok::Semi) && depth == 0) {
+                    if (braces == 0) break;
+                    --braces;
+                } else if (at(p, Tok::Semi) && depth == 0 && braces == 0) {
                     bump(p);
                     break;
                 }

@@ -416,6 +416,30 @@ static void specialize_in_template_namespace(Parser* p, u32 cls, u32 found) {
     p->decls.data[cls].scope = home;
 }
 
+// The "<" of the template arguments that the ">" at `close` ends. 0 if there is none (a name is before it, so it is never token 0).
+static u32 arguments_begin(const Parser* p, u32 close) {
+    u32 depth = 0;
+    for (u32 open = close; open != 0; --open) {
+        depth += angles_closed(p->toks.data[open]);
+        if (p->toks.data[open].kind == Tok::Less && --depth == 0) return open;
+    }
+    return 0;
+}
+
+// The ">" that ends the arguments the specialization `spec` is written with, from the "<" after its name on. 0 if it has none.
+static u32 own_arguments_end(const Parser* p, const Decl& spec) {
+    if (spec.tok + 1 >= p->toks.count || p->toks.data[spec.tok + 1].kind != Tok::Less) return 0;
+    u32 level = 0;
+    for (u32 end = spec.tok + 1; end < p->toks.count; ++end) {
+        if (p->toks.data[end].kind == Tok::Less) ++level;
+        if (const u32 closed = angles_closed(p->toks.data[end]); closed != 0) {
+            level -= level < closed ? level : closed;
+            if (level == 0) return end;
+        }
+    }
+    return 0;
+}
+
 // "template <class A> class E<Twice<A>, X>::It { ... }", where "E<...>::" leads to the scope of
 // one partial specialization of E, which links to the others: the class It declared in the
 // specialization whose arguments are written with these tokens, and the scope it is in. 0 if
@@ -424,14 +448,8 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, bool
     u32 t = n.name_tok;
     if (t < 3 || p->toks.data[t - 1].kind != Tok::ColonColon || p->toks.data[t - 2].kind != Tok::Greater) return 0;
     u32 close = t - 2;
-    u32 depth = 0;
-    u32 open = close;
-    for (;; --open) {
-        Tok kind = p->toks.data[open].kind;
-        depth += angles_closed(p->toks.data[open]);
-        if (kind == Tok::Less && --depth == 0) break;
-        if (open == 0) return 0;
-    }
+    const u32 open = arguments_begin(p, close);
+    if (open == 0) return 0;
     u32 candidates[65] = {};
     u32 count = 0;
     candidates[count++] = n.scope;
@@ -441,19 +459,10 @@ static u32 declared_in_written_specialization(Parser* p, const NameInfo& n, bool
         const Scope& sc = p->scopes.data[candidates[i]];
         if (sc.kind != ScopeKind::Class || sc.owner == 0) continue;
         const Decl& spec = p->decls.data[sc.owner];
-        if (!(spec.flags & kDeclSpecialization) || spec.tok + 1 >= p->toks.count || p->toks.data[spec.tok + 1].kind != Tok::Less) continue;
-        u32 end = spec.tok + 1;
-        u32 level = 0;
-        for (; end < p->toks.count; ++end) {
-            Tok kind = p->toks.data[end].kind;
-            if (kind == Tok::Less) ++level;
-            if (u32 closed = angles_closed(p->toks.data[end]); closed != 0) {
-                level -= level < closed ? level : closed;
-                if (level == 0) break;
-            }
-        }
+        if (!(spec.flags & kDeclSpecialization)) continue;
+        const u32 end = own_arguments_end(p, spec);
         bool sure = false;
-        if (end >= p->toks.count || !written_so(p, spec, end, open + 1, close, n.template_qualifiers, &sure)) continue;
+        if (end == 0 || !written_so(p, spec, end, open + 1, close, n.template_qualifiers, &sure)) continue;
         if (!sure && (first != 0 || names_the_template(p, open + 1, close, n.template_qualifiers))) continue;
         const u32 found = find_tag(p, lookup_local(p, candidates[i], n.name), of_enum);
         if (found != 0) {
@@ -544,14 +553,8 @@ static u32 scope_around_nested(Parser* p, u32 qualifier_scope) {
 // The scope of the explicit specialization, of the class template whose scope is `qualifier_scope`, that is written with the
 // same tokens for arguments as those that end at the ">" `close`, whose names are looked up in the namespace around scope `from`. 0 if none.
 static u32 specialization_scope_written(Parser* p, u32 close, u32 qualifier_scope, u32 from) {
-    u32 depth = 0;
-    u32 open = close;
-    for (;; --open) {
-        Tok kind = p->toks.data[open].kind;
-        depth += angles_closed(p->toks.data[open]);
-        if (kind == Tok::Less && --depth == 0) break;
-        if (open == 0) return 0;
-    }
+    const u32 open = arguments_begin(p, close);
+    if (open == 0) return 0;
     while (from != 0 && p->scopes.data[from].kind != ScopeKind::Namespace) from = p->scopes.data[from].parent;
     u32 by_defaults = 0;
     // (The scope itself first: that of a template that is only declared is its first specialization's.)
@@ -560,26 +563,18 @@ static u32 specialization_scope_written(Parser* p, u32 close, u32 qualifier_scop
         const Scope& sc = p->scopes.data[candidate];
         if (sc.kind != ScopeKind::Class || sc.owner == 0) continue;
         const Decl& spec = p->decls.data[sc.owner];
-        if (!(spec.flags & kDeclSpecialization) || (spec.flags & kDeclTemplated) || spec.tok + 1 >= p->toks.count || p->toks.data[spec.tok + 1].kind != Tok::Less) continue;
-        u32 end = spec.tok + 1;
-        u32 level = 0;
-        for (; end < p->toks.count; ++end) {
-            Tok kind = p->toks.data[end].kind;
-            if (kind == Tok::Less) ++level;
-            if (u32 closed = angles_closed(p->toks.data[end]); closed != 0) {
-                level -= level < closed ? level : closed;
-                if (level == 0) break;
-            }
-        }
+        if (!(spec.flags & kDeclSpecialization) || (spec.flags & kDeclTemplated)) continue;
+        const u32 end = own_arguments_end(p, spec);
+        if (end == 0) continue;
         // (The specialization's arguments' names are looked up in the namespace around it.)
         u32 spec_scope = sc.parent;
         while (spec_scope != 0 && p->scopes.data[spec_scope].kind != ScopeKind::Namespace) spec_scope = p->scopes.data[spec_scope].parent;
         const u32 saved = p->scope;
         p->scope = from;  // (where an argument that is an alias's name is looked up)
-        bool same = end < p->toks.count && same_arguments(p, spec.tok + 2, end, spec_scope, open + 1, close, from, false);
+        bool same = same_arguments(p, spec.tok + 2, end, spec_scope, open + 1, close, from, false);
         // (Or, where no specialization is written with the same arguments, the one only whose
         // arguments differ by those defaults give.)
-        if (!same && end < p->toks.count && same_arguments(p, spec.tok + 2, end, spec_scope, open + 1, close, from, true)) {
+        if (!same && same_arguments(p, spec.tok + 2, end, spec_scope, open + 1, close, from, true)) {
             by_defaults = by_defaults == 0 ? candidate : ~0u;
         }
         p->scope = saved;
@@ -612,14 +607,10 @@ static bool written_args_of(Parser* p, u32 last, u32 scope, WrittenArgs* out) {
         scope = p->decls.data[named].scope;
     }
     if (p->toks.data[last].kind != Tok::Greater) return false;
-    u32 depth = 0;
-    for (u32 open = last; open != 0; --open) {
-        depth += angles_closed(p->toks.data[open]);
-        if (p->toks.data[open].kind != Tok::Less || --depth != 0) continue;
-        *out = WrittenArgs{open + 1, last, scope};
-        return true;
-    }
-    return false;
+    const u32 open = arguments_begin(p, last);
+    if (open == 0) return false;
+    *out = WrittenArgs{open + 1, last, scope};
+    return true;
 }
 
 // "template <> class R<int>::In { ... }; int R<int>::In::f() { ... }": the scope of the In of that instance alone, where `qualifier_scope`
@@ -706,14 +697,8 @@ static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qua
     }
     if (p->toks.data[t - 2].kind != Tok::Greater) return 0;
     u32 close = t - 2;
-    u32 depth = 0;
-    u32 open = close;
-    for (;; --open) {
-        Tok kind = p->toks.data[open].kind;
-        depth += angles_closed(p->toks.data[open]);
-        if (kind == Tok::Less && --depth == 0) break;
-        if (open == 0) return 0;
-    }
+    const u32 open = arguments_begin(p, close);
+    if (open == 0) return 0;
     if (open > 4 && p->toks.data[open - 2].kind == Tok::ColonColon) {
         // "template <> template <class U> int R<int>::In<U>::f()": in the template In of that instance alone.
         const u32 in = instance_class_scope(p, open - 3, qualifier_scope);
@@ -739,21 +724,10 @@ static u32 written_partial_specialization_scope(Parser* p, u32 name_tok, u32 qua
         const Scope& sc = p->scopes.data[tried];
         if (sc.kind != ScopeKind::Class || sc.owner == 0) continue;
         const Decl& spec = p->decls.data[sc.owner];
-        if (!(spec.flags & kDeclSpecialization) || spec.tok + 1 >= p->toks.count ||
-            p->toks.data[spec.tok + 1].kind != Tok::Less)
-            continue;
-        u32 end = spec.tok + 1;
-        u32 level = 0;
-        for (; end < p->toks.count; ++end) {
-            Tok kind = p->toks.data[end].kind;
-            if (kind == Tok::Less) ++level;
-            if (u32 closed = angles_closed(p->toks.data[end]); closed != 0) {
-                level -= level < closed ? level : closed;
-                if (level == 0) break;
-            }
-        }
+        if (!(spec.flags & kDeclSpecialization)) continue;
+        const u32 end = own_arguments_end(p, spec);
         bool sure = false;
-        if (end >= p->toks.count || !written_so(p, spec, end, open + 1, close, template_qualifiers, &sure)) continue;
+        if (end == 0 || !written_so(p, spec, end, open + 1, close, template_qualifiers, &sure)) continue;
         if (sure) return tried;
         if (first == 0) first = tried;
     }
@@ -1251,6 +1225,11 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
                 scope = p->scopes.data[scope].parent;
             }
         }
+        // ("struct E e;" of an enumeration, "union S u;" of a class: the key names another kind of tag.)
+        if (!declares && p->tentative == 0 && !p->lang_c && !has_args && (found != 0 ? p->decls.data[found].kind == DeclKind::Class && !(p->decls.data[found].flags & kDeclHidden) && ((p->decls.data[found].flags & kDeclUnion) != 0) != is_union
+                                                                                    : n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Enum)) {
+            fail(p, "this name was declared as another kind of tag");  // (and read on)
+        }
         // A friend names a class declared before without declaring it again.
         if (ds->is_friend && found != 0 && p->head_count == 0) declares = false;
         if (ds->is_friend && !qualified && !has_args && p->head_count == 0 && found != 0 && p->tentative == 0 && !p->lang_c) note_unqualified_friend(p, found, tok);
@@ -1353,6 +1332,11 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         if (p->tentative == 0 && !p->lang_c && found == 0 && n.decl == 0 && !has_args && n.template_qualifiers == 0 && !(p->scopes.data[n.scope].flags & kScopeTemplated) &&
             n.name_tok >= 3 && p->toks.data[n.name_tok - 3].kind != Tok::ColonColon)
             fail(p, "no class of that name is declared in the scope that qualifies it");  // (and read on)
+    }
+    // ("class Foo::Bar {};" with no Foo anywhere.)
+    if (qualified && n.scope == 0 && p->tentative == 0 && !p->lang_c && n.name_tok >= 2 && p->toks.data[n.name_tok - 1].kind == Tok::ColonColon && p->toks.data[n.name_tok - 2].kind == Tok::Identifier &&
+        p->toks.data[n.name_tok - 2].reserved == 0 && (n.name_tok == 2 || p->toks.data[n.name_tok - 3].kind != Tok::ColonColon) && lookup_unqualified(p, p->toks.data[n.name_tok - 2].ident) == 0) {
+        fail(p, "no namespace or class of the name before '::' is declared");  // (and read on)
     }
     p->parent = outer.parent;
     p->orphans = outer.orphans;
@@ -1520,6 +1504,8 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     skip_attributes(p);
     ds->has_type = true;
     if (scoped && !named && !p->lang_c && p->tentative == 0) fail(p, "a scoped enumeration needs a name");  // (and read on)
+    // ("enum class F int;": the ':' is missing.)
+    if (scoped && named && !p->lang_c && p->tentative == 0 && is_builtin_type(kw(p))) fail(p, "expected ':', '{' or ';' after the enumeration's name");
     bool qualified = (n.flags & kNameQualified) != 0;
     u32 under_first = 0;
     u32 under_end = 0;
@@ -1572,6 +1558,10 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
         }
         ds->type_decl = found != 0 ? found : n.decl;
         bool declares = at(p, Tok::Semi) ? !qualified : (found == 0 && !qualified && n.kind == NameKind::Unknown);
+        // ("enum S e;" of a class.)
+        if (!declares && found == 0 && p->tentative == 0 && !p->lang_c && n.decl != 0 && (p->decls.data[n.decl].kind == DeclKind::Class || p->decls.data[n.decl].kind == DeclKind::ClassTemplate)) {
+            fail(p, "this name was declared as another kind of tag");  // (and read on)
+        }
         if (!declares || p->tentative != 0) return true;
         p->parent = outer.parent;
         p->orphans = at(p, Tok::Semi) ? outer.orphans : nullptr;
@@ -3044,6 +3034,8 @@ bool parse_type_id(Parser* p, DeclCtx ctx) {
     DeclSpec ds = {};
     if (!parse_decl_specifiers(p, &ds, ctx)) return false;
     if (!ds.has_type) return fail(p, "expected a type");
+    // ("sizeof(struct S { int a; })", a cast or a template argument: C++ defines no type there.)
+    if (ds.defines_tag && !p->lang_c && p->tentative == 0) p->odd_forms.push(ds.first_tok);
     Declarator d = {};
     bool ok = parse_declarator(p, &d, kDeclaratorAbstract);
     give(p, &ds.orphans);
@@ -3469,6 +3461,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                 }
                 default:
                     if (is_builtin_type(k)) {
+                        // ("V int x;": a type named and then a type written.)
+                        if (ds->named_type && !p->lang_c && p->tentative == 0) fail(p, "a type cannot follow another type");  // (and read on)
                         if (k == Kw::bool_ || k == Kw::signed_ || k == Kw::unsigned_) {
                             const Kw after = kw_of(peek(p));
                             if (after == Kw::bool_ || after == Kw::signed_ || after == Kw::unsigned_) p->odd_forms.push(p->pos);
@@ -3583,6 +3577,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                 p->unfound_names.push(UnfoundName{n.name_tok, p->scope, 1});
             }
         }
+        // (A name that is not found to be a type has its own error.)
+        ds->named_type = !guessed && (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate);
         ds->has_type = true;
         if (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate) {
             ds->type_decl = n.decl;
@@ -3966,6 +3962,8 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 if (ctx != DeclCtx::Namespace) flags |= kDeclaratorStrict;
             }
             if (!parse_declarator(p, &d, flags)) return false;
+            // ("int = 5;": a value given to nothing that is named.)
+            if (d.name == 0 && !p->lang_c && p->tentative == 0 && ctx != DeclCtx::Condition && ds.has_type && at(p, Tok::Equal) && !at_binding(p, &ds)) fail(p, "expected a name before '='");
             if (d.qualifier_scope != 0 || (d.flags & kNameQualified)) {
                 // A qualified name: dependent names in the parameters were types after all.
                 // (The check above was made before the name was known to be qualified only
@@ -4425,6 +4423,8 @@ bool starts_declaration(Parser* p) {
             result = true;
         } else if (is_qualifier(kw(p)) || k == Tok::Ellipsis || at_decltype_member_pointer(p)) {
             result = true;
+        } else if (k == Tok::Equal && !p->lang_c) {
+            result = true;  // ("int = 5;": a declaration that names nothing, which is said where it is read)
         } else if (k == Tok::LSquare) {
             result = ds.is_auto;
         } else if (k == Tok::LParen || k == Tok::ColonColon) {

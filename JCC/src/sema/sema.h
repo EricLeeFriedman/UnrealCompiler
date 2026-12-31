@@ -586,6 +586,7 @@ enum class DiagCode : u16 {
     InvalidConversion,
     NoMember,
     MemberInTwoBases,
+    OperatorInTwoBases,
     AmbiguousConstructor,
     StaticFunctionInBlock,
     AmbiguousConversion,
@@ -628,6 +629,8 @@ enum class DiagCode : u16 {
     BindingCount,
     TemplateArguments,
     BadCapture,
+    CaptureOfTemporary,
+    TypeAsValue,
     StaticOverride,
     StaticOutsideClass,
     AutoWithoutInitializer,
@@ -645,6 +648,9 @@ enum class DiagCode : u16 {
     FieldWithoutObject,
     CaseRepeated,
     CaseNotConstant,
+    CaseNotInteger,
+    CaseNarrowed,
+    JumpIntoConstexprIf,
     CaseBypassesVariable,
     SwitchNotOnInteger,
     HandlerAfterAll,
@@ -866,6 +872,7 @@ enum class DiagCode : u16 {
     SubscriptEmpty,
     DefaultArgumentNotOfFunction,
     DefaultArgumentAddedOutside,
+    DefaultArgumentOfSpecialization,
     DefaultArgumentUsesLocal,
     CatchRValueReference,
     MemberIsType,
@@ -879,10 +886,12 @@ enum class DiagCode : u16 {
     NoCoroutineTraits,
     NotACoroutine,
     ReturnInCoroutine,
+    SehInCoroutine,
     AwaitNotAllowed,
     TypedefTakesClassName,
     EnumDefinedInType,
     ClassDefinedInType,
+    TypeDefinedInExpression,
     IncompleteTrait,
     IncompleteTypeid,
     PartialSpecializationFriend,
@@ -936,6 +945,11 @@ enum class DiagCode : u16 {
     ArrayTooLarge,
     CStorageAtFileScope,
     CAtomicType,
+    NoexceptMissing,
+    QualifierHasNoMembers,  // "T::x" where T is a type that has no members: "int", a pointer
+    ConstexprNoLiteral,
+    OverloadedNameUnused,  // "f;" of several functions: nothing tells which, and none is called
+    ConditionalPrecedence,
     Count,
 };
 struct SemaDiag {
@@ -944,6 +958,7 @@ struct SemaDiag {
     u16 code;     // DiagCode
     u32 note;     // the token of a second place it is about ("declared here"); 0 for none
     Str detail;   // what the text ends in, after ": "; empty for none
+    u32 among;    // NoMember: the class the name was looked for in; 0 if not known
 };
 UC_ASSERT_PLAIN_DATA(SemaDiag);
 constexpr u32 kMaxDiags = 256;  // errors, and as many warnings

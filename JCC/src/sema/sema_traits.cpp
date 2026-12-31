@@ -5373,6 +5373,17 @@ static bool class_mentions_volatile(Sema* s, u32 def) {
     return false;
 }
 
+// The class, as written, that a member of type `type` holds objects of, arrays taken off; 0 if it holds none ("int i;", "T a[0];") or
+// is not told.
+static QualType class_held(Sema* s, QualType type) {
+    for (u32 steps = 0; type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array && steps < 16; ++steps) {
+        const Type a = canonical_type(s, type);
+        if (a.b == 0 && !(a.flags & kTypeIncomplete)) return 0;
+        type = a.a;
+    }
+    return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record ? type : 0;
+}
+
 // Whether the copy constructor (or, `assign`, copy assignment) that class (`decl`, `inst`) is given cannot be made: the class
 // declares none, and a base or member declares only ones it may not call, or a member is volatile, which "const T&" does not take.
 // What the errors are told from; no trait asks this. Not of a template's instance or a union.
@@ -5401,16 +5412,9 @@ bool class_copy_never_made(Sema* s, u32 decl, u32 inst, bool assign, u32 depth, 
     const u32 base_parts = n;
     for (u32 m = d.first_child; m != 0 && n < 32; m = p->decls.data[m].next) {
         if (p->decls.data[m].kind != DeclKind::Field) continue;
-        QualType type = decl_type(s, m, env);
-        bool none = false;
-        for (u32 steps = 0; type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array && steps < 16; ++steps) {
-            const Type a = canonical_type(s, type);
-            none = none || (a.b == 0 && !(a.flags & kTypeIncomplete));
-            type = a.a;
-        }
-        if (type == 0 || is_unresolved(s, type) || none) continue;
+        const QualType type = class_held(s, decl_type(s, m, env));
+        if (type == 0) continue;
         const Type t = canonical_type(s, type);
-        if (t.kind != TypeKind::Record) continue;
         parts[n] = Entity{t.a, t.d};
         volatiles[n++] = (qt_quals(canonical(s, type)) & kQualVolatile) != 0;
     }
@@ -5458,16 +5462,10 @@ bool class_destructor_never_made(Sema* s, u32 decl, u32 inst, u32 depth) {
     const u32 base_parts = n;
     for (u32 m = d.first_child; m != 0 && n < 32; m = p->decls.data[m].next) {
         if (p->decls.data[m].kind != DeclKind::Field) continue;
-        QualType type = decl_type(s, m, env);
-        bool none = false;
-        for (u32 steps = 0; type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array && steps < 16; ++steps) {
-            const Type a = canonical_type(s, type);
-            none = none || (a.b == 0 && !(a.flags & kTypeIncomplete));
-            type = a.a;
-        }
-        if (type == 0 || is_unresolved(s, type) || none) continue;
+        const QualType type = class_held(s, decl_type(s, m, env));
+        if (type == 0) continue;
         const Type t = canonical_type(s, type);
-        if (t.kind == TypeKind::Record) parts[n++] = Entity{t.a, t.d};
+        parts[n++] = Entity{t.a, t.d};
     }
     for (u32 i = 0; i < n; ++i) {
         u32 part = 0;
@@ -8331,6 +8329,16 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
     }
     keep_class_answer(s, key, !told ? Answer::Unknown : answer(out->bits != 0), cut_before);
     return told;
+}
+
+bool certainly_no_literal_type(Sema* s, QualType type) {
+    // (A class with a base may inherit a constexpr constructor, which the trait does not look for.)
+    const Type c = canonical_type(s, type);
+    const u32 definition = c.kind == TypeKind::Record ? tag_definition(s, c.a) : 0;
+    if (definition == 0 || s->p->decls.data[definition].own_scope == 0 || s->p->scopes.data[s->p->decls.data[definition].own_scope].first_link != 0) return false;
+    Value literal = {};
+    Why why = Why::None;
+    return trait_value(s, Trait::IsLiteral, &type, 1, &literal, &why) && literal.bits == 0;
 }
 
 bool ends_trivially(Sema* s, QualType type) {

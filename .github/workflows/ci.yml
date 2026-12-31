@@ -10,9 +10,11 @@ on:
   push:
     branches: [main]
 
+# A push to a pull request cancels the run of the head before it. A run on `main` is left to finish, and of the merges
+# made meanwhile only the newest runs next.
 concurrency:
   group: ci-${{ github.ref }}
-  cancel-in-progress: true
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 permissions:
   contents: read
@@ -27,13 +29,16 @@ jobs:
     name: What changed
     if: github.event_name != 'pull_request' || !github.event.pull_request.draft
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     outputs:
       build: ${{ steps.diff.outputs.build }}
       # The backend's own jobs. A pull request labelled "errors-only" (it adds errors or warnings and leaves the
       # code we generate as it is) goes in without them: they run on `main` after it.
       backend: ${{ steps.diff.outputs.build == 'true' && !(github.event_name == 'pull_request' && contains(github.event.pull_request.labels.*.name, 'errors-only')) }}
       # The suites that try the runner and LLVM's own backends: on a pull request only where it changes what they test.
-      # On `main` they run after every merge.
+      # On `main` they always run.
       backend_suites: ${{ steps.diff.outputs.build == 'true' && (github.event_name != 'pull_request' || (steps.diff.outputs.backend_suites == 'true' && !contains(github.event.pull_request.labels.*.name, 'errors-only'))) }}
       package: ${{ steps.diff.outputs.package }}
       # Whether this repository can read the engine fork that the "UBT" job needs.
@@ -44,8 +49,11 @@ jobs:
           fetch-depth: 0
       - id: diff
         name: Does this change anything CI builds or tests?
+        env:
+          GH_TOKEN: ${{ github.token }}
+        # On `main`, against the last commit that passed there: the merges since then may have had no run of their own.
         run: |
-          if [ "${{ github.event_name }}" = "pull_request" ]; then base="${{ github.event.pull_request.base.sha }}"; else base="${{ github.event.before }}"; fi
+          if [ "${{ github.event_name }}" = "pull_request" ]; then base="${{ github.event.pull_request.base.sha }}"; else base="$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=main&event=push&status=success&per_page=1" --jq '.workflow_runs[0].head_sha')" || base=""; fi
           if ! git cat-file -e "$base^{commit}" 2>/dev/null; then echo "build=true" >> "$GITHUB_OUTPUT"; echo "package=true" >> "$GITHUB_OUTPUT"; echo "backend_suites=true" >> "$GITHUB_OUTPUT"; exit 0; fi
           changed="$(git diff --name-only "$base" HEAD)"
           if echo "$changed" | grep -qE '^(JCC/(src/|tests/|tools/lint/|tools/backend/|tools/profile/|build\.py$)|\.github/workflows/ci\.yml$)'; then

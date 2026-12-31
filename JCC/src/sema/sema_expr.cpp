@@ -9323,6 +9323,18 @@ static u32 only_own_function(Sema* s, QualType object, u32 name) {
     return only;
 }
 
+// A virtual destructor that is defined calls its class's operator delete, which may not be a deleted one.
+static void check_virtual_destructor_frees(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Function || d.name != kNameDestructor || !(d.flags & kDeclDefinition) || (d.flags & kDeclTemplated) || d.scope == 0) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if (home.kind != ScopeKind::Class || home.owner == 0 || (home.flags & kScopeTemplated) || !member_is_virtual(s, decl, 0)) return;
+    const u32 frees = only_own_function(s, type_record(s, tag_key(s, home.owner), 0), kNameOperatorDelete);
+    const DeclSyntax* x = frees != 0 ? syntax_or_null(s, frees) : nullptr;
+    if (x != nullptr && (x->extra & kSyntaxDeleted)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+}
+
 // Whether each operator new or delete, `name`, that class `object` or a base of it declares is deleted or the code has no access to it.
 static bool allocation_barred(Typer* t, QualType object, u32 name) {
     Sema* s = t->s;
@@ -48494,6 +48506,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_decltype_alias(s, decl);
     for (u32 decl : checked.decls) check_decltype_of_overloads(s, decl);
     for (u32 decl : checked.decls) check_types_accessible(s, decl);
+    for (u32 decl : checked.decls) check_virtual_destructor_frees(s, decl);
     if (s->options.warnings.words[0] & (kWarnUnusedVariable | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedParameter | kWarnShadow)) {
         const u64 mark = arena->pos;
         Temp temp = temp_begin(&s->scratch);

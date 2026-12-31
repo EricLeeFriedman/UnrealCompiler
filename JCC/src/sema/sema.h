@@ -877,7 +877,6 @@ enum class DiagCode : u16 {
     EnumDefinedInType,
     ClassDefinedInType,
     TypeDefinedInExpression,
-    NoMembersToName,
     IncompleteTrait,
     IncompleteTypeid,
     PartialSpecializationFriend,

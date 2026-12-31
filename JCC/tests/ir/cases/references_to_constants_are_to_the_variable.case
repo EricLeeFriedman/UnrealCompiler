@@ -1,0 +1,60 @@
+// A constant bound to a reference is the variable itself, whatever its value: of a variable template, in a cast, a
+// member defined out of its class.
+namespace n0 {
+template <class T> inline constexpr T vt = 7;
+template <class T> constexpr T vc = 7;
+template <class T> const T ve = 7;
+template <class T> T vm = 8;
+namespace n { template <class T, int N> constexpr T vv = N; template <> inline constexpr int vv<int, 3> = 9; }
+struct S { template <class T> static constexpr T sv = 5; template <class T> static const T sc; template <class T> static inline const T si = T(3); };
+template <class T> const T S::sc = 6;
+bool is(const int& a, const int* b) { return &a == b; }
+bool isd(const double& a, const double* b) { return &a == b && a == 7; }
+template <class T> int tt() { return is(vt<T>, &vt<T>) + is(vt<T>, &vt<int>) + is(S::sv<T>, &S::sv<T>); }
+int run() { auto l = [](const int& x) { return &x == &vt<int>; }; return is(vt<int>, &vt<int>) + 2 * is(vc<int>, &vc<int>) + 4 * is(ve<int>, &ve<int>) + 8 * is(vm<int>, &vm<int>) + 16 * is(n::vv<int, 2>, &n::vv<int, 2>) + 32 * is(n::vv<int, 3>, &n::vv<int, 3>) + 64 * is(S::sv<int>, &S::sv<int>) + 128 * is(S::sc<int>, &S::sc<int>) + 256 * is(S::si<int>, &S::si<int>) + 512 * is((vt<int>), &vt<int>) + 1024 * l(vt<int>) + 2048 * tt<int>() + 8192 * isd(vt<double>, &vt<double>); }
+}
+namespace n1 {
+template <class T> inline constexpr T vt = 7;
+template <class T> constexpr T* np = nullptr;
+enum E { a, b };
+template <E e> constexpr E ev = e;
+template <class T> constexpr bool is_v = sizeof(T) == 4;
+template <class T> bool at(const T& a, const T* b) { return &a == b; }
+int f(const long& x) { return (int)x + 1; }
+struct K { const int& r; const bool& b; K(const int& x, const bool& y) : r(x), b(y) {} };
+int run() { K k(vt<int>, is_v<int>); bool c = true; return at(np<int>, &np<int>) + 2 * at(ev<b>, &ev<b>) + 4 * at(is_v<int>, &is_v<int>) + 8 * f(vt<int>) + 1000 * (&k.r == &vt<int>) + 2000 * (&k.b == &is_v<int>) + 4000 * at(c ? vt<int> : vt<int>, &vt<int>); }
+}
+namespace n2 {
+struct F { static const F make() { return F(); } int v = 3; };
+int ext() { return 5; }
+template <class T> struct A { static const T a; static const T b; static const T* const c; };
+int early();
+int e = early();
+template <class T> const T A<T>::a = 4;
+template <class T> const T A<T>::b = ext();
+template <class T> const T* const A<T>::c = &A<T>::a;
+struct B { static const int x; static const int y; };
+const int B::x = 8;
+const int B::y = ext();
+int take(const int& r) { return r; }
+int take2(const int* const& r) { return r ? *r : 0; }
+int early() { return take(A<int>::a) + 10 * take(B::x) + 100 * take2(A<int>::c); }
+int run() { return e * 10 + take(A<int>::b) + take(B::y); }
+}
+namespace n3 {
+inline constexpr int ic = 4;
+const int nc = 3;
+struct S { static constexpr int m = 5; static const int q; };
+const int S::q = 7;
+template <class T> struct TT { static const T h; };
+template <class T> const T TT<T>::h = 4;
+int run() { return (&static_cast<const int&>(ic) == &ic) + 2 * (&(const int&)nc == &nc) + 4 * (&static_cast<const int&>(S::m) == &S::m) + 8 * (&(const int&)(S::q) == &S::q) + 16 * (&static_cast<const int&>(TT<int>::h) == &TT<int>::h) + 32 * (&reinterpret_cast<const unsigned&>(ic) == (const unsigned*)&ic) + static_cast<const long&>(ic) * 100 + 64 * (&const_cast<int&>(ic) == &ic); }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    return static_cast<int>(h);
+}

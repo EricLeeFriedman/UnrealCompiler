@@ -26,7 +26,7 @@ L0:
   ret i32 %t3
 }
 
-define linkonce_odr dso_local ptr @"??0W@?1??outer@@YAHH@Z@QEAA@_N@Z"(ptr %this, i1 zeroext %a0) comdat {
+define internal ptr @"??0W@?1??outer@@YAHH@Z@QEAA@_N@Z"(ptr %this, i1 zeroext %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v27 = alloca i8, align 1
@@ -74,9 +74,7 @@ L3:
   ret ptr %t25
 }
 
-$"??0W@?1??outer@@YAHH@Z@QEAA@_N@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"?go@W@?1??outer@@YAHH@Z@UEAAHXZ"(ptr %this) comdat {
+define internal i32 @"?go@W@?1??outer@@YAHH@Z@UEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -86,8 +84,6 @@ L0:
   %t3 = trunc i64 %t2 to i32
   ret i32 %t3
 }
-
-$"?go@W@?1??outer@@YAHH@Z@UEAAHXZ" = comdat any
 
 define linkonce_odr dso_local void @"??1Base@@UEAA@XZ"(ptr %this) comdat {
 L0:
@@ -107,9 +103,7 @@ $"??1Base@@UEAA@XZ" = comdat any
 
 $"??_7Base@@6B@" = comdat any
 
-@"??_7W@?1??outer@@YAHH@Z@6B@" = linkonce_odr dso_local unnamed_addr constant [2 x ptr] [ptr @"??_GW@?1??outer@@YAHH@Z@UEAAPEAXI@Z", ptr @"?go@W@?1??outer@@YAHH@Z@UEAAHXZ"], comdat, align 8
-
-$"??_7W@?1??outer@@YAHH@Z@6B@" = comdat any
+@"??_7W@?1??outer@@YAHH@Z@6B@" = internal unnamed_addr constant [2 x ptr] [ptr @"??_GW@?1??outer@@YAHH@Z@UEAAPEAXI@Z", ptr @"?go@W@?1??outer@@YAHH@Z@UEAAHXZ"], align 8
 
 define linkonce_odr dso_local ptr @"??_GBase@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
@@ -125,7 +119,7 @@ L2:
 
 $"??_GBase@@UEAAPEAXI@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??_GW@?1??outer@@YAHH@Z@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
+define internal ptr @"??_GW@?1??outer@@YAHH@Z@UEAAPEAXI@Z"(ptr %this, i32 %flags) {
 L0:
   call void @"??1Base@@UEAA@XZ"(ptr %this)
   %keep = icmp eq i32 %flags, 0

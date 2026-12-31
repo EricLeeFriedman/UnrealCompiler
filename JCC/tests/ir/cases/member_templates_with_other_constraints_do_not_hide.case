@@ -1,0 +1,120 @@
+// A member template of a class does not hide a base's that a using-declaration names where the constraints are
+// written with other operators or concepts: both are candidates, and neither is better.
+namespace n0 {
+template <class T> concept Num = requires(T t) { t + 1; };
+struct P { int p; };
+template <class U> struct T0 { template <class T> requires (Num<T>) constexpr int g(T&) const& { return 21; } };
+struct D1 : T0<P> { using T0<P>::g; template <class T> requires (sizeof(T) == 4) constexpr int g(T&) const& { return 28; } };
+template <class O, class A> int f(O&& o, A&& a) { if constexpr (requires { o.g(static_cast<A&&>(a)); }) return o.g(static_cast<A&&>(a)); else return 0; }
+int run() { int i = 0; return f(D1{}, i); }
+}
+namespace n1 {
+template <class T> concept Num = requires(T t) { t + 1; };
+struct P { int p; };
+template <class U> struct T0 { template <class T> requires Num<T> constexpr int g(T&) const { return 21; } };
+struct D1 : T0<P> { using T0<P>::g; template <class T> requires (sizeof(T) == 4) constexpr int g(T&) const { return 28; } };
+template <class O, class A> int f(O&& o, A&& a) { if constexpr (requires { o.g(static_cast<A&&>(a)); }) return o.g(static_cast<A&&>(a)); else return 0; }
+int run() { int i = 0; return f(D1{}, i); }
+}
+namespace n2 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template <class T> concept Num = requires(T t) { t + 1; };
+struct P { int p; };
+template <class U> struct T0 { template <class T> requires (Num<T>) constexpr int g(T&) const& { return 21; } };
+struct D0 : T0<P> { using T0<P>::g; template <class T> requires (sizeof(T) == 4) constexpr int g(T&) const { return 28; } };
+struct D1 : T0<P> { using T0<P>::g; template <class T> requires (sizeof(T) == 4) constexpr int g(T&) const& { return 28; } };
+struct S0 { template <class T> requires (Num<T>) constexpr int g(T&) const& { return 21; } };
+struct D2 : S0 { using S0::g; template <class T> requires (sizeof(T) == 4) constexpr int g(T&) const { return 28; } };
+template <class O, class A> void f(O&& o, A&& a) { if constexpr (requires { o.g(static_cast<A&&>(a)); }) printf("%d ", o.g(static_cast<A&&>(a))); else printf("- "); }
+int run() { int i = 0; const int c = 0; f(D0{}, i); f(D1{}, i); f(D2{}, i); f(D0{}, c); return 0; }
+}
+namespace n3 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template <class T> concept Num = requires(T t) { t + 1; };
+struct P { int p; };
+struct Q { int q; operator int() const { return 1; } };
+template <class U> struct T0 { template <class T> requires (Num<T>) constexpr int g(T&) const& { return 21; } };
+struct D0 : T0<P> { using T0<P>::g; template <class T> requires (sizeof(T) == 4) constexpr int g(T&) const { return 28; } };
+template <class O, class A> void f(O&& o, A&& a) { if constexpr (requires { o.g(static_cast<A&&>(a)); }) printf("%d ", o.g(static_cast<A&&>(a))); else printf("- "); }
+int run() { const Q q{}; f(D0{}, q); f(static_cast<const D0&>(D0{}), q); return 0; }
+}
+namespace n4 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template <class T> concept Num = requires(T t) { t + 1; };
+struct P { int p; };
+struct Q { int q; operator int() const { return 1; } };
+template <class U> struct T0 { constexpr int g(double&&) & { return 22; } template <class T> requires (Num<T>) constexpr int g(T&) const& { return 21; } };
+struct D0 : T0<P> { using T0<P>::g; template <class T> requires (sizeof(T) == 4) constexpr int g(T&) const { return 28; } };
+template <class O, class A> void f(O&& o, A&& a) { if constexpr (requires { static_cast<O&&>(o).g(static_cast<A&&>(a)); }) printf("%d ", static_cast<O&&>(o).g(static_cast<A&&>(a))); else printf("- "); }
+int run() { const Q q{}; f(D0{}, q); f(static_cast<const D0&>(D0{}), q); return 0; }
+}
+namespace n5 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template <class T> concept Num = requires(T t) { t + 1; };
+template <class T> concept Small = sizeof(T) <= 4;
+struct T0 { template <class T> requires Num<T> int g(T&) const { return 21; } };
+struct D1 : T0 { using T0::g; template <class T> requires Small<T> int g(T&) const { return 1; } };
+template <class O, class A> void f(O&& o, A&& a) { if constexpr (requires { o.g(a); }) printf("%d ", o.g(a)); else printf("- "); }
+int run() { int i = 0; double d = 0; f(D1{}, i); f(D1{}, d); return 0; }
+}
+namespace n6 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template <class T> concept Num = requires(T t) { t + 1; };
+template <class T> concept Small = sizeof(T) <= 4;
+struct T0 { template <class T> int g(T&) const requires (Num<T> && Small<T>) { return 21; } };
+struct D1 : T0 { using T0::g; template <class T> int g(T&) const requires (Num<T> && Num<T>) { return 1; } };
+template <class O, class A> void f(O&& o, A&& a) { if constexpr (requires { o.g(a); }) printf("%d ", o.g(a)); else printf("- "); }
+int run() { int i = 0; double d = 0; f(D1{}, i); f(D1{}, d); return 0; }
+}
+namespace n7 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template <class T> concept Num = requires(T t) { t + 1; };
+template <class T> concept Small = sizeof(T) <= 4;
+template <class U> struct T0 { template <class T> requires (sizeof(T) == 4) int g(T&) const { return 21; } };
+struct D1 : T0<int> { using T0<int>::g; template <class T> requires (sizeof(T) < 8) int g(T&) const { return 1; } };
+template <class O, class A> void f(O&& o, A&& a) { if constexpr (requires { o.g(a); }) printf("%d ", o.g(a)); else printf("- "); }
+int run() { int i = 0; double d = 0; f(D1{}, i); f(D1{}, d); return 0; }
+}
+namespace n8 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template <class T> concept Num = requires(T t) { t + 1; };
+template <class T> concept Small = sizeof(T) <= 4;
+template <class U> struct T0 { template <class T> int g(T&) const requires (Num<T> || Small<T>) { return 21; } };
+struct D1 : T0<int> { using T0<int>::g; template <class T> int g(T&) const requires (Num<T> && Small<T>) { return 1; } };
+template <class O, class A> void f(O&& o, A&& a) { if constexpr (requires { o.g(a); }) printf("%d ", o.g(a)); else printf("- "); }
+int run() { int i = 0; double d = 0; f(D1{}, i); f(D1{}, d); return 0; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n2::said;
+    h = h * 31 + n3::run();
+    h = h * 31 + n3::said;
+    h = h * 31 + n4::run();
+    h = h * 31 + n4::said;
+    h = h * 31 + n5::run();
+    h = h * 31 + n5::said;
+    h = h * 31 + n6::run();
+    h = h * 31 + n6::said;
+    h = h * 31 + n7::run();
+    h = h * 31 + n7::said;
+    h = h * 31 + n8::run();
+    h = h * 31 + n8::said;
+    return static_cast<int>(h);
+}

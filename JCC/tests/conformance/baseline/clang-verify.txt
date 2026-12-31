@@ -72,6 +72,7 @@ CXX/class.access/class.protected/p1-cxx11.cpp
 CXX/class.derived/class.abstract/p4.cpp
 CXX/class.derived/class.abstract/p5.cpp
 CXX/class.derived/class.member.lookup/gh22413.cpp
+CXX/class.derived/class.member.lookup/p11.cpp
 CXX/class.derived/class.member.lookup/p8.cpp
 CXX/class.derived/class.member.lookup/p9.cpp
 CXX/class.derived/p1.cpp
@@ -126,6 +127,7 @@ CXX/dcl.dcl/dcl.spec/dcl.inline/p5.cpp
 CXX/dcl.dcl/dcl.spec/dcl.stc/p9.cpp
 CXX/dcl.dcl/dcl.spec/dcl.type/dcl.spec.auto/p3-1z.cpp
 CXX/dcl.dcl/dcl.spec/dcl.type/dcl.type.decltype/p1.cpp
+CXX/dcl.dcl/dcl.spec/dcl.type/dcl.type.simple/p4-cxx0x.cpp
 CXX/dcl.dcl/dcl.spec/dcl.typedef/p3.cpp
 CXX/dcl.dcl/dcl.spec/dcl.typedef/p4.cpp
 CXX/dcl.decl/dcl.decomp/p2.cpp
@@ -180,6 +182,7 @@ CXX/expr/expr.prim/expr.prim.id/mixed-constraints.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p11.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p15.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p18.cpp
+CXX/expr/expr.prim/expr.prim.lambda/p19.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p20.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p21.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p9.cpp
@@ -782,6 +785,7 @@ SemaCXX/cxx11-unused.cpp
 SemaCXX/cxx1z-init-statement.cpp
 SemaCXX/cxx20-constinit.cpp
 SemaCXX/cxx23-assume-disabled.cpp
+SemaCXX/cxx2a-lambda-default-ctor-assign.cpp
 SemaCXX/cxx2a-lambda-equals-this.cpp
 SemaCXX/cxx2a-virtual-base-used.cpp
 SemaCXX/cxx2b-deducing-this-constexpr.cpp
@@ -898,6 +902,7 @@ SemaCXX/recursive-lambda.cpp
 SemaCXX/ref-init-ambiguous.cpp
 SemaCXX/restrict-this.cpp
 SemaCXX/return-void.cpp
+SemaCXX/rval-references-examples.cpp
 SemaCXX/short-wchar-sign.cpp
 SemaCXX/single-element-init-list.cpp
 SemaCXX/source_location.cpp
@@ -974,6 +979,7 @@ SemaTemplate/concepts-PR54629.cpp
 SemaTemplate/concepts-inherited-ctor.cpp
 SemaTemplate/concepts-no-early-substitution.cpp
 SemaTemplate/concepts-recursive-inst.cpp
+SemaTemplate/concepts-using-decl.cpp
 SemaTemplate/crash-unparsed-exception.cpp
 SemaTemplate/cxx17-inline-variables.cpp
 SemaTemplate/cxx1z-decomposition.cpp

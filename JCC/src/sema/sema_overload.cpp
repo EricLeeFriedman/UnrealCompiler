@@ -4719,8 +4719,9 @@ static bool unequal_beside(Sema* s, u32 equal, u32 inst, const Expr* object) {
 
 // The class of parameter type `param`, an object of it or a reference to one, where `arg`, of no class or of one that converts to none
 // of that class, is made one by a constructor: the class that declares the one that does, its own or a base's
-// that it inherits; 0 where it is none or not told.
-static QualType made_by_constructor_of(Sema* s, const Expr& arg, QualType param) {
+// that it inherits; 0 where it is none or not told. `*several` where two of them do alike: an ambiguous conversion, no better or
+// worse than any other, [over.best.ics]/10.
+static QualType made_by_constructor_of(Sema* s, const Expr& arg, QualType param, bool* several) {
     if (arg.type == 0 || arg.is_list || is_unresolved(s, arg.type) || is_unresolved(s, param)) return 0;
     const Type from = canonical_type(s, arg.type);
     if (from.kind == TypeKind::Closure) return 0;
@@ -4754,6 +4755,7 @@ static QualType made_by_constructor_of(Sema* s, const Expr& arg, QualType param)
         s->makers_judged = true;
         const OverloadResult made = resolve_constructor(s, held & ~kQualMask, &arg, 1, true, false);
         s->makers_judged = false;
+        if (made.kind != Overload::Chosen && made.kind != Overload::None && made.surely_ambiguous) *several = true;
         if (made.kind != Overload::Chosen || made.decl == 0 || made.implicit != kImplicitNone || made.converter != 0) return 0;
         if (s->p->decls.data[made.decl].scope != s->p->decls.data[def].own_scope) {
             // (Or a base's: of that base.)
@@ -5122,7 +5124,8 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
             return;
         }
         if (conv.rank == Rank::User && conv.list_class != 0 && conv.list_class != kListAggregate && args[i].is_list) conv.list_class = list_constructor_class(s, conv.list_class, args[i]);
-        if (conv.rank == Rank::User && conv.list_class == 0 && i < ft.c) conv.maker_class = made_by_constructor_of(s, args[i], s->type_lists.data[ft.b + i]);
+        if (conv.rank == Rank::User && conv.list_class == 0 && i < ft.c)
+            conv.maker_class = made_by_constructor_of(s, args[i], s->type_lists.data[ft.b + i], &conv.user_several);
         if (conv.rank == Rank::Unknown) maybe = true;
         c.conv[c.conv_count++] = conv;
     }
@@ -7575,7 +7578,7 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
         made.has_object = true;
         made.conv[made.conv_count++] = bound;
         made.conv[made.conv_count++] = given;
-        if (given.rank == Rank::User) made.conv[1].maker_class = made_by_constructor_of(s, operands[1], param);
+        if (given.rank == Rank::User) made.conv[1].maker_class = made_by_constructor_of(s, operands[1], param, &made.conv[1].user_several);
         // (A constructor of a base that both inherit makes either from a list, as from a value.)
         if (list && given.rank == Rank::User && given.list_class != 0 && given.list_class != kListAggregate) {
             made.conv[1].list_class = list_constructor_class(s, given.list_class, operands[1]);

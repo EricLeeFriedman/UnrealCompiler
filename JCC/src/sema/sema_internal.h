@@ -17,7 +17,9 @@ UC_ASSERT_PLAIN_DATA(Env);
 // ---- types (sema_types.cpp) -----------------------------------------------------------------
 
 QualType type_builtin(Sema* s, Builtin b);
-QualType type_pointer(Sema* s, QualType pointee);
+// (`width`: kTypePointer32 and kTypePointerUnsigned, of the pointer.)
+QualType type_pointer(Sema* s, QualType pointee, u16 width = 0);
+constexpr u16 kPointerWidth = kTypePointer32 | kTypePointerUnsigned;
 QualType type_reference(Sema* s, QualType referee, bool rvalue);
 QualType type_member_pointer(Sema* s, QualType pointee, QualType cls);
 bool same_but_qualifiers(const Sema* s, QualType from, QualType to);  // (but for qualifiers, an array element's too)
@@ -475,6 +477,9 @@ u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualT
 // Whether an object of class `derived` certainly has more than one subobject of class `base` (a virtual base is one
 // however often it is named): no conversion to it is unambiguous, [conv.ptr]/3.
 bool base_is_repeated(Sema* s, Entity derived, Entity base);
+// Whether the function `fn` in `inst` is a member of a base that an object of class `cls` has more than once, and that the class does not itself
+// name as a base: a call of it does not say of which one.
+bool member_of_repeated_base(Sema* s, Entity cls, u32 fn, u32 inst);
 // Whether class `def` takes a base's constructors with a using-declaration.
 bool class_inherits_constructors(Sema* s, u32 def);
 // Whether `base` is among the bases class `derived` itself names.
@@ -668,6 +673,12 @@ int declared_noexcept(Sema* s, u32 fn);
 // Whether `fn` says outright that it may throw: "noexcept(false)" or "throw(...)".
 bool declared_may_throw(Sema* s, u32 fn);
 bool function_never_throws(Sema* s, u32 fn, u32 inst);
+// Whether constructor `fn` of instance `inst`, the class's own or an inherited one, makes an object of class `made` without throwing: 1, 0, or -1
+// if not told.
+int made_without_throwing(Sema* s, QualType made, u32 fn, u32 inst);
+// Whether an operator delete of function type `ft` is a destroying one, [expr.delete]/10: it takes a std::destroying_delete_t after the object's
+// address, and ends the object itself.
+bool is_destroying_delete(Sema* s, const Type& ft);
 bool allocation_is_global(const Sema* s, u32 node);
 bool declared_nothrow_spec(Sema* s, u32 fn);
 bool nothrow_before(Sema* s, u32 decl, u32 inst, QualType type);  // whether a declaration before `decl`, of its scope and type, says so
@@ -1297,6 +1308,7 @@ struct RangeFor {
     bool differ_negated;   // "it != end" is by an operator==, whose answer is turned around
     bool differ_reversed;  //   and it takes end first
     bool no_compare;       // nothing compares the iterator with the end
+    bool no_call;          // certainly no begin or no end can be called for it
     u64 bound;             // an array's
     Expr over;             // the range expression
     QualType iterator;     // what begin gives: for an array, a pointer to its element

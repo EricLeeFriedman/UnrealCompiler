@@ -1,0 +1,114 @@
+// References written "r(x)" or "r{x}" of an object of a class: made by its explicit conversion functions too; braces
+// make a value of the type referred to first.
+namespace n0 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+enum U { ua, ub, uc, ud };
+struct C { int v; operator U() const { return U((v + 8) & 3); } explicit operator int() const { return v + 5; } };
+int run() { C c{2}; const int& y{c}; const int& z(c); const int& w = c; int&& q{c}; int a(c); int b{(int)c}; int d = c; int&& r(c); printf("%d %d %d %d %d %d %d %d", y, z, w, q, a, b, d, r); printf(" %d %d", static_cast<const int&>(c), static_cast<int&&>(c)); return 0; }
+}
+namespace n1 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct C { int v; operator long() const { return v + 20; } explicit operator int() const { return v + 5; } explicit operator int&() { return v; } };
+int run() { C c{2}; const C k{3}; const int& y{k}; const int& z(k); const int& w = k; int& q(c); int a(k); printf("%d %d %d %d %d %d", y, z, w, q, a, static_cast<const int&>(k)); const int& y2{c}; const int& z2(c); const int& w2 = c; int a2(c); int&& r{c}; int&& r2(c);  printf(" %d %d %d %d %d %d", y2, z2, w2, a2, r, r2); return 0; }
+}
+namespace n2 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct C { int v; explicit operator int&() { return v; } operator const int&() const { return v; } };
+int run() { C c{2}; const int& y{c}; const int& z(c); int&& q{c}; const int& w = c; const C k{4}; const int& y1{k}; const int& z1(k); const int& w1 = k; c.v = 9; const_cast<int&>(k.v) = 8; printf("%d %d %d %d %d %d %d", y, z, q, w, y1, z1, w1); return 0; }
+}
+namespace n3 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct D { int v; explicit operator long() const { return v + 1; } operator short() const { return v + 2; } };
+struct E { int v; explicit operator int*() { return &v; } };
+int run() { D d{1}; const int& a{static_cast<short>(d)}; const long& b{d}; const long& c(d); const long& w = d; E e{5}; int* const& p{e}; int* const& q(e); int*&& r{e}; printf("%d %d %d %d %d %d %d", a, (int)b, (int)c, (int)w, *p, *q, *r); return 0; }
+}
+namespace n4 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+enum class K { A = 3, B };
+struct F { int v; explicit operator K() const { return K::B; } explicit operator bool() const { return v > 1; } };
+template <class T> int t(F f) { const T& a{f}; const T& b(f); static const T& c{f}; static const T& d(f); return (int)a * 1000 + (int)b * 100 + (int)c * 10 + (int)d; }
+int run() { printf("%d %d %d", t<K>(F{0}), t<bool>(F{0}), t<bool>(F{2})); return 0; }
+}
+namespace n5 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct C { int v; explicit operator int&() { return v; } };
+struct S { const int& a; S(C& c) : a(c) {} };
+int run() { C c{2}; S s(c); c.v = 7; printf("%d", s.a); C c2{4}; static const int& y{c2}; static const int& z(c2); c2.v = 5; printf(" %d %d", y, z); return 0; }
+}
+namespace n6 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct P { int a; };
+struct Q : P { int b; };
+struct C { P p; Q q; explicit operator P&() { return p; } operator const P&() const { return q; } };
+struct S { const P& r; S(C& c) : r(c) {} };
+int run() { C c{{1}, {{2}, 3}}; S s(c); c.p.a = 5; c.q.a = 6; const P& u(c); const P& v = c;  c.p.a = 7; c.q.a = 8; printf("%d %d %d", s.r.a, u.a, v.a); return 0; }
+}
+namespace n7 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct C { int v; explicit operator int&() { return v; } operator long() const { return v + 5; } };
+struct S { int& a; S(C& c) : a(c) {} };
+struct T { const int& a; T(C& c) : a(c) {} };
+template <class X> struct U { X a; U(C& c) : a(c) {} };
+struct A { const int& m; };
+int run() { C c{2}; S s(c); T t(c); U<const int&> u(c); U<int&> u2(c); c.v = 7; printf("%d %d %d %d", s.a, t.a, u.a, u2.a); A x{c}; printf(" %d", x.m); return 0; }
+}
+namespace n8 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct P { int a; };
+struct Q : P { int b; Q(int x) : P{x}, b(x) {} ~Q() { printf("~Q%d ", b); } };
+struct D { int v; explicit operator Q() const { return Q(v); } operator P() const { return P{v + 10}; } };
+int run() { D c{2}; const P& u(c); const P& w = c; P&& y(c); printf("%d %d %d ", u.a, w.a, y.a); return 0; }
+}
+namespace n9 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+using A2 = int[2];
+struct C { int v[2]; explicit operator A2&() { return v; } };
+struct S { int (&r)[2]; S(C& c) : r(c) {} };
+struct F { static int g(int x) { return x * 2; } typedef int fn(int); explicit operator fn&() const { return g; } };
+struct G { F::fn& r; G(F f) : r(f) {} };
+int run() { C c{{3, 4}}; S s(c); int (&l)[2](c); c.v[1] = 9; F f; F::fn& h(f); struct Z { F::fn& r; Z(F& q) : r(q) {} } z(f); printf("%d %d %d %d", s.r[1], l[1], h(4), z.r(5)); return 0; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n0::said;
+    h = h * 31 + n1::run();
+    h = h * 31 + n1::said;
+    h = h * 31 + n2::run();
+    h = h * 31 + n2::said;
+    h = h * 31 + n3::run();
+    h = h * 31 + n3::said;
+    h = h * 31 + n4::run();
+    h = h * 31 + n4::said;
+    h = h * 31 + n5::run();
+    h = h * 31 + n5::said;
+    h = h * 31 + n6::run();
+    h = h * 31 + n6::said;
+    h = h * 31 + n7::run();
+    h = h * 31 + n7::said;
+    h = h * 31 + n8::run();
+    h = h * 31 + n8::said;
+    h = h * 31 + n9::run();
+    h = h * 31 + n9::said;
+    return static_cast<int>(h);
+}

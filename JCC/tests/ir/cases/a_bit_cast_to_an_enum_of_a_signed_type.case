@@ -1,0 +1,12 @@
+// (The byte 0x80 read as an enum of signed char is -128, in a constant as at run time.)
+enum class Low : signed char { bottom = -128 };
+enum class Wide : short { bottom = -32768 };
+constexpr Low low(unsigned char b) { return __builtin_bit_cast(Low, b); }
+constexpr Wide wide(unsigned short b) { return __builtin_bit_cast(Wide, b); }
+static_assert(low(128) == Low::bottom);
+template <int V> int given() { return V; }
+int run() {
+    constexpr Low l = low(128);
+    constexpr Wide w = wide(32768);
+    return given<static_cast<int>(l)>() + given<l == Low::bottom>() * 1000 + given<w == Wide::bottom>() * 10000;
+}

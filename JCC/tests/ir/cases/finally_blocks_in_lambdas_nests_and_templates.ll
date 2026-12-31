@@ -44,7 +44,7 @@ L0:
   %t0 = load i32, ptr %v33, align 4
   store i32 %t0, ptr %v34, align 4
   %t1 = load i32, ptr %v33, align 4
-  %t2 = invoke i32 @"?g@@YAHH@Z"(i32 %t1)
+  %t2 = invoke i32 @"?g@@YAHH@Z"(i32 %t1) noinline
           to label %L3 unwind label %L2
 L3:
   br label %L1
@@ -93,7 +93,7 @@ L0:
   %v38 = alloca i32, align 4
   call void (...) @llvm.localescape(ptr %v38)
   store i32 %a0, ptr %v38, align 4
-  invoke void @"?crash@@YAXXZ"()
+  invoke void @"?crash@@YAXXZ"() noinline
           to label %L5 unwind label %L1
 L5:
   br label %L2
@@ -142,7 +142,7 @@ L0:
   %seh.up = alloca ptr, align 8
   store ptr %seh.frame, ptr %seh.up, align 8
   call void (...) @llvm.localescape(ptr %seh.up)
-  %t0 = invoke i32 @"?g@@YAHH@Z"(i32 4)
+  %t0 = invoke i32 @"?g@@YAHH@Z"(i32 4) noinline
           to label %L3 unwind label %L2
 L3:
   br label %L1
@@ -165,7 +165,7 @@ L0:
   call void (...) @llvm.localescape(ptr %v39)
   store i32 %a0, ptr %v39, align 4
   %t0 = load i32, ptr %v39, align 4
-  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0)
+  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0) noinline
           to label %L3 unwind label %L2
 L3:
   br label %L1
@@ -201,7 +201,7 @@ L0:
   %seh.up = alloca ptr, align 8
   store ptr %seh.frame, ptr %seh.up, align 8
   call void (...) @llvm.localescape(ptr %seh.up)
-  %t0 = invoke i32 @"?g@@YAHH@Z"(i32 2)
+  %t0 = invoke i32 @"?g@@YAHH@Z"(i32 2) noinline
           to label %L3 unwind label %L2
 L3:
   br label %L1
@@ -223,7 +223,7 @@ L0:
   store ptr %seh.frame, ptr %seh.up, align 8
   call void (...) @llvm.localescape(ptr %seh.up)
   %t0 = load i32, ptr %seh.v0, align 4
-  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0)
+  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0) noinline
           to label %L3 unwind label %L2
 L3:
   br label %L1
@@ -243,13 +243,13 @@ L0:
   %v41 = alloca i32, align 4
   call void (...) @llvm.localescape(ptr %v41)
   store i32 %a0, ptr %v41, align 4
-  invoke void @"?crash@@YAXXZ"()
+  invoke void @"?crash@@YAXXZ"() noinline
           to label %L7 unwind label %L4
 L7:
   br label %L3
 L3:
   %t0 = call ptr @llvm.localaddress()
-  invoke void @"?fin$0@0@nest3@@YAHH@Z"(i8 noundef 0, ptr noundef %t0)
+  invoke void @"?fin$0@0@nest3@@YAHH@Z"(i8 noundef 0, ptr noundef %t0) noinline
           to label %L8 unwind label %L1
 L8:
   br label %L2
@@ -267,7 +267,7 @@ L2:
 L4:
   %cl4 = cleanuppad within none []
   %t3 = call ptr @llvm.localaddress()
-  invoke void @"?fin$0@0@nest3@@YAHH@Z"(i8 noundef 1, ptr noundef %t3) [ "funclet"(token %cl4) ]
+  invoke void @"?fin$0@0@nest3@@YAHH@Z"(i8 noundef 1, ptr noundef %t3) noinline [ "funclet"(token %cl4) ]
           to label %L9 unwind label %L1
 L9:
   cleanupret from %cl4 unwind label %L1
@@ -302,7 +302,7 @@ L0:
   call void (...) @llvm.localescape(ptr %v43)
   store i32 %a0, ptr %v43, align 4
   %t0 = load i32, ptr %v43, align 4
-  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0)
+  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0) noinline
           to label %L3 unwind label %L2
 L3:
   br label %L1
@@ -340,7 +340,7 @@ L0:
   store ptr %r0, ptr %v58, align 8
   store i32 %a0, ptr %v60, align 4
   %t0 = load i32, ptr %v60, align 4
-  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0)
+  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0) noinline
           to label %L3 unwind label %L2
 L3:
   br label %L1
@@ -388,7 +388,7 @@ L0:
   call void (...) @llvm.localescape(ptr %v64)
   store i32 %a0, ptr %v64, align 4
   %t0 = load i32, ptr %v64, align 4
-  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0)
+  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0) noinline
           to label %L3 unwind label %L2
 L3:
   br label %L1
@@ -419,7 +419,7 @@ L0:
   call void (...) @llvm.localescape(ptr %v66)
   store i32 %a0, ptr %v66, align 4
   %t0 = load i32, ptr %v66, align 4
-  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0)
+  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0) noinline
           to label %L3 unwind label %L2
 L3:
   br label %L1
@@ -458,11 +458,11 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v65, ptr align 1 %m1, i64 1, i1 false)
   store i32 0, ptr %v67, align 4
   %t0 = load i32, ptr %v61, align 4
-  %t1 = invoke i32 @"lambda.3"(ptr %v63, i32 %t0)
+  %t1 = invoke i32 @"lambda.3"(ptr %v63, i32 %t0) noinline
           to label %L3 unwind label %L2
 L3:
   %t2 = load i32, ptr %v61, align 4
-  %t3 = invoke i32 @"lambda.4"(ptr %v65, i32 %t2)
+  %t3 = invoke i32 @"lambda.4"(ptr %v65, i32 %t2) noinline
           to label %L4 unwind label %L2
 L4:
   %t4 = add nsw i32 %t1, %t3
@@ -507,7 +507,7 @@ L0:
   call void (...) @llvm.localescape(ptr %v76)
   store i32 %a0, ptr %v76, align 4
   %t0 = load i32, ptr %v76, align 4
-  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0)
+  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0) noinline
           to label %L4 unwind label %L2
 L4:
   br label %L1
@@ -624,7 +624,7 @@ L0:
   store i32 %t0, ptr %v20, align 4
   store i32 0, ptr %v21, align 4
   %t1 = load i32, ptr %v20, align 4
-  %t2 = invoke i32 @"?g@@YAHH@Z"(i32 %t1)
+  %t2 = invoke i32 @"?g@@YAHH@Z"(i32 %t1) noinline
           to label %L7 unwind label %L2
 L7:
   store i32 %t2, ptr %v21, align 4
@@ -632,7 +632,7 @@ L7:
 L1:
   %t3 = call ptr @llvm.localaddress()
   call void @"?fin$0@0@?$ft@H@@YAHH@Z"(i8 noundef 0, ptr noundef %t3)
-  invoke void @"?crash@@YAXXZ"()
+  invoke void @"?crash@@YAXXZ"() noinline
           to label %L8 unwind label %L3
 L8:
   br label %L4
@@ -705,7 +705,7 @@ L0:
   store i32 %t1, ptr %v20, align 4
   store i32 0, ptr %v21, align 4
   %t2 = load i32, ptr %v20, align 4
-  %t3 = invoke i32 @"?g@@YAHH@Z"(i32 %t2)
+  %t3 = invoke i32 @"?g@@YAHH@Z"(i32 %t2) noinline
           to label %L7 unwind label %L2
 L7:
   store i32 %t3, ptr %v21, align 4
@@ -713,7 +713,7 @@ L7:
 L1:
   %t4 = call ptr @llvm.localaddress()
   call void @"?fin$0@0@?$ft@N@@YAHN@Z"(i8 noundef 0, ptr noundef %t4)
-  invoke void @"?crash@@YAXXZ"()
+  invoke void @"?crash@@YAXXZ"() noinline
           to label %L8 unwind label %L3
 L8:
   br label %L4
@@ -791,12 +791,12 @@ L0:
   %t0 = load i32, ptr %v27, align 4
   store i32 %t0, ptr %v29, align 4
   %t1 = load i32, ptr %v27, align 4
-  %t2 = invoke i32 @"?g@@YAHH@Z"(i32 %t1)
+  %t2 = invoke i32 @"?g@@YAHH@Z"(i32 %t1) noinline
           to label %L7 unwind label %L2
 L7:
   %t3 = load ptr, ptr %this.addr, align 8
   store i32 %t2, ptr %t3, align 4
-  invoke void @"?crash@@YAXXZ"()
+  invoke void @"?crash@@YAXXZ"() noinline
           to label %L8 unwind label %L3
 L8:
   br label %L4
@@ -807,7 +807,7 @@ L5:
   catchret from %cp5 to label %L6
 L6:
   %t4 = load i32, ptr %v29, align 4
-  %t5 = invoke i32 @"?g@@YAHH@Z"(i32 %t4)
+  %t5 = invoke i32 @"?g@@YAHH@Z"(i32 %t4) noinline
           to label %L9 unwind label %L2
 L9:
   br label %L4
@@ -876,13 +876,13 @@ L0:
   %t0 = load i32, ptr %v27, align 4
   store i32 %t0, ptr %v29, align 4
   %t1 = load i32, ptr %v27, align 4
-  %t2 = invoke i32 @"?g@@YAHH@Z"(i32 %t1)
+  %t2 = invoke i32 @"?g@@YAHH@Z"(i32 %t1) noinline
           to label %L7 unwind label %L2
 L7:
   %t3 = trunc i32 %t2 to i8
   %t4 = load ptr, ptr %this.addr, align 8
   store i8 %t3, ptr %t4, align 1
-  invoke void @"?crash@@YAXXZ"()
+  invoke void @"?crash@@YAXXZ"() noinline
           to label %L8 unwind label %L3
 L8:
   br label %L4
@@ -893,7 +893,7 @@ L5:
   catchret from %cp5 to label %L6
 L6:
   %t5 = load i32, ptr %v29, align 4
-  %t6 = invoke i32 @"?g@@YAHH@Z"(i32 %t5)
+  %t6 = invoke i32 @"?g@@YAHH@Z"(i32 %t5) noinline
           to label %L9 unwind label %L2
 L9:
   br label %L4
@@ -961,7 +961,7 @@ L0:
   store i32 %a0, ptr %v54, align 4
   %t0 = load i32, ptr %v54, align 4
   store i32 %t0, ptr %v55, align 4
-  invoke void @"?crash@@YAXXZ"()
+  invoke void @"?crash@@YAXXZ"() noinline
           to label %L7 unwind label %L3
 L7:
   br label %L4
@@ -1041,7 +1041,7 @@ L0:
   call void (...) @llvm.localescape(ptr %this.addr, ptr %v51)
   store ptr %this, ptr %this.addr, align 8
   store i32 %a0, ptr %v51, align 4
-  invoke void @"?crash@@YAXXZ"()
+  invoke void @"?crash@@YAXXZ"() noinline
           to label %L5 unwind label %L1
 L5:
   br label %L2
@@ -1089,7 +1089,7 @@ L0:
   call void (...) @llvm.localescape(ptr %v75)
   store i32 %a0, ptr %v75, align 4
   %t0 = load i32, ptr %v75, align 4
-  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0)
+  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0) noinline
           to label %L3 unwind label %L2
 L3:
   br label %L1
@@ -1131,7 +1131,7 @@ L0:
   store i32 %t1, ptr %v73, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v74, ptr align 1 %m1, i64 1, i1 false)
   %t2 = load i32, ptr %v73, align 4
-  %t3 = invoke i32 @"lambda.7"(ptr %v74, i32 %t2)
+  %t3 = invoke i32 @"lambda.7"(ptr %v74, i32 %t2) noinline
           to label %L3 unwind label %L2
 L3:
   store i32 %t3, ptr %v73, align 4
@@ -1178,7 +1178,7 @@ L0:
   call void (...) @llvm.localescape(ptr %v75)
   store i32 %a0, ptr %v75, align 4
   %t0 = load i32, ptr %v75, align 4
-  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0)
+  %t1 = invoke i32 @"?g@@YAHH@Z"(i32 %t0) noinline
           to label %L3 unwind label %L2
 L3:
   br label %L1
@@ -1223,7 +1223,7 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v74, ptr align 1 %m1, i64 1, i1 false)
   %t2 = load i8, ptr %v73, align 1
   %t3 = sext i8 %t2 to i32
-  %t4 = invoke i32 @"lambda.9"(ptr %v74, i32 %t3)
+  %t4 = invoke i32 @"lambda.9"(ptr %v74, i32 %t3) noinline
           to label %L3 unwind label %L2
 L3:
   %t5 = trunc i32 %t4 to i8

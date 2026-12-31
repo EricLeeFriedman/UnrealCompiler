@@ -49,7 +49,7 @@ L4:
   ret i32 %t17
 }
 
-define linkonce_odr dso_local ptr @"??_GM@?1??run@@YAHXZ@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
+define internal ptr @"??_GM@?1??run@@YAHXZ@UEAAPEAXI@Z"(ptr %this, i32 %flags) {
 L0:
   call void @"??1M@?1??run@@YAHXZ@QEAA@XZ"(ptr %this)
   %keep = icmp eq i32 %flags, 0
@@ -63,7 +63,7 @@ L2:
 
 $"??_GM@?1??run@@YAHXZ@UEAAPEAXI@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??0M@?1??run@@YAHXZ@QEAA@XZ"(ptr %this) comdat {
+define internal ptr @"??0M@?1??run@@YAHXZ@QEAA@XZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -76,9 +76,7 @@ L0:
   ret ptr %t2
 }
 
-$"??0M@?1??run@@YAHXZ@QEAA@XZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??BM@?1??run@@YAHXZ@QEAAHXZ"(ptr %this) comdat {
+define internal i32 @"??BM@?1??run@@YAHXZ@QEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -88,9 +86,7 @@ L0:
   ret i32 1
 }
 
-$"??BM@?1??run@@YAHXZ@QEAAHXZ" = comdat any
-
-define linkonce_odr dso_local ptr @"??BM@?1??run@@YAHXZ@QEAAPEBDXZ"(ptr %this) comdat {
+define internal ptr @"??BM@?1??run@@YAHXZ@QEAAPEBDXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -100,9 +96,7 @@ L0:
   ret ptr @.str.9
 }
 
-$"??BM@?1??run@@YAHXZ@QEAAPEBDXZ" = comdat any
-
-define linkonce_odr dso_local void @"?f@M@?1??run@@YAHXZ@QEBAXH@Z"(ptr %this, i32 %a0) comdat {
+define internal void @"?f@M@?1??run@@YAHXZ@QEBAXH@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v61 = alloca i32, align 4
@@ -114,9 +108,7 @@ L0:
   ret void
 }
 
-$"?f@M@?1??run@@YAHXZ@QEBAXH@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"?s@M@?1??run@@YAHXZ@SAHXZ"() comdat {
+define internal i32 @"?s@M@?1??run@@YAHXZ@SAHXZ"() {
 L0:
   call void @"?add@@YAXPEBD@Z"(ptr @.str.13)
   call void @"?add@@YAXPEBD@Z"(ptr @.str.14)
@@ -124,9 +116,7 @@ L0:
   ret i32 0
 }
 
-$"?s@M@?1??run@@YAHXZ@SAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??HM@?1??run@@YAHXZ@QEAAHH@Z"(ptr %this, i32 %a0) comdat {
+define internal i32 @"??HM@?1??run@@YAHXZ@QEAAHH@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v64 = alloca i32, align 4
@@ -139,9 +129,7 @@ L0:
   ret i32 %t0
 }
 
-$"??HM@?1??run@@YAHXZ@QEAAHH@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??AM@?1??run@@YAHXZ@QEAAHH@Z"(ptr %this, i32 %a0) comdat {
+define internal i32 @"??AM@?1??run@@YAHXZ@QEAAHH@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v66 = alloca i32, align 4
@@ -154,21 +142,17 @@ L0:
   ret i32 %t0
 }
 
-$"??AM@?1??run@@YAHXZ@QEAAHH@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??2M@?1??run@@YAHXZ@SAPEAX_K@Z"(i64 %a0) comdat {
+define internal ptr @"??2M@?1??run@@YAHXZ@SAPEAX_K@Z"(i64 %a0) {
 L0:
   %v57 = alloca i64, align 8
   store i64 %a0, ptr %v57, align 8
   call void @"?add@@YAXPEBD@Z"(ptr @.str.22)
   call void @"?add@@YAXPEBD@Z"(ptr @.str.23)
   call void @"?add@@YAXPEBD@Z"(ptr @.str.24)
-  ret ptr @"?b@?1???2M@?1??run@@YAHXZ@SAPEAX_K@Z@4PADA"
+  ret ptr @"static.68.0"
 }
 
-$"??2M@?1??run@@YAHXZ@SAPEAX_K@Z" = comdat any
-
-define linkonce_odr dso_local void @"??1M@?1??run@@YAHXZ@QEAA@XZ"(ptr %this) comdat {
+define internal void @"??1M@?1??run@@YAHXZ@QEAA@XZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -180,8 +164,6 @@ L1:
   %t0 = load ptr, ptr %this.addr, align 8
   ret void
 }
-
-$"??1M@?1??run@@YAHXZ@QEAA@XZ" = comdat any
 
 define linkonce_odr dso_local zeroext i1 @"??BS@@QEAA_NXZ"(ptr %this) comdat {
 L0:
@@ -264,7 +246,7 @@ L0:
   ret i32 0
 }
 
-define linkonce_odr dso_local void @"??3M@?1??run@@YAHXZ@SAXPEAX@Z"(ptr %a0) comdat {
+define internal void @"??3M@?1??run@@YAHXZ@SAXPEAX@Z"(ptr %a0) {
 L0:
   %v55 = alloca ptr, align 8
   store ptr %a0, ptr %v55, align 8
@@ -273,8 +255,6 @@ L0:
   call void @"?add@@YAXPEBD@Z"(ptr @.str.33)
   ret void
 }
-
-$"??3M@?1??run@@YAHXZ@SAXPEAX@Z" = comdat any
 
 define internal void @"?add@@YAXPEBD@Z"(ptr %a0) {
 L0:
@@ -329,7 +309,7 @@ L0:
 
 $"??BN@L@?1??g@S@@QEAAXHD@Z@QEAAJXZ" = comdat any
 
-define linkonce_odr dso_local void @"?f@L@?1???R<lambda_1>@?1???R2?1??h@?A0x74C3D617@@YAHN@Z@QEBA@H@Z@QEBA@XZ@QEBAXXZ"(ptr %this) comdat {
+define internal void @"?f@L@?1???R<lambda_1>@?1???R2?1??h@?A0x74C3D617@@YAHN@Z@QEBA@H@Z@QEBA@XZ@QEBAXXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -337,9 +317,7 @@ L0:
   ret void
 }
 
-$"?f@L@?1???R<lambda_1>@?1???R2?1??h@?A0x74C3D617@@YAHN@Z@QEBA@H@Z@QEBA@XZ@QEBAXXZ" = comdat any
-
-define linkonce_odr dso_local ptr @"??0K@?1???R<lambda_1>@?1??h@?A0x74C3D617@@YAHN@Z@QEBA@H@Z@QEAA@XZ"(ptr %this) comdat {
+define internal ptr @"??0K@?1???R<lambda_1>@?1??h@?A0x74C3D617@@YAHN@Z@QEBA@H@Z@QEAA@XZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -350,9 +328,7 @@ L0:
   ret ptr %t2
 }
 
-$"??0K@?1???R<lambda_1>@?1??h@?A0x74C3D617@@YAHN@Z@QEBA@H@Z@QEAA@XZ" = comdat any
-
-define linkonce_odr dso_local void @"??1K@?1???R<lambda_1>@?1??h@?A0x74C3D617@@YAHN@Z@QEBA@H@Z@QEAA@XZ"(ptr %this) comdat {
+define internal void @"??1K@?1???R<lambda_1>@?1??h@?A0x74C3D617@@YAHN@Z@QEBA@H@Z@QEAA@XZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -363,17 +339,13 @@ L1:
   ret void
 }
 
-$"??1K@?1???R<lambda_1>@?1??h@?A0x74C3D617@@YAHN@Z@QEBA@H@Z@QEAA@XZ" = comdat any
-
-define linkonce_odr dso_local void @"?z@B@?1??h@?A0x74C3D617@@YAHN@Z@SAXPEBD@Z"(ptr %a0) comdat {
+define internal void @"?z@B@?1??h@?A0x74C3D617@@YAHN@Z@SAXPEBD@Z"(ptr %a0) {
 L0:
   %v48 = alloca ptr, align 8
   store ptr %a0, ptr %v48, align 8
   call void @"?add@@YAXPEBD@Z"(ptr @.str.39)
   ret void
 }
-
-$"?z@B@?1??h@?A0x74C3D617@@YAHN@Z@SAXPEBD@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"M\00", align 1
 
@@ -455,9 +427,7 @@ $"?z@B@?1??h@?A0x74C3D617@@YAHN@Z@SAXPEBD@Z" = comdat any
 
 @.str.39 = private unnamed_addr constant [42 x i8] c"static void h(double)::B::z(const char *)\00", align 1
 
-$"?b@?1???2M@?1??run@@YAHXZ@SAPEAX_K@Z@4PADA" = comdat any
-
-@"?b@?1???2M@?1??run@@YAHXZ@SAPEAX_K@Z@4PADA" = linkonce_odr dso_local global [64 x i8] zeroinitializer, comdat, align 16
+@"static.68.0" = internal global [64 x i8] zeroinitializer, align 16
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

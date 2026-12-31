@@ -39,7 +39,7 @@ L0:
   ret i32 %t0
 }
 
-define linkonce_odr dso_local ptr @"??0?$Stat@UFS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@@@QEAA@XZ"(ptr %this) comdat {
+define internal ptr @"??0?$Stat@UFS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@@@QEAA@XZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -52,9 +52,7 @@ L0:
   ret ptr %t4
 }
 
-$"??0?$Stat@UFS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@@@QEAA@XZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?Get@?$Inner@UFS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@$00@@QEAAHXZ"(ptr %this) comdat {
+define internal i32 @"?Get@?$Inner@UFS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@$00@@QEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -78,14 +76,10 @@ L2:
   ret i32 %t11
 }
 
-$"?Get@?$Inner@UFS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@$00@@QEAAHXZ" = comdat any
-
-define linkonce_odr dso_local ptr @"?Name@FS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@SAPEBDXZ"() comdat {
+define internal ptr @"?Name@FS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@SAPEBDXZ"() {
 L0:
   ret ptr @.str.0
 }
-
-$"?Name@FS@?1???R<lambda_1>@?1??f@A@@QEAAHXZ@QEBA@XZ@SAPEBDXZ" = comdat any
 
 @_Init_thread_epoch = external thread_local global i32, align 4
 

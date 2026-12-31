@@ -246,3 +246,8 @@ void (*plain)(char* const __restrict);
 void each(void (*f)(char* __restrict), Convert g) {}
 inline Convert& kept(int i) { static Convert first; static Convert all[2]; static Convert grid[2][3]; first = grid[1][i]; return i ? first : all[1]; }
 Convert run() { return kept(1); }
+
+==== pointers_of_32_bits
+void narrow(int* __ptr32 p); void unsigned_too(void* __ptr32 __uptr p, const char* __ptr32* q); char* __ptr32 kept; int* __ptr32 given(int* __ptr32& r);
+template <class T> void taken(T) {}
+void run() { taken((int* __ptr32)0); taken<const int* __ptr32 __uptr>(0); }

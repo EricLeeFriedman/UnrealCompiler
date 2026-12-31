@@ -81,14 +81,12 @@ L0:
 
 define linkonce_odr dso_local zeroext i1 @"??$?8U?$be@I@@@umax_t@@QEBA_NAEBU?$be@I@@@Z"(ptr %this, ptr %a0) comdat {
 L0:
-  %m0 = alloca [4 x i8], align 4
   %this.addr = alloca ptr, align 8
   %v45 = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v45, align 8
   %t0 = load ptr, ptr %v45, align 8
-  store i32 4294967295, ptr %m0, align 4
-  %t1 = call zeroext i1 @"??$?8I@?$be@I@@QEBA_NAEBI@Z"(ptr %t0, ptr %m0)
+  %t1 = call zeroext i1 @"??$?8I@?$be@I@@QEBA_NAEBI@Z"(ptr %t0, ptr @"??$max_v@I@@3IB")
   ret i1 %t1
 }
 
@@ -123,6 +121,10 @@ L0:
 }
 
 $"??$?8I@?$be@I@@QEBA_NAEBI@Z" = comdat any
+
+$"??$max_v@I@@3IB" = comdat any
+
+@"??$max_v@I@@3IB" = linkonce_odr dso_local constant [4 x i8] c"\FF\FF\FF\FF", comdat, align 4
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

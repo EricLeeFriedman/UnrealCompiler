@@ -1,0 +1,72 @@
+// What the traits say of classes with a deleted default constructor that has parameters, destructors that say they do
+// not throw, and what noexcept says of a lambda's body.
+namespace n0 {
+struct A { A(...) = delete; };
+struct B { B(int = 0) = delete; };
+struct C { C() = delete; };
+struct D { D() = default; D(int = 0) = delete; };
+struct E { template <class... T> E(T...) = delete; };
+int run() { return __has_trivial_constructor(A) + 2 * __has_trivial_constructor(B) + 4 * __has_trivial_constructor(C) + 8 * __is_trivially_constructible(A) + 16 * __is_trivially_constructible(B) + 32 * __is_trivially_constructible(C) + 64 * __is_trivial(A) + 128 * __is_trivial(B) + 256 * __is_trivial(C) + 512 * __has_trivial_constructor(E) + 1024 * __is_trivially_copyable(A); }
+}
+namespace n1 {
+struct TB { TB() noexcept(false); TB(const TB&) noexcept(false); TB(TB&&) noexcept(false); TB& operator=(const TB&) noexcept(false); TB& operator=(TB&&) noexcept(false); ~TB() noexcept(false); };
+struct D3 : TB { D3() noexcept(true) = default; D3(const D3&) noexcept(true) = default; D3(D3&&) noexcept(true) = default; D3& operator=(const D3&) noexcept(true) = default; D3& operator=(D3&&) noexcept(true) = default; ~D3() noexcept(true) = default; };
+struct D2 : TB { D2() = default; D2(const D2&) = default; D2(D2&&) = default; D2& operator=(const D2&) = default; D2& operator=(D2&&) = default; ~D2() = default; };
+D3& d3();
+D2& d2();
+int run() { return noexcept(D3()) + 2 * noexcept(D3(D3())) + 4 * noexcept(D3(d3())) + 8 * noexcept(d3() = D3()) + 16 * noexcept(d3() = d3()) + 32 * noexcept(D2()) + 64 * noexcept(D2(d2())) + 128 * noexcept(d2() = d2()); }
+}
+namespace n2 {
+template <int> struct X {};
+struct Base { Base(X<0>) noexcept(true); Base(X<1>) noexcept(false); };
+template <class T> struct Throw { Throw() noexcept(false); };
+struct D1 : Base, X<5> { using Base::Base; int n; };
+struct D2 : Base, Throw<X<3>> { using Base::Base; };
+struct D3 : Base { using Base::Base; Throw<X<4>> x; };
+struct TD { TD() noexcept; ~TD() noexcept(false); };
+struct D5 : Base { using Base::Base; TD t; };
+int f();
+struct D6 : Base { using Base::Base; int n = f(); };
+int run() { return noexcept(D1(X<0>())) + 2 * noexcept(D1(X<1>())) + 4 * noexcept(D2(X<0>())) + 8 * noexcept(D3(X<0>())) + 32 * noexcept(D5(X<0>())) + 64 * noexcept(D6(X<0>())); }
+}
+namespace n3 {
+__declspec(nothrow) void f1();
+__declspec(nothrow) void f2() noexcept(false);
+__attribute__((nothrow)) void f3();
+[[gnu::nothrow]] void f4();
+struct S { __declspec(nothrow) S(); __declspec(nothrow) void m(); };
+int run() { return noexcept(f1()) + 2 * noexcept(f2()) + 4 * noexcept(f3()) + 8 * noexcept(f4()) + 16 * noexcept(S()) + 32 * noexcept(static_cast<S*>(nullptr)->m()); }
+}
+namespace n4 {
+template <class A, class B> constexpr bool is = false;
+template <class A> constexpr bool is<A, A> = true;
+int run() { int y = 0; int r = 0; auto c = [&]() -> decltype((y)) { return y; }; r += 8 * is<int&, decltype(c())>;
+ r += 16 * noexcept([y]() noexcept(is<const int&, decltype((y))>) {}()); r += 32 * noexcept([=]() noexcept(is<const int&, decltype((y))>) {}()); r += 64 * noexcept([=]() mutable noexcept(is<int&, decltype((y))>) {}()); r += 128 * noexcept([&]() noexcept(is<int&, decltype((y))>) {}()); auto d = [y]() mutable -> decltype((y)) { return y; }; r += 512 * is<int&, decltype(d())>; return r; }
+}
+namespace n5 {
+struct A { int i; char c; };
+struct B { int i; alignas(8) char c; };
+union U { A a; B b; };
+union V { A a; alignas(64) B b; };
+struct S1 { int a : 3; int b; };
+struct S2 { int a : 3; int b; };
+struct S3 { int a : 4; int b; };
+union L1 { int x; double y; };
+union L2 { double y; int x; };
+union L3 { double y; int x; char z; };
+struct N1 { union { int a; char b; }; };
+struct N2 { union { int a; char b; }; };
+struct CSA { alignas(16) int a; int b; };
+struct CS { int a, b; };
+int run() { return __is_layout_compatible(A, B) + 2 * __is_layout_compatible(U, V) + 4 * __is_layout_compatible(S1, S2) + 8 * __is_layout_compatible(S1, S3) + 16 * __is_layout_compatible(L1, L2) + 32 * __is_layout_compatible(L1, L3) + 64 * __is_layout_compatible(N1, N2) + 128 * __is_layout_compatible(CS, CSA); }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    return static_cast<int>(h);
+}

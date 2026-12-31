@@ -39,7 +39,7 @@ L0:
   ret i32 %t3
 }
 
-define linkonce_odr dso_local i32 @"?g@S@?1??f@@YAHH@Z@QEBAHH@Z"(ptr %this, i32 %a0) comdat {
+define internal i32 @"?g@S@?1??f@@YAHH@Z@QEBAHH@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v17 = alloca i32, align 4
@@ -58,8 +58,6 @@ L3:
   %t4 = phi i32 [ %t2, %L1 ], [ %t3, %L2 ]
   ret i32 %t4
 }
-
-$"?g@S@?1??f@@YAHH@Z@QEBAHH@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

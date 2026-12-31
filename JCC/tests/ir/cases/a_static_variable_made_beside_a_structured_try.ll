@@ -29,7 +29,7 @@ L0:
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L3, label %L5, !prof !{!"branch_weights", i32 1, i32 2000}
 L3:
-  invoke void @_Init_thread_header(ptr @"static.22.0.guard")
+  invoke void @_Init_thread_header(ptr @"static.22.0.guard") noinline
           to label %L13 unwind label %L1
 L13:
   %t4 = load atomic i32, ptr @"static.22.0.guard" unordered, align 4
@@ -38,11 +38,11 @@ L13:
 L4:
   %v22 = getelementptr inbounds i8, ptr @"static.22.0", i64 0
   %t6 = load i32, ptr %v20, align 4
-  %t7 = invoke i32 @"?makes@@YAHH@Z"(i32 %t6)
+  %t7 = invoke i32 @"?makes@@YAHH@Z"(i32 %t6) noinline
           to label %L14 unwind label %L6
 L14:
   store i32 %t7, ptr %v22, align 4
-  invoke void @_Init_thread_footer(ptr @"static.22.0.guard")
+  invoke void @_Init_thread_footer(ptr @"static.22.0.guard") noinline
           to label %L15 unwind label %L1
 L15:
   br label %L5
@@ -83,7 +83,7 @@ L2:
   unreachable
 L6:
   %cl6 = cleanuppad within none []
-  invoke void @_Init_thread_abort(ptr @"static.22.0.guard") [ "funclet"(token %cl6) ]
+  invoke void @_Init_thread_abort(ptr @"static.22.0.guard") noinline [ "funclet"(token %cl6) ]
           to label %L17 unwind label %L1
 L17:
   cleanupret from %cl6 unwind label %L1
@@ -121,7 +121,7 @@ L3:
   %t8 = load i32, ptr @"static.26.2", align 4
   store i32 %t8, ptr %v27, align 4
   %t9 = load i32, ptr %v24, align 4
-  %t10 = invoke i32 @"?makes@@YAHH@Z"(i32 %t9)
+  %t10 = invoke i32 @"?makes@@YAHH@Z"(i32 %t9) noinline
           to label %L10 unwind label %L5
 L10:
   %t11 = load i32, ptr %v27, align 4
@@ -155,15 +155,15 @@ L0:
   store i32 %a0, ptr %v28, align 4
   %t0 = call ptr @"??0Counted@@QEAA@H@Z"(ptr %v30, i32 1)
   store i32 0, ptr %v31, align 4
-  %t1 = invoke ptr @"??0Counted@@QEAA@H@Z"(ptr %v32, i32 2)
+  %t1 = invoke ptr @"??0Counted@@QEAA@H@Z"(ptr %v32, i32 2) noinline
           to label %L7 unwind label %L2
 L7:
   %t2 = load i32, ptr %v28, align 4
-  %t3 = invoke i32 @"?makes@@YAHH@Z"(i32 %t2)
+  %t3 = invoke i32 @"?makes@@YAHH@Z"(i32 %t2) noinline
           to label %L8 unwind label %L4
 L8:
   store i32 %t3, ptr %v31, align 4
-  invoke void @"??1Counted@@QEAA@XZ"(ptr %v32)
+  invoke void @"??1Counted@@QEAA@XZ"(ptr %v32) noinline
           to label %L9 unwind label %L2
 L9:
   br label %L3
@@ -187,7 +187,7 @@ L1:
   cleanupret from %cl1 unwind to caller
 L4:
   %cl4 = cleanuppad within none []
-  invoke void @"??1Counted@@QEAA@XZ"(ptr %v32) [ "funclet"(token %cl4) ]
+  invoke void @"??1Counted@@QEAA@XZ"(ptr %v32) noinline [ "funclet"(token %cl4) ]
           to label %L10 unwind label %L2
 L10:
   cleanupret from %cl4 unwind label %L2

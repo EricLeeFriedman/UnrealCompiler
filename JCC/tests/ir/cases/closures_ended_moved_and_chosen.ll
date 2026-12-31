@@ -1363,12 +1363,11 @@ L0:
   call void @"global.init.9"()
   call void @"global.init.10"()
   call void @"global.init.11"()
+  call void @"??__E?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A@@YAXXZ"()
   ret void
 }
 
-@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A@@YAXXZ", ptr @"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A" }, { i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
-
-@llvm.used = appending global [1 x ptr] [ptr @"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A"], section "llvm.metadata"
+@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 declare dso_local i32 @atexit(ptr)
 
@@ -1378,18 +1377,14 @@ declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
 declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 
-define linkonce_odr dso_local void @"??__E?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A@@YAXXZ"() comdat {
+define internal void @"??__E?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A@@YAXXZ"() {
 L0:
   call void @"?mk@@YA@H@Z"(ptr sret([4 x i8]) align 4 @"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A", i32 12)
   %t0 = call i32 @atexit(ptr @"static.end.6")
   ret void
 }
 
-$"??__E?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A@@YAXXZ" = comdat any
-
-$"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A" = comdat any
-
-@"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
+@"?m@SM@@2V<lambda_1>@?1??mk@?A0x74C3D617@@YA@H@Z@A" = internal global [4 x i8] zeroinitializer, align 4
 
 @"static.75.0" = internal global [4 x i8] zeroinitializer, align 4
 

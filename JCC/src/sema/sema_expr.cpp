@@ -26676,6 +26676,24 @@ int alone_valid(Typer* t, u32 node, u32 depth) {
     return names_several(t, node) ? 0 : valid;
 }
 
+// Whether an argument written in the list at `less`, "f<sizeof(t == u)>" or "f<typename T::no>",
+// is certainly no argument for these types, a substitution failure.
+static bool template_argument_refused(Typer* t, u32 less) {
+    Sema* s = t->s;
+    const Temp temp = temp_begin(&s->scratch);
+    Array<TArg> args = {};
+    args.init(&s->scratch, 4);
+    Why why = Why::None;
+    bool refused = !read_template_args(s, less, t->env, &args, &why) && why == Why::Substitution;
+    for (u32 i = 0; i < args.count && !refused; ++i) {
+        const TArg& a = args.data[i];
+        refused = (a.kind == ArgKind::Dependent && a.value == static_cast<u64>(Why::Substitution)) ||
+                  (a.kind == ArgKind::Type && a.type != 0 && is_unresolved(s, a.type) && unresolved_why(s, a.type) == Why::Substitution);
+    }
+    temp_end(temp);
+    return refused;
+}
+
 int expr_valid(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -26722,6 +26740,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
         case NodeKind::Name: {
             Expr e = type_expr(t, node, 0);
             if (t->invalid || names_method_without_object(t, n) || qualified_name_refused(t, n, false, false)) return 0;
+            if (e.type == 0 && !p->lang_c && tok_is(s, n.tok + 1, Tok::Less) && template_argument_refused(t, n.tok + 1)) return 0;
             return e.type != 0 ? 1 : -1;
         }
         case NodeKind::Fold: {

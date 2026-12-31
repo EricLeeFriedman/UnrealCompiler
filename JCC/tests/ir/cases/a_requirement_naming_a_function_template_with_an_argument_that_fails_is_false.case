@@ -1,0 +1,15 @@
+// "requires { req<sizeof(t == u) == 1>; }" of a function template, not called: false where the
+// argument is no expression for these types, or the arguments leave no declaration. range-v3's
+// concepts::requires_, without which "ranges::next(p, 2)" was not generated.
+template<bool B, class T = void> struct enable {};
+template<class T> struct enable<true, T> { using type = T; };
+namespace c { template<bool B> typename enable<B>::type req() {} }
+template<class T, class U> concept same_compare = requires(T t, U u) { c::req<sizeof(t == u) == 1>; };
+struct next_fn {
+    template<class I> int operator()(I, long) const { return 3; }
+    template<class I, class S> requires same_compare<S, I> int operator()(I, S) const { return 4; }
+};
+int run() {
+    int a[4] = {1, 2, 3, 4};
+    return next_fn{}(&a[0], 2) * 1000 + next_fn{}(&a[0], &a[1]) * 100 + same_compare<int, int> * 10 + same_compare<int, int*>;
+}

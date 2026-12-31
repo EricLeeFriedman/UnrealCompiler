@@ -153,7 +153,7 @@ class G:
         if k == 'arr' or k == 'chars': return [f'for (auto q : {x}) mix((u64)q);']
         if k == 'class': return s.read(f[2], x, depth + 1) if depth < 3 else []
         if k == 'carr': return [l for i in range(f[3]) for l in s.read(f[2], f'{x}[{i}]', depth + 2)] if depth < 3 else []
-        if k == 'iptr': return [f'mix({x} == nullptr); if ({x}) mix((u64)({x} == &arr0[0]));'] + [f'mix({x} == arr0 + {i} ? {i} : {x} == carr + {i} ? {i + 10} : {x} == &grid[1][{i % 4}] ? {i + 20} : 99);' for i in range(6)]
+        if k == 'iptr': return [f'mix({x} == nullptr); if ({x}) mix((u64)({x} == &arr0[0]));'] + [f'mix({x} == arr0 + {i} ? {i} : {x} == carr + {i % 5} ? {i % 5 + 10} : {x} == &grid[1][{i % 4}] ? {i + 20} : 99);' for i in range(6)]
         if k == 'str': return [f'mixs({x});']
         if k == 'float': return [f'mix(__builtin_bit_cast({"unsigned" if f[2] == "float" else "u64"}, {x}));']
         if k == 'fp': return [f'mix({x} ? (u64){x}(13) : 1000);']

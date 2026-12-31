@@ -1166,6 +1166,19 @@ static bool member_function_value(const Sema* s, const Value& v) {
     return c.kind == TypeKind::MemberPointer && canonical_type(s, c.a).kind == TypeKind::Function;
 }
 
+// Whether "&C::operator=" given to a pointer to a member of function type `target` is the copy or move assignment a class is given: one that
+// takes a class which declares none of its own, and so no function of the program.
+static bool names_given_assignment(Sema* s, QualType target) {
+    const Type function = target != 0 && !is_unresolved(s, target) ? canonical_type(s, target) : Type{};
+    if (function.kind != TypeKind::Function || function.c != 1) return false;
+    const Type taken = canonical_type(s, s->type_lists.data[function.b]);
+    if (taken.kind != TypeKind::LValueRef && taken.kind != TypeKind::RValueRef) return false;
+    bool declares = false;
+    bool can_move = false;
+    bool others = false;
+    return assignment_members(s, canonical(s, taken.a) & ~kQualMask, &declares, &can_move, &others) && !declares;
+}
+
 // Pointer `v` to a variable whose contents are not known, whose bits count bytes (opaque_variable_block), as one of type `t`: moved to where the
 // base is, or back to the derived class. What the program's type says is all that says where it points once it is a "void*".
 static void convert_opaque(Sema* s, QualType t, Value* v) {
@@ -19164,6 +19177,10 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
                         Builtin b = v.width == 32 ? (v.is_unsigned ? Builtin::UInt : Builtin::Int) : (v.is_unsigned ? Builtin::ULongLong : Builtin::LongLong);
                         result_type = type_builtin(s, b);
                     }
+                } else if (member_function_value(s, v) && names_given_assignment(s, canonical_type(s, type).a) &&
+                           !names_given_assignment(s, canonical_type(s, v.type).a)) {
+                    ok = false;  // (the assignment operator the class is given, which no value says)
+                    reason = Why::Constant;
                 } else if (member_function_value(s, v)) {
                     result = v;  // (of the class the function is a member of, maybe a base of the one the variable says)
                     result_type = v.type;
@@ -20371,6 +20388,7 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
     }
     const Node n = p->nodes.data[node];
     if (n.kind != NodeKind::Name) return false;
+    if (address_of && kw_at(s, n.tok) == Kw::operator_ && tok_is(s, n.tok + 1, Tok::Equal) && names_given_assignment(s, target)) return false;
     Eval e = {s, env, Why::None, nullptr, 0};
     u32 decl = 0;
     u32 inst = 0;

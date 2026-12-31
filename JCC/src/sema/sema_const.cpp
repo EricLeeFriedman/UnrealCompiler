@@ -2988,10 +2988,15 @@ static bool open_packs(Eval* e, u32 pattern, u32 end, Opened* o) {
 
 // The `index`th element of each pack, for one reading of the pattern; pack_step_end undoes it.
 static bool pack_step_begin(Eval* e, Opened& o, u32 index) {
-    if (o.param_count != 0 && e->frame->count + o.param_count > e->frame->cap) return false;
+    if (o.param_count != 0 && e->frame->count + o.param_count + 1 > e->frame->cap) return false;
     if (o.tmpl_count != 0) pack_begin(e->s, o.tmpl, o.tmpl_count, e->env, index);
     o.outer = e->s->const_pack_at;
     e->s->const_pack_at = index + 1;
+    // (An entry of nothing between a pack's elements and the one bound here, which are of one name.)
+    if (o.param_count != 0) {
+        e->frame->decls[e->frame->count] = 0;
+        e->frame->values[e->frame->count++] = Value{};
+    }
     for (u32 k = 0; k < o.param_count; ++k) {
         // (Found again by name after those before it: eval_name reads the frame from its end.)
         e->frame->decls[e->frame->count] = o.params[k];
@@ -3014,7 +3019,7 @@ static bool is_empty_pack(Eval* e, u32 node) {
 static void pack_step_end(Eval* e, const Opened& o) {
     e->s->const_pack_at = o.outer;
     if (o.tmpl_count != 0) pack_end(e->s, o.tmpl_count);
-    if (o.param_count != 0) e->frame->count -= o.param_count;
+    if (o.param_count != 0) e->frame->count -= o.param_count + 1;
 }
 
 // An operand of a fold's operator: its value, what it is as an expression, and its node, 0 for what the operator gave for those before.
@@ -11589,11 +11594,19 @@ static void capture_default(Eval* e, Captures* c, u32 lambda, bool by_copy) {
     const u32 end = skip_group(s, begin, p->toks.count);
     const u32 named = c->count;
     const u32 frame_count = e->frame->count;
+    // (Written in an expansion: the packs it names an element of, which is the one bound last. Any other is whole for its own expansions.)
+    u32 stepped[8] = {};
+    const u32 stepped_count = s->const_pack_at != 0 ? lambda_unexpanded_packs(s, lambda, stepped, 8) : 0;
     for (u32 first = 0, last = 0; first < frame_count; first = last) {
         const u32 decl = e->frame->decls[first];
         for (last = first + 1; last < frame_count && e->frame->decls[last] == decl;) ++last;
         const u32 name = decl < p->decls.count ? p->decls.data[decl].name : 0;  // (else a range-for's ~var)
-        bool wanted = name != 0 && !(last - first > 1 && s->const_pack_at != 0);  // (a pack being expanded around the lambda: which of its elements is meant is not known)
+        bool wanted = name != 0;
+        if (wanted && s->const_pack_at != 0 && (p->decls.data[decl].flags & kDeclPack)) {
+            bool one = false;
+            for (u32 i = 0; i < stepped_count && !one; ++i) one = stepped[i] == decl;
+            for (u32 i = one ? last : 0; i < (one ? frame_count : first) && wanted; ++i) wanted = e->frame->decls[i] != decl;
+        }
         for (u32 i = 0; wanted && i < named; i += 2) wanted = c->slots[i].width != 0 || static_cast<u32>(c->slots[i].bits) != decl;
         if (!wanted) continue;
         wanted = false;
@@ -20474,8 +20487,12 @@ static bool escalates(Sema* s, u32 node, Env env, u32 depth) {
             u32 fn = 0;
             u32 inst = 0;
             bool immediate = false;
-            if (n.kind == NodeKind::Call && n.first != 0) {
-                const QualType called = known_type(s, n.first, env);
+            u32 callee = n.kind == NodeKind::Call ? n.first : 0;
+            while (callee != 0 && p->nodes.data[callee].kind == NodeKind::Paren) callee = p->nodes.data[callee].first;
+            // (A member function that a pointer names has no type but in its call, "(x.*f)(a)", and is not asked for one.)
+            const Tok member = callee != 0 && p->nodes.data[callee].kind == NodeKind::Binary ? static_cast<Tok>(p->nodes.data[callee].op) : Tok::None;
+            if (callee != 0 && member != Tok::PeriodStar && member != Tok::ArrowStar) {
+                const QualType called = known_type(s, callee, env);
                 const Type c = called != 0 ? canonical_type(s, called) : Type{};
                 immediate = c.kind == TypeKind::Closure && is_immediate_lambda(s, c.a, c.d);
             }

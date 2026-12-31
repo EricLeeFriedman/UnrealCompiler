@@ -758,6 +758,8 @@ struct Emit {
     u64 slots_at;          //   slots go: a lambda's function is written before the one it is in
     u32 captured[64];      // a lambda's function: the variables it captures, whose slot holds the
     u32 captured_count;    //   address of the variable (or of the closure's copy of it)
+    u32 held_first;        //   and all that its closure holds, in Module::captures
+    u32 held_count;
     u64 captured_bits;     //   (one bit each: that of a structured binding of a bit-field, Capture::bits)
     u32 scanned[kMaxLambdaDepth];  // while a lambda's captures are looked for: the lambdas inside it whose bodies are gone through
     u32 scanned_count;
@@ -792,7 +794,9 @@ struct Emit {
     u32 call_given_count;        //   is a member that takes one, then the arguments
     bool object_given_alone;     // set for one call with call_given: it is the object, and the arguments are written
     u32 told_node;               // the expression that made the object at `told_text`, the last that told_made was asked of
-    Str told_text;
+    u32 told_length;             //   (the text itself: another object's may stand where it was in the arena)
+    char told_text[24];
+    u64 told_in;                 //   and `fn_start` of the function it is in
     Str leading;                 // set for one call: its first argument, a size, before those written (operator new)
     u32 leading_align;           //   and its second, the alignment of what is made; 0 if it is not told that
     u32 try_depth;               // how many try blocks and handlers deep what is generated is
@@ -6856,12 +6860,20 @@ static QualType referred_by(Sema* s, const Expr& of);
 Val through_conversion_to(Emit* e, Val object, QualType to, bool rvalue, bool direct);
 Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target);
 
+// The object at `text` is what the expression at `node` gives: for a call of an immediate function on it.
+static void tell_object(Emit* e, u32 node, Str text) {
+    e->told_node = text.len <= sizeof(e->told_text) ? node : 0;
+    if (e->told_node == 0) return;
+    std::memcpy(e->told_text, text.data, text.len);
+    e->told_length = static_cast<u32>(text.len);
+    e->told_in = e->fn_start;
+}
+
 // The value `v` of the expression at `node`, with whether that has just made it where it is an object of a class.
 static Val told_made(Emit* e, u32 node, Val v) {
     if (e->why != nullptr || !v.is_lvalue || v.scalar.kind != kNone || canonical_type(e->s, v.type).kind != TypeKind::Record) return v;
     v.prvalue = body_expr(&e->typer, node).category == kPrvalue;
-    e->told_node = node;
-    e->told_text = v.text;
+    tell_object(e, node, v.text);
     return v;
 }
 
@@ -14927,10 +14939,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                 if (e->why != nullptr) return Val{};
                 if (given_here != nullptr) referred = given_converted(e, referred, canonical_type(s, param).a);
                 if (e->why != nullptr) return Val{};
-                if (given_here == nullptr) {
-                    e->told_node = arg;
-                    e->told_text = referred.text;
-                }
+                if (given_here == nullptr) tell_object(e, arg, referred.text);
                 referred = referent_for(e, referred, param);
                 if (!referred.is_lvalue) {
                     // A reference to a value that is not an object yet: the value is put in a
@@ -15665,7 +15674,7 @@ Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (target == 0 || is_unresolved(s, target)) return fail(e, "a value of this type");
-    if (e->told_node != 0 && e->told_text.data == object.text.data && is_immediate_function(s, fn, inst)) {
+    if (e->told_node != 0 && e->told_in == e->fn_start && str_eq(Str{e->told_text, e->told_length}, object.text) && is_immediate_function(s, fn, inst)) {
         // (The call of an immediate function: worked out here with the object, as immediate_call has it. The object made for it is not used.)
         Value value = {};
         Why why = Why::None;
@@ -20343,8 +20352,8 @@ static Val told_constant(Emit* e, QualType type, const Value& value) {
 
 // The call of an immediate function (a consteval one, or a consteval lambda's) at `node`: a constant expression, what it is given with it, so its
 // value is worked out here, and no such function is generated (as clang has it). False if its value is one we cannot work out: it is called
-// then, as any other function.
-static bool immediate_call(Emit* e, u32 node, Str into, Val* made) {
+// then, as any other function. `written`: it is declared consteval, not taken for one by what it calls.
+static bool immediate_call(Emit* e, u32 node, bool written, Str into, Val* made) {
     Sema* s = e->s;
     const Expr typed = body_expr(&e->typer, node);
     const Scalar scalar = scalar_of(s, typed.type);
@@ -20352,6 +20361,9 @@ static bool immediate_call(Emit* e, u32 node, Str into, Val* made) {
     if (scalar.kind == kVoid) {
         // (Returning nothing, it has no effect a program can see: the call is judged where it
         // is written, "static_assert"s in it included, and leaves no code.)
+        Value nothing = {};
+        Why why = Why::None;
+        if (!written && !eval_node(s, node, e->typer.env, &nothing, &why)) return false;
         made->type = typed.type;
         made->scalar = Scalar{kVoid, 0, false};
         return true;
@@ -20941,7 +20953,7 @@ Val call_expr(Emit* e, u32 node) {
     }
     if (is_immediate_function(s, callee, callee_inst)) {
         Val made = {};
-        if (immediate_call(e, node, into, &made)) return made;
+        if (immediate_call(e, node, has_specifier(s, callee, Kw::consteval_), into, &made)) return made;
     }
     u32 args[kMaxCallArgs] = {};
     u32 argc = 0;
@@ -21077,7 +21089,7 @@ Val operator_call(Emit* e, u32 node) {
     const Decl& d = p->decls.data[callee];
     if (is_immediate_function(s, callee, callee_inst)) {
         Val made = {};
-        if (immediate_call(e, node, into, &made)) return made;
+        if (immediate_call(e, node, has_specifier(s, callee, Kw::consteval_), into, &made)) return made;
     }
     // The function must be the operator written: "a != b" may have been decided by an
     // operator==, with its result turned around, and that is not generated yet.
@@ -29312,8 +29324,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             if (e->why == nullptr && object.is_lvalue) object = load(e, object);
             if (e->why != nullptr) return;
         }
-        e->told_node = init;
-        e->told_text = object.text;
+        tell_object(e, init, object.text);
         object = referent_for(e, object, type, direct);
         if (e->why != nullptr) return;
         bool number_held = false;
@@ -34678,17 +34689,19 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             // (A variable a lambda around this one captures by its own initializer has its
             // type there.)
             QualType declared = 0;
-            for (u32 i = 0; i < e->m->captures.count && declared == 0; ++i) {
-                const Capture& outer = e->m->captures.data[i];
-                bool ours = false;
-                for (u32 k = 0; k < e->captured_count; ++k) ours = ours || e->captured[k] == decl;
-                if (ours && outer.decl == decl && outer.is_init) declared = outer.type;
+            const bool of_capture_list = e->captured_count != 0 && body_is_init_capture(s, decl);
+            for (u32 k = 0; k < (of_capture_list ? e->held_count : 0) && declared == 0; ++k) {
+                const Capture& outer = e->m->captures.data[e->held_first + k];
+                if (outer.decl == decl && outer.bound == 0 && outer.element == 0) declared = outer.type;
             }
             if (declared == 0) declared = declared_type(e, decl);
             if ((declared == 0 || is_unresolved(s, declared)) && body_is_init_capture(s, decl)) {
                 // (Or one a lambda around this one made by its initializer, where this one, with
                 // "auto" parameters, is generated where it is called: "[WeakThis = AsWeak()] {
-                // auto Runner = [WeakThis](auto&& Self) { ... }; }", PCG's readback.)
+                // auto Runner = [WeakThis](auto&& Self) { ... }; }", PCG's readback: typed where this one
+                // is written, or else as one that is generated holds it.)
+                const QualType typed = body_init_capture_declared(&e->typer, decl);
+                if (typed != 0) declared = typed;
                 for (u32 i = 0; i < e->m->lambdas.count && (declared == 0 || is_unresolved(s, declared)); ++i) {
                     const LambdaInfo& around = e->m->lambdas.data[i];
                     if (around.inst != e->typer.body_inst) continue;
@@ -35974,7 +35987,7 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         const Type cc = called != 0 ? canonical_type(s, called) : Type{};
         if (cc.kind == TypeKind::Closure && is_immediate_lambda(s, cc.a, cc.d)) {
             Val made = {};
-            if (immediate_call(e, node, into, &made)) return made;
+            if (immediate_call(e, node, lambda_is_consteval(s, cc.a), into, &made)) return made;
         }
     }
     // (The closure first: a lambda called where it is written is made, and generated, here.)
@@ -36332,6 +36345,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             debug_var(e, 0, type_pointer(s, e->this_class), 1, false);
         }
         const u32 own_pack = e->pack_param;
+        e->held_first = info.first_capture;
+        e->held_count = info.capture_count;
         for (u32 i = 0; i < info.capture_count && e->why == nullptr; ++i) {
             if (e->captured_count == 64) {
                 fail(e, "a lambda that captures this many variables");

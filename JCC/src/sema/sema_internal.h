@@ -1718,11 +1718,11 @@ enum class Overload : u8 {
 // Instances of templates that need one another, "A<I>" its "A<I - 1>": a type, a class's bases or layout, or a constant of one worked
 // out for another's. False, and reported, where they go too deep, which is most often without end; else instance_end follows.
 // (clang's limit is 1024 instances. One may count here for its type, its layout and a constant. And of the stack, where the
-// compiler has 160 megabytes, build.py's BIG_STACK: a frame with arguments has room for kMaxCallArgs of them.)
+// compiler has 224 megabytes, build.py's BIG_STACK: a frame with arguments has room for kMaxCallArgs of them.)
 enum : u32 { kMaxNestedInstances = 4096 };
 enum : u32 { kMostLevels = 1100 };         // of bases or of members in members, one class in the next, and of the walks through them
 enum : u32 { kMostChainedBodies = 1024 };  // and of function bodies, checked one after another, each asking for the next
-// (Under AddressSanitizer each frame is several times its size, and the tests' compiler has 600.)
+// (Under AddressSanitizer each frame is several times its size, and the tests' compiler has 760.)
 enum : u64 { kInstanceStackBytes = u64{UC_ASAN ? 560 : 140} << 20 };
 bool instance_begin(Sema* s, u32 decl);
 void instance_too_deep(Sema* s, u32 decl);  // reports it

@@ -12414,10 +12414,11 @@ bool writes_through(Sema* s, QualType pt) {
 // parameter that writes_through is left holding the parameter's value at the end.
 bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Value* args, u32 argc, Value this_value, Value* out, u32 depth);
 
-// Calls inside calls are as deep as the stack allows them. A call takes 12 to 25 KB of it, and clang's limit is 512. (What is left of
+// Calls inside calls are as deep as the stack allows them. A call takes 12 to 25 KB of it, up to four times that where the compiler is
+// built without optimizing, and clang's limit is 512. (What is left of
 // the thread's, build.py's BIG_STACK, by templates that need one another: see kInstanceStackBytes.)
 // (Under AddressSanitizer each frame is several times its size.)
-enum : u64 { kEvalStackBytes = u64{UC_ASAN ? 36 : 14} << 20 };
+enum : u64 { kEvalStackBytes = u64{UC_ASAN ? 160 : 64} << 20 };
 
 // Whether a call's result can be kept for the rest of the translation unit (Sema::const_calls):
 // a call given nothing, of a constexpr function that is no member and returns a value, as

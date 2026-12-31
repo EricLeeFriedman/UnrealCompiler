@@ -21,7 +21,16 @@ template<class A> int C<int>::w<A*> = kind<A> * size;
 template<class Y> template<class B> int C<int>::M<Y>::t(B) { return kind<Y> * 100 + kind<B> * 10 + size; }
 template<class Y> int C<int>::M<Y>::g(Y) const { return kind<Y> * 1000 + size; }
 C<int>::operator Num() { return static_cast<Num>(n + size); }
+// (A variable template that the class template and its specialization both declare.)
+template<class T> struct V { template<class A> static int w; };
+template<class T> template<class A> int V<T>::w = 1;
+template<> struct V<int> { template<class A> static int w; static constexpr int size = 4; };
+template<class A> int V<int>::w = size;
+template<> int V<int>::w<char> = size + 1;
+template<class A> int V<int>::w<A*> = size + 2;
+template<> int V<int>::w<char*> = size + 3;
+int both() { return V<int>::w<int> + V<int>::w<char> * 10 + V<int>::w<int*> * 100 + V<int>::w<char*> * 1000 + V<char>::w<int*> * 10000; }
 int primary() { return Plain().f() + C<char>().f() * 3; }
 int partial() { return C<char*>::w<short> + C<char*>::w<short*> * 3 + C<char*>::M<short>().g(1) * 5 + C<char*>::M<short*, 4>().g(nullptr) * 7 + C<char*>().f() * 11; }
 int whole() { C<int> c; short s = c; return C<int>::w<char> + C<int>::w<short*> * 3 + C<int>::M<char>::t(s) * 5 + C<int>::M<short>().g(1) * 7 + s * 11; }
-int run() { return primary() + partial() * 3 + whole() * 5; }
+int run() { return primary() + partial() * 3 + whole() * 5 + both() * 7; }

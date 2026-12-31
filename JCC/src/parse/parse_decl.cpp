@@ -2386,6 +2386,9 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
                 scope = spec_scope;
                 --d->template_qualifiers;
                 --d->fixed_qualifiers;
+                // ("template <class A> int A<char>::v<A*> = 1;": of the v declared there, not of the class template's own.)
+                const u32 of = kind == DeclKind::Var ? lookup_local(p, spec_scope, d->name) : 0;
+                if (of != 0 && p->decls.data[of].kind == DeclKind::VarTemplate) d->name_decl = of;
             }
         } else if (kind == DeclKind::Var && p->head_count != 0 && d->template_qualifiers != 0 && d->has_template_args) {
             // (A partial specialization of a variable template of the class's specialization written so,

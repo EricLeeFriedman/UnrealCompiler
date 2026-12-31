@@ -86,5 +86,8 @@ def program():
 for case in range(count):
     for _ in range(12):
         text = program()
-        if subprocess.run(['clang++', '--target=x86_64-pc-windows-msvc', '-std=c++20', '-fsyntax-only', '-w', '-x', 'c++', '-'], input=text, text=True, capture_output=True).returncode == 0: break
+        try:  # (clang can take hours for constraints that ask for each other)
+            if subprocess.run(['clang++', '--target=x86_64-pc-windows-msvc', '-std=c++20', '-fsyntax-only', '-w', '-x', 'c++', '-'], input=text, text=True, capture_output=True, timeout=10).returncode == 0: break
+        except subprocess.TimeoutExpired:
+            pass
     print(f'%% u{case}\n{text}')

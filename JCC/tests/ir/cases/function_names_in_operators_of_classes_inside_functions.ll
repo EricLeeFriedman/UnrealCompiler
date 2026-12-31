@@ -23,7 +23,7 @@ L0:
   ret i32 %t10
 }
 
-define linkonce_odr dso_local ptr @"??0M@?1??run@@YAHXZ@QEAA@XZ"(ptr %this) comdat {
+define internal ptr @"??0M@?1??run@@YAHXZ@QEAA@XZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -38,9 +38,7 @@ L0:
   ret ptr %t6
 }
 
-$"??0M@?1??run@@YAHXZ@QEAA@XZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??RM@?1??run@@YAHXZ@QEAAHH@Z"(ptr %this, i32 %a0) comdat {
+define internal i32 @"??RM@?1??run@@YAHXZ@QEAAHH@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v33 = alloca i32, align 4
@@ -53,9 +51,7 @@ L0:
   ret i32 %t3
 }
 
-$"??RM@?1??run@@YAHXZ@QEAAHH@Z" = comdat any
-
-define linkonce_odr dso_local void @"??1M@?1??run@@YAHXZ@QEAA@XZ"(ptr %this) comdat {
+define internal void @"??1M@?1??run@@YAHXZ@QEAA@XZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -69,8 +65,6 @@ L1:
   %t4 = load ptr, ptr %this.addr, align 8
   ret void
 }
-
-$"??1M@?1??run@@YAHXZ@QEAA@XZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$in_template@H@@YAHH@Z"(i32 %a0) comdat {
 L0:

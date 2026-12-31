@@ -67,7 +67,7 @@ L0:
   ret i32 %t4
 }
 
-define linkonce_odr dso_local i32 @"??$Enqueue@UFTag@?1???R<lambda_1>@?1???0M@@QEAA@XZ@QEBA@XZ@V2?1???R2?1???03@QEAA@XZ@QEBA@XZ@@D@@SAH$$QEAV<lambda_1>@?1???R1?1???0M@@QEAA@XZ@QEBA@XZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$Enqueue@UFTag@?1???R<lambda_1>@?1???0M@@QEAA@XZ@QEBA@XZ@V2?1???R2?1???03@QEAA@XZ@QEBA@XZ@@D@@SAH$$QEAV<lambda_1>@?1???R1?1???0M@@QEAA@XZ@QEBA@XZ@@Z"(ptr %a0) {
 L0:
   %v15 = alloca ptr, align 8
   store ptr %a0, ptr %v15, align 8
@@ -77,8 +77,6 @@ L0:
   %t3 = add nsw i32 %t0, %t2
   ret i32 %t3
 }
-
-$"??$Enqueue@UFTag@?1???R<lambda_1>@?1???0M@@QEAA@XZ@QEBA@XZ@V2?1???R2?1???03@QEAA@XZ@QEBA@XZ@@D@@SAH$$QEAV<lambda_1>@?1???R1?1???0M@@QEAA@XZ@QEBA@XZ@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?1???0M@@QEAA@XZ@@@YAHV<lambda_1>@?1???0M@@QEAA@XZ@@Z"(i64 %a0) comdat {
 L0:
@@ -90,12 +88,10 @@ L0:
 
 $"??$call@V<lambda_1>@?1???0M@@QEAA@XZ@@@YAHV<lambda_1>@?1???0M@@QEAA@XZ@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?Get@FTag@?1???R<lambda_1>@?1??k@@YAHXZ@QEBA@XZ@SAHXZ"() comdat {
+define internal i32 @"?Get@FTag@?1???R<lambda_1>@?1??k@@YAHXZ@QEBA@XZ@SAHXZ"() {
 L0:
   ret i32 50
 }
-
-$"?Get@FTag@?1???R<lambda_1>@?1??k@@YAHXZ@QEBA@XZ@SAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?1??k@@YAHXZ@@@YAHV<lambda_1>@?1??k@@YAHXZ@@Z"(i8 %a0) comdat {
 L0:
@@ -107,12 +103,10 @@ L0:
 
 $"??$call@V<lambda_1>@?1??k@@YAHXZ@@@YAHV<lambda_1>@?1??k@@YAHXZ@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?Get@FTag@?1???R<lambda_1>@?1???0M@@QEAA@XZ@QEBA@XZ@SAHXZ"() comdat {
+define internal i32 @"?Get@FTag@?1???R<lambda_1>@?1???0M@@QEAA@XZ@QEBA@XZ@SAHXZ"() {
 L0:
   ret i32 5
 }
-
-$"?Get@FTag@?1???R<lambda_1>@?1???0M@@QEAA@XZ@QEBA@XZ@SAHXZ" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

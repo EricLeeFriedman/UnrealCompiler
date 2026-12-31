@@ -31505,6 +31505,48 @@ static bool static_namespace_function(Sema* s, u32 fn) {
 static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);
 
 static bool names_static_closure(Sema* s, u32 inst);
+static bool object_file_class(Sema* s, u32 decl, u32 inst);
+static bool in_unnamed_namespace(Sema* s, u32 decl);
+static bool of_own_type(Sema* s, u32 decl, u32 inst);
+static const char* linkage_by_place(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat);
+
+// Whether what is written in `owner`, a function (in instance `inst`) or a variable of a namespace, is this object file's alone: the function
+// is, or it is no inline one, which only this object file defines. Its classes have no linkage then, as clang has it.
+static bool body_in_one_file(Sema* s, u32 owner, u32 inst) {
+    const Parser* p = s->p;
+    if (owner == 0) return false;
+    const Decl& d = p->decls.data[owner];
+    // (Not the instance of a generic lambda in it, nor that of anything for what is in no template.)
+    while (inst != 0 && s->insts.data[inst].call_params != 0) inst = s->insts.data[inst].parent;
+    if (inst != 0 && !decl_is_dependent(s, owner)) inst = 0;
+    bool comdat = false;
+    const char first = linkage_by_place(s, owner, inst, d.kind == DeclKind::Function, &comdat)[0];
+    return first == 'i' || first == 'd';
+}
+
+// Whether class or enum `decl` (in instance `inst`) is this object file's alone, but for the arguments of the instance: one of an unnamed
+// namespace, or written in a function or a variable's initializer that is.
+static bool declared_in_one_file(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    if (in_unnamed_namespace(s, decl)) return true;
+    // (A class in a class is where that is.)
+    for (u32 steps = 0; p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class && steps < 64; ++steps) {
+        const u32 around = p->scopes.data[p->decls.data[decl].scope].owner;
+        if (around == 0) return false;
+        decl = around;
+    }
+    // (And one with no name at all, "struct { int a; } state;": no other file has it.)
+    const Decl& outer = p->decls.data[decl];
+    if (outer.name == 0 && !(outer.flags & kDeclTypedefName) && p->scopes.data[outer.scope].kind == ScopeKind::Namespace) return !p->lang_c;
+    if (!(outer.flags & kDeclLocal)) return false;
+    u32 owner = p->decls.data[decl].parent;
+    for (u32 steps = 0; owner != 0 && steps < 64; ++steps) {
+        const Decl& d = p->decls.data[owner];
+        if (d.kind == DeclKind::Function || (d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Namespace)) break;
+        owner = d.parent;
+    }
+    return body_in_one_file(s, owner, inst);
+}
 
 // Whether a type, or an instance's arguments, name the closure of a lambda written in the initializer of
 // a variable declared static, or an enum with no name: a type another object file may name too
@@ -31538,17 +31580,14 @@ static bool own_file_type(Sema* s, QualType type, u32 depth) {
             // (Or a lambda of an alias template: named by a number of this object file's own.)
             if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Typedef && (s->p->decls.data[owner].flags & kDeclTemplated)) return true;
             // (Or a lambda in a static function: the same name in another object file is another.)
-            return static_namespace_function(s, owner);
+            return static_namespace_function(s, owner) || (owner != 0 && in_unnamed_namespace(s, owner));
         }
         case TypeKind::Record:
-            if (s->p->decls.data[c.a].flags & kDeclLocal) {
-                // A class declared in a static function, likewise.
-                u32 fn = s->p->decls.data[c.a].parent;
-                for (u32 steps = 0; fn != 0 && s->p->decls.data[fn].kind != DeclKind::Function && steps < 64; ++steps) fn = s->p->decls.data[fn].parent;
-                if (static_namespace_function(s, fn)) return true;
-            }
+            // (A class of an unnamed namespace, or declared in a function that is this object file's.)
+            if (declared_in_one_file(s, c.a, c.d)) return true;
             return c.d != 0 && names_static_closure(s, c.d);
         case TypeKind::Enum:
+            if (declared_in_one_file(s, c.a, c.d)) return true;
             if (s->p->decls.data[c.a].name != 0 || (s->p->decls.data[c.a].flags & kDeclTypedefName)) return false;
             // (An enum with no name, which another object file names alike for another:
             // clang's too. One that is a class's member is the class's, "Traits<T>::Flag".)
@@ -31587,6 +31626,7 @@ static bool own_file_arg(Sema* s, const TArg& arg) {
         }
         return false;
     }
+    if (arg.kind == ArgKind::Template) return in_unnamed_namespace(s, static_cast<u32>(arg.value));
     if (arg.kind != ArgKind::Value) return false;
     bool comdat = false;
     switch (arg.reserved) {
@@ -31637,10 +31677,7 @@ static bool names_static_closure(Sema* s, u32 inst) {
 // tables and the functions only they name are internal, as its member functions are.
 static bool object_file_class(Sema* s, u32 decl, u32 inst) {
     if (inst != 0 && names_static_closure(s, inst)) return true;
-    if (decl == 0 || !(s->p->decls.data[decl].flags & kDeclLocal)) return false;
-    u32 fn = s->p->decls.data[decl].parent;
-    for (u32 steps = 0; fn != 0 && s->p->decls.data[fn].kind != DeclKind::Function && steps < 64; ++steps) fn = s->p->decls.data[fn].parent;
-    return static_namespace_function(s, fn);
+    return decl != 0 && declared_in_one_file(s, decl, inst);
 }
 
 // Whether a function or variable is inline: said so ("inline", or "__forceinline" for a
@@ -31776,8 +31813,40 @@ static bool in_unnamed_namespace(Sema* s, u32 decl) {
 // one of them for all files that define it, as it does of other inline variables.
 static bool file_owns_inline(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
-    return in_unnamed_namespace(s, decl) || (inst != 0 && names_static_closure(s, inst)) ||
+    return in_unnamed_namespace(s, decl) || (inst != 0 && names_static_closure(s, inst)) || of_own_type(s, decl, inst) ||
            (p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Namespace && has_specifier(s, decl, Kw::static_));
+}
+
+// Whether function `decl` is written "auto f() {...}", with no "-> T": what it returns is not in its declaration.
+static bool says_auto(Sema* s, u32 decl) {
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr) return false;
+    bool said = false;
+    for (u32 at = sx->spec_first; at < sx->spec_end && !said; ++at) said = kw_at(s, at) == Kw::auto_;
+    for (u32 at = s->p->decls.data[decl].tok; said && !tok_is(s, at, Tok::LBrace) && !tok_is(s, at, Tok::Semi) && !tok_is(s, at, Tok::Eof);) {
+        if (tok_is(s, at, Tok::Arrow)) return false;
+        at = tok_is(s, at, Tok::LParen) ? skip_group(s, at, s->p->toks.count) : at + 1;
+    }
+    return said;
+}
+
+// Whether function or variable `decl` is of a type only this object file has, "void f(Mine)" and "struct { int a; } state;": no other file can
+// declare it then, so it is this file's alone too, as clang has it. (Not one that has C's linkage, or says it is exported.)
+static bool of_own_type(Sema* s, u32 decl, u32 inst) {
+    const Decl& d = s->p->decls.data[decl];
+    if (s->p->lang_c || ((d.reserved & kDeclCLinkage) && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace)) return false;
+    const QualType type = decl_type(s, decl, inst);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    bool own = false;
+    if (d.kind == DeclKind::Function && c.kind == TypeKind::Function) {
+        for (u32 i = 0; i < c.c && !own; ++i) own = own_file_type(s, s->type_lists.data[c.b + i], 0);
+        // (Not one its body says, "auto f() { struct L {}; return L(); }".)
+        own = own || (own_file_type(s, c.a, 0) && !says_auto(s, decl));
+    } else {
+        own = own_file_type(s, type, 0);
+    }
+    return own && !sema_declspec(s, decl, str_lit("dllexport"));
 }
 
 // Whether global operator new or delete `decl` has the parameters of a replaceable one: after the first only a size, a
@@ -31800,10 +31869,12 @@ static bool replaceable_signature(Sema* s, u32 decl, u32 inst) {
     return true;
 }
 
-static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
+static const char* linkage_by_place(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
     *comdat = false;
     const Decl& d = s->p->decls.data[decl];
     if (in_unnamed_namespace(s, decl)) return "internal ";
+    // (A member of a class that is.)
+    if (s->p->scopes.data[d.scope].kind == ScopeKind::Class && object_file_class(s, s->p->scopes.data[d.scope].owner, inst)) return "internal ";
     // (Of a static variable's lambda: this object file's alone.)
     if (inst != 0 && names_static_closure(s, inst)) return "internal ";
     if (is_function && in_namespace_class_with_no_name(s, decl)) return "internal ";
@@ -32005,6 +32076,13 @@ static u32 gnu_attribute_priority(Sema* s, u32 tok) {
     }
     temp_end(temp);
     return value <= 65535 ? value : 65535;
+}
+
+static const char* plain_linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
+    const char* linkage = linkage_by_place(s, decl, inst, is_function, comdat);
+    if (linkage[0] == 'i' || !of_own_type(s, decl, inst)) return linkage;
+    *comdat = false;
+    return "internal ";
 }
 
 const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comdat) {
@@ -42193,6 +42271,17 @@ static Str eh_special(Emit* e, QualType type, u32 kind, Str complete, bool even_
     return name;
 }
 
+// The begin and the end of the definition of a record that describes a type for the run time: one for the program, or where only this
+// object file has the type (`own`), its own, as another file may give another type the same name.
+static void record_begin(Arena* a, Str name, bool own) {
+    if (own) {
+        putf(a, "@\"%.*s\" = internal ", S(name));
+    } else {
+        putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr ", S(name), S(name));
+    }
+}
+static void record_end(Arena* a, bool own) { put(a, own ? str_lit("\n\n") : str_lit(", comdat\n\n")); }
+
 // The TypeDescriptor of `type` (its type_info), defined; its name. Empty if it has no name yet.
 static Str rtti_type_descriptor(Module* m, QualType type) {
     Sema* s = m->s;
@@ -42213,8 +42302,11 @@ static Str rtti_type_descriptor(Module* m, QualType type) {
     eh_define(m, str_lit("??_7type_info@@6B@"), str_lit("@\"??_7type_info@@6B@\" = external constant ptr\n\n"));
     u64 text_at = arena_pos(a);
     u64 chars = read.len + (record ? 3 : 1) + 1;
-    putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr global { ptr, ptr, [%llu x i8] } { ptr @\"??_7type_info@@6B@\", ptr null, [%llu x i8] c\".%s%.*s\\00\" }, comdat\n\n",
-         S(td), S(td), static_cast<unsigned long long>(chars), static_cast<unsigned long long>(chars), record ? "?A" : "", S(read));
+    const bool own = own_file_type(s, type, 0);
+    record_begin(a, td, own);
+    putf(a, "global { ptr, ptr, [%llu x i8] } { ptr @\"??_7type_info@@6B@\", ptr null, [%llu x i8] c\".%s%.*s\\00\" }",
+         static_cast<unsigned long long>(chars), static_cast<unsigned long long>(chars), record ? "?A" : "", S(read));
+    record_end(a, own);
     eh_define(m, td, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
     return td;
 }
@@ -42399,6 +42491,7 @@ static Str rtti_hierarchy(Module* m, const RecordLayout* layout, u32 depth) {
         if (list[i].flags & kRttiAmbiguous) attributes |= 4;
     }
     if ((attributes & 1) && layout->vbase_count != 0) attributes |= 2;
+    const bool own = own_file_type(s, layout_type(s, layout), 0);
     // Each base's descriptor, and the hierarchy of its class.
     Str* names = static_cast<Str*>(arena_push(a, sizeof(Str) * count, alignof(Str)));
     for (u32 i = 0; i < count; ++i) {
@@ -42415,28 +42508,35 @@ static Str rtti_hierarchy(Module* m, const RecordLayout* layout, u32 depth) {
         putf(a, "%.*s8", S(base_cls));
         names[i] = Str{reinterpret_cast<const char*>(a->base) + at, arena_pos(a) - at};
         u64 text_at = arena_pos(a);
-        putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr constant { i32, i32, i32, i32, i32, i32, i32 } { ", S(names[i]), S(names[i]));
+        const bool base_own = own_file_type(s, layout_type(s, list[i].layout), 0);
+        record_begin(a, names[i], base_own);
+        put(a, str_lit("constant { i32, i32, i32, i32, i32, i32, i32 } { "));
         put_rva(a, td);
         putf(a, ", i32 %u, i32 %d, i32 %d, i32 %d, i32 %u, ", list[i].bases, list[i].mdisp, list[i].pdisp, list[i].vdisp, list[i].flags);
         put_rva(a, base_chd);
-        put(a, str_lit(" }, comdat\n\n"));
+        put(a, str_lit(" }"));
+        record_end(a, base_own);
         eh_define(m, names[i], Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
     }
     u64 bca_at = arena_pos(a);
     putf(a, "??_R2%.*s8", S(cls));
     Str bca = Str{reinterpret_cast<const char*>(a->base) + bca_at, arena_pos(a) - bca_at};
     u64 text_at = arena_pos(a);
-    putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr constant [%u x i32] [", S(bca), S(bca), count + 1);
+    record_begin(a, bca, own);
+    putf(a, "constant [%u x i32] [", count + 1);
     for (u32 i = 0; i < count; ++i) {
         put_rva(a, names[i]);
         put(a, str_lit(", "));
     }
-    put(a, str_lit("i32 0], comdat\n\n"));
+    put(a, str_lit("i32 0]"));
+    record_end(a, own);
     eh_define(m, bca, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
     text_at = arena_pos(a);
-    putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr constant { i32, i32, i32, i32 } { i32 0, i32 %u, i32 %u, ", S(chd), S(chd), attributes, count);
+    record_begin(a, chd, own);
+    putf(a, "constant { i32, i32, i32, i32 } { i32 0, i32 %u, i32 %u, ", attributes, count);
     put_rva(a, bca);
-    put(a, str_lit(" }, comdat\n\n"));
+    put(a, str_lit(" }"));
+    record_end(a, own);
     eh_define(m, chd, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
     eh_define(m, str_lit("__ImageBase"), str_lit("@__ImageBase = external dso_local constant i8\n\n"));
     return chd;
@@ -42458,19 +42558,16 @@ static Str rtti_locator(Module* m, const RecordLayout* layout, Str table, u64 of
     putf(a, "??_R4%.*s", static_cast<int>(table.len - 4), table.data + 4);
     Str col = Str{reinterpret_cast<const char*>(a->base) + at, arena_pos(a) - at};
     u64 text_at = arena_pos(a);
-    if (own) {
-        putf(a, "@\"%.*s\" = internal constant { i32, i32, i32, i32, i32, i32 } { i32 1, i32 %llu, i32 %llu, ", S(col), static_cast<unsigned long long>(offset),
-             static_cast<unsigned long long>(cd));
-    } else {
-        putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr constant { i32, i32, i32, i32, i32, i32 } { i32 1, i32 %llu, i32 %llu, ", S(col), S(col),
-             static_cast<unsigned long long>(offset), static_cast<unsigned long long>(cd));
-    }
+    record_begin(a, col, own);
+    putf(a, "constant { i32, i32, i32, i32, i32, i32 } { i32 1, i32 %llu, i32 %llu, ", static_cast<unsigned long long>(offset),
+         static_cast<unsigned long long>(cd));
     put_rva(a, td);
     put(a, str_lit(", "));
     put_rva(a, chd);
     put(a, str_lit(", "));
     put_rva(a, col);
-    put(a, own ? str_lit(" }\n\n") : str_lit(" }, comdat\n\n"));
+    put(a, str_lit(" }"));
+    record_end(a, own);
     eh_define(m, col, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
     return col;
 }
@@ -42504,7 +42601,9 @@ static Str eh_catchable(Emit* e, QualType type, EhPlace at, u32 flags, Str copy,
     }
     Str ct = Str{reinterpret_cast<const char*>(a->base) + ct_at, arena_pos(a) - ct_at};
     u64 text_at = arena_pos(a);
-    putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 %u, ", S(ct), S(ct), flags);
+    const bool own = own_file_type(e->s, type, 0);
+    record_begin(a, ct, own);
+    putf(a, "unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 %u, ", flags);
     put_rva(a, td);
     putf(a, ", i32 %llu, i32 %lld, i32 %u, i32 %llu, ", static_cast<unsigned long long>(at.offset), static_cast<long long>(at.vbptr), at.vbtable_at,
          static_cast<unsigned long long>(size));
@@ -42513,7 +42612,8 @@ static Str eh_catchable(Emit* e, QualType type, EhPlace at, u32 flags, Str copy,
     } else {
         put(a, str_lit("i32 0"));
     }
-    put(a, str_lit(" }, section \".xdata\", comdat\n\n"));
+    put(a, str_lit(" }, section \".xdata\""));
+    record_end(a, own);
     eh_define(m, ct, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
     return ct;
 }
@@ -42696,18 +42796,22 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
     putf(a, "_CTA%u%.*s", count, S(code));
     Str cta = Str{reinterpret_cast<const char*>(a->base) + cta_at, arena_pos(a) - cta_at};
     u64 text_at = arena_pos(a);
-    putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr unnamed_addr constant { i32, [%u x i32] } { i32 %u, [%u x i32] [", S(cta), S(cta), count, count, count);
+    const bool own = own_file_type(s, type, 0);
+    record_begin(a, cta, own);
+    putf(a, "unnamed_addr constant { i32, [%u x i32] } { i32 %u, [%u x i32] [", count, count, count);
     for (u32 i = 0; i < count; ++i) {
         if (i != 0) put(a, str_lit(", "));
         put_rva(a, list[i]);
     }
-    put(a, str_lit("] }, section \".xdata\", comdat\n\n"));
+    put(a, str_lit("] }, section \".xdata\""));
+    record_end(a, own);
     eh_define(m, cta, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
     u64 ti_at = arena_pos(a);
     putf(a, "_TI%s%s%u%.*s", (pointee_quals & kQualConst) ? "C" : "", (pointee_quals & kQualVolatile) ? "V" : "", count, S(code));
     Str ti = Str{reinterpret_cast<const char*>(a->base) + ti_at, arena_pos(a) - ti_at};
     text_at = arena_pos(a);
-    putf(a, "$\"%.*s\" = comdat any\n\n@\"%.*s\" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 %u, ", S(ti), S(ti),
+    record_begin(a, ti, own);
+    putf(a, "unnamed_addr constant { i32, i32, i32, i32 } { i32 %u, ",
          ((pointee_quals & kQualConst) ? 1u : 0u) | ((pointee_quals & kQualVolatile) ? 2u : 0u));
     if (destructor.len != 0) {
         put_rva(a, destructor);
@@ -42716,7 +42820,8 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
     }
     put(a, str_lit(", i32 0, "));
     put_rva(a, cta);
-    put(a, str_lit(" }, section \".xdata\", comdat\n\n"));
+    put(a, str_lit(" }, section \".xdata\""));
+    record_end(a, own);
     eh_define(m, ti, Str{reinterpret_cast<const char*>(a->base) + text_at, arena_pos(a) - text_at});
     *made_out = type;
     *size_out = size;

@@ -473,7 +473,7 @@ L0:
 
 $"?add@S@@QEAAHH@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?twice@<unnamed-type-two>@?1??of_a_local@@YAHXZ@QEAAHXZ"(ptr %this) comdat {
+define internal i32 @"?twice@<unnamed-type-two>@?1??of_a_local@@YAHXZ@QEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -483,8 +483,6 @@ L0:
   %t3 = mul nsw i32 %t2, 2
   ret i32 %t3
 }
-
-$"?twice@<unnamed-type-two>@?1??of_a_local@@YAHXZ@QEAAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?sum@Named@@QEBAHXZ"(ptr %this) comdat {
 L0:

@@ -11,13 +11,13 @@ target triple = "x86_64-pc-windows-msvc"
 
 $"?Shared@@3V<lambda_1>@0@A" = comdat any
 
-@"?Unnamed@@3U<unnamed-type-Unnamed>@?A0x74C3D617@@A" = dso_local global [4 x i8] c"\05\00\00\00", align 4
+@"?Unnamed@@3U<unnamed-type-Unnamed>@?A0x74C3D617@@A" = internal global [4 x i8] c"\05\00\00\00", align 4
 
 @"?Deep@inner@@3V<lambda_1>@0?A0x74C3D617@1@A" = internal global [1 x i8] zeroinitializer, align 1
 
-@"?state@@3W4<unnamed-type-state>@?A0x74C3D617@@A" = dso_local global i32 0, align 4
+@"?state@@3W4<unnamed-type-state>@?A0x74C3D617@@A" = internal global i32 0, align 4
 
-@"?pointer@inner@@3PEAW4<unnamed-type-pointer>@?A0x74C3D617@1@EA" = dso_local global ptr null, align 8
+@"?pointer@inner@@3PEAW4<unnamed-type-pointer>@?A0x74C3D617@1@EA" = internal global ptr null, align 8
 
 @"?holder@@3UHolder@@A" = dso_local global [4 x i8] zeroinitializer, align 4
 
@@ -419,14 +419,12 @@ L0:
 
 $"?in_inline@@YAHXZ" = comdat any
 
-define linkonce_odr dso_local void @"?takes@@YAXW4<unnamed-type-state>@?A0x74C3D617@@@Z"(i32 %a0) comdat {
+define internal void @"?takes@@YAXW4<unnamed-type-state>@?A0x74C3D617@@@Z"(i32 %a0) {
 L0:
   %v72 = alloca i32, align 4
   store i32 %a0, ptr %v72, align 4
   ret void
 }
-
-$"?takes@@YAXW4<unnamed-type-state>@?A0x74C3D617@@@Z" = comdat any
 
 define internal i32 @"??$one@H@@YAHH@Z"(i32 %a0) {
 L0:
@@ -491,9 +489,7 @@ $"??$call@V<lambda_1>@?1??in_inline@@YAHXZ@@@YAHV<lambda_1>@?1??in_inline@@YAHXZ
 
 declare void @_CxxThrowException(ptr, ptr)
 
-$"?count@?$Hold@U<unnamed-type-Unnamed>@?A0x74C3D617@@@@2HA" = comdat any
-
-@"?count@?$Hold@U<unnamed-type-Unnamed>@?A0x74C3D617@@@@2HA" = linkonce_odr dso_local global [4 x i8] c"\02\00\00\00", comdat, align 4
+@"?count@?$Hold@U<unnamed-type-Unnamed>@?A0x74C3D617@@@@2HA" = internal global [4 x i8] c"\02\00\00\00", align 4
 
 @"??$variable@H@?A0x74C3D617@@3HA" = internal global [4 x i8] c"\04\00\00\00", align 4
 
@@ -555,21 +551,13 @@ $"?calls@?1???$call@V<lambda_1>@Member@Class@@@@YAHV<lambda_1>@Member@Class@@@Z@
 
 @"??_7type_info@@6B@" = external constant ptr
 
-$"??_R0?AU<unnamed-type-Unnamed>@?A0x74C3D617@@@8" = comdat any
+@"??_R0?AU<unnamed-type-Unnamed>@?A0x74C3D617@@@8" = internal global { ptr, ptr, [29 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [29 x i8] c".?AU<unnamed-type-Unnamed>@@\00" }
 
-@"??_R0?AU<unnamed-type-Unnamed>@?A0x74C3D617@@@8" = linkonce_odr global { ptr, ptr, [29 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [29 x i8] c".?AU<unnamed-type-Unnamed>@@\00" }, comdat
+@"_CT??_R0?AU<unnamed-type-Unnamed>@?A0x74C3D617@@@84" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU<unnamed-type-Unnamed>@?A0x74C3D617@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata"
 
-$"_CT??_R0?AU<unnamed-type-Unnamed>@?A0x74C3D617@@@84" = comdat any
+@"_CTA1?AU<unnamed-type-Unnamed>@?A0x74C3D617@@" = internal unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU<unnamed-type-Unnamed>@?A0x74C3D617@@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CT??_R0?AU<unnamed-type-Unnamed>@?A0x74C3D617@@@84" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU<unnamed-type-Unnamed>@?A0x74C3D617@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata", comdat
-
-$"_CTA1?AU<unnamed-type-Unnamed>@?A0x74C3D617@@" = comdat any
-
-@"_CTA1?AU<unnamed-type-Unnamed>@?A0x74C3D617@@" = linkonce_odr unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU<unnamed-type-Unnamed>@?A0x74C3D617@@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
-
-$"_TI1?AU<unnamed-type-Unnamed>@?A0x74C3D617@@" = comdat any
-
-@"_TI1?AU<unnamed-type-Unnamed>@?A0x74C3D617@@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AU<unnamed-type-Unnamed>@?A0x74C3D617@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_TI1?AU<unnamed-type-Unnamed>@?A0x74C3D617@@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AU<unnamed-type-Unnamed>@?A0x74C3D617@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
 $"?count@?$Hold@PEAUL@?1??in_inline@@YAHXZ@@@2HA" = comdat any
 

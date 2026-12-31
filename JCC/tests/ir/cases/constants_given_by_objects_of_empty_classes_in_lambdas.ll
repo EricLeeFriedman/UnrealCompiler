@@ -348,13 +348,11 @@ L0:
   ret i32 %t0
 }
 
-define linkonce_odr dso_local i32 @"?f@L@?1??bx5@@YAHXZ@SAHXZ"() comdat {
+define internal i32 @"?f@L@?1??bx5@@YAHXZ@SAHXZ"() {
 L0:
   %t0 = add nsw i32 1, 1
   ret i32 %t0
 }
-
-$"?f@L@?1??bx5@@YAHXZ@SAHXZ" = comdat any
 
 define internal void @"?part0@@YAXXZ"() {
 L0:

@@ -70,7 +70,7 @@ L3:
   ret i32 %t11
 }
 
-define linkonce_odr dso_local i32 @"?f@M@?1??run@@YAHXZ@QEAAHPEBD@Z"(ptr %this, ptr %a0) comdat {
+define internal i32 @"?f@M@?1??run@@YAHXZ@QEAAHPEBD@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v44 = alloca ptr, align 8
@@ -85,8 +85,6 @@ L0:
   %t6 = add nsw i32 %t4, %t5
   ret i32 %t6
 }
-
-$"?f@M@?1??run@@YAHXZ@QEAAHPEBD@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [4 x i8] c"run\00", align 1
 

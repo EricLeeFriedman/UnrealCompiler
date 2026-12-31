@@ -2228,7 +2228,6 @@ CodeGenCXX/reference-temporary-ms.cpp
 CodeGenCXX/regcall.cpp
 CodeGenCXX/regcall4.cpp
 CodeGenCXX/regparm.cpp
-CodeGenCXX/reinterpret-cast.cpp
 CodeGenCXX/rtti-fundamental.cpp
 CodeGenCXX/rtti-hidden.cpp
 CodeGenCXX/rtti-layout.cpp

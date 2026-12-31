@@ -226,7 +226,7 @@ C_STD = {"89": None, "90": None, "99": "199901L", "9x": "199901L", "11": "201112
 
 # Warnings that are on in clang without a flag, or that its driver turns on: jcc-frontend starts with all of them off.
 CLANG_DEFAULT_WARNINGS = [
-    "-Wparentheses-equality", "-Woverloaded-shift-op-parentheses", "-Wreorder", "-Wpointer-bool-conversion",
+    "-Wparentheses", "-Wno-logical-op-parentheses", "-Wno-bitwise-op-parentheses", "-Wvla-cxx-extension", "-Wincompatible-library-redeclaration", "-Wstring-plus-char", "-Warray-compare", "-Wparentheses-equality", "-Woverloaded-shift-op-parentheses", "-Wreorder", "-Wpointer-bool-conversion",
     "-Wundefined-bool-conversion", "-Wconstant-conversion", "-Wliteral-conversion", "-Wconstant-logical-operand",
     "-Wexceptions", "-Wint-to-pointer-cast", "-Wpointer-to-int-cast", "-Wunknown-attributes",
     "-Wcall-to-pure-virtual-from-ctor-dtor", "-Wnull-dereference", "-Wunsequenced", "-Wxor-used-as-pow",
@@ -414,6 +414,7 @@ def single_source_includes(args, path):
 
 # Programs whose output says nothing about the compiler.
 SINGLE_SOURCE_NOT_COUNTED = {
+    "CodeGenCXX/reinterpret-cast.cpp": "needs an 8-byte long (REQUIRES: LP64): clang for Windows rejects a std::nullptr_t read as one of 4 bytes",
     "Benchmarks/Misc/flops.c": "not a test of the compiler: it runs as many loops as fit in a time, and prints the sign of a rounding error",
     "UnitTests/Integer/sign.c": "not a test of the compiler: with no argument it uses a number (num) that it never sets, and what it prints is computed from it",
     "UnitTests/Integer/trunc.c": "not a test of the compiler: with no argument it uses a number (num) that it never sets, and what it prints is computed from it",
@@ -824,13 +825,32 @@ DIRECTIVE = re.compile(r"\b([\w-]+?)-(error|warning|note|remark)(-re)?(?:@([+-]?
 CHECKED = ("error", "warning")  # notes and wording are not compared yet
 
 
+# A comment, or what may hold "//" and is none: a raw string, a string, a number with digit separators, a character.
+COMMENT_OR_LITERAL = re.compile(r'R"([^()\\\s]{0,16})\(.*?\)\1"|(//(?:[^\n]*\\[ \t\r]*\n)*[^\n]*|/\*.*?(?:\*/|\Z))'
+                                r'|"(?:\\.|[^"\\\n])*"|\b\d[\w\'.]*|\'(?:\\.|[^\'\\\n])*\'', re.S)
+
+
+def comment_lines(text):
+    """{line: the first line of its comment} for the later lines of a comment that a backslash at a line's end runs through.
+    clang joins those lines before it reads the directives, and every one of them counts as given on the first."""
+    found = {}
+    for m in COMMENT_OR_LITERAL.finditer(text):
+        comment = m.group(2)
+        if comment and re.search(r"\\[ \t\r]*\n", comment):
+            first = text.count("\n", 0, m.start()) + 1
+            found.update((line, first) for line in range(first + 1, first + comment.count("\n") + 1))
+    return found
+
+
 def expected_diagnostics(text, prefixes, skipped=frozenset()):
     """({(severity, line of the main file): count}, whether some are expected in another file or anywhere).
     `skipped`: the lines of blocks this run does not compile, whose comments clang does not read."""
     found, elsewhere = collections.Counter(), False
+    joined = comment_lines(text)
     for number, line in enumerate(text.splitlines(), 1):
         if number in skipped:
             continue
+        number = joined.get(number, number)
         for m in DIRECTIVE.finditer(line):
             if m.group(1) not in prefixes or m.group(2) not in CHECKED:
                 continue
@@ -849,12 +869,13 @@ def expected_diagnostics(text, prefixes, skipped=frozenset()):
 def labelled_diagnostics(text, prefixes):
     """{(severity, line of the main file)} of what is expected at a label, "expected-error@#CALL {{...}}", which stands in a comment on
     the line it is given on. One of these is not missed where we do not give it, but it is not unexpected where we do."""
-    labels = {m.group(1): number for number, line in enumerate(text.splitlines(), 1) for m in re.finditer(r"//.*?(?<!@)#([\w.-]+)", line)}
+    joined = comment_lines(text)
+    labels = {m.group(1): joined.get(number, number) for number, line in enumerate(text.splitlines(), 1) for m in re.finditer(r"//.*?(?<!@)#([\w.-]+)", line)}
     found = {(m.group(2), labels[m.group(3)]) for m in re.finditer(r"([\w-]+?)-(error|warning)(?:-re)?@#([\w.-]+)", text)
              if m.group(1) in prefixes and m.group(3) in labels}
     # "expected-error 0-1 {{...}}": may be given here, and need not be.
     for number, line in enumerate(text.splitlines(), 1):
-        found.update((m.group(2), number) for m in re.finditer(r"\b([\w-]+?)-(error|warning)(?:-re)?\s+0-\d+\s*\{\{", line) if m.group(1) in prefixes)
+        found.update((m.group(2), joined.get(number, number)) for m in re.finditer(r"\b([\w-]+?)-(error|warning)(?:-re)?\s+0-\d+\s*\{\{", line) if m.group(1) in prefixes)
     return found
 
 
@@ -942,6 +963,7 @@ OTHER_ABI = {
 
 # clang's tests that are not counted as valid programs for another reason, each with it. (Their expected errors still are looked at.)
 NOT_COUNTED = {
+    "CodeGenCXX/reinterpret-cast.cpp": "needs an 8-byte long (REQUIRES: LP64): clang for Windows rejects a std::nullptr_t read as one of 4 bytes",
     "Layout/no-unique-address.cpp": "a Linux target's sizes: [[no_unique_address]] is ignored for Windows, where clang says its static_asserts are false too",
     "CodeGenCXX/sanitize-dtor-zero-size-field.cpp": "sizes of a Linux target with [[no_unique_address]]: clang says its static_asserts are false for Windows too",
     "Preprocessor/cxx_true.cpp": "a file for the preprocessor alone (-E): what it leaves is no C++, which clang says too",
@@ -1078,6 +1100,8 @@ def run_verify_test(args, relative):
             # (Deprecated in C++20: not said of a run of an earlier standard, nor of clang -cc1's default, C++17.)
             if not re.search(r"-std=(c|gnu)\+\+(20|2a|23|2b|26|2c)\b", run):
                 warn_flags.remove("-Wdeprecated-volatile")
+            if re.search(r"\s-f(freestanding|no-builtin)", run):  # (the library's functions are the program's own then)
+                warn_flags.remove("-Wincompatible-library-redeclaration")
             # (A test run without -fms-compatibility wants the standard's errors.)
             if "-fms-compatibility" not in run:
                 warn_flags.append("--strict")
@@ -2029,6 +2053,8 @@ LIBCXX_NOT_COUNTED_LIKE = (
     (r"libcxx/type_traits/(datasizeof|is_trivially_comparable)\.compile\.pass\.cpp|std/depr/depr\.c\.headers/stdint_h\.pass\.cpp"
      r"|std/language\.support/cstdint/cstdint\.syn/cstdint\.pass\.cpp",
      "needs sizeof(std::int64_t) == 8, but the machine's C library says long for it: 4 bytes here"),
+    (r"std/utilities/format/format\.formatter/format\.formatter\.spec/formatter\.pointer\.pass\.cpp",
+     "reads a std::nullptr_t as a std::uintptr_t, which the machine's C library makes a long: 4 bytes here, too small for a pointer"),
 )
 # What the harness makes of the machine: not Windows, as libc++'s own configuration reads it.
 LIBCXX_PREDEFINES = """#undef _MSC_VER

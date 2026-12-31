@@ -1003,8 +1003,8 @@ TEST(sema_warns_of_locals_in_templates_but_not_of_a_condition_variable) {
         "template <class T> void t() { auto l = [] { int y; int z; z = 1; }; struct Z { void m() { int w; } }; }\n"
         "struct M { void m() { int z; int y; y = 1;\n#pragma unused(z, y)\n} };\n"
         "struct S { void f() { if (int* p = g()) {} else if (int* q = g()) {} while (int* r = g()) {} } };\n";
-    // (As clang: a template's local whose type no parameter is in, x and w. "y" is named by the pragma below.)
-    CHECK_EQ(told(text, kWarnUnusedVariable, DiagCode::UnusedVariable), 2u);
+    // (As clang: a template's local whose type no parameter is in, x, w and the two lambdas' y. The pragma below is another function's.)
+    CHECK_EQ(told(text, kWarnUnusedVariable, DiagCode::UnusedVariable), 4u);
     CHECK_EQ(told(text, kWarnUnusedButSetVariable, DiagCode::UnusedButSetVariable), 0u);
 }
 

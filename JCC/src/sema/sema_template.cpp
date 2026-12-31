@@ -12991,6 +12991,20 @@ void check_template_declaration(Sema* s, u32 decl) {
             }
         }
     }
+    // ("template <class T = int> friend void f();", [temp.param]/12: only a friend's definition may give one.)
+    // (Read again: what is asked above may have moved the list of declarations.)
+    if (const Decl now = p->decls.data[decl]; now.kind == DeclKind::FunctionTemplate && now.target != 0 && now.target < p->decls.count && p->decls.data[now.target].kind == DeclKind::Function) {
+        const u32 flags = now.flags | p->decls.data[now.target].flags;
+        if ((flags & kDeclFriend) && !(flags & kDeclDefinition)) {
+            u32 params[64];  // plain-data-ok: template_params fills what it counts
+            const u32 n = template_params(s, decl, params, 64);
+            for (u32 i = 0; i < n && i < 64; ++i) {
+                if (!parameter_has_default(s, params[i])) continue;
+                sema_report(s, p->decls.data[params[i]].tok, DiagSeverity::Error, DiagCode::FriendTemplateDefault);
+                break;
+            }
+        }
+    }
     if (d.flags & kDeclFriend) return;
     if (d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Class && has_specifier(s, decl, Kw::static_)) {
         // (Nor may a class inside an unnamed one have one.)

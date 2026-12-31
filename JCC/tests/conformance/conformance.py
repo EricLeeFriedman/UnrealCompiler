@@ -2022,6 +2022,7 @@ LIBCXX_NOT_COUNTED = (
     ("time/time.zone/time.zone.db/rules.pass.cpp", "includes a private header (tzdb/*) the harness does not put on the path"),
     ("time/time.zone/time.zone.db/zones.pass.cpp", "includes a private header (tzdb/*) the harness does not put on the path"),
     ("vector/exception_safety_exceptions_disabled.pass.cpp", "needs -fno-exceptions, which the harness does not model"),
+    ("path.nonmember/path.io.unicode_bug.pass.cpp", "is an error in clang too (XFAIL: *): std::quoted of char16_t asks for a facet with no id"),
     ("coroutine.handle.noop/noop_coroutine.pass.cpp", "needs a coroutine runtime the harness does not model"),
     ("pairs.pair/assign_pair_cxx03.pass.cpp", "tests the C++03 emulation mode, which the harness does not model"),
     ("charconv.msvc/test.pass.cpp", "bit_cast<double>(uint64_t) needs sizeof(uint64_t) == 8, but the machine's C library says unsigned long for uint64_t and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),

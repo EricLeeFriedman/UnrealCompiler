@@ -11,3 +11,8 @@ int i = 0b'1010;  // error
 double j = 0.1z;  // error
 double k = 1.0uz;  // error
 double l = 1.0ll;  // error
+struct Micro {
+    long double n;
+};
+constexpr Micro operator""us(long double n) { return Micro{n}; }
+Micro m = 867.0us;

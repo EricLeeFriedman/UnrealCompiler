@@ -1235,6 +1235,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AmbiguousSpecialization: return "two partial specializations of the class template match, neither more specialized than the other";
         case DiagCode::AmbiguousReference: return "a name that is in two namespaces that using-directives make visible here";
         case DiagCode::MemberInTwoBases: return "a member of this name is in two base classes of the object's class";
+        case DiagCode::OperatorInTwoBases:
+            return "the operator function this looks for is in two base classes of the operand's class";
         case DiagCode::JumpOutsideLoop: return "break or continue is not in a loop (or a switch, for break)";
         case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
         case DiagCode::TypeTraitArguments: return "this type trait does not take that number of operands";

@@ -3117,6 +3117,7 @@ QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
 }  // namespace
 
 bool typed_arguments(Typer* t, u32 arg, Expr* args, u32* argc, u32 depth);
+static void offer_given_assignments(Typer* t, u32 node, Expr* arg);
 
 // "auto Args = {a, b...};": its type, a std::initializer_list of the first element's type; 0
 // if it is not one.
@@ -7779,6 +7780,43 @@ Expr member_operator(Sema* s, Entity cls, u32 quals, u8 category, u32 name, u32 
     return call_result(s, fn, inst);
 }
 
+// How many operator== functions, declared or given by a defaulted operator<=>, the lookup in the class `type` finds, each in another object of
+// a base. 0 where that is not told, with virtual bases for one.
+static u32 equalities_in_bases(Sema* s, QualType type, u32 depth) {
+    const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 16 || c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why) || def == 0) return 0;
+    if (s->p->names.find((u64{s->p->decls.data[def].own_scope} << 32) | (kNameOperatorTok + static_cast<u32>(Tok::EqualEqual))) != nullptr) return 1;
+    if (base_given_equality(s, type, 1) == type) return 1;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    u32 found = 0;
+    for (u32 i = 0; class_bases(s, def, env, &bases, &count, &why) && i < count; ++i) {  // (read again: asking may move the list)
+        if (bases[i].is_virtual || bases[i].decl == 0) return 0;
+        found += equalities_in_bases(s, type_record(s, bases[i].decl, bases[i].inst), depth + 1);
+    }
+    return found;
+}
+
+// Whether the lookup of an operator in the class `type` finds it in two of its bases, no one function set: the expression at `tok` is an error
+// then, whatever its operands and whichever other functions could take them.
+bool operator_in_two_bases(Typer* t, u32 name, QualType type, u32 tok) {
+    Sema* s = t->s;
+    if (type == 0 || is_unresolved(s, type) || s->p->lang_c || !(t->judging || typed_for_code(t))) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record) return false;
+    // (A defaulted operator<=> gives its class an operator== too.)
+    const bool given = name == kNameOperatorTok + static_cast<u32>(Tok::EqualEqual) && base_given_equality(s, canonical(s, type) & ~kQualMask, 1) != 0;
+    if (given ? equalities_in_bases(s, canonical(s, type) & ~kQualMask, 0) < 2 : !member_in_unrelated_bases(s, c.a, c.d, name)) return false;
+    if (t->judging)
+        t->invalid = true;
+    else if (tok != 0)
+        sema_report(s, tok, DiagSeverity::Error, DiagCode::OperatorInTwoBases);
+    return true;
+}
+
 // The class an object expression is, for member access: through "->" its pointee.
 bool object_class(Typer* t, u32 node, bool arrow, Entity* cls, u32* quals, u8* category, u32 depth) {
     Sema* s = t->s;
@@ -7791,6 +7829,7 @@ bool object_class(Typer* t, u32 node, bool arrow, Entity* cls, u32* quals, u8* c
         for (u32 steps = 0; canonical_type(s, type).kind == TypeKind::Record; ++steps) {
             const Type c = canonical_type(s, type);
             if (steps == 8) return false;
+            if (operator_in_two_bases(t, kNameOperatorTok + static_cast<u32>(Tok::Arrow), type, s->p->nodes.data[node].tok)) return false;
             Expr next = member_operator(s, Entity{c.a, c.d}, qt_quals(canonical(s, type)), *category, kNameOperatorTok + static_cast<u32>(Tok::Arrow), 0);
             if (next.type == 0) return false;
             if (t->judging) {
@@ -10509,6 +10548,7 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         return of_declared(s, *result, false);
     }
     if (c.kind == TypeKind::Record) {
+        if (operator_in_two_bases(t, kNameOperatorCall, object.type, s->p->nodes.data[callee].tok)) return unknown();
         CallCandidates candidates = {};
         add_call_candidates(s, Entity{c.a, c.d}, 0, &candidates);
         if (candidates.closures != 0) return call_closure_bases(t, call, callee, argc, depth, candidates, object);
@@ -13213,7 +13253,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             list_unsure = list_unsure || strings_untold(p, w.node);
             return list;
         }
-        if (w.use == 0) return type_expr(t, w.node, depth + 1);
+        if (w.use == 0) {
+            Expr one = type_expr(t, w.node, depth + 1);
+            offer_given_assignments(t, w.node, &one);
+            return one;
+        }
         u32 before = body_pack_begin(t, uses[w.use - 1], w.element);
         Expr typed = type_expr(t, w.node, depth + 1);
         body_pack_end(t, uses[w.use - 1], before);
@@ -15947,6 +15991,18 @@ QualType base_given_equality(Sema* s, QualType type, u32 depth) {
 namespace {
 
 Expr operator_expr(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
+    if (op != Tok::Equal) {  // (a class has an operator= of its own)
+        // ("a == b" looks for one in the class of b too, and "a != b" and "a < b" for an operator== and an operator<=>.)
+        const bool turned = count == 2 && !t->s->p->before_cxx20;
+        const Tok by = op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual ? Tok::Spaceship
+                       : op == Tok::ExclaimEqual                                                                ? Tok::EqualEqual
+                                                                                                                : op;
+        bool twice = operator_in_two_bases(t, name, operands[0].type, t->op_tok);
+        if (turned && !twice && by != op) twice = operator_in_two_bases(t, kNameOperatorTok + static_cast<u32>(by), operands[0].type, t->op_tok);
+        if (turned && !twice && (by == Tok::EqualEqual || by == Tok::Spaceship))
+            twice = operator_in_two_bases(t, kNameOperatorTok + static_cast<u32>(by), operands[1].type, t->op_tok);
+        if (twice) return unknown();
+    }
     const Expr result = operator_chosen(t, op, name, operands, count, rewritten);
     // (Of "=", the function is chosen by who asked.)
     if (t->op_key == 0 || op == Tok::Equal || !as_written(t)) return result;
@@ -24360,6 +24416,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
                 }
             }
+            if (oc.kind == TypeKind::Record && operator_in_two_bases(t, kNameOperatorSubscript, object.type, n.tok)) return unknown();
             if (oc.kind == TypeKind::Record && index.type == 0 && !t->in_template && p->nodes.data[index_node].kind == NodeKind::InitList) {
                 // "m[{a, b}]": the operator[] the list makes an argument for (fTetWild's
                 // "map_edge_to_intersecting_point[{{v1_id, v2_id}}]").
@@ -31265,6 +31322,52 @@ u32 expr_operator_name(Sema* s, u32 tok) { return operator_name_at(s, tok); }
 Builtin expr_promoted(Sema* s, const Expr& e) { return promoted(s, e); }
 bool expr_is_scoped_enum(Sema* s, const Type& c) { return is_scoped_enum(s, c); }
 
+// "&C::operator=" as the argument `arg`, where C declares no assignment, or one that takes no C: a name of that and of the copy assignment C
+// is given, and of the move assignment where it has one, for the parameter to pick from.
+static void offer_given_assignments(Typer* t, u32 node, Expr* arg) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (arg->address_set != 0 || (arg->type != 0 && (is_unresolved(s, arg->type) || canonical_type(s, arg->type).kind != TypeKind::MemberPointer)))
+        return;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    if (p->nodes.data[node].kind != NodeKind::Unary || static_cast<Tok>(p->nodes.data[node].op) != Tok::Amp || p->nodes.data[node].first == 0) return;
+    const Node name = p->nodes.data[p->nodes.data[node].first];
+    if (name.kind != NodeKind::Name || kw_at(s, name.tok) != Kw::operator_ || !tok_is(s, name.tok + 1, Tok::Equal)) return;
+    if (name.extra == 0 || name.tok < name.extra + 2 || !tok_is(s, name.tok - 1, Tok::ColonColon)) return;
+    QualType self = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, name.extra, name.tok - 1, t->env, &self, &is_namespace, &why) || is_namespace || self == 0 || is_unresolved(s, self))
+        return;
+    self = canonical(s, self) & ~kQualMask;
+    bool declares = false;
+    bool can_move = false;
+    bool templates = false;
+    if (!assignment_members(s, self, &declares, &can_move, &templates) || declares) return;
+    // (One of a base that C does not bring in is hidden. Templates among those it declares are left to the caller.)
+    QualType offered[10] = {};
+    u32 count = 0;
+    if (templates && arg->type != 0) {
+        offered[count++] = canonical(s, arg->type);
+    } else if (templates) {
+        u32 member = 0;
+        u32 member_inst = 0;
+        u32 fns[8] = {};
+        u32 insts[8] = {};
+        if (!resolve_set(t, name, &member, &member_inst) || !member_overloads(s, member, member_inst, fns, insts, offered, &count)) return;
+    }
+    for (u32 i = 0; i < (can_move ? 2u : 1u); ++i) {
+        const QualType taken = type_reference(s, i == 0 ? self | kQualConst : self, i != 0);
+        offered[count++] = type_member_pointer(s, type_function(s, type_reference(s, self, false), &taken, 1, 0), self);
+    }
+    *arg = prvalue(offered[0]);
+    arg->address_set = kFunctionSet;
+    arg->takes_address = true;
+    arg->address_inst = s->type_lists.count;
+    s->type_lists.push(count);
+    for (u32 i = 0; i < count; ++i) s->type_lists.push(offered[i]);
+}
+
 // The argument at `arg`, typed and added to `args`: one, or for "pattern..." one for each
 // element of the packs the pattern names. False if one has no type or there are too many.
 bool typed_arguments(Typer* t, u32 arg, Expr* args, u32* argc, u32 depth) {
@@ -31272,6 +31375,7 @@ bool typed_arguments(Typer* t, u32 arg, Expr* args, u32* argc, u32 depth) {
     if (p->nodes.data[arg].kind != NodeKind::Pack) {
         if (*argc == kMaxCallArgs) return false;
         args[*argc] = type_expr(t, arg, depth + 1);
+        offer_given_assignments(t, arg, &args[*argc]);
         return args[(*argc)++].type != 0;
     }
     PackUse use = {};
@@ -31770,6 +31874,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             copy_init = true;
         } else {
             Expr value = type_expr(t, init, depth + 1);
+            offer_given_assignments(t, init, &value);
             u32 set_name = 0;
             u32 set_fns[8] = {};
             u32 set_insts[8] = {};
@@ -31895,6 +32000,12 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 }
             }
             if (kind != NodeKind::Pack && set_total < 3 && argc < kMaxCallArgs && type_expr(t, arg, depth + 1).type == 0) {
+                Expr assignments = {};
+                offer_given_assignments(t, arg, &assignments);
+                if (assignments.type != 0) {
+                    args[argc++] = assignments;
+                    continue;
+                }
                 FunctionSet& set = sets[set_total];
                 if (argument_function_set(t, arg, &set.name, set.fns, set.insts, set.pointers, &set.count)) {
                     set.at = argc;
@@ -35838,7 +35949,10 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
     auto spelled = [&](QualType one, QualType plain) {
         if (one == 0 || is_unresolved(s, one)) return plain;
         const QualType whole = canonical(s, one);
-        if ((whole & kQualConst) && canonical_type(s, whole).kind == TypeKind::Pointer) return plain;
+        if ((whole & kQualConst) && canonical_type(s, whole).kind == TypeKind::Pointer) {
+            // (By its own names still, "I *" of "I a[]".)
+            return canonical(s, one & ~u32{kQualConst}) == plain ? one & ~u32{kQualConst} : plain;
+        }
         char as_one[kPrintedType];  // plain-data-ok: filled up to `len`
         const u32 len = sema_print_type_cxx(s, one, as_one, sizeof(as_one));
         // (A function type in a template's arguments prints without clang's space, "TFunction<void(int)>".)
@@ -35895,7 +36009,7 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
         if (placeholder.len != 0) {
             put(placeholder);
         } else {
-            put_type(conversion ? canonical(s, conversion_target(s, fn, 0)) : as_spelled ? spelled(written.a, ft.a) : ft.a);
+            put_type(conversion ? spelled(conversion_target(s, fn, 0), canonical(s, conversion_target(s, fn, 0))) : as_spelled ? spelled(written.a, ft.a) : ft.a);
         }
         const char last = arena->pos != start ? static_cast<char>(arena->base[arena->pos - 1]) : 0;
         if (result_why == Why::Decltype) put(str_lit("(auto)"));

@@ -8995,24 +8995,27 @@ static bool given_assignment_pointer(Emit* e, u32 node, QualType target, Val* ou
     const Type taken = canonical_type(s, s->type_lists.data[assigned.b]);
     if ((taken.kind != TypeKind::LValueRef && taken.kind != TypeKind::RValueRef) || (canonical(s, taken.a) & ~kQualMask) != (canonical(s, mc.b) & ~kQualMask)) return false;
     while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
-    // ("static_cast<D& (D::*)(const D&)>(&D::operator=)": the cast says the type it is given to.)
+    // ("static_cast<M>(&D::operator=)", "(M)&D::operator=", "M(&D::operator=)", "M{&D::operator=}": the cast says the type it is given to.)
     const Node& cast = p->nodes.data[node];
-    if (cast.kind == NodeKind::NamedCast && kw_at(s, cast.tok) == Kw::static_cast_ && cast.first != 0 && p->nodes.data[cast.first].next != 0) {
+    const bool casts = (cast.kind == NodeKind::NamedCast && kw_at(s, cast.tok) == Kw::static_cast_) || cast.kind == NodeKind::CStyleCast ||
+                       cast.kind == NodeKind::Construct;
+    if (casts && cast.first != 0 && p->nodes.data[cast.first].next != 0) {
         node = p->nodes.data[cast.first].next;
+        if (p->nodes.data[node].next != 0) return false;
+        const Node& list = p->nodes.data[node];
+        if (list.kind == NodeKind::InitList && list.first != 0 && list.first == list.last) node = list.first;
         while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
     }
     if (p->nodes.data[node].kind != NodeKind::Unary || static_cast<Tok>(p->nodes.data[node].op) != Tok::Amp || p->nodes.data[node].first == 0) return false;
     const u32 named = p->nodes.data[node].first;
     const Node& n = p->nodes.data[named];
     if (n.kind != NodeKind::Name) return false;
-    u32 decl = 0;
-    u32 inst = 0;
-    if (body_name(&e->typer, named, &decl, &inst)) {
-        if (p->decls.data[decl].kind != DeclKind::Function || p->decls.data[decl].name != kNameOperatorTok + static_cast<u32>(Tok::Equal) || takes_own_class(s, decl, inst, mc.b)) return false;
-    } else {
-        // (None is declared, "&D::operator=" of a class and bases with no "operator=" of their own: D's, which it is given.)
-        if (n.extra == n.tok || kw_at(s, n.tok) != Kw::operator_ || tok_at(s, n.tok + 1).kind != Tok::Equal) return false;
-    }
+    if (n.extra == n.tok || kw_at(s, n.tok) != Kw::operator_ || tok_at(s, n.tok + 1).kind != Tok::Equal) return false;
+    // (Where D declares none that takes a D: templates, those of other types and what a using-declaration brings leave it its own.)
+    bool declares = false;
+    bool can_move = false;
+    bool others = false;
+    if (!assignment_members(s, mc.b, &declares, &can_move, &others) || declares) return false;
     const Str name = eh_special(e, canonical(s, mc.b) & ~kQualMask, taken.kind == TypeKind::RValueRef ? kSpecialMoveAssign : kSpecialCopyAssign, Str{}, true);
     if (e->why != nullptr) return false;
     if (name.len == 0) {
@@ -10105,6 +10108,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             // A constant that is a member function's address, "template <typename T> inline
             // constexpr auto CacheStoreFunctionFor = TCacheStoreFunctionFor<T>::Function;": that
             // member function's pointer (DerivedDataCacheReplay.cpp).
+            Val assignment = {};
+            if (given_assignment_pointer(e, p->decls.data[pattern].init, var_type, &assignment)) return assignment;
+            if (e->why != nullptr) return Val{};
             TArg given = {};
             if (function_address_to(s, p->decls.data[pattern].init, Env{var_inst, pattern}, canonical(s, var_c.a) & ~kQualMask, &given, 0) && given.reserved == kArgFunction &&
                 canonical_type(s, given.type).kind == TypeKind::MemberPointer) {
@@ -10788,6 +10794,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                            (closure_init(e, number_init) || canonical_type(s, body_expr(&e->typer, number_init).type).kind == TypeKind::Closure)) {
                     // (A lambda, or an object one made, "constexpr int (*F)(int) = L;".)
                     made = rvalue_for(e, number_init, declared & ~kQualMask);
+                } else if (number && given_assignment_pointer(e, number_init, declared & ~kQualMask, &made)) {
+                    // ("constexpr M a = &D::operator=;" of the assignment D is given: made so.)
                 } else if (number) {
                     // (Of several functions, "constexpr FP a = f;", the one of the variable's type.)
                     const bool several = sc.kind == kPointer && untyped_function(body_expr(&e->typer, number_init));
@@ -19160,8 +19168,9 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         // type too, "new bool(SharedPtr)".)
         // (Of a name several functions go by: the one of the type made.)
         const Expr first = body_expr(&e->typer, in.first);
-        const bool of_functions = untyped_function(first) && (sc.kind == kPointer || sc.kind == kMember);
-        Val given = of_functions ? rvalue_for(e, in.first, made, true) : expr(e, in.first);
+        const bool of_functions = untyped_function(first) && (sc.kind == kPointer || sc.kind == kMember || sc.kind == kPair);
+        Val given = {};
+        if (!given_assignment_pointer(e, in.first, made, &given)) given = of_functions ? rvalue_for(e, in.first, made, true) : expr(e, in.first);
         if (e->why == nullptr && given.is_lvalue && given.scalar.kind == kNone && canonical_type(s, given.type).kind == TypeKind::Record) {
             given = through_conversion_to(e, told_made(e, in.first, given), made, body_expr(&e->typer, in.first).category != kLvalue, true);
         } else if (given.is_lvalue) {
@@ -25245,7 +25254,11 @@ static Val expr_here(Emit* e, u32 node) {
         }
         case NodeKind::Call: return call_expr(e, node);
         case NodeKind::CStyleCast:
-        case NodeKind::NamedCast: return cast_expr(e, node);
+        case NodeKind::NamedCast: {
+            Val assignment = {};
+            if (given_assignment_pointer(e, node, body_expr(&e->typer, node).type, &assignment)) return assignment;
+            return e->why == nullptr ? cast_expr(e, node) : Val{};
+        }
         case NodeKind::Subscript: return subscript_expr(e, node);
         case NodeKind::String: return string_literal(e, node);
         case NodeKind::Typeid: return kw_at(s, n.tok) == Kw::typeid_ ? typeid_expr(e, node) : uuid_expr(e, node);
@@ -25303,6 +25316,7 @@ static Val expr_here(Emit* e, u32 node) {
                     zero.text = zero_text(s, typed.type, scalar);
                     return zero;
                 }
+                if (Val assignment = {}; !packed && given_assignment_pointer(e, node, typed.type, &assignment)) return assignment;
                 if (!packed && (scalar.kind == kPointer || scalar.kind == kBool || scalar.kind == kPair || scalar.kind == kMember)) {
                     // ("ThunkType(Lambda)": the function the lambda converts to.)
                     Expr from = body_expr(&e->typer, operand);
@@ -37161,6 +37175,8 @@ static void emit_variable_here(Module* m, u32 var) {
         const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
         for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
             if (x == var || p->decls.data[x].kind != DeclKind::Var || p->decls.data[x].scope != d.scope) continue;
+            // (An "extern int a[3];" after it gives it no bound, as clang has it.)
+            if (p->decls.data[x].tok > d.tok && p->decls.data[x].init == 0 && says_extern(s, x)) continue;
             const QualType declared = decl_type(s, x, 0);
             if (p->decls.data[x].init != 0 || (declared != 0 && !is_unresolved(s, declared) && !(canonical_type(s, declared).flags & kTypeIncomplete))) return;
         }

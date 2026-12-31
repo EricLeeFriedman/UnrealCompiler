@@ -20,7 +20,7 @@ def case(r):
         elif v < .3: glob.append(f'{r.choice(["thread_local ", "static volatile ", "volatile "])}{t} v{n} = {init(k)};')
         elif v < .4: decl.append(f'volatile {t} v{n} = {init(k)};')
         elif v < .55: decl.append(f'{t} o{n} = {init(k)}; {t}& v{n} = o{n};')
-        elif v < .7: decl.append(f'{t} a{n}[3] = {{{init(k)}, {init(k)}}}; {t}* p{n} = a{n} + 1;'); lv += [(f'a{n}[{r.randint(0, 2)}]', k, t), (f'p{n}[{r.choice(["-1", "0", "1"])}]', k, t)]; lv.append((f'*p{n}', k, t)); continue
+        elif v < .7: decl.append(f'{t} a{n}[3] = {{{init(k)}, {init(k)}}}; {t}* p{n} = a{n} + 1;'); lv += [(f'a{n}[{r.randint(0, 2)}]', k, t), (f'p{n}[{r.choice(["-1", "0", "1"])}]', k, t)]; lv.append((f'(*p{n})', k, t)); continue
         else: decl.append(f'{t} v{n} = {init(k)};')
         lv.append((f'v{n}', k, t))
     st = r.choice(['', 'static ', 'volatile ']); decl.append(f'{st}R r{{}}; {st}R* rp = &r; int {st if "vol" in st else ""}P::*pi = &P::i; {st if "vol" in st else ""}double R::*pd = &R::d; int {st if "vol" in st else ""}R::*pr = &R::k;')

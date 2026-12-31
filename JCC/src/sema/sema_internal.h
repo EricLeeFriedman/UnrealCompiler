@@ -270,8 +270,8 @@ bool matches_by_pack(Sema* s, u32 decl, u32 first, const TArg* binds, u32 count)
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
 bool function_ends_in_pack(Sema* s, u32 tmpl);
 // Whether the first `argc` parameters of function template `tmpl` name no parameter but its own: none of the class template it is a
-// member of.
-bool names_own_parameters_alone(Sema* s, u32 tmpl, u32 argc);
+// member of. (`beside`: another of the same class. A parameter that both have the same is no matter then, "h(const F<U>&, T)" of two friends.)
+bool names_own_parameters_alone(Sema* s, u32 tmpl, u32 argc, u32 beside = 0);
 // Whether function templates `a` and `b` look like two declarations of one template: in one
 // scope, with as many template parameters and function parameters, each one's parameter types
 // deducible from the other's, and no constraint on either. Two that a call finds both viable

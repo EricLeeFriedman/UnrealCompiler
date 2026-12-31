@@ -16,8 +16,8 @@ namespace uc::be {
 
 namespace {
 
-constexpr u32 MAX_PARTS = 64;             // of one slot; with more it stays in memory
-constexpr u64 MAX_COPY = 128;             // bytes a memcpy to or from a slot may have to be done piece by piece
+constexpr u32 MAX_PARTS = 256;             // of one slot; with more it stays in memory
+constexpr u64 MAX_COPY = 512;             // bytes a memcpy to or from a slot may have to be done piece by piece
 constexpr u32 MOST_LEFT_BY = 4;          // ways to a block that what they left in memory is looked at of
 constexpr u32 MOST_LEFT = 8;             // places in memory of which each way has left another value
 constexpr u32 MAX_KNOWN = 32;             // places in memory whose content is remembered
@@ -1019,6 +1019,62 @@ bool mask_first(Rebuild* r, u32 at) {
     return true;
 }
 
+// Some bits of one number, some of another and some that are always set, all joined.
+struct Masked {
+    Operand of[2];
+    u64 bits[2];
+    u64 set;
+    u32 count, ors;
+    u32 steps;  // values left to look at
+};
+
+// Adds the bits `wanted` of `o` to `all`; false when that is more than it can say.
+bool add_masked(const Rebuild* r, Masked* all, Operand o, TypeId t, u64 wanted) {
+    i64 v = 0;
+    if (int_value(r->m, o, t, &v)) {
+        all->set |= static_cast<u64>(v) & wanted;
+        return true;
+    }
+    if (all->steps == 0) return false;
+    all->steps--;
+    const Inst* x = is_value(o) ? &r->out->insts.data[op_payload(o) - 1] : nullptr;
+    if (x && x->op == OP_AND && int_value(r->m, x->b, t, &v)) return add_masked(r, all, x->a, t, wanted & static_cast<u64>(v));
+    if (x && x->op == OP_OR) {
+        all->ors++;
+        return add_masked(r, all, x->a, t, wanted) && add_masked(r, all, x->b, t, wanted);
+    }
+    u32 k = 0;
+    while (k < all->count && all->of[k] != o) k++;
+    if (k == 2) return false;
+    if (k == all->count) all->of[all->count++] = o;
+    all->bits[k] |= wanted;
+    return true;
+}
+
+// One bit-field after another copied from one number to another, the last instruction: all of them at once.
+bool join_masks(Rebuild* r, u32 at) {
+    Body* out = r->out;
+    Module* m = r->m;
+    const Inst joins = out->insts.data[at];
+    const TypeId t = joins.type;
+    const u32 bits = m->types.data[t].kind == TY_INT ? m->types.data[t].count : 0;
+    if (bits < 8 || bits > 64 || !is_value(joins.a) || !is_value(joins.b)) return false;
+    Masked all = {};
+    all.steps = 16;
+    if (!add_masked(r, &all, op_value(at + 1), t, mask_of(bits)) || all.ors < 2 || all.count == 0 || !opt_may(r->o, OPT_FOLD)) return false;
+    body_truncate(out, at);
+    r->sides.truncate(at);
+    const auto some = [&](u32 k) { return make(r, OP_AND, t, all.of[k], int_operand(m, t, static_cast<i64>(all.bits[k]))); };
+    Operand value = some(0);
+    if (all.count == 2) {
+        const Operand other = some(1);
+        if (all.set) value = make(r, OP_OR, t, value, other);
+        else put(r, make_inst(OP_OR, t, value, other));
+    }
+    if (all.set || all.count == 1) put(r, make_inst(OP_OR, t, value, int_operand(m, t, static_cast<i64>(all.set))));
+    return true;
+}
+
 bool named(const Module* m, u32 symbol, const char* prefix) {
     Str name = symbol_name(m, symbol);
     u64 n = strlen(prefix);
@@ -1385,7 +1441,7 @@ Operand settle(Rebuild* r, u32 at, u32 extra_before) {
     Operand value = 0;
     const u8 op = out->insts.data[at].op;
     if (opt_on(r->o, OPT_FOLD)) {
-        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && (compare_in_place(r, at) || use_low_bits(r, at))) || (op == OP_LSHR && count_ones(r, at)) || (op >= OP_SHL && op <= OP_ASHR && use_low_bits(r, at)) || (op == OP_AND && mask_first(r, at)) || (op == OP_ZEXT && widen_mask(r, at)) || ((op == OP_ZEXT || op == OP_SEXT) && widen_first(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
+        if (((op == OP_AND || op == OP_OR || op == OP_XOR) && join_bits(r, at)) || (op == OP_OR && join_masks(r, at)) || ((op == OP_OR || op == OP_ADD || op == OP_XOR || op == OP_TRUNC) && move_bits(r, at)) || (op == OP_ICMP && (compare_in_place(r, at) || use_low_bits(r, at))) || (op == OP_LSHR && count_ones(r, at)) || (op >= OP_SHL && op <= OP_ASHR && use_low_bits(r, at)) || (op == OP_AND && mask_first(r, at)) || (op == OP_ZEXT && widen_mask(r, at)) || ((op == OP_ZEXT || op == OP_SEXT) && widen_first(r, at)) || ((op == OP_AND || op == OP_OR) && join_tests(r, at))) at = out->insts.count - 1;
         for (u32 tries = 0; tries < 4 && !value; tries++) {
             Inst before = out->insts.data[at];
             value = fold_inst(r->o, out, &out->insts.data[at]);

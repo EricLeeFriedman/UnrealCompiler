@@ -558,6 +558,7 @@ bool intrinsic_ignores_arguments(u32 which) {
 }
 
 bool intrinsic_gives_argument(u32 which) { return entry_of(which).special == IN_SAME; }
+bool intrinsic_traps(u32 which) { return entry_of(which).special == IN_TRAP; }
 
 u8 intrinsic_lane_kind(u32 which) {
     const Entry e = entry_of(which);

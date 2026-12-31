@@ -655,6 +655,9 @@ Operand fold_int(Folder* f) {
                 *inst = make_inst(OP_AND, t, x->a, int_operand(m, t, static_cast<i64>(mask_of(bits) >> b)));
             } else if (inst->op == OP_SHL && x->op == OP_LSHR && x->b == inst->b) {
                 *inst = make_inst(OP_AND, t, x->a, int_operand(m, t, static_cast<i64>(mask_of(bits) << b)));
+            } else if (const Inst* y = inst->op == OP_SHL && x->op == OP_AND && int_value(m, x->b, t, &inner) ? made_by(f, x->a) : nullptr; y && y->op == OP_LSHR && y->b == inst->b) {
+                // (A bit-field that is copied to the same place in another number.)
+                *inst = make_inst(OP_AND, t, y->a, int_operand(m, t, extend(static_cast<u64>(inner) << b, bits)));
             } else if (inst->op == OP_LSHR && x->op == OP_SHL && int_value(m, x->b, t, &inner) && inner > 0 && inner < static_cast<i64>(bits) &&
                        bits_of(f, x->a, t, 0) >> (static_cast<i64>(bits) - inner) == 0) {
                 // (Nothing was shifted out.)

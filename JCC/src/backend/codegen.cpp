@@ -1517,7 +1517,12 @@ void gen_inst(FnCg* c, u32 i, const Inst& inst) {
             break;
         case OP_CONDBR: gen_condbr(c, inst); break;
         case OP_INDIRECTBR: gen_indirectbr(c, inst); break;
-        case OP_UNREACHABLE: ud2(&c->a); break;
+        case OP_UNREACHABLE: {
+            // (A trap is not followed by another.)
+            const Inst* before = i ? &c->insts[i - 1] : nullptr;
+            if (!before || before->op != OP_CALL || !intrinsic_traps(called_intrinsic(c, reinterpret_cast<const CallWords*>(c->extra + before->a)))) ud2(&c->a);
+            break;
+        }
         case OP_CATCHSWITCH: case OP_CATCHPAD: case OP_CLEANUPPAD: case OP_CATCHRET: case OP_CLEANUPRET: gen_eh_inst(c, i, inst); break;
         default: cg_fail(c, "an instruction of kind %u", inst.op); break;
     }

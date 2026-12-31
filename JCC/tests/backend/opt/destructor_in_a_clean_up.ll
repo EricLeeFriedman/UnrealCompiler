@@ -2,8 +2,8 @@
 ; A noexcept destructor is copied into a clean-up without its own pad, and the object it is of needs no place in memory.
 ; gone: call void @destroy
 ; gone: alloca
-; count 2: = cleanuppad
-; count 2: call void @release
+; count 1: = cleanuppad
+; count 1: call void @release
 target triple = "x86_64-pc-windows-msvc"
 @released = global i64 0
 @made = global ptr @make

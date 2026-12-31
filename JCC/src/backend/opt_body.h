@@ -59,6 +59,7 @@ struct FnInfo {
     u32 size;         // its instructions after its own optimization, but for those that make no code
     u32 group;        // of functions that call each other
     u32 slots;        // bytes of its stack slots
+    u32 calls;        // that it makes where it is not only seldom, but for those that do not return
     u8 inlinable;     // its body may be copied into a caller
     u8 always;        // and must be, where it can
     u8 hint;          // the programmer asked (`inline`)

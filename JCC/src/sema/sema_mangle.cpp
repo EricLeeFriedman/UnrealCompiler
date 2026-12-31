@@ -1974,9 +1974,9 @@ bool put_lambda_call(Mangler* m, u32 lambda, u32 inst, bool generic = false, u32
         inst = in.parent;
     } else {
         put(m, is_generic ? str_lit("??$?R<auto>@") : str_lit("??R"));
-        // (The instance of a body around it for one call's types is no part of its class: `bind` is.)
-        while (bind != 0 && inst != 0 && s->insts.data[inst].call_params != 0) inst = s->insts.data[inst].parent;
     }
+    // (The instance of a body around it for one call's types is no part of its class: `bind` is.)
+    while (bind != 0 && inst != 0 && s->insts.data[inst].call_params != 0) inst = s->insts.data[inst].parent;
     // (Its names and types are numbered with those around it, as clang's are, and the ones it
     // adds count after it: "?Visit@V@?1???R<lambda_0>@?0??0P@@UEAA_NPEB_W_N@Z@QEBA?A?<auto>@@XZ@UEAA_N01@Z".)
     u64 at = m->out->pos;

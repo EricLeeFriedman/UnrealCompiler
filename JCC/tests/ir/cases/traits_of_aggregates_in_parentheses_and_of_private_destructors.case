@@ -1,0 +1,123 @@
+// An unnamed bit-field takes no value, an anonymous union none given in parentheses; nothing is made that holds what cannot be ended.
+namespace t0 {
+struct C { int : 0; };
+constexpr bool v = __is_constructible(C, int);
+}
+namespace t1 {
+struct C { int : 3; };
+constexpr bool v = __is_constructible(C, int, int);
+}
+namespace t2 {
+struct C { int a; int : 3; };
+constexpr bool v = __is_constructible(C, int);
+}
+namespace t3 {
+struct C { int a; int : 3; };
+constexpr bool v = __is_constructible(C, int, int);
+}
+namespace t4 {
+struct C { int a; int : 3; int b; };
+constexpr bool v = __is_constructible(C, int, int);
+}
+namespace t5 {
+struct C { int a; int : 3; int b; };
+constexpr bool v = __is_constructible(C, int, int, int);
+}
+namespace t6 {
+struct C { int a; int : 3; int* b; };
+constexpr bool v = __is_constructible(C, int, int*);
+}
+namespace t7 {
+struct C { int a; int : 3; };
+constexpr bool v = __is_nothrow_constructible(C, int);
+}
+namespace t8 {
+struct C { int a; union { int b; float c; }; };
+constexpr bool v = __is_constructible(C, int);
+}
+namespace t9 {
+struct C { int a; union { int b; float c; }; };
+constexpr bool v = __is_nothrow_constructible(C, int);
+}
+namespace t10 {
+struct C { int a; union { int b; float c; }; };
+constexpr bool v = __is_constructible(C, int, int);
+}
+namespace t11 {
+struct C { int a; union { int b; float c; }; };
+constexpr bool v = __is_constructible(C, int, int, int);
+}
+namespace t12 {
+struct C { int a; struct { int b; float c; }; };
+constexpr bool v = __is_constructible(C, int);
+}
+namespace t13 {
+struct C { int a; struct { int b; float c; }; };
+constexpr bool v = __is_nothrow_constructible(C, int);
+}
+namespace t14 {
+struct C { int a; struct { int b; float c; }; };
+constexpr bool v = __is_constructible(C, int, int);
+}
+namespace t15 {
+struct C { int a; struct { }; };
+constexpr bool v = __is_constructible(C, int);
+}
+namespace t16 {
+struct C { int a; union { }; };
+constexpr bool v = __is_constructible(C, int);
+}
+namespace t17 {
+struct C { int a; struct { }; };
+constexpr bool v = __is_constructible(C, int, int);
+}
+namespace t18 {
+struct C { int a; }; struct D { C c; int k; };
+constexpr bool v = __is_constructible(D, C, int);
+}
+namespace t19 {
+struct A { private: ~A(); }; struct C { A a; ~C(); };
+constexpr bool v = __is_constructible(C, const C&);
+}
+namespace t20 {
+struct A { ~A() = delete; }; struct C { A a; ~C(); };
+constexpr bool v = __is_constructible(C, const C&);
+}
+namespace t21 {
+struct A { private: ~A(); }; struct C : A { ~C(); };
+constexpr bool v = __is_constructible(C, C);
+}
+namespace t22 {
+struct A { protected: ~A(); }; struct C : A { ~C(); };
+constexpr bool v = __is_constructible(C, C);
+}
+namespace t23 {
+struct A { protected: ~A(); }; struct C { A a; ~C(); };
+constexpr bool v = __is_constructible(C, C);
+}
+namespace t24 {
+struct A { private: ~A(); }; struct C { A a; ~C(); };
+constexpr bool v = __is_constructible(C);
+}
+namespace t25 {
+struct A { private: ~A(); }; struct C { A a; C(); C(const C&) = default; ~C(); };
+constexpr bool v = __is_constructible(C, C);
+}
+namespace t26 {
+struct C0 { }; struct C1 : public C0 { int m0; C0 m1; };
+constexpr bool v = __is_standard_layout(C1);
+}
+namespace t27 {
+struct C0 { }; struct C1 : public C0 { C0 m1; };
+constexpr bool v = __is_standard_layout(C1);
+}
+
+int run() {
+    // (One digit for each group of eight: a wrong answer shows which.)
+    unsigned hash = 0;
+    hash = hash * 257 + (t0::v << 0 | t1::v << 1 | t2::v << 2 | t3::v << 3 | t4::v << 4 | t5::v << 5 | t6::v << 6 | t7::v << 7);
+    hash = hash * 257 + (t8::v << 0 | t9::v << 1 | t10::v << 2 | t11::v << 3 | t12::v << 4 | t13::v << 5 | t14::v << 6 | t15::v << 7);
+    hash = hash * 257 + (t16::v << 0 | t17::v << 1 | t18::v << 2 | t19::v << 3 | t20::v << 4 | t21::v << 5 | t22::v << 6 | t23::v << 7);
+    hash = hash * 257 + (t24::v << 0 | t25::v << 1 | t26::v << 2 | t27::v << 3);
+    return static_cast<int>(hash % 1000003);
+}

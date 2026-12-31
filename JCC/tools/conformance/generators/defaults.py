@@ -82,7 +82,7 @@ class Gen(combine.Gen):
             return 'struct %sB { %svirtual int f(int k = %s) const { return k; } %svirtual ~%sB() {} };\nstruct %s : %sB { int q = %s; %sint f(int k = %s) const override { return k * 3 + q; } };' % (n, cx, d(), cx, n, n, n, m(), cx, d())
         if kind == 7:
             self.added = ['%s(@)' % n, '%s()' % n]
-            return '%sauto %s = [k = %s](int a = %s, auto... r) { return a * 2 + k + static_cast<int>(sizeof...(r)); };' % (cx or 'static ', n, self.small([]), d())
+            return '%sauto %s = [k = %s](int a = %s, auto... r) { return a * 2 + k + static_cast<int>(sizeof...(r)); };' % (cx or 'static ', n, d(), self.small([]))
         if kind == 8:
             self.added = ['%s{}.in.b' % n, '%s{{@}}.sum()' % n, '%s{@, @}.sum()' % n, '%s{.o = @}.sum()' % n]
             return 'struct %s { struct In { int a = %s; int b = a + 1; } in; int o = in.b + %s; In arr[2] = {{o}, {}}; %sint sum() const { return in.a + o * 3 + arr[0].b + arr[1].a; } };' % (n, self.small([]), self.small([]), cx)

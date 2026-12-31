@@ -972,6 +972,8 @@ NOT_COUNTED = {
     "CodeGen/builtin-assume.c": "clang-cl rejects it",
     # Its only "expected-no-diagnostics" is in a comment inside "#ifdef _MSC_VER"; the error it expects is one we give.
     "SemaCXX/builtins.cpp": "it expects an error for Windows too",
+    # Its "expected-no-diagnostics" is for C++98; from C++11 on it expects an error for a deleted copy constructor, which is one we give.
+    "SemaCXX/zero-length-arrays.cpp": "it expects an error in C++11 and later",
     "CodeGen/char-literal.c": "L'\\U0010F00B' needs a wchar_t of 32 bits (its targets are i386 and x86_64 Unix): clang refuses it for Windows",
     "SemaCXX/align-x86.cpp": "alignments of 32-bit macOS: clang says its static_asserts are false for Windows too",
     "SemaCXX/source_location.cpp": "without -fms-compatibility, which this compiler always has, __FUNCTION__ is the name alone: its other runs compile",

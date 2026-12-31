@@ -622,7 +622,13 @@ void lex_file(Array<Token>* out, Str text, CommentWarnings* comments) {
                 continue;
             }
             if (next == '*') {
-                c.p = skip_block_comment(c.p + size, begin, end, comments);
+                const char* body = c.p + size;
+                c.p = skip_block_comment(body, begin, end, comments);
+                // (One that the file ends in is an error, which the preprocessor says.)
+                if (comments != nullptr && c.p == end && !(end - body >= 2 && end[-2] == '*' && end[-1] == '/')) {
+                    if (comments->count == 64) --comments->count;
+                    note_comment(comments, static_cast<u32>(body - 2 - begin) | kCommentOpen);
+                }
                 pending |= kTokLeadingSpace;
                 continue;
             }

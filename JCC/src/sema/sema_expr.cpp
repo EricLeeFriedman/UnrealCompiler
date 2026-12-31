@@ -20749,7 +20749,6 @@ static bool noted_before(const Parser* p, u32 i) {
 
 static void check_written_forms(Sema* s) {
     const Parser* p = s->p;
-    if (p->lang_c) return;
     u32 end = p->toks.count;
     for (u32 i = 0; i < p->diags.count; ++i) end = p->diags.data[i].tok < end ? p->diags.data[i].tok : end;
     u32 near = 0;
@@ -20759,6 +20758,15 @@ static void check_written_forms(Sema* s) {
         const u32 t = p->odd_forms.data[i];
         if (t < begin || t + 1 >= end) continue;
         const Kw kw = kw_at(s, t);
+        // (In C only "signed" and "unsigned" beside what cannot be either: the other forms are C++'s.)
+        if (p->lang_c) {
+            const Kw next = t + 1 < end ? kw_at(s, t + 1) : Kw::none;
+            const bool sign = kw == Kw::signed_ || kw == Kw::unsigned_;
+            const bool named = sign && t > 0 && tok_at(s, t - 1).kind == Tok::Identifier && kw_at(s, t - 1) == Kw::none;
+            const bool boolean = (kw == Kw::bool_ && (next == Kw::signed_ || next == Kw::unsigned_)) || (sign && next == Kw::bool_);
+            if ((named || boolean) && !noted_before(p, i)) sema_report(s, named ? t : t + 1, DiagSeverity::Error, DiagCode::BoolSigned);
+            continue;
+        }
         if (kw == Kw::seh_leave && !inside_seh_try(s, t) && !noted_before(p, i)) {
             sema_report(s, t, DiagSeverity::Error, DiagCode::LeaveOutsideTry);
             continue;
@@ -40667,6 +40675,27 @@ static void check_c_nullptr_within(Typer* t, u32 node, u32 depth) {
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) check_c_nullptr_within(t, child, depth + 1);
 }
 
+// "asm(\"\" : \"=r\"((int)x))": what an asm statement writes, or takes in memory, is an lvalue, which no cast is.
+static void check_asm_operands(Sema* s, const Node& statement) {
+    const Parser* p = s->p;
+    for (u32 child = statement.first; child != 0; child = p->nodes.data[child].next) {
+        const u32 first = first_token(p, child, 0);
+        if (first < 2 || !tok_is(s, first - 1, Tok::LParen)) continue;
+        u32 operand = child;
+        for (u32 steps = 0; operand != 0 && steps < 16 && p->nodes.data[operand].kind == NodeKind::Paren; ++steps) operand = p->nodes.data[operand].first;
+        if (operand == 0 || p->nodes.data[operand].kind != NodeKind::CStyleCast) continue;
+        const Str constraint = pp_spelling(p->pp, &s->scratch, tok_at(s, first - 2));
+        bool wants_lvalue = false, other = false;
+        for (u32 i = 0; i < constraint.len; ++i) {
+            const char c = constraint.data[i];
+            wants_lvalue = wants_lvalue || c == '=' || c == '+';
+            if (c != '"' && c != 'm') other = true;
+        }
+        if (wants_lvalue || (!other && constraint.len > 2)) sema_report(s, p->nodes.data[operand].tok, DiagSeverity::Error, DiagCode::NotAnLvalue);
+    }
+}
+
+
 // The rules of C that no other walk asks of an expression: how many arguments a call gives and whether a structure is one of
 // them where a number is taken, and no structure or "void" where a number or a pointer is needed.
 static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
@@ -40825,6 +40854,9 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
         case NodeKind::CStyleCast:
             if (c_casts_to_no_member(t, node)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
             check_c_nullptr_cast(t, node);
+            break;
+        case NodeKind::Asm:
+            check_asm_operands(s, n);
             break;
         case NodeKind::Goto:
             // ("goto *x;" jumps to an address.)
@@ -46759,6 +46791,8 @@ QualType deduced_class_local(Sema* s, u32 decl) {
 void body_typer_begin(Sema* s, Typer* t, u32 function) { typer_begin_body(s, t, function); }
 
 Expr builtin_argument(Typer* t, u32 node, u32 depth) { return type_expr(t, node, depth); }
+
+QualType builtin_type_argument(Typer* t, u32 type_node) { return node_type(t, type_node); }
 
 }  // namespace uc
 

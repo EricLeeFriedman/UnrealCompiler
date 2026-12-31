@@ -1428,6 +1428,10 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
     const DeclSyntax x = *found;
     const Specifiers spec = specifiers_of(s, x);
     if (!specifiers_fit(s, decl, spec)) {
+        // ("_Bool unsigned x;" in C is told at the words, check_written_forms.)
+        for (u32 tok = x.spec_first; p->lang_c && (spec.words & (kSpecSigned | kSpecUnsigned)) && tok < x.spec_end; ++tok) {
+            if (kw_at(s, tok) == Kw::bool_) return;
+        }
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecifiersDoNotFit);
         return;
     }

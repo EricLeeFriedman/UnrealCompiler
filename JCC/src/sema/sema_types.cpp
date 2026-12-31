@@ -1565,7 +1565,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ReferenceToReference: return "a reference to a reference is declared";
         case DiagCode::AutoInOwnInitializer: return "a variable declared \"auto\" is used in its own initializer";
         case DiagCode::JumpIntoHandler: return "a jump into a try block or a handler";
-        case DiagCode::BoolSigned: return "\"bool\" cannot be signed or unsigned";
+        case DiagCode::BoolSigned: return "\"bool\", or a type that is named, cannot be signed or unsigned";
         case DiagCode::LeaveOutsideTry: return "\"__leave\" outside a \"__try\" block";
         case DiagCode::TypeDefinedInAlias: return "a class cannot be defined in an alias template";
         case DiagCode::NamespaceAsValue: return "a namespace is named where a value is needed";

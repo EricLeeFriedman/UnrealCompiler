@@ -950,6 +950,8 @@ void body_typer_begin(Sema* s, Typer* t, u32 function);
 Expr builtin_argument(Typer* t, u32 node, u32 depth);
 // The arguments of a call of a function of the compiler's own (sema_builtins.cpp).
 void check_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth);
+// The type a node that names a type stands for, where `t` is.
+QualType builtin_type_argument(Typer* t, u32 type_node);
 
 // The name an unnamed class or enum gets from what is declared with it, "<unnamed-type-Table>", on Sema::arena; empty if
 // nothing is. (An unnamed class's members in a class are numbered, "<unnamed-type-$S1>".)

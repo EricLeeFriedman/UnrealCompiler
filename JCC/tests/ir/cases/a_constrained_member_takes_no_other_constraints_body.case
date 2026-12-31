@@ -1,0 +1,23 @@
+// Two members of a class template of one signature and different requires-clauses are two
+// functions: the one declared and defined outside takes that definition, never the body written for
+// the other constraint, which does not compile for its types.
+template <class T> concept Int = __is_integral(T);
+template <class T> concept Ptr = requires(T t) { *t; };
+template <class T> struct Outer {
+    T v;
+    auto get() const requires Int<T>;
+    auto get() const requires Ptr<T> { return (*v + 1) * 5; }
+    int peek() const requires Ptr<T> { return *v + 2; }
+    int peek() const requires Int<T>;
+    decltype(auto) twice() const requires (sizeof(T) == 2);
+    decltype(auto) twice() const requires (sizeof(T) == 8) { return *v * 2; }
+};
+template <class T> auto Outer<T>::get() const requires Int<T> { return (v + 3) * 3; }
+template <class T> int Outer<T>::peek() const requires Int<T> { return v + 4; }
+template <class T> decltype(auto) Outer<T>::twice() const requires (sizeof(T) == 2) { return v * 2; }
+int cell = 11;
+int run() {
+    Outer<short> a{2};
+    Outer<int*> b{&cell};
+    return a.get() + a.peek() * 100 + a.twice() * 1000 + b.get() * 10000 + b.peek() * 1000000 + b.twice() * 10000000;
+}

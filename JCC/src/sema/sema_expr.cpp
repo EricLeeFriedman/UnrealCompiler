@@ -1102,6 +1102,21 @@ static u32 template_scope_of_partial(Sema* s, u32 cls) {
     return primary != 0 ? p->decls.data[primary].own_scope : 0;
 }
 
+// Whether another declaration of the class that declares `fn` has requires-clauses written as those of the definition `other`.
+static bool clauses_of_a_sibling(Sema* s, u32 fn, u32 other) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    u32 steps = 0;
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& xd = p->decls.data[x];
+        if (x == fn || x == other || xd.scope != d.scope || xd.kind != d.kind) continue;
+        const u32 sibling = xd.kind == DeclKind::FunctionTemplate ? xd.target : x;
+        if (sibling != 0 && sibling != other && compare_clauses(s, sibling, other) == ClauseMatch::Same) return true;
+    }
+    return false;
+}
+
 // The declaration of function `fn` that has its body, if `fn` itself has none: a member of a
 // class template, a member template or a function template that is declared first and defined
 // later. It is the one of that name in the same scope whose type in `inst` is `fn`'s. `fn`
@@ -1236,7 +1251,8 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
             // (The one whose requires-clauses are written as `fn`'s, among several of one type.)
             const ClauseMatch match = compare_clauses(s, fn, other);
             if (match == ClauseMatch::Same) return other;
-            if (match == ClauseMatch::Unsure && loose_later == 0) loose_later = other;
+            // (A class declares a member once: another of its declarations with another clause is another function.)
+            if (match == ClauseMatch::Unsure && loose_later == 0 && p->scopes.data[pd.scope].kind != ScopeKind::Class) loose_later = other;
         }
     }
     if (loose_later != 0) return loose_later;
@@ -1287,7 +1303,8 @@ u32 function_definition(Sema* s, u32 fn, u32 inst) {
             // places, as a name in them may be written otherwise, "C<iterator>" and "C<typename A<T>::iterator>".)
             const ClauseMatch match = compare_clauses(s, fn, other);
             if (match == ClauseMatch::Same) return other;
-            if (match == ClauseMatch::Unsure && loose == 0) loose = other;
+            // (Not one whose clauses are those of another declaration of the class: it is that one's definition.)
+            if (match == ClauseMatch::Unsure && loose == 0 && !clauses_of_a_sibling(s, placed, other)) loose = other;
         }
     }
     if (loose != 0) return loose;

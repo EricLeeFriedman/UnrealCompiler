@@ -2307,6 +2307,12 @@ static Expr number_literal_expr(Typer* t, const Node& n) {
     bool floating = false;
     u64 at = number_user_suffix(text, &floating);
     bool own = at != 0 && text.data[at] == '_';
+    // (And the standard library's, "4d" where its operator is not in reach: no compiler has a number suffix of these.)
+    if (at != 0) {
+        const Str suffix = {text.data + at, text.len - at};
+        static const char* const kStandard[] = {"d", "y", "h", "min", "s", "ms", "us", "ns"};
+        for (const char* standard : kStandard) own |= str_eq(suffix, str_from_cstr(standard));
+    }
     temp_end(temp);
     if (own) judge_literal(t, n.tok, call.r);
     return unknown();

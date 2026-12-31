@@ -12949,8 +12949,10 @@ static bool never_given_constant(Sema* s, u32 arg, bool bound, Env env) {
     return (!bound && never_constant_node(s, arg, env) == kNeverConstant) || calls_runtime_function(s, arg, env, 0);
 }
 
+}  // namespace
+
 // Whether the class `to` is, or refers to, declares a consteval constructor: asked first, being cheap.
-static bool has_consteval_constructor(Sema* s, QualType to) {
+bool has_consteval_constructor(Sema* s, QualType to) {
     const Parser* p = s->p;
     Type made = canonical_type(s, to);
     if (made.kind == TypeKind::LValueRef || made.kind == TypeKind::RValueRef) made = canonical_type(s, made.a);
@@ -12965,6 +12967,8 @@ static bool has_consteval_constructor(Sema* s, QualType to) {
     }
     return false;
 }
+
+namespace {
 
 // Whether a parameter of type `param` takes its argument without reading it: a reference is bound to a variable, and a
 // nullptr_t is null whatever it is copied from.

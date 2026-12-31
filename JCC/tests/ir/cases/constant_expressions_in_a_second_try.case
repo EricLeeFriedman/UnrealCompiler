@@ -1,0 +1,170 @@
+// A variable that is no constant while is_constant_evaluated() is true is worked out again with it false. What is a
+// constant expression by itself in it (a template argument, an array bound, a consteval function's call with its
+// arguments, a label) still has it true. And explicit specializations of a class's variable templates, made though
+// nothing names them.
+namespace n0 {
+int z;
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int o = 5;
+constexpr int ic() { return __builtin_is_constant_evaluated() ? 1 : 2; }
+template <int N> struct T { static constexpr int v = N * 10; static const int w = N * 10 + ic(); };
+template <int N = ic()> constexpr int ft() { return N; }
+int a = (ic() == 1 ? o : 3) + T<ic()>::v;
+int b = (ic() == 1 ? o : 3) + T<ic() + 3>::w;
+int c = (ic() == 1 ? o : 3) + ft() * 100;
+int d = (ic() == 1 ? o : 3) + (int)sizeof(int[ic()]);
+int e = (ic() == 1 ? o : 3) + (int)sizeof(char[ic() + 4]) * 10;
+enum En { k = ic() };
+int f = (ic() == 1 ? o : 3) + k;
+int run() { static int g = (ic() == 1 ? o : 3) + T<ic() + 7>::v; printf("%d %d %d %d %d %d %d\n", a, b, c, d, e, f, g);  return 0; }
+}
+namespace n1 {
+int z;
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int o = 5;
+constexpr int ic() { return __builtin_is_constant_evaluated() ? 1 : 2; }
+consteval int id(int x) { return x; }
+consteval int id2(int x) { return x * 10 + ic(); }
+struct C { int v; consteval C(int x) : v(x * 10 + ic()) {} consteval operator int() const { return v + ic(); } consteval int m(int k) const { return v * 10 + k + ic(); } };
+constexpr C cc(3);
+int a = (ic() == 1 ? o : 3) + id(ic()) * 100;
+int b = (ic() == 1 ? o : 3) + id2(ic()) * 100;
+int c = (ic() == 1 ? o : 3) + C(4).v * 1000;
+int d = (ic() == 1 ? o : 3) + cc * 1000;
+int e = (ic() == 1 ? o : 3) + cc.m(ic()) * 1000;
+int f = (ic() == 1 ? o : 3) + [](int q) consteval { return q * 10 + ic(); }
+(ic()) * 1000;
+int run() { static int g = (ic() == 1 ? o : 3) + id2(ic()); printf("%d %d %d %d %d %d %d\n", a, b, c, d, e, f, g);  return 0; }
+}
+namespace n2 {
+int z;
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int o = 5;
+constexpr int ic() { return __builtin_is_constant_evaluated() ? 1 : 2; }
+constexpr int dflt(int a = ic()) { return a; }
+consteval int dfc(int a = ic()) { return a; }
+struct S { int a = ic(); int b; constexpr S(int x) : b(x * 10 + ic()) {} constexpr int sum() const { return a * 100 + b; } };
+constexpr S cs(1);
+S s1(2);
+const S s2(3);
+int a = (ic() == 1 ? o : 3) + dflt() * 1000;
+int b = (ic() == 1 ? o : 3) + dfc() * 1000;
+int c = (ic() == 1 ? o : 3) + cs.sum() * 1000;
+int d = (ic() == 1 ? o : 3) + s1.sum() * 1000;
+int e = (ic() == 1 ? o : 3) + s2.sum() * 1000;
+int f = (ic() == 1 ? o : 3) + S(4).sum() * 1000;
+int run() { printf("%d %d %d %d %d %d\n", a, b, c, d, e, f);  return 0; }
+}
+namespace n3 {
+int z;
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int o = 4;
+constexpr int pick(bool b, int x) { return b ? x : x + 1000; }
+struct M { int a = pick(__builtin_is_constant_evaluated(), 1); int* p = &o; int c; };
+M m1;
+M m2{.c = 3};
+M m3 = {5, __builtin_is_constant_evaluated() ? &o : nullptr, o};
+M m4[2] = {{1}, {2, nullptr, o}};
+int* pp = __builtin_is_constant_evaluated() ? &o : nullptr;
+double dd = __builtin_is_constant_evaluated() ? 1.5 : o;
+int run() { static M s1{.c = o}; static const int k = pick(__builtin_is_constant_evaluated(), 2) + o; printf("%d %d %d %d %d %d %d %d %d %g %d %d\n", m1.a, m2.a, m3.a, m3.p != nullptr, m3.c, m4[0].a, m4[1].c, m4[1].p == nullptr, *pp, dd, s1.a, k);  return 0; }
+}
+namespace n4 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int o = 5;
+constexpr int ic() { return __builtin_is_constant_evaluated() ? 1 : 2; }
+int f = (ic() == 1 ? o : 3) + [](int q) consteval { return q * 10 + ic(); }
+(ic()) * 1000;
+int run() { printf("%d", f); return 0; }
+}
+namespace n5 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int o = 5;
+constexpr int ic() { return __builtin_is_constant_evaluated() ? 1 : 2; }
+constexpr auto L = [](int q) consteval { return q * 10 + ic(); };
+int f = (ic() == 1 ? o : 3) + L(ic()) * 1000;
+int run() { printf("%d", f); return 0; }
+}
+namespace n6 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int o = 5;
+constexpr int ic() { return __builtin_is_constant_evaluated() ? 1 : 2; }
+int f = (ic() == 1 ? o : 3) + [](int q) { return q * 10 + ic(); }
+(ic()) * 1000;
+int run() { printf("%d", f); return 0; }
+}
+namespace n7 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int f(int i) { printf("f%d ", i); return i; }
+struct S { template <class T> static inline int s = f(60 + sizeof(T)); static inline int q = f(70); };
+template <> inline int S::s<int> = f(104);
+int k = f(1);
+int run() { return 0; }
+}
+namespace n8 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int f(int i) { printf("f%d ", i); return i; }
+struct S { template <class T> static int s; static inline int q = f(70); };
+template <class T> int S::s = f(sizeof(T));
+template <> int S::s<int> = f(104);
+template <> inline int S::s<char> = f(105);
+int k = f(1);
+int run() { printf("%d", S::s<char>); return 0; }
+}
+namespace n9 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int f(int i) { printf("f%d ", i); return i; }
+struct S { template <class T> static const int s; template <class T> static int t; template <class T> static constexpr int u = 5; };
+template <class T> const int S::s = 4;
+template <> const int S::s<int> = f(104);
+template <> const int S::s<char> = 105;
+template <> int S::t<int>;
+template <> int S::t<char> = f(3);
+template <> constexpr int S::u<int> = 6;
+int k = f(1);
+int run() { printf("%d %d %d", S::s<char>, S::t<char>, S::u<int>); return 0; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n0::said;
+    h = h * 31 + n1::run();
+    h = h * 31 + n1::said;
+    h = h * 31 + n2::run();
+    h = h * 31 + n2::said;
+    h = h * 31 + n3::run();
+    h = h * 31 + n3::said;
+    h = h * 31 + n4::run();
+    h = h * 31 + n4::said;
+    h = h * 31 + n5::run();
+    h = h * 31 + n5::said;
+    h = h * 31 + n6::run();
+    h = h * 31 + n6::said;
+    h = h * 31 + n7::run();
+    h = h * 31 + n7::said;
+    h = h * 31 + n8::run();
+    h = h * 31 + n8::said;
+    h = h * 31 + n9::run();
+    h = h * 31 + n9::said;
+    return static_cast<int>(h);
+}

@@ -843,6 +843,8 @@ enum class DiagCode : u16 {
     FallthroughOnDeclaration,
     AttributeNotOfDeclaration,
     BuiltinRedeclared,
+    OffsetOfBitField,
+    NoPrototypeConvention,
     FlexibleArrayInitialized,
     AlignasTooSmall,
     AlignasCannotBeWritten,

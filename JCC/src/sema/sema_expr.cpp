@@ -17163,6 +17163,8 @@ static bool range_reference_is_told_of(Sema* s, u32 decl, const Type& reference,
 
 static void report_returned_copy(Typer* t, u32 tok, QualType type, u32 value_node);
 
+static void check_c_offsetof(Typer* t, u32 node);
+
 namespace {
 
 // Whether every operator= class `self` declares that is no template takes the class itself (by
@@ -24808,7 +24810,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Builtin: {
             Kw k = kw_at(s, n.tok);
-            if (k == Kw::builtin_offsetof) return prvalue(type_builtin(s, Builtin::ULongLong));
+            if (k == Kw::builtin_offsetof) {
+                if (s->p->lang_c && !t->judging && n.first != 0) check_c_offsetof(t, node);
+                return prvalue(type_builtin(s, Builtin::ULongLong));
+            }
             if (k == Kw::noop || k == Kw::builtin_types_compatible_p) return prvalue(type_builtin(s, Builtin::Int));
             if (k == Kw::builtin_available) return prvalue(type_builtin(s, Builtin::Bool));
             if (k == Kw::builtin_choose_expr) {
@@ -39347,6 +39352,18 @@ static bool says_likely_before(Sema* s, u32 tok) {
     return false;
 }
 
+// The first "({ ... })" in the expression at `node`, or 0.
+static u32 statement_expression_in(const Parser* p, u32 node, u32 depth) {
+    if (node == 0 || depth > 32) return 0;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::StmtExpr) return node;
+    if (n.kind == NodeKind::Lambda) return 0;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (const u32 found = statement_expression_in(p, child, depth + 1)) return found;
+    }
+    return 0;
+}
+
 // "[[likely]] int x;" and "int a[10] [[maybe_unused]];": the one is of statements and not of a declaration, the other here of a type.
 static void check_attribute_places(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -39357,6 +39374,18 @@ static void check_attribute_places(Sema* s, u32 decl) {
         if (str_eq(name, str_lit("__builtin_va_start")) || str_eq(name, str_lit("__builtin_va_end")) ||
             str_eq(name, str_lit("__builtin_va_copy"))) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::BuiltinRedeclared);
+        }
+    }
+    // ("int = ({ 1; })" as a parameter's or a template parameter's default: there is no block to run it in.)
+    if ((d.kind == DeclKind::Param || d.kind == DeclKind::TemplateValueParam) && d.init != 0) {
+        if (const u32 found = statement_expression_in(p, d.init, 0)) sema_report(s, p->nodes.data[found].tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
+    }
+    if (d.kind == DeclKind::Function && p->lang_c && d.tok > 1 && tok_is(s, d.tok + 1, Tok::LParen) && tok_is(s, d.tok + 2, Tok::RParen) && !tok_is(s, d.tok + 3, Tok::LBrace)) {
+        // ("void __fastcall f();" says nothing of the parameters the convention is to pass.)
+        const Str written = tok_at(s, d.tok - 1).kind == Tok::Identifier ? ident_text(s, tok_at(s, d.tok - 1).ident) : Str{};
+        // (The others say nothing on this target.)
+        if (str_eq(written, str_lit("__vectorcall"))) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoPrototypeConvention);
         }
     }
     if (d.kind != DeclKind::Var || d.tok == 0 || (d.flags & kDeclHidden)) return;
@@ -39392,6 +39421,53 @@ static u32 c_member_named(Sema* s, u32 cls, u32 name, bool* direct, u32 depth) {
         }
     }
     return 0;
+}
+
+// "__builtin_offsetof(struct s, a.b[2].c)" of C: the type is a complete structure or union, each name one of its members, and the
+// one asked for is no bit-field. The names are not nodes: they are read from the tokens.
+static void check_c_offsetof(Typer* t, u32 node) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    u32 at = n.tok + 2;
+    for (u32 depth = 0, steps = 0; at < p->toks.count && steps < 4096; ++at, ++steps) {
+        if (tok_is(s, at, Tok::LParen) || tok_is(s, at, Tok::LBrace) || tok_is(s, at, Tok::LSquare)) ++depth;
+        else if (tok_is(s, at, Tok::RParen) || tok_is(s, at, Tok::RBrace) || tok_is(s, at, Tok::RSquare)) --depth;
+        else if (depth == 0 && tok_is(s, at, Tok::Comma)) break;
+    }
+    QualType type = node_type(t, n.first);
+    bool bit_field = false;
+    for (u32 parts = 0; parts < 32 && at + 1 < p->toks.count; ++parts) {
+        if (type == 0 || is_unresolved(s, type)) return;
+        ++at;
+        if (tok_is(s, at, Tok::LSquare)) {
+            const Type c = canonical_type(s, type);
+            if (c.kind != TypeKind::Array) return;
+            type = c.a;
+            u32 depth = 0;
+            for (u32 steps = 0; at < p->toks.count && steps < 4096; ++at, ++steps) {
+                if (tok_is(s, at, Tok::LSquare)) ++depth;
+                else if (tok_is(s, at, Tok::RSquare) && --depth == 0) break;
+            }
+            continue;
+        }
+        if (parts != 0) {
+            if (!tok_is(s, at, Tok::Period)) break;
+            ++at;
+        }
+        if (tok_at(s, at).kind != Tok::Identifier) return;
+        const Type c = canonical_type(s, type);
+        if (c.kind == TypeKind::Array) return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
+        if (c.kind != TypeKind::Record) return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
+        if (never_defined_class(s, type)) return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
+        bool direct = true;
+        const u32 member = c_member_named(s, c.a, tok_at(s, at).ident, &direct, 0);
+        if (member == 0) return sema_report(s, at, DiagSeverity::Error, DiagCode::NoMember);
+        const DeclSyntax* x = syntax_or_null(s, member);
+        bit_field = x != nullptr && x->extra != 0;
+        type = decl_type(s, member, 0);
+    }
+    if (bit_field) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::OffsetOfBitField);
 }
 
 // The value `value` written for the member `member`. False where the braces do not tell which member the next value is for.
@@ -39518,12 +39594,18 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
             // ("(struct s){2, {3, 4}}" in a function lives as long as its block.)
             if (t->function != 0) check_c_flexible_object(s, type_expr(t, node, 0).type, n.last, false);
             break;
+        case NodeKind::Builtin:
+            if (kw_at(s, n.tok) == Kw::builtin_offsetof && n.first != 0) check_c_offsetof(t, node);
+            break;
         case NodeKind::Label:
             if (says_likely_before(s, n.tok)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AttributeNotOfDeclaration);
             break;
         case NodeKind::DeclStmt:
             for (u32 d = n.ref; d < n.extra && d < p->decls.count; ++d) {
                 if (p->decls.data[d].kind == DeclKind::Var) check_c_expression(s, t, p->decls.data[d].init, depth + 1);
+                // ("int c[__builtin_offsetof(struct s, x) ? 1 : -1];": the bound's names are looked up too.)
+                const u32* bound = p->decls.data[d].kind == DeclKind::Var && tok_is(s, p->decls.data[d].tok + 1, Tok::LSquare) ? p->bounds.find(p->decls.data[d].tok + 1) : nullptr;
+                if (bound != nullptr) check_c_expression(s, t, *bound, depth + 1);
             }
             return;
         case NodeKind::Call: {

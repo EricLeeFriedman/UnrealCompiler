@@ -1277,12 +1277,36 @@ static Tok joined_kind(const Parser* p) {
     return Tok::StringLiteral;
 }
 
+// Whether `text` is all well-formed UTF-8: no byte out of place, nothing written longer than it needs, no surrogate.
+static bool is_utf8(Str text) {
+    for (u64 i = 0; i < text.len;) {
+        const u8 c = static_cast<u8>(text.data[i]);
+        if (c < 0x80) {
+            ++i;
+            continue;
+        }
+        const u64 length = c >= 0xC2 && c <= 0xDF ? 2 : c >= 0xE0 && c <= 0xEF ? 3 : c >= 0xF0 && c <= 0xF4 ? 4 : 0;
+        if (length == 0 || i + length > text.len) return false;
+        const u8 second = static_cast<u8>(text.data[i + 1]);
+        const u8 least = c == 0xE0 ? 0xA0 : c == 0xF0 ? 0x90 : 0x80;
+        const u8 most = c == 0xED ? 0x9F : c == 0xF4 ? 0x8F : 0xBF;
+        if (second < least || second > most) return false;
+        for (u64 k = 2; k < length; ++k) {
+            if ((static_cast<u8>(text.data[i + k]) & 0xC0) != 0x80) return false;
+        }
+        i += length;
+    }
+    return true;
+}
+
 // Reports a literal at the current token, of `kind`, that clang cannot read.
 static bool check_literal(Parser* p, Tok kind) {
     if (p->tentative != 0) return true;
     const PpToken& t = cur(p);
     const Str text = pp_spelling(p->pp, &p->arena, t);
     const char* wrong = literal_error(text, kind, !p->lang_c);  // (numbers: wrong_number)
+    // (Clang refuses a literal with a prefix whose bytes are no characters, and only warns of one without. Read on.)
+    if (wrong == nullptr && kind != Tok::StringLiteral && kind != Tok::CharConstant && !is_utf8(text)) fail(p, "a literal with a prefix holds bytes that are not UTF-8");
     return wrong == nullptr || fail(p, wrong);
 }
 

@@ -18,7 +18,7 @@ def main():
     with tempfile.TemporaryDirectory() as folder:
         for name in names:
             path = os.path.join(cases, name)
-            lines = open(path, encoding="utf-8").read().split("\n")
+            lines = open(path, encoding="utf-8", errors="replace").read().split("\n")
             expected = {i + 1 for i, l in enumerate(lines) if "// error" in l}
             # "// predefines: #define X 1" as the first line: the macros the case is read with.
             predefines = lines[0][len("// predefines:"):].strip() + "\n" if lines[0].startswith("// predefines:") else ""
@@ -31,7 +31,7 @@ def main():
                 f.write(f"{job}\t{os.path.join(folder, 'out')}\n")
             flags = lines[0][len("// flags:"):].split() if lines[0].startswith("// flags:") else []
             warnings = any(flag.startswith("-W") for flag in flags)
-            r = subprocess.run([frontend, "--jobs", os.path.join(folder, "jobs.txt"), "--check", *flags], capture_output=True, text=True, timeout=120)
+            r = subprocess.run([frontend, "--jobs", os.path.join(folder, "jobs.txt"), "--check", *flags], capture_output=True, text=True, errors="replace", timeout=120)
             got = {int(m.group(2)) for m in re.finditer(r"^\s*(error|warning) .*?\((\d+)\):", r.stdout, re.M) if m.group(1) == "error" or warnings}
             # "// error, meant 'name'" and "// error, meant nothing": what the message suggests (with "// flags: --messages").
             for i, line in enumerate(lines):

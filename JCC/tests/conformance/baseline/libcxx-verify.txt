@@ -127,8 +127,10 @@ std/containers/associative/multimap/allocator_mismatch.verify.cpp
 std/containers/associative/multimap/empty.verify.cpp
 std/containers/associative/multiset/allocator_mismatch.verify.cpp
 std/containers/associative/multiset/empty.verify.cpp
+std/containers/associative/multiset/multiset.cons/deduct.verify.cpp
 std/containers/associative/set/allocator_mismatch.verify.cpp
 std/containers/associative/set/empty.verify.cpp
+std/containers/associative/set/set.cons/deduct.verify.cpp
 std/containers/container.adaptors/flat.map/flat.map.capacity/empty.verify.cpp
 std/containers/container.adaptors/flat.multimap/flat.multimap.capacity/empty.verify.cpp
 std/containers/container.adaptors/priority.queue/priqueue.members/empty.verify.cpp
@@ -159,12 +161,16 @@ std/containers/sequences/vector/vector.cons/copy.move_only.verify.cpp
 std/containers/sequences/vector/vector.cons/deduct.verify.cpp
 std/containers/unord/unord.map/allocator_mismatch.verify.cpp
 std/containers/unord/unord.map/empty.verify.cpp
+std/containers/unord/unord.map/unord.map.cnstr/deduct.verify.cpp
 std/containers/unord/unord.multimap/allocator_mismatch.verify.cpp
 std/containers/unord/unord.multimap/empty.verify.cpp
+std/containers/unord/unord.multimap/unord.multimap.cnstr/deduct.verify.cpp
 std/containers/unord/unord.multiset/allocator_mismatch.verify.cpp
 std/containers/unord/unord.multiset/empty.verify.cpp
+std/containers/unord/unord.multiset/unord.multiset.cnstr/deduct.verify.cpp
 std/containers/unord/unord.set/allocator_mismatch.verify.cpp
 std/containers/unord/unord.set/empty.verify.cpp
+std/containers/unord/unord.set/unord.set.cnstr/deduct.verify.cpp
 std/containers/views/mdspan/default_accessor/element_type.verify.cpp
 std/containers/views/mdspan/extents/index_type.verify.cpp
 std/containers/views/mdspan/mdspan/conversion.verify.cpp
@@ -327,6 +333,7 @@ std/utilities/meta/meta.const.eval/is_constant_evaluated.verify.cpp
 std/utilities/meta/meta.trans/meta.trans.other/result_of.deprecated.verify.cpp
 std/utilities/meta/meta.unary/meta.unary.prop/is_literal_type.deprecated.verify.cpp
 std/utilities/optional/optional.object/optional.object.ctor/ctor.verify.cpp
+std/utilities/optional/optional.object/optional.object.ctor/deduct.verify.cpp
 std/utilities/optional/optional.object/optional_requires_destructible_object.verify.cpp
 std/utilities/optional/optional.syn/optional_in_place_t.verify.cpp
 std/utilities/optional/optional.syn/optional_nullopt_t.verify.cpp

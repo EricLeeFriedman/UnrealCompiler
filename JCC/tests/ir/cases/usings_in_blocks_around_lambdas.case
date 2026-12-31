@@ -1,0 +1,9 @@
+// A using-directive or using-declaration in a block reaches the blocks, lambdas and local classes written in it.
+namespace lit { constexpr int operator""_ms(unsigned long long v) { return (int)v * 2; } struct Z { int v; }; }
+namespace ops { inline int operator+(lit::Z a, lit::Z b) { return a.v + b.v; } inline int operator-(lit::Z a, lit::Z b) { return a.v - b.v; } }
+template<class T> int operator-(T, T);
+int bb() { auto l = [] { using lit::operator""_ms; { return 1_ms; } }; return l(); }
+int cc() { auto l = [](lit::Z a) { using ops::operator+; { return a + a; } }; return l({4}); }
+int dd() { auto l = [](auto a) { using namespace ops; { auto k = [&] { return a - a; }; return k() + (a + a); } }; return l(lit::Z{5}); }
+int ee() { using namespace lit; struct L { int f() { return 7_ms; } }; return L().f(); }
+int run() { return bb() + 10 * cc() + 100 * dd() + 10000 * ee(); }

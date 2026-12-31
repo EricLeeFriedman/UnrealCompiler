@@ -7093,7 +7093,7 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
     if (t->lambda_count == 0 || (d.kind != DeclKind::Var && d.kind != DeclKind::Param) || !(d.flags & kDeclLocal) || d.name == 0 || d.name >= kNameSpecial) return;
     if (t->body_inst != 0 || t->judging || s->unevaluated != 0 || p->lang_c || (d.flags & (kDeclTemplated | kDeclHidden | kDeclPack | kDeclFriend))) return;
     // (In a template, only a variable whose type the parameters have no part in.)
-    if (t->in_template && !local_of_fixed_type(s, decl, 0)) return;
+    if (t->in_template && d.kind != DeclKind::Param && !local_of_fixed_type(s, decl, 0)) return;
     if (n.extra != 0 && n.extra != n.tok) return;
     bool captured_by_all = true;
     for (u32 i = t->lambda_count; i > 0 && captured_by_all; --i) {
@@ -7166,8 +7166,10 @@ static void report_uncalled_member(Typer* t, const Node& n, u32 decl);
 static void report_this_uncaptured(Typer* t, const Node& n, u32 decl) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (decl == 0 || decl >= p->decls.count || t->in_template || t->body_inst != 0 || t->judging || s->unevaluated != 0 || p->lang_c) return;
+    if (decl == 0 || decl >= p->decls.count || t->body_inst != 0 || t->judging || s->unevaluated != 0 || p->lang_c) return;
     const Decl& d = p->decls.data[decl];
+    // (In a template, only of a lambda: which function a name is may not be known yet.)
+    if (t->in_template && (t->lambda_count == 0 || d.kind != DeclKind::Field)) return;
     if ((d.kind != DeclKind::Field && d.kind != DeclKind::Function) || d.name == 0 || d.name >= kNameSpecial || (d.flags & kDeclFriend)) return;
     if ((n.extra != 0 && n.extra != n.tok) || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
     if (d.kind == DeclKind::Function) {
@@ -42396,6 +42398,27 @@ static void report_default_copies(Typer* t, u32 lambda, u32 end) {
     }
 }
 
+// "[] { auto k = [x] {}; }": what a lambda names in its captures, each lambda around it, inside the
+// variable's scope, captures too. `decl` is 0 for "this".
+static bool taken_by_lambdas_around(Typer* t, u32 lambda, u32 decl, u32 tok) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    for (u32 i = t->lambda_count; i > 0; --i) {
+        const u32 around = t->lambdas[i - 1];
+        const u32 open = p->nodes.data[around].tok;
+        if (around == lambda || !token_in_lambda(s, around, tok)) continue;
+        if (decl != 0 && p->decls.data[decl].tok > open) return true;
+        if (decl != 0) {
+            if (capture_mode(s, around, p->decls.data[decl].name) == 0) return false;
+            continue;
+        }
+        bool captured = capture_mode(s, around, 0) != 0;
+        for (u32 at = open + 1, end = skip_group(s, open, p->toks.count); at < end && !captured; ++at) captured = kw_at(s, at) == Kw::this_;
+        if (!captured) return false;
+    }
+    return true;
+}
+
 // What a lambda's captures may not be: one name twice, "[x, x]"; a copy beside "=" or a reference beside
 // "&"; a variable of no automatic storage, "[g]" of a global or a static.
 static void report_captures(Typer* t, u32 lambda) {
@@ -42419,6 +42442,7 @@ static void report_captures(Typer* t, u32 lambda) {
             sema_report(s, tok, DiagSeverity::Error, DiagCode::ThisOutsideMember);
         }
         if ((kw_at(s, tok) == Kw::this_ || (tok_is(s, tok, Tok::Star) && kw_at(s, tok + 1) == Kw::this_)) && ++thises == 2 && t->body_inst == 0) sema_report(s, tok, DiagSeverity::Error, DiagCode::BadCapture);
+        if (kw_at(s, tok) == Kw::this_ && t->lambda_count != 0 && !t->in_template && t->body_inst == 0 && !taken_by_lambdas_around(t, lambda, 0, tok)) sema_report(s, tok, DiagSeverity::Error, DiagCode::ThisNotCaptured);
         const bool amp = tok_is(s, tok, Tok::Amp);
         const u32 name = amp || tok_is(s, tok, Tok::Ellipsis) ? tok + 1 : tok;
         // ("[&x = 1]": a reference that is not const to what no variable holds.)
@@ -42456,6 +42480,10 @@ static void report_captures(Typer* t, u32 lambda) {
                         const Decl& d = p->decls.data[variable];
                         const ScopeKind home = p->scopes.data[d.scope].kind;
                         wrong = wrong || home == ScopeKind::Namespace || has_specifier(s, variable, Kw::static_) || has_specifier(s, variable, Kw::thread_local_);
+                    }
+                    if (!wrong && decl != 0 && decl < p->decls.count && t->lambda_count != 0 && !t->in_template && t->body_inst == 0 && (p->decls.data[decl].flags & kDeclLocal) &&
+                        (p->decls.data[decl].kind == DeclKind::Var || p->decls.data[decl].kind == DeclKind::Param) && !taken_by_lambdas_around(t, lambda, decl, name)) {
+                        sema_report(s, name, DiagSeverity::Error, DiagCode::NotCaptured);
                     }
                 }
                 if (wrong && t->body_inst == 0) sema_report(s, name, DiagSeverity::Error, DiagCode::BadCapture);

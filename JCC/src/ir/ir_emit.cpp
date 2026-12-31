@@ -12799,7 +12799,11 @@ Val assign_expr(Emit* e, u32 node) {
             return left;
         }
     }
-    Val right = op == Tok::Equal ? rvalue_for(e, n.last, body_expr(&e->typer, n.first).type) : is_object(e, n.last) ? pointer_operand(e, op, n.last, n.first, false) : rvalue(e, n.last);
+    // ("n += {1}": a number of n's type.)
+    const bool of_type = op == Tok::Equal || p->nodes.data[n.last].kind == NodeKind::InitList;
+    Val right = of_type                ? rvalue_for(e, n.last, body_expr(&e->typer, n.first).type)
+                : is_object(e, n.last) ? pointer_operand(e, op, n.last, n.first, false)
+                                       : rvalue(e, n.last);
     Val left = op == Tok::Equal ? expr(e, n.first) : changed_place(e, n.first, op, n.last);
     if (e->why != nullptr) return Val{};
     if (!left.is_lvalue || left.scalar.kind == kNone) return fail(e, "an assignment to this");

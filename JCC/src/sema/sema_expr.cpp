@@ -7353,9 +7353,14 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
     // (A parameter is in no constant expression, whatever its type: a reference and a const one are captured too.)
     if (d.kind == DeclKind::Param) return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured);
     if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_) ||
-                                    has_specifier(s, decl, Kw::constexpr_) || has_specifier(s, decl, Kw::const_))) return;
+                                    has_specifier(s, decl, Kw::constexpr_))) return;
     const QualType type = t->in_template ? decl_type_written(s, decl) : decl_type(s, decl, 0);
     if (type == 0) return;
+    // (A const object of a class is no constant, unlike a const one of an integer type: it is captured too.)
+    if (d.kind == DeclKind::Var && has_specifier(s, decl, Kw::const_)) {
+        if (!is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured);
+        return;
+    }
     // ("auto x = 1;" is no constant: only "const" before it would make one, seen above.)
     if (!is_unresolved(s, type)) {
         const Type c = canonical_type(s, type);
@@ -43265,8 +43270,10 @@ static void report_captures(Typer* t, u32 lambda) {
                     const u32 decl = p->tok_ref.data[name];
                     if (!amp && !wrong && next == name + 1) report_copy_captured(t, name, decl);
                     wrong = wrong || (amp && binds_bit_field(t, decl, lambda));
-                    // ("[&f]" of a function.)
-                    wrong = wrong || (decl != 0 && decl < p->decls.count && p->decls.data[decl].kind == DeclKind::Function);
+                    // ("[&f]" of a function, "[m]" of a member.)
+                    wrong = wrong || (decl != 0 && decl < p->decls.count && (p->decls.data[decl].kind == DeclKind::Function || p->decls.data[decl].kind == DeclKind::Field));
+                    // (A name that only another class or function declares.)
+                    if (decl == 0 && !t->in_template && t->body_inst == 0 && only_elsewhere(t, word.ident, true)) sema_report(s, name, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
                     u32 variable = decl < p->decls.count ? decl : 0;
                     while (variable != 0 && p->decls.data[variable].kind == DeclKind::Binding) --variable;  // (the object it is a part of)
                     if (variable != 0 && (p->decls.data[variable].kind == DeclKind::Var || p->decls.data[variable].kind == DeclKind::Decomposition)) {

@@ -2664,6 +2664,15 @@ bytes were shared.) "return x;" where x is a variable or a parameter of the func
 static and not an lvalue reference, makes the object returned from x as from something about to end;
 the copy clang leaves out there altogether is not left out.
 
+Such a member (a copy or move constructor, an assignment or a destructor that the class does not write) is written in place
+where it takes three steps at most: a call, or bytes that are copied. One that takes more is a function (`given_member`), as all of them
+are in clang: "??0X@@QEAA@AEBU0@@Z" and so on, defined in each file that uses it and one in the program, and exported with an exported class. The same
+hundred lines at each use made some constructors several times as long as clang's. Neighbouring members that are only bytes are copied with one
+memcpy, bit-fields among them, and not one by one (`copy_neighbours`). Whether such a function may throw is known from its members (`member_steps`).
+
+A static local of a number that is const, "static const bool Verbose = false;", is a constant of the module, as one of a class or an array
+is: what is read from it is known, and code it guards goes. (They were variables, and C code that logs that way kept all of it.)
+
 A function with a body that only this module can define (inline, a template's instance) is
 asked for wherever it is called; one that is called and was never asked for is reported as
 not generated, so that nothing is missing when the program is linked.

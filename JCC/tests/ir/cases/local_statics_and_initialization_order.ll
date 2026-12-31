@@ -282,5 +282,5 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.28.1" = internal constant [12 x i8] c"\04\00\00\00\05\00\00\00\06\00\00\00", align 4
 
-@"static.29.2" = internal global i32 7, align 4
+@"static.29.2" = internal constant i32 7, align 4
 

@@ -184,7 +184,7 @@ L0:
 
 $"?one@S@@QEBAHXZ" = comdat any
 
-@"static.50.0" = internal global i32 6, align 4
+@"static.50.0" = internal constant i32 6, align 4
 
 @"static.53.1" = internal constant [8 x i8] c"\03\00\00\00\03\00\00\00", align 4
 

@@ -138,7 +138,7 @@ L4:
 
 $"?X@?1??A@@YAMXZ@4MB" = comdat any
 
-@"?X@?1??A@@YAMXZ@4MB" = linkonce_odr dso_local global float 0x4014000000000000, comdat, align 4
+@"?X@?1??A@@YAMXZ@4MB" = linkonce_odr dso_local constant float 0x4014000000000000, comdat, align 4
 
 $"?Y@?1??B@@YAMXZ@4MA" = comdat any
 
@@ -146,13 +146,13 @@ $"?Y@?1??B@@YAMXZ@4MA" = comdat any
 
 $"?Z@?1??C@@YAMXZ@4MB" = comdat any
 
-@"?Z@?1??C@@YAMXZ@4MB" = linkonce_odr dso_local global float 0x3F91DF46A0000000, comdat, align 4
+@"?Z@?1??C@@YAMXZ@4MB" = linkonce_odr dso_local constant float 0x3F91DF46A0000000, comdat, align 4
 
 $"?W@?1??D@@YANXZ@4NB" = comdat any
 
-@"?W@?1??D@@YANXZ@4NB" = linkonce_odr dso_local global double 0x3FE0000000000000, comdat, align 8
+@"?W@?1??D@@YANXZ@4NB" = linkonce_odr dso_local constant double 0x3FE0000000000000, comdat, align 8
 
 $"?V@?1??E@@YANXZ@4NB" = comdat any
 
-@"?V@?1??E@@YANXZ@4NB" = linkonce_odr dso_local global double 0xC093880000000000, comdat, align 8
+@"?V@?1??E@@YANXZ@4NB" = linkonce_odr dso_local constant double 0xC093880000000000, comdat, align 8
 

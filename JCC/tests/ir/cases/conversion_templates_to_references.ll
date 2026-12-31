@@ -213,11 +213,11 @@ $"?t@?1???$?BH@A5@@QEAAAEBHXZ@4HA" = comdat any
 
 $"?t@?1???$?B$$CBH@A7@@QEAAAEBHXZ@4HB" = comdat any
 
-@"?t@?1???$?B$$CBH@A7@@QEAAAEBHXZ@4HB" = linkonce_odr dso_local global i32 50, comdat, align 4
+@"?t@?1???$?B$$CBH@A7@@QEAAAEBHXZ@4HB" = linkonce_odr dso_local constant i32 50, comdat, align 4
 
 $"?t@?1???$?B$$CBH@A4@@QEAAAEBHXZ@4HB" = comdat any
 
-@"?t@?1???$?B$$CBH@A4@@QEAAAEBHXZ@4HB" = linkonce_odr dso_local global i32 44, comdat, align 4
+@"?t@?1???$?B$$CBH@A4@@QEAAAEBHXZ@4HB" = linkonce_odr dso_local constant i32 44, comdat, align 4
 
 $"?v@?1???BA8@@QEBAAEAHXZ@4HA" = comdat any
 

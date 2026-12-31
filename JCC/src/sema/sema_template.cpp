@@ -10266,7 +10266,8 @@ bool uuid_arg(Sema* s, u32 node, Env env, TArg* out) {
 // that two bases have, one that is no static one named without its address, or a reference or a bit-field with it.
 static bool member_refused_as_arg(Sema* s, const Node& n, bool address, Env env) {
     const Parser* p = s->p;
-    if (n.kind != NodeKind::Name || n.extra == 0 || n.tok < n.extra + 2 || !tok_is(s, n.tok, Tok::Identifier) ||
+    const u32 of_operator = n.kind == NodeKind::Name ? operator_name_at(s, n.tok) : 0;
+    if (n.kind != NodeKind::Name || n.extra == 0 || n.tok < n.extra + 2 || (!tok_is(s, n.tok, Tok::Identifier) && of_operator == 0) ||
         !tok_is(s, n.tok - 1, Tok::ColonColon))
         return false;
     QualType qualifier = 0;
@@ -10275,7 +10276,7 @@ static bool member_refused_as_arg(Sema* s, const Node& n, bool address, Env env)
     if (!read_qualifier(s, n.extra, n.tok - 1, env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0 || is_unresolved(s, qualifier))
         return false;
     const Type cls = canonical_type(s, qualifier);
-    const u32 name = tok_at(s, n.tok).ident;
+    const u32 name = of_operator != 0 ? of_operator : tok_at(s, n.tok).ident;
     u32 member = 0;
     u32 inst = 0;
     // ("T::value" of a T that is no class: no such member, [temp.deduct]/11.)
@@ -11790,7 +11791,7 @@ namespace {
 // Where the search for a member name through a class's bases found it: a base subobject whose class declares it.
 struct MemberPlace {
     Entity cls;        // the class
-    u32 decl;          // the latest declaration of the name in it
+    u32 decl;          // the latest declaration of the name in it; 0 for the operator() of a lambda, whose type `cls.inst` is
     u32 decl_inst;     // and the instance it is in
     u32 virtual_first; // the virtual bases gone through to get there, itself among them: MemberPlaces::virtuals
     u32 virtual_count;
@@ -11855,7 +11856,16 @@ bool member_places(Sema* s, Entity cls, u32 name, MemberPlaces* out, u32 depth) 
             out->seen[out->seen_count++] = Entity{base.decl, base.inst};
             out->path[out->path_count++] = Entity{base.decl, base.inst};
         }
-        if (!member_places(s, Entity{base.decl, base.inst}, name, out, depth + 1)) return false;
+        if (base.decl == 0 && name != kNameOperatorCall && name != kNameConversion) {
+            // (A lambda's class: no other names are in it.)
+        } else if (base.decl == 0 && name == kNameOperatorCall) {
+            if (out->count == 8 || out->virtual_count + out->path_count > 64) return false;
+            const MemberPlace place = {Entity{0, base.inst}, 0, 0, out->virtual_count, out->path_count};
+            for (u32 k = 0; k < out->path_count; ++k) out->virtuals[out->virtual_count++] = out->path[k];
+            out->list[out->count++] = place;
+        } else if (!member_places(s, Entity{base.decl, base.inst}, name, out, depth + 1)) {
+            return false;
+        }
         if (base.is_virtual) --out->path_count;
     }
     return true;
@@ -11915,10 +11925,21 @@ static void take_unhidden(Sema* s, Entity cls, u32 name, u32* decl, u32* member_
     places.count = places.seen_count = places.virtual_count = places.path_count = 0;
     MemberPlace left[8] = {};
     u32 count = 0;
-    if (member_places(s, cls, name, &places, 0) && visible_places(s, places, left, &count) && count != 0) {
+    if (member_places(s, cls, name, &places, 0) && visible_places(s, places, left, &count) && count != 0 && left[0].decl != 0) {
         *decl = left[0].decl;
         *member_inst = left[0].decl_inst;
     }
+}
+
+QualType closure_called_by(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Closure) return canonical(s, type) & ~kQualMask;
+    if (c.kind != TypeKind::Record) return 0;
+    MemberPlaces places;  // plain-data-ok: the counts are set on the next line, and the lists read only below them
+    places.count = places.seen_count = places.virtual_count = places.path_count = 0;
+    if (!member_places(s, Entity{c.a, c.d}, kNameOperatorCall, &places, 0) || places.count != 1) return 0;
+    return places.list[0].decl == 0 ? places.list[0].cls.inst : 0;
 }
 
 bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
@@ -11929,6 +11950,10 @@ bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
     MemberPlace left[8] = {};
     u32 count = 0;
     if (!visible_places(s, places, left, &count) || count < 2) return false;
+    // (A lambda's operator() is another function than any other.)
+    for (u32 i = 0; i < count; ++i) {
+        if (left[i].decl == 0) return true;
+    }
     // What each place declares: a using-declaration, the base's function it names.
     u32 types = 0;
     u32 several = 0;           // one of the functions a using-declaration brings, where it is not one alone

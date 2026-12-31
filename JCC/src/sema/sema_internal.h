@@ -322,6 +322,9 @@ void check_instance_override(Sema* s, u32 fn, u32 inst);
 // A member `name` of a class, looked for in its definition and then in its bases. With Yes,
 // *decl is the latest declaration of the name and *member_inst the instance it is in.
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth);
+// The type of the lambda whose operator() is the one that class `type` has: `type` itself, or a base of it where no other
+// operator() is found. 0 if there is none.
+QualType closure_called_by(Sema* s, QualType type);
 // Whether the lookup of a member `name` in a class is certainly ambiguous, [class.member.lookup]: it is declared in two of
 // the class's base subobjects, neither hiding the other, and the declarations differ or are of a member that is not static.
 bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name);
@@ -1184,6 +1187,8 @@ Str evaluated_function_text(Sema* s, const Node& n, Env env, Arena* arena);
 // __FUNCTION__ as cl.exe writes it (sema_print.cpp): the name with its scopes, without a function
 // template's arguments. Empty where it is not followed.
 Str cl_function_full_name(Sema* s, u32 fn, u32 inst, Arena* arena);
+// The function that `decl` is, or that it is a variable of; 0 for any other.
+u32 function_of_local(const Parser* p, u32 decl);
 // A requires-expression in the body of function env.of (in instance env.inst), as that body's
 // typer judges it: 1 it holds, 0 it does not, -1 not decided.
 int function_requires(Sema* s, u32 node, Env env);

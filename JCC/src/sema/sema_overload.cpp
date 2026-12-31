@@ -5071,6 +5071,10 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         Entity owner = set->using_depth != 0 ? set->using_class : class_as_named(s, member_class, owner_inst);
         if (ot.kind == TypeKind::Record && owner.decl != 0 && !(ot.a == owner.decl && ot.d == owner.inst)) {
             int distance = base_distance(s, Entity{ot.a, ot.d}, owner, 0);
+            if (distance == -1) {
+                if (s->unrelated_object == 2) return;
+                s->unrelated_object = 1;
+            }
             if (distance > 0) {
                 oc.rank = Rank::Conversion;
                 oc.depth = static_cast<u8>(min_of(distance, 255));

@@ -1230,6 +1230,7 @@ struct Sema {
                                         //   cl.exe and clang-cl leave such a call for the instance. Taken and cleared by it
     QualType adl_extra[8];              // for the next unqualified call's lookup: more types whose namespaces are looked in too (the
     u32 adl_extra_count;                //   function types of an overloaded name given as an argument), taken and cleared by it
+    u8 unrelated_object;                // a call of a member function on "*this", which is no object of its class: 1 once one was met, 2 to leave such out
     bool contrived_object;              // a call with no object, "T::f(x)" where there is no "this": a member function that takes one fits it as any
     u8 local_operator_usings;           // whether any using-declaration of an operator is written in a block: 0 not known yet,
                                         // 1 none, 2 some

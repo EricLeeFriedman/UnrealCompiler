@@ -18884,12 +18884,16 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             bool undecided = false;
             Why undecided_why = Why::Constraint;
             const bool in_expansion = s->const_pack_at != 0 || (s->emit_typer != nullptr && s->emit_typer->pack_at != 0);
-            if (e->frame != nullptr || (s->emit_typer != nullptr && s->emit_typer->lambda_count != 0) || (n.ref != 0 && in_expansion)) {
+            // (Or in the body of a member function, whose object may be const: "requires { x = 1; }".)
+            const u32 around = function_of_local(s->p, e->env.of);
+            const bool in_member = around != 0 && s->p->decls.data[around].kind == DeclKind::Function &&
+                                   s->p->scopes.data[s->p->decls.data[around].scope].kind == ScopeKind::Class;
+            if (e->frame != nullptr || in_member || (s->emit_typer != nullptr && s->emit_typer->lambda_count != 0) || (n.ref != 0 && in_expansion)) {
                 // (Or in a lambda being generated, or with a parameter of its own inside an
                 // expansion, "requires (Types t)".)
                 // In a constexpr function's body, run for a call: as its typer judges it, with
                 // the requires-expression's parameters and the function's names in scope.
-                int holds = function_requires(s, node, e->env);
+                int holds = function_requires(s, node, in_member ? Env{e->env.inst, around} : e->env);
                 if (holds >= 0) {
                     *out = make_value(holds, 32, false);
                     out->type = type_builtin(s, Builtin::Bool);
@@ -20229,7 +20233,9 @@ static bool operator_member_named(Sema* s, const Node& n, Env env, u32* decl, u3
     const Type c = canonical_type(s, type);
     if (c.kind != TypeKind::Record) return false;
     if (*conversion) return conversion_written(s, env, end, Entity{c.a, c.d}, decl, inst);
-    return lookup_in_class(s, c.a, c.d, ident, decl, inst, &why, 0) == Found::Yes;
+    if (lookup_in_class(s, c.a, c.d, ident, decl, inst, &why, 0) != Found::Yes) return false;
+    // (Each of two bases has its own: none of them is named.)
+    return !member_in_unrelated_bases(s, c.a, c.d, ident);
 }
 
 // "f" of "using N::f;" in a namespace or a block, where function templates of one namespace alone go by the name: that template, whose

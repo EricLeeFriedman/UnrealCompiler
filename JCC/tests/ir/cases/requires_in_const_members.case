@@ -1,0 +1,61 @@
+// A requires-expression in the body of a member function: what a const member function cannot do is no valid
+// expression there, in constants as in code.
+namespace n0 {
+template<class T> struct S { T t; constexpr int call() const { return requires { t = 1; } + 2 * requires { static_cast<T&&>(t); } + 4 * requires { static_cast<T&>(t); } + 8 * requires { static_cast<T&&>(this->t); } + 16 * requires { static_cast<T&&>((t)); } + 32 * requires { static_cast<const T&&>(t); } + 64 * requires { static_cast<T&&>(S::t); }; } };
+int run() { return S<int>{1}.call(); }
+}
+namespace n1 {
+template<class T> struct S { T t; static constexpr const T u = 1; constexpr int call() const { return requires { static_cast<T&&>(u); } + 2 * requires(const S& s) { static_cast<T&&>(s.t); } + 4 * requires(const T& s) { static_cast<T&&>(s); } + 8 * requires(const T* s) { static_cast<T&&>(*s); } + 16 * requires(const T* s) { static_cast<T&&>(s[1]); }; } };
+int run() { return S<int>{1}.call(); }
+}
+namespace n2 {
+template<class T> struct S { T t; constexpr int call() const { return requires { t = 1; }; } };
+int run() { return S<int>{1}.call(); }
+}
+namespace n3 {
+template<class T> struct S { T t; constexpr int call() const { return requires { static_cast<T&>(t); }; } };
+int run() { return S<int>{1}.call(); }
+}
+namespace n4 {
+template<class T> struct S { T t; constexpr int call() const { return requires { static_cast<T&&>(this->t); }; } };
+int run() { return S<int>{1}.call(); }
+}
+namespace n5 {
+template<class T> struct S { T t; constexpr int call() const { return requires { static_cast<T&&>((t)); }; } };
+int run() { return S<int>{1}.call(); }
+}
+namespace n6 {
+template<class T> struct S { T t; constexpr int call() const { return requires { static_cast<T&&>(S::t); }; } };
+int run() { return S<int>{1}.call(); }
+}
+namespace n7 {
+struct S { int t; constexpr int call() const { return sizeof(char[noexcept(t) ? 1 : 2]) + __is_same(decltype((t)), const int&) * 10 + (__is_same(decltype((this->t)), const int&)) * 100 + __is_assignable(decltype((t)), int) * 1000; } };
+int run() { return S{1}.call(); }
+}
+namespace n8 {
+template<class T> struct S { T t; constexpr int call() const { return __is_same(decltype((t)), const T&) + requires { requires __is_same(decltype((t)), const T&); } * 2 + requires { requires __is_same(decltype((this->t)), const T&); } * 4 + requires { requires __is_same(decltype(this), const S*); } * 8; } };
+int run() { return S<int>{1}.call(); }
+}
+namespace n9 {
+struct S { int t; template<class T> constexpr int call() const { return requires { t = T(1); } + requires { T(this->t) + 1; } * 2 + requires { this->t = T(1); } * 4; } template<class T> constexpr int call2() { return requires { t = T(1); } + requires { this->t = T(1); } * 4; } };
+int run() { return S{1}.call<int>() * 10 + S{1}.call2<int>(); }
+}
+namespace n10 {
+struct S { int t; int g() { return 1; } int g() const { return 2; } template<class T> int call() const { if constexpr (requires { t = T(1); }) return 1; else return 3; } template<class T> int call3() const { auto l = [&] { return requires { t = T(1); } + requires { this->t = T(1); } * 2; }; return l(); } template<class T> int call4() const { return [*this] { return requires { t = T(1); }; }() + [*this]() mutable { return requires { t = T(1); }; }() * 2; } };
+int run() { return S{1}.call<int>() * 100 + S{1}.call3<int>() * 10 + S{}.call4<int>(); }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    h = h * 31 + n6::run();
+    h = h * 31 + n7::run();
+    h = h * 31 + n8::run();
+    h = h * 31 + n9::run();
+    h = h * 31 + n10::run();
+    return static_cast<int>(h);
+}

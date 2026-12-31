@@ -619,6 +619,8 @@ void parse_token_place(Parser* p, u32 tok, Str* file, u32* line) {
 
 // The macro call whose expansion has token `tok`, or null for one written in a file.
 static const PpCall* token_macro_call(const Parser* p, u32 tok) {
+    // (The end of the file after what is written in it: no macro writes that.)
+    if (p->toks.data[tok].kind == Tok::Eof && tok != 0 && (p->toks.data[tok - 1].flags & kPpFileLoc)) return nullptr;
     if (p->toks.data[tok].flags & kPpFileLoc) return nullptr;
     // The last call that starts at the token or before it.
     u32 low = 0, high = p->calls.count;

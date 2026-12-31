@@ -12,7 +12,7 @@ void* operator new(decltype(sizeof 0), void* p) noexcept;
 '''
 # expressions of a (T&&), b (U&&), T and U
 EXPR=['a.m()','a.m(b)','a.m(1)','a.m(b, 1)','a.x','a.x = 1','a.x = b','++a.x','&a.x','T::x','T::m()','T::m(b)','T::s','&T::x','&T::m','a.*(&T::x)','a.template t<int>()','a.template t<U>(b)','a.t(b)',
- 'a.b','a.B::x','a.B::m()','typename T::type()','typename T::type(b)','typename T::template tt<U>()','a = b','a = 1','a = {}','a = {1}','a = {b}','a += b','a == b','a != b','a < b','a <=> b','a + b','a + 1','a - b',
+ 'a.b','a.B::x','a.B::m()','typename T::type()','typename T::type(b)','typename T::template tt<U>()','a = b','a = 1','a = {}','a = {1}','a = {b}','a += b','a += {}','a += {b}','a -= {1}','a[{}]','a[{b}]','a({})','a({b})','a({}, 1)','a == b','a != b','a < b','a <=> b','a + b','a + 1','a - b',
  'a && b','a || true','!a','-a','+a','~a','*a','&a','a->x','a->m()','a[0]','a[b]','a(b)','a()','a(1, 2)','++a','a++','--a','a << b','a, b','a ? 1 : 2','true ? a : b','false ? a : 1','true ? a : throw 1',
  'T(b)','T{b}','T()','T{}','T(1)','T{1}','T{1, 2}','T(1, 2)','T{{}}','T{b, b}','T{1.5}','(T)b','(T)1','static_cast<T>(b)','static_cast<T>(1)','static_cast<U>(a)','static_cast<U&>(a)','static_cast<const T&>(b)','static_cast<U*>(&a)','static_cast<T&&>(b)','static_cast<void>(a)',
  'const_cast<T&>(b)','const_cast<U&>(a)','reinterpret_cast<U&>(a)','reinterpret_cast<long long>(a)','reinterpret_cast<T>(b)','dynamic_cast<U&>(a)','dynamic_cast<void*>(&a)',

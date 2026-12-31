@@ -1,0 +1,8 @@
+// "requires { S::s<int>; }" names a static member function, which needs no object; "S::s" alone
+// names no one function.
+struct S {
+    template<class T> static void s() {}
+};
+template<class X> concept named = requires { S::s<int>; };
+template<class X> concept alone = requires { S::s; };
+int run() { return named<int> * 10 + alone<int>; }

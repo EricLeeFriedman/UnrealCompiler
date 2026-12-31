@@ -203,6 +203,8 @@ struct Eval {
     u8 object_category;  // for a call of a function that takes its object as a parameter: the object's category plus 1, or 0 where it is not known
     u32 named_at;              // for local_object, which takes it: the token that names the object, or 0
     u32 made_at;               // for construct, which takes it: where the object is made (as call_site, for the constructor's defaults), or 0
+    bool made_of_list;         // with `made_at`: of an empty list, whose place an aggregate's default member initializers see; else those see
+                               // their constructor's (init_fields: `call_site` is that of the list)
     const Value* made_from_places;  // the same for the constructor `construct` is about to run
     QualType closure;           // inside a lambda's call: the lambda's type
     QualType closure_function;  // ... and of a generic one, the type its function has in this call
@@ -247,12 +249,27 @@ static u32 site_of(const Eval* e) {
     return e->call_site == 0 && at.member != 0 && e->env.of == at.member ? at.tok : e->call_site;
 }
 
+// The same for the default arguments of what is called there: the generator may be in a default argument itself (Sema::call_site).
+static u32 outer_site(const Eval* e) {
+    const u32 site = site_of(e);
+    const DefaultSite& at = e->s->call_site;
+    return site == 0 && at.tok != 0 && e->frame == nullptr && e->env.of == at.member ? at.tok : site;
+}
+
 // Goes on to the default initializer of member `field` (of instance `inst` of its class), which an object made at token `site` takes.
 static void enter_default_member(Eval* e, u32 inst, u32 field, u32 site) {
-    e->call_site = site_of(e);
+    e->call_site = outer_site(e);
     if (e->call_site == 0) e->call_site = site != 0 ? site : kNoSite;
     e->env = Env{inst, field};
     e->frame = nullptr;
+}
+
+// The same where a constructor takes it, at `site` (0 where that is not known): the place is that constructor's own, whatever the object
+// is made for.
+static void enter_constructor_member(Eval* e, u32 inst, u32 field, u32 site) {
+    enter_default_member(e, inst, field, site);
+    if (site != 0 && !e->made_of_list) e->call_site = site;
+    e->made_of_list = false;
 }
 
 // A parameter declared inside a function's body, not one of the function's own: a
@@ -1644,7 +1661,8 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                 }
                 TArg bound = {};
                 if (find_binding(s, e->env.inst, n.ref, &bound) && bound.kind == ArgKind::Type) return bound.type;
-                return decl_type(s, n.ref, e->env.inst);
+                // (As written where no instance is: "int v" of "[]<class T>(T a, int v) { return N<sizeof(v)>::value; }".)
+                return e->env.inst == 0 ? decl_type_written(s, n.ref) : decl_type(s, n.ref, e->env.inst);
             }
             if (kind == DeclKind::TemplateValueParam) {
                 // (One that refers to a variable, "template <auto& E>" given "perm4": the variable's
@@ -2378,7 +2396,8 @@ int requirement_holds(Eval* e, const Node& r) {
     }
     if (c.d != 0 && (s->insts.data[c.d].flags & kInstAmbiguous)) return 0;
     if (r.reserved & kRequirementNamed) return 1;
-    if (p->decls.data[decl].kind == DeclKind::FunctionTemplate) return 0;
+    // ("S::s<int>" names a function, a static one, as the expression typer judges; "S::s" alone names no one.)
+    if (p->decls.data[decl].kind == DeclKind::FunctionTemplate) return tok_is(s, n.tok + 1, Tok::Less) ? as_typed() : 0;
     // (A type is no expression.)
     if (p->decls.data[decl].kind == DeclKind::Class || p->decls.data[decl].kind == DeclKind::Enum || p->decls.data[decl].kind == DeclKind::Typedef) return 0;
     if (p->decls.data[decl].kind == DeclKind::ClassTemplate || p->decls.data[decl].kind == DeclKind::AliasTemplate) return 0;
@@ -8848,7 +8867,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
         }
         if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
             Eval in_class = *e;
-            if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
+            if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site);
             Value bound = {};
             u32 at = 0;
             QualType slot_type = 0;
@@ -8869,7 +8888,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
             // ("m()" and "m{}" value-initialize it: by its constructor, or as an aggregate.)
             u32 value_node = listed && in.first != 0 && in.first == in.last ? in.first : init;
             Eval in_class = *e;
-            if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
+            if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site);
             in_class.bare = bare && init == 0;
             Value v = {};
             // (Arguments that are not one object of its type initialize it as an aggregate, or
@@ -8920,7 +8939,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 // default constructor, or zeros), the same for each, "Bytes InlineData[64];" of
                 // a TInlineAllocator.
                 Eval in_class = *e;
-                enter_default_member(&in_class, leaf_insts[i], field, site);
+                enter_constructor_member(&in_class, leaf_insts[i], field, site);
                 if (!ends_trivially(s, element)) {
                     // (Each by itself, for what it does.)
                     const u32 one_slots = slot_count(s, element, 0);
@@ -8967,7 +8986,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 u32 at = 0;
                 QualType slot_type = 0;
                 Eval in_class = *e;
-                if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
+                if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site);
                 u32 item = in.first;
                 if (!field_slot(s, record, field, &at, &slot_type, 0) || !fill_slots_of(&in_class, type, e->this_value.object, static_cast<u32>(e->this_value.bits) + at, init, &item, depth + 1) || item != 0) {
                     return part_failed(e, in_class);
@@ -8981,7 +9000,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 u32 at = 0;
                 QualType slot_type = 0;
                 Eval in_class = *e;
-                if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
+                if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site);
                 if (!field_slot(s, record, field, &at, &slot_type, 0) || !fill_array(&in_class, type, in, e->this_value.object, static_cast<u32>(e->this_value.bits) + at, depth + 1)) {
                     return part_failed(e, in_class);
                 }
@@ -9006,7 +9025,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
         if (value_node != 0) {
             // (A default member initializer is read in the class, not in the constructor.)
             Eval in_class = *e;
-            if (mi == 0) enter_default_member(&in_class, leaf_insts[i], field, site);
+            if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site);
             if (!eval(&in_class, value_node, &v, depth + 1)) return part_failed(e, in_class);
             call_done(e, in_class);
         }
@@ -9117,6 +9136,7 @@ bool construct(Eval* e, QualType type, const Value* args, const Expr* typed, u32
     e->made_at = 0;
     e->into = 0;
     bool done = construct_inner(e, type, args, typed, places, argc, site, into, into_at, out, depth);
+    e->made_of_list = false;
     --s->open_made_count;
     return done;
 }
@@ -9353,6 +9373,8 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
         inner.this_value = *out;
         inner.run_time = e->run_time;
         inner.bare = bare;
+        inner.made_of_list = e->made_of_list && class_is_aggregate(s, record);
+        inner.call_site = inner.made_of_list ? site : 0;
         const u32 zeroed = e->cells->zeroed;
         e->cells->zeroed += bare ? 0 : 1;
         const bool filled = init_fields(&inner, record, 0, depth + 1);
@@ -9464,7 +9486,7 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
         Eval given = {s, Env{r.inst, ctor}, Why::None, nullptr, e->calls, e->cells, Value{}};
         given.in_default_argument = true;
         given.run_time = e->run_time && !has_specifier(s, ctor, Kw::consteval_);
-        given.call_site = site_of(e) != 0 ? site_of(e) : site != 0 ? site : kNoSite;
+        given.call_site = outer_site(e) != 0 ? outer_site(e) : site != 0 ? site : kNoSite;
         filled = full_count < kMaxCallArgs && pd.init != 0 && eval(&given, pd.init, &full[full_count], depth + 1);
         ++full_count;
     }
@@ -11804,12 +11826,14 @@ static bool default_argument(Eval* e, u32 param, Env env, QualType type, u32 sit
     Eval inner = {s, env, Why::None, nullptr, e->calls, e->cells, Value{}};
     inner.in_default_argument = true;
     inner.run_time = e->run_time;
-    inner.call_site = site_of(e) != 0 ? site_of(e) : site;
+    inner.call_site = outer_site(e) != 0 ? outer_site(e) : site;
     const Node given = s->p->nodes.data[d.init];
     const bool empty = given.kind == NodeKind::InitList && given.first == 0;
     if (empty && type == 0) type = decl_type(s, param, env.inst);
     if (empty && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record && e->cells != nullptr) {
         // "_Pj _Proj = {}" of a class: the object made of nothing, as "T{}" is.
+        e->made_at = inner.call_site;
+        e->made_of_list = true;
         return construct(e, canonical(s, type) & ~kQualMask, nullptr, nullptr, 0, out, depth + 1) || fail(e, Why::Call);
     }
     if (!eval(&inner, d.init, out, depth + 1)) return part_failed(e, inner);
@@ -11828,18 +11852,17 @@ static bool default_argument(Eval* e, u32 param, Env env, QualType type, u32 sit
 // "f(args)" where f is a local variable holding a lambda's closure: the lambda's body run on the
 // arguments. What it captured by name (`captured`, lambda_value's block, or 0) is put back; what
 // else the body reads from around it must be constant. `typed`: the arguments as expressions, of a generic
-// lambda. `places` and `place_types`: where each that is a number or a pointer is (a frame's entry), and its type.
-bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, const Expr* typed, const Value* places, const QualType* place_types, u32 argc, Value* out, u32 depth) {
+// lambda. `places` and `place_types`: where each that is a number or a pointer is (a frame's entry), and its type. `site`: where the call
+// begins.
+bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, const Expr* typed, const Value* places, const QualType* place_types,
+                 u32 argc, u32 site, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Type ct = canonical_type(s, closure);
     const Node ln = p->nodes.data[ct.a];
     if (ln.kind != NodeKind::Lambda || e->calls >= 32 || e->cells == nullptr) return fail(e, Why::Call);
     const u32 pack = lambda_pack_param(s, ct.a);
-    if (pack == 0 ? argc > ln.op : argc + 1 < ln.op || ln.op == 0) return fail(e, Why::Call);
-    for (u32 param = ln.ref, i = 0; pack == 0 && param != 0 && i < ln.op; param = p->decls.data[param].next, ++i) {
-        if (i >= argc && p->decls.data[param].init == 0) return fail(e, Why::Call);
-    }
+    if ((pack == 0 && argc > ln.op) || argc < lambda_required(p, ct.a)) return fail(e, Why::Call);
     u32 body = 0;
     for (u32 child = ln.first; child != 0; child = p->nodes.data[child].next) body = child;
     if (body == 0) return fail(e, Why::Call);
@@ -11874,7 +11897,7 @@ bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, con
     bool placed = true;
     for (u32 param = ln.ref, i = 0; param != 0 && i < ln.op; param = p->decls.data[param].next, ++i) {
         // (A parameter pack: an entry for each of its arguments, as fill_frame has them.)
-        const u32 each = param == pack ? argc + 1 - ln.op : 1u;
+        const u32 each = param != pack ? 1u : argc + 1 > ln.op ? argc + 1 - ln.op : 0u;
         for (u32 k = 0; k < each && frame.count < frame.cap; ++k) {
             types[frame.count] = lambda_param_type(s, param, ct.d, k);
             frame.decls[frame.count] = param;
@@ -11882,7 +11905,7 @@ bool call_lambda(Eval* e, QualType closure, u32 captured, const Value* args, con
                 // (Not given: its default argument.)
                 Value given = {};
                 u8 given_told = 0;
-                if (!default_argument(e, param, Env{ct.d, p->decls.data[param].parent}, types[frame.count], 0, &given, &given_told, depth)) {
+                if (!default_argument(e, param, Env{ct.d, p->decls.data[param].parent}, types[frame.count], site, &given, &given_told, depth)) {
                     pack_end(s, bound + restored);
                     temp_end(temp);
                     return fail(e, Why::Call);
@@ -12765,12 +12788,19 @@ static int lock_free_call(Eval* e, const Node& callee, u32 first_arg, Value* out
     const Parser* p = s->p;
     if (callee.kind != NodeKind::Name || callee.ref != 0 || (callee.extra != 0 && callee.extra != callee.tok)) return 0;
     const PpToken& word = tok_at(s, callee.tok);
-    if (word.kind != Tok::Identifier || !str_eq(ident_text(s, word.ident), str_lit("__atomic_always_lock_free"))) return 0;
+    if (word.kind != Tok::Identifier) return 0;
+    const Str text = ident_text(s, word.ident);
+    const bool c11 = str_eq(text, str_lit("__c11_atomic_is_lock_free"));
+    if (!c11 && !str_eq(text, str_lit("__atomic_always_lock_free")) && !str_eq(text, str_lit("__atomic_is_lock_free"))) return 0;
     const u32 pointer = first_arg != 0 ? p->nodes.data[first_arg].next : 0;
-    if (pointer == 0 || p->nodes.data[pointer].next != 0) return -1;
+    if (c11 ? first_arg == 0 || pointer != 0 : pointer == 0 || p->nodes.data[pointer].next != 0) return -1;
     Value size = {};
     if (!eval(e, first_arg, &size, depth + 1)) return -1;
     bool free = size.bits == 1 || size.bits == 2 || size.bits == 4 || size.bits == 8;
+    if (c11) {  // (its object is aligned to its size)
+        *out = int_value(free ? 1 : 0);
+        return 1;
+    }
     bool invalid = false;
     QualType of = unevaluated_type(s, pointer, e->env, &invalid);
     if (of == 0 || invalid || is_unresolved(s, of)) return -1;
@@ -13194,6 +13224,12 @@ bool quiet_nan_bits(Str quoted, bool f32, u64* bits) {
     return true;
 }
 
+// The number `v` in 64 bits: an unsigned one of 32 is not below zero there.
+static u64 widened(const Value& v) {
+    if (v.width == 64) return v.bits;
+    return v.is_unsigned ? static_cast<u32>(v.bits) : static_cast<u64>(value_signed(v));
+}
+
 namespace {
 
 // "__builtin_isnan(x)", "__builtin_signbit(x)", "__builtin_fpclassify(...)", "__builtin_isless(a, b)"
@@ -13201,19 +13237,47 @@ namespace {
 static int number_test_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    enum Test : u32 { None, IsNan, IsInf, IsFinite, IsNormal, SignBit, Classify, Greater, GreaterEqual, Less, LessEqual, LessGreater, Unordered, Abs };
+    enum Test : u32 {
+        None,
+        IsNan,
+        IsInf,
+        IsFinite,
+        IsNormal,
+        SignBit,
+        Classify,
+        Greater,
+        GreaterEqual,
+        Less,
+        LessEqual,
+        LessGreater,
+        Unordered,
+        Abs,
+        InfinitySign
+    };
     struct Named {
         const char* name;
         Test test;
         u32 count;
     };
     static constexpr Named kNamed[] = {
-        {"__builtin_isnan", IsNan, 1},          {"__builtin_isinf", IsInf, 1},                 {"__builtin_isfinite", IsFinite, 1},
-        {"__builtin_isnormal", IsNormal, 1},    {"__builtin_signbit", SignBit, 1},             {"__builtin_signbitf", SignBit, 1},
-        {"__builtin_signbitl", SignBit, 1},     {"__builtin_fpclassify", Classify, 6},         {"__builtin_isgreater", Greater, 2},
-        {"__builtin_isgreaterequal", GreaterEqual, 2}, {"__builtin_isless", Less, 2},          {"__builtin_islessequal", LessEqual, 2},
-        {"__builtin_islessgreater", LessGreater, 2},   {"__builtin_isunordered", Unordered, 2}, {"__builtin_abs", Abs, 1},
-        {"__builtin_labs", Abs, 1},             {"__builtin_llabs", Abs, 1},
+        {"__builtin_isnan", IsNan, 1},
+        {"__builtin_isinf", IsInf, 1},
+        {"__builtin_isfinite", IsFinite, 1},
+        {"__builtin_isnormal", IsNormal, 1},
+        {"__builtin_signbit", SignBit, 1},
+        {"__builtin_signbitf", SignBit, 1},
+        {"__builtin_signbitl", SignBit, 1},
+        {"__builtin_fpclassify", Classify, 6},
+        {"__builtin_isgreater", Greater, 2},
+        {"__builtin_isgreaterequal", GreaterEqual, 2},
+        {"__builtin_isless", Less, 2},
+        {"__builtin_islessequal", LessEqual, 2},
+        {"__builtin_islessgreater", LessGreater, 2},
+        {"__builtin_isunordered", Unordered, 2},
+        {"__builtin_abs", Abs, 1},
+        {"__builtin_isinf_sign", InfinitySign, 1},
+        {"__builtin_labs", Abs, 1},
+        {"__builtin_llabs", Abs, 1},
     };
     static constexpr auto kLengths = name_lengths(kNamed);
     Named named = {};
@@ -13231,7 +13295,7 @@ static int number_test_builtin_call(Eval* e, Str text, u32 first_arg, Value* out
     if (named.test == Abs) {
         const u32 width = str_eq(text, str_lit("__builtin_llabs")) ? 64 : 32;
         if (is_floating(s, given[0])) return -1;
-        i64 n = given[0].width == 64 ? static_cast<i64>(given[0].bits) : static_cast<i64>(value_signed(given[0]));
+        i64 n = static_cast<i64>(widened(given[0]));
         if (width == 32) n = static_cast<i32>(n);
         // (The least of its type has no positive one: not a constant.)
         if (static_cast<u64>(n) == (width == 32 ? 0xffffffff80000000ull : 0x8000000000000000ull)) return -1;
@@ -13253,6 +13317,9 @@ static int number_test_builtin_call(Eval* e, Str text, u32 first_arg, Value* out
     switch (named.test) {
         case IsNan: result = x != x; break;
         case IsInf: result = size == kInfinity; break;
+        case InfinitySign:
+            result = size != kInfinity ? 0 : (bits >> 63) != 0 ? ~u64{0} : 1;
+            break;
         case IsFinite: result = size < kInfinity; break;
         case IsNormal: result = normal; break;
         case SignBit: result = bits >> 63; break;
@@ -13311,7 +13378,7 @@ static int bit_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 de
     for (u32 arg = first_arg; arg != 0; arg = s->p->nodes.data[arg].next) {
         Value v = {};
         if (count == wanted || !eval(e, arg, &v, depth + 1) || v.object != 0 || is_floating(s, v)) return -1;
-        given[count++] = (v.width == 64 ? v.bits : static_cast<u64>(static_cast<i64>(value_signed(v)))) & mask;
+        given[count++] = widened(v) & mask;
     }
     if (count != wanted) return -1;
     u64 x = given[0];
@@ -13344,6 +13411,191 @@ static int bit_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 de
     return -1;
 }
 
+// Stores a number through a pointer the call is given, "&r": at `node`. False where it is not to a place followed here.
+static bool store_through(Eval* e, u32 node, Value stored, u32 depth) {
+    const Parser* p = e->s->p;
+    while (p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    Value* place = nullptr;
+    if (p->nodes.data[node].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[node].op) == Tok::Amp) {
+        place = place_of(e, p->nodes.data[node].first, depth + 1);
+    } else {
+        Value to = {};
+        u64 length = 0;
+        if (!eval(e, node, &to, depth + 1) || to.object == 0 || is_record_value(e->s, to)) return false;
+        place = block_slots(e, to.object, &length);
+        if (place == nullptr || to.bits >= length) return false;
+        place += to.bits;
+    }
+    if (place == nullptr || place->object != 0 || is_persistent_slot(e->s, place)) return false;
+    note_write(e, place);
+    const QualType was = place->type;
+    *place = stored;
+    place->type = was;
+    return true;
+}
+
+// "__builtin_addc(x, y, carry, &out)", "__builtin_subcll(...)" and the like, by the letters after "addc" or "subc": 1, -1 and 0 as
+// floating_builtin_call says.
+static int carry_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Str stem = {text.data + 10, text.len - 10};
+    if (stem.len < 4 || (std::memcmp(stem.data, "addc", 4) != 0 && std::memcmp(stem.data, "subc", 4) != 0)) return 0;
+    const Str width = {stem.data + 4, stem.len - 4};
+    const Builtin of = width.len == 0                 ? Builtin::UInt
+                       : str_eq(width, str_lit("b"))  ? Builtin::UChar
+                       : str_eq(width, str_lit("s"))  ? Builtin::UShort
+                       : str_eq(width, str_lit("l"))  ? Builtin::ULong
+                       : str_eq(width, str_lit("ll")) ? Builtin::ULongLong
+                                                      : Builtin::None;
+    if (of == Builtin::None) return 0;
+    const QualType type = type_builtin(s, of);
+    const u64 most = ~u64{0} >> (64 - builtin_size(of) * 8);
+    u64 given[3] = {};
+    u32 arg = first_arg;
+    for (u32 i = 0; i < 3; ++i, arg = s->p->nodes.data[arg].next) {
+        Value v = {};
+        bool ok = arg != 0 && eval(e, arg, &v, depth + 1) && v.object == 0;
+        if (ok) v = convert_to(s, v, type, &ok);
+        if (!ok) return -1;
+        given[i] = v.bits & most;
+    }
+    if (arg == 0 || s->p->nodes.data[arg].next != 0) return -1;
+    const bool adds = stem.data[0] == 'a';
+    const u64 once = (adds ? given[0] + given[1] : given[0] - given[1]) & most;
+    const u64 twice = (adds ? once + given[2] : once - given[2]) & most;
+    const bool carried = adds ? once < given[0] || twice < once : given[0] < given[1] || once < given[2];
+    bool ok = false;
+    const Value stored = convert_to(s, int_value(carried ? 1 : 0), type, &ok);
+    if (!ok || !store_through(e, arg, stored, depth)) return -1;
+    *out = convert_to(s, make_value(twice, 64, true), type, &ok);
+    return ok ? 1 : -1;
+}
+
+// "__builtin_popcountg(x)", "__builtin_align_up(x, n)", "__builtin_elementwise_add_sat(x, y)" and the like of whole numbers of any type.
+// (Not of "__builtin_elementwise_max", "min" and "abs", which are no constants to clang.) 1, -1 and 0 as floating_builtin_call says.
+static int any_number_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    enum Op : u8 { Ones, Leading, Trailing, Aligned, Up, Down, EachOnes, EachTurned, AddFull, TakeFull };
+    struct Named {
+        const char* name;
+        Op op;
+    };
+    static constexpr Named kNamed[] = {
+        {"popcountg", Ones},
+        {"clzg", Leading},
+        {"ctzg", Trailing},
+        {"is_aligned", Aligned},
+        {"align_up", Up},
+        {"align_down", Down},
+        {"elementwise_add_sat", AddFull},
+        {"elementwise_sub_sat", TakeFull},
+        {"elementwise_popcount", EachOnes},
+        {"elementwise_bitreverse", EachTurned},
+    };
+    const Str stem = {text.data + 10, text.len - 10};
+    static constexpr auto kLengths = name_lengths(kNamed);
+    const Named* named = nullptr;
+    for (u32 i = 0; i < sizeof(kNamed) / sizeof(kNamed[0]); ++i) {
+        if (str_eq(stem, Str{kNamed[i].name, kLengths.of[i]})) named = &kNamed[i];
+    }
+    if (named == nullptr) return 0;
+    const Op op = named->op;
+    const bool each = op >= EachOnes;
+    const bool zeros = op == Leading || op == Trailing;
+    const bool two = op >= AddFull || op == Aligned || op == Up || op == Down;
+    const u32 second = first_arg != 0 ? p->nodes.data[first_arg].next : 0;
+    if (first_arg == 0 || (second != 0 ? (!two && !zeros) || p->nodes.data[second].next != 0 : two)) return -1;
+    bool invalid = false;
+    QualType type = unevaluated_type(s, first_arg, e->env, &invalid);
+    if (type == 0 || invalid || is_unresolved(s, type)) return -1;
+    type = canonical(s, type);
+    if (const Type c = canonical_type(s, type); c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) type = canonical(s, c.a);
+    type &= ~kQualMask;
+    const Type c = canonical_type(s, type);
+    Value a = {};
+    Value b = {};
+    if (!eval(e, first_arg, &a, depth + 1) || a.object != 0 || is_floating(s, a)) return -1;
+    if (second != 0 && (!eval(e, second, &b, depth + 1) || b.object != 0 || is_floating(s, b))) return -1;
+    bool ok = true;
+    if (!each) {
+        if (c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin)) return -1;
+        const bool wide = c.builtin == Builtin::UInt128 || c.builtin == Builtin::Int128;
+        const u32 width = c.builtin == Builtin::Bool                                      ? 1
+                          : c.builtin == Builtin::BitInt || c.builtin == Builtin::UBitInt ? c.a
+                                                                                          : builtin_size(c.builtin) * 8;
+        if (width > 64 && (!wide || c.builtin == Builtin::Int128)) return -1;
+        const u64 mask = width >= 64 ? ~u64{0} : (u64{1} << width) - 1;
+        const u64 x = a.bits & mask;
+        if (zeros && x == 0) {
+            if (second == 0) return -1;
+            *out = convert_to(s, b, type_builtin(s, Builtin::Int), &ok);
+            return ok ? 1 : -1;
+        }
+        if (!two) {
+            u32 count = 0;
+            if (op == Ones)
+                for (u64 left = x; left != 0; left &= left - 1) ++count;
+            if (op == Trailing)
+                while (((x >> count) & 1) == 0) ++count;
+            if (op == Leading)
+                while (count < 64 && ((x >> (63 - count)) & 1) == 0) ++count;
+            *out = make_value(op == Leading ? count + width - 64 : count, 32, false);
+            return 1;
+        }
+        const u64 step = b.bits & mask;
+        if (wide || step == 0 || (step & (step - 1)) != 0) return -1;
+        const u64 low = x & (step - 1);
+        if (op == Aligned) {
+            *out = bool_value(s, low == 0);
+            return 1;
+        }
+        const u64 made = (op == Down || low == 0 ? x - low : x - low + step) & mask;
+        *out = convert_to(s, make_value(made, 64, true), type, &ok);
+        return ok ? 1 : -1;
+    }
+    // (Each promoted, and two brought to their common type.)
+    if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::BitInt || c.builtin == Builtin::UBitInt)) return -1;
+    if (is_int128(s, a) || is_int128(s, b)) return -1;
+    a.type = 0;
+    b.type = 0;
+    if (second != 0) common(&a, &b);
+    const u32 width = a.width;
+    const bool u = a.is_unsigned;
+    const u64 mask = ~u64{0} >> (64 - width);
+    const i64 x = width == 64 ? static_cast<i64>(a.bits) : value_signed(a);
+    const i64 y = width == 64 ? static_cast<i64>(b.bits) : value_signed(b);
+    const u64 ux = static_cast<u64>(x) & mask;
+    const u64 uy = static_cast<u64>(y) & mask;
+    const i64 top = static_cast<i64>(mask >> 1);
+    const i64 bottom = -top - 1;
+    u64 made = 0;
+    switch (op) {
+        case EachOnes:
+            for (u64 left = ux; left != 0; left &= left - 1) ++made;
+            break;
+        case EachTurned:
+            for (u32 i = 0; i < width; ++i) made |= ((ux >> i) & 1) << (width - 1 - i);
+            break;
+        case AddFull:
+            if (u)
+                made = ux > mask - uy ? mask : ux + uy;
+            else
+                made = static_cast<u64>(y > 0 && x > top - y ? top : y < 0 && x < bottom - y ? bottom : x + y);
+            break;
+        case TakeFull:
+            if (u)
+                made = ux < uy ? 0 : ux - uy;
+            else
+                made = static_cast<u64>(y < 0 && x > top + y ? top : y > 0 && x < bottom + y ? bottom : x - y);
+            break;
+        default:
+            return -1;
+    }
+    *out = make_value(made & mask, static_cast<u8>(width), u);
+    return 1;
+}
+
 // "__builtin_add_overflow(a, b, &r)", "__builtin_smull_overflow(a, b, &r)" and the rest (MSVC's lcm and mdspan): the exact result as
 // *r's type holds it, and whether that is not all of it. 1, -1 and 0 as floating_builtin_call says.
 static int overflow_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u32 depth) {
@@ -13360,7 +13612,7 @@ static int overflow_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u
     const bool takes = str_eq(stem, str_lit("sub"));
     if (!adds && !takes && !str_eq(stem, str_lit("mul"))) return 0;
     const u32 second = first_arg != 0 ? p->nodes.data[first_arg].next : 0;
-    u32 third = second != 0 ? p->nodes.data[second].next : 0;
+    const u32 third = second != 0 ? p->nodes.data[second].next : 0;
     if (third == 0 || p->nodes.data[third].next != 0) return -1;
     bool invalid = false;
     QualType held = unevaluated_type(s, third, e->env, &invalid);
@@ -13408,24 +13660,7 @@ static int overflow_builtin_call(Eval* e, Str text, u32 first_arg, Value* out, u
     const u64 bits = negative ? 0 - result : result;
     const Value stored = convert_to(s, make_value(bits, 64, limit.is_unsigned), held, &ok);
     if (!ok) return -1;
-    // Where it is stored.
-    while (p->nodes.data[third].kind == NodeKind::Paren) third = p->nodes.data[third].first;
-    Value* place = nullptr;
-    if (p->nodes.data[third].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[third].op) == Tok::Amp) {
-        place = place_of(e, p->nodes.data[third].first, depth + 1);
-    } else {
-        Value to = {};
-        u64 length = 0;
-        if (!eval(e, third, &to, depth + 1) || to.object == 0 || is_record_value(s, to)) return -1;
-        place = block_slots(e, to.object, &length);
-        if (place == nullptr || to.bits >= length) return -1;
-        place += to.bits;
-    }
-    if (place == nullptr || place->object != 0 || is_persistent_slot(s, place)) return -1;
-    note_write(e, place);
-    const QualType was = place->type;
-    *place = stored;
-    place->type = was;
+    if (!store_through(e, third, stored, depth)) return -1;
     *out = bool_value(s, more || result > most);
     return 1;
 }
@@ -13450,6 +13685,10 @@ static int floating_builtin_call(Eval* e, const Node& callee, u32 first_arg, Val
     if (counted != 0) return counted;
     const int checked = overflow_builtin_call(e, text, first_arg, out, depth);
     if (checked != 0) return checked;
+    const int carried = carry_builtin_call(e, text, first_arg, out, depth);
+    if (carried != 0) return carried;
+    const int any = any_number_builtin_call(e, text, first_arg, out, depth);
+    if (any != 0) return any;
     // ("__builtin_inf" itself ends in 'f': a double's.)
     bool is_float = text.len != 0 && text.data[text.len - 1] == 'f' && !str_eq(text, str_lit("__builtin_inf"));
     // (A long double is a double here: "__builtin_infl()", "__builtin_huge_vall()". Not
@@ -13816,6 +14055,19 @@ static bool names_lvalue(const Parser* p, u32 node) {
     return n.kind == NodeKind::Subscript || n.kind == NodeKind::Member;
 }
 
+// Whether the call of a member function at `callee` (node `whole`: the object itself, for "object(args)") is of an lvalue: "x.f()", "p->f()", "f()".
+static bool names_object_lvalue(Eval* e, const Node& callee, u32 whole) {
+    const bool member = callee.kind == NodeKind::Member;
+    if (member && static_cast<Tok>(callee.op) == Tok::Arrow) return true;
+    const Node& at = e->s->p->nodes.data[whole];
+    if (!member && at.ref != 0 && e->s->p->decls.data[at.ref].kind == DeclKind::Function) return true;  // (of "this")
+    const u32 object = member ? callee.first : whole;
+    bool invalid = false;
+    const Expr x = object != 0 ? unevaluated_expr(e->s, object, e->env, &invalid) : Expr{};
+    if (x.type != 0 && !invalid && !is_unresolved(e->s, x.type)) return x.category == kLvalue;
+    return names_lvalue(e->s->p, object);
+}
+
 // Argument `arg`, of value `v`, as the call of a generic lambda takes it: with the type and the
 // category the expression has.
 static Expr lambda_arg(Eval* e, u32 arg, const Value& v, u32 depth) {
@@ -13833,8 +14085,8 @@ static QualType closure_param_type(Sema* s, const Type& ct, u32 index) {
 }
 
 // A call of a lambda's closure held in `closure`, on the arguments from `first_arg` on (a pack
-// expansion among them gives one for each element).
-static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Value* out, u32 depth) {
+// expansion among them gives one for each element). `site`: where the call begins.
+static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, u32 site, Value* out, u32 depth) {
     const Parser* p = e->s->p;
     const Type ct = canonical_type(e->s, closure.type);
     const bool generic = ct.kind == TypeKind::Closure && lambda_generic(e->s, ct.a, ct.d) != 0;
@@ -13901,7 +14153,7 @@ static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, Val
     e->s->explicit_own_count = written_count;
     e->returned_place = wanted;
     e->arg_converted = told;
-    const bool done = call_lambda(e, closure.type, closure.object, args, generic ? typed : nullptr, places, place_types, argc, out, depth);
+    const bool done = call_lambda(e, closure.type, closure.object, args, generic ? typed : nullptr, places, place_types, argc, site, out, depth);
     e->returned_place = nullptr;
     e->arg_converted = nullptr;
     e->s->explicit_own_count = 0;
@@ -13938,7 +14190,7 @@ static int object_operator_call(Eval* e, const Eval& probe, bool known, const Va
     *e = probe;
     if (is_closure_value(s, object) && name == kNameOperatorCall) {
         e->returned_place = wanted;
-        return call_closure_value(e, object, first_arg, out, depth) ? 1 : 0;
+        return call_closure_value(e, object, first_arg, call_begins(s->p, callee_node), out, depth) ? 1 : 0;
     }
     const bool told = as_expression_names(e, callee_node, name, &object, depth);
     const Type oc = is_record_value(s, object) ? canonical_type(s, object.type) : Type{};
@@ -14070,7 +14322,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         Value closure = {};
         if (!lambda_value(e, callee_node, &closure)) return false;
         e->returned_place = wanted;
-        return call_closure_value(e, closure, first_arg, out, depth);
+        return call_closure_value(e, closure, first_arg, call_begins(p, n.first), out, depth);
     }
     if (callee.kind == NodeKind::Member && callee.first != 0 && callee.tok > 0 && first_arg == 0 && tok_is(s, callee.tok - 1, Tok::Tilde)) return destructor_call(e, callee, out, depth);
     u32 found = 0;
@@ -14165,7 +14417,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         held.type = closure;
         held.object = captured;
         e->returned_place = wanted;
-        return call_closure_value(e, held, first_arg, out, depth);
+        return call_closure_value(e, held, first_arg, call_begins(p, n.first), out, depth);
     }
     u32 typed_choice = 0;  // (the function the call's typing chose, a template's with its arguments in `inst`)
     u32 named_object = 0;  // (the variable the object is, "Vertex_class_data_.base()", where held here)
@@ -14185,7 +14437,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 *e = probe;
                 if (!unevaluated_explicit_args(s, callee_node, e->env)) return fail(e, Why::Call);
                 e->returned_place = wanted;
-                return call_closure_value(e, closure, first_arg, out, depth);
+                return call_closure_value(e, closure, first_arg, call_begins(p, n.first), out, depth);
             }
             // (Or a class's own "operator()", as any member function.)
         }
@@ -14755,6 +15007,11 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             continue;
         }
         const Type ft = type != 0 ? canonical_type(s, type) : Type{};
+        if (in_class && (ft.flags & (kTypeRefLValue | kTypeRefRValue)) != 0) {
+            // ("get() const&" beside "get() &&": the one that takes the object as the call names it.)
+            const bool lvalue = names_object_lvalue(e, callee, n.first);
+            if ((ft.flags & kTypeRefRValue) ? lvalue : !lvalue && !(ft.flags & kTypeConst)) continue;
+        }
         if (ft.kind != TypeKind::Function || ft.c != (pack ? argc : params) || (ft.c < argc && !(ft.flags & kTypeVariadic))) continue;
         bool viable = true;
         bool by_conversion = false;
@@ -20366,8 +20623,16 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out) {
         // ("h<f<short>>()" of several templates f: with the arguments written, which the set keeps after the template.)
         const DeclKind kind = p->decls.data[decl].kind;
         if (kind != DeclKind::FunctionTemplate && kind != DeclKind::Function && kind != DeclKind::UsingDecl) return false;
-        if (one_read) {
-            // (Of one that ends in a pack, "f<int>" of "f(T...)": what the parameter's type goes on with.)
+        Temp temp = temp_begin(&s->scratch);
+        Array<TArg> written = {};
+        written.init(&s->scratch, 8);
+        Why why = Why::None;
+        bool ok = read_template_args(s, n.tok + 1, env, &written, &why);
+        for (u32 i = 0; ok && i < written.count; ++i) ok = !arg_is_dependent(s, written.data[i]);
+        ok = ok && written.count < 64;
+        if (ok && one_read) {
+            // (Of one that ends in a pack, "f<int>" of "f(T...)", or beside another that has parameters left, "template <class R, class T>
+            // R f(T)": what the parameter's type goes on with.)
             u32 heads[kMostNamespaces] = {};
             u32 insts[kMostNamespaces] = {};
             const u32 head_count = named_chains(s, decl, inst, name_place(n), heads, insts);
@@ -20378,17 +20643,11 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out) {
                     u32 params[64] = {};
                     const u32 count = template_params(s, x, params, 64);
                     open = count != 0 && (p->decls.data[params[count - 1]].flags & kDeclPack);
+                    for (u32 i = written.count; i < count && !open; ++i) open = !template_param_has_default(s, x, params[i], i);
                 }
             }
-            if (!open) return false;
+            ok = open;
         }
-        Temp temp = temp_begin(&s->scratch);
-        Array<TArg> written = {};
-        written.init(&s->scratch, 8);
-        Why why = Why::None;
-        bool ok = read_template_args(s, n.tok + 1, env, &written, &why);
-        for (u32 i = 0; ok && i < written.count; ++i) ok = !arg_is_dependent(s, written.data[i]);
-        ok = ok && written.count < 64;
         if (ok) {
             TArg only = {};
             only.kind = ArgKind::Value;

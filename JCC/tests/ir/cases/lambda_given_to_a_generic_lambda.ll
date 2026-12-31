@@ -69,7 +69,7 @@ L0:
   ret void
 }
 
-define internal void @"lambda.7"(ptr %closure, ptr %a0) {
+define internal void @"lambda.8"(ptr %closure, ptr %a0) {
 L0:
   %v31 = alloca ptr, align 8
   %v39 = alloca ptr, align 8
@@ -90,7 +90,7 @@ L0:
   ret void
 }
 
-define internal void @"lambda.8"(ptr %closure, i8 %a0) {
+define internal void @"lambda.7"(ptr %closure, i8 %a0) {
 L0:
   %v31 = alloca ptr, align 8
   %v40 = alloca i8, align 1
@@ -124,7 +124,7 @@ L0:
 L1:
   %t3 = load ptr, ptr %v36, align 8
   %t4 = load i8, ptr %v37, align 1
-  call void @"lambda.8"(ptr %t3, i8 %t4)
+  call void @"lambda.7"(ptr %t3, i8 %t4)
   ret void
 L2:
   %t5 = load ptr, ptr %v33, align 8
@@ -191,7 +191,7 @@ L0:
   %t1 = load ptr, ptr %v31, align 8
   store ptr %t1, ptr %m2, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v38, ptr align 8 %m2, i64 8, i1 false)
-  call void @"lambda.7"(ptr %v38, ptr %v33)
+  call void @"lambda.8"(ptr %v38, ptr %v33)
   %t2 = load ptr, ptr %v31, align 8
   store ptr %t2, ptr %m4, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m3, ptr align 8 %m4, i64 8, i1 false)

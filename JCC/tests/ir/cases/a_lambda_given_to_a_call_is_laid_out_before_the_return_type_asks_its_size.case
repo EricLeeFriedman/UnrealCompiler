@@ -1,0 +1,38 @@
+// A class template chosen by the size of a lambda's closure, "int = sizeof(P)" or
+// "bool = __is_empty(P)" among its defaults, as the return type of a call the lambda is written
+// in: the closure's captures are worked out first. range-v3's "views::remove_if([k](int) {...})".
+template<class T> struct wrap {
+    union { char nothing; T t; };
+    wrap(T const& v) : t(v) {}
+    ~wrap() {}
+};
+template<class E, bool = __is_empty(E)> struct box {
+    E value;
+    int which;
+    box(E e) : value(e), which(1) {}
+};
+template<class E> struct box<E, true> {
+    static constexpr int which = 2;
+    box(E) {}
+};
+template<class P> struct view : box<wrap<P>> {
+    view(P p) : view::box(p) {}
+};
+struct maker {
+    template<class Pred> view<Pred> operator()(Pred pred) const { return view<Pred>{pred}; }
+};
+template<class P, int = sizeof(P)> struct sized {
+    static constexpr int size = sizeof(P);
+};
+template<class P> sized<P> size_of(P) { return {}; }
+int run() {
+    int tag = 7, other = 3, sum = 0;
+    auto v = maker()([tag](int) { return tag; });
+    sum = v.value.t(0) * 10 + v.which;
+    auto s = size_of([tag, other](int) { return tag + other; });
+    sum = sum * 10 + s.size;
+    sum = sum * 10 + maker()([other](int) { return other; }).value.t(0);
+    maker()([&sum, tag](int x) { sum = sum * 10 + tag + x; return 0; }).value.t(1);
+    if (maker()([tag](int) { return tag + 1; }).value.t(0) == 8) sum++;
+    return sum + maker()([other](int) { return other; }).value.t(0);
+}

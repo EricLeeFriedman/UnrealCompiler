@@ -426,6 +426,7 @@ init/for1.C
 init/goto1.C
 init/init-ref1.C
 init/init-ref4.C
+init/lifetime1.C
 init/lifetime3.C
 init/new16.C
 init/new26.C

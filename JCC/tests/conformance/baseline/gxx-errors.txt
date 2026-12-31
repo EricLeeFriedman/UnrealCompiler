@@ -101,9 +101,11 @@ cpp0x/constexpr-condition.C
 cpp0x/constexpr-delete2.C
 cpp0x/constexpr-ice11.C
 cpp0x/constexpr-ice15.C
+cpp0x/constexpr-ice19.C
 cpp0x/constexpr-ice3.C
 cpp0x/constexpr-ice9.C
 cpp0x/constexpr-main.C
+cpp0x/constexpr-nonlit2.C
 cpp0x/constexpr-nonstatic.C
 cpp0x/constexpr-nullptr.C
 cpp0x/constexpr-static7.C
@@ -235,6 +237,7 @@ cpp0x/lambda/lambda-this.C
 cpp0x/lambda/lambda-this10.C
 cpp0x/lambda/lambda-this22.C
 cpp0x/lambda/lambda-variadic7.C
+cpp0x/literal-type1.C
 cpp0x/main1.C
 cpp0x/new-auto1.C
 cpp0x/new2.C
@@ -336,6 +339,7 @@ cpp0x/syntax-err1.C
 cpp0x/temp_default2.C
 cpp0x/template_deduction.C
 cpp0x/trailing14.C
+cpp0x/trailing5.C
 cpp0x/udlit-concat-neg.C
 cpp0x/udlit-linkage-neg.C
 cpp0x/udlit-namespace-ambiguous.C
@@ -639,6 +643,7 @@ diagnostic/unclosed-struct.C
 diagnostic/undeclared1.C
 diagnostic/virtual-friend.C
 diagnostic/virtual-static.C
+diagnostic/wrong-tag-1.C
 eh/catch2.C
 eh/catch3.C
 eh/catch4.C
@@ -678,6 +683,7 @@ ext/attrib57.C
 ext/builtin3.C
 ext/complit1.C
 ext/complit11.C
+ext/complit16.C
 ext/complit7.C
 ext/constexpr-vla3.C
 ext/dllimport-initialized.C
@@ -943,6 +949,7 @@ parse/error38.C
 parse/error4.C
 parse/error40.C
 parse/error41.C
+parse/error42.C
 parse/error43.C
 parse/error44.C
 parse/error45.C
@@ -984,6 +991,7 @@ parse/namespace6.C
 parse/new-placement1.C
 parse/new2.C
 parse/new3.C
+parse/new5.C
 parse/no-type-defn1.C
 parse/non-dependent2.C
 parse/non-templ1.C
@@ -1018,6 +1026,7 @@ parse/struct-1.C
 parse/struct-2.C
 parse/struct-4.C
 parse/struct-5.C
+parse/struct-as-enum1.C
 parse/template-keyword1.C
 parse/template1.C
 parse/template20.C
@@ -1059,6 +1068,7 @@ pr92370.C
 pr92542.C
 rtti/dyncast6.C
 rtti/incomplete1.C
+rtti/typeid8.C
 spellcheck-fields-2.C
 spellcheck-fields.C
 spellcheck-identifiers-2.C

@@ -18904,7 +18904,7 @@ static bool value_never(Sema* s, u32 decl) {
 static void check_constexpr_signature(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::Function || p->lang_c || !(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclLambda | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated) ||
+    if (d.kind != DeclKind::Function || p->lang_c || p->cxx23 || !(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclLambda | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated) ||
         d.name >= kNameSpecial || !has_specifier(s, decl, Kw::constexpr_) || decl_is_dependent(s, decl)) return;
     const QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return;
@@ -18912,7 +18912,7 @@ static void check_constexpr_signature(Sema* s, u32 decl) {
     for (u32 i = 0; i <= f.c; ++i) {
         const QualType held = i == f.c ? f.a : s->type_lists.data[f.b + i];
         if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::Record && certainly_no_literal_type(s, held)) {
-            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNoLiteral);
             return;
         }
     }
@@ -18959,7 +18959,7 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         const QualType held = decl_type(s, decl, 0);
         const Type hc = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
         if (hc.kind == TypeKind::Record && certainly_no_literal_type(s, held)) {
-            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNoLiteral);
             return;
         }
     }

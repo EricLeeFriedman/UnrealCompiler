@@ -15693,7 +15693,13 @@ static void report_invalid_operands(Typer* t, Tok op, const Expr* operands, u32 
     for (u32 i = 0; i < count; ++i) {
         if (operands[i].type == 0 || is_unresolved(s, operands[i].type)) return;
         const Type c = canonical_type(s, operands[i].type);
-        if (c.kind == TypeKind::Record && tag_definition(s, c.a) == 0) return;
+        if (c.kind == TypeKind::Record && tag_definition(s, c.a) == 0) {
+            // (An instance of a template declared ahead of its definition, as std::vector is: the pattern it is made of says.)
+            u32 def = 0;
+            u32 env = 0;
+            Why why = Why::None;
+            if (c.d == 0 || !class_pattern(s, c.a, c.d, &def, &env, &why) || def == 0) return;
+        }
         // (In a template too, where nothing about an operand depends on its parameters.)
         if (t->in_template && c.kind != TypeKind::Builtin &&
             (c.kind != TypeKind::Record || c.d != 0 || decl_is_dependent(s, c.a) || (s->p->decls.data[c.a].flags & (kDeclTemplated | kDeclSpecialization)) || scope_is_templated(s->p, s->p->decls.data[c.a].scope))) {

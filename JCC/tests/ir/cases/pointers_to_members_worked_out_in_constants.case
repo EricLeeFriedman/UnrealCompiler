@@ -1,0 +1,62 @@
+// Pointers to members that a constant expression works out: cast to a base class and back, null ones, compared, and as template arguments.
+struct Q {
+    int z;
+};
+struct S {
+    int a = 3, b = 5;
+    constexpr int plus(int x) const { return a + x; }
+    constexpr virtual int by(int x) const { return b * x; }
+};
+struct T : S {
+    int c = 2;
+    constexpr int own(int x) const { return c * x; }
+    constexpr int by(int x) const override { return c + x; }
+};
+struct D : Q, T {
+    int d = 9;
+};
+using Dm = int S::*;
+using Mf = int (S::*)(int) const;
+constexpr S cs{};
+constexpr T ct{};
+
+constexpr Dm of_derived = static_cast<Dm>(&D::d);
+constexpr int D::*widened = &S::b;
+constexpr Dm back = static_cast<Dm>(widened);
+constexpr Dm none = static_cast<Dm>((int D::*)nullptr);
+constexpr Mf twice = static_cast<Mf>(static_cast<Mf>(&T::own));
+
+struct Made {
+    Mf f;
+    Mf rest[2]{};
+    Dm m;
+};
+constexpr Made made(bool clear) {
+    Made x{&S::by, {static_cast<Mf>(&T::own)}, &S::b};
+    if (clear) x.f = x.rest[1];
+    return x;
+}
+template <auto V>
+int call() {
+    return V ? (ct.*V)(4) : 9;
+}
+template <auto V>
+int read() {
+    return cs.*V;
+}
+
+struct Holds {
+    Dm a;
+    constexpr Holds(Dm x) : a(x) {}
+};
+constexpr int takes(Holds h) { return h.a ? cs.*h.a : 8; }
+constexpr Holds several[2] = {&S::a, nullptr};
+
+int run() {
+    D object{};
+    S& part = object;
+    constexpr decltype(nullptr) n{};
+    return part.*of_derived + sizeof(char[1 + (back == &S::b) + (none == nullptr) * 2 + (n == nullptr) * 4]) + sizeof(char[1 + (twice != &S::plus) + (twice == made(true).rest[0]) * 2]) * 10 +
+           call<made(false).f>() + call<made(true).f>() * 3 + call<made(true).rest[0]>() * 5 + call<twice>() * 7 + call<static_cast<Mf>(&T::own)>() * 11 + read<made(true).m>() * 13 +
+           sizeof(char[takes(&S::b)]) + sizeof(char[takes(nullptr)]) * 17 + sizeof(char[1 + (several[1].a == nullptr)]) * 19;
+}

@@ -11233,7 +11233,20 @@ bool instance_of_no_definition(Sema* s, u32 inst) {
     const Inst& in = s->insts.data[inst];
     if ((in.flags & (kInstDependent | kInstRaw)) || in.tmpl == 0 || s->p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate) return false;
     const TemplateInfo* ti = info_or_null(s, in.tmpl);
-    if (ti == nullptr || ti->definition != 0) return false;
+    if (ti == nullptr) return false;
+    if (ti->definition != 0) {
+        // ("template <> class X<int>;" and nothing more: X<int> has no definition, though X has one. Asked only where
+        // some specialization is declared and not defined, so that no other class is made by asking.)
+        bool declared_only = false;
+        for (u32 spec = ti->first_spec; spec != 0 && !declared_only; spec = s->link.data[spec]) {
+            // (A full specialization's: a partial one may have been chosen here because a substitution that should fail did not.)
+            u32 own[1];  // plain-data-ok: template_params fills what it counts
+            declared_only = s->p->decls.data[spec].kind == DeclKind::Class && !(s->p->decls.data[spec].flags & kDeclDefinition) && tag_definition(s, spec) == 0 &&
+                            template_params(s, spec, own, 1) == 0;
+        }
+        Why why = Why::None;
+        return declared_only && !inst_complete(s, inst, &why) && why == Why::Incomplete;
+    }
     // (The definition found for the name may be a partial specialization's.)
     const u32 defined = tag_definition(s, s->p->decls.data[in.tmpl].target);
     if (defined != 0 && !(s->p->decls.data[defined].flags & kDeclSpecialization)) return false;

@@ -139,8 +139,8 @@ produces. Locations are 32-bit: each file a translation unit reads gets a range,
 
 `__has_feature(x)`, `__has_cpp_attribute(x)` and their relatives are answered from
 `pp_features.inc`, a table of clang's own answers that `tools/pp/gen_feature_tables.py` writes
-by asking clang about every name the engine, MSVC and Windows SDK headers ask about. A name
-that is not in the table is answered 0 and recorded, and the comparison below reports it.
+by asking clang about every name the engine, MSVC and Windows SDK headers ask about, and about
+every warning there is. A name that is not in the table is answered 0 and recorded, and the comparison below reports it.
 
 ### Precompiled headers
 

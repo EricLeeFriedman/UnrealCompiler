@@ -6481,9 +6481,10 @@ static bool resolve_name_of(Typer* t, const Node& n, u32* decl, u32* inst) {
                     if (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef ||
                         c.kind == TypeKind::Array || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Function) {
                         t->invalid = true;
-                        // (In an instance, "static const int v = T::value;" of a T that is int: said, as a missing member is.)
+                        // (In a constant of an instance, "static const int v = T::value;" of a T that is int: said, as a missing member is.
+                        // Not in a body, which may be one an explicit instantiation leaves out.)
                         if (t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) && !t->judging && !t->in_template && s->unevaluated == 0 && !s->p->lang_c &&
-                            (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer) && !in_pack_expansion(s, n.tok))
+                            s->typing_variables != 0 && (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer) && !in_pack_expansion(s, n.tok))
                             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::QualifierHasNoMembers);
                     }
                     return false;
@@ -46048,7 +46049,10 @@ static void check_instance_constants(Sema* s, u32 cls, u32 inst) {
         if (type == 0 || is_unresolved(s, type) || !(qt_quals(canonical(s, type)) & kQualConst)) continue;
         Typer there = {};
         typer_begin_inst(s, &there, child, inst);
-        if (!there.in_template) type_expr(&there, d.init, 0);
+        if (there.in_template) continue;
+        ++s->typing_variables;
+        type_expr(&there, d.init, 0);
+        --s->typing_variables;
     }
 }
 

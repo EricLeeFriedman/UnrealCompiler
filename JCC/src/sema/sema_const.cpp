@@ -3587,6 +3587,8 @@ static bool own_parameter(Eval* e, QualType type, Value* v, u8 category, u32 dep
     return slot_count(s, v->type, 0) == 0 || copy_object(e, *v, v, category != kPrvalue);
 }
 
+static bool is_closure(Sema* s, QualType type) { return type != 0 && canonical_type(s, type).kind == TypeKind::Closure; }
+
 // The object `slots` hold, kept in Sema::const_cells for as long as sema runs: one already there
 // with the same type and slots, or a new one. 0 if a slot points into a call's cells.
 u32 persist_block(Sema* s, QualType type, const Value* slots, u32 length) {
@@ -3610,7 +3612,8 @@ u32 persist_block(Sema* s, QualType type, const Value* slots, u32 length) {
         for (u32 i = 0; i < length && same; ++i) {
             const Value& a = cells.data[at + 1 + i];
             // (A member zero-filled, never written, is the same as one written zero: "P{}" and "P{0, 0}".)
-            const bool unwritten = a.bits == 0 && a.object == 0 && ((a.width == 0 && a.type == 0) || (slots[i].width == 0 && slots[i].type == 0));
+            // (But the pointer a lambda converts to, held as its closure, is not zero.)
+            const bool unwritten = a.bits == 0 && a.object == 0 && ((a.width == 0 && a.type == 0 && !is_closure(s, slots[i].type)) || (slots[i].width == 0 && slots[i].type == 0 && !is_closure(s, a.type)));
             same = a.bits == slots[i].bits && a.object == slots[i].object && ((a.width == slots[i].width && a.type == slots[i].type) || unwritten);
         }
         if (same) {

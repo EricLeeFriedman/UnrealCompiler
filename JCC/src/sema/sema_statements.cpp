@@ -455,6 +455,17 @@ bool writes_throw(const Parser* p, u32 node, u32 depth) {
     return false;
 }
 
+// Whether the statement `node` holds a "default" of the switch around it: in a block, or in a loop as in Duff's device.
+static bool holds_default(const Parser* p, u32 node, u32 depth) {
+    if (depth > 200) return true;
+    for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) {
+        const NodeKind kind = p->nodes.data[child].kind;
+        if (kind == NodeKind::Default) return true;
+        if (kind != NodeKind::Switch && kind != NodeKind::Lambda && holds_default(p, child, depth + 1)) return true;
+    }
+    return false;
+}
+
 bool surely_completes(Typer* t, u32 node, u32 depth, bool calls_return) {
     const Parser* p = t->s->p;
     if (node == 0 || depth > 200) return false;
@@ -518,11 +529,8 @@ bool surely_completes(Typer* t, u32 node, u32 depth, bool calls_return) {
                     if (at == 0) return false;
                     if (p->nodes.data[at].kind == NodeKind::Break) return true;
                 }
-                // (A loop may hold a "default", as in Duff's device, which is not looked for.)
-                const NodeKind kind = p->nodes.data[at].kind;
-                if (kind == NodeKind::Do || kind == NodeKind::While || kind == NodeKind::For) return false;
             }
-            if (has_default) return false;
+            if (has_default || holds_default(p, n.last, 0)) return false;
             const Expr value = body_expr(t, condition);
             if (value.type == 0 || is_unresolved(t->s, value.type)) return false;
             const Type type = canonical_type(t->s, value.type);
@@ -2906,10 +2914,10 @@ static bool only_sign_changes(BugWalk* w, u32 value, QualType to) {
     return value != 0 && size != 0 && size < 8 && eval_node(w->s, value, w->t->env, &v, &why) && v.bits < (u64{1} << (size * 8));
 }
 
-// How much a floating type holds: 0 for any other type.
+// How much a floating type holds: 0 for any other type. ("long double" is a "double" here.)
 static u32 floating_rank(const Type& t) {
     if (t.kind != TypeKind::Builtin) return 0;
-    return t.builtin == Builtin::Float ? 1u : t.builtin == Builtin::Double ? 2u : t.builtin == Builtin::LongDouble ? 3u : 0u;
+    return t.builtin == Builtin::Float ? 1u : t.builtin == Builtin::Double || t.builtin == Builtin::LongDouble ? 2u : 0u;
 }
 
 // "float f = d;" and "int x = d;": the floating value at `node`, put in the type `to`. A constant that a "float" holds as
@@ -2932,7 +2940,9 @@ static void check_float_value(BugWalk* w, u32 node, QualType to) {
     const u32 rank = floating_rank(wanted);
     if (rank == 0 || rank >= from || !(s->options.warnings.words[2] & kThirdFloatPrecision)) return;
     double v = 0;
-    if (!never_constant(w, node, 0) && eval_floating_node(s, node, w->t->env, &v) && (rank > 1 || static_cast<double>(static_cast<float>(v)) == v || v != v)) return;
+    if (!never_constant(w, node, 0) && eval_floating_node(s, node, w->t->env, &v) && (static_cast<double>(static_cast<float>(v)) == v || v != v)) return;
+    // ("1.0 / 0.0" is no constant expression, and yet an infinity, which a "float" holds.)
+    if (n.kind == NodeKind::Binary && tok_is(s, n.tok, Tok::Slash) && eval_floating_node(s, n.last, w->t->env, &v) && v == 0 && eval_floating_node(s, n.first, w->t->env, &v)) return;
     sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::FloatPrecision);
 }
 

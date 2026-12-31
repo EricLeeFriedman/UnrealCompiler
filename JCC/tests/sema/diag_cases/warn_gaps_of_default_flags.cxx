@@ -63,3 +63,27 @@ struct Plain {
     int n;
     bool operator==(const Plain&) const = default;
 };
+int default_in_a_block(int v) {
+    switch (v) {
+        case 1: {
+            default: return 1;
+        }
+    }
+}
+int default_under_an_if(int v) {
+    switch (v) {
+        case 1:
+            if (v) {
+                default: return 1;
+            }
+            return 2;
+    }
+}
+int default_of_another_switch(int v) {  // error
+    switch (v) {
+        case 1:
+            switch (v + 1) {
+                default: return 1;
+            }
+    }
+}

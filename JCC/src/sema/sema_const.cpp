@@ -22364,4 +22364,23 @@ bool is_function_address(const Sema* s, const Value& v) { return function_addres
 
 bool floating_type(const Sema* s, QualType t) { return is_floating_type(s, t); }
 
+// The concept that type parameter `param` is written with and given no arguments, "template <C T>": 0 for any other.
+u32 param_concept(const Sema* s, u32 param) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[param];
+    if (d.kind != DeclKind::TemplateTypeParam) return 0;
+    const u32 end = d.name != 0 || kw_at(s, d.tok) == Kw::auto_ ? d.tok : d.tok + 1;
+    u32 last = end > 1 ? end - 1 : 0;
+    if (last > 1 && tok_is(s, last, Tok::Ellipsis)) --last;
+    return last != 0 && last < p->tok_ref.count ? named_concept(p, p->tok_ref.data[last]) : 0;
+}
+
+// Whether the requirement at `node` of a requires-expression is certainly not met in `env`.
+bool requirement_fails(Sema* s, u32 node, Env env) {
+    Eval e = {};
+    e.s = s;
+    e.env = env;
+    return requirement_holds(&e, s->p->nodes.data[node]) == 0;
+}
+
 }  // namespace uc

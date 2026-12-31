@@ -9002,7 +9002,15 @@ OverloadResult best_list_constructor(Sema* s, QualType cls, const Expr& list, bo
 int constructor_is_explicit(Sema* s, u32 fn, u32 inst) { return explicit_in(s, fn, inst); }
 
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces) {
-    return constructors_for(s, cls, args, argc, copy_init, braces, false);
+    const OverloadResult out = constructors_for(s, cls, args, argc, copy_init, braces, false);
+    // (Kept for the notes of the error, "why each was not taken".)
+    s->refused_cls = 0;
+    if (out.kind == Overload::None || (out.kind != Overload::Chosen && out.surely_none)) {
+        s->refused_cls = cls;
+        s->refused_argc = argc;
+        for (u32 i = 0; i < argc && i < kRefusedArgs; ++i) s->refused_args[i] = args[i];
+    }
+    return out;
 }
 
 // Whether constructor `cand` of class `self` is a copy or a move constructor: it takes a reference to one.

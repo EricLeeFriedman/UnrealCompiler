@@ -3745,6 +3745,151 @@ int clause_holds(Sema* s, u32 tok, Env env) {
     return node == nullptr || *node == 0 ? -1 : constraint_holds(s, *node, env, 0);
 }
 
+// What was kept of constraints of `tmpl` that were not met is no longer so.
+static void forget_unmet(Sema* s, u32 tmpl) {
+    for (u32 i = 0; i < kUnmetKept; ++i) {
+        if (s->unmet[i].tmpl == tmpl) s->unmet[i].tmpl = 0;
+    }
+}
+
+// Keeps a constraint of `tmpl` found not met, for a note: its clause's expression `node`, or 0 and parameter `param`.
+static void keep_unmet(Sema* s, u32 tmpl, u32 parent, u32 of, u32 node, u32 param, const TArg* args, u32 count) {
+    if (count > 6) return;
+    Unmet& u = s->unmet[s->unmet_next++ % kUnmetKept];
+    u = {};
+    u.tmpl = tmpl;
+    u.parent = parent;
+    u.of = of;
+    u.node = node;
+    u.param = param;
+    u.count = count;
+    for (u32 i = 0; i < count; ++i) u.args[i] = args[i];
+}
+
+// The same for the requires-clause at `tok`.
+static void keep_unmet_clause(Sema* s, u32 tok, u32 tmpl, u32 parent, u32 of, const TArg* args, u32 count) {
+    const u32* node = s->p->requires_clauses.find(tok);
+    if (node != nullptr && *node != 0) keep_unmet(s, tmpl, parent, of, *node, 0, args, count);
+}
+
+// The token after the expression that starts at `first`: at what closes the brackets around it, or joins it to another.
+static u32 atom_end(const Sema* s, u32 first) {
+    const u32 count = s->p->toks.count;
+    u32 depth = 0;
+    u32 end = first;
+    for (; end < count && end < first + 40; ++end) {
+        const Tok kind = tok_at(s, end).kind;
+        if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) ++depth;
+        else if (kind == Tok::RParen || kind == Tok::RSquare || kind == Tok::RBrace) {
+            if (depth == 0) break;
+            --depth;
+        } else if (depth == 0 && (kind == Tok::Semi || kind == Tok::AmpAmp || kind == Tok::PipePipe || kind == Tok::Arrow)) {
+            break;
+        }
+    }
+    return end;
+}
+
+// The part of the constraint at `node`, which does not hold in `env`, that is false: down through "&&", "||", concepts
+// and requires-expressions.
+static UnmetText false_part(Sema* s, u32 node, Env env, u32 depth) {
+    const Node& n = s->p->nodes.data[node];
+    if (depth < 32 && n.kind == NodeKind::Paren && n.first != 0) return false_part(s, n.first, env, depth + 1);
+    const Tok op = n.kind == NodeKind::Binary ? static_cast<Tok>(n.op) : Tok::None;
+    const u32 right = n.first != 0 ? s->p->nodes.data[n.first].next : 0;
+    if (depth < 32 && (op == Tok::AmpAmp || op == Tok::PipePipe) && right != 0) {
+        const bool second = op == Tok::AmpAmp && constraint_holds(s, n.first, env, 0) != 0;
+        return false_part(s, second ? right : n.first, env, depth + 1);
+    }
+    const u32 concept_decl = n.kind == NodeKind::Name ? named_concept(s->p, n.ref) : 0;
+    if (depth < 8 && concept_decl != 0 && tok_is(s, n.tok + 1, Tok::Less) && s->p->decls.data[concept_decl].init != 0) {
+        Temp temp = temp_begin(&s->scratch);
+        Array<TArg> args = {};
+        args.init(&s->scratch, 8);
+        Why why = Why::None;
+        Env inner = {};
+        if (read_template_args(s, n.tok + 1, env, &args, &why)) inner = Env{function_template_inst(s, concept_decl, 0, args.data, args.count), concept_decl};
+        temp_end(temp);
+        const u32 body = s->p->decls.data[concept_decl].init;
+        if (inner.of != 0 && constraint_holds(s, body, inner, 0) == 0) return false_part(s, body, inner, depth + 1);
+    }
+    if (depth < 32 && n.kind == NodeKind::Requires) {
+        for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
+            const Node r = s->p->nodes.data[child];
+            if (r.kind != NodeKind::Requirement || !requirement_fails(s, child, env)) continue;
+            if (r.op == 1) return UnmetText{r.tok, r.extra, UnmetPart::NoType};
+            if (r.first == 0) break;
+            if (r.op == 3) return false_part(s, r.first, env, depth + 1);
+            const u32 first = first_token(s->p, r.first, 0);
+            return UnmetText{first, atom_end(s, first), r.op == 2 ? UnmetPart::NotMet : UnmetPart::Invalid};
+        }
+    }
+    const u32 first = first_token(s->p, node, 0);
+    u32 end = 0;
+    if (n.kind == NodeKind::Name) {
+        end = n.tok + 1;
+        if (tok_is(s, end, Tok::Less) && skip_template_args(s, end) != 0) end = skip_template_args(s, end);
+    } else {
+        end = atom_end(s, first);
+    }
+    return UnmetText{first, end, UnmetPart::False};
+}
+
+// The part of kept constraint `u` that is false, for a note.
+static UnmetText explain_kept(Sema* s, const Unmet& u) {
+    Temp temp = temp_begin(&s->scratch);
+    TArg* args = push_array<TArg>(&s->scratch, u.count + 1);
+    for (u32 i = 0; i < u.count; ++i) args[i] = u.args[i];
+    u32 node = u.node;
+    Env env = {};
+    if (node != 0) {
+        const u32 inst = temp_inst(s, u.tmpl, u.parent, args, u.count);
+        s->insts.data[inst].pattern = u.of;
+        env = Env{inst, u.of};
+    } else {
+        u32 params[64] = {};
+        const u32 count = template_params(s, u.tmpl, params, 64);
+        const u32 concept_decl = u.param < count && u.param < u.count ? param_concept(s, params[u.param]) : 0;
+        if (concept_decl != 0 && s->p->decls.data[concept_decl].init != 0) {
+            node = s->p->decls.data[concept_decl].init;
+            env = Env{function_template_inst(s, concept_decl, 0, args + u.param, 1), concept_decl};
+        }
+    }
+    UnmetText out = {};
+    // (What is worked out for a note says nothing of its own.)
+    ++s->report_muted;
+    ++s->judged_operands;
+    const bool fails = node != 0 && constraint_holds(s, node, env, 0) == 0;
+    --s->judged_operands;
+    if (fails) out = false_part(s, node, env, 0);
+    --s->report_muted;
+    temp_end(temp);
+    return out;
+}
+
+}  // namespace
+
+// The part that is false of the constraint of `tmpl` last found not met, none where none is kept.
+UnmetText unmet_of(Sema* s, u32 tmpl) {
+    for (u32 back = 1; back <= kUnmetKept; ++back) {
+        const Unmet& u = s->unmet[(s->unmet_next - back) % kUnmetKept];
+        if (u.tmpl == tmpl) return explain_kept(s, u);
+    }
+    return UnmetText{};
+}
+
+// The same for the class template last kept that goes by the name at `tok`.
+UnmetText unmet_of_class_at(Sema* s, u32 tok) {
+    const PpToken& name = tok_at(s, tok);
+    for (u32 back = 1; name.kind == Tok::Identifier && back <= kUnmetKept; ++back) {
+        const Unmet& u = s->unmet[(s->unmet_next - back) % kUnmetKept];
+        if (u.tmpl != 0 && s->p->decls.data[u.tmpl].kind == DeclKind::ClassTemplate && s->p->decls.data[u.tmpl].name == name.ident) return explain_kept(s, u);
+    }
+    return UnmetText{};
+}
+
+namespace {
+
 // Whether value parameter `param` is declared with a concept, "C auto V".
 static bool is_constrained_value(const Sema* s, u32 param) {
     if (s->p->decls.data[param].kind != DeclKind::TemplateValueParam) return false;
@@ -8886,15 +9031,22 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
     u32 inst = shared_temp_inst(s, tmpl, parent, d.slots, d.count);
     // Its constraints, with the arguments in place: a parameter written with a concept,
     // "template <C T>", then the requires-clauses.
+    forget_unmet(s, tmpl);
     for (u32 i = 0; i < d.count; ++i) {
         if (!is_constrained_param(s, d.params[i])) continue;
         int fits = param_constraint_holds(s, d.params[i], d.slots[i], Env{inst, fn});
         if (fits < 0) s->clause_untold = true;
+        if (fits == 0) keep_unmet(s, tmpl, parent, fn, 0, i, d.slots, d.count);
         if (fits != 1) return fits;
     }
-    int holds = clause_holds(s, leading_requires(s, fn), Env{inst, fn});
-    if (holds == 1) holds = clause_holds(s, trailing_requires(s, fn), Env{inst, fn});
+    u32 clause = leading_requires(s, fn);
+    int holds = clause_holds(s, clause, Env{inst, fn});
+    if (holds == 1) {
+        clause = trailing_requires(s, fn);
+        holds = clause_holds(s, clause, Env{inst, fn});
+    }
     s->clause_untold = holds < 0;
+    if (holds == 0) keep_unmet_clause(s, clause, tmpl, parent, fn, d.slots, d.count);
     if (holds != 1) return holds;
     // (Before an "auto" return type is worked out, which looks into the body: clang does not where an argument cannot be
     // converted, "move(epsilon, T)" given a pop_input, whose body would call what called it, without end.)
@@ -11056,12 +11208,18 @@ static bool class_clause_fails(Sema* s, u32 tmpl, u32 inst) {
             u32 pattern = s->p->decls.data[tmpl].target;
             s->insts.data[bound].pattern = pattern;
             temp_end(temp);
-            if (clause_holds(s, clause, Env{bound, pattern}) == 0) s->insts.data[inst].flags |= kInstClauseFails;
+            if (clause_holds(s, clause, Env{bound, pattern}) == 0) {
+                s->insts.data[inst].flags |= kInstClauseFails;
+                keep_unmet_clause(s, clause, tmpl, in.parent, pattern, s->targs.data + in.first_arg, in.arg_count);
+            }
             // ("template <std::semiregular S> class move_sentinel": each parameter written with a
             // concept takes what it is given.)
             for (u32 i = 0; i < param_count && i < in.arg_count; ++i) {
                 if (!is_constrained_param(s, params[i])) continue;
-                if (param_constraint_holds(s, params[i], s->targs.data[in.first_arg + i], Env{bound, pattern}) == 0) s->insts.data[inst].flags |= kInstClauseFails;
+                if (param_constraint_holds(s, params[i], s->targs.data[in.first_arg + i], Env{bound, pattern}) == 0) {
+                    s->insts.data[inst].flags |= kInstClauseFails;
+                    keep_unmet(s, tmpl, in.parent, pattern, 0, i, s->targs.data + in.first_arg, in.arg_count);
+                }
             }
         }
     }

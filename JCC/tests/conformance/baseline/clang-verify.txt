@@ -555,6 +555,7 @@ Sema/address-unaligned.c
 Sema/arg-scope-c99.c
 Sema/arg-scope.c
 Sema/array-declared-as-incorrect-type.c
+Sema/array-parameter.c
 Sema/array-size-64.c
 Sema/artificial.c
 Sema/assign-null.c
@@ -704,6 +705,7 @@ Sema/typo-correction-no-hang.cpp
 Sema/undefined-internal-typeof-c23.c
 Sema/unnamed-bitfield-init.c
 Sema/unroll-template-value-crash.cpp
+Sema/va_arg_x86_32.c
 Sema/va_arg_x86_64.c
 Sema/varargs_unreachable.c
 Sema/variadic-incomplete-arg-type.c
@@ -920,8 +922,10 @@ SemaCXX/member-location.cpp
 SemaCXX/member-operator-expr.cpp
 SemaCXX/member-pointer-size.cpp
 SemaCXX/ms-const-member-expr.cpp
+SemaCXX/ms-empty_bases.cpp
 SemaCXX/ms-initlist-narrowing.cpp
 SemaCXX/ms-iunknown-template-function.cpp
+SemaCXX/ms-novtable.cpp
 SemaCXX/ms-wchar.cpp
 SemaCXX/ms_integer_suffix.cpp
 SemaCXX/ms_wide_bitfield.cpp

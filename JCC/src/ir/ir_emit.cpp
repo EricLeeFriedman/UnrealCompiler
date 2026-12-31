@@ -43770,6 +43770,20 @@ static void export_class_specials(Module* m, QualType type, IrStats* stats, u32 
         emit.out = m->out;
         emit.scratch = m->scratch;
         store_vbptrs(&emit, Str{}, &layout);
+        // And the function that ends a whole object of it, "??_D", which an importer calls.
+        if (needs_destruction(s, type, 0)) {
+            const u32 own = declared.decl[kSpecialDestructor];
+            const bool is_virtual = destructor_virtual(s, &layout, 0);
+            const u64 at = arena_pos(m->scratch);
+            const bool named = own != 0 ? sema_mangle(s, own, layout.inst, m->scratch) : sema_mangle_special(s, type, kSpecialDestructor, is_virtual, m->scratch);
+            const u64 length = arena_pos(m->scratch) - at;
+            if (named && length > 10) {
+                const u64 complete_at = arena_pos(m->scratch);
+                putf(m->scratch, "??_D%.*sQEAAXXZ", static_cast<int>(length - 10), reinterpret_cast<const char*>(m->scratch->base) + at + 3);
+                const Str complete = Str{reinterpret_cast<const char*>(m->scratch->base) + complete_at, arena_pos(m->scratch) - complete_at};
+                emit_special(m, type, kSpecialDestructor, own, is_virtual, stats, true, false, complete);
+            }
+        }
     }
     for (u32 i = 0; i < layout.base_count; ++i) {
         const BasePlace base = s->bases.data[layout.first_base + i];

@@ -22695,6 +22695,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
                             note = (u64{!copies && can_move ? 0xFFFFFFFAu : 0xFFFFFFFBu} << 32) | qt_index(self);
                         } else if (r.kind == Overload::Chosen && (r.worst == 1 || declares || standard) && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
                             note = (u64{r.inst} << 32) | r.decl;
+                            // (Its body is made for these arguments, as any function's that is called: what is wrong in it is said.)
+                            if (r.implicit == kImplicitNone && !t->in_template && !t->judging) want_body(s, r.decl, r.inst);
                         } else if (r.kind == Overload::Chosen && !(s->p->decls.data[r.decl].flags & kDeclTemplated) && r.decl != 0 &&
                                    (canonical(s, operands[1].type) & ~kQualMask) != self) {
                             // (Or one the class declares, given an object of another class that is

@@ -3168,13 +3168,22 @@ bool enum_type_is_fixed(Sema* s, u32 decl, u32 inst) { return !in_instance_of_te
 bool nothrow_before(Sema* s, u32 decl, u32 inst, QualType type) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclTemplated | kDeclSpecialization))) return false;
-    u32 steps = 0;
-    for (u32 x = d.prev_named; x != 0 && steps < 32; x = p->decls.data[x].prev_named, ++steps) {
-        const Decl& o = p->decls.data[x];
-        if (o.kind != DeclKind::Function || o.scope != d.scope || (o.flags & (kDeclTemplated | kDeclSpecialization)) || !declared_nothrow_spec(s, x)) continue;
-        const QualType other = decl_type(s, x, inst);
-        if (other != 0 && !is_unresolved(s, other) && type_without_noexcept(s, other) == type_without_noexcept(s, type)) return true;
+    // ("noexcept(false)" written here says otherwise.)
+    if (d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclTemplated | kDeclSpecialization)) || declared_may_throw(s, decl)) return false;
+    // (A block's "void f();" is the function declared around it, "__declspec(nothrow) void f(); void g() { void f(); }".)
+    u32 around = d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Block ? d.scope : 0;
+    for (u32 steps = 0; around != 0 && steps < 64 && p->scopes.data[around].kind != ScopeKind::Namespace; ++steps) around = p->scopes.data[around].parent;
+    const u32* named = around != 0 && around != d.scope ? p->names.find((u64{around} << 32) | d.name) : nullptr;
+    const u32 starts[2] = {d.prev_named, named != nullptr ? *named : 0};
+    for (u32 from = 0; from < 2; ++from) {
+        const u32 scope = from == 0 ? d.scope : around;
+        u32 steps = 0;
+        for (u32 x = starts[from]; x != 0 && steps < 32; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& o = p->decls.data[x];
+            if (o.kind != DeclKind::Function || o.scope != scope || o.tok >= d.tok || (o.flags & (kDeclTemplated | kDeclSpecialization)) || !declared_nothrow_spec(s, x)) continue;
+            const QualType other = decl_type(s, x, inst);
+            if (other != 0 && !is_unresolved(s, other) && type_without_noexcept(s, other) == type_without_noexcept(s, type)) return true;
+        }
     }
     return false;
 }

@@ -269,6 +269,7 @@ static void enter_default_member(Eval* e, u32 inst, u32 field, u32 site) {
     if (e->call_site == 0) e->call_site = site != 0 ? site : kNoSite;
     e->env = Env{inst, field};
     e->frame = nullptr;
+    e->this_const = 0;
 }
 
 // The same where a constructor takes it, at `site` (0 where that is not known): the place is that constructor's own, whatever the object
@@ -6640,22 +6641,31 @@ static u32 switch_label(Eval* e, u32 node, u64 wanted, u32 pass, bool* failed, u
         if (n.kind == NodeKind::Switch) continue;
         if (n.kind == NodeKind::Default && pass == 1) return c;
         if (n.kind == NodeKind::Case) {
-            if (n.op != 0 || n.first == 0) {
+            if (n.first == 0) {
                 *failed = true;
                 return 0;
             }
             if (pass == 0) {
-                Value at = {};
-                const bool run_time = e->run_time;
-                e->run_time = false;  // (a label is a constant expression)
-                const bool known = eval_operand(e, n.first, Tok::None, &at, depth + 1);
-                e->run_time = run_time;
-                if (!known || is_record_value(e->s, at)) {
-                    *failed = true;
-                    return 0;
+                u64 values[2] = {};  // ("case 1 ... 6:" has two)
+                for (u32 i = 0, label = n.first; i <= n.op; ++i, label = p->nodes.data[label].next) {
+                    Value at = {};
+                    const bool run_time = e->run_time;
+                    e->run_time = false;  // (a label is a constant expression)
+                    const bool known = eval_operand(e, label, Tok::None, &at, depth + 1);
+                    e->run_time = run_time;
+                    if (!known || is_record_value(e->s, at)) {
+                        *failed = true;
+                        return 0;
+                    }
+                    values[i] = at.is_unsigned || at.width == 64 ? at.bits : static_cast<u64>(value_signed(at));
                 }
-                u64 value = at.is_unsigned || at.width == 64 ? at.bits : static_cast<u64>(value_signed(at));
-                if (value == wanted) return c;
+                const bool below_zero = static_cast<i64>(values[0]) < 0;
+                if (n.op == 0 ? values[0] == wanted
+                              : (below_zero ? static_cast<i64>(values[0]) <= static_cast<i64>(wanted) &&
+                                                  static_cast<i64>(wanted) <= static_cast<i64>(values[1])
+                                            : values[0] <= wanted && wanted <= values[1])) {
+                    return c;
+                }
             }
         }
         u32 inside = switch_label(e, c, wanted, pass, failed, depth + 1);
@@ -7770,7 +7780,7 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
         case NodeKind::Default: {
             // A label met in order, or the one a switch jumped to: its statement runs.
             if (e->seek == node) e->seek = 0;
-            u32 inner = n.kind == NodeKind::Case ? (n.first != 0 ? p->nodes.data[n.first].next : 0) : n.first;
+            u32 inner = n.kind == NodeKind::Case ? (n.first != n.last ? n.last : 0) : n.first;
             if (inner == 0) return Flow::Next;
             return exec(e, inner, result, depth + 1);
         }
@@ -8139,6 +8149,14 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                         continue;
                     }
                     type = canonical_type(s, type).a;
+                }
+                if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::RValueRef && !is_record_value(s, v)) {
+                    // ("int&& y = x + 1;": the number or the pointer made for it, which only `y` names.)
+                    bool invalid = false;
+                    const Expr given = unevaluated_expr(s, init, e->env, &invalid);
+                    const QualType made = canonical(s, canonical_type(s, type).a) & ~kQualMask;
+                    // (Or of a variable of another type, "int&& y = c;" of a char.)
+                    if (given.type != 0 && !invalid && (given.category == kPrvalue || (canonical(s, given.type) & ~kQualMask) != made)) type = made;
                 }
                 // As its declared type holds it, if that is an integer type this stage can read. A
                 // pointer and a closure are kept as they are; an object of a class is copied.
@@ -10244,6 +10262,9 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
     if (layout == nullptr || !filled_aggregate(s, record)) return fail(e, Why::Call);
+    Value whole = make_value(at, 64, true);  // (what "this" is in its members' initializers)
+    whole.object = object;
+    whole.type = canonical(s, record) & ~kQualMask;
     bool is_union = (layout->flags & kLayoutUnion) != 0;
     if (is_union && *item != 0 && p->nodes.data[*item].kind == NodeKind::Designator && layout->field_count != 0) {
         // ".m = value" of a union: m's value.
@@ -10344,6 +10365,7 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
                 // member's declaration makes it, and its slots copied.)
                 Eval in_class = *e;
                 enter_default_member(&in_class, layout->inst, field, e->braces != 0 ? closing_brace(s, e->braces) : 0);
+                in_class.this_value = whole;
                 Value v = {};
                 if (!local_object(&in_class, ft, init, &v, depth + 1)) return part_failed(e, in_class);
                 call_done(e, in_class);
@@ -10358,12 +10380,29 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
                 // ("int a[3]{f(2)};", or "char s[4] = "ab";".)
                 Eval in_class = *e;
                 enter_default_member(&in_class, layout->inst, field, e->braces != 0 ? closing_brace(s, e->braces) : 0);
+                in_class.this_value = whole;
                 const bool listed = p->nodes.data[init].kind == NodeKind::InitList;
                 u32 given = listed ? p->nodes.data[init].first : init;
                 if (!(listed ? fill_slots_of(&in_class, ft, object, at + offset, init, &given, depth + 1) : fill_slots(&in_class, ft, object, at + offset, &given, false, depth + 1)) || given != 0) {
                     return part_failed(e, in_class);
                 }
                 call_done(e, in_class);
+                if (is_union) break;
+                offset += slots;
+                continue;
+            }
+            if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
+                // ("const int& r = a;", or "int (&f)(int) = g;".)
+                Eval in_class = *e;
+                enter_default_member(&in_class, layout->inst, field, e->braces != 0 ? closing_brace(s, e->braces) : 0);
+                in_class.this_value = whole;
+                Value bound = {};
+                if (!bind_member(&in_class, init, ft, &bound, depth + 1)) return part_failed(e, in_class);
+                call_done(e, in_class);
+                u64 have = 0;
+                Value* cells = block_slots(e, object, &have);
+                if (cells == nullptr || at + offset >= have) return fail(e, Why::Call);
+                cells[at + offset] = bound;
                 if (is_union) break;
                 offset += slots;
                 continue;
@@ -10378,6 +10417,7 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
             Value v = int_value(0);
             Eval in_class = *e;
             enter_default_member(&in_class, layout->inst, field, e->braces != 0 ? closing_brace(s, e->braces) : 0);
+            in_class.this_value = whole;
             if (init != 0 && !eval(&in_class, init, &v, depth + 1)) return part_failed(e, in_class);
             call_done(e, in_class);
             Value converted = {};
@@ -10778,7 +10818,7 @@ static void name_argument(Eval* e, u32 node, const Value& v, Value* place, QualT
 
 // eval of argument `node`. *place and *type are what name_argument gives where an argument after it may
 // change what it names, and where naming it twice would write twice, "*p++"; else *place is nothing.
-static bool eval_argument(Eval* e, u32 node, Value* out, Value* place, QualType* type, u32 depth) {
+static bool argument_value(Eval* e, u32 node, Value* out, Value* place, QualType* type, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     *place = {};
@@ -10842,7 +10882,7 @@ static bool eval_argument(Eval* e, u32 node, Value* out, Value* place, QualType*
         Value cond = {};
         bool taken = false;
         if (!eval(e, n.first, &cond, depth + 1) || !condition_value(e, cond, n.first, &taken, depth)) return false;
-        return eval_argument(e, taken ? yes : n.last, out, place, type, depth + 1);
+        return argument_value(e, taken ? yes : n.last, out, place, type, depth + 1);
     }
     if (n.kind == NodeKind::Call && e->cells != nullptr) {
         // ("v.at(i)" of a function that returns a reference to a number: what its return statement names.)
@@ -10906,6 +10946,13 @@ static bool eval_argument(Eval* e, u32 node, Value* out, Value* place, QualType*
         return true;
     }
     if (e->cells != nullptr && written_after(p, node)) name_argument(e, node, *out, place, type, depth);
+    return true;
+}
+
+// The same; of a slot of an object that no one has written, "B x{}; f(x.w[1])", zero, of the type the argument has.
+static bool eval_argument(Eval* e, u32 node, Value* out, Value* place, QualType* type, u32 depth) {
+    if (!argument_value(e, node, out, place, type, depth)) return false;
+    if (out->width == 0 && out->object == 0 && out->type == 0) unset_as_zero(e, node, out, depth);
     return true;
 }
 
@@ -11829,7 +11876,11 @@ static bool lambda_value(Eval* e, u32 node, Value* out) {
     const Node ln = p->nodes.data[node];
     const u32 end = skip_group(s, ln.tok, p->toks.count);
     Cells* cells = e->cells;
-    if (cells == nullptr || e->frame == nullptr || !tok_is(s, ln.tok, Tok::LSquare)) return true;
+    // (In a member's default initializer, "int h = [this] { return a; }();": no variables, but an object.)
+    Frame none = {};
+    const bool of_member = e->frame == nullptr && is_record_value(s, e->this_value);
+    if (cells == nullptr || (e->frame == nullptr && !of_member) || !tok_is(s, ln.tok, Tok::LSquare)) return true;
+    if (of_member) e->frame = &none;
     Temp temp = temp_begin(&s->scratch);
     Captures c = {};
     c.cap = 2 * (e->frame->count + 40);
@@ -11909,6 +11960,7 @@ static bool lambda_value(Eval* e, u32 node, Value* out) {
         out->object = base + 1;
     }
     temp_end(temp);
+    if (of_member) e->frame = nullptr;
     return true;
 }
 
@@ -14571,7 +14623,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         by_address = found != 0 && found < p->decls.count && p->decls.data[found].kind == DeclKind::Function;
         if (!by_address) return fail(e, Why::Call);
         object_call = false;
-    } else if (object_call || named_kind == DeclKind::Var || named_kind == DeclKind::Param || named_kind == DeclKind::TemplateValueParam || named_kind == DeclKind::VarTemplate) {
+    } else if (object_call || named_kind == DeclKind::Var || named_kind == DeclKind::Param || named_kind == DeclKind::TemplateValueParam ||
+               named_kind == DeclKind::VarTemplate || named_kind == DeclKind::Field) {
         known = eval(&read, callee_node, &callee_value, depth + 1);
         if (known && function_address_value(s, callee_value)) {
             found = static_cast<u32>(callee_value.bits);
@@ -14992,9 +15045,6 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
             if (e->why == Why::Constant && (e->never != kNeverConstant || e->calls == 0)) e->why = Why::Call;  // (as call_failed)
             return false;
         }
-        // (A slot of an object no one has written, "B x{}; f(x.w[1])": zero, of the type the
-        // argument has.)
-        if (args[argc].width == 0 && args[argc].object == 0 && args[argc].type == 0) unset_as_zero(e, arg, &args[argc], depth);
         if (places[argc].width != 0) placed |= 1u << argc;
         if (p->nodes.data[arg].kind == NodeKind::InitList) one_args |= 1u << argc;
         ++argc;
@@ -17459,6 +17509,9 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
     u32 fn_inst = 0;
     bool reversed = false;
     const bool objects = (is_record_value(s, a) && !stands_for_pointer(e, n.first, a, depth)) || (is_record_value(s, b) && !stands_for_pointer(e, right, b, depth));
+    // (A member of an object that no one has written: zero, as eval_argument gives it.)
+    if (objects && a.width == 0 && a.object == 0 && a.type == 0) unset_as_zero(e, n.first, &a, depth);
+    if (objects && b.width == 0 && b.object == 0 && b.type == 0) unset_as_zero(e, right, &b, depth);
     // (Or of an enumeration, "A | B" by the program's "constexpr E operator|(E, E)", where there is one.)
     if (objects || enum_operator(e, node, op, a, &b, &fn, &fn_inst, &reversed)) {
         // Of an object of a class: the operator function typing chooses, "a == b" by a

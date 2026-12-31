@@ -31251,6 +31251,20 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         t->body_inst = env.inst;
         t->judging = true;
         t->called_all_the_same = s->judged_operands == 0;
+        if (of.kind == DeclKind::Field) {
+            // ("int h = [this] { return this->a; }();": what "this" is there.)
+            Typer member = {};
+            if (env.inst != 0) {
+                typer_begin_inst(s, &member, env.of, env.inst);
+            } else {
+                typer_begin(s, &member, env.of);
+            }
+            t->cls = member.cls;
+            t->cls_inst = member.cls_inst;
+            t->partial_member = member.partial_member;
+            t->this_known = member.this_known;
+            t->this_type = member.this_type;
+        }
         // (An expression in the body of a lambda in such an initializer, of a variable its capture list declares,
         // "auto y = [q = 5]() { return q + 1; }();": typed in that lambda, as its body is.)
         if (in_a_lambda(s, p->nodes.data[node].tok) && is_of_its_lambda(s, node, 0))

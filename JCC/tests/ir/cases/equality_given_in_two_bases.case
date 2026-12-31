@@ -1,0 +1,6 @@
+// A defaulted operator<=> gives its class an operator== too: one that two bases have is ambiguous.
+namespace std { struct strong_ordering { int v; constexpr bool operator==(int) const { return v == 0; } friend constexpr bool operator<(strong_ordering a, int) { return a.v < 0; } friend constexpr bool operator>(strong_ordering a, int) { return a.v > 0; } static const strong_ordering less, equal, greater; }; inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::greater{1}; }
+struct A { int a = 0; auto operator<=>(const A&) const = default; }; struct B { int b = 0; auto operator<=>(const B&) const = default; }; struct C : A, B {}; struct D : A, B { auto operator<=>(const D&) const = default; }; struct E : A {};
+struct G { bool operator==(const G&) const { return true; } }; struct H : A, G {}; struct I : A, G { bool operator==(const I&) const { return true; } };
+template <class T> constexpr int f(T t) { return requires { t == t; } + 2 * requires { t < t; } + 4 * requires { t != t; } + 8 * requires { t > t; }; }
+int run() { return f(A{}) + 16 * f(C{}) + 256 * f(D{}) + 4096 * f(E{}) + 65536 * f(H{}) + 1048576 * f(I{}); }

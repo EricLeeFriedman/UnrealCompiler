@@ -240,6 +240,7 @@ cpp0x/lambda/lambda-nested9a.C
 cpp0x/lambda/lambda-shadow3.C
 cpp0x/lambda/lambda-switch.C
 cpp0x/lambda/lambda-syntax1.C
+cpp0x/lambda/lambda-template17.C
 cpp0x/lambda/lambda-this.C
 cpp0x/lambda/lambda-this10.C
 cpp0x/lambda/lambda-this22.C

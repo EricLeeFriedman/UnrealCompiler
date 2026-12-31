@@ -17474,6 +17474,14 @@ static bool is_enum_value(const Eval* e, const Value& v) {
     return of.kind != DeclKind::Enumerator || of.parent == 0 || tag_key(s, of.parent) != tag_key(s, c.a);
 }
 
+// "a <=> b" by "operator<=>(b, a)", which gave *v: "0 <=> *v", the order the other way round. Told of the standard library's orderings.
+static bool order_turned(Eval* e, Value* v) {
+    int order = 2;
+    const QualType type = is_record_value(e->s, *v) ? v->type : 0;
+    if (type == 0 || !ordering_of(e, *v, &order)) return fail(e, Why::Constant);
+    return ordering_constant(e->s, type, order == 2 ? 2 : -order, v) || fail(e, Why::Constant);
+}
+
 // The operator function that "a op b", or "op a" where `b` is null, calls for a value of an enumeration, "A | B" by the
 // program's "constexpr E operator|(E, E)": false where none is and the operator is the language's own.
 static bool enum_operator(Eval* e, u32 node, Tok op, const Value& a, const Value* b, u32* fn, u32* inst, bool* reversed) {
@@ -17887,6 +17895,7 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
             if (ft.c == 1) object_told_by(e, fn, args[0], nodes[0]);
             bool ran = ft.c == 1 ? run_operator_at(e, fn, fn_inst, fn_type, args + 1, nodes + 1, 1, args[0], out, depth, named + 1, named_types + 1) : run_operator_at(e, fn, fn_inst, fn_type, args, nodes, 2, Value{}, out, depth, named, named_types);
             if (ran && negated) *out = bool_value(s, !is_true(s, *out));
+            if (ran && reversed && op == Tok::Spaceship) return order_turned(e, out);
             return ran;
         }
         // (Cells of its own, on the scratch arena, only outside any call, as eval_call makes them.)
@@ -17911,6 +17920,7 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         if (ok && ft.c == 1) object_told_by(e, fn, args[0], nodes[0]);
         if (ok) ok = ft.c == 1 ? run_operator_at(e, fn, fn_inst, fn_type, args + 1, nodes + 1, 1, args[0], out, depth, named + 1, named_types + 1) : run_operator_at(e, fn, fn_inst, fn_type, args, nodes, 2, Value{}, out, depth, named, named_types);
         if (ok && negated) *out = bool_value(s, !is_true(s, *out));
+        if (ok && reversed && op == Tok::Spaceship) ok = order_turned(e, out);
         if (ok && three_way && !is_record_value(s, *out)) {
             // (An "operator<=>" of the program's that gives a number: that number compared with 0.)
             const i64 given = out->is_unsigned ? static_cast<i64>(out->bits) : as_signed(*out);

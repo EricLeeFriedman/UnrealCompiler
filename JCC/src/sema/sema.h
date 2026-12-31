@@ -1135,6 +1135,7 @@ struct Sema {
                                         //   and its type as its `inst`
     HashMap<u64, u64> closure_told;     // the same key to size | alignment << 32 as told from the captures before the generator
                                         // laid the closure out (closure_told_size), 0 while being told and for one not told
+    HashMap<u64, u32> closure_ends_empty;  // the closures, by the same key, whose last capture of class type ends with an object of no size
     HashMap<u64, u64> closure_sizes;    // a Lambda node | instance << 32 to its closure's size | alignment << 32,
                                         //   as the generator lays the closure out (| kClosureHasObjects, | kClosureEndsObjects, | kClosureHoldsNothing)
     HashMap<u64, u32> plain_classes;    // a class definition | instance << 32 the generator has found plain

@@ -1,0 +1,20 @@
+// Where an empty lambda is a base after a lambda whose last captured object is of an empty class: it is one byte further on.
+template<class... F> struct Over : F... { using F::operator()...; }; template<class... F> Over(F...) -> Over<F...>;
+template<class F> struct Mem { F f; int n = 4; }; template<class F> Mem(F) -> Mem<F>;
+struct Z {}; struct A1 { int k; }; struct A2 { short k; }; struct A3 { int k; };
+template<class F, class G> struct Two : F, G { using F::operator(); using G::operator(); constexpr Two(F f, G g) : F(f), G(g) {} };
+int run() {
+  Z z; int j = 3; int a[3] = {}; double d = 2;
+  Over f1{[z](A3 o) { return o.k + (int)sizeof(z); }, [](int x) { return x; }};
+  Over f2{[z](A3 o) { return o.k + (int)sizeof(z); }, [j](int x) { return x + j; }, [](A1 x) { return 1; }};
+  Over f3{[](int x) { return x; }, [j](A1) { return j; }, [](A2) { return 1; }};
+  Over f4{[j](A1) { return j; }, [](int x) { return x; }, [](A2) { return 1; }};
+  Two f5([a, z](A1 o) { return a[1] + (int)sizeof(z); }, [](int x) { return x; });
+  Two f6(f5, [](A2 o) { return o.k; });
+  Two f7([f6](A1 o) { return f6(o); }, [](int x) { return x; });
+  Mem g{[f7](int x) { return f7(x); }}; Mem g2{[f1](int x) { return f1(x); }};
+  int sum = 0;
+  const int sizes[] = {(int)sizeof(f1), (int)sizeof(f2), (int)sizeof(f3), (int)sizeof(f4), (int)sizeof(f5), (int)sizeof(f6), (int)sizeof(f7), (int)sizeof(g), (int)sizeof(g2)};
+  for (int n : sizes) sum = sum * 7 + n;
+  return sum & 0xfffff;
+}

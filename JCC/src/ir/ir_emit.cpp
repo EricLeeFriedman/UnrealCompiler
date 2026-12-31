@@ -35292,6 +35292,12 @@ i32 lambda_info(Emit* e, u32 lambda) {
         fail(e, "a lambda whose size was told otherwise from its captures");
         return -1;
     }
+    bool ends_empty = false;
+    for (u32 i = 0; i < info.capture_count; ++i) {
+        const Capture& c = m->captures.data[info.first_capture + i];
+        if (!c.by_ref) capture_ends_empty(s, c.type, &ends_empty);
+    }
+    if (ends_empty) s->closure_ends_empty.put(closure_key(lambda, info.inst, info.bind), 1);
     // (Known to semantic analysis now: a class with a member of the closure's type is laid out.)
     s->closure_sizes.put(closure_key(lambda, info.inst, info.bind),
                          u64{info.size} | (u64{info.align} << 32) | (u64{required} << kClosureRequiredShift) | (info.has_objects ? kClosureHasObjects : 0) | (info.ends_objects ? kClosureEndsObjects : 0) |

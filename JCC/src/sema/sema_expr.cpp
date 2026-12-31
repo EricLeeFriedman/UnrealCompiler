@@ -37533,12 +37533,20 @@ static bool closure_holds(Sema* s, QualType closure, QualType* types, u32 cap, u
     return true;
 }
 
+// (Not with the packs of an expansion being evaluated, "F(f)..." of a constructor: the variables are of where the lambda is written.)
+static bool closure_holds_aside(Sema* s, QualType closure, QualType* types, u32 cap, u32* count, bool every) {
+    PacksAside kept = packs_aside_begin(s);
+    const bool told = closure_holds(s, closure, types, cap, count, every);
+    packs_aside_end(s, kept);
+    return told;
+}
+
 bool body_closure_copies(Sema* s, QualType closure, QualType* types, u32 cap, u32* count) {
-    return closure_holds(s, closure, types, cap, count, false);
+    return closure_holds_aside(s, closure, types, cap, count, false);
 }
 
 bool body_closure_members(Sema* s, QualType closure, QualType* types, u32 cap, u32* count) {
-    return closure_holds(s, closure, types, cap, count, true);
+    return closure_holds_aside(s, closure, types, cap, count, true);
 }
 
 // The captures of `closure`, each with the type it is held as, in the order the generator lays them out: those of the list, then
@@ -37601,7 +37609,8 @@ static bool closure_captures_told(Sema* s, QualType closure, QualType* types, u3
     return true;
 }
 
-// Whether an object of `type` is numbers and pointers alone: one, or an aggregate of such, copied by no function.
+// Whether an object of `type` is numbers and pointers alone: one, or an object of a class of such, copied by no function
+// and by no constructor template either.
 static bool holds_only_numbers(Sema* s, QualType type, u32 depth) {
     if (type == 0 || is_unresolved(s, type) || depth > 8) return false;
     const Type c = canonical_type(s, type);
@@ -37610,10 +37619,13 @@ static bool holds_only_numbers(Sema* s, QualType type, u32 depth) {
     if (c.kind != TypeKind::Record) return c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer;
     Why why = Why::None;
     const RecordLayout* found = layout_of(s, c.a, c.d, &why);
-    if (found == nullptr || found->vbase_count != 0 || found->required_align > 1 || !class_is_aggregate(s, type) || copies_by_constructor(s, type) ||
-        !ends_trivially(s, type))
+    if (found == nullptr || found->vbase_count != 0 || (found->flags & kLayoutPolymorphic) || found->required_align > 1 ||
+        copies_by_constructor(s, type) || !ends_trivially(s, type))
         return false;
     const RecordLayout layout = *found;
+    for (u32 x = s->p->decls.data[layout.decl].first_child; x != 0; x = s->p->decls.data[x].next) {
+        if (s->p->decls.data[x].kind == DeclKind::FunctionTemplate && s->p->decls.data[x].name == kNameConstructor) return false;
+    }
     for (u32 i = 0; i < layout.base_count; ++i) {
         const BasePlace b = s->bases.data[layout.first_base + i];
         if (!holds_only_numbers(s, b.decl != 0 ? type_record(s, b.decl, b.inst) : b.inst, depth + 1)) return false;
@@ -37638,13 +37650,17 @@ bool closure_told_size(Sema* s, QualType closure, u64* size, u32* align) {
     s->closure_told.put(key, 0);
     QualType types[16] = {};
     u32 count = 0;
-    if (!closure_captures_told(s, closure, types, 16, &count)) return false;
+    PacksAside kept = packs_aside_begin(s);
+    const bool captures = closure_captures_told(s, closure, types, 16, &count);
+    packs_aside_end(s, kept);
+    if (!captures) return false;
     u64 at = 0;
     u32 most = 1;
+    bool ends_empty = false;
     for (u32 i = 0; i < count; ++i) {
         const TypeKind kind = canonical_type(s, types[i]).kind;
         // (A copy of an object may make the closure one that copies and ends it, which its size does not say: only one that is plain bytes.)
-        if (kind == TypeKind::Array || (kind == TypeKind::Record && !holds_only_numbers(s, types[i], 0)) ||
+        if (((kind == TypeKind::Record || kind == TypeKind::Array) && !holds_only_numbers(s, types[i], 0)) ||
             (kind == TypeKind::Closure && !closure_is_plain(s, types[i])))
             return false;
         u64 bytes = 8;
@@ -37653,7 +37669,9 @@ bool closure_told_size(Sema* s, QualType closure, u64* size, u32* align) {
         if (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef && (!sema_size_align(s, types[i], &bytes, &needs, &why) || bytes == 0 || needs == 0)) return false;
         at = (at + needs - 1) / needs * needs + bytes;
         if (needs > most) most = needs;
+        capture_ends_empty(s, types[i], &ends_empty);
     }
+    if (ends_empty) s->closure_ends_empty.put(key, 1);
     at = (at + most - 1) / most * most;
     if (at == 0) at = 1;  // ("[=]" that takes nothing)
     if (at > 0xFFFFFFFFu) return false;

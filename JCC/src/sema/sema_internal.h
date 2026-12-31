@@ -122,6 +122,8 @@ int lambda_generic(Sema* s, u32 lambda, u32 env);
 bool lambda_is_mutable(Sema* s, u32 lambda);
 int closure_converts(Sema* s, QualType closure, QualType to);
 int closure_base_converts(Sema* s, QualType cls, QualType to, u32 depth);
+// Whether an object of `type`, a capture of a closure, ends with one of no size: *ends, left as it is where `type` is of no class type.
+void capture_ends_empty(Sema* s, QualType type, bool* ends);
 // Whether the tokens [first, end) are exactly the name of a class template, with no arguments
 // ("TStringView" in "TStringView(Range)", whose arguments are deduced): its key, and the instance
 // it is a member of.

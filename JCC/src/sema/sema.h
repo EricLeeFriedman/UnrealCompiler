@@ -479,6 +479,7 @@ struct ConstCall {
     u32 fn;
     u32 inst;
     u32 next;  // the one before it with the same hash, + 1
+    bool asks;  // Sema::asked_whether_constant when it was made
     Value value;
 };
 UC_ASSERT_PLAIN_DATA(ConstCall);
@@ -1262,6 +1263,10 @@ struct Sema {
     u32 access_inside;                  // inside constructing_throws: a private constructor may be reachable (the code's own
                                         //   class or friends), not the outside's
     DefaultSite default_site;           // the default member initializer the generator puts in an object's image
+    // While the initializer of a variable that has no constant initialization is worked out all the same, for its value from the start:
+    // "__builtin_is_constant_evaluated()" is false in it. And whether that was asked for, and answered with true, since this was cleared.
+    bool not_constant_evaluated;
+    bool asked_whether_constant;
     u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none
     u32 judged_operands;                // inside this many nested requirements of a function body: a "decltype" or "sizeof" operand is judged by the rules for calls
     bool types_default_argument;        // while a default argument is typed for a call of its function, whose type is known

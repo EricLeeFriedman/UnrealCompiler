@@ -5660,6 +5660,20 @@ static Value* make_stand_in(Eval* e, Value at, QualType type, const Value* known
     return block + 1;
 }
 
+// Where `node` names a static const number or pointer of the function the evaluated expression is written in: its type, and in *at where it is.
+static QualType own_constant_number(Eval* e, u32 node, Value* at) {
+    Sema* s = e->s;
+    const u32 decl = value_decl(s, s->p->nodes.data[node].ref);
+    if (!own_static(e, decl) || e->cells->any_variable) return 0;
+    const QualType type = decl_type(s, decl, e->env.inst);
+    if (type == 0 || is_unresolved(s, type) || (canonical(s, type) & kQualConst) == 0) return 0;
+    const TypeKind kind = canonical_type(s, type).kind;
+    if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return 0;
+    *at = make_value(0, 64, true);
+    at->object = persist_variable_block(s, decl, canonical(s, type) & ~kQualMask, nullptr, 0, 0);
+    return at->object != 0 && opaque_variable_block(s, at->object) ? type : 0;
+}
+
 // The stand-in for the number or the pointer that the lvalue at `node` is, in a variable of static storage: the slot of what it holds.
 // Null if it is none, or there is no room. `known`, unless null: what it holds, a slot of a constant's.
 static Value* stand_in(Eval* e, u32 node, const Value* known, u32 depth) {
@@ -5678,6 +5692,10 @@ static Value* stand_in(Eval* e, u32 node, const Value* known, u32 depth) {
         Value by = {};
         probe = *e;
         probe.why = Why::None;
+        if (form == NodeKind::Name && (type = own_constant_number(e, node, &at)) != 0) {
+            if (known == nullptr && eval(&probe, node, &by, depth + 1)) known = &by;
+            return make_stand_in(e, at, type, known);
+        }
         if (known == nullptr) return nullptr;
         if (form == NodeKind::Subscript || form == NodeKind::Unary) {
             if (!eval(&probe, first, &at, depth + 1) || is_record_value(s, at)) return nullptr;
@@ -6806,6 +6824,17 @@ static bool bind_member(Eval* e, u32 node, QualType type, Value* out, u32 depth)
         if (p->nodes.data[node].first == 0 || p->nodes.data[p->nodes.data[node].first].next != 0) return false;
         node = p->nodes.data[node].first;
     }
+    // (A variable's own initializer, "int& r = (square(3), x);": what is before the comma is a constant, and does nothing.)
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Comma && e->frame == nullptr && e->cells != nullptr && e->cells->for_image &&
+           !declares_comma_operator(s)) {
+        for (u32 c = p->nodes.data[node].first; c != 0 && c != p->nodes.data[node].last; c = p->nodes.data[c].next) {
+            Eval quiet = *e;
+            Value ignored = {};
+            if (!eval(&quiet, c, &ignored, depth + 1)) return false;
+        }
+        node = p->nodes.data[node].last;
+        while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    }
     if (node == 0 || e->cells == nullptr || p->nodes.data[node].kind == NodeKind::Designator || p->nodes.data[node].kind == NodeKind::Pack) return false;
     const QualType to = canonical(s, canonical_type(s, type).a) & ~kQualMask;
     bool invalid = false;
@@ -7399,7 +7428,8 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
             u32 declared = e->frame != nullptr ? e->frame->count : 0;
             if (n.op == 2 || n.op == 3) {
                 // "if consteval": this is a constant evaluation.
-                taken = n.op == 2;
+                taken = (n.op == 2) != s->not_constant_evaluated;
+                s->asked_whether_constant = true;
             } else {
                 if (has_init && child != 0) {
                     // "if (auto it = m.find(k); it != m.end())"
@@ -7435,7 +7465,12 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                 if (known != nullptr) {
                     taken = *known == 1;
                 } else {
-                    if (cond_node != 0 && !eval(e, cond_node, &cond, depth + 1)) return Flow::Fail;
+                    // (That of an "if constexpr" is a constant expression whatever its function is called for.)
+                    const bool constant_asked = s->not_constant_evaluated;
+                    if (n.op == 1) s->not_constant_evaluated = false;
+                    const bool told = cond_node == 0 || eval(e, cond_node, &cond, depth + 1);
+                    s->not_constant_evaluated = constant_asked;
+                    if (!told) return Flow::Fail;
                     if (!condition_value(e, cond, cond_node, &taken, depth) || (e->cells != nullptr && !end_objects(e, living, true, depth))) return Flow::Fail;
                     if (one_answer) s->branches_run.put(key, taken ? 1 : 2);
                 }
@@ -11603,7 +11638,9 @@ enum : u64 { kEvalStackBytes = u64{5} << 19 };
 // "TypeSubstrToCharArray<T>". Its body reads nothing but its template's arguments and constants.
 static bool keeps_result(Eval* e, u32 chosen, QualType fn_type, u32 argc, const Value& this_value) {
     Sema* s = e->s;
-    if (argc != 0 || this_value.object != 0 || e->returned_place != nullptr || e->in_default_argument || is_unresolved(s, fn_type)) return false;
+    if (argc != 0 || s->not_constant_evaluated || this_value.object != 0 || e->returned_place != nullptr || e->in_default_argument ||
+        is_unresolved(s, fn_type))
+        return false;
     const Type ft = canonical_type(s, fn_type);
     if (ft.kind != TypeKind::Function || ft.c != 0 || is_unresolved(s, ft.a)) return false;
     const Type rt = canonical_type(s, ft.a);
@@ -11618,6 +11655,7 @@ static bool kept_call_result(Eval* e, u32 fn, u32 inst, u64 key, Value* out) {
     for (u32 i = head != nullptr ? *head : 0; i != 0; i = s->const_call_list.data[i - 1].next) {
         const ConstCall& c = s->const_call_list.data[i - 1];
         if (c.fn != fn || !same_inst_args(s, c.inst, inst)) continue;
+        s->asked_whether_constant = s->asked_whether_constant || c.asks;
         if (!is_record_value(s, c.value)) {
             // (A pointer into a constant's contents does not say which variable they are of, which an address in the program does.)
             if (e->cells != nullptr && e->cells->for_image && (c.value.object & kValuePersist) != 0 && !variable_block(s, c.value.object)) return false;
@@ -11639,6 +11677,7 @@ static void keep_call_result(Eval* e, u32 fn, u32 inst, u64 key, const Value& re
     ConstCall c = {};
     c.fn = fn;
     c.inst = inst;
+    c.asks = s->asked_whether_constant;
     c.value = result;
     if (result.object != 0 && !(result.object & kValuePersist)) {
         if (!is_record_value(s, result) || result.bits != 0) return;
@@ -13621,7 +13660,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     }
     if (const int done = object_call ? 0 : allocation_call(e, callee, first_arg, out, depth); done != 0) return done == 1 || fail(e, Why::Call);
     if (first_arg == 0 && !object_call && is_constant_evaluated_call(s, callee)) {
-        *out = bool_value(s, true);
+        *out = bool_value(s, !s->not_constant_evaluated);
+        s->asked_whether_constant = true;
         return true;
     }
     if (first_arg == 0 && !object_call) {
@@ -17262,7 +17302,11 @@ static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 dept
     }
     // What a pointer in it points to.
     const auto pointed = [&](u32 pointer) {
-        if (!eval(e, pointer, out, depth + 1) || out->object == 0 || is_record_value(s, *out) || is_closure_value(s, *out) || !opaque_variable_block(s, out->object)) return false;
+        // (An array of the function's own is no value: "*(row + 1)" of a "static int row[3]".)
+        const bool named = e->frame == nullptr && e->cells != nullptr && e->cells->for_image && address_in_variable(e, pointer, out, depth + 1);
+        if ((!named && !eval(e, pointer, out, depth + 1)) || out->object == 0 || is_record_value(s, *out) || is_closure_value(s, *out) ||
+            !opaque_variable_block(s, out->object))
+            return false;
         if (out->type == 0) out->type = expression_type(e, pointer, depth + 1);  // (what a function returned)
         if (out->type == 0) {
             bool invalid = false;
@@ -18655,13 +18699,16 @@ bool local_of_bound_lambda(Sema* s, u32 decl) {
 static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why);
 
 bool variable_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
-    if (inst == 0) return variable_value_in(s, decl, inst, out, why);
-    if (!instance_begin(s, decl)) {
+    if (inst != 0 && !instance_begin(s, decl)) {
         *why = Why::Cycle;
         return false;
     }
+    // (A constant's value is what a constant expression gives, whoever reads it.)
+    const bool run_time = s->not_constant_evaluated;
+    s->not_constant_evaluated = false;
     const bool known = variable_value_in(s, decl, inst, out, why);
-    instance_end(s);
+    s->not_constant_evaluated = run_time;
+    if (inst != 0) instance_end(s);
     return known;
 }
 

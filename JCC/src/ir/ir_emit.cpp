@@ -410,6 +410,7 @@ struct Module {
     Array<Str> static_end_names;   // the static locals to end when the program does: each one's name,
     Array<QualType> static_end_types;  //   and its type
     Array<u32> making_globals;     // the variables being made by made_at_start now (their index in `used`): one that names itself
+    u32 instantiating;             // the explicit instantiation whose variables are being made, or 0
     u32 only_if_computed;  // a static member being made though unused: not where its value is a constant
     Array<u32> anonymous_unions;   // the unnamed unions of namespaces and static ones of blocks this module has defined, each with its function's instance
     Array<u32> failed_globals;     // the variables of namespaces whose value is computed when the program
@@ -8015,9 +8016,37 @@ StaticName static_local_name(Emit* e, u32 decl, u32 number) {
     return StaticName{name, function_linkage, shared};
 }
 
+// What the expression at `node`, a static reference's initializer, is without the constants before a comma, "(square(3), x)": nothing is run for
+// those. `node` itself where one of them is none.
+bool is_builtin_comma(Emit* e, u32 node);
+u32 after_constant_commas(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 at = node;
+    for (u32 steps = 0; at != 0 && steps < 32; ++steps) {
+        const Node& n = p->nodes.data[at];
+        if (n.kind == NodeKind::Paren) {
+            at = n.first;
+            continue;
+        }
+        if (n.kind != NodeKind::Comma) return at;
+        if (!is_builtin_comma(e, at)) return node;
+        for (u32 c = n.first; c != 0 && c != n.last; c = p->nodes.data[c].next) {
+            Value value = {};
+            Why why = Why::None;
+            if (!scalar_node(s, c, e->typer.env, &value, &why)) return node;
+        }
+        at = n.last;
+    }
+    return node;
+}
+
+u32 object_named_in_part(Emit* e, u32 node);
+Str constant_whole_of_part(Emit* e, u32 node, u32 made, u32* align, u64* part);
+
 // The value of the temporary that static local `decl`, a reference, is bound to, where that is a constant: a number, or an object whose
-// class ends trivially. Empty for one bound to anything else.
-static Str constant_temporary(Emit* e, u32 decl, u32* align) {
+// class ends trivially. Empty for one bound to anything else. (Or to a part of such an object, "V(5).a[1]": it is `*part` bytes on.)
+static Str constant_temporary(Emit* e, u32 decl, u32* align, u64* part) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const QualType type = canonical(s, declared_type(e, decl));
@@ -8029,9 +8058,13 @@ static Str constant_temporary(Emit* e, u32 decl, u32* align) {
         node = p->nodes.data[node].first;
     }
     if (node == 0 || !calls_something(s, node, 0)) return Str{};  // (any other is the same value, made when the program runs)
+    if (p->nodes.data[node].kind == NodeKind::Comma) node = after_constant_commas(e, node);
     const Expr given = body_expr(&e->typer, node);
     if (given.type == 0 || is_unresolved(s, given.type) || reference_cast_of_temporary(e, node) != 0) return Str{};
     const QualType from = canonical(s, given.type) & ~kQualMask;
+    if (const u32 whole = given.category != kPrvalue && from == referred && given.bit_width == 0 ? object_named_in_part(e, node) : 0; whole != 0) {
+        return constant_whole_of_part(e, node, whole, align, part);
+    }
     const Type rc = canonical_type(s, referred);
     const Type gc = canonical_type(s, from);
     const Scalar held = scalar_of(s, referred);
@@ -8040,8 +8073,8 @@ static Str constant_temporary(Emit* e, u32 decl, u32* align) {
     if (number ? !of_number || (given.category != kPrvalue && from == referred)
                : rc.kind != TypeKind::Record || from != referred || given.category != kPrvalue)
         return Str{};
-    if (rc.kind == TypeKind::Record && (plain_layout(s, referred) == nullptr || needs_destruction(s, referred, 0) || holds_lambda(p, node, 0)))
-        return Str{};
+    if (rc.kind == TypeKind::Record && (plain_layout(s, referred) == nullptr || needs_destruction(s, referred, 0))) return Str{};
+    if (holds_lambda(p, node, 0)) type_lambdas_in(e, node, 0);
     u64 size = 0;
     Why why = Why::None;
     Str text = {};
@@ -8324,7 +8357,8 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     // ("static const int& r = f(2);": what it is bound to, where that is a constant, is in the module too.)
     Str bound_text = {};
     u32 bound_align = 0;
-    if (!ok && reference && !per_thread) bound_text = constant_temporary(e, decl, &bound_align);
+    u64 bound_part = 0;
+    if (!ok && reference && !per_thread) bound_text = constant_temporary(e, decl, &bound_align, &bound_part);
     if (bound_text.len != 0) {
         ok = true;
         is_constant = true;
@@ -8433,7 +8467,9 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
              shared ? ", comdat" : "", bound_align);
         m->static_definitions.push(Str{reinterpret_cast<const char*>(e->scratch->base) + kept_text, arena_pos(e->scratch) - kept_text});
         const u64 address_at = arena_pos(e->scratch);
-        putf(e->scratch, "ptr %.*s", S(kept));
+        if (bound_part == 0) putf(e->scratch, "ptr %.*s", S(kept));
+        if (bound_part != 0)
+            putf(e->scratch, "ptr getelementptr inbounds (i8, ptr %.*s, i64 %llu)", S(kept), static_cast<unsigned long long>(bound_part));
         constant_text = Str{reinterpret_cast<const char*>(e->scratch->base) + address_at, arena_pos(e->scratch) - address_at};
     }
     u64 text_at = arena_pos(e->scratch);
@@ -36672,19 +36708,128 @@ void emit_variable(Module* m, u32 var) {
     definition_per_thread(m, from, name);
 }
 
-// A static member declared inline in its class (of no template) whose initializer, or destructor, is run when the program
-// starts and ends: every object file that defines the class makes it, named or not, as clang-cl does.
-static bool made_though_unused(Sema* s, u32 decl, u32 owner) {
-    const Parser* p = s->p;
-    const Decl& d = p->decls.data[decl];
-    if (owner == 0 || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || (d.flags & kDeclTemplated) || decl_is_dependent(s, owner) ||
-        !(has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::constexpr_)) || has_specifier(s, decl, Kw::thread_local_) || is_imported(s, decl)) {
-        return false;
+// The instance that class `cls`, defined for it alone outside its class, "template <> struct R<int>::In { ... };", is a member of: 0 where its
+// qualifier does not say it plainly.
+static u32 instance_named_before(Sema* s, u32 cls) {
+    const u32 name = s->p->decls.data[cls].tok;
+    u32 first = name;
+    for (u32 steps = 0, depth = 0; first > 1 && steps < 256; ++steps, --first) {
+        const Kw word = kw_at(s, first - 1);
+        if (depth == 0 && (word == Kw::struct_ || word == Kw::class_ || word == Kw::union_)) break;
+        if (tok_is(s, first - 1, Tok::Greater)) ++depth;
+        if (tok_is(s, first - 1, Tok::Less)) --depth;
+        if (tok_is(s, first - 1, Tok::Semi) || tok_is(s, first - 1, Tok::GreaterGreater)) return 0;
     }
-    const QualType type = decl_type(s, decl, 0);
-    if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) return false;
+    if (first + 1 >= name || !tok_is(s, name - 1, Tok::ColonColon)) return 0;
+    QualType type = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, first, name - 1, Env{0, cls}, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) return 0;
+    const Type c = canonical_type(s, type);
+    return c.kind == TypeKind::Record ? c.d : 0;
+}
+
+// The instance that static member `decl`, written in its class, belongs to: 0 for a class of no template, or that of the explicit
+// specialization it is in, "template <> struct Traits<int> { static inline bool known = add(); };". False for one that is made with the
+// instances of a template, and for a class of a function.
+static bool own_static_member(Sema* s, u32 decl, u32* inst) {
+    const Parser* p = s->p;
+    *inst = 0;
+    bool specialized = false;
+    for (u32 scope = p->decls.data[decl].scope; p->scopes.data[scope].kind == ScopeKind::Class;) {
+        const u32 owner = p->scopes.data[scope].owner;
+        const Decl& o = p->decls.data[owner];
+        if (owner == 0 || (o.flags & (kDeclTemplated | kDeclLocal))) return false;
+        if (o.reserved & kClassForInstance) {
+            *inst = instance_named_before(s, owner);  // ("template <> struct R<int>::In { ... };")
+            return *inst != 0;
+        }
+        if (o.flags & kDeclSpecialization) {
+            if (!is_explicit_specialization(s, owner)) return false;
+            specialized = true;
+            break;
+        }
+        scope = o.scope;
+    }
+    if (!specialized) return !decl_is_dependent(s, p->scopes.data[p->decls.data[decl].scope].owner);
+    bool outside = false;
+    *inst = owner_inst(s, decl, 0, &outside);
+    return !outside && *inst != 0;
+}
+
+// Whether static member `decl`, written in its class with a value there, is a number of an integer type or an enumeration: clang-cl
+// makes those where the class ends, before the other members (MSVC takes such a declaration for a definition).
+static bool integer_given_in_class(Sema* s, u32 decl) {
+    const Decl& d = s->p->decls.data[decl];
+    u32 inst = 0;
+    if (d.init == 0 || (d.flags & kDeclTemplated) || !own_static_member(s, decl, &inst)) return false;
+    const QualType type = decl_type(s, decl, inst);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    return c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && !floating_type(s, type) && scalar_of(s, type).kind != kPointer);
+}
+
+// The class that class `cls` is written in, through every class around it, or itself.
+static u32 outermost_class(const Parser* p, u32 cls) {
+    while (cls != 0 && p->decls.data[cls].parent != 0 && p->decls.data[p->decls.data[cls].parent].kind == DeclKind::Class)
+        cls = p->decls.data[cls].parent;
+    return cls;
+}
+
+// Whether the initializer at `node` of variable `decl` only reads numbers and pointers, "= *first + 1": left out where nothing names the
+// variable, as clang leaves it out. (Not a volatile one, nor what a class's own operator or conversion function might give.)
+static bool only_reads(Sema* s, u32 decl, u32 inst, u32 node, u32 depth) {
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (depth > 32) return false;
+    switch (n.kind) {
+        case NodeKind::Number:
+        case NodeKind::String:
+            return true;
+        case NodeKind::ParenInit:
+        case NodeKind::InitList:
+        case NodeKind::Paren:
+            break;
+        case NodeKind::Name:
+            break;
+        case NodeKind::Unary: {
+            const Tok op = static_cast<Tok>(n.op);
+            if (op != Tok::Star && op != Tok::Minus && op != Tok::Plus && op != Tok::Exclaim && op != Tok::Tilde) return false;
+            break;
+        }
+        case NodeKind::Binary:
+            break;
+        default:
+            return false;
+    }
+    if (n.kind != NodeKind::ParenInit && n.kind != NodeKind::InitList) {
+        bool invalid = false;
+        const Expr given = unevaluated_expr(s, node, Env{inst, decl}, &invalid);
+        if (given.type == 0 || is_unresolved(s, given.type) || (qt_quals(canonical(s, given.type)) & kQualVolatile) != 0) return false;
+        const TypeKind kind = canonical_type(s, given.type).kind;
+        if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return false;
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (!only_reads(s, decl, inst, child, depth + 1)) return false;
+    }
+    return true;
+}
+
+// A static member declared inline in its class, `inst` as own_static_member says it, whose initializer, or destructor, is run when the program
+// starts and ends: every object file that defines the class makes it, named or not, as clang-cl does.
+static bool made_though_unused(Sema* s, u32 decl, u32 inst) {
+    const Decl& d = s->p->decls.data[decl];
+    if ((d.flags & kDeclTemplated) || !(has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::constexpr_)) || is_imported(s, decl))
+        return false;
+    const QualType type = decl_type(s, decl, inst);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    // (Bound to a string literal or a variable, nothing is run.)
+    if (is_reference(s, type)) return d.init != 0 && !has_specifier(s, decl, Kw::constexpr_) && !only_reads(s, decl, inst, d.init, 0);
     if (needs_destruction(s, type, 0)) return true;
     if (has_specifier(s, decl, Kw::constexpr_)) return false;
+    const TypeKind kind = canonical_type(s, type).kind;
+    if ((kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer) && d.init != 0 && only_reads(s, decl, inst, d.init, 0))
+        return false;
     QualType element = type;
     while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
     return d.init != 0 || canonical_type(s, element).kind == TypeKind::Record;
@@ -39348,8 +39493,8 @@ static Str object_value_text(Emit* e, const Value& object, u64 size) {
 // The constant an object of `type` (`size` bytes) is that variable `var`'s initializer makes,
 // as LLVM's type and value in e->scratch: "[n x i8] c"..."", or "<{ [n x i8] c"...", ptr @x,
 // ... }>" where it holds addresses. False if a part of it is not a constant.
-bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text, Temporaries* temporaries) {
-    (void)is_constant;
+static bool constant_value_text_as_asked(Emit* e, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text,
+                                         Temporaries* temporaries) {
     Sema* s = e->s;
     const Parser* p = s->p;
     u32 init = p->decls.data[var].init;
@@ -39397,6 +39542,28 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
     }
     *value_text = image_text(e, &image);
     return true;
+}
+
+bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text,
+                         Temporaries* temporaries) {
+    (void)is_constant;
+    Sema* s = e->s;
+    const bool asked = s->asked_whether_constant;
+    s->asked_whether_constant = false;
+    bool made = constant_value_text_as_asked(e, type, var, inst, size, evaluated_only, value_text, temporaries);
+    // (One that is no constant where "is_constant_evaluated()" is true, "int n = is_constant_evaluated() ? other : 7;", may have a value
+    // where it is false, as it is in the initializer of a variable with no constant initialization: that one from the start, as clang has it.)
+    if (!made && s->asked_whether_constant && !s->not_constant_evaluated && !has_specifier(s, var, Kw::constexpr_) &&
+        !has_specifier(s, var, Kw::constinit_)) {
+        const char* why = e->why;
+        e->why = nullptr;
+        s->not_constant_evaluated = true;
+        made = constant_value_text_as_asked(e, type, var, inst, size, evaluated_only, value_text, temporaries);
+        s->not_constant_evaluated = false;
+        if (!made) e->why = why;
+    }
+    s->asked_whether_constant = s->asked_whether_constant || asked;
+    return made;
 }
 
 // A variable of a namespace whose value is computed when the program starts (an object made by
@@ -39521,7 +39688,7 @@ static void take_back(Module* m, u64 start, u32 order) {
 }
 
 // The object made by an expression that `node` names a part of, "V(5)" of "V(5).a[1]" and of "V(5).in.x": 0 if it names no such part.
-static u32 object_named_in_part(Emit* e, u32 node) {
+u32 object_named_in_part(Emit* e, u32 node) {
     const Parser* p = e->s->p;
     bool part = false;
     for (u32 steps = 0; node != 0 && steps < 16; ++steps) {
@@ -39535,6 +39702,60 @@ static u32 object_named_in_part(Emit* e, u32 node) {
     return made.type != 0 && made.category == kPrvalue && !is_unresolved(e->s, made.type) && canonical_type(e->s, made.type).kind == TypeKind::Record
                ? node
                : 0;
+}
+
+// Where the making of `var`, of instance `inst`, goes among those of the inline variables: with its declaration, or for a template's instance
+// with the explicit instantiation that asks for it; ~0u, after them all, for any other instance. A static member that integer_given_in_class tells
+// goes where the outermost class around it begins: before the other members, and in the order they are made here.
+static u32 global_init_order(Module* m, u32 var, u32 inst) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    const u32 of_template = m->instantiating != 0 ? m->instantiating : ~0u;
+    const Decl& d = p->decls.data[var];
+    u32 own = 0;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Class || d.parent != p->scopes.data[d.scope].owner) {
+        return inst == 0 || ((d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && !has_template_parameters(p, var)) ? var : of_template;
+    }
+    if (!own_static_member(s, var, &own) || own != inst) return of_template;
+    return integer_given_in_class(s, var) ? outermost_class(p, p->scopes.data[d.scope].owner) : var;
+}
+
+// The value of the object made at `made`, `size` bytes of class `whole` that are kept as `name`, where it is a constant, and in *part how far on in
+// it the part is that `node` names. Empty where it is none.
+static Str whole_of_part_text(Emit* e, u32 node, u32 made, QualType whole, u64 size, Str name, u64* part) {
+    const u32 held_node = e->held_node;
+    const Val held_val = e->held_val;
+    const char* why = e->why;
+    e->why = nullptr;
+    e->held_node = made;
+    e->held_val = {};
+    e->held_val.text = name;
+    e->held_val.is_lvalue = true;
+    Str base = {};
+    const bool named = constant_lvalue(e, node, &base, part, 0) && str_eq(base, name);
+    e->held_node = held_node;
+    e->held_val = held_val;
+    ConstImage image = {};
+    image.size = size;
+    image.bytes = push_array_zero<u8>(e->scratch, size);
+    image.address_at.init(e->scratch, 16);
+    image.address_of.init(e->scratch, 16);
+    const bool known = named && e->why == nullptr && image_evaluated(e, &image, whole, made, 0) && e->why == nullptr;
+    e->why = why;
+    return known ? image_text(e, &image) : Str{};
+}
+
+// The same for a static local reference, whose object is not named yet; and the object's alignment.
+Str constant_whole_of_part(Emit* e, u32 node, u32 made, u32* align, u64* part) {
+    Sema* s = e->s;
+    const QualType whole = canonical(s, body_expr(&e->typer, made).type) & ~kQualMask;
+    u64 size = 0;
+    Why why = Why::None;
+    if (needs_destruction(s, whole, 0) || plain_layout(s, whole) == nullptr || !sema_size_align(s, whole, &size, align, &why) || size == 0 ||
+        size > (1u << 22))
+        return Str{};
+    if (holds_lambda(s->p, made, 0)) type_lambdas_in(e, made, 0);
+    return whole_of_part_text(e, node, made, whole, size, str_lit("@\"kept\""), part);
 }
 
 static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, bool specialized) {
@@ -39766,6 +39987,14 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         QualType referred = canonical(s, canonical_type(s, held).a) & ~kQualMask;
         const Node& in = p->nodes.data[init];
         u32 single = (in.kind == NodeKind::ParenInit || in.kind == NodeKind::InitList) && in.first != 0 && in.first == in.last ? in.first : init;
+        if (p->nodes.data[single].kind == NodeKind::Paren || p->nodes.data[single].kind == NodeKind::Comma) {
+            // ("const int& r = (square(3), V(5).q);", where the object is a constant too: all of it is made before the program starts.)
+            const u32 last = after_constant_commas(e, single);
+            const u32 made = last != single ? object_named_in_part(e, last) : 0;
+            u32 part_align = 0;
+            u64 part_at = 0;
+            if (made != 0 && constant_whole_of_part(e, last, made, &part_align, &part_at).len != 0) single = last;
+        }
         // ("const T& r = (const T&)x;" of an object of another class: the temporary is a T made of x.)
         bool made_by_cast = false;
         if (in.kind != NodeKind::InitList && canonical_type(s, referred).kind == TypeKind::Record) {
@@ -39859,24 +40088,11 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
                 const u64 temporary_at = arena_pos(m->scratch);
                 putf(m->scratch, "@\"?$RT1@%.*s\"", static_cast<int>(name.len - 1), name.data + 1);
                 temporary = Str{reinterpret_cast<const char*>(m->scratch->base) + temporary_at, arena_pos(m->scratch) - temporary_at};
-                e->held_node = made_here;
-                e->held_val = {};
-                e->held_val.text = temporary;
-                e->held_val.is_lvalue = true;
-                Str base = {};
                 u64 part_at = 0;
-                const bool named = constant_lvalue(e, single, &base, &part_at, 0) && str_eq(base, temporary);
-                e->held_node = 0;
-                ConstImage image = {};
-                image.size = temporary_size;
-                image.bytes = push_array_zero<u8>(e->scratch, temporary_size);
-                image.address_at.init(e->scratch, 16);
-                image.address_of.init(e->scratch, 16);
-                if (named && e->why == nullptr && image_evaluated(e, &image, whole, made_here, 0) && e->why == nullptr) {
-                    constant_bound(image_text(e, &image), temporary_align, constant_address(e, temporary, part_at + offset));
+                if (const Str value = whole_of_part_text(e, single, made_here, whole, temporary_size, temporary, &part_at); value.len != 0) {
+                    constant_bound(value, temporary_align, constant_address(e, temporary, part_at + offset));
                     return;
                 }
-                e->why = nullptr;
                 temporary = Str{};
             }
             e->static_members = place;
@@ -40191,7 +40407,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         m->global_init_apart.push(is_inline || comdat || (own_inline && inst != 0));
         u32 priority_tok = gnu_attribute_at(s, var, str_lit("init_priority"));
         m->global_init_priorities.push(priority_tok != 0 ? gnu_attribute_priority(s, priority_tok) : 65535);
-        m->global_init_orders.push(inst == 0 && !specialized ? var : ~0u);
+        m->global_init_orders.push(specialized ? var : global_init_order(m, var, inst));
     }
     if (temporary.len != 0) {
         // (Its own comdat, for an inline reference's.)
@@ -43694,7 +43910,9 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
         Why why = Why::None;
         const RecordLayout* layout = layout_of(s, p->decls.data[s->insts.data[here.inst].tmpl].target, here.inst, &why);
         if (layout == nullptr) continue;
+        m->instantiating = here.decl;
         instantiate_members(m, layout, here.decl, 0);
+        m->instantiating = 0;
         if (class_is_exported(s, here.decl) || class_is_exported(s, layout->decl)) export_class_specials(m, layout_type(s, layout), stats, 0);
     }
     // A member function of a class template's instance, "template X<int>::X(const int&);".
@@ -43703,7 +43921,9 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
         if (x == 0 || d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation)) continue;
         u32 inst = 0;
         u32 member = sema_instantiated_member(s, x, &inst);
+        m->instantiating = x;
         if (member == 0) instantiate_static(m, x);
+        m->instantiating = 0;
         u32 definition = member != 0 ? definition_of(s, member, inst) : 0;
         if (definition == 0 || !has_body(s, definition)) continue;
         u64 name_at = arena_pos(m->scratch);
@@ -44257,6 +44477,48 @@ static void note_asked(const Module* m, AskedDepths* depths, u32 depth) {
     while (depths->specials.count < m->specials.count) depths->specials.push(depth);
 }
 
+// Makes static member `decl`, written in its class, if this object file has it whether it names it or not.
+static void emit_static_member(Module* m, u32 decl) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const u32 owner = p->scopes.data[d.scope].owner;
+    // (A static member with its value in its exported class, "static constexpr uint32
+    // StoreIndexBits = 14;" in "struct COREUOBJECT_API FMapHandle": exported from each object
+    // file that defines the class, used or not, as clang-cl does, for the modules that import
+    // it to read.)
+    // (Or one that says it is exported itself, "static ENGINE_API inline FOnDraw OnDraw;" in a class that is
+    // not, which may have no value written.)
+    const bool given = d.init != 0 || has_specifier(s, decl, Kw::inline_);
+    if (given && owner != 0 && !(p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) && !(d.flags & kDeclTemplated) &&
+        !decl_is_dependent(s, owner) && (class_is_exported(s, owner) || sema_declspec_own(s, decl, str_lit("dllexport"))) &&
+        !class_has_declspec(s, owner, str_lit("dllimport")) && !in_unnamed_namespace(s, decl)) {
+        emit_variable(m, decl);
+        return;
+    }
+    u32 inst = 0;
+    if (owner == 0 || !own_static_member(s, decl, &inst) || !made_though_unused(s, decl, inst)) return;
+    // (Only where it is computed: constants are made with the file that names them.)
+    m->only_if_computed = decl;
+    made_at_start(m, decl, inst, decl_type(s, decl, inst));
+    m->only_if_computed = 0;
+}
+
+// Makes the static members of class `cls` that integer_given_in_class tells, after those of the classes in it.
+static void emit_static_integers(Module* m, u32 cls, u32 depth) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    if (depth > 64) return;
+    for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind == DeclKind::Class) emit_static_integers(m, child, depth + 1);
+    }
+    for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Class && integer_given_in_class(s, child))
+            emit_static_member(m, child);
+    }
+}
+
 Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOptions options) {
     const Parser* p = s->p;
     u64 start = arena_pos(out);
@@ -44342,6 +44604,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     // known, made or not, before a function names it.
     const DeclWalk variables = walk_decls(p, looked_over(m), p->look_variables, scratch);
     LookMark mark = look_mark(m, stats);
+    u32 integers_of = 0;  // the outermost class whose static members that are integers were made last
     for (u32 i = 0; i < variables.count; ++i) {
         if (m->look_over != nullptr && i != 0) look_note(m, stats, walk_decl(variables, i - 1), &mark, &m->look_over->look_variables);
         u32 decl = walk_decl(variables, i);
@@ -44356,11 +44619,20 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         if (d.kind != DeclKind::Var || (where != ScopeKind::Namespace && where != ScopeKind::Class)) continue;
         // An explicit specialization of a variable template is a variable like any other, used here
         // or not (an inline one only where used).
-        if (where == ScopeKind::Namespace && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && !declared_inline(s, decl) && !has_specifier(s, decl, Kw::extern_) &&
+        if (where == ScopeKind::Namespace && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && !has_specifier(s, decl, Kw::extern_) &&
             !(m->pch_object) && decl >= m->prefix_decls) {
+            const bool shared = declared_inline(s, decl);
             const u32 inst = specialized_variable(s, decl);
             const QualType type = inst != 0 ? decl_type(s, decl, inst) : 0;
-            if (type != 0 && !is_unresolved(s, type)) emit_global_made(m, decl, type, inst, true);
+            const bool known = type != 0 && !is_unresolved(s, type);
+            if (known && !shared) emit_global_made(m, decl, type, inst, true);
+            // (An inline one that is computed too, whoever names it.)
+            if (known && shared && d.init != 0 && !has_specifier(s, decl, Kw::constexpr_) && !is_reference(s, type) &&
+                !only_reads(s, decl, inst, d.init, 0)) {
+                m->only_if_computed = decl;
+                made_at_start(m, decl, inst, type);
+                m->only_if_computed = 0;
+            }
             if (inst != 0) continue;
         }
         // A variable of a namespace, or a static member's definition outside its class.
@@ -44393,23 +44665,13 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             emit_variable(m, decl);
             continue;
         }
-        // (A static member with its value in its exported class, "static constexpr uint32
-        // StoreIndexBits = 14;" in "struct COREUOBJECT_API FMapHandle": exported from each object
-        // file that defines the class, used or not, as clang-cl does, for the modules that import
-        // it to read.)
-        // (Or one that says it is exported itself, "static ENGINE_API inline FOnDraw OnDraw;" in a class that is
-        // not, which may have no value written.)
-        const bool given = d.init != 0 || has_specifier(s, decl, Kw::inline_);
-        if (given && data_owner != 0 && !(p->decls.data[data_owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) &&
-            !(d.flags & kDeclTemplated) && !decl_is_dependent(s, data_owner) && (class_is_exported(s, data_owner) || sema_declspec_own(s, decl, str_lit("dllexport"))) &&
-            !class_has_declspec(s, data_owner, str_lit("dllimport")) && !in_unnamed_namespace(s, decl)) {
-            emit_variable(m, decl);
-        } else if (made_though_unused(s, decl, data_owner)) {
-            // (Only where it is computed: constants are made with the file that names them.)
-            m->only_if_computed = decl;
-            made_at_start(m, decl, 0, decl_type(s, decl, 0));
-            m->only_if_computed = 0;
+        // (The classes written in one another: their members that are integers first, those of a class within another before that one's.)
+        const u32 outermost = outermost_class(p, data_owner);
+        if (outermost != integers_of) {
+            integers_of = outermost;
+            emit_static_integers(m, outermost, 0);
         }
+        if (!integer_given_in_class(s, decl)) emit_static_member(m, decl);
     }
     if (m->look_over != nullptr && variables.count != 0) look_note(m, stats, walk_decl(variables, variables.count - 1), &mark, &m->look_over->look_variables);
     const DeclWalk functions = walk_decls(p, looked_over(m), p->look_functions, scratch);

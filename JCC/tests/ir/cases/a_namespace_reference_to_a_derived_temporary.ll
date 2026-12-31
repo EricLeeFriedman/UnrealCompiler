@@ -177,10 +177,6 @@ declare dso_local i32 @atexit(ptr)
 
 declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
-@"static.34.0" = internal global ptr null, align 8
-
-@"static.34.0.guard" = internal global i32 0, align 4
-
 define linkonce_odr dso_local void @"??__E?m@H@@2AEBUBase@@EB@@YAXXZ"() comdat {
 L0:
   call void @"?make_derived@@YA?AUDerived@@XZ"(ptr sret([8 x i8]) align 4 @"?$RT1@m@H@@2AEBUBase@@EB")
@@ -198,4 +194,8 @@ $"??__E?m@H@@2AEBUBase@@EB@@YAXXZ" = comdat any
 $"?m@H@@2AEBUBase@@EB" = comdat any
 
 @"?m@H@@2AEBUBase@@EB" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 8
+
+@"static.34.0" = internal global ptr null, align 8
+
+@"static.34.0.guard" = internal global i32 0, align 4
 

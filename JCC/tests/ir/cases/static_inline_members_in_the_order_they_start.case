@@ -1,0 +1,210 @@
+// The static inline members of a class whose values are computed: those of an integer type or an enumeration first,
+// where the class ends, then the others; of an explicit specialization and references too, named or not; and an
+// explicit instantiation's where it is written.
+namespace n0 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int T(int n){printf("%d.",n);return n;}
+struct A { static inline double a = T(1); struct B { static inline double b = T(2); static inline int c = T(3); struct C { static inline int* p = (T(4), nullptr); static inline char d = T(5); }; static inline bool f = T(6); }; static inline int e = T(7); static inline double g = T(8); static inline long long h = T(9); };
+int k = T(10);
+int run() { return 0; }
+}
+namespace n1 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int T(int n){printf("%d.",n);return n;}
+enum E { e0 };
+enum class F : char { f0 };
+struct S { int v; S(int x) : v(T(x)) {} ~S() { printf("~%d.", v); } };
+struct A { static inline S s{1}; static inline const S t{2}; static inline E e = (T(3), e0); static inline F f = (T(4), F::f0); static inline float g = T(5); static inline volatile int h = T(6); static inline int i[2] = {T(7), 8}; static inline const char* k = (T(10), "a"); static inline wchar_t l = T(11); static inline decltype(nullptr) m = (T(12), nullptr); static inline const int& o = T(14); static inline S u{15}; static inline unsigned w = T(16); };
+int run() { return A::u.v * 0; }
+}
+namespace n2 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int T(int n){printf("%d.",n);return n;}
+int y = T(20);
+struct A { static inline double a = T(1); static inline int b = y; static inline int c = y + T(2); static inline int d = y / 2; static inline double e = y * 0.5; static inline int f = T(3); };
+int run() { printf("%d ", A::b); return A::e * 2; }
+}
+namespace n3 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int T(int n){printf("%d.",n);return n;}
+template <class X> struct A { static inline double a = T(1 + sizeof(X)); static inline int b = T(2 + sizeof(X)); static inline double c = T(3 + sizeof(X)); static inline int d = T(4 + sizeof(X)); };
+template <> struct A<char> { static inline double a = T(31); static inline int b = T(32); static inline double c = T(33); static inline int d = T(34); };
+template struct A<short>;
+int run() { return A<double>::a + A<double>::d + A<double>::b; }
+}
+namespace n4 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int T(int n){printf("%d.",n);return n;}
+struct A { static inline double a = T(1); static inline int b = T(2); } x = {};
+namespace N { struct B { static inline double a = T(3); static inline int b = T(4); }; int q = T(5); }
+struct D { static inline double a = T(6); static inline int b = T(7); };
+class E { static double a; static int b; };
+double E::a = T(8);
+int E::b = T(9);
+struct G { static const int k = 5; static inline double a = T(10); static inline int b = T(11); } g;
+int run() { return 0; }
+}
+namespace n5 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int T(int n){printf("%d.",n);return n;}
+int k = T(0);
+auto l = [] { struct L { int m = T(3); }; return L{}.m; };
+int f() { return l(); }
+struct A { static inline double a = T(1); static int g() { struct Z { int z; }; return b; } static inline int b = T(2) + f(); friend struct Q; };
+int run() { return A::g(); }
+}
+namespace n6 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int T(int n){printf("%d.",n);return n;}
+struct A { static inline const int& o = T(14); static inline const int& q = 5; static inline int&& r = T(15); };
+int run() { return 0; }
+}
+namespace n7 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int T(int n){printf("%d.",n);return n;}
+template <class X> struct A {};
+template <> struct A<int> { static inline double a = T(1); static inline int b = T(2); struct I { static inline double c = T(3); static inline int d = T(4); }; };
+int k = T(5);
+int run() { return 0; }
+}
+namespace n8 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int T(int n){printf("%d.",n);return n;}
+template <class X> struct A { struct N; template <class Y> struct M; };
+template <> struct A<int>::N { static inline double a = T(1); static inline int b = T(2); };
+template <class X> struct P { static double s; static int t; };
+template <> double P<int>::s = T(5);
+template <> int P<int>::t = T(6);
+int run() { return 0; }
+}
+namespace n9 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int T(int n){printf("%d.",n);return n;}
+int y = T(1);
+struct A { static inline int a = y; static inline int b = (y, 3); static inline int c = y ? T(4) : 3; static inline int* d = new int(T(5)); static inline int e = *d; static inline volatile int f = y; static inline int g = f; static inline int h = [] { return T(6); }(); static inline auto i = T(7); static inline auto k = [z = T(8)] { return z; }; static inline decltype(T(1)) l = T(9); static inline int m{T(10)}; static inline int n(int); };
+int run() { return 0; }
+}
+namespace n10 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int T(int n){printf("%d.",n);return n;}
+template <class X> struct R { static inline double a = T(1); static inline int b = T(2); };
+struct A : R<int> { static inline double a = T(3); static inline int b = T(4); static inline int c = R<int>::b; };
+int run() { return A::c; }
+}
+namespace n11 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int T(int n){printf("%d.",n);return n;}
+template <class X> struct A { static inline double a = T(10 + sizeof(X)); static inline int b = T(20 + sizeof(X)); static double c; static int d; };
+template <class X> double A<X>::c = T(30 + sizeof(X));
+template <class X> int A<X>::d = T(40 + sizeof(X));
+struct B0 { static inline double a = T(1); static inline int b = T(2); };
+template struct A<short>;
+struct B1 { static inline double a = T(3); static inline int b = T(4) + A<char>::b; };
+template <> struct A<long long> { static inline double a = T(18); static inline int b = T(28); };
+struct B2 { static inline double a = T(5); static inline int b = T(6); };
+inline int z = T(7);
+int run() { return A<int>::b + A<int>::a + A<int>::d + A<int>::c; }
+}
+namespace n12 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int T(int n){printf("%d.",n);return n;}
+struct B0 { static inline double a = T(1); static inline int b = T(2); };
+template <class X> struct A { static double c; static int d; };
+template <> double A<int>::c = T(3);
+template <> int A<int>::d = T(4);
+template <> inline int A<char>::d = T(5);
+struct B1 { static inline double a = T(6); static inline int b = T(7); struct I; };
+struct B1::I { static inline double a = T(8); static inline int b = T(9); struct J { static inline int k = T(10); }; };
+inline int z = T(11);
+int run() { return 0; }
+}
+namespace n13 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int T(int n){printf("%d.",n);return n;}
+struct B0 { static inline double a = T(1); };
+template <class X> int v = T(20 + sizeof(X));
+template <> int v<int> = T(2);
+struct B1 { static inline double a = T(3); };
+template <> inline int v<char> = T(4);
+struct B2 { static inline double a = T(5); };
+template int v<short>;
+struct B3 { static inline double a = T(6); };
+template <class X> inline int w = T(30 + sizeof(X));
+template <class X> int w<X*> = T(40 + sizeof(X));
+template int w<char>;
+inline int q = T(7);
+int run() { return v<double> + w<int*> + w<double>; }
+}
+namespace n14 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int T(int n){printf("%d.",n);return n;}
+volatile int g;
+struct S { int v; constexpr S(int x) : v(x) {} operator int() const { return T(5); } };
+S s(4);
+struct B { static inline int a = g; static inline int b = s; static inline int c = g + 1; static inline int d = sizeof(T(1)); static inline int* e = &a; static inline int f = *e + a * 2; static inline double h = f; static inline S i = f; static inline bool j = f && T(3); static inline long k = (long)(f); static inline auto l = static_cast<char>(e != nullptr ? f : 3); };
+int run() { return 0; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n0::said;
+    h = h * 31 + n1::run();
+    h = h * 31 + n1::said;
+    h = h * 31 + n2::run();
+    h = h * 31 + n2::said;
+    h = h * 31 + n3::run();
+    h = h * 31 + n3::said;
+    h = h * 31 + n4::run();
+    h = h * 31 + n4::said;
+    h = h * 31 + n5::run();
+    h = h * 31 + n5::said;
+    h = h * 31 + n6::run();
+    h = h * 31 + n6::said;
+    h = h * 31 + n7::run();
+    h = h * 31 + n7::said;
+    h = h * 31 + n8::run();
+    h = h * 31 + n8::said;
+    h = h * 31 + n9::run();
+    h = h * 31 + n9::said;
+    h = h * 31 + n10::run();
+    h = h * 31 + n10::said;
+    h = h * 31 + n11::run();
+    h = h * 31 + n11::said;
+    h = h * 31 + n12::run();
+    h = h * 31 + n12::said;
+    h = h * 31 + n13::run();
+    h = h * 31 + n13::said;
+    h = h * 31 + n14::run();
+    h = h * 31 + n14::said;
+    return static_cast<int>(h);
+}

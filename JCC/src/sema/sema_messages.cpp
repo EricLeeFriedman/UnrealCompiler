@@ -568,6 +568,13 @@ void write_sema_message(Writer* w, const SemaDiag& diag) {
         put(w, str_from_cstr(note_text(code)));
         put_tail(w, second.loc, second.length, Str{}, false);
     }
+    for (u32 k = 0; k < 3 && diag.asked[k] != 0; ++k) {
+        if (diag.asked[k] == diag.tok) continue;
+        const Place asked = place_of(w->p, diag.asked[k]);
+        put_head(w, asked.loc, Kind::Note);
+        put(w, str_lit("asked for here"));
+        put_tail(w, asked.loc, asked.length, Str{}, false);
+    }
 }
 
 // What `s` found, in the order of the code, whichever check found it: the warnings, and with `errors` the errors.

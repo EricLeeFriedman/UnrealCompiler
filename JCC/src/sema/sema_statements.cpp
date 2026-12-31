@@ -501,7 +501,33 @@ bool surely_completes(Typer* t, u32 node, u32 depth, bool calls_return) {
             }
             return false;
         case NodeKind::Do: return calls_return && surely_completes(t, n.first, depth + 1, calls_return);
-        case NodeKind::Return: case NodeKind::Break: case NodeKind::Continue: case NodeKind::Goto: case NodeKind::Switch: return false;
+        case NodeKind::Return: case NodeKind::Break: case NodeKind::Continue: case NodeKind::Goto: return false;
+        case NodeKind::Switch: {
+            // (What surely goes on: a "break" that a label jumps to, or a number that no "default" takes.)
+            u32 condition = 0;
+            for (u32 child = n.first; child != 0 && child != n.last; child = p->nodes.data[child].next) condition = child;
+            if (condition == 0 || p->nodes.data[condition].kind == NodeKind::DeclStmt || calls_noreturn(t, condition, 0) || constant_truth(t, condition, 0) != -1) return false;
+            const Node& body = p->nodes.data[n.last];
+            if (body.kind != NodeKind::Compound) return false;
+            bool has_default = false;
+            for (u32 child = body.first; child != 0; child = p->nodes.data[child].next) {
+                u32 at = child;
+                while (p->nodes.data[at].kind == NodeKind::Case || p->nodes.data[at].kind == NodeKind::Default) {
+                    if (p->nodes.data[at].kind == NodeKind::Default) has_default = true;
+                    at = p->nodes.data[at].last;
+                    if (at == 0) return false;
+                    if (p->nodes.data[at].kind == NodeKind::Break) return true;
+                }
+                // (A loop may hold a "default", as in Duff's device, which is not looked for.)
+                const NodeKind kind = p->nodes.data[at].kind;
+                if (kind == NodeKind::Do || kind == NodeKind::While || kind == NodeKind::For) return false;
+            }
+            if (has_default) return false;
+            const Expr value = body_expr(t, condition);
+            if (value.type == 0 || is_unresolved(t->s, value.type)) return false;
+            const Type type = canonical_type(t->s, value.type);
+            return type.kind == TypeKind::Builtin && type.builtin != Builtin::Bool && builtin_is_integer(type.builtin);
+        }
         default: return calls_return && !calls_noreturn(t, node, 0);
     }
 }
@@ -914,6 +940,52 @@ void check_memory_call(BugWalk* w, const Node& call) {
     }
 }
 
+// Where "v.a[1].b" stands in the variable `v`: its name's node, and the bytes before it in `offset`. 0 where the path is not of
+// members named with "." and elements of arrays counted by constants.
+static u32 variable_and_offset(BugWalk* w, u32 node, u64* offset) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    *offset = 0;
+    for (u32 depth = 0; node != 0 && depth < 16; ++depth) {
+        const Node& n = p->nodes.data[node];
+        if (n.kind == NodeKind::Name) return node;
+        if (n.kind == NodeKind::Member) {
+            if (!tok_is(s, n.tok - 1, Tok::Period)) return 0;
+            u32 field = 0;
+            u32 inst = 0;
+            if (!body_member(w->t, node, &field, &inst) || field == 0 || field >= p->decls.count || p->decls.data[field].kind != DeclKind::Field) return 0;
+            const Expr object = body_expr(w->t, n.first);
+            if (object.type == 0 || is_unresolved(s, object.type)) return 0;
+            const Type of = canonical_type(s, object.type);
+            if (of.kind != TypeKind::Record) return 0;
+            Why why = Why::None;
+            const RecordLayout* layout = layout_of(s, of.a, of.d, &why);
+            if (layout == nullptr) return 0;
+            u32 at = 0;
+            while (at < layout->field_count && s->field_decls.data[layout->first_field + at] != field) ++at;
+            if (at == layout->field_count) return 0;  // (a base's, or an unnamed struct's)
+            *offset += s->field_offsets.data[layout->first_field + at] / 8;
+            node = unparenthesized(p, n.first);
+            continue;
+        }
+        if (n.kind == NodeKind::Subscript) {
+            const u32 array = unparenthesized(p, n.first);
+            const u32 index = array != 0 ? p->nodes.data[n.first].next : 0;
+            const Expr of = array != 0 ? body_expr(w->t, array) : Expr{};
+            const Expr element = body_expr(w->t, node);
+            Value v = {};
+            Why why = Why::None;
+            if (index == 0 || of.type == 0 || element.type == 0 || is_unresolved(s, of.type) || canonical_type(s, of.type).kind != TypeKind::Array ||
+                !eval_number_node(s, index, w->t->env, &v, &why) || v.object != 0 || v.bits > 0xFFFFFF) return 0;
+            *offset += v.bits * bytes_of(s, element.type);
+            node = array;
+            continue;
+        }
+        return 0;
+    }
+    return 0;
+}
+
 // "memcpy(d, s, 8)" or "strcpy(d, "longer")" into a variable `d` that is smaller, of the C library's functions.
 void check_buffer_size(BugWalk* w, u32 node) {
     Sema* s = w->s;
@@ -942,7 +1014,11 @@ void check_buffer_size(BugWalk* w, u32 node) {
     u32 to = unparenthesized(p, args[0]);
     const bool address = to != 0 && p->nodes.data[to].kind == NodeKind::Unary && tok_is(s, p->nodes.data[to].tok, Tok::Amp);
     if (address) to = unparenthesized(p, p->nodes.data[to].first);
-    if (to == 0 || p->nodes.data[to].kind != NodeKind::Name) return;
+    // (A member or element of a variable holds what is left of the variable from there on, as clang counts it.)
+    const u32 given = to;
+    u64 offset = 0;
+    to = variable_and_offset(w, to, &offset);
+    if (to == 0) return;
     // (What a reference is bound to may be of any size.)
     const u32 declared = p->nodes.data[to].ref;
     const QualType written = declared != 0 && declared < p->decls.count && (p->decls.data[declared].kind == DeclKind::Var || p->decls.data[declared].kind == DeclKind::Param) ? decl_type(s, declared, 0) : 0;
@@ -951,10 +1027,12 @@ void check_buffer_size(BugWalk* w, u32 node) {
     if (written_kind == TypeKind::LValueRef || written_kind == TypeKind::RValueRef) return;
     const Expr held = body_expr(w->t, to);
     if (held.type == 0 || is_unresolved(s, held.type) || held.category == kPrvalue) return;
-    const Type type = canonical_type(s, held.type);
-    if (!address && type.kind != TypeKind::Array) return;
-    const u64 room = bytes_of(s, held.type);
-    if (room == 0) return;
+    const Expr written_to = given == to ? held : body_expr(w->t, given);
+    if (written_to.type == 0 || is_unresolved(s, written_to.type)) return;
+    if (!address && canonical_type(s, written_to.type).kind != TypeKind::Array) return;
+    const u64 whole = bytes_of(s, held.type);
+    if (whole == 0 || offset >= whole) return;
+    const u64 room = whole - offset;
     if (copies_string) {
         const u32 from = unparenthesized(p, args[1]);
         if (from == 0 || p->nodes.data[from].kind != NodeKind::String) return;
@@ -1240,6 +1318,20 @@ static bool of_literals(const Parser* p, u32 node, u32 depth) {
     return n.kind == NodeKind::Binary && of_literals(p, n.first, depth + 1) && of_literals(p, n.last, depth + 1);
 }
 
+// Whether `node`, of an integer type, is made of literals alone and is zero: "1 - 1", "!1", "false", "(int)0.0".
+static bool literal_zero(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    u32 made_of = unparenthesized(p, node);
+    if (made_of != 0 && p->nodes.data[made_of].kind == NodeKind::CStyleCast) made_of = unparenthesized(p, p->nodes.data[made_of].last);
+    if (made_of == 0 || !(p->nodes.data[made_of].kind == NodeKind::Bool || of_literals(p, made_of, 0))) return false;
+    const Type type = value_type(w, node);
+    if (type.kind != TypeKind::Builtin || !builtin_is_integer(type.builtin)) return false;
+    Value v = {};
+    Why why = Why::None;
+    return eval_number_node(s, node, w->t->env, &v, &why) && v.object == 0 && v.bits == 0;
+}
+
 // The value of `v`, the bits of a value of the integer type `b`, which is no unsigned one of 64 bits.
 static i64 as_read(const Value& v, Builtin b) {
     const u64 bytes = builtin_size(b);
@@ -1297,7 +1389,7 @@ void check_arithmetic(BugWalk* w, const Node& n) {
     if (op == Tok::Slash || op == Tok::Percent || op == Tok::SlashEqual || op == Tok::PercentEqual) {
         u64 divisor = 1;
         if (w->unreached || !(s->options.warnings & kWarnDivisionByZero)) return;
-        if (!((integer_literal(w, right, &divisor) || parameter_value(w, right, &divisor)) && divisor == 0) && !constant_zero(w, right)) return;
+        if (!((integer_literal(w, right, &divisor) || parameter_value(w, right, &divisor)) && divisor == 0) && !constant_zero(w, right) && !literal_zero(w, right)) return;
         const Type left = value_type(w, n.first);
         if ((left.kind == TypeKind::Builtin && builtin_is_integer(left.builtin)) || left.kind == TypeKind::Enum) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ZeroDivisor);
     } else if (op == Tok::LessLess || op == Tok::GreaterGreater || op == Tok::LessLessEqual || op == Tok::GreaterGreaterEqual) {

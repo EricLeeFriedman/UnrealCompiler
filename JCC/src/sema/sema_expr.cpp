@@ -43414,9 +43414,29 @@ static bool part_refuses_once(Sema* s, HashMap<u64, u32>* asked, QualType type, 
 static void check_defaulted_deleted(Sema* s, HashMap<u64, u32>* asked, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::Function || (d.flags & (kDeclFriend | kDeclTemplated | kDeclSpecialization)) || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
+    if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization))) return;
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x == nullptr || !(x->extra & kSyntaxDefaulted)) return;
+    // (A comparison, a member or a friend written in the class. One defaulted outside its class that is deleted is an error.)
+    const bool comparison = d.name == kNameOperatorTok + static_cast<u32>(Tok::EqualEqual) || d.name == kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual) ||
+                            d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship) || d.name == kNameOperatorTok + static_cast<u32>(Tok::Less) ||
+                            d.name == kNameOperatorTok + static_cast<u32>(Tok::Greater) || d.name == kNameOperatorTok + static_cast<u32>(Tok::LessEqual) ||
+                            d.name == kNameOperatorTok + static_cast<u32>(Tok::GreaterEqual);
+    if (comparison) {
+        const u32 cls = d.parent;
+        if (cls == 0 || p->decls.data[cls].kind != DeclKind::Class || (x->extra & kSyntaxDeleted) || decl_is_dependent(s, decl)) return;
+        // (Not told of a class with bases or "mutable" members: what a base lets a derived class compare is not all weighed.)
+        const BaseSpec* bases = nullptr;
+        u32 count = 0;
+        Why why = Why::None;
+        if (!class_bases(s, cls, 0, &bases, &count, &why) || count != 0) return;
+        for (u32 m = p->decls.data[cls].first_child; m != 0; m = p->decls.data[m].next) {
+            if (p->decls.data[m].kind == DeclKind::Field && has_specifier(s, m, Kw::mutable_)) return;
+        }
+        if (comparison_deleted(s, decl, 0, false) == Answer::Yes) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::DefaultedDeleted);
+        return;
+    }
+    if ((d.flags & kDeclFriend) || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
     const u32 cls = p->scopes.data[d.scope].owner;
     // ("C::C(const C&) = default;" outside the class: where that would delete it, the definition is an error.)
     const bool outside = d.parent != cls;

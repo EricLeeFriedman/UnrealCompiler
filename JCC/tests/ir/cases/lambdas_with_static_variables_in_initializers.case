@@ -1,0 +1,7 @@
+// A lambda with a "static" variable that changes is run by the program, also where it initializes a variable of a namespace.
+auto next = [] { static int calls = 5; return calls++; };
+int first = next() * 10 + next();
+int inner = [](int v) { auto add = [v](auto w) { static int calls = 5; return calls++ + v + w; }; return add(1) + add(2) + add('a'); }(10);
+auto fixed = [] { static constexpr int size = 4; static const int more = 2; return size + more; };
+int known = fixed();
+int run() { return next() * 1000000 + first * 10000 + inner * 10 + known; }

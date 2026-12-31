@@ -7814,6 +7814,12 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
                     fail(e, Why::Call);
                     return Flow::Fail;
                 }
+                // ("[] { static int calls = 0; return ++calls; }": it lives on from call to call, so that no call is a constant.)
+                if ((has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_)) && !has_specifier(s, decl, Kw::const_) &&
+                    !has_specifier(s, decl, Kw::constexpr_)) {
+                    not_constant(e);
+                    return Flow::Fail;
+                }
                 u32 init = d.init;
                 QualType type = e->env.inst != 0 || !decl_is_dependent(s, decl) ? decl_type(s, decl, e->env.inst) : 0;
                 // (In a lambda with template parameters of its own, "[]<int I>(Num<I>) { Guard g{x}; }": what this call makes it.)

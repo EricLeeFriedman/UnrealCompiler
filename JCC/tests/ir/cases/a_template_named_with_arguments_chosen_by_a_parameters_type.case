@@ -1,0 +1,25 @@
+// "s<int>" is all of one template and leaves parameters of another: given to a template parameter, that parameter's type chooses
+// ([over.over]), as it does for a pointer variable. With no type to choose by, "auto", it is the one that is complete.
+struct C {
+    template <class T> static int s(T&&) { return 11; }
+    template <class R, class T> static R s(T) { return 12; }
+};
+template <class T, int (*F)(T)> struct Hold { static int go() { return F(T(1)) + 23; } };
+template <class T> int f(T) { return 1; }
+template <class R, class T> R f(T*) { return 2; }
+template <class T, int (*F)(T)> int given(T t) { return F(t); }
+template <auto F> int any() { return F(1) + 40; }
+template <class T, T F> int typed() { return F(1); }
+struct A {
+    template <class T> int m(T) { return 5; }
+    template <class R, class T> R m(T*) { return 7; }
+};
+template <int (A::*F)(long*)> int member() { long l = 0; return (A().*F)(&l); }
+int run() {
+    long l = 1;
+    int total = Hold<long, &C::s<int>>::go();
+    total = total * 3 + given<long*, f<int>>(&l);
+    total = total * 3 + given<int, f<int>>(1);
+    total = total * 3 + any<f<int>>() + typed<int (*)(int), &f<int>>();
+    return total * 3 + member<&A::m<int>>();
+}

@@ -946,6 +946,7 @@ SemaTemplate/concepts-PR54629.cpp
 SemaTemplate/concepts-inherited-ctor.cpp
 SemaTemplate/concepts-no-early-substitution.cpp
 SemaTemplate/concepts-recursive-inst.cpp
+SemaTemplate/concepts-using-decl.cpp
 SemaTemplate/crash-unparsed-exception.cpp
 SemaTemplate/cxx17-inline-variables.cpp
 SemaTemplate/cxx1z-decomposition.cpp

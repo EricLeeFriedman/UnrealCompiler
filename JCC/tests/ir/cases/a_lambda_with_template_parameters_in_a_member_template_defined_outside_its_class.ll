@@ -43,7 +43,7 @@ L0:
   ret i32 %t3
 }
 
-define linkonce_odr dso_local void @"??$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@0@QEAAXXZ@@Z"(ptr %this, ptr %a0) comdat {
+define internal void @"??$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@0@QEAAXXZ@@Z"(ptr %this, ptr %a0) {
 L0:
   %m0 = alloca [16 x i8], align 8
   %this.addr = alloca ptr, align 8
@@ -68,8 +68,6 @@ L0:
   call void @"??$Apply@AEAV<lambda_1>@?1???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@2@QEAAXXZ@@Z@AEAURec@@@@YA?A_TAEAV<lambda_1>@?1???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@1@QEAAXXZ@@Z@AEAURec@@@Z"(ptr %v37, ptr %v36)
   ret void
 }
-
-$"??$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@0@QEAAXXZ@@Z" = comdat any
 
 define internal i32 @"lambda.3"(ptr %closure, ptr %a0) {
 L0:
@@ -173,7 +171,7 @@ L0:
 
 $"??$Apply@AEAV<lambda_1>@?1???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@2@QEAAXXZ@@Z@AEAURec@@@@YA?A_TAEAV<lambda_1>@?1???$FlushTo@UFVisitor@?1??Flush@State@@QEAAXXZ@@State@@QEAAX$$QEAUFVisitor@?1??Flush@1@QEAAXXZ@@Z@AEAURec@@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??RFVisitor@?1??Flush@State@@QEAAXXZ@QEAAXAEBULine@@@Z"(ptr %this, ptr %a0) comdat {
+define internal void @"??RFVisitor@?1??Flush@State@@QEAAXXZ@QEAAXAEBULine@@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v45 = alloca ptr, align 8
@@ -192,8 +190,6 @@ L0:
   store i32 %t9, ptr %t7, align 4
   ret void
 }
-
-$"??RFVisitor@?1??Flush@State@@QEAAXXZ@QEAAXAEBULine@@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

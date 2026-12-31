@@ -64,7 +64,7 @@ L0:
 
 $"??$mul@$06@@YAHH@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?h@Q@?1??run@@YAHXZ@QEAAHU?$B@H@@@Z"(ptr %this, i32 %a0) comdat {
+define internal i32 @"?h@Q@?1??run@@YAHXZ@QEAAHU?$B@H@@@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v35 = alloca [4 x i8], align 4
@@ -73,8 +73,6 @@ L0:
   %t0 = load i32, ptr %v35, align 4
   ret i32 %t0
 }
-
-$"?h@Q@?1??run@@YAHXZ@QEAAHU?$B@H@@@Z" = comdat any
 
 $"??$b@H@@3U?$B@H@@A" = comdat any
 

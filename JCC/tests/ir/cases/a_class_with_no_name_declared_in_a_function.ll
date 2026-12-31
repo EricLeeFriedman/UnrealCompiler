@@ -39,7 +39,7 @@ L0:
   ret i32 %t3
 }
 
-define linkonce_odr dso_local i32 @"??R<unnamed-type-Det>@?1??Construct@S@@QEAAHAEBUA@@@Z@QEBAH0@Z"(ptr %this, ptr %a0) comdat {
+define internal i32 @"??R<unnamed-type-Det>@?1??Construct@S@@QEAAHAEBUA@@@Z@QEBAH0@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v21 = alloca ptr, align 8
@@ -51,9 +51,7 @@ L0:
   ret i32 %t2
 }
 
-$"??R<unnamed-type-Det>@?1??Construct@S@@QEAAHAEBUA@@@Z@QEBAH0@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??R<unnamed-type-ClearOut>@?2??Construct@S@@QEAAHAEBUA@@@Z@QEBAHH@Z"(ptr %this, i32 %a0) comdat {
+define internal i32 @"??R<unnamed-type-ClearOut>@?2??Construct@S@@QEAAHAEBUA@@@Z@QEBAHH@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v25 = alloca i32, align 4
@@ -64,9 +62,7 @@ L0:
   ret i32 %t1
 }
 
-$"??R<unnamed-type-ClearOut>@?2??Construct@S@@QEAAHAEBUA@@@Z@QEBAHH@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"?get@<unnamed-type-u>@?1??g@@YAHXZ@QEBAHXZ"(ptr %this) comdat {
+define internal i32 @"?get@<unnamed-type-u>@?1??g@@YAHXZ@QEBAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -74,8 +70,6 @@ L0:
   %t1 = load i32, ptr %t0, align 4
   ret i32 %t1
 }
-
-$"?get@<unnamed-type-u>@?1??g@@YAHXZ@QEBAHXZ" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

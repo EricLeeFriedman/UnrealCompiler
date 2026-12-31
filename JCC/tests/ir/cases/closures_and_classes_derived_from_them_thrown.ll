@@ -1348,7 +1348,7 @@ L1:
 
 $"??1C@c4@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??0S@?1??run@c5@@YAHXZ@QEAA@AEAV<lambda_1>@?1??12@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??0S@?1??run@c5@@YAHXZ@QEAA@AEAV<lambda_1>@?1??12@YAHXZ@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v119 = alloca ptr, align 8
@@ -1361,8 +1361,6 @@ L0:
   %t3 = load ptr, ptr %this.addr, align 8
   ret ptr %t3
 }
-
-$"??0S@?1??run@c5@@YAHXZ@QEAA@AEAV<lambda_1>@?1??12@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0C@c8@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:
@@ -2096,13 +2094,9 @@ $"_TI2?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@" = comdat any
 
 @"_TI2?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA2?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
 
-$"??_R0?AUS@?1??run@c5@@YAHXZ@@8" = comdat any
+@"??_R0?AUS@?1??run@c5@@YAHXZ@@8" = internal global { ptr, ptr, [25 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [25 x i8] c".?AUS@?1??run@c5@@YAHXZ@\00" }
 
-@"??_R0?AUS@?1??run@c5@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [25 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [25 x i8] c".?AUS@?1??run@c5@@YAHXZ@\00" }, comdat
-
-$"_CT??_R0?AUS@?1??run@c5@@YAHXZ@@84" = comdat any
-
-@"_CT??_R0?AUS@?1??run@c5@@YAHXZ@@84" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AUS@?1??run@c5@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata", comdat
+@"_CT??_R0?AUS@?1??run@c5@@YAHXZ@@84" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AUS@?1??run@c5@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata"
 
 $"??_R0?AV<lambda_1>@?1??run@c5@@YAHXZ@@8" = comdat any
 
@@ -2112,13 +2106,9 @@ $"_CT??_R0?AV<lambda_1>@?1??run@c5@@YAHXZ@@81" = comdat any
 
 @"_CT??_R0?AV<lambda_1>@?1??run@c5@@YAHXZ@@81" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?1??run@c5@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 0 }, section ".xdata", comdat
 
-$"_CTA2?AUS@?1??run@c5@@YAHXZ@" = comdat any
+@"_CTA2?AUS@?1??run@c5@@YAHXZ@" = internal unnamed_addr constant { i32, [2 x i32] } { i32 2, [2 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AUS@?1??run@c5@@YAHXZ@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?1??run@c5@@YAHXZ@@81" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CTA2?AUS@?1??run@c5@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, [2 x i32] } { i32 2, [2 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AUS@?1??run@c5@@YAHXZ@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?1??run@c5@@YAHXZ@@81" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
-
-$"_TI2?AUS@?1??run@c5@@YAHXZ@" = comdat any
-
-@"_TI2?AUS@?1??run@c5@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA2?AUS@?1??run@c5@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_TI2?AUS@?1??run@c5@@YAHXZ@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA2?AUS@?1??run@c5@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
 $"??_R0?AV<lambda_1>@?1??run@c6@@YAHXZ@@8" = comdat any
 

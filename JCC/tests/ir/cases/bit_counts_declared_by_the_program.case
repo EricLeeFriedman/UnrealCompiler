@@ -1,0 +1,13 @@
+// (As MSVC's <intrin.h> declares them: no function of these names is in the runtime.)
+extern "C" {
+unsigned int __popcnt(unsigned int);
+unsigned __int64 __popcnt64(unsigned __int64);
+unsigned short __lzcnt16(unsigned short);
+unsigned int __lzcnt(unsigned int);
+unsigned __int64 __lzcnt64(unsigned __int64);
+}
+volatile unsigned seed = 0x00f0f00fu;
+int run() {
+    unsigned a = seed;
+    return (int)(__popcnt(a) + __popcnt64(a * 0x100000001ull) * 100 + __lzcnt16((unsigned short)a) * 10000 + __lzcnt(a) * 1000000 + __lzcnt64(a) * 100000000);
+}

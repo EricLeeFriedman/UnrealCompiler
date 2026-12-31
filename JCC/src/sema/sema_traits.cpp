@@ -57,7 +57,14 @@ bool declared_nothrow_spec(Sema* s, u32 fn) {
     // (The attributes are before its type too, "__declspec(nothrow) int f();", or after it. Any other group is passed over: "nothrow"
     // is an ordinary name there, "enable_if_t<T::nothrow> f();", "f() noexcept(N == nothrow::yes)".)
     bool says = false;
-    for (u32 t = sx->spec_first != 0 && sx->spec_first < sx->decl_first ? sx->spec_first : sx->decl_first; t < sx->decl_end; ++t) {
+    u32 from = sx->spec_first != 0 && sx->spec_first < sx->decl_first ? sx->spec_first : sx->decl_first;
+    if (sx->spec_first == 0 && sx->decl_first < 32) {
+        // (Not said of the translation unit's first declaration, whose first token is number 0.)
+        u32 t = 0;
+        while (t < sx->decl_first && !tok_is(s, t, Tok::Semi) && !tok_is(s, t, Tok::LBrace) && !tok_is(s, t, Tok::RBrace)) ++t;
+        if (t == sx->decl_first) from = 0;
+    }
+    for (u32 t = from; t < sx->decl_end; ++t) {
         const Kw kw = kw_at(s, t);
         const bool attribute = kw == Kw::declspec || kw == Kw::attribute;
         const u32 open = attribute ? t + 1 : t;
@@ -777,10 +784,12 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     bool some_not_const = false;      // a member is not const
     bool some_made = false;           // a member is of a class whose default constructor is not trivial
     u32 plain_dtor = 0;               // the facts of its destructor with no requires-clause
+    bool plain_quiet = false;         // that says itself it does not throw, whatever its bases' and members' do
     bool provided_dtor = false;
     bool provided_constrained = false;
     u32 constrained_decl = 0;  // the most constrained of those whose requires-clause holds
     u32 chosen_dtor = 0;       // and what it adds
+    bool chosen_quiet = false;
     bool declares_copy_assign = false;
     AssignSeen assigns[kAssignsKept] = {};  // its copy and move assignments whose clauses hold
     u32 assign_count = 0;
@@ -876,6 +885,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 }
                 // (By a condition, "~scope_exit() noexcept(is_nothrow_invocable_v<F>)": where it is told and says so.)
                 if (noexcept_condition(s, c) != 0 && noexcept_in(s, c, inst) == 0) dtor |= kClassThrowingDtor;
+                const bool quiet = !(dtor & kClassThrowingDtor) && nothrow_in(s, c, inst) == 1;
                 if ((member.reserved & kDeclAccessMask) == kDeclProtected) dtor |= kClassProtectedDtor;
                 if (provided) dtor |= kClassNonTrivialDtor;
                 if (extra & kSyntaxVirtual) dtor |= kClassVirtualDtor | kClassNonTrivialDtor | kClassPolymorphic;
@@ -883,10 +893,12 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     if (constrained_decl != 0 && trailing_clause_order(s, c, constrained_decl) >= 0) continue;
                     constrained_decl = c;
                     chosen_dtor = dtor;
+                    chosen_quiet = quiet;
                     provided_constrained = provided;
                     constrained_dtor = true;
                 } else {
                     plain_dtor = dtor;
+                    plain_quiet = quiet;
                     provided_dtor = provided;
                 }
                 continue;
@@ -926,6 +938,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 if (provided) facts |= kClassNonTrivialDefault;
                 if (provided) own_default = true;
                 if (extra & kSyntaxDeleted) facts |= kClassDeletedDefault;
+                // ("A(...) = delete;", "A(int = 0) = delete;": one with parameters is not trivial, though "A() = delete;" is.)
+                if (!beaten && (index != 0 || (ft.flags & kTypeVariadic))) facts |= kClassNonTrivialDefault;
             }
             if (ft.c >= 1 && required <= 1) {
                 QualType first = s->type_lists.data[ft.b];
@@ -1125,6 +1139,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         if (two_assigns && (assign_parts & kClassDeletedCopyAssign)) kept |= kConstAssignDeleted;
         if (two_assigns && !(assign_parts & (kClassNonTrivialCopyAssign | kClassDeletedCopyAssign)) && !(facts & (kClassPolymorphic | kClassVirtualBases))) kept |= kConstAssignTrivial;
     }
+    if (constrained_dtor ? chosen_quiet : plain_quiet) facts &= ~kClassThrowingDtor;
     return facts | non_const_copy;
 }
 
@@ -2253,6 +2268,8 @@ static Answer layout_compatible(Sema* s, QualType a, QualType b, Why* why, u32 d
             bool bits_b = false;
             // (A member whose place may be shared ends the initial sequence the two have in common.)
             if (((info_of(s, fa, la.inst)->facts | info_of(s, fb, lb.inst)->facts) & kFactNoUniqueAddress) != 0) return Answer::No;
+            // (Nor are two members alike whose declarations say other alignments, as clang has it.)
+            if (!is_union && info_of(s, fa, la.inst)->align != info_of(s, fb, lb.inst)->align) return Answer::No;
             const u32 width_a = field_bit_width(s, fa, la.inst, &bits_a);
             const u32 width_b = field_bit_width(s, fb, lb.inst, &bits_b);
             if (bits_a != bits_b || width_a != width_b) continue;
@@ -3696,7 +3713,6 @@ static Answer chosen_constructor(Sema* s, const OverloadResult& r, bool outside)
 // Whether a class (t0, its element `element` if an array) is value-initialized, "T()", for the
 // constructible traits (`trait` which of them).
 static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, QualType left_out = 0);
-static int made_without_throwing(Sema* s, QualType made, u32 fn, u32 inst);
 static bool defaulted_may_throw(Sema* s, QualType type, QualType from, u32 name);
 
 static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait trait, Why* why, bool outside);
@@ -4035,7 +4051,7 @@ static Answer virtual_bases_nothrow(Sema* s, u32 decl, u32 inst, QualType left_o
 // Whether constructor `fn` (in `inst`) makes an object of class `made` without throwing, 1 or 0, or -1 where that is not known. One that is
 // inherited makes the base it is of, and the other bases and the members of each class on the way as a default constructor
 // would, [class.inhctor.init]: it throws where one of those does.
-static int made_without_throwing(Sema* s, QualType made, u32 fn, u32 inst) {
+int made_without_throwing(Sema* s, QualType made, u32 fn, u32 inst) {
     const Parser* p = s->p;
     const int declared = nothrow_in(s, fn, inst);
     const Decl& d = p->decls.data[fn];

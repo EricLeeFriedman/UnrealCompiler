@@ -1,0 +1,17 @@
+struct T1 { int (*m2)(int); };
+template <T1 V> const T1* at() { return &V; }
+constexpr T1 none = {};
+constexpr T1 seven = {[](int q) { return q - 7; }};
+struct S { int a; };
+struct L { int n; L(int v) : n(v) {} };
+static S mka(int v) { return S{v}; }
+static int da(int v) { return v; }
+int run() {
+    // (A list of expressions that begins as a declaration does: ".a" follows no declarator.)
+    int x = 3;
+    L(x), da(19), mka(14).a;
+    L(x), mka(1).a + 2;
+    const T1* a = at<none>();
+    const T1* b = at<seven>();
+    return (a->m2 != nullptr) * 100 + (a == b) * 1000 + b->m2(20) * 10 + x;
+}

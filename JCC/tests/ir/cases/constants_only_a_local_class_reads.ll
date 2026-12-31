@@ -188,7 +188,7 @@ L0:
 
 $"??$?0$02@Sized@@QEAA@AEAY02$$CBD@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?get@Entry@?1??table@@YAHH@Z@QEBAHXZ"(ptr %this) comdat {
+define internal i32 @"?get@Entry@?1??table@@YAHH@Z@QEBAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -218,8 +218,6 @@ L0:
   ret i32 %t22
 }
 
-$"?get@Entry@?1??table@@YAHH@Z@QEBAHXZ" = comdat any
-
 define linkonce_odr dso_local ptr @"??0Ints@@QEAA@PEBH@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -236,7 +234,7 @@ L0:
 
 $"??0Ints@@QEAA@PEBH@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?get@Reader@?1??counted@@YAHXZ@QEBAHXZ"(ptr %this) comdat {
+define internal i32 @"?get@Reader@?1??counted@@YAHXZ@QEBAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -247,8 +245,6 @@ L0:
   %t4 = add nsw i32 %t1, %t3
   ret i32 %t4
 }
-
-$"?get@Reader@?1??counted@@YAHXZ@QEBAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$sized@H@@YAHXZ"() comdat {
 L0:

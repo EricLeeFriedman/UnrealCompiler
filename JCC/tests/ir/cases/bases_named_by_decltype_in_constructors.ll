@@ -170,7 +170,7 @@ L0:
 
 $"??0A@c1@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??0S@?1??run@c1@@YAHXZ@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
+define internal ptr @"??0S@?1??run@c1@@YAHXZ@QEAA@H@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v34 = alloca i32, align 4
@@ -183,8 +183,6 @@ L0:
   %t4 = load ptr, ptr %this.addr, align 8
   ret ptr %t4
 }
-
-$"??0S@?1??run@c1@@YAHXZ@QEAA@H@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0S@c2@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:

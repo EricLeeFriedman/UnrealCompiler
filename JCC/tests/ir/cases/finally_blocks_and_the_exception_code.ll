@@ -44,7 +44,7 @@ L3:
   ret i32 %t3
 L4:
   %t5 = load i32, ptr %v28, align 4
-  invoke void @"?note@@YAXH@Z"(i32 %t5)
+  invoke void @"?note@@YAXH@Z"(i32 %t5) noinline
           to label %L5 unwind label %L2
 L5:
   br label %L1
@@ -106,7 +106,7 @@ L11:
   br label %L4
 L12:
   %t11 = load i32, ptr %v32, align 4
-  invoke void @"?note@@YAXH@Z"(i32 %t11)
+  invoke void @"?note@@YAXH@Z"(i32 %t11) noinline
           to label %L13 unwind label %L6
 L13:
   br label %L5
@@ -182,19 +182,19 @@ L0:
   %v34 = alloca i32, align 4
   call void (...) @llvm.localescape(ptr %v34)
   store i32 0, ptr %v34, align 4
-  invoke void @"?boom@@YAXXZ"()
+  invoke void @"?boom@@YAXXZ"() noinline
           to label %L11 unwind label %L6
 L11:
   br label %L5
 L5:
   %t0 = call ptr @llvm.localaddress()
-  invoke void @"?fin$1@0@through@@YAHXZ"(i8 noundef 0, ptr noundef %t0)
+  invoke void @"?fin$1@0@through@@YAHXZ"(i8 noundef 0, ptr noundef %t0) noinline
           to label %L12 unwind label %L4
 L12:
   br label %L3
 L3:
   %t1 = call ptr @llvm.localaddress()
-  invoke void @"?fin$0@0@through@@YAHXZ"(i8 noundef 0, ptr noundef %t1)
+  invoke void @"?fin$0@0@through@@YAHXZ"(i8 noundef 0, ptr noundef %t1) noinline
           to label %L13 unwind label %L1
 L13:
   br label %L2
@@ -213,7 +213,7 @@ L8:
   %t7 = add nsw i32 %t6, %t5
   store i32 %t7, ptr %v34, align 4
   %t8 = load i32, ptr %v34, align 4
-  invoke void @"?note@@YAXH@Z"(i32 %t8)
+  invoke void @"?note@@YAXH@Z"(i32 %t8) noinline
           to label %L14 unwind label %L10
 L14:
   br label %L9
@@ -227,14 +227,14 @@ L2:
 L4:
   %cl4 = cleanuppad within none []
   %t11 = call ptr @llvm.localaddress()
-  invoke void @"?fin$0@0@through@@YAHXZ"(i8 noundef 1, ptr noundef %t11) [ "funclet"(token %cl4) ]
+  invoke void @"?fin$0@0@through@@YAHXZ"(i8 noundef 1, ptr noundef %t11) noinline [ "funclet"(token %cl4) ]
           to label %L15 unwind label %L1
 L15:
   cleanupret from %cl4 unwind label %L1
 L6:
   %cl6 = cleanuppad within none []
   %t12 = call ptr @llvm.localaddress()
-  invoke void @"?fin$1@0@through@@YAHXZ"(i8 noundef 1, ptr noundef %t12) [ "funclet"(token %cl6) ]
+  invoke void @"?fin$1@0@through@@YAHXZ"(i8 noundef 1, ptr noundef %t12) noinline [ "funclet"(token %cl6) ]
           to label %L16 unwind label %L4
 L16:
   cleanupret from %cl6 unwind label %L4
@@ -301,7 +301,7 @@ L0:
   %t0 = load i32, ptr %v25, align 4
   store i32 %t0, ptr %v27, align 4
   %t1 = load i32, ptr %v27, align 4
-  invoke void @"?note@@YAXH@Z"(i32 %t1)
+  invoke void @"?note@@YAXH@Z"(i32 %t1) noinline
           to label %L3 unwind label %L2
 L3:
   %t2 = load i32, ptr %v27, align 4

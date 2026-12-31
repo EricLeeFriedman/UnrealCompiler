@@ -2570,7 +2570,8 @@ static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, 
         Why why = Why::None;
         const RecordLayout* layout = sema_type_layout(s, type, &why);
         if (layout == nullptr || layout->field_count + layout->base_count == 0) return false;
-        const u32 count = (layout->flags & kLayoutUnion) != 0 ? 1 : layout->field_count;
+        const u32 count = layout->field_count;
+        const bool is_union = (layout->flags & kLayoutUnion) != 0;
         const u32 first = layout->first_field;
         const u32 inst = layout->inst;
         for (u32 b = 0; b < layout->base_count && at->clause != 0; ++b) {
@@ -2583,6 +2584,7 @@ static bool read_clauses_for(Sema* s, ClauseReader* at, Env env, QualType type, 
             // (An unnamed bit-field takes no initializer; an anonymous union or struct does.)
             if (p->decls.data[field].name == 0 && !is_unresolved(s, held) && canonical_type(s, held).kind != TypeKind::Record) continue;
             if (!read_clauses_for(s, at, env, held, depth + 1)) return false;
+            if (is_union) break;
         }
         return true;
     }
@@ -18255,7 +18257,15 @@ static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32
         }
         layout = *found;
         count = u64{layout.base_count} + layout.field_count;
-        if ((layout.flags & kLayoutUnion) && count > 1) count = 1;
+        if ((layout.flags & kLayoutUnion) && count > 1) {
+            // (Its first member, past the unnamed bit-fields: "union { int : 3; int n; }".)
+            u32 first = 0;
+            for (; first + 1 < layout.field_count; ++first) {
+                const Decl& member = p->decls.data[s->field_decls.data[layout.first_field + first]];
+                if (member.kind != DeclKind::Field || member.name != 0) break;
+            }
+            count = first + 1;
+        }
     } else if (c.kind != TypeKind::Array) {
         return false;
     }
@@ -28352,6 +28362,26 @@ static int defaulted_comparison_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
     const u32 not_equal = kNameOperatorTok + static_cast<u32>(Tok::ExclaimEqual);
     const u32 name = p->decls.data[fn].name == not_equal ? kNameOperatorTok + static_cast<u32>(Tok::EqualEqual) : p->decls.data[fn].name;
     int result = 0;
+    // (An operator<=> that returns a class of the program's own, or has a part whose operator does: what a part's gives is made one of the class
+    // returned, and "!= 0" is asked of that.)
+    const QualType returned = p->decls.data[fn].name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship) && !is_unresolved(s, ft.a)
+                                  ? canonical(s, ft.a) & ~kQualMask
+                                  : 0;
+    const bool own_category = returned != 0 && other_class_than_ordering(s, returned);
+    auto becomes = [&](QualType given) {
+        given = given != 0 ? canonical(s, given) & ~kQualMask : 0;
+        if (returned == 0 || given == returned || result == 1) return;
+        const int made = given != 0 && !is_unresolved(s, given) ? making_throws(s, prvalue(given), returned) : -1;
+        if (made != 0) result = made;
+    };
+    if (own_category) {
+        Expr zero = prvalue(type_builtin(s, Builtin::Int));
+        zero.is_null = true;
+        const Expr operands[2] = {lvalue(returned), zero};
+        const OverloadResult r = resolve_operator(s, 0, not_equal, operands, 2, true);
+        result = r.kind == Overload::Chosen && r.decl != 0 ? function_throws(s, r.decl, r.inst, depth + 1) : -1;
+        becomes(std_ordering(s, str_lit("strong_ordering")));
+    }
     auto compare = [&](QualType part) {
         if (part == 0 || is_unresolved(s, part)) {
             result = result == 1 ? 1 : -1;
@@ -28369,6 +28399,10 @@ static int defaulted_comparison_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
             const Expr operands[2] = {lvalue(canonical(s, part) | kQualConst), lvalue(canonical(s, part) | kQualConst)};
             const OverloadResult r = resolve_operator(s, 0, name, operands, 2, false);
             if (r.kind == Overload::Chosen && r.decl != 0) one = function_throws(s, r.decl, r.inst, depth + 1);
+            if (r.kind == Overload::Chosen && r.decl != 0 && returned != 0) {
+                const QualType gives = call_result(s, r.decl, r.inst).type;
+                if (gives != 0 && (own_category || other_class_than_ordering(s, gives))) becomes(gives);
+            }
         }
         if (one != 0 && result != 1) result = one;
     };
@@ -28576,6 +28610,14 @@ static bool typeid_checks_pointer(Typer* t, u32 node) {
     return t->s->callees.find(node_key(t, node)) == nullptr;
 }
 
+bool is_destroying_delete(Sema* s, const Type& ft) {
+    if (ft.c < 2) return false;
+    const Type tag = canonical_type(s, s->type_lists.data[ft.b + 1]);
+    if (tag.kind != TypeKind::Record) return false;
+    const u32 name = s->p->decls.data[tag.a].name;
+    return name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("destroying_delete_t"));
+}
+
 // Whether "delete e" may throw past e itself: the destructor, and the class's own operator delete.
 static int delete_throws(Typer* t, u32 node, const Expr& value, bool array, u32 depth) {
     Sema* s = t->s;
@@ -28597,14 +28639,18 @@ static int delete_throws(Typer* t, u32 node, const Expr& value, bool array, u32 
     while (canonical_type(s, object).kind == TypeKind::Array) object = canonical_type(s, object).a;
     const Type oc = canonical_type(s, object);
     if (oc.kind != TypeKind::Record) return result;
-    const int ends = ending_throws(s, object);
-    if (ends == 1) return 1;
-    if (ends < 0) result = -1;
-    if (allocation_is_global(s, node)) return result;
+    const bool global = allocation_is_global(s, node);
     u32 own = 0;
     u32 inst = 0;
     Why why = Why::None;
-    const Found found = lookup_in_class(s, oc.a, oc.d, array ? kNameOperatorDeleteArray : kNameOperatorDelete, &own, &inst, &why, 0);
+    const Found found =
+        global ? Found::No : lookup_in_class(s, oc.a, oc.d, array ? kNameOperatorDeleteArray : kNameOperatorDelete, &own, &inst, &why, 0);
+    const QualType own_type = found == Found::Yes && !array && s->p->decls.data[own].kind == DeclKind::Function ? decl_type(s, own, inst) : 0;
+    // (A destroying one calls the destructor itself, or does not.)
+    const bool destroys = own_type != 0 && !is_unresolved(s, own_type) && is_destroying_delete(s, canonical_type(s, own_type));
+    const int ends = destroys ? 0 : ending_throws(s, object);
+    if (ends == 1) return 1;
+    if (ends < 0) result = -1;
     if (found == Found::No) return result;
     if (found != Found::Yes || s->p->decls.data[own].kind != DeclKind::Function || s->p->decls.data[own].prev_named != 0) return -1;
     if (declared_may_throw(s, own)) return 1;
@@ -28919,7 +28965,9 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 if (r == 1 && given_new_object(s, given, count - 1)) {
                     // (A parameter given an object made there is that object, where the trait asks for a copy of one.)
                     const OverloadResult made = resolve_constructor(s, types[0], given, count - 1, false, braces);
-                    const int told = made.kind == Overload::Chosen && made.decl != 0 ? function_throws(s, made.decl, made.inst, depth) : -1;
+                    const int told = made.kind == Overload::Chosen && made.decl != 0 && made_without_throwing(s, types[0], made.decl, made.inst) != 0
+                                         ? function_throws(s, made.decl, made.inst, depth)
+                                         : -1;
                     if (told == 0) r = arguments_made_throw(s, made.decl, made.inst, given, count - 1, depth);
                 }
                 if (r == 1) return 1;
@@ -30390,7 +30438,8 @@ static bool uncalled_member(Sema* s, u32 node, Env env) {
     t.body_inst = env.inst;
     t.judging = true;
     t.in_decltype = true;
-    t.variant = pack_variant(s, 0);
+    // (Kept apart from what the function's body types for the same nodes: this typer has no "this", "decltype(this->x)".)
+    t.variant = pack_variant(s, 0x554E43414C4C4544ull);
     ++s->unevaluated;
     const Expr object = type_expr(&t, n.first, 0);
     Type c = object.type != 0 && !is_unresolved(s, object.type) ? canonical_type(s, object.type) : Type{};
@@ -33164,7 +33213,11 @@ bool body_uuidof(Typer* t, u32 node, u8* guid) {
         type = c.a;
     }
     if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return false;
-    return class_uuid(s, canonical_type(s, type).a, guid);
+    const Type record = canonical_type(s, type);
+    // (An explicit specialization has a GUID of its own: its declaration is what the instance is made from.)
+    const u32 specialization = record.d != 0 ? explicit_specialization_of(s, record.d) : 0;
+    if (specialization != 0 && class_uuid(s, specialization, guid)) return true;
+    return class_uuid(s, record.a, guid);
 }
 
 // The 16 bytes of the GUID the class `cls` is declared with, on any declaration of it.

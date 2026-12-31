@@ -865,7 +865,7 @@ static u32 lambda_in_body_around(Sema* s, u32 body, u32 lambda) {
 }
 
 bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length, u32* at, bool with_type, u32 depth);
-static bool put_variable_name(Mangler* m, u32 var, u32 var_inst);
+static bool put_variable_name(Mangler* m, u32 var, u32 var_inst, QualType local_type = 0);
 
 bool mangle_in_names(Mangler* m, u32 decl, u32 inst);
 static bool put_array_type(Mangler* m, QualType q, bool qualified);
@@ -983,15 +983,6 @@ static bool put_union_value(Mangler* m, QualType type, const RecordLayout& layou
     return true;
 }
 
-// A step into a variable on the way to a part of it: an element of an array, or a member or base by its name.
-struct PlaceStep {
-    u64 index;
-    u32 name;  // 0: an element
-    u32 pad;
-};
-UC_ASSERT_PLAIN_DATA(PlaceStep);
-enum : u32 { kMaxPlaceSteps = 16 };
-
 // The steps from an object of `type` to the one of type `to` at `offset` in it, put in `steps` from *count on. False if there is
 // none, or a base on the way is an instance of a class template (whose name is not followed here).
 static bool place_steps(Sema* s, QualType type, u64 offset, QualType to, PlaceStep* steps, u32* count) {
@@ -1021,16 +1012,21 @@ static bool place_steps(Sema* s, QualType type, u64 offset, QualType to, PlaceSt
         *count = at + 1;
         if (steps[at].name != 0 && place_steps(s, base, offset - b.offset, to, steps, count)) return true;
     }
-    for (u32 i = 0; i < layout->field_count; ++i) {
-        const u32 field = s->field_decls.data[layout->first_field + i];
-        const u64 bit = s->field_offsets.data[layout->first_field + i];
-        const QualType held = decl_type(s, field, layout->inst);
-        if (held == 0 || is_unresolved(s, held) || bit % 8 != 0 || offset < bit / 8 || !sema_size_align(s, held, &bytes, &align, &why) || offset - bit / 8 > bytes) continue;
-        // (An unnamed struct or union's members are named as the class's own.)
-        const u32 name = s->p->decls.data[field].name;
-        steps[at] = {0, name, 0};
-        *count = name != 0 ? at + 1 : at;
-        if (place_steps(s, held, offset - bit / 8, to, steps, count)) return true;
+    // (A member the place is inside before one it is just past: "&o.next.g" is not the place past the last element of the array before "next".)
+    for (u32 past = 0; past < 2; ++past) {
+        for (u32 i = 0; i < layout->field_count; ++i) {
+            const u32 field = s->field_decls.data[layout->first_field + i];
+            const u64 bit = s->field_offsets.data[layout->first_field + i];
+            const QualType held = decl_type(s, field, layout->inst);
+            if (held == 0 || is_unresolved(s, held) || bit % 8 != 0 || offset < bit / 8 || !sema_size_align(s, held, &bytes, &align, &why) || offset - bit / 8 > bytes ||
+                (offset - bit / 8 == bytes) != (past != 0))
+                continue;
+            // (An unnamed struct or union's members are named as the class's own.)
+            const u32 name = s->p->decls.data[field].name;
+            steps[at] = {0, name, 0};
+            *count = name != 0 ? at + 1 : at;
+            if (place_steps(s, held, offset - bit / 8, to, steps, count)) return true;
+        }
     }
     *count = at;
     return false;
@@ -1087,14 +1083,15 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
             ConstString place = {};
             const u32 var = constant_pointer_address(s, v, c.kind == TypeKind::Pointer ? type : type_pointer(s, c.a), &place) ? place.variable : 0;
             const u64 offset = place.element * place.unit;
-            const QualType var_type = var != 0 ? decl_type(s, var, 0) : 0;
+            const u32 var_inst = var != 0 ? place.variable_inst : 0;  // (a variable template's, "&fake<Obj>.alpha")
+            const QualType var_type = var != 0 ? decl_type(s, var, var_inst) : 0;
             const QualType to = canonical(s, c.a) & ~kQualMask;
             const Type part = canonical_type(s, to);
             const TypeKind of = var_type != 0 ? canonical_type(s, var_type).kind : TypeKind::None;
             const bool untyped = part.kind == TypeKind::Builtin && part.builtin == Builtin::Void && of != TypeKind::Array && of != TypeKind::Record;
             if (offset == 0 && var_type != 0 && (untyped || ((canonical(s, var_type) ^ to) & ~kQualMask) == 0)) {
                 put(m, 'E');
-                return put_variable_name(m, var, 0);
+                return put_variable_name(m, var, var_inst);
             }
             PlaceStep steps[kMaxPlaceSteps] = {};
             u32 count = 0;
@@ -1102,7 +1099,7 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
                 if (c.kind == TypeKind::Pointer) put(m, '5');
                 for (u32 i = count; i > 0; --i) put(m, steps[i - 1].name != 0 ? '6' : 'C');
                 put(m, 'E');
-                if (!put_variable_name(m, var, 0)) return false;
+                if (!put_variable_name(m, var, var_inst)) return false;
                 for (u32 i = 0; i < count; ++i) {
                     if (steps[i].name != 0) {
                         put_name(m, ident_text(s, steps[i].name));
@@ -1178,7 +1175,7 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
 }
 
 // A variable's whole name, as a template's argument that refers to it has it.
-static bool put_variable_name(Mangler* m, u32 var, u32 var_inst) {
+static bool put_variable_name(Mangler* m, u32 var, u32 var_inst, QualType local_type) {
     Sema* s = m->s;
     const Parser* p = s->p;
     if (p->decls.data[var].flags & kDeclLocal) {
@@ -1190,7 +1187,7 @@ static bool put_variable_name(Mangler* m, u32 var, u32 var_inst) {
                 break;
             }
         }
-        return fn != 0 && sema_mangle_static_local(s, var, fn, var_inst, 0, m->out);
+        return fn != 0 && sema_mangle_static_local(s, var, fn, var_inst, local_type, m->out);
     }
     // (Its names are among those of the whole name, "?d@N@@3UD@2@A" after "N" was written, and no
     // mark says it is this file's alone, as clang has it.)
@@ -1323,7 +1320,14 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                 } else {
                     put(m, str_lit("$1"));
                 }
-                return put_variable_name(m, static_cast<u32>(arg.value), static_cast<u32>(arg.value >> 32));
+                // (A static local declared "auto" has the type it was deduced to, which is the argument's.)
+                const u32 var = static_cast<u32>(arg.value);
+                QualType local_type = 0;
+                if ((s->p->decls.data[var].flags & kDeclLocal) && unresolved_why(s, decl_type(s, var, static_cast<u32>(arg.value >> 32))) == Why::Auto) {
+                    const Type given = canonical_type(s, arg.type);
+                    local_type = given.kind == TypeKind::Pointer ? given.a : arg.type;
+                }
+                return put_variable_name(m, var, static_cast<u32>(arg.value >> 32), local_type);
             }
             if (arg.reserved == kArgSubobject) {
                 // An element or a member of a variable, "$C1?arr@@3PAHA00@" and "$61?om@@3UM@@Ay@@": "C" or "6" for each step, the
@@ -3691,6 +3695,10 @@ bool scope_of_local(const Parser* p, u32 node, u32 var, u32 current, u32* opened
 }
 
 }  // namespace
+
+bool object_place_steps(Sema* s, QualType type, u64 offset, QualType to, PlaceStep* steps, u32* count) {
+    return place_steps(s, type, offset, to, steps, count);
+}
 
 bool sema_mangle_parameter_object(Sema* s, const TArg& arg, Arena* out) {
     if (arg.kind != ArgKind::Value || arg.reserved != kArgParamObject || canonical_type(s, arg.type).kind != TypeKind::Record) return false;

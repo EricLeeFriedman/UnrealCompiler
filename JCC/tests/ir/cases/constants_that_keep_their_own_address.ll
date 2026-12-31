@@ -1121,27 +1121,6 @@ L0:
 
 $"??0?$S@H@n20@@QEAA@HPEBU01@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??0?$S@J@n20@@QEAA@JPEBU01@@Z"(ptr %this, i32 %a0, ptr %a1) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v353 = alloca i32, align 4
-  %v354 = alloca ptr, align 8
-  store ptr %this, ptr %this.addr, align 8
-  store i32 %a0, ptr %v353, align 4
-  store ptr %a1, ptr %v354, align 8
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = load i32, ptr %v353, align 4
-  store i32 %t2, ptr %t1, align 4
-  %t3 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t4 = load ptr, ptr %v354, align 8
-  store ptr %t4, ptr %t3, align 8
-  %t5 = load ptr, ptr %this.addr, align 8
-  ret ptr %t5
-}
-
-$"??0?$S@J@n20@@QEAA@JPEBU01@@Z" = comdat any
-
 define linkonce_odr dso_local i32 @"?size@n24@@YAHPEBX@Z"(ptr %a0) comdat {
 L0:
   %v409 = alloca ptr, align 8
@@ -1630,7 +1609,6 @@ L0:
   call void @"global.init.9"()
   call void @"global.init.10"()
   call void @"global.init.11"()
-  call void @"??__E?$var@J@n20@@3U?$S@J@0@B@@YAXXZ"()
   ret void
 }
 
@@ -1664,13 +1642,9 @@ $"?self@?$S@H@n20@@2U12@B" = comdat any
 
 @"?self@?$S@H@n20@@2U12@B" = linkonce_odr dso_local global [16 x i8] zeroinitializer, comdat, align 8
 
-define internal void @"??__E?$var@J@n20@@3U?$S@J@0@B@@YAXXZ"() {
-L0:
-  %t0 = call ptr @"??0?$S@J@n20@@QEAA@JPEBU01@@Z"(ptr @"??$var@J@n20@@3U?$S@J@0@B", i32 8, ptr @"??$var@J@n20@@3U?$S@J@0@B")
-  ret void
-}
+$"??$var@J@n20@@3U?$S@J@0@B" = comdat any
 
-@"??$var@J@n20@@3U?$S@J@0@B" = internal global [16 x i8] zeroinitializer, align 8
+@"??$var@J@n20@@3U?$S@J@0@B" = linkonce_odr dso_local constant <{ [8 x i8], ptr }> <{ [8 x i8] c"\08\00\00\00\00\00\00\00", ptr @"??$var@J@n20@@3U?$S@J@0@B" }>, comdat, align 8
 
 $"?s@?$H@H@n30@@2UA@2@B" = comdat any
 

@@ -51,7 +51,7 @@ L0:
   ret i32 %t3
 }
 
-define internal i32 @"lambda.1"(ptr %closure) {
+define internal i32 @"lambda.0"(ptr %closure) {
 L0:
   %v27 = alloca ptr, align 8
   %v29 = alloca ptr, align 8
@@ -81,7 +81,7 @@ L0:
   %t0 = getelementptr inbounds i8, ptr %m0, i64 8
   store i32 2, ptr %t0, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v28, ptr align 4 %m0, i64 12, i1 false)
-  %t1 = call i32 @"lambda.1"(ptr %v28)
+  %t1 = call i32 @"lambda.0"(ptr %v28)
   ret i32 %t1
 }
 

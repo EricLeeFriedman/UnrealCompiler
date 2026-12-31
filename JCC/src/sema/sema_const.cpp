@@ -55,7 +55,8 @@ enum : u8 { kWidthUnknownPlace = 6 };
 
 // How a marker among what a closure holds says that its variable was captured (above its bits' first 32).
 enum : u64 { kCapturedByCopy = 1 };
-enum : u8 { kMarkerThis = 3 };
+enum : u8 { kMarkerThis = 3, kMarkerNone = 4 };
+constexpr u32 kPackOfNone = 0x80000000;  // with a pack's declaration in Frame::decls: a lambda captured it, and it has no element
 
 // What *Eval::returned_place holds before a call whose value will do where the place is not known.
 static Value g_place_if_known;  // (only its address is used)
@@ -1184,6 +1185,7 @@ bool eval_char(Sema* s, u32 tok, Value* out) {
 // constexpr constructor). Its bits are no number: it is compared, copied and written as an address,
 // and nothing else.
 static bool variable_address(Eval* e, u32 node, Value* out);
+static bool stand_in_address(Eval* e, u32 node, Value* out);
 static bool element_address(Eval* e, u32 node, Value* out, u32 depth);
 static bool address_of_pointed(Eval* e, u32 node, Value* out, u32 depth);
 static QualType array_type_of(Eval* e, u32 node, u32 depth);
@@ -2917,17 +2919,51 @@ struct Opened {
     u32 outer;  // Sema::const_pack_at before this element
 };
 
+static bool holds_pack_of_none(Eval* e, u32 decl) {
+    for (u32 i = 0; e->frame != nullptr && i < e->frame->count; ++i) {
+        if (e->frame->decls[i] == (decl | kPackOfNone)) return true;
+    }
+    return false;
+}
+
 // Whether the parameter pack `decl`, of which the frame has no element, has none: not one of a function around the lambda being
 // evaluated, whose arguments are not known here, "static int n = [&] { return sum(a...); }();".
 static bool pack_has_none(Eval* e, u32 decl) {
     Sema* s = e->s;
     const Parser* p = s->p;
+    if (holds_pack_of_none(e, decl)) return true;
     u32 first = 0;
     u32 count = 0;
     u32 types = 0;
     if (param_pack_range(s, decl, e->env.inst, &first, &count, &types)) return count == 0;
     const u32* lambda = p->lambda_scopes.find(p->decls.data[decl].scope);
     return lambda == nullptr || (e->closure != 0 && canonical_type(s, e->closure).a == *lambda);
+}
+
+// Whether `decl` is a pack that the frame has the elements of: a parameter's, or one a capture list makes, "[...xs = args]".
+static bool is_frame_pack(Sema* s, u32 decl) {
+    const Decl& d = s->p->decls.data[decl];
+    return (d.flags & kDeclPack) != 0 && (d.kind == DeclKind::Param || (d.kind == DeclKind::Var && body_is_init_capture(s, decl)));
+}
+
+// Whether the pack `decl` that a capture list makes, of which the frame has no element, is made from one that has none.
+static bool made_pack_has_none(Eval* e, u32 decl) {
+    Sema* s = e->s;
+    if (holds_pack_of_none(e, decl)) return true;
+    const u32 source = made_pack_source(s, decl);
+    u32 first = 0;
+    u32 count = 0;
+    u32 types = 0;
+    if (s->p->decls.data[source].kind == DeclKind::Var) return capture_pack_count(s, source, e->env, &count) && count == 0;
+    for (u32 i = s->pack_subs.count; i-- > 0;) {
+        const PackSub& sub = s->pack_subs.data[i];
+        if (sub.param == source && sub.arg.kind == ArgKind::Pack) return pack_count(sub.arg) == 0;
+    }
+    return param_pack_range(s, source, e->env.inst, &first, &count, &types) && count == 0;
+}
+
+static bool frame_pack_has_none(Eval* e, u32 decl) {
+    return e->s->p->decls.data[decl].kind == DeclKind::Var ? made_pack_has_none(e, decl) : pack_has_none(e, decl);
 }
 
 // Opens the packs named from the first token of `pattern` to `end` (the "..."). False if there
@@ -2966,7 +3002,7 @@ static bool open_packs(Eval* e, u32 pattern, u32 end, Opened* o) {
     }
     for (u32 tok = first; tok < end && e->frame != nullptr; ++tok) {
         u32 decl = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
-        if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack)) continue;
+        if (decl == 0 || !is_frame_pack(s, decl)) continue;
         bool seen = false;
         for (u32 k = 0; k < o->param_count; ++k) seen = seen || o->params[k] == decl;
         if (seen) continue;
@@ -2974,7 +3010,7 @@ static bool open_packs(Eval* e, u32 pattern, u32 end, Opened* o) {
         while (at < e->frame->count && e->frame->decls[at] != decl) ++at;
         u32 n = 0;
         while (at + n < e->frame->count && e->frame->decls[at + n] == decl) ++n;
-        if (n == 0 && !pack_has_none(e, decl)) return false;
+        if (n == 0 && !frame_pack_has_none(e, decl)) return false;
         if (o->param_count == 4 || (have && n != count)) return false;
         o->params[o->param_count] = decl;
         o->param_at[o->param_count++] = at;
@@ -2987,10 +3023,15 @@ static bool open_packs(Eval* e, u32 pattern, u32 end, Opened* o) {
 
 // The `index`th element of each pack, for one reading of the pattern; pack_step_end undoes it.
 static bool pack_step_begin(Eval* e, Opened& o, u32 index) {
-    if (o.param_count != 0 && e->frame->count + o.param_count > e->frame->cap) return false;
+    if (o.param_count != 0 && e->frame->count + o.param_count + 1 > e->frame->cap) return false;
     if (o.tmpl_count != 0) pack_begin(e->s, o.tmpl, o.tmpl_count, e->env, index);
     o.outer = e->s->const_pack_at;
     e->s->const_pack_at = index + 1;
+    // (An entry of nothing between a pack's elements and the one bound here, which are of one name.)
+    if (o.param_count != 0) {
+        e->frame->decls[e->frame->count] = 0;
+        e->frame->values[e->frame->count++] = Value{};
+    }
     for (u32 k = 0; k < o.param_count; ++k) {
         // (Found again by name after those before it: eval_name reads the frame from its end.)
         e->frame->decls[e->frame->count] = o.params[k];
@@ -3000,6 +3041,16 @@ static bool pack_step_begin(Eval* e, Opened& o, u32 index) {
         e->frame->values[e->frame->count] = held ? element : place_in_frame(e->frame, o.param_at[k] + index);
         ++e->frame->count;
     }
+    return true;
+}
+
+// The N-th element of the packs named before "...[N]", `n` a PackIndex: as pack_step_begin makes it.
+static bool pack_index_begin(Eval* e, const Node& n, Opened* o, u32 depth) {
+    Value index = {};
+    if (!eval(e, n.last, &index, depth + 1)) return false;
+    if (index.object != 0 || !open_packs(e, n.first, n.tok, o) || (!index.is_unsigned && value_signed(index) < 0) || index.bits >= o->count ||
+        !pack_step_begin(e, *o, static_cast<u32>(index.bits)))
+        return fail(e, Why::Constant);
     return true;
 }
 
@@ -3013,7 +3064,7 @@ static bool is_empty_pack(Eval* e, u32 node) {
 static void pack_step_end(Eval* e, const Opened& o) {
     e->s->const_pack_at = o.outer;
     if (o.tmpl_count != 0) pack_end(e->s, o.tmpl_count);
-    if (o.param_count != 0) e->frame->count -= o.param_count;
+    if (o.param_count != 0) e->frame->count -= o.param_count + 1;
 }
 
 // An operand of a fold's operator: its value, what it is as an expression, and its node, 0 for what the operator gave for those before.
@@ -3903,7 +3954,8 @@ static bool addressable_in_instance(const Eval* e, u32 decl, u32 inst) {
     if (e->cells == nullptr || inst == 0 || decl == 0) return false;
     const Decl& d = s->p->decls.data[decl];
     const ScopeKind where = s->p->scopes.data[d.scope].kind;
-    return d.kind == DeclKind::Var && !(d.flags & kDeclLocal) && where == ScopeKind::Class && !(s->insts.data[inst].flags & (kInstDependent | kInstRaw)) && !has_specifier(s, decl, Kw::thread_local_);
+    return d.kind == DeclKind::Var && !(d.flags & kDeclLocal) && (where == ScopeKind::Class || (where == ScopeKind::Namespace && (d.flags & kDeclTemplated))) &&
+           !(s->insts.data[inst].flags & (kInstDependent | kInstRaw)) && !has_specifier(s, decl, Kw::thread_local_);
 }
 
 // Before what is in constexpr variable `decl` of type `type`, just made at `made`, is kept: where that points into itself ("p(this)", "p(&m)"), the
@@ -4388,7 +4440,8 @@ static bool hides_member(Sema* s, u32 cls, u32 inst, u32 name, u32* decl, u32* o
     u32 found = 0;
     u32 found_inst = 0;
     Why why = Why::None;
-    if (depth > 16 || lookup_in_class(s, cls, inst, name, &found, &found_inst, &why, 0) != Found::Yes) return false;
+    // (A name that is ambiguous in the class itself, "value" of two bases "elem<0, int>" and "elem<1, int>": several.)
+    if (depth > 16 || lookup_in_class(s, cls, inst, name, &found, &found_inst, &why, 0) != Found::Yes) return depth == 0;
     if (*decl != 0 && (*decl != found || *of != found_inst)) return true;
     *decl = found;
     *of = found_inst;
@@ -4448,6 +4501,20 @@ static u32 parts_of_class(Sema* s, QualType derived, u32 key, u32 depth) {
     for (u32 i = 0; layout != nullptr && i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
         count += parts_of_class(s, type_record(s, b.decl, b.inst), key, depth + 1);
+    }
+    return count;
+}
+
+// How many of them are of class `base` itself: one "elem<0, int>" beside an "elem<1, int>".
+static u32 parts_of_type(Sema* s, QualType derived, QualType base, u32 depth) {
+    if ((canonical(s, derived) & ~kQualMask) == (canonical(s, base) & ~kQualMask)) return 1;
+    const Type c = canonical_type(s, derived);
+    Why why = Why::None;
+    const RecordLayout* layout = c.kind == TypeKind::Record && depth < 8 ? layout_of(s, c.a, c.d, &why) : nullptr;
+    u32 count = 0;
+    for (u32 i = 0; layout != nullptr && i < layout->base_count; ++i) {
+        const BasePlace b = s->bases.data[layout->first_base + i];
+        count += parts_of_type(s, type_record(s, b.decl, b.inst), base, depth + 1);
     }
     return count;
 }
@@ -6159,6 +6226,13 @@ static Value* find_place(Eval* e, u32 node, u32 depth) {
         Value written = {};
         if (eval(e, node, &written, depth + 1)) return place_of(e, n.first, depth + 1);
     }
+    if (n.kind == NodeKind::PackIndex) {
+        Opened o = {};
+        if (!pack_index_begin(e, n, &o, depth)) return nullptr;
+        Value* place = find_place(e, n.first, depth + 1);
+        pack_step_end(e, o);
+        return place;
+    }
     if ((n.kind == NodeKind::NamedCast || n.kind == NodeKind::CStyleCast) && n.last != 0) {
         // "static_cast<T&&>(x)": x, of the same type.
         bool invalid = false;
@@ -6734,8 +6808,9 @@ static bool returned_as_declared(Eval* e, u32 node, Value* result, u32 depth) {
 }
 
 // "r.begin()" or "r.end()" of an object the evaluator holds, by the member of that name that
-// takes nothing (the const one, if there are two): the pointer it gives. *found_one says whether there is one that gives a pointer.
-static bool range_end_pointer(Eval* e, const Value& range, Str word, Value* out, QualType* returns, bool* found_one, u32 depth) {
+// takes nothing (of two the const one if the object is const in range-based for `node`): the pointer it gives. *found_one says whether there is
+// one that gives a pointer.
+static bool range_end_pointer(Eval* e, const Value& range, u32 node, Str word, Value* out, QualType* returns, bool* found_one, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Type c = canonical_type(s, range.type);
@@ -6747,13 +6822,20 @@ static bool range_end_pointer(Eval* e, const Value& range, Str word, Value* out,
     if (c.kind != TypeKind::Record || !strtab_find(&p->pp->session->idents, word, &id) || lookup_in_class(s, c.a, c.d, id.value, &found, &inst, &why, 0) != Found::Yes) return false;
     u32 chosen = 0;
     QualType fn_type = 0;
+    bool asked = false;
+    bool is_const = false;
     for (u32 x = found, steps = 0; x != 0 && steps < 16; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& d = p->decls.data[x];
         if (d.scope != p->decls.data[found].scope || d.name != id.value || d.kind != DeclKind::Function) continue;
         QualType type = decl_type(s, x, inst);
         const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
         if (ft.kind != TypeKind::Function || ft.c != 0) continue;
-        if (chosen != 0 && !(ft.flags & kTypeConst)) continue;
+        if (chosen != 0) {
+            if (RangeFor rf = {}; !asked && unevaluated_range_for(s, node, e->env, &rf))
+                is_const = (qt_quals(canonical(s, rf.over.type)) & kQualConst) != 0;
+            asked = true;
+            if (((ft.flags & kTypeConst) != 0) != is_const) continue;
+        }
         chosen = x;
         fn_type = type;
     }
@@ -6962,9 +7044,9 @@ static Flow exec_range_for(Eval* e, u32 node, u32 first_kid, Value* result, u32 
         QualType begin_type = 0;
         QualType end_type = 0;
         bool by_members = false;
-        bool ran = is_record_value(s, range) && range_end_pointer(e, range, str_lit("begin"), &first_at, &begin_type, &by_members, depth);
+        bool ran = is_record_value(s, range) && range_end_pointer(e, range, node, str_lit("begin"), &first_at, &begin_type, &by_members, depth);
         if (by_members) {
-            ran = ran && range_end_pointer(e, range, str_lit("end"), &end_at, &end_type, &by_members, depth) && by_members;
+            ran = ran && range_end_pointer(e, range, node, str_lit("end"), &end_at, &end_type, &by_members, depth) && by_members;
         } else if (is_record_value(s, range)) {
             // (Or by iterators of a class, or by a begin and an end that are no members.)
             ran = unevaluated_range_for(s, node, e->env, &rf) && range_end(e, rf, rf.begin_fn, rf.begin_inst, range, &first_at, depth) && range_end(e, rf, rf.end_fn, rf.end_inst, range, &end_at, depth);
@@ -7062,6 +7144,27 @@ static Flow exec_range_for(Eval* e, u32 node, u32 first_kid, Value* result, u32 
         if (flow == Flow::Break) break;
     }
     return Flow::Next;
+}
+
+// The pointer to what the object `node` names stands for, of a constant given by reference ("t" bound to "table<T>.value"): the variable's
+// address it has. False where it is no such object.
+static bool stand_in_address(Eval* e, u32 node, Value* out) {
+    if (e->cells == nullptr || e->frame == nullptr) return false;
+    bool invalid = false;
+    const Expr x = unevaluated_expr(e->s, node, e->env, &invalid);
+    if (x.type == 0 || invalid || is_unresolved(e->s, x.type)) return false;
+    const Why why = e->why;
+    const auto never = e->never;
+    const Value* place = place_of(e, node, 1);
+    e->why = why;
+    e->never = never;
+    const Cells* cells = e->cells;
+    if (place == nullptr || place < cells->data || place >= cells->data + cells->end || !cell_in_use(cells, static_cast<u32>(place - cells->data))) return false;
+    const u32 block = block_of(cells, static_cast<u32>(place - cells->data));
+    if (block == 0 || !is_stand_in(cells, block)) return false;
+    *out = cells->data[block + 1];
+    out->type = type_pointer(e->s, x.type);
+    return true;
 }
 
 // "&x" of a number or a pointer that this evaluation holds, where no pointer to it is had another way: of a local
@@ -7508,6 +7611,9 @@ static bool declare_bindings(Eval* e, u32 whole, u32 depth) {
     const u32 living = e->cells->living_count;
     Value v = {};
     if (!eval(e, init, &v, depth + 1) || (!copies && !living_bound(e, init, v, living))) return false;
+    // (Names of the members of an object whose contents are not known, "auto& [a, b] = t;": none has a value, and each one's address is what
+    // bound_member_address gives.)
+    if (!copies && is_record_value(s, v) && opaque_variable_block(s, v.object)) return true;
     if (is_record_value(s, v)) {
         v = named_part(e, init, v);
         return (!copies || (object_from(e, init, v, &v, depth) && living_named(e, v, v.type))) && bind_names(e, whole, init, v, 0, 0, depth);
@@ -10119,6 +10225,32 @@ static bool union_given(Eval* e, const RecordLayout& layout, u32 object, u32 at,
     return true;
 }
 
+// The next element of the pack at *item, a base or member of type `type`: 1 if it was made, -1 if it could not be, 0 if
+// *item is no pack (or none is left: one without elements is passed over). `packed`: the elements used so far.
+static int fill_from_pack(Eval* e, QualType type, u32 object, u32 at, u32* item, u32* packed, u32 depth) {
+    const Parser* p = e->s->p;
+    while (*item != 0 && p->nodes.data[*item].kind == NodeKind::Pack) {
+        const Node& pack = p->nodes.data[*item];
+        Opened o = {};
+        if (!open_packs(e, pack.first, pack.tok, &o)) return fail(e, Why::Call), -1;
+        if (o.count == 0) {
+            *item = pack.next;
+            continue;
+        }
+        if (*packed >= o.count || !pack_step_begin(e, o, *packed)) return fail(e, Why::Call), -1;
+        u32 pattern = pack.first;
+        const bool made = fill_slots(e, type, object, at, &pattern, false, depth + 1);
+        pack_step_end(e, o);
+        if (!made) return -1;
+        if (++*packed == o.count) {
+            *item = pack.next;
+            *packed = 0;
+        }
+        return 1;
+    }
+    return 0;
+}
+
 // The members of aggregate `record`, whose slots begin at `at` of block `object`, from the
 // initializers from *item on; a member they do not reach takes its default member initializer,
 // or stays zero.
@@ -10166,12 +10298,21 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
     }
     if (made != 0 && !union_given(e, *layout, object, at, made)) return fail(e, Why::Call);
     u32 offset = 0;
+    // "pattern..." among them, "{{ts}...}": an initializer for each element of its packs, each for the next base or member.
+    // `packed`: how many elements of the one at *item have made one.
+    u32 packed = 0;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
         const QualType base = type_record(s, b.decl, b.inst);
         const u32 slots = slot_count(s, base, 0);
         const RecordLayout* inner = layout_of(s, b.decl, b.inst, &why);
         if (inner == nullptr) return fail(e, Why::Call);
+        const int made_of_pack = fill_from_pack(e, base, object, at + offset, item, &packed, depth);
+        if (made_of_pack < 0) return false;
+        if (made_of_pack > 0) {
+            offset += slots;
+            continue;
+        }
         if (inner->field_count != 0 || inner->base_count != 0) {
             if (slots == 0 || !fill_slots(e, base, object, at + offset, item, false, depth + 1)) return fail(e, Why::Call);
         } else if (*item != 0) {
@@ -10203,6 +10344,15 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
             // (An unnamed bit-field takes no value from the list.)
             offset += slots;
             continue;
+        }
+        if (canonical_type(s, ft).kind != TypeKind::Array) {
+            const int made_of_pack = fill_from_pack(e, ft, object, at + offset, item, &packed, depth);
+            if (made_of_pack < 0) return false;
+            if (made_of_pack > 0) {
+                if (is_union) break;
+                offset += slots;
+                continue;
+            }
         }
         u32 designated = 0;
         if (*item != 0 && p->nodes.data[*item].kind == NodeKind::Designator) {
@@ -10293,6 +10443,7 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
         if (is_union) break;  // (one member of a union is given a value)
         offset += slots;
     }
+    if (packed != 0) return fail(e, Why::Call);  // (a pack with more elements than what was to take them)
     return true;
 }
 
@@ -11542,6 +11693,18 @@ static void add_captured(Captures* c, u32 decl, bool by_copy, const Value& v) {
     c->slots[c->count++] = v;
 }
 
+// Pack `decl`, which has no element, captured: what the lambda's body, whose own instance does not say so, knows it by.
+static void capture_none(Captures* c, u32 decl) {
+    if (c->count + 2 > c->cap) return;
+    Value marker = make_value(decl | kPackOfNone, 64, true);
+    for (u32 i = 0; i < c->count; i += 2) {
+        if (c->slots[i].width == kMarkerNone && c->slots[i].bits == marker.bits) return;
+    }
+    marker.width = kMarkerNone;
+    c->slots[c->count++] = marker;
+    c->slots[c->count++] = {};
+}
+
 // The frame's entries from `first` to `last`, of one variable, captured. One whose value is not known
 // is left out: the lambda's body fails to read it.
 static void capture_entries(Eval* e, Captures* c, u32 first, u32 last, bool by_copy) {
@@ -11576,11 +11739,24 @@ static void capture_init(Eval* e, Captures* c, u32 decl, bool by_reference) {
     const QualType of = by_reference ? scalar_lvalue_type(e, init) : 0;
     bool ok = of != 0 ? refer_to(e, init, of, (of & kQualConst) != 0, &v, 0) : eval(e, init, &v, 0);
     if (ok && of == 0 && v.width == 0 && v.object == 0 && v.type == 0) unset_as_zero(e, init, &v, 0);
-    if (ok && by_reference && of == 0) ok = is_record_value(s, v);
+    if (ok && by_reference && of == 0) ok = is_record_value(s, v) || (v.object != 0 && array_type_of(e, init, 0) != 0);
     if (ok && !by_reference) ok = copy_captured(e, 0, &v, object_category(e, init, v));
     if (ok) add_captured(c, decl, !by_reference, v);
     e->why = why;
     e->never = never;
+}
+
+// "[...xs = init]" and "[&...xs = init]", up to token `end`: each element, one after another as fill_frame puts a parameter pack's.
+static void capture_init_pack(Eval* e, Captures* c, u32 decl, u32 end, bool by_reference) {
+    Opened o = {};
+    const u32 init = e->s->p->decls.data[decl].init;
+    if (init == 0 || !open_packs(e, init, end, &o)) return;
+    if (o.count == 0) capture_none(c, decl);
+    for (u32 i = 0; i < o.count; ++i) {
+        if (!pack_step_begin(e, o, i)) return;
+        capture_init(e, c, decl, by_reference);
+        pack_step_end(e, o);
+    }
 }
 
 // "this", or "*this" (`by_copy`).
@@ -11612,11 +11788,19 @@ static void capture_default(Eval* e, Captures* c, u32 lambda, bool by_copy) {
     const u32 end = skip_group(s, begin, p->toks.count);
     const u32 named = c->count;
     const u32 frame_count = e->frame->count;
+    // (Written in an expansion: the packs it names an element of, which is the one bound last. Any other is whole for its own expansions.)
+    u32 stepped[8] = {};
+    const u32 stepped_count = s->const_pack_at != 0 ? lambda_unexpanded_packs(s, lambda, stepped, 8) : 0;
     for (u32 first = 0, last = 0; first < frame_count; first = last) {
         const u32 decl = e->frame->decls[first];
         for (last = first + 1; last < frame_count && e->frame->decls[last] == decl;) ++last;
         const u32 name = decl < p->decls.count ? p->decls.data[decl].name : 0;  // (else a range-for's ~var)
-        bool wanted = name != 0 && !(last - first > 1 && s->const_pack_at != 0);  // (a pack being expanded around the lambda: which of its elements is meant is not known)
+        bool wanted = name != 0;
+        if (wanted && s->const_pack_at != 0 && (p->decls.data[decl].flags & kDeclPack)) {
+            bool one = false;
+            for (u32 i = 0; i < stepped_count && !one; ++i) one = stepped[i] == decl;
+            for (u32 i = one ? last : 0; i < (one ? frame_count : first) && wanted; ++i) wanted = e->frame->decls[i] != decl;
+        }
         for (u32 i = 0; wanted && i < named; i += 2) wanted = c->slots[i].width != 0 || static_cast<u32>(c->slots[i].bits) != decl;
         if (!wanted) continue;
         wanted = false;
@@ -11628,13 +11812,35 @@ static void capture_default(Eval* e, Captures* c, u32 lambda, bool by_copy) {
     }
 }
 
+// The packs of no element named in the lambda's body, whether or not it captures anything: "[] { return sum(xs...); }".
+static void capture_named_nones(Eval* e, Captures* c, u32 lambda) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 body = 0;
+    for (u32 child = p->nodes.data[lambda].first; child != 0; child = p->nodes.data[child].next) body = child;
+    if (body == 0) return;
+    const u32 begin = p->nodes.data[body].tok;
+    const u32 end = skip_group(s, begin, p->toks.count);
+    for (u32 tok = begin; tok < end; ++tok) {
+        const u32 decl = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+        if (decl == 0 || !is_frame_pack(s, decl)) continue;
+        bool held = false;
+        for (u32 i = 0; i < e->frame->count && !held; ++i) held = e->frame->decls[i] == decl;
+        // (One of a lambda inside this one is no concern of its captures.)
+        const u32* inner = held ? nullptr : p->lambda_scopes.find(p->decls.data[decl].scope);
+        if (!held && (inner == nullptr || p->nodes.data[*inner].tok < p->nodes.data[lambda].tok) && frame_pack_has_none(e, decl))
+            capture_none(c, decl);
+    }
+}
+
 // A lambda's closure, "[&Args] { return E(Fwd<A>(Args)); }": its type, and what it captures
 // from the frame, with the packs' elements bound for this reading (inside "...", each
 // lambda captures its own element), kept in a block of the cells: two cells for each, a marker
 // and then the value. The marker of a variable has its declaration and whether it is a copy
 // (kCapturedByCopy) as bits, width 0; that of a pack its parameter, width 1, and its argument's
 // type and reserved byte (the value then: its argument's value, kind as width, and reserved2 as type);
-// that of "this" the function around the lambda, width kMarkerThis. call_lambda puts them back.
+// that of "this" the function around the lambda, width kMarkerThis; that of a pack of no element its declaration
+// with kPackOfNone, width kMarkerNone. call_lambda puts them back.
 static bool lambda_value(Eval* e, u32 node, Value* out) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -11644,7 +11850,7 @@ static bool lambda_value(Eval* e, u32 node, Value* out) {
     const Node ln = p->nodes.data[node];
     const u32 end = skip_group(s, ln.tok, p->toks.count);
     Cells* cells = e->cells;
-    if (cells == nullptr || e->frame == nullptr || !tok_is(s, ln.tok, Tok::LSquare) || end == ln.tok + 2) return true;
+    if (cells == nullptr || e->frame == nullptr || !tok_is(s, ln.tok, Tok::LSquare)) return true;
     Temp temp = temp_begin(&s->scratch);
     Captures c = {};
     c.cap = 2 * (e->frame->count + 40);
@@ -11669,8 +11875,13 @@ static bool lambda_value(Eval* e, u32 node, Value* out) {
             capture_this(e, &c, name != start, node);
             continue;
         }
+        if (tok_is(s, name, Tok::Ellipsis)) {
+            const u32 made = tok_at(s, name + 1).kind == Tok::Identifier ? p->tok_ref.data[name + 1] : 0;
+            if (made != 0) capture_init_pack(e, &c, made, tok, by_reference);
+            continue;
+        }
         const u32 decl = tok_at(s, name).kind == Tok::Identifier ? p->tok_ref.data[name] : 0;
-        if (decl == 0) continue;  // ("...xs = args")
+        if (decl == 0) continue;
         const bool whole = tok == name + 2 && tok_is(s, name + 1, Tok::Ellipsis);
         if (tok != name + 1 && !whole) {
             capture_init(e, &c, decl, by_reference);
@@ -11697,6 +11908,7 @@ static bool lambda_value(Eval* e, u32 node, Value* out) {
         for (u32 i = 0; i < c.count; i += 2) has_this = has_this || c.slots[i].width == kMarkerThis;
         if (!has_this) capture_this(e, &c, false, node);
     }
+    capture_named_nones(e, &c, node);
     const u32 length = c.count + 2 * s->pack_subs.count;
     if (c.count != 0 && u64{cells->count} + length + 1 <= cells->cap) {
         const u32 base = cells->count;
@@ -11743,6 +11955,9 @@ static u32 restore_captures(Eval* e, u32 captured, Frame* frame, Value* this_val
                 frame->values[frame->count] = place;
             }
             ++frame->count;
+        } else if (marker.width == kMarkerNone && frame->count < frame->cap) {
+            frame->decls[frame->count] = static_cast<u32>(marker.bits);
+            frame->values[frame->count++] = {};
         } else if (marker.width == kMarkerThis) {
             *this_value = slots[k + 1];
             *of = static_cast<u32>(marker.bits);
@@ -17770,6 +17985,74 @@ static bool opaque_array_offset(Eval* e, u32 node, Value* out) {
     return true;
 }
 
+// "fake<Obj>", of variable template *decl in *inst: the variable made of the template with those arguments, and its instance.
+static bool variable_of_template(Eval* e, const Node& n, u32* decl, u32* inst) {
+    Sema* s = e->s;
+    u32 name = n.tok;
+    while (tok_is(s, name + 1, Tok::ColonColon)) name += 2;
+    if (!tok_is(s, name + 1, Tok::Less) || skip_template_args(s, name + 1) == 0) return false;
+    const Temp temp = temp_begin(&s->scratch);
+    Array<TArg> args = {};
+    args.init(&s->scratch, 8);
+    Why why = Why::None;
+    u32 pattern = 0;
+    u32 made = 0;
+    const bool ok = read_template_args(s, name + 1, e->env, &args, &why) &&
+                    variable_template_instance(s, template_key(s, *decl), *inst, args.data, args.count, &pattern, &made, &why);
+    temp_end(temp);
+    if (!ok || made == 0) return false;
+    *decl = pattern;
+    *inst = made;
+    return true;
+}
+
+// Where the member binding `name` names is, of a structured binding by reference of an object of a class in a variable's storage.
+static bool bound_member_address(Eval* e, u32 name, Value* out) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    u32 whole = name;
+    while (whole > 1 && p->decls.data[whole].kind == DeclKind::Binding) --whole;
+    if (p->decls.data[whole].kind != DeclKind::Decomposition || declared_reference(s, whole, 0) == Tok::None) return false;
+    u32 init = p->decls.data[whole].init;
+    if (init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::ParenInit) && p->nodes.data[init].first == p->nodes.data[init].last)
+        init = p->nodes.data[init].first;
+    if (init == 0) return false;
+    Value base = {};
+    if (!variable_address(e, init, &base) && !stand_in_address(e, init, &base)) return false;
+    const Type pointer = canonical_type(s, base.type);
+    if (pointer.kind != TypeKind::Pointer || has_tuple_size(s, canonical(s, pointer.a) & ~kQualMask)) return false;
+    const Type c = canonical_type(s, pointer.a);
+    Why why = Why::None;
+    const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
+    if (layout == nullptr || layout->base_count != 0 || layout->vbase_count != 0 || (layout->flags & kLayoutUnion)) return false;
+    for (u32 i = 0, named = 0; i < layout->field_count; ++i) {
+        const u32 field = s->field_decls.data[layout->first_field + i];
+        if (p->decls.data[field].name == 0 || named++ != name - whole - 1) continue;
+        u64 bytes = 0;
+        QualType type = 0;
+        if (!field_byte_offset(s, canonical(s, pointer.a) & ~kQualMask, field, &bytes, &type, 0) || type == 0 || is_unresolved(s, type)) return false;
+        const Type held = canonical_type(s, type);
+        if (held.kind == TypeKind::LValueRef || held.kind == TypeKind::RValueRef) return false;
+        *out = base;
+        out->bits += bytes;
+        out->type = type_pointer(s, type | (qt_quals(canonical(s, pointer.a)) & kQualMask));
+        return true;
+    }
+    return false;
+}
+
+// `type`, the declared one of variable `decl`, which `node` names; or the deduced one of an object declared "auto" in a function,
+// "static constexpr auto key = keys[1];".
+static QualType deduced_object_type(Eval* e, u32 decl, u32 node, QualType type) {
+    Sema* s = e->s;
+    if (type == 0 || unresolved_why(s, type) != Why::Auto || !(s->p->decls.data[decl].flags & kDeclLocal) ||
+        declared_reference(s, decl, 0) != Tok::None)
+        return type;
+    bool invalid = false;
+    const Expr x = unevaluated_expr(s, node, e->env, &invalid);
+    return !invalid && x.type != 0 && !is_unresolved(s, x.type) ? x.type : type;
+}
+
 // "&fixed_address_empty_string" (protobuf's default string), "&_Vertex_default_instance_.
 // _instance", "&_table_.header": the address of a variable of static storage (an extern one,
 // defined in another file; one made with constants that point at each other), or of a member
@@ -17854,12 +18137,22 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
         offset = e->this_value.bits;
         at_type = e->this_value.type;
         members[member_count++] = root;
+    } else if (n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Binding && e->frame != nullptr) {
+        // ("&y" of "auto& [x, y] = t;", a member of an object whose contents are not known: the member of what "t" is.)
+        Value member = {};
+        if (!bound_member_address(e, n.ref, &member)) return false;
+        const Type pointer = canonical_type(s, member.type);
+        if (pointer.kind != TypeKind::Pointer) return false;
+        at = member.object;
+        offset = member.bits;
+        at_type = pointer.a;
     } else {
         u32 decl = 0;
         u32 inst = 0;
         Eval probe = *e;
         if (!resolve_name(&probe, n, &decl, &inst)) return false;
         decl = value_decl(s, decl);
+        if (decl != 0 && p->decls.data[decl].kind == DeclKind::VarTemplate && !variable_of_template(&probe, n, &decl, &inst)) return false;
         // (A reference parameter given such a variable: that one.)
         Value given = {};
         const bool parameter = e->frame != nullptr && e->cells != nullptr && e->cells->for_image && p->decls.data[decl].kind == DeclKind::Param && eval(&probe, root, &given, 1) &&
@@ -17868,6 +18161,7 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
         const bool in_instance = !parameter && !own && addressable_in_instance(e, decl, inst);
         if (!parameter && !own && !in_instance && !addressable_array_var(s, decl, inst)) return false;
         QualType type = parameter ? given.type : decl_type(s, decl, own || in_instance ? inst : 0);
+        if (!parameter && !own) type = deduced_object_type(e, decl, root, type);
         const bool any = own && e->cells->any_variable;
         if (any) type = any_variable_type(e, decl, root, type);
         if (parameter) {
@@ -18038,8 +18332,16 @@ static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 dept
                 p->decls.data[n.ref].kind == DeclKind::Var || p->decls.data[n.ref].kind == DeclKind::Param ? array_type_of(e, node, depth + 1) : 0;
             return *type != 0;
         }
+        if (n.ref != 0 && e->frame != nullptr && p->decls.data[n.ref].kind == DeclKind::Binding) {
+            // (A name of a structured binding by reference: the member it names.)
+            if (!bound_member_address(e, n.ref, out)) return false;
+            *type = canonical_type(s, out->type).a;
+            if (canonical_type(s, *type).kind == TypeKind::Record) out->type = *type;
+            return true;
+        }
         if (n.ref == 0 || !resolve_name(e, n, &decl, &inst)) return false;
         decl = value_decl(s, decl);
+        if (decl != 0 && p->decls.data[decl].kind == DeclKind::VarTemplate && !variable_of_template(e, n, &decl, &inst)) return false;
         const bool own = own_static(e, decl);
         const bool in_instance = !own && addressable_in_instance(e, decl, inst);
         if ((p->decls.data[decl].kind != DeclKind::Var && !(own && e->cells->any_variable)) ||
@@ -18049,6 +18351,7 @@ static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 dept
         const bool any = own && e->cells->any_variable;
         if (any) *type = any_variable_type(e, decl, node, *type);
         if (!any && (own || in_instance) && (*type == 0 || is_unresolved(s, *type))) *type = auto_reference_type(s, decl, inst);
+        if (!own) *type = deduced_object_type(e, decl, node, *type);
         // (What is in a const one of the function's may be known.)
         if (*type == 0 || is_unresolved(s, *type) || (own && (canonical(s, *type) & kQualConst) && !e->cells->any_variable)) return false;
         const TypeKind kind = canonical_type(s, *type).kind;
@@ -18367,6 +18670,14 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             // "value(args...)" of a number: the one element.
             Opened o = {};
             if (!open_packs(e, n.first, n.tok, &o) || o.count != 1 || !pack_step_begin(e, o, 0)) return fail(e, Why::Constant);
+            const bool ok = eval(e, n.first, out, depth + 1);
+            pack_step_end(e, o);
+            return ok;
+        }
+        case NodeKind::PackIndex: {
+            // "t...[N]": the pack's name, for its N-th element.
+            Opened o = {};
+            if (!pack_index_begin(e, n, &o, depth)) return false;
             const bool ok = eval(e, n.first, out, depth + 1);
             pack_step_end(e, o);
             return ok;
@@ -19112,7 +19423,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 Why base_why = Why::None;
                 if (from.kind != TypeKind::Record || !is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derived, &base_why, 0)) return fail(e, Why::Constant);
                 u32 at = 0;
-                if (derived && (!base_slot_of(s, v.type, target, &at, 0) || parts_of_class(s, v.type, tag_key(s, to.a), 0) != 1)) return fail(e, Why::Constant);
+                if (derived && (!base_slot_of(s, v.type, target, &at, 0) || parts_of_type(s, v.type, target, 0) != 1)) return fail(e, Why::Constant);
                 if (derived && tc.kind != TypeKind::Record) {
                     // A reference to a base of its class.
                     *out = as_named(s, type, v);
@@ -20100,6 +20411,15 @@ bool number_as(Sema* s, QualType type, Value* v) {
 bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     Eval e = {s, env, Why::None, nullptr, 0};
     if (eval(&e, node, out, 0)) {
+        if (out->type == 0 && out->object == 0 && out->width == 64 && out->bits == 0 && s->p->nodes.data[node].kind != NodeKind::Number) {
+            // (A null pointer that a call gives, "B<none()>": the value alone does not say it is a pointer.)
+            bool invalid = false;
+            const QualType type = unevaluated_expr(s, node, env, &invalid).type;
+            if (type != 0 && !invalid && !is_unresolved(s, type)) {
+                const TypeKind kind = canonical_type(s, type).kind;
+                if (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer) out->type = canonical(s, type) & ~kQualMask;
+            }
+        }
         if (is_floating(s, *out) || !own_kind(s, *out)) return true;
         // (A pointer to the function a lambda converts to, "src.f" of "constexpr T src = {[](int q) { return q - 7; }};".)
         bool invalid = false;

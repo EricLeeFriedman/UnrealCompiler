@@ -271,13 +271,12 @@ L0:
 define dso_local i32 @"?run@n13@@YAHXZ"() {
 L0:
   %v172 = alloca i32, align 4
+  store i32 4, ptr %v172, align 4
   %t0 = call i32 @"??$g@HH@n13@@YAHHHH@Z"(i32 2, i32 4, i32 0)
-  store i32 %t0, ptr %v172, align 4
-  %t1 = call i32 @"??$g@HH@n13@@YAHHHH@Z"(i32 2, i32 4, i32 0)
-  %t2 = mul nsw i32 %t1, 100
-  %t3 = load i32, ptr %v172, align 4
-  %t4 = add nsw i32 %t2, %t3
-  ret i32 %t4
+  %t1 = mul nsw i32 %t0, 100
+  %t2 = load i32, ptr %v172, align 4
+  %t3 = add nsw i32 %t1, %t2
+  ret i32 %t3
 }
 
 define dso_local i32 @"?run@n14@@YAHXZ"() {

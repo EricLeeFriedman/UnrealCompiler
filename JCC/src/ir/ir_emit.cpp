@@ -758,6 +758,8 @@ struct Emit {
     u64 slots_at;          //   slots go: a lambda's function is written before the one it is in
     u32 captured[64];      // a lambda's function: the variables it captures, whose slot holds the
     u32 captured_count;    //   address of the variable (or of the closure's copy of it)
+    u32 held_first;        //   and all that its closure holds, in Module::captures
+    u32 held_count;
     u64 captured_bits;     //   (one bit each: that of a structured binding of a bit-field, Capture::bits)
     u32 scanned[kMaxLambdaDepth];  // while a lambda's captures are looked for: the lambdas inside it whose bodies are gone through
     u32 scanned_count;
@@ -782,7 +784,7 @@ struct Emit {
     u32 pack2_first_slot;        //   TRead<C>... Components": as the first's (its slots after
     u32 pack2_count;             //   the first's), named alone, not captured
     u32 pack2_type_at;
-    HeldPack held[3];            // a lambda's function: further packs it captures, besides pack_param's,
+    HeldPack held[7];            // a lambda's function: further packs it captures, besides pack_param's,
     u32 held_packs;              //   "return (a + ... + 0) * (b + ... + 0);" two lambdas in
     bool lambdas_prepared;       // the closures of the lambdas written in the body are laid out
     bool pack_captured;          // a lambda's function: the pack is the enclosing function's, whose elements
@@ -1379,6 +1381,14 @@ bool slot_this(Sema* s, const RecordLayout* layout, u64 offset, const VSlot& slo
 bool vbtable_index(Sema* s, const RecordLayout* layout, const RecordLayout* vbase, u32* index, u32 depth);
 u64 deleter_shift(Sema* s, const RecordLayout* layout);
 
+// What is known of a closure's bytes: as the generator laid it out, or as told from its captures
+// (then it holds only numbers and addresses, so it is copied as bytes and ended by doing nothing).
+static const u64* closure_known(Sema* s, u64 key) {
+    if (const u64* known = s->closure_sizes.find(key)) return known;
+    const u64* told = s->closure_told.find(key);
+    return told != nullptr && *told != 0 ? told : nullptr;
+}
+
 // Whether objects of this type are plain bytes: a scalar, or an array or a plain class of them.
 bool plain_type(Sema* s, QualType type, u32 depth) {
     if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
@@ -1392,8 +1402,9 @@ bool plain_type(Sema* s, QualType type, u32 depth) {
     if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return false;
     if (c.kind == TypeKind::Closure) {
         // A lambda's closure the generator has laid out: so many bytes, and the objects it
-        // holds copies of, copied and ended with it. (Or one that captures nothing.)
-        return lambda_captures_nothing(s, c.a) || s->closure_sizes.find(closure_key(c.a, c.d, c.b)) != nullptr;
+        // holds copies of, copied and ended with it. (Or one that captures nothing, or one
+        // whose size was told: that one holds only numbers and addresses.)
+        return lambda_captures_nothing(s, c.a) || closure_known(s, closure_key(c.a, c.d, c.b)) != nullptr;
     }
     Scalar sc = scalar_of(s, type);
     return sc.kind != kNone && sc.kind != kVoid;
@@ -1528,7 +1539,7 @@ bool bytes_type(Sema* s, QualType type, u32 depth) {
     const Type c = canonical_type(s, type);
     if (c.kind == TypeKind::Array) return bytes_type(s, c.a, depth + 1);
     if (c.kind == TypeKind::Closure) {
-        const u64* known = s->closure_sizes.find(closure_key(c.a, c.d, c.b));
+        const u64* known = closure_known(s, closure_key(c.a, c.d, c.b));
         return known == nullptr || !(*known & kClosureHasObjects);
     }
     if (c.kind != TypeKind::Record) return true;
@@ -1749,7 +1760,7 @@ static bool ends_with_destructor(Sema* s, QualType type, u32 depth, bool* sure) 
     if (c.kind == TypeKind::Array) return ends_with_destructor(s, c.a, depth + 1, sure);
     if (c.kind == TypeKind::Closure) {
         // (A closure that holds copies of objects with destructors: they are ended with it.)
-        const u64* known = s->closure_sizes.find(closure_key(c.a, c.d, c.b));
+        const u64* known = closure_known(s, closure_key(c.a, c.d, c.b));
         if (known == nullptr) *sure = false;
         return known != nullptr && (*known & kClosureEndsObjects);
     }
@@ -5342,7 +5353,7 @@ static u32 part_steps(Emit* e, QualType type, u32 kind, bool* bytes, u32 depth) 
     }
     if (c.kind == TypeKind::Closure) {
         *bytes = false;
-        if (s->closure_sizes.find(closure_key(c.a, c.d, c.b)) == nullptr) return kStepsUnknown;
+        if (closure_known(s, closure_key(c.a, c.d, c.b)) == nullptr) return kStepsUnknown;
         return destroys ? (needs_destruction(s, type, 0) ? 1u : 0u) : 1u | kStepsThrow;
     }
     if (destroys && !needs_destruction(s, type, 0)) return 0;
@@ -10017,8 +10028,15 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             const u32 given_inst = static_cast<u32>(given.value >> 32);
             const u32 given_template = given_inst != 0 ? s->insts.data[given_inst].tmpl : 0;
             const bool of_template = given_template != 0 && p->decls.data[given_template].kind == DeclKind::VarTemplate;
+            // (A static local of a function template's instance, "static constexpr sv key = keys[I];": its value is what it is in
+            // that instance, not in the one that names it here.)
+            const u32 outer_inst = e->inst;
+            const u32 outer_env = e->typer.env.inst;
+            if (given_inst != 0 && (p->decls.data[static_cast<u32>(given.value)].flags & kDeclLocal)) e->inst = e->typer.env.inst = given_inst;
             Val variable = of_template ? variable_template_object(e, static_cast<u32>(given.value), given_inst, decl_type(s, static_cast<u32>(given.value), given_inst))
                                        : declared_expr(e, node, static_cast<u32>(given.value));
+            e->inst = outer_inst;
+            e->typer.env.inst = outer_env;
             e->place_of = outer_place;
             e->forced_member = saved_member;
             e->forced_member_inst = saved_member_inst;
@@ -21824,6 +21842,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
     // ("{ { base's members }, members }", as UHT's FFunctionParams are written), or the base's
     // members with the braces left out. Each base the list leaves out is made as with nothing.
     const u32 parts = e->temp_count;
+    u32 packed = 0;  // (the bases the elements of a pack at first_item have made)
     for (u32 b = 0; b < layout->base_count && e->why == nullptr; ++b) {
         const BasePlace base = s->bases.data[layout->first_base + b];
         if (base.decl == 0) {
@@ -21858,6 +21877,33 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             return 0;
         }
         QualType base_type = layout_type(s, bl);
+        if (first_item != 0 && p->nodes.data[first_item].kind == NodeKind::Pack) {
+            // "{{ts}...}": the pattern once for each element of its packs, each for the next base.
+            PackUse use = {};
+            if (!body_pack_use(&e->typer, first_item, &use)) {
+                fail(e, "an initializer that is a pack whose elements are not known");
+                return 0;
+            }
+            if (packed == use.count) {
+                first_item = p->nodes.data[first_item].next;
+                packed = 0;
+                --b;  // (this base again, from what follows the pack)
+                continue;
+            }
+            const u32 pattern = p->nodes.data[first_item].first;
+            const Str at = offset_address(e, to, base.offset);
+            const u32 before = body_pack_begin(&e->typer, use, packed++);
+            if (takes_elided(e, pattern, base_type)) {
+                fail(e, "a list of initializers of this form");
+            } else {
+                e->part = bl->vbase_count == 0;
+                object_into(e, pattern, at, base_type);
+                e->part = false;
+            }
+            body_pack_end(&e->typer, use, before);
+            made_part(e, at, 0, base_type);
+            continue;
+        }
         Str at = offset_address(e, to, base.offset);
         // (A list of designators, "{ .Member = x }", names members only: each base is made
         // as with nothing.)
@@ -21886,6 +21932,15 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
         e->part = false;
         made_part(e, at, 0, base_type);
         first_item = p->nodes.data[first_item].next;
+    }
+    if (e->why == nullptr && first_item != 0 && p->nodes.data[first_item].kind == NodeKind::Pack && packed != 0) {
+        PackUse use = {};
+        if (body_pack_use(&e->typer, first_item, &use) && packed == use.count) {
+            first_item = p->nodes.data[first_item].next;
+        } else {
+            fail(e, "a pack of initializers more than the bases take");
+            return 0;
+        }
     }
     u32 index = 0;
     // (A union takes one initializer, for its first member.)
@@ -26490,6 +26545,16 @@ static Val expr_here(Emit* e, u32 node) {
             Val only = expr(e, n.first);
             body_pack_end(&e->typer, use, before);
             return only;
+        }
+        case NodeKind::PackIndex: {
+            // "t...[N]": the pack's name, for its N-th element.
+            PackUse use = {};
+            u32 element = 0;
+            if (body_pack_index(&e->typer, n, &use, &element) <= 0) return fail(e, "an element of a pack that is not known");
+            const u32 before = body_pack_begin(&e->typer, use, element);
+            const Val one = expr(e, n.first);
+            body_pack_end(&e->typer, use, before);
+            return one;
         }
         case NodeKind::Builtin: {
             if (kw_at(s, n.tok) == Kw::builtin_types_compatible_p) {
@@ -33814,10 +33879,27 @@ void member_initializers(Emit* e, u32 fn) {
 
 void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool place = false, bool listed = false);
 
+enum : u32 { kListAll, kListInits, kListNames };  // what of a capture list is gone through: all in order, "x = init" alone, or the rest alone
+static void list_captures_of(Emit* e, u32 lambda, u32 node, u32 first, u32 depth, u32 which);
+static u32 scans_template(Emit* e, u32 lambda);
+
 // What the capture list of the lambda at `node` names, in order, is captured first: clang lays
 // out a closure so, and one named there is captured whether or not its body uses it. (Of a
 // lambda inside `lambda`, captured from around `lambda` too.)
 void list_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
+    // (Of a lambda inside, what the initializers name before what is captured by its name alone, as clang comes to them; where one from
+    // `lambda` in to it is generic, after.)
+    if (node == lambda) {
+        list_captures_of(e, lambda, node, first, depth, kListAll);
+        return;
+    }
+    const u32 template_at = scans_template(e, lambda);
+    const bool generic = template_at != 0 && template_at < e->s->p->nodes.data[node].tok;
+    list_captures_of(e, lambda, node, first, depth, generic ? kListNames : kListInits);
+    list_captures_of(e, lambda, node, first, depth, generic ? kListInits : kListNames);
+}
+
+static void list_captures_of(Emit* e, u32 lambda, u32 node, u32 first, u32 depth, u32 which) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
@@ -33831,8 +33913,10 @@ void list_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         // (An init-capture pack, "...xs = args" or "&...xs = args", begins before its "...".)
         const u32 begins = tok_is(s, tok - 1, Tok::Ellipsis) ? tok - 1 : tok;
         bool starts = begins == n.tok + 1 || tok_is(s, begins - 1, Tok::Comma) || (tok_is(s, begins - 1, Tok::Amp) && (begins == n.tok + 2 || tok_is(s, begins - 2, Tok::Comma)));
+        const u32 decl = p->tok_ref.data[tok];
+        if (starts && which != kListAll && (p->decls.data[decl].tok == tok) != (which == kListInits)) continue;
         e->capture_named = tok;
-        if (starts) capture_decl(e, lambda, p->tok_ref.data[tok], first, depth, false, true);
+        if (starts) capture_decl(e, lambda, decl, first, depth, false, true);
     }
 }
 
@@ -34674,7 +34758,9 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
                 Capture c = {};
                 c.decl = decl;
                 c.element = k + 1;
-                c.type = type;
+                c.type = !by_ref && canonical_type(s, type).kind == TypeKind::Record && body_copies_const(&e->typer, decl)
+                             ? add_quals(s, type, kQualConst)
+                             : type;
                 c.by_ref = by_ref;
                 c.used = e->capture_named;
                 e->m->captures.push(c);
@@ -34705,17 +34791,19 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             // (A variable a lambda around this one captures by its own initializer has its
             // type there.)
             QualType declared = 0;
-            for (u32 i = 0; i < e->m->captures.count && declared == 0; ++i) {
-                const Capture& outer = e->m->captures.data[i];
-                bool ours = false;
-                for (u32 k = 0; k < e->captured_count; ++k) ours = ours || e->captured[k] == decl;
-                if (ours && outer.decl == decl && outer.is_init) declared = outer.type;
+            const bool of_capture_list = e->captured_count != 0 && body_is_init_capture(s, decl);
+            for (u32 k = 0; k < (of_capture_list ? e->held_count : 0) && declared == 0; ++k) {
+                const Capture& outer = e->m->captures.data[e->held_first + k];
+                if (outer.decl == decl && outer.bound == 0 && outer.element == 0) declared = outer.type;
             }
             if (declared == 0) declared = declared_type(e, decl);
             if ((declared == 0 || is_unresolved(s, declared)) && body_is_init_capture(s, decl)) {
                 // (Or one a lambda around this one made by its initializer, where this one, with
                 // "auto" parameters, is generated where it is called: "[WeakThis = AsWeak()] {
-                // auto Runner = [WeakThis](auto&& Self) { ... }; }", PCG's readback.)
+                // auto Runner = [WeakThis](auto&& Self) { ... }; }", PCG's readback: typed where this one
+                // is written, or else as one that is generated holds it.)
+                const QualType typed = body_init_capture_declared(&e->typer, decl);
+                if (typed != 0) declared = typed;
                 for (u32 i = 0; i < e->m->lambdas.count && (declared == 0 || is_unresolved(s, declared)); ++i) {
                     const LambdaInfo& around = e->m->lambdas.data[i];
                     if (around.inst != e->typer.body_inst) continue;
@@ -34734,6 +34822,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             // (One the capture list does not let it capture can only be a constant it reads:
             // a copy does.)
             c.by_ref = body_capture_mode(s, lambda, d.name) == 2;
+            if (!c.by_ref && canonical_type(s, declared).kind == TypeKind::Record && body_copies_const(&e->typer, decl))
+                c.type = add_quals(s, declared, kQualConst);
             c.is_const = d.kind == DeclKind::Var && canonical_type(s, declared).kind == TypeKind::Closure &&
                          (has_specifier(s, decl, Kw::const_) || has_specifier(s, decl, Kw::constexpr_));
         }
@@ -35197,6 +35287,11 @@ i32 lambda_info(Emit* e, u32 lambda) {
     info.size = (info.size + info.align - 1) / info.align * info.align;
     const bool nothing = info.size == 0;
     if (nothing) info.size = 1;
+    // (What was told of its size before now is what something may have been chosen by: it must be what it is.)
+    if (const u64* told = s->closure_told.find(closure_key(lambda, info.inst, info.bind)); told != nullptr && *told != 0 && *told != (u64{info.size} | (u64{info.align} << 32))) {
+        fail(e, "a lambda whose size was told otherwise from its captures");
+        return -1;
+    }
     // (Known to semantic analysis now: a class with a member of the closure's type is laid out.)
     s->closure_sizes.put(closure_key(lambda, info.inst, info.bind),
                          u64{info.size} | (u64{info.align} << 32) | (u64{required} << kClosureRequiredShift) | (info.has_objects ? kClosureHasObjects : 0) | (info.ends_objects ? kClosureEndsObjects : 0) |
@@ -36222,7 +36317,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             bool registered = false;
             for (u32 h = 0; h < e->held_packs; ++h) registered = registered || e->held[h].param == c.decl;
             if (registered) continue;
-            if (e->held_packs == 3) {
+            if (e->held_packs == sizeof(e->held) / sizeof(e->held[0])) {
                 fail(e, "a lambda that captures this many parameter packs");
                 break;
             }
@@ -36359,6 +36454,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             debug_var(e, 0, type_pointer(s, e->this_class), 1, false);
         }
         const u32 own_pack = e->pack_param;
+        e->held_first = info.first_capture;
+        e->held_count = info.capture_count;
         for (u32 i = 0; i < info.capture_count && e->why == nullptr; ++i) {
             if (e->captured_count == 64) {
                 fail(e, "a lambda that captures this many variables");
@@ -46268,6 +46365,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             continue;
         }
         if (d.kind != DeclKind::Var || (where != ScopeKind::Namespace && where != ScopeKind::Class)) continue;
+        // (A partial specialization of a member template, "template <class A> int C<int>::w<A*> = 1;", is made where it is used.)
+        if (where == ScopeKind::Class && (d.flags & kDeclSpecialization) && has_template_parameters(p, decl)) continue;
         // An explicit specialization of a variable template is a variable like any other, used here
         // or not (an inline one only where used).
         // (Or of a class's variable template, "template <> int S::s<int> = f();".)

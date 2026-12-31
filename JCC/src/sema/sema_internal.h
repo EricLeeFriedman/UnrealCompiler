@@ -47,6 +47,7 @@ QualType type_bit_int(Sema* s, u32 width, bool is_signed);
 QualType type_unresolved(Sema* s, Why why, u32 tok);
 QualType type_param(Sema* s, u32 param);
 QualType type_dependent_array(Sema* s, QualType element, u32 param);
+QualType type_dependent_vector(Sema* s, QualType element, u32 param, bool counts_bytes);
 QualType type_variable_array(Sema* s, QualType element, u32 bound_node);
 QualType type_pack_expansion(Sema* s, QualType pattern);
 QualType type_closure(Sema* s, u32 lambda, u32 inst, u32 bind = 0);
@@ -568,6 +569,20 @@ struct ConstString {
     QualType pointer;  // and the type of the pointer
 };
 UC_ASSERT_PLAIN_DATA(ConstString);
+
+// A step into an object: a member, or an element of an array.
+struct PlaceStep {
+    u64 index;
+    u32 name;  // 0: an element
+    u32 pad;
+};
+UC_ASSERT_PLAIN_DATA(PlaceStep);
+enum : u32 { kMaxPlaceSteps = 16 };
+
+// The steps from an object of `type` to the one of type `to` at `offset` in it, put in `steps` from *count on. False if there is
+// none, or a base on the way is an instance of a class template (whose name is not followed here).
+bool object_place_steps(Sema* s, QualType type, u64 offset, QualType to, PlaceStep* steps, u32* count);
+
 // The bytes of an object (constant_object_bytes) that may hold addresses: each is put in `strings` (room for `cap`, characters copied to `keep`) with where it goes.
 bool constant_object_image(Sema* s, const Value& object, u8* out, u64 size, Arena* keep, ConstString* strings, u32 cap, u32* count);
 // A pointer `v` the evaluator made, given to a pointer of type `to`, that is a variable's
@@ -1102,6 +1117,9 @@ UC_ASSERT_PLAIN_DATA(PackUse);
 // The packs that the initializer of an init-capture pack names, "[...xs = f(args)]".
 bool body_capture_pack(Typer* t, u32 init, PackUse* out);
 bool body_pack_use(Typer* t, u32 pack_node, PackUse* out);
+// "t...[N]" (C++26), `n` a PackIndex: the pack the name is of and in *element N. 1 if so; -1 if it has no element N; 0 if
+// the pack or N is not known here.
+int body_pack_index(Typer* t, const Node& n, PackUse* use, u32* element);
 // "throw x", in parentheses or not.
 bool is_throw_operand(const Parser* p, u32 node);
 // Whether the parameter type `pattern` certainly cannot be made the type `given`, whatever its
@@ -1131,6 +1149,9 @@ bool body_closure_site(Sema* s, Typer* t, QualType closure);
 // The types of the objects (classes, arrays and other closures) the closure `closure` holds copies of, up to `cap` in `types`: what
 // decides how it is copied and ended. False if not known. (It is asked before the generator lays the closure out.)
 bool body_closure_copies(Sema* s, QualType closure, QualType* types, u32 cap, u32* count);
+// The size and alignment of a closure the generator has not laid out, told from its captures: only for one all of whose
+// captures are the local variables it names, by copy or by reference. False for any other.
+bool closure_told_size(Sema* s, QualType closure, u64* size, u32* align);
 // The types of all the closure holds, a reference for what it captures by reference. False if not known, as of "[=]" and "[&]".
 bool body_closure_members(Sema* s, QualType closure, QualType* types, u32 cap, u32* count);
 // The typer for the body of the lambda `closure` is the class of, called as `function`
@@ -1534,6 +1555,9 @@ u32 body_capture_mode(Sema* s, u32 lambda, u32 name);
 bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst);
 QualType body_closure_result(Typer* t, u32 lambda);
 bool body_is_init_capture(Sema* s, u32 decl);
+bool body_copies_const(Typer* t, u32 decl);  // whether a lambda here that copies the variable holds a const one, though it is not declared so
+QualType body_init_capture_declared(Typer* t,
+                                    u32 decl);  // the type it is declared with, where `t` is in the lambda whose list declares it; 0 elsewhere
 // Whether "*this" is a const object where the typer is: in a const member function.
 bool body_this_is_const(const Typer* t);
 // Whether local `decl`, of `type`, is const where it is named here: in a lambda that holds a copy of it and is not mutable.

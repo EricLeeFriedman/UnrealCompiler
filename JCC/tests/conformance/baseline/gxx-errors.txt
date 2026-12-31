@@ -393,6 +393,7 @@ cpp1y/auto-fn50.C
 cpp1y/auto-fn52.C
 cpp1y/constexpr-return2.C
 cpp1y/digit-sep-neg-2.C
+cpp1y/digit-sep-paste.C
 cpp1y/feat-sized-dealloc-neg.C
 cpp1y/lambda-deduce-mult-neg.C
 cpp1y/lambda-generic-85713-2.C
@@ -541,6 +542,7 @@ cpp2a/concepts3.C
 cpp2a/concepts6.C
 cpp2a/consteval36.C
 cpp2a/constexpr-init3.C
+cpp2a/constexpr-init7.C
 cpp2a/constinit18.C
 cpp2a/constinit19.C
 cpp2a/decomp4.C
@@ -571,6 +573,7 @@ cpp2a/lambda-generic7.C
 cpp2a/lambda-pack-init5.C
 cpp2a/lambda-uneval12.C
 cpp2a/lambda-uneval6.C
+cpp2a/lambda1.C
 cpp2a/nodiscard-reason-only-one.C
 cpp2a/nontype-class2.C
 cpp2a/nontype-float3.C
@@ -1003,7 +1006,9 @@ parse/long1.C
 parse/lookup3.C
 parse/memfnquals1.C
 parse/missing-parens-fixit.C
+parse/namespace-alias-1.C
 parse/namespace-definition.C
+parse/namespace10.C
 parse/namespace11.C
 parse/namespace13.C
 parse/namespace14.C

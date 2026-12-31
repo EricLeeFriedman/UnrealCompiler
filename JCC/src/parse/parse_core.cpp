@@ -1029,14 +1029,19 @@ static const char* const kGnuAttributes[] = {
     "weak", "weak_import", "weakref", "work_group_size_hint", "xray_always_instrument", "xray_log_args", "xray_never_instrument", "zero_call_used_regs",
 };
 
-static bool gnu_attribute_is_known(Str name) {
+static bool gnu_attribute_is_known(Parser* p, u32 ident, Str name) {
+    u32* const seen = &p->known_gnu_attributes[ident & 63];
+    if (*seen == ident && ident != 0) return true;
     if (is_underscored(name)) name = Str{name.data + 2, name.len - 4};
     u32 low = 0, high = static_cast<u32>(sizeof(kGnuAttributes) / sizeof(kGnuAttributes[0]));
     while (low < high) {
         const u32 middle = (low + high) / 2;
         const Str known = str_from_cstr(kGnuAttributes[middle]);
         const int order = std::memcmp(known.data, name.data, min_of<u64>(known.len, name.len));
-        if (order == 0 && known.len == name.len) return true;
+        if (order == 0 && known.len == name.len) {
+            *seen = ident;
+            return true;
+        }
         if (order < 0 || (order == 0 && known.len < name.len)) low = middle + 1;
         else high = middle;
     }
@@ -1066,7 +1071,7 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
             name_tok = i;
             name = pp_spelling(p->pp, &p->arena, p->toks.data[i]);
         }
-        if (gnu ? kw_of(t) == Kw::none && !gnu_attribute_is_known(name) : brackets && !p->lang_c && !attribute_is_known(p, scoped, name_tok, name)) {
+        if (gnu ? kw_of(t) == Kw::none && !gnu_attribute_is_known(p, p->toks.data[name_tok].ident, name) : brackets && !p->lang_c && !attribute_is_known(p, scoped, name_tok, name)) {
             bool noted = false;
             for (u32 k = 0; k < p->unknown_attribute_count && !noted; ++k) noted = p->unknown_attributes[k] == name_tok;
             if (!noted && p->unknown_attribute_count < 64) p->unknown_attributes[p->unknown_attribute_count++] = name_tok;

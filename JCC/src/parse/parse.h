@@ -661,6 +661,7 @@ struct Parser {
     u32 tentative;      // > 0: looking ahead; nothing is declared and errors only fail the attempt
     u32 property_clause;  // the "property" token of the last __declspec(property(...)) stepped over, or 0
     u32 has_properties;   // whether the program has a __declspec(property(...)) at all
+    u32 known_gnu_attributes[64];  // names of an __attribute__ found to be known, each in the place its lowest bits say
     u32 unknown_attributes[64];  // the names in "[[ ]]" and __attribute__ that are no attribute clang knows, the first of them
     u32 unknown_attribute_count;
     u32 extra_qualified[64];  // "void C::f();" in C itself: the names, the first of them

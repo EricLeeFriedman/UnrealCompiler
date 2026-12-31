@@ -460,7 +460,7 @@ void lex_file(Array<Token>* out, Str text, CommentWarnings* comments) {
     for (;;) {
         const char* start = c.p;
         c.flags = pending;
-        if (comments != nullptr && (*start == '<' || *start == '=' || *start == '>' || *start == '|') && (start == begin || start[-1] == '\n')) {
+        if ((pending & kTokStartOfLine) && comments != nullptr && (*start == '<' || *start == '=' || *start == '>' || *start == '|') && (start == begin || start[-1] == '\n')) {
             if (const char* next = past_conflict_marker(start, begin, end, &conflict, comments)) {
                 c.p = next;
                 continue;

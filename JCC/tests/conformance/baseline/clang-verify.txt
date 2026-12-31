@@ -8,6 +8,7 @@ AST/ByteCode/depth-limit.cpp
 AST/ByteCode/enums.cpp
 AST/ByteCode/eval-order.cpp
 AST/ByteCode/extern.cpp
+AST/ByteCode/lambda.cpp
 AST/ByteCode/loops.cpp
 AST/ByteCode/ms.cpp
 AST/ByteCode/switch.cpp
@@ -31,6 +32,7 @@ C/C23/n3033_2.c
 C/C2y/n3192.c
 C/C2y/n3262.c
 C/C2y/n3274.c
+C/C2y/n3344.c
 C/C99/block-scopes.c
 C/C99/float_h-characteristics.c
 C/C99/n570.c
@@ -175,6 +177,7 @@ CXX/expr/expr.cast/p4-0x.cpp
 CXX/expr/expr.cond/p4.cpp
 CXX/expr/expr.const/p3-0x-nowarn.cpp
 CXX/expr/expr.const/p8-2a.cpp
+CXX/expr/expr.mptr.oper/p6-0x.cpp
 CXX/expr/expr.post/expr.call/p4.cpp
 CXX/expr/expr.post/expr.dynamic.cast/p3-0x.cpp
 CXX/expr/expr.post/expr.ref/p3.cpp
@@ -189,6 +192,7 @@ CXX/expr/expr.prim/expr.prim.id/mixed-constraints.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p11.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p15.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p18.cpp
+CXX/expr/expr.prim/expr.prim.lambda/p19.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p20.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p21.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p9.cpp
@@ -210,6 +214,7 @@ CXX/lex/lex.literal/lex.ext/p7.cpp
 CXX/lex/lex.literal/lex.ext/p8.cpp
 CXX/lex/lex.literal/lex.ext/p9.cpp
 CXX/lex/lex.literal/lex.string/p4.cpp
+CXX/lex/lex.pptoken/p3-0x.cpp
 CXX/lex/lex.trigraph/p3.cpp
 CXX/module/dcl.dcl/dcl.module/p5.cpp
 CXX/module/module.context/p7.cpp
@@ -383,8 +388,10 @@ FixIt/typo-using.cpp
 Layout/dump-complete-invalid.cpp
 Lexer/badstring_in_if0.c
 Lexer/comment-utf8.c
+Lexer/conflict-marker.c
 Lexer/cxx0x_raw_string_delim_length.cpp
 Lexer/cxx1y_binary_literal.cpp
+Lexer/eof-conflict-marker.c
 Lexer/eof-file.c
 Lexer/eof-include.c
 Lexer/numeric-literal-trash.c
@@ -511,6 +518,7 @@ Preprocessor/include-header-missing-in-framework.c
 Preprocessor/include-leading-nonalpha-no-suggest.c
 Preprocessor/include-likely-typo.c
 Preprocessor/include-nonalpha-no-crash.c
+Preprocessor/invalid-__has_warning1.c
 Preprocessor/is_target_environment_version.c
 Preprocessor/line-directive-system-headers.c
 Preprocessor/macro-reserved-ms.c
@@ -544,11 +552,15 @@ Sema/address-unaligned.c
 Sema/arg-scope-c99.c
 Sema/arg-scope.c
 Sema/array-declared-as-incorrect-type.c
+Sema/array-size-64.c
 Sema/artificial.c
 Sema/assign-null.c
+Sema/assign.c
 Sema/atomic-compare.c
+Sema/atomic-type.c
 Sema/attr-callback.c
 Sema/attr-deprecated-message.c
+Sema/attr-endian.c
 Sema/attr-leaf.c
 Sema/attr-lifetimebound-no-crash.cpp
 Sema/attr-malloc.c
@@ -559,6 +571,8 @@ Sema/attr-nonnull.c
 Sema/attr-nothrow.c
 Sema/attr-returns-twice.c
 Sema/attr-selectany.c
+Sema/attr-target-version-unsupported.c
+Sema/attr-unknown.c
 Sema/attr-used.c
 Sema/bitfield-layout.c
 Sema/bitfield-layout_1.c
@@ -568,10 +582,18 @@ Sema/bitwise-op-parentheses.c
 Sema/block-return-1.c
 Sema/block-return-2.c
 Sema/block-return-3.c
+Sema/bool-compare.c
+Sema/builtin-assume-aligned-downgrade.c
+Sema/builtin-assume-separate-storage.c
+Sema/builtin-expect-with-probability.cpp
+Sema/builtin-fpclassification.c
+Sema/builtin-prefetch.c
+Sema/builtin-stackaddress.c
 Sema/builtin_objc_msgSend.c
 Sema/builtins-decl.c
 Sema/builtins-gnu-mode.c
 Sema/builtins-x86.cpp
+Sema/c11-typedef-redef.c
 Sema/c2x-nodiscard.c
 Sema/c2x-warn-strict-prototypes.c
 Sema/check-increment.c
@@ -606,11 +628,14 @@ Sema/format-strings-int-typedefs.c
 Sema/gnu-attributes.c
 Sema/gnu89.c
 Sema/i386-linux-android.c
+Sema/illegal-types.c
 Sema/implicit-builtin-freestanding.c
+Sema/implicit-builtin-redecl.c
 Sema/implicit-int-conversion.c
 Sema/implicit-int-float-narrowing.cpp
 Sema/incompatible-sign.cpp
 Sema/incomplete-call.c
+Sema/indirect-goto.c
 Sema/init-invalid-struct-array.c
 Sema/init-struct-qualified.c
 Sema/init-vector.c
@@ -623,7 +648,9 @@ Sema/local-class-friend.cpp
 Sema/logical-op-parentheses.c
 Sema/many-logical-ops.c
 Sema/memset-invalid-1.c
+Sema/memset-invalid.c
 Sema/mingw-macro-qualified-type.c
+Sema/mips16_attr_not_allowed.c
 Sema/mms-bitfields.c
 Sema/negative-shift-wrapv.c
 Sema/nested-redef.c
@@ -634,6 +661,8 @@ Sema/no-warn-void-ptr-uneval.c
 Sema/no_stack_protector.c
 Sema/no_stack_protector.cpp
 Sema/overloaded-func-transparent-union.c
+Sema/overloaded-math-builtins.c
+Sema/parentheses.c
 Sema/pid_t.c
 Sema/pragma-align-mac68k.c
 Sema/pragma-align-no-header-change-warning.c
@@ -671,6 +700,8 @@ Sema/varargs_unreachable.c
 Sema/variadic-incomplete-arg-type.c
 Sema/vector_swizzle_length.c
 Sema/vla.cpp
+Sema/void_arg.c
+Sema/warn-absolute-value-header.c
 Sema/warn-binary-conditional-expression-unused.c
 Sema/warn-char-subscripts.c
 Sema/warn-char-subscripts.cpp
@@ -692,6 +723,7 @@ SemaCXX/2008-01-11-BadWarning.cpp
 SemaCXX/GH106182.cpp
 SemaCXX/GH41441.cpp
 SemaCXX/GH62596.cpp
+SemaCXX/GH95854.cpp
 SemaCXX/MicrosoftCompatibilityNoExceptions.cpp
 SemaCXX/P1155.cpp
 SemaCXX/P30636.cpp
@@ -759,6 +791,7 @@ SemaCXX/builtin-std-move-nobuiltin.cpp
 SemaCXX/builtin_objc_msgSend.cpp
 SemaCXX/builtins-elementwise-math.cpp
 SemaCXX/builtins-overflow.cpp
+SemaCXX/c99-variable-length-array-cxx11.cpp
 SemaCXX/cast-explicit-ctor.cpp
 SemaCXX/cast-lvalue-to-rvalue-reference.cpp
 SemaCXX/class-names.cpp
@@ -801,6 +834,7 @@ SemaCXX/cxx14-access.cpp
 SemaCXX/cxx1z-init-statement.cpp
 SemaCXX/cxx20-constinit.cpp
 SemaCXX/cxx23-assume-disabled.cpp
+SemaCXX/cxx2a-lambda-default-ctor-assign.cpp
 SemaCXX/cxx2a-lambda-equals-this.cpp
 SemaCXX/cxx2a-virtual-base-used.cpp
 SemaCXX/cxx2b-deducing-this-constexpr.cpp
@@ -885,6 +919,7 @@ SemaCXX/new-delete-predefined-decl-2.cpp
 SemaCXX/new-delete-predefined-decl.cpp
 SemaCXX/no-implicit-builtin-decls.cpp
 SemaCXX/no-warn-composite-pointer-type.cpp
+SemaCXX/no-warn-unused-const-variables.cpp
 SemaCXX/noescape-attr.cpp
 SemaCXX/nothrow-as-noexcept-ctor.cpp
 SemaCXX/nullability-declspec.cpp
@@ -949,6 +984,7 @@ SemaCXX/trivial-constructor.cpp
 SemaCXX/trivial-destructor.cpp
 SemaCXX/try-print-as-string-literal-type-check.cpp
 SemaCXX/type-formatting.cpp
+SemaCXX/type-traits-incomplete.cpp
 SemaCXX/type-traits-nonobject.cpp
 SemaCXX/typeof.cpp
 SemaCXX/typo-correction-cxx11.cpp
@@ -1081,6 +1117,7 @@ SemaTemplate/template-decl-fail.cpp
 SemaTemplate/template-friend-definition-in-template.cpp
 SemaTemplate/trailing-return-short-circuit.cpp
 SemaTemplate/typename-specifier-2.cpp
+SemaTemplate/typo-template-name.cpp
 SemaTemplate/typo-variadic.cpp
 SemaTemplate/unresolved-construct.cpp
 SemaTemplate/unused-variables.cpp

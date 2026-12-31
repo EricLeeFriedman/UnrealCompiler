@@ -731,6 +731,7 @@ int noexcept_in(Sema* s, u32 fn, u32 inst);
 // Whether ending an object of type `type` certainly throws nothing and calls nothing that
 // could: not a class, or a class whose destructor is trivial. False where not told.
 bool ends_trivially(Sema* s, QualType type);
+bool closure_is_plain(Sema* s, QualType closure);
 // The number that any object of class `type` converts to by its constexpr conversion function, where the
 // object is a variable or parameter that is not a constant and the function reads nothing of it
 // ("if constexpr (v)" of a generic lambda's "auto v"; a program that reads it is ill-formed). `data_unread`: not told where it reads some.
@@ -2014,6 +2015,10 @@ bool unevaluated_invalid(Sema* s, u32 node, Env env);
 u32 expr_operator_name(Sema* s, u32 tok);
 // (*reversed, where given: whether it takes the operands the other way round, C++20's "b == a".)
 bool operator_function(Sema* s, u32 node, Env env, u32* fn, u32* inst, bool* reversed);
+// The lambda's closure among the bases of the object of class type `object` that call `call` of it is a call of; 0 where it calls none.
+QualType called_closure_base(Sema* s, QualType object, u32 call, Env env);
+// The lambda's closure that call `call` is a call of, as its typing chose; 0 for any other.
+QualType called_closure(Sema* s, u32 call, Env env);
 // For a requirement of a requires-expression: whether the expression at `node` is well-formed
 // read in `env` (the concept with its arguments), as far as that is certain: 1, 0 or -1. With
 // 1, *of_expression is what decltype((expression)) is.

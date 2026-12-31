@@ -32061,6 +32061,24 @@ bool operator_function(Sema* s, u32 node, Env env, u32* fn, u32* inst, bool* rev
     return true;
 }
 
+QualType called_closure_base(Sema* s, QualType object, u32 call, Env env) {
+    const Type c = canonical_type(s, object);
+    CallCandidates candidates = {};
+    if (c.kind == TypeKind::Record) add_call_candidates(s, Entity{c.a, c.d}, 0, &candidates);
+    if (candidates.closures == 0) return 0;
+    if (candidates.count == 1 && !candidates.unsure) return candidates.list[0].closure;
+    return called_closure(s, call, env);
+}
+
+QualType called_closure(Sema* s, u32 call, Env env) {
+    Typer t = {};
+    if (call == 0 || !unevaluated_typer(s, call, env, &t)) return 0;
+    ++s->unevaluated;
+    const QualType closure = body_called_closure(&t, call);
+    --s->unevaluated;
+    return closure;
+}
+
 bool unevaluated_explicit_args(Sema* s, u32 member, Env env) {
     Typer t = {};
     TArg written[kMaxExplicitOwn] = {};
@@ -37583,6 +37601,30 @@ static bool closure_captures_told(Sema* s, QualType closure, QualType* types, u3
     return true;
 }
 
+// Whether an object of `type` is numbers and pointers alone: one, or an aggregate of such, copied by no function.
+static bool holds_only_numbers(Sema* s, QualType type, u32 depth) {
+    if (type == 0 || is_unresolved(s, type) || depth > 8) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) return !(c.flags & kTypeIncomplete) && holds_only_numbers(s, c.a, depth + 1);
+    if (c.kind == TypeKind::Closure) return closure_is_plain(s, type);
+    if (c.kind != TypeKind::Record) return c.kind == TypeKind::Builtin || c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer;
+    Why why = Why::None;
+    const RecordLayout* found = layout_of(s, c.a, c.d, &why);
+    if (found == nullptr || found->vbase_count != 0 || found->required_align > 1 || !class_is_aggregate(s, type) || copies_by_constructor(s, type) ||
+        !ends_trivially(s, type))
+        return false;
+    const RecordLayout layout = *found;
+    for (u32 i = 0; i < layout.base_count; ++i) {
+        const BasePlace b = s->bases.data[layout.first_base + i];
+        if (!holds_only_numbers(s, b.decl != 0 ? type_record(s, b.decl, b.inst) : b.inst, depth + 1)) return false;
+    }
+    for (u32 i = 0; i < layout.field_count; ++i) {
+        const u32 field = s->field_decls.data[layout.first_field + i];
+        if (s->p->decls.data[field].kind != DeclKind::Field || !holds_only_numbers(s, decl_type(s, field, layout.inst), depth + 1)) return false;
+    }
+    return true;
+}
+
 bool closure_told_size(Sema* s, QualType closure, u64* size, u32* align) {
     const Type c = canonical_type(s, closure);
     if (c.kind != TypeKind::Closure) return false;
@@ -37601,8 +37643,10 @@ bool closure_told_size(Sema* s, QualType closure, u64* size, u32* align) {
     u32 most = 1;
     for (u32 i = 0; i < count; ++i) {
         const TypeKind kind = canonical_type(s, types[i]).kind;
-        // (A copy of an object may make the closure one that copies and ends it, which its size does not say: not told.)
-        if (kind == TypeKind::Record || kind == TypeKind::Array || kind == TypeKind::Closure) return false;
+        // (A copy of an object may make the closure one that copies and ends it, which its size does not say: only one that is plain bytes.)
+        if (kind == TypeKind::Array || (kind == TypeKind::Record && !holds_only_numbers(s, types[i], 0)) ||
+            (kind == TypeKind::Closure && !closure_is_plain(s, types[i])))
+            return false;
         u64 bytes = 8;
         u32 needs = 8;
         Why why = Why::None;

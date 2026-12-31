@@ -246,6 +246,9 @@ static bool object_at(Eval* e, Value at, QualType element, u64 stride, Value* ou
 static bool row_at(Eval* e, const Value& at, u64 stride, Value* out);
 Value* block_slots(Eval* e, u32 object, u64* length);
 u32 slot_count(Sema* s, QualType t, u32 depth);
+
+// The type of a base: a class, or a lambda's closure.
+static QualType place_type(Sema* s, const BasePlace& b) { return b.decl != 0 ? type_record(s, b.decl, b.inst) : b.inst; }
 static bool addressable_array_var(Sema* s, u32 decl, u32 inst);
 static bool addressable_in_instance(const Eval* e, u32 decl, u32 inst);
 static void note_read(Eval* e, u32 node);
@@ -505,7 +508,7 @@ static bool ends_in_constants(Sema* s, QualType type, u32 depth) {
     if (layout == nullptr || (layout->flags & kLayoutUnion)) return true;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
-        const QualType base = type_record(s, b.decl, b.inst);
+        const QualType base = place_type(s, b);
         if (!ends_trivially(s, base) && !ends_in_constants(s, base, depth + 1)) return false;
     }
     for (u32 i = 0; i < layout->field_count; ++i) {
@@ -1582,6 +1585,11 @@ static bool scalar_value(Eval* e, const Value& v, u32 node, QualType type, bool 
     if (!is_unresolved(e->s, type) && canonical_type(e->s, type).kind == TypeKind::Closure) {
         // (A lambda that captures nothing: its closure, "F f;" given one, or nothing.)
         const QualType closure = canonical(e->s, type) & ~kQualMask;
+        if (node != 0 && v.object != 0 && is_closure_value(e->s, v) && (canonical(e->s, v.type) & ~kQualMask) == closure &&
+            closure_is_plain(e->s, closure)) {
+            *out = v;                                       // (with what it captured, which nothing changes: the same block for each copy)
+            return e->cells == nullptr || note_pointer(e);  // (the object's destructor may write what the lambda refers to)
+        }
         *out = make_value(0, 64, true);
         out->type = closure;
         return lambda_captures_nothing(e->s, canonical_type(e->s, closure).a) && (node == 0 || (is_closure_value(e->s, v) && (canonical(e->s, v.type) & ~kQualMask) == closure));
@@ -2753,7 +2761,7 @@ static bool class_of_nothing(Sema* s, QualType type, u32 depth) {
     const RecordLayout own = *layout;  // (laying out a member's class may move the layouts)
     for (u32 i = 0; i < own.base_count; ++i) {
         const BasePlace base = s->bases.data[own.first_base + i];
-        if (!class_of_nothing(s, type_record(s, base.decl, base.inst), depth + 1)) return false;
+        if (!class_of_nothing(s, place_type(s, base), depth + 1)) return false;
     }
     for (u32 i = 0; i < own.field_count; ++i) {
         const u32 field = s->field_decls.data[own.first_field + i];
@@ -3406,7 +3414,8 @@ u32 slot_count(Sema* s, QualType t, u32 depth) {
             return total > 1u << 20 ? 0 : static_cast<u32>(total);
         }
         case TypeKind::Vector: return vector_lanes(s, c);  // (its elements are numbers: a slot each)
-        case TypeKind::Closure: return lambda_captures_nothing(s, c.a) ? 1 : 0;  // (a member that is a lambda: its closure)
+        case TypeKind::Closure:
+            return closure_is_plain(s, t) ? 1 : 0;  // (a member that is a lambda: its closure, with its captures in a block of their own)
         case TypeKind::Record: {
             Why why = Why::None;
             const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
@@ -3421,7 +3430,7 @@ u32 slot_count(Sema* s, QualType t, u32 depth) {
             u64 total = 0;
             for (u32 i = 0; i < layout->base_count; ++i) {
                 const BasePlace b = s->bases.data[layout->first_base + i];
-                u32 n = slot_count(s, type_record(s, b.decl, b.inst), depth + 1);
+                u32 n = slot_count(s, place_type(s, b), depth + 1);
                 if (n == 0) return 0;
                 total += n;
             }
@@ -3471,7 +3480,7 @@ static bool field_slot(Sema* s, QualType record, u32 field, u32* at, QualType* t
     u32 offset = 0;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
-        offset += slot_count(s, type_record(s, b.decl, b.inst), depth + 1);
+        offset += slot_count(s, place_type(s, b), depth + 1);
     }
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 f = s->field_decls.data[layout->first_field + i];
@@ -3494,7 +3503,7 @@ static bool field_slot(Sema* s, QualType record, u32 field, u32* at, QualType* t
     u32 base_at = 0;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
-        const QualType base = type_record(s, b.decl, b.inst);
+        const QualType base = place_type(s, b);
         u32 inner = 0;
         const u32 around = unions != nullptr ? unions->count : 0;
         if (field_slot(s, base, field, &inner, type, depth + 1, unions)) {
@@ -3815,7 +3824,7 @@ static bool each_part(Eval* e, QualType type, const Value& from, u8 category, co
         const bool is_base = i < layout->base_count;
         const u32 field = is_base ? 0 : leaves[i - layout->base_count];
         const BasePlace b = is_base ? s->bases.data[layout->first_base + i] : BasePlace{};
-        const QualType held = is_base ? type_record(s, b.decl, b.inst) : decl_type(s, field, insts[i - layout->base_count]);
+        const QualType held = is_base ? place_type(s, b) : decl_type(s, field, insts[i - layout->base_count]);
         if (held == 0 || is_unresolved(s, held)) return false;
         u32 slot = at;
         QualType slot_type = 0;
@@ -4294,6 +4303,21 @@ static bool persist_closure(Eval* e, Value* v, u32 depth) {
     return true;
 }
 
+// Whether closure `v`, which a call that is ending gives in an object, holds nothing that ends with the call: a variable of it by reference
+// or a pointer to one. The call's cells begin at `keep`.
+static bool outlives(Eval* e, const Value& v, u32 keep, u32 depth) {
+    u64 length = 0;
+    const Value* slots = block_slots(e, v.object, &length);
+    if (slots == nullptr || depth > 8) return false;
+    for (u64 i = 0; i < length; ++i) {
+        const Value& held = slots[i];
+        if (held.width == kWidthPlace || held.width == kWidthUnknownPlace) return false;
+        if (held.object == 0 || (held.object & kValuePersist) || held.object - 1 < keep || points_to_outer_box(e, held)) continue;
+        if (is_closure_value(e->s, held) ? !outlives(e, held, keep, depth + 1) : !is_record_value(e->s, held)) return false;
+    }
+    return true;
+}
+
 // keep_result of a lambda's closure that holds what it captured, "return [=](int b) { return a + b; };". False where it captured a
 // variable of the call by reference, or a pointer to one.
 static bool keep_closure(Eval* e, Value* v, u32 keep) {
@@ -4359,6 +4383,13 @@ bool keep_result(Eval* e, Value* v, u32 keep) {
     QualType type = canonical(s, v->type) & ~kQualMask;
     if (keep == ~0u) {
         if (e->cells->spoiled) return false;
+        for (u32 i = 0; i < length; ++i) {
+            // (A member that is a lambda: with what it captured.)
+            Value held = slots[i];
+            if (held.object == 0 || (held.object & kValuePersist) || !is_closure_value(s, held)) continue;
+            if (!persist_closure(e, &held, 0)) return false;
+            slots[i] = held;
+        }
         if (length == 2 && list_element(s, type) != 0 && !keep_list_array(e, type, slots, 0)) return false;
         u32 at = persist_block(s, type, slots, length);
         if (at == 0) return false;
@@ -4370,11 +4401,18 @@ bool keep_result(Eval* e, Value* v, u32 keep) {
     const bool own_copy = copies_by_constructor(s, type);
     const u32 was = v->object;
     const u64 first = v->bits;
+    bool alone = true;  // no member is a lambda that captured something in this call
     for (u32 i = 0; i < length; ++i) {
         const Value& held = slots[i];
+        if (is_closure_value(s, held) && held.object != 0 && !(held.object & kValuePersist) && held.object - 1 >= keep) {
+            if (!outlives(e, held, keep, 0)) return false;
+            alone = false;
+            continue;
+        }
         if (own_copy && held.object == was && held.bits >= first && held.bits <= first + length) continue;
         if (held.object != 0 && !(held.object & kValuePersist) && held.object - 1 >= keep && !points_to_outer_box(e, held)) return false;
     }
+    if (!alone) return true;  // (Where it is, with what they captured: until the caller's end.)
     Cells* cells = e->cells;
     Value head = make_value(length, 64, true);
     head.type = type;
@@ -4433,7 +4471,7 @@ static bool base_slot_of(Sema* s, QualType derived, QualType base, u32* at, u32 
     u32 offset = 0;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
-        QualType bt = type_record(s, b.decl, b.inst);
+        QualType bt = place_type(s, b);
         u32 inner = 0;
         if (base_slot_of(s, bt, base, &inner, depth + 1, bytes)) {
             *at = (bytes ? static_cast<u32>(b.offset) : offset) + inner;
@@ -4498,7 +4536,7 @@ static bool hides_member(Sema* s, u32 cls, u32 inst, u32 name, u32* decl, u32* o
     const u32 count = layout->base_count;
     for (u32 i = 0; i < count; ++i) {
         const BasePlace b = s->bases.data[first + i];
-        if (hides_member(s, b.decl, b.inst, name, decl, of, depth + 1)) return true;
+        if (b.decl != 0 && hides_member(s, b.decl, b.inst, name, decl, of, depth + 1)) return true;
     }
     return false;
 }
@@ -4547,7 +4585,7 @@ static u32 parts_of_class(Sema* s, QualType derived, u32 key, u32 depth) {
     u32 count = tag_key(s, c.a) == key ? 1 : 0;
     for (u32 i = 0; layout != nullptr && i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
-        count += parts_of_class(s, type_record(s, b.decl, b.inst), key, depth + 1);
+        count += parts_of_class(s, place_type(s, b), key, depth + 1);
     }
     return count;
 }
@@ -4561,7 +4599,7 @@ static u32 parts_of_type(Sema* s, QualType derived, QualType type, u32 depth) {
     u32 count = 0;
     for (u32 i = 0; layout != nullptr && i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
-        count += parts_of_type(s, type_record(s, b.decl, b.inst), type, depth + 1);
+        count += parts_of_type(s, place_type(s, b), type, depth + 1);
     }
     return count;
 }
@@ -4687,7 +4725,7 @@ static bool object_begins_at(Sema* s, QualType t, u64 offset, QualType element, 
         QualType part = 0;
         if (i < layout->base_count) {
             const BasePlace b = s->bases.data[layout->first_base + i];
-            part = type_record(s, b.decl, b.inst);
+            part = place_type(s, b);
         } else {
             part = member_type(s, layout, s->field_decls.data[layout->first_field + i - layout->base_count]);
         }
@@ -4729,7 +4767,7 @@ static QualType class_at_slot(Sema* s, QualType block, u64 slot, QualType elemen
     for (u32 i = 0; i < layout->base_count + layout->field_count; ++i) {
         const bool is_base = i < layout->base_count;
         const BasePlace b = is_base ? s->bases.data[layout->first_base + i] : BasePlace{};
-        const QualType part = is_base ? type_record(s, b.decl, b.inst) : member_type(s, layout, s->field_decls.data[layout->first_field + i - layout->base_count]);
+        const QualType part = is_base ? place_type(s, b) : member_type(s, layout, s->field_decls.data[layout->first_field + i - layout->base_count]);
         const u32 length = slot_count(s, part, 0);
         if (length == 0) return 0;
         if (slot < length) return class_at_slot(s, part, slot, element, depth + 1);
@@ -4846,7 +4884,7 @@ static bool slot_at_byte(Sema* s, QualType t, u64 byte, QualType wanted, u64* sl
         bool whole_bytes = true;
         if (i < layout->base_count) {
             const BasePlace b = s->bases.data[layout->first_base + i];
-            part = type_record(s, b.decl, b.inst);
+            part = place_type(s, b);
             at = b.offset;
         } else {
             const u32 k = layout->first_field + i - layout->base_count;
@@ -4909,7 +4947,7 @@ static bool byte_at_slot(Sema* s, QualType t, u64 slot, QualType wanted, u64* by
         const bool is_base = i < layout->base_count;
         const BasePlace b = is_base ? s->bases.data[layout->first_base + i] : BasePlace{};
         const u32 k = is_base ? 0 : layout->first_field + i - layout->base_count;
-        const QualType part = is_base ? type_record(s, b.decl, b.inst) : member_type(s, layout, s->field_decls.data[k]);
+        const QualType part = is_base ? place_type(s, b) : member_type(s, layout, s->field_decls.data[k]);
         const u32 length = slot_count(s, part, 0);
         if (length == 0) return false;
         if (slot >= before && slot < before + length) {
@@ -5144,7 +5182,8 @@ static bool in_use(Eval* e, u32 object, u64 at, QualType wanted, bool make) {
         QualType part = 0;
         for (u32 i = 0; i < layout.base_count + layout.field_count && part == 0; ++i) {
             const BasePlace b = i < layout.base_count ? s->bases.data[layout.first_base + i] : BasePlace{};
-            const QualType type = i < layout.base_count ? type_record(s, b.decl, b.inst) : member_type(s, &layout, s->field_decls.data[layout.first_field + i - layout.base_count]);
+            const QualType type =
+                i < layout.base_count ? place_type(s, b) : member_type(s, &layout, s->field_decls.data[layout.first_field + i - layout.base_count]);
             const u32 length = slot_count(s, type, 0);
             if (length == 0) return false;
             if (offset < length) part = type;
@@ -5274,7 +5313,7 @@ static QualType part_with_key(Sema* s, QualType type, u32 key, u32 depth) {
     const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
     for (u32 i = 0; layout != nullptr && i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
-        if (const QualType found = part_with_key(s, type_record(s, b.decl, b.inst), key, depth + 1); found != 0) return found;
+        if (const QualType found = part_with_key(s, place_type(s, b), key, depth + 1); found != 0) return found;
     }
     return 0;
 }
@@ -5775,7 +5814,7 @@ bool has_mutable_member(Sema* s, QualType type, u32 depth) {
     if (layout == nullptr) return false;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
-        if (has_mutable_member(s, type_record(s, b.decl, b.inst), depth + 1)) return true;
+        if (has_mutable_member(s, place_type(s, b), depth + 1)) return true;
     }
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
@@ -7655,7 +7694,7 @@ static bool bind_names(Eval* e, u32 whole, u32 node, Value object, QualType elem
             if (layout->base_count == 0 || layout->field_count != 0) break;
             if (layout->base_count != 1) return false;
             const BasePlace b = s->bases.data[layout->first_base];
-            part_of_base(s, type_record(s, b.decl, b.inst), &object);
+            part_of_base(s, place_type(s, b), &object);
         }
         if (layout == nullptr || (layout->base_count != 0 && layout->field_count == 0)) return false;
         for (u32 i = 0; i < layout->field_count; ++i) count += p->decls.data[s->field_decls.data[layout->first_field + i]].name != 0 ? 1u : 0u;
@@ -8657,13 +8696,19 @@ struct BaseExpansion {
 };
 UC_ASSERT_PLAIN_DATA(BaseExpansion);
 
-// The member initializer of `body` that makes base `base` (of instance `base_inst`), or 0. One
+// Whether `type` is the closure type `closure`.
+static bool same_closure(Sema* s, QualType type, QualType closure) {
+    return type != 0 && !is_unresolved(s, type) && (canonical(s, type) & ~kQualMask) == (canonical(s, closure) & ~kQualMask);
+}
+
+// The member initializer of `body` that makes base `base` (of instance `base_inst`; 0: the lambda's closure of type `base_inst`), or 0. One
 // that is one for each of several bases is given with *expansion's found not 0.
 static u32 base_mem_init(Sema* s, u32 body, u32 base, u32 base_inst, Env env, BaseExpansion* expansion) {
     u32 inst = env.inst;
     const Parser* p = s->p;
-    u32 key = tag_key(s, base);
-    u32 name = p->decls.data[base].name;
+    const bool closure = base == 0;
+    u32 key = closure ? 0 : tag_key(s, base);
+    u32 name = closure ? 0 : p->decls.data[base].name;
     *expansion = {};
     for (u32 child = p->nodes.data[body].first; child != 0; child = p->nodes.data[child].next) {
         const Node& written = p->nodes.data[child];
@@ -8679,12 +8724,17 @@ static u32 base_mem_init(Sema* s, u32 body, u32 base, u32 base_inst, Env env, Ba
                 QualType meant = read_type_id(s, written.tok, written.extra, env);
                 pack_end(s, each.found);
                 const Type c = meant != 0 && !is_unresolved(s, meant) ? canonical_type(s, meant) : Type{};
-                if (c.kind == TypeKind::Record && (base_inst != 0 ? c.d == base_inst : tag_key(s, c.a) == key)) {
+                if (closure ? same_closure(s, meant, base_inst)
+                            : c.kind == TypeKind::Record && (base_inst != 0 ? c.d == base_inst : tag_key(s, c.a) == key)) {
                     each.element = k;
                     *expansion = each;
                     return child;
                 }
             }
+            continue;
+        }
+        if (closure) {
+            if (written.extra > written.tok && same_closure(s, read_type_id(s, written.tok, written.extra, env), base_inst)) return child;
             continue;
         }
         if (base_inst != 0 && written.extra > written.tok && tok_is(s, written.extra - 1, Tok::Greater)) {
@@ -8784,6 +8834,13 @@ static bool construct_base(Eval* e, QualType base_type, u32 mi, u32 base_slot, u
     u32 argc = 0;
     const u32 living = e->cells != nullptr ? e->cells->living_count : 0;
     u32 first = mi != 0 ? p->nodes.data[mi].first : 0;
+    if (canonical_type(s, base_type).kind == TypeKind::Closure) {
+        // (A lambda, "F(f)": its closure, copied.)
+        if (first != 0 && p->nodes.data[first].kind == NodeKind::ParenInit) first = p->nodes.data[first].first;
+        if (first != 0 && p->nodes.data[first].next != 0) return fail(e, Why::Call);
+        return fill_slots(e, base_type, e->this_value.object, static_cast<u32>(e->this_value.bits) + base_slot, &first, false, depth + 1) &&
+               (e->cells == nullptr || end_objects(e, living, true, depth));
+    }
     if (first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0) {
         if (p->nodes.data[first].first != 0 && filled_aggregate(s, base_type)) {
             // (An aggregate, "V{k, 3}": its members from those.)
@@ -8850,6 +8907,7 @@ static bool construct_base_from(Eval* e, QualType base_type, const Value* args, 
 static bool default_made_constant(Sema* s, QualType record, u32 depth) {
     const Parser* p = s->p;
     if (depth > 64) return false;
+    if (canonical_type(s, record).kind == TypeKind::Closure) return lambda_captures_nothing(s, canonical_type(s, record).a);
     OverloadResult r = resolve_constructor(s, record, nullptr, 0, false, false);
     if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && p->decls.data[r.decl].init != 0) return is_constexpr_function(s, r.decl);
     if (r.kind != Overload::None && (r.kind != Overload::Chosen)) return false;
@@ -8859,7 +8917,7 @@ static bool default_made_constant(Sema* s, QualType record, u32 depth) {
     if (layout == nullptr || layout->vbase_count != 0) return false;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
-        if (!default_made_constant(s, type_record(s, b.decl, b.inst), depth + 1)) return false;
+        if (!default_made_constant(s, place_type(s, b), depth + 1)) return false;
     }
     for (u32 i = 0; i < layout->field_count; ++i) {
         u32 field = s->field_decls.data[layout->first_field + i];
@@ -9033,10 +9091,10 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
     u32 used_bases = 0;
     for (u32 i = 0; i < layout->base_count && !bases_made; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
-        const RecordLayout* inner = layout_of(s, b.decl, b.inst, &why);
-        if (inner == nullptr || depth > 64) return fail(e, Why::Call);
-        QualType base_type = type_record(s, b.decl, b.inst);
-        if (inner->field_count != 0 || inner->base_count != 0) {
+        const RecordLayout* inner = b.decl != 0 ? layout_of(s, b.decl, b.inst, &why) : nullptr;
+        if ((inner == nullptr && b.decl != 0) || depth > 64) return fail(e, Why::Call);
+        QualType base_type = place_type(s, b);
+        if (inner == nullptr || inner->field_count != 0 || inner->base_count != 0) {
             // A base that holds something: in an object no constructor makes, its members'
             // default initializers; under a constructor, made as its member initializer says
             // ("_Base128{_That}"), or by its default constructor.
@@ -9662,7 +9720,7 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
         const QualType through = inherited_constructor_path(s, record, tag_key(s, owner), r.inst, path, 16) != 0 ? path[0] : 0;
         for (u32 i = 0; i < layout->base_count; ++i) {
             const BasePlace b = s->bases.data[layout->first_base + i];
-            QualType base_type = type_record(s, b.decl, b.inst);
+            QualType base_type = place_type(s, b);
             bool takes = !given && (through != 0 ? canonical(s, base_type) == through
                                                  : resolve_constructor(s, base_type, typed, argc, false, false).decl == ctor);
             inner.made_from_places = takes ? places : nullptr;
@@ -9704,7 +9762,8 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
             Why why = Why::None;
             layout = layout_of(s, rc.a, rc.d, &why);
             for (u32 i = 0; layout != nullptr && i < layout->base_count && !inherited; ++i) {
-                inherited = tag_key(s, s->bases.data[layout->first_base + i].decl) == tag_key(s, owner);
+                inherited =
+                    s->bases.data[layout->first_base + i].decl != 0 && tag_key(s, s->bases.data[layout->first_base + i].decl) == tag_key(s, owner);
             }
         }
         if (inherited) {
@@ -9717,8 +9776,8 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
             u32 base_slot = 0;
             for (u32 i = 0; i < layout->base_count; ++i) {
                 const BasePlace b = s->bases.data[layout->first_base + i];
-                QualType base_type = type_record(s, b.decl, b.inst);
-                if (tag_key(s, b.decl) == tag_key(s, owner)) {
+                QualType base_type = place_type(s, b);
+                if (b.decl != 0 && tag_key(s, b.decl) == tag_key(s, owner)) {
                     Value made = {};
                     Value part = *out;
                     part.bits += base_slot;
@@ -9866,6 +9925,7 @@ static bool destroy_object(Eval* e, Value object, QualType type, u32 depth) {
         if (held == 0 || is_unresolved(s, held)) return false;
         if (ends_trivially(s, held)) continue;
         const Type hc = canonical_type(s, held);
+        if (hc.kind == TypeKind::Closure && closure_is_plain(s, held)) continue;
         if (s->p->decls.data[field].kind == DeclKind::Class && hc.kind == TypeKind::Record) {
             // (The members of an unnamed union end where the program says.)
             const RecordLayout* inner = layout_of(s, hc.a, hc.d, &why);
@@ -9880,12 +9940,13 @@ static bool destroy_object(Eval* e, Value object, QualType type, u32 depth) {
         if (!destroy_object(e, part, held, depth + 1)) return false;
     }
     u32 at = 0;
-    for (u32 i = 0; i < layout->base_count; ++i) at += slot_count(s, type_record(s, s->bases.data[layout->first_base + i].decl, s->bases.data[layout->first_base + i].inst), 0);
+    for (u32 i = 0; i < layout->base_count; ++i) at += slot_count(s, place_type(s, s->bases.data[layout->first_base + i]), 0);
     for (u32 i = layout->base_count; i-- > 0;) {
         const BasePlace b = s->bases.data[layout->first_base + i];
-        const QualType base = type_record(s, b.decl, b.inst);
+        const QualType base = place_type(s, b);
         Value part = object;
         at -= slot_count(s, base, 0);
+        if (b.decl == 0) continue;
         part.bits += at;
         if (!destroy_object(e, part, base, depth + 1)) return false;
     }
@@ -10440,17 +10501,17 @@ bool fill_members(Eval* e, QualType record, u32 object, u32 at, u32* item, u32 d
     u32 packed = 0;
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
-        const QualType base = type_record(s, b.decl, b.inst);
+        const QualType base = place_type(s, b);
         const u32 slots = slot_count(s, base, 0);
-        const RecordLayout* inner = layout_of(s, b.decl, b.inst, &why);
-        if (inner == nullptr) return fail(e, Why::Call);
+        const RecordLayout* inner = b.decl != 0 ? layout_of(s, b.decl, b.inst, &why) : nullptr;
+        if (inner == nullptr && b.decl != 0) return fail(e, Why::Call);
         const int made_of_pack = fill_from_pack(e, base, object, at + offset, item, &packed, depth);
         if (made_of_pack < 0) return false;
         if (made_of_pack > 0) {
             offset += slots;
             continue;
         }
-        if (inner->field_count != 0 || inner->base_count != 0) {
+        if (inner == nullptr || inner->field_count != 0 || inner->base_count != 0) {
             if (slots == 0 || !fill_slots(e, base, object, at + offset, item, false, depth + 1)) return fail(e, Why::Call);
         } else if (*item != 0) {
             // (One that holds nothing, given "{}".)
@@ -12607,7 +12668,7 @@ static QualType whole_object(Sema* s, QualType t, u64 offset, QualType named, u6
         u64 from = 0;
         for (u32 i = 0; i < layout->base_count; ++i) {
             const BasePlace b = s->bases.data[layout->first_base + i];
-            from += slot_count(s, type_record(s, b.decl, b.inst), 0);
+            from += slot_count(s, place_type(s, b), 0);
         }
         if (offset < from) return t;
         QualType member = 0;
@@ -13354,7 +13415,7 @@ static bool no_constant_bytes(Sema* s, QualType type, u32 depth) {
     // (Copied: a layout asked for below may move the list.)
     const RecordLayout l = *layout;
     for (u32 i = 0; i < l.base_count; ++i) {
-        if (no_constant_bytes(s, type_record(s, s->bases.data[l.first_base + i].decl, s->bases.data[l.first_base + i].inst), depth + 1)) return true;
+        if (no_constant_bytes(s, place_type(s, s->bases.data[l.first_base + i]), depth + 1)) return true;
     }
     for (u32 i = 0; i < l.field_count; ++i) {
         if (no_constant_bytes(s, decl_type(s, s->field_decls.data[l.first_field + i], l.inst), depth + 1)) return true;
@@ -14585,12 +14646,43 @@ static bool call_closure_value(Eval* e, const Value& closure, u32 first_arg, u32
     return done;
 }
 
+// How many bases of class type `record`, and of those, are the lambda's closure `closure`; *at: the slot of the last found.
+static u32 closure_base_slot(Sema* s, QualType record, QualType closure, u32* at, u32 depth) {
+    const Type c = canonical_type(s, record);
+    Why why = Why::None;
+    const RecordLayout* found = c.kind == TypeKind::Record && depth < 64 ? layout_of(s, c.a, c.d, &why) : nullptr;
+    if (found == nullptr || found->vbase_count != 0) return 0;
+    const RecordLayout layout = *found;
+    u32 count = 0;
+    u32 slot = 0;
+    for (u32 i = 0; i < layout.base_count; ++i) {
+        const QualType base = place_type(s, s->bases.data[layout.first_base + i]);
+        u32 within = 0;
+        const u32 here = same_closure(s, base, closure) ? 1 : closure_base_slot(s, base, closure, &within, depth + 1);
+        if (here != 0) *at = slot + within;
+        count += here;
+        slot += slot_count(s, base, 0);
+    }
+    return count;
+}
+
+// The lambda's closure `closure` that the object `object` has as a base.
+static bool closure_base_value(Eval* e, const Value& object, QualType closure, Value* out) {
+    u32 at = 0;
+    u64 have = 0;
+    const Value* slots = closure_base_slot(e->s, object.type, closure, &at, 0) == 1 ? block_slots(e, object.object, &have) : nullptr;
+    if (slots == nullptr || object.bits + at >= have || !is_closure_value(e->s, slots[object.bits + at])) return false;
+    *out = slots[object.bits + at];
+    return true;
+}
+
 // "((F&&)Func)(args)", a call of an object that is not named (Invoke's): of a lambda's closure,
 // its body run (1 done, 0 failed); of an object of a class, its operator() to be chosen as for
 // any call (-1, with *found, *inst and *this_value set). `wanted` is Eval::returned_place of the
 // call. `name` is the operator's: operator(),
 // or operator[] of "m[i, j]". `probe` has read the object, `read` if `known`.
-static int object_operator_call(Eval* e, const Eval& probe, bool known, const Value& read, u32 callee_node, u32 first_arg, u32 name, u32* found, u32* inst, Value* this_value, Value** wanted, Value* out, u32 depth) {
+static int object_operator_call(Eval* e, const Eval& probe, bool known, const Value& read, u32 callee_node, u32 first_arg, u32 name, u32* found,
+                                u32* inst, Value* this_value, Value** wanted, Value* out, u32 depth, u32 call_node) {
     Sema* s = e->s;
     Value object = read;
     if (!known) {
@@ -14620,6 +14712,14 @@ static int object_operator_call(Eval* e, const Eval& probe, bool known, const Va
     const bool told = as_expression_names(e, callee_node, name, &object, depth);
     const Type oc = is_record_value(s, object) ? canonical_type(s, object.type) : Type{};
     Why why = Why::None;
+    if (const QualType closure =
+            told && oc.kind == TypeKind::Record && name == kNameOperatorCall ? called_closure_base(s, object.type, call_node, e->env) : 0;
+        closure != 0) {
+        Value held = {};
+        if (!closure_base_value(e, object, closure, &held)) return fail(e, Why::Call) ? 1 : 0;
+        e->returned_place = wanted;
+        return call_closure_value(e, held, first_arg, call_begins(s->p, callee_node), out, depth) ? 1 : 0;
+    }
     if (!told || oc.kind != TypeKind::Record || lookup_in_class(s, oc.a, oc.d, name, found, inst, &why, 0) != Found::Yes) {
         fail(e, Why::Call);
         return 0;
@@ -14636,7 +14736,8 @@ static bool names_variable(Sema* s, u32 decl) {
 
 // A call of what the variable or the data member at `callee_node` holds: a lambda (1 done, 0 failed), or a pointer to a function
 // (*by_address) or an object of a class, the function in *found and *inst then and -1.
-static int call_value(Eval* e, u32 callee_node, u32 first_arg, Value** wanted, u32* found, u32* inst, Value* this_value, bool* by_address, Value* out, u32 depth) {
+static int call_value(Eval* e, u32 callee_node, u32 first_arg, Value** wanted, u32* found, u32* inst, Value* this_value, bool* by_address, Value* out,
+                      u32 depth, u32 call_node) {
     Value held = {};
     if (!eval(e, callee_node, &held, depth + 1)) return 0;
     if (function_address_value(e->s, held)) {
@@ -14645,7 +14746,8 @@ static int call_value(Eval* e, u32 callee_node, u32 first_arg, Value** wanted, u
         *by_address = *found != 0 && *found < e->s->p->decls.count && e->s->p->decls.data[*found].kind == DeclKind::Function;
         return *by_address ? -1 : fail(e, Why::Call);
     }
-    return object_operator_call(e, *e, true, held, callee_node, first_arg, u32{kNameOperatorCall}, found, inst, this_value, wanted, out, depth);
+    return object_operator_call(e, *e, true, held, callee_node, first_arg, u32{kNameOperatorCall}, found, inst, this_value, wanted, out, depth,
+                                call_node);
 }
 
 // The type of argument `node`, a string literal or a pointer of value `v`, as a converting constructor takes it:
@@ -14800,7 +14902,9 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (known && (is_closure_value(s, callee_value) || is_record_value(s, callee_value))) object_call = true;
     }
     if (object_call) {
-        int done = object_operator_call(e, read, known, callee_value, callee_node, first_arg, subscript ? u32{kNameOperatorSubscript} : u32{kNameOperatorCall}, &found, &inst, &this_value, wanted, out, depth);
+        int done = object_operator_call(e, read, known, callee_value, callee_node, first_arg,
+                                        subscript ? u32{kNameOperatorSubscript} : u32{kNameOperatorCall}, &found, &inst, &this_value, wanted, out,
+                                        depth, call_node);
         if (done >= 0) return done == 1;
     }
     if (const int done = object_call ? 0 : allocation_call(e, callee, first_arg, out, depth); done != 0) return done == 1 || fail(e, Why::Call);
@@ -14844,6 +14948,22 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         held.object = captured;
         e->returned_place = wanted;
         return call_closure_value(e, held, first_arg, call_begins(p, n.first), out, depth);
+    }
+    if (!object_call && !by_address && call_node != 0 && callee.op != static_cast<u16>(Tok::Arrow) &&
+        operator_name_at(s, callee.tok) == kNameOperatorCall) {
+        // "F::operator()(x)" of a base F that is a lambda, of this object or "o.F::operator()(x)".
+        Value object = e->this_value;
+        Eval probe = *e;
+        const bool of_this = callee.kind == NodeKind::Name;
+        if ((of_this || (callee.first != 0 && eval(&probe, callee.first, &object, depth + 1))) && is_record_value(s, object)) {
+            if (const QualType closure = called_closure(s, call_node, e->env); closure != 0) {
+                if (!of_this) *e = probe;
+                Value held = {};
+                if (!closure_base_value(e, object, closure, &held)) return fail(e, Why::Call);
+                e->returned_place = wanted;
+                return call_closure_value(e, held, first_arg, call_begins(p, n.first), out, depth);
+            }
+        }
     }
     u32 typed_choice = 0;  // (the function the call's typing chose, a template's with its arguments in `inst`)
     u32 named_object = 0;  // (the variable the object is, "Vertex_class_data_.base()", where held here)
@@ -14950,7 +15070,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         Value object_value = {};
         if (names_variable(s, found)) {
             // ("x.Twice(3)" of a member that is a lambda, an object of a class or a pointer to a function.)
-            const int called = call_value(e, callee_node, first_arg, wanted, &found, &inst, &this_value, &by_address, out, depth);
+            const int called = call_value(e, callee_node, first_arg, wanted, &found, &inst, &this_value, &by_address, out, depth, call_node);
             if (called >= 0) return called == 1;
             object_call = !by_address;
             qualifier = 0;
@@ -15008,7 +15128,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         }
         if (found != 0 && callee_var == 0 && names_variable(s, found)) {
             // ("T::Twice(3)" of a static member that is a lambda.)
-            const int called = call_value(e, callee_node, first_arg, wanted, &found, &inst, &this_value, &by_address, out, depth);
+            const int called = call_value(e, callee_node, first_arg, wanted, &found, &inst, &this_value, &by_address, out, depth, call_node);
             if (called >= 0) return called == 1;
             object_call = !by_address;
         }
@@ -16956,7 +17076,7 @@ static bool compare_parts(Eval* e, u32 fn, u32 inst, Tok op, QualType cls, Value
         const bool is_base = i < base_count;
         const u32 field = is_base ? 0 : leaves[i - base_count];
         const BasePlace base = is_base ? s->bases.data[first_base + i] : BasePlace{};
-        const QualType held = is_base ? type_record(s, base.decl, base.inst) : decl_type(s, field, insts[i - base_count]);
+        const QualType held = is_base ? place_type(s, base) : decl_type(s, field, insts[i - base_count]);
         if (held == 0 || is_unresolved(s, held)) return false;
         u32 slot = at;
         QualType slot_type = 0;
@@ -18047,7 +18167,7 @@ static bool plain_base_offset(Sema* s, const RecordLayout* layout, const RecordL
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace& base = s->bases.data[layout->first_base + i];
         Why why = Why::None;
-        const RecordLayout* inner = layout_of(s, base.decl, base.inst, &why);
+        const RecordLayout* inner = base.decl != 0 ? layout_of(s, base.decl, base.inst, &why) : nullptr;
         u64 within = 0;
         if (inner != nullptr && plain_base_offset(s, inner, target, &within, depth + 1)) {
             *offset = base.offset + within;
@@ -18139,7 +18259,7 @@ static bool field_byte_offset(Sema* s, QualType record, u32 field, u64* bytes, Q
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace b = s->bases.data[layout->first_base + i];
         u64 inner = 0;
-        if (field_byte_offset(s, type_record(s, b.decl, b.inst), field, &inner, type, depth + 1)) {
+        if (field_byte_offset(s, place_type(s, b), field, &inner, type, depth + 1)) {
             *bytes = b.offset + inner;
             return true;
         }
@@ -22833,7 +22953,7 @@ bool write_object_in(Sema* s, QualType t, const Value* slots, u32 length, u32* a
             }
             for (u32 i = 0; i < layout->base_count; ++i) {
                 const BasePlace b = s->bases.data[layout->first_base + i];
-                if (!write_object_in(s, type_record(s, b.decl, b.inst), slots, length, at, out, size, offset + b.offset, depth + 1, sink, true)) return false;
+                if (!write_object_in(s, place_type(s, b), slots, length, at, out, size, offset + b.offset, depth + 1, sink, true)) return false;
             }
             if (layout->field_count == 0 && layout->base_count == 0) {
                 ++*at;  // (an empty class's one slot)
@@ -22848,7 +22968,7 @@ bool write_object_in(Sema* s, QualType t, const Value* slots, u32 length, u32* a
                 u32 width = s->p->decls.data[field].kind == DeclKind::Field ? field_bit_width(s, field, layout->inst, &is_bit_field) : 0;
                 if (is_bit_field) {
                     // A bit-field: the low `width` bits of its value, at its bit.
-                    if (*at >= length || width > 64 || (offset + bit / 8) >= size || offset * 8 + bit + width > size * 8) return false;
+                    if (*at >= length || width > 64 || offset * 8 + bit + width > size * 8) return false;  // ("int : 0;" may be where the class ends)
                     const Value v = slots[(*at)++];
                     if (v.object != 0) return false;
                     const Type fc = canonical_type(s, ft);

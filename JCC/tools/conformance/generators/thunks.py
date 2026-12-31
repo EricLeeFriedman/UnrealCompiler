@@ -41,11 +41,21 @@ def all_bases(classes, i):
     return out
 
 
+def clang_is_wrong(classes):
+    """A virtual base that has, not virtually, a base with virtual bases of its own: clang 20.1.8's object reads a member of
+    such a base as 0 through a vtordisp (seed 3504 s19 before this was left out). Ours reads what was stored."""
+    def carries(x):
+        return any(not v and (classes[y][1] or carries(y)) for y, v in classes[x][0])
+    return any(v and carries(b) for bases, _, _ in classes for b, v in bases)
+
+
 def prog(seed):
     r = random.Random(seed)
     common, a, b, main = [], [], [], []
     for h in range(r.randint(1, 2)):
         classes = hierarchy(r)
+        while clang_is_wrong(classes):
+            classes = hierarchy(r)
         names = [f'K{h}_{i}' for i in range(len(classes))]
         vdtor = r.random() < .8
         covariant = r.random() < .7

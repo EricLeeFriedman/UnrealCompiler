@@ -1,0 +1,57 @@
+// What calls a consteval function with its own parameter is consteval itself, and so are its arguments.
+inline unsigned total = 0;
+template <class... T> void say(const char*, T... a) { ((total = total * 31 + static_cast<unsigned>(static_cast<int>(a))), ...); }
+constexpr int w(int a) { if consteval { return a + 1000; } else { return a + 2000; } }
+
+namespace n0 {
+template<class T> consteval int f(T a) { return a + w(1); }
+template<class T> constexpr int m(T a) { return f(a) + 1; }
+inline constexpr auto l = [](auto a) { return f(a) * 2; };
+inline constexpr auto l2 = [](int a) { return f(a) * 2; };
+inline constexpr auto lc = [](auto a) consteval { return a * 2 + w(1); };
+struct P { int x; int y; };
+template<class T> consteval P pp(T a) { return P{int(a) % 5, w(2)}; }
+int run() {
+  say("%d\n", m(w(1)));
+  say("%d\n", m(m(w(1))));
+  say("%d\n", l(w(1)));
+  say("%d\n", l2(w(1)));
+  say("%d\n", lc(w(1)));
+  say("%d\n", m(l(pp(6).y)));
+  say("%d\n", pp(l(6)).y);
+  say("%d\n", pp(l(6)).x);
+  say("%d\n", pp(w(6)).x);
+  return static_cast<int>(total & 0x7FFFFFFF); }
+}
+
+namespace n1 {
+template<class T> struct A { consteval int base(int k) const { return k + w(2); } };
+template<class T> struct B : A<T> { constexpr int all(int q) const { return this->base(q); } constexpr int two(int q) const { return A<T>::base(5) + w(q); } static constexpr int st(int q) { return A<T>{}.base(q); } };
+int run() {
+  say("%d\n", B<int>().all(w(1)));
+  say("%d\n", B<int>().all(B<int>().all(w(1))));
+  say("%d\n", B<int>().two(w(1)));
+  say("%d\n", B<int>::st(w(1)));
+  return static_cast<int>(total & 0x7FFFFFFF); }
+}
+
+namespace n2 {
+consteval int f(int a) { return a * 2; }
+template<class T> constexpr int g(T a) { if consteval { return f(a); } else { return w(a) + 1; } }
+template<class T> constexpr int h(T a) { if constexpr (sizeof(T) == 4) return f(int(a)); else return w(int(a)) + 1; }
+template<class T> constexpr int j(T a) { constexpr int k = f(3); return w(int(a)) + k; }
+template<class T> constexpr int k(T a) { int z = f(sizeof(a)); return w(int(a)) + z + f(4); }
+constexpr int pl(int a) { return w(a); }
+template<class T> struct Q { T v; constexpr int m() const { return f(2) + w(v); } constexpr int n(T a) const { return v + f(a); } };
+template<class... T> constexpr int pk(T... a) { return (f(a) + ... + w(1)); }
+template<class T> constexpr int rec(T a) { return a <= 0 ? f(a) : rec(a - 1) + w(a); }
+template<class T> int nc(T a) { return w(a) + f(6); }
+int run() {
+  say("%d %d %d\n", g(w(1)), h(w(1)), h(short(w(1)))); say("%d %d %d\n", j(w(1)), k(w(1)), pl(w(1)));
+  constexpr Q<int> q{3}; say("%d %d\n", q.m(), q.n(w(1))); say("%d %d\n", pk(w(1), w(2)), rec(3)); say("%d\n", nc(w(1)));
+  auto l = [](auto a) { return w(a) + f(2); }; say("%d\n", l(w(1))); auto l2 = [](auto a) { return w(a) + f(a); }; say("%d\n", l2(w(1)));
+  int x = 5; auto l3 = [&](int a) { return a + f(3) + x; }; say("%d\n", l3(w(1)));
+  return static_cast<int>(total & 0x7FFFFFFF); }
+}
+
+int run() { return (n0::run() ^ n1::run() ^ n2::run()) & 0x7FFFFFFF; }

@@ -1,0 +1,54 @@
+// What a consteval function returns or a consteval constructor makes, with what they are given.
+inline unsigned total = 0;
+template <class... T> void say(const char*, T... a) { ((total = total * 31 + static_cast<unsigned>(static_cast<int>(a))), ...); }
+constexpr int w(int a) { if consteval { return a + 1000; } else { return a + 2000; } }
+
+namespace n0 {
+constexpr double wd(double a) { if consteval { return a + 1000; } else { return a + 2000; } }
+struct S { int a; const char* t; double d; int m[3]; };
+struct D { int v; constexpr D(int x) : v(x) {} constexpr D(const D& o) : v(o.v + 1) {} constexpr ~D() { if !consteval { say("~%d\n", v); } } };
+consteval S s(int a) { return S{a, "text", w(a) * 0.5, {a, w(a)}}; }
+consteval double f(double a) { return wd(a) * 2; }
+consteval float ff(float a) { return a / 3; }
+consteval const char* str(int a) { return a > 1500 ? "big" : "small"; }
+consteval D dd(int a) { return D(w(a)); }
+enum class E : unsigned char { A = 3, B };
+consteval E en(int a) { return a > 1500 ? E::A : E::B; }
+consteval bool bb(int a) { return a > 1500; }
+consteval long long ll(int a) { return a * 10000000000ll; }
+consteval int* nul(int) { return nullptr; }
+int glob = 5; consteval int* gp(int a) { return a > 1500 ? nullptr : &glob; }
+consteval int S::* mp(int a) { return a > 1500 ? nullptr : &S::a; }
+consteval auto fp(int a) { return a > 1500 ? nullptr : &glob; }
+int take(S x, int k = s(w(1)).a) { return x.a + k; }
+template<class T> T id(T a) { return a; }
+int run() {
+  S x = s(w(1)); say("%d %s %f %d %d %d\n", x.a, x.t[0], x.d, x.m[0], x.m[1], x.m[2]);
+  say("%d\n", take(s(w(2)))); say("", s(w(3)).t[1]); auto y = id(s(w(4))); say("%d\n", y.a);
+  say("", f(wd(1)), ff(w(5)), str(w(6))[0]);
+  D d = dd(w(7)); say("%d\n", d.v); say("%d\n", dd(w(8)).v); const D& r = dd(w(9)); say("%d\n", r.v);
+  say("%d %d %lld %d\n", int(en(w(1))), bb(w(1)), ll(w(1)), nul(w(1)) == nullptr);
+  *gp(w(1)) += 1; say("%d\n", glob); say("%d\n", x.*mp(w(1))); say("", fp(w(1)) != nullptr);
+  S arr[2] = {s(w(1)), s(w(2))}; say("%d %d\n", arr[0].a, arr[1].a);
+  static S st = s(w(5)); say("%d\n", st.a); D* n = new D(dd(w(3))); say("%d\n", n->v); delete n;
+  return static_cast<int>(total & 0x7FFFFFFF); }
+}
+
+namespace n1 {
+struct A { int v; const A* self; consteval A(int a) : v(a), self(this) {} };
+struct B { int v; int u = w(1); consteval B(int a) : v(a) {} consteval B(int a, int b) { v = w(a) + b; } int get() const { return v * 3 + u; } };
+struct C : B { int z; C(int a) : B(w(4)), z(a) {} };
+struct M { B b; B c{w(2)}; M() : b(w(3)) {} };
+struct F { const char* t; int n; template<int N> consteval F(const char (&s)[N]) : t(s), n(N) {} };
+struct G { int v = w(3); consteval G(char) {} };
+int show(F f) { say("", f.t[0], f.n); return 0; }
+int by(const B& b, B c) { return b.get() + c.get(); }
+int run() {
+  static A a(w(1)); say("%d %d\n", a.v, a.self == &a);
+  say("%d %d\n", B(w(1)).get(), B{w(1), w(2)}.get()); B b = w(1); say("%d\n", b.get()); say("%d\n", by(w(1), w(2)));
+  say("%d\n", C(1).get()); M m; say("%d %d\n", m.b.get(), m.c.get()); show("abc"); show({"de"});
+  B* p = new B(w(1)); say("%d\n", p->get()); delete p; B q[2] = {w(1), {w(1), 2}}; say("%d %d\n", q[0].get(), q[1].get()); G g('a'); say("%d\n", g.v);
+  return static_cast<int>(total & 0x7FFFFFFF); }
+}
+
+int run() { return (n0::run() ^ n1::run()) & 0x7FFFFFFF; }

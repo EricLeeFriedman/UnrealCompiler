@@ -12052,8 +12052,8 @@ bool eval_call(Eval* e, const Node& n, Value* out, u32 depth) {
         const QualType called = n.first != 0 && !lambda ? expression_type(e, n.first, depth + 1) : 0;
         const Type ct = called != 0 && !is_unresolved(e->s, called) ? canonical_type(e->s, called) : Type{};
         if (lambda || ct.kind == TypeKind::Closure
-                ? lambda_is_consteval(e->s, lambda ? n.first : ct.a)
-                : node != 0 && operator_function(e->s, node, e->env, &fn, &inst, nullptr) && has_specifier(e->s, fn, Kw::consteval_)) {
+                ? is_immediate_lambda(e->s, lambda ? n.first : ct.a, lambda ? e->env.inst : ct.d)
+                : node != 0 && operator_function(e->s, node, e->env, &fn, &inst, nullptr) && is_immediate_function(e->s, fn, inst)) {
             e->run_time = false;
             const bool known = eval_call(e, n, out, depth);
             e->run_time = true;
@@ -20346,6 +20346,204 @@ bool never_constant_initializer(Sema* s, u32 node, Env env, bool pointer) {
     }
     temp_end(temp);
     return outside || (!ok && e.never == kNeverConstant);
+}
+
+// Whether the tokens from `tok` to the end of the braces there name one of Sema::immediate_names.
+static bool names_immediate(const Sema* s, u32 tok) {
+    u32 depth = 0;
+    for (; tok < s->p->toks.count; ++tok) {
+        const PpToken& t = tok_at(s, tok);
+        if (t.kind == Tok::LBrace) ++depth;
+        if (t.kind == Tok::RBrace && --depth == 0) return false;
+        if (t.kind == Tok::Semi && depth == 0) return false;
+        if (t.kind == Tok::Identifier ? t.reserved == 0 && s->immediate_names.find(t.ident) != nullptr
+                                      : s->immediate_names.find(kNameOperatorTok + static_cast<u32>(t.kind)) != nullptr)
+            return true;
+    }
+    return false;
+}
+
+// The body of the lambda at `lambda`.
+static u32 body_of_lambda(const Parser* p, u32 lambda) {
+    u32 body = p->nodes.data[lambda].first;
+    while (body != 0 && p->nodes.data[body].next != 0) body = p->nodes.data[body].next;
+    return body;
+}
+
+static bool any_immediate(Sema* s) {
+    const Parser* p = s->p;
+    if (p->consteval_names.count == 0 || s->immediate_names_gathered) return p->consteval_names.count != 0;
+    s->immediate_names_gathered = true;
+    for (u32 name : p->consteval_names) s->immediate_names.put(name, 1);
+    // (What names one of them may be one, and what names that in turn.)
+    Temp temp = temp_begin(&s->scratch);
+    Array<u32> left = {};
+    left.init(&s->scratch);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.init == 0 || d.name == 0 || s->immediate_names.find(d.name) != nullptr) continue;
+        if (d.kind == DeclKind::Var ? p->nodes.data[d.init].kind == NodeKind::Lambda : d.kind == DeclKind::Function && is_constexpr_function(s, decl))
+            left.push(decl);
+    }
+    for (u32 found = 1; found != 0;) {
+        found = 0;
+        for (u32& decl : left) {
+            if (decl == 0) continue;
+            const Decl& d = p->decls.data[decl];
+            const u32 body = d.kind == DeclKind::Var ? body_of_lambda(p, d.init) : d.init;
+            if (body == 0 || !names_immediate(s, p->nodes.data[body].tok)) continue;
+            s->immediate_names.put(d.name, 1);
+            decl = 0;
+            ++found;
+        }
+    }
+    temp_end(temp);
+    return true;
+}
+
+// Whether the expression `node` in a function's body names "this", or a parameter or a variable of the function that is no constant and no object
+// of a class (a copy of an empty one reads nothing). One whose type is not known here, of a generic lambda, is taken for one.
+static bool reads_own(Sema* s, u32 node, Env env, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Lambda:
+        case NodeKind::Sizeof:
+        case NodeKind::Alignof:
+        case NodeKind::Noexcept:
+        case NodeKind::Type:
+        case NodeKind::TypeTrait:
+            return false;
+        case NodeKind::This:
+            return true;
+        case NodeKind::Name: {
+            const DeclKind kind = n.ref != 0 ? p->decls.data[n.ref].kind : DeclKind::None;
+            if (kind != DeclKind::Param &&
+                (kind != DeclKind::Var || !(p->decls.data[n.ref].flags & kDeclLocal) || has_specifier(s, n.ref, Kw::static_)))
+                return false;
+            const QualType type = decl_type(s, n.ref, env.inst);
+            if (type == 0 || is_unresolved(s, type)) return kind == DeclKind::Param;
+            return canonical_type(s, type).kind != TypeKind::Record && (kind == DeclKind::Param || !declared_constant(s, n.ref));
+        }
+        default:
+            break;
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (reads_own(s, child, env, depth + 1)) return true;
+    }
+    return false;
+}
+
+// Whether a call of an immediate function in the statement or expression `node` of a function's body is no constant expression by itself.
+static bool escalates(Sema* s, u32 node, Env env, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 64) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Lambda:
+        case NodeKind::Sizeof:
+        case NodeKind::Alignof:
+        case NodeKind::Noexcept:
+        case NodeKind::Type:
+        case NodeKind::TypeTrait:
+        case NodeKind::Case:
+            return n.kind == NodeKind::Case && escalates(s, n.last, env, depth + 1);
+        case NodeKind::DeclStmt:
+            for (u32 decl = n.ref; decl < n.extra; ++decl) {
+                const Decl& d = p->decls.data[decl];
+                if (d.kind == DeclKind::Var && d.parent == n.last && !has_specifier(s, decl, Kw::constexpr_) && escalates(s, d.init, env, depth + 1))
+                    return true;
+            }
+            return false;
+        case NodeKind::If: {
+            u32 child = n.first;
+            if (n.op == 2 || n.op == 3) {
+                // ("if consteval": its first branch, or "if !consteval"'s second, is run by constant evaluation alone.)
+                if (n.op == 2) child = child != 0 ? p->nodes.data[child].next : 0;
+                return escalates(s, child, env, depth + 1);
+            }
+            if (n.op == 1 && (n.reserved & 1) == 0 && child != 0) {
+                Value cond = {};
+                Why why = Why::None;
+                const u32 yes = p->nodes.data[child].next;
+                if (p->nodes.data[child].kind == NodeKind::DeclStmt || !eval_truth_node(s, child, env, &cond, &why)) break;
+                return escalates(s, cond.bits != 0 ? yes : yes != 0 ? p->nodes.data[yes].next : 0, env, depth + 1);
+            }
+            break;
+        }
+        case NodeKind::Call:
+        case NodeKind::Binary:
+        case NodeKind::Unary:
+        case NodeKind::Postfix:
+        case NodeKind::Subscript:
+        case NodeKind::Assign: {
+            u32 fn = 0;
+            u32 inst = 0;
+            bool immediate = false;
+            u32 callee = n.kind == NodeKind::Call ? n.first : 0;
+            while (callee != 0 && p->nodes.data[callee].kind == NodeKind::Paren) callee = p->nodes.data[callee].first;
+            // (A member function that a pointer names has no type but in its call, "(x.*f)(a)", and is not asked for one.)
+            const Tok member = callee != 0 && p->nodes.data[callee].kind == NodeKind::Binary ? static_cast<Tok>(p->nodes.data[callee].op) : Tok::None;
+            if (callee != 0 && member != Tok::PeriodStar && member != Tok::ArrowStar) {
+                const QualType called = known_type(s, callee, env);
+                const Type c = called != 0 ? canonical_type(s, called) : Type{};
+                immediate = c.kind == TypeKind::Closure && is_immediate_lambda(s, c.a, c.d);
+            }
+            if (!immediate && operator_function(s, node, env, &fn, &inst, nullptr) && fn != 0) {
+                immediate = is_immediate_function(s, fn, inst);
+            } else if (const u32 named = n.kind == NodeKind::Call && p->nodes.data[n.first].kind == NodeKind::Name ? p->nodes.data[n.first].ref : 0;
+                       !immediate && named != 0) {
+                // (Given what a generic lambda's parameter is, which is not known here: by the function's name.)
+                const Decl& d = p->decls.data[named];
+                const u32 made = d.kind == DeclKind::FunctionTemplate ? d.target : d.kind == DeclKind::Function ? named : 0;
+                immediate = made != 0 && has_specifier(s, made, Kw::consteval_);
+            }
+            // ("base(q)", "A<T>::base(q)": of this object.)
+            if (immediate && fn != 0 && n.kind == NodeKind::Call && p->nodes.data[n.first].kind == NodeKind::Name &&
+                p->scopes.data[p->decls.data[fn].scope].kind == ScopeKind::Class && !is_static_member(s, fn) &&
+                !(p->decls.data[fn].flags & kDeclFriend) && !has_explicit_object_param(p, fn)) {
+                return true;
+            }
+            if (immediate) return reads_own(s, node, env, 0) || never_constant_initializer(s, node, env, false);
+            break;
+        }
+        default:
+            break;
+    }
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (escalates(s, child, env, depth + 1)) return true;
+    }
+    return false;
+}
+
+static bool body_escalates(Sema* s, u32 body, Env env, u64 key) {
+    if (body == 0) return false;
+    if (const u8* known = s->immediate_known.find(key)) return *known == 1;
+    s->immediate_known.put(key, 2);  // (one that calls itself: by what else it calls)
+    const bool found = names_immediate(s, s->p->nodes.data[body].tok) && escalates(s, body, env, 0);
+    if (found) s->immediate_known.put(key, 1);
+    return found;
+}
+
+bool is_immediate_function(Sema* s, u32 fn, u32 inst) {
+    if (!any_immediate(s)) return false;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (d.kind != DeclKind::Function || s->immediate_names.find(d.name) == nullptr)
+        return d.name == kNameConversion || d.name == kNameConstructor ? has_specifier(s, fn, Kw::consteval_) : false;
+    if (has_specifier(s, fn, Kw::consteval_)) return true;
+    if (inst == 0 || !is_constexpr_function(s, fn)) return false;
+    const u32 defined = d.init != 0 ? fn : definition_of(s, fn, inst);
+    return defined != 0 && body_escalates(s, p->decls.data[defined].init, Env{inst, defined}, (u64{defined} << 32) | inst);
+}
+
+bool is_immediate_lambda(Sema* s, u32 lambda, u32 inst) {
+    if (lambda_is_consteval(s, lambda)) return true;
+    // (One with no parameters is given nothing that is no constant.)
+    const u32 param = s->p->nodes.data[lambda].ref;
+    if (param == 0 || !any_immediate(s)) return false;
+    return body_escalates(s, body_of_lambda(s->p, lambda), Env{inst, s->p->decls.data[param].parent}, (u64{lambda | (1u << 31)} << 32) | inst);
 }
 
 bool calls_runtime_function(Sema* s, u32 node, Env env, u32 depth) {

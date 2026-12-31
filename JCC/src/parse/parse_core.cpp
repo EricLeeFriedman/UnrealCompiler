@@ -553,6 +553,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->tag_uses.init(&p->arena);
     p->odd_forms.init(&p->arena);
     p->virtual_names.init(&p->arena);
+    p->consteval_names.init(&p->arena);
     p->trait_nodes.init(&p->arena);
     p->typedefs.init(&p->arena);
     p->outside_names.init(&p->arena);

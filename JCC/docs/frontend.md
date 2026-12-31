@@ -1216,7 +1216,7 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 - Also not in templates: `-Wunknown-attributes` (in `[[ ]]`) and `-Wcall-to-pure-virtual-from-ctor-dtor`.
 - On with no flag, not in templates: `-Wfortify-source` (`memcpy` or `strcpy` of more than the variable holds), `-Wnonnull` (null for a
   parameter, or from a function, declared not to take or give it) and
-  `-Wtautological-constant-out-of-range-compare` (`c == 300` of an `unsigned char`).
+  `-Wtautological-constant-out-of-range-compare` (`c == 300` of an `unsigned char`, `flag < 2` of a `bool`, `(a < b) > 1`).
 - Also on with no flag: `-Winteger-overflow` (`1024 * 1024 * 4096`), C++20's `-Wdeprecated-enum-compare`,
   `-Wdeprecated-enum-enum-conversion`, `-Wdeprecated-anon-enum-enum-conversion`, `-Wdeprecated-enum-compare-conditional` and
   `-Wdeprecated-enum-float-conversion` (two enumerations, or one and a floating number, in one operator), and in C
@@ -1260,8 +1260,9 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   passes it. Not in templates or lambdas, nor `delete[]`.
 - **`-Wshadow`** (also under `-Weverything`): a local variable or parameter with the name of one of an
   enclosing block or function, of a member of the class its function is a member of, or of a variable of
-  the namespace around it. Not a constructor's parameter, not a handler's variable, not what a lambda's
-  body hides outside the lambda, and not in templates.
+  the namespace around it. What a lambda's body hides outside the lambda is told only where the lambda captures it (a field, where it
+  captures `this`). Not a constructor's parameter, unless it hides a field and is changed
+  (`-Wshadow-field-in-constructor-modified`), not a handler's variable, and not in templates.
 - **`-Wunused-parameter`**: a named parameter of a defined function (templates included) that is
   never used; not a pack, or a parameter with attributes. `#pragma unused(a, b)` marks parameters
   as used.
@@ -1816,8 +1817,8 @@ with the function's whole type, where the object is to be made included
 is written. In what a macro expands to, that is where the use of the macro ends, as with
 `__LINE__`. Unreal's `ensureMsgf` records them. `__builtin_assume(x)` is nothing.
 
-A lambda's static local variable is the module's own (one for each object file, where the
-language has one for the program). A cast of an object to a number or a pointer calls its
+A static local variable of a lambda is one for the program where other object files may define the function
+the lambda is in, and a generic lambda has one for each call's types. In any other function it is the module's own. A cast of an object to a number or a pointer calls its
 conversion function, an explicit one too.
 
 A member function that is not a template may have a requires-clause of its own, which
@@ -2205,7 +2206,9 @@ template given to a template template parameter is named as its class would be, 
 arguments ("UTLinkedListIterator@@"). A lambda in the initializer of a variable declared
 static is named after the variable as one of a variable not static is; what its closure is
 an argument of is then this object file's alone (internal), as another file may have a
-variable of that name.
+variable of that name. So is what a template makes of a static function or variable, of its
+address, of an object that holds that address, or of an enumeration with no name (`own_file_arg`):
+with `static int f()` in two files, each has a `call<f>` of its own.
 
 A function used as a value is its address also where it is reached through a reference,
 "Forward<FunctorType>(InFunc)" with FunctorType a reference to a function (a TFunction made

@@ -3381,6 +3381,29 @@ static QualType designated_deduced_class(Typer* t, u32 key, u32 owner, u32 first
     return deduce_designated_class(s, key, owner, args, names, argc, tok);
 }
 
+// Whether the braces at `list`, "{ {1, 1L}, {2, 2L} }", hold only lists whose initializers are of two types: no parameter is told
+// by such a list, neither as one of an array's or a std::initializer_list's elements nor as a class's parts.
+static bool lists_of_mixed_types(Typer* t, u32 list, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    u32 lists = 0;
+    for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next, ++lists) {
+        if (p->nodes.data[item].kind != NodeKind::InitList) return false;
+        QualType first = 0;
+        bool mixed = false;
+        for (u32 one = p->nodes.data[item].first; one != 0 && !mixed; one = p->nodes.data[one].next) {
+            if (p->nodes.data[one].kind != NodeKind::Number) return false;
+            const Expr e = type_expr(t, one, depth + 1);
+            if (e.type == 0 || is_unresolved(s, e.type)) return false;
+            const QualType own = canonical(s, e.type) & ~kQualMask;
+            mixed = first != 0 && own != first;
+            if (first == 0) first = own;
+        }
+        if (!mixed) return false;
+    }
+    return lists != 0;
+}
+
 static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -3473,7 +3496,8 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
     // [over.match.class.deduct]; as written, not in a template nor only judged.)
     // (Or of any whose guides, written and made from its constructors, all certainly refuse the arguments.)
     if (made == 0 && as_written && !t->judging && s->unevaluated == 0 && !through_parameter &&
-        ((argc == 0 && p->decls.data[named].kind == DeclKind::ClassTemplate && class_arguments_not_deducible_from_nothing(s, template_key(s, named))) ||
+        (((argc == 0 || (d.init != 0 && in.kind == NodeKind::InitList && lists_of_mixed_types(t, d.init, depth))) && p->decls.data[named].kind == DeclKind::ClassTemplate && class_deduction_fails(s, template_key(s, named), owner, args, 0, false, guides_before)) ||
+         (argc == 0 && p->decls.data[named].kind == DeclKind::ClassTemplate && class_arguments_not_deducible_from_nothing(s, template_key(s, named))) ||
          class_deduction_fails(s, template_key(s, named), owner, args, argc, d.init != 0 && in.kind == NodeKind::InitList, guides_before))) {
         sema_report(s, name_tok, DiagSeverity::Error, DiagCode::NoDeductionGuide);
     }

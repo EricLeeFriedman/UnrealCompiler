@@ -5041,8 +5041,10 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         }
         return false;
     }
-    // (Nor is a list in braces among the arguments.)
+    // (Nor is a list in braces among the arguments, unless each of its initializers is a list too, "{ {1, 1L}, {2, 2L} }":
+    // that tells no parameter anything, whatever a parameter is made of.)
     for (u32 i = 0; i < argc; ++i) {
+        if (args[i].list_count != 0 && args[i].list_lists != 0) continue;
         if (args[i].type == 0 || is_unresolved(s, args[i].type) || args[i].list_count != 0) return false;
     }
     // (An argument that is a specialization of it is copied, and one derived from a class may be

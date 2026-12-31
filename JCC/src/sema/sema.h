@@ -975,9 +975,13 @@ struct SemaDiag {
     Str detail;   // what the text ends in, after ": "; empty for none
     u32 among;    // NoMember: the class the name was looked for in; 0 if not known
     u32 asked[3]; // an error in a template's instance or a generic lambda's body: the tokens of what asked for it, innermost first; 0 where no more
+    u32 considered[4];     // NoMatchingFunction: the names of the functions that were considered, 0 where no more
+    u32 considered_why[4]; // and why each was refused: CandidateRefused | the number in it << 4 | the number given << 16
 };
 UC_ASSERT_PLAIN_DATA(SemaDiag);
 constexpr u32 kMaxDiags = 256;  // errors, and as many warnings
+
+enum class CandidateRefused : u8 { Count, TooFew, Argument, Template, Other };
 
 // What asked for a body to be read: the token, and what asked for the body that token is in (1 + its place in Sema::asks; 0 for the file's own code).
 struct Ask {

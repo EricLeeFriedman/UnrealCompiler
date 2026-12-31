@@ -33065,7 +33065,11 @@ bool body_uuidof(Typer* t, u32 node, u8* guid) {
         type = c.a;
     }
     if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return false;
-    return class_uuid(s, canonical_type(s, type).a, guid);
+    const Type record = canonical_type(s, type);
+    // (An explicit specialization has a GUID of its own: its declaration is what the instance is made from.)
+    const u32 specialization = record.d != 0 ? explicit_specialization_of(s, record.d) : 0;
+    if (specialization != 0 && class_uuid(s, specialization, guid)) return true;
+    return class_uuid(s, record.a, guid);
 }
 
 // The 16 bytes of the GUID the class `cls` is declared with, on any declaration of it.

@@ -2459,7 +2459,9 @@ void check_sizeof_argument(BugWalk* w, const Node& n) {
     if (!(s->options.warnings.words[0] & kWarnSizeofArrayArgument) || n.first == 0) return;
     const Node& of = p->nodes.data[unparenthesized(p, n.first)];
     if (of.kind != NodeKind::Name || of.ref == 0 || of.ref >= p->decls.count || p->decls.data[of.ref].kind != DeclKind::Param) return;
-    if (tok_is(s, p->decls.data[of.ref].tok + 1, Tok::LSquare)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SizeofArrayArgument);
+    // (Not an attribute, "const S* p [[maybe_unused]]".)
+    const u32 after = p->decls.data[of.ref].tok + 1;
+    if (tok_is(s, after, Tok::LSquare) && !tok_is(s, after + 1, Tok::LSquare)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::SizeofArrayArgument);
 }
 
 // "x = std::move(x)".

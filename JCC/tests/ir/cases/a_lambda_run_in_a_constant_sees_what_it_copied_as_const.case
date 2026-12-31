@@ -1,0 +1,22 @@
+struct Q { int n; constexpr int get() { return 1; } constexpr int get() const { return 2; } constexpr int operator[](int) { return 3; } constexpr int operator[](int) const { return 4; } constexpr operator int() { return 5; } constexpr operator int() const { return 6; } };
+struct W { int i, j; };
+constexpr int h(int&) { return 5; }
+constexpr int h(const int&) { return 6; }
+constexpr int hp(int*) { return 5; }
+constexpr int hp(const int*) { return 6; }
+constexpr int members(Q a) { return [a]() { int k = a; return a.get() * 100 + a[1] * 10 + k; }(); }
+constexpr int reference(int a) { return [a]() { auto& x = a; auto p = &a; return h(x) * 100 + hp(p) * 10 + h(a); }(); }
+constexpr int elements(int a) { int d[2] = {a, 2}; return [d]() { int n = 0; for (auto& x : d) n = n * 10 + h(x); return n; }(); }
+constexpr int parts(int a) { W w = {a, 2}; return [w]() { auto& [i, j] = w; return h(i) * 10 + h(j); }(); }
+constexpr int of_mutable(int a) { return [=]() mutable { auto& x = a; return h(x) * 10 + [=] { auto& z = a; return h(z); }(); }(); }
+struct M {
+    int i;
+    constexpr int own() { return 1; }
+    constexpr int own() const { return 2; }
+    constexpr int copy() { return [*this]() { auto& x = i; return h(x) * 100 + own() * 10 + this->own(); }(); }
+    constexpr int same() { return [this]() { auto& x = i; return h(x) * 100 + own() * 10 + this->own(); }(); }
+};
+// Worked out here, and as the program runs.
+constexpr int kMembers = members(Q{3}), kReference = reference(3), kElements = elements(3), kParts = parts(3), kMutable = of_mutable(3), kCopy = M{3}.copy(), kSame = M{3}.same();
+int constants() { return kMembers == 246 && kReference == 666 && kElements == 66 && kParts == 66 && kMutable == 56 && kCopy == 622 && kSame == 511; }
+int run() { return constants() + (members(Q{4}) == 246) * 2 + (reference(4) == 666) * 4 + (elements(4) == 66) * 8 + (parts(4) == 66) * 16 + (of_mutable(4) == 56) * 32 + (M{4}.copy() == 622) * 64 + (M{4}.same() == 511) * 128; }

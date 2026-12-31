@@ -464,8 +464,11 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                 // A::operator T: T is looked up in A first.
                 u32 saved_scope = p->scope;
                 if (qualified && !dependent && ctx != 0) {
+                    // (Of a specialization, "C<int>::operator Num()": in that one, where the template has no Num or another.)
+                    const u32 written =
+                        (mode & kNameDeclarator) != 0 && out->template_qualifiers != 0 ? written_member_scope(p, p->pos, ctx, *out) : 0;
                     u32 redirect = scope_push(p, ScopeKind::Redirect, 0);
-                    p->scopes.data[redirect].parent = ctx;
+                    p->scopes.data[redirect].parent = written != 0 ? written : ctx;
                     p->scopes.data[redirect].lexical = saved_scope;
                 }
                 bool ok = parse_operator_id(p, out);

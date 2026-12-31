@@ -1,0 +1,13 @@
+struct S { int x, y; int a[3]; };
+S vs = {6, 7, {1, 2, 3}}, vv[2] = {{1, 2}, {3, 4, {5, 6}}};
+template<const int* P> int rd() { return P ? *P : -1; }
+constexpr const int* p1 = &vv[0].x;
+constexpr const int* p2 = p1;
+constexpr const int* p3 = &vv[1].a[1];
+constexpr const int* p4 = (p3);
+constexpr const int* p5 = p4;
+constexpr const int* p6 = vv[1].a;
+constexpr const int* p7 = p6;
+constexpr const int* p8 = &vs.x;
+constexpr const int* p9 = p8;
+int run() { return rd<p2>() + rd<p4>() * 10 + rd<p5>() * 100 + rd<p7>() * 1000 + rd<p9>() * 10000; }

@@ -1,0 +1,8 @@
+template<class T> inline constexpr int kind = 1; template<class T> inline constexpr int kind<const T> = 10 + kind<T>; template<class T> inline constexpr int kind<T&> = 100 + kind<T>; template<class T> inline constexpr int kind<T*> = 400 + kind<T>;
+struct Q { int n; char get() noexcept; int get() const; };
+template<class T> T& id(T& t) { return t; }
+int copied() { int a = 1; Q b{2}; int c[2] = {1, 2}; return [a, b, c]() { return kind<decltype(&a)> + kind<decltype((a))> * 3 + kind<decltype((b))> * 5 + kind<decltype(c[0])> * 7 + kind<decltype((b.n))> * 11 + kind<decltype(id(a))> * 13; }(); }
+int by_default(int a, Q b) { return [=]() { return kind<decltype(&a)> + kind<decltype((a))> * 3 + kind<decltype(id(b))> * 5 + static_cast<int>(sizeof(b.get())) * 7 + noexcept(b.get()) * 11; }(); }
+int made(int a, Q b) { return [x = a, y = b](auto) { return kind<decltype(&x)> + kind<decltype((x))> * 3 + kind<decltype(id(y))> * 5 + static_cast<int>(sizeof(y.get())) * 7 + noexcept(y.get()) * 11; }(1); }
+struct M { int i; int f() { return [*this]() { return kind<decltype(&i)> + kind<decltype((i))> * 3 + kind<decltype(id(i))> * 5; }(); } };
+int run() { return copied() + by_default(1, Q{2}) * 3 + made(1, Q{2}) * 5 + M{1}.f() * 7; }

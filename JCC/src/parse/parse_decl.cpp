@@ -743,6 +743,15 @@ static u32 specialization_member_scope(Parser* p, u32 name_tok, u32 name, u32 qu
     return *whole ? written : written_partial_specialization_scope(p, name_tok, qualifier_scope, template_qualifiers);
 }
 
+}  // namespace
+
+u32 written_member_scope(Parser* p, u32 name_tok, u32 qualifier_scope, const NameInfo& n) {
+    const u32 written = n.fixed_qualifiers == n.template_qualifiers ? written_specialization_scope(p, name_tok, qualifier_scope) : 0;
+    return written != 0 || p->head_count == 0 ? written : written_partial_specialization_scope(p, name_tok, qualifier_scope, n.template_qualifiers);
+}
+
+namespace {
+
 // ---- template heads -------------------------------------------------------------------------
 
 struct Claim {
@@ -1311,7 +1320,8 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         // scope leads to (one of the partial specializations of a template that only they
         // define, which "A<T>::" finds through the first of them).
         u32 inside = n.scope;
-        if (!has_args && n.template_qualifiers != 0) {
+        if (n.template_qualifiers != 0) {
+            // (Or a partial specialization of a template in it, "template <class T> template <class A> struct C<T*>::M<A*> { ... };".)
             u32 declared_in = 0;
             u32 declared = declared_in_written_specialization(p, n, false, &declared_in);
             if (declared != 0) {
@@ -1605,6 +1615,14 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     }
 
     u32 outer_scope = p->scope;
+    if (qualified && n.scope != 0) {
+        // (Its enumerators' values name what the qualifying scope declares first, as a class's body does, "enum class A::E : int { a = size };".)
+        const u32 redirect = scope_push(p, ScopeKind::Redirect, 0);
+        Scope* r = &p->scopes.data[redirect];
+        r->parent = scope;
+        r->lexical = outer_scope;
+        if (p->scopes.data[scope].flags & kScopeTemplated) r->flags |= kScopeTemplated;
+    }
     u32 enum_scope = scope_push(p, ScopeKind::Enum, e);
     p->decls.data[e].own_scope = enum_scope;
     // "enum class A::E : T { ... }" for an "enum class E : T;" declared in A: what is looked up
@@ -2002,6 +2020,10 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                     // ("using RI = R<int>; template <class T> int RI::f(T)": a member template of a specialization, its head its own.)
                     u32 specialization = written_specialization_scope(p, n.name_tok, n.scope);
                     if (specialization != 0) p->scopes.data[redirect].parent = specialization;
+                } else if (n.template_qualifiers != 0 && d->has_template_args) {
+                    // ("template <class A> int R<int>::w<A*> = size;": a specialization of a template that specialization declares.)
+                    const u32 specialization = written_member_scope(p, n.name_tok, n.scope, n);
+                    if (specialization != 0) p->scopes.data[redirect].parent = specialization;
                 }
             }
             skip_attributes(p);
@@ -2316,6 +2338,16 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
                 scope = spec_scope;
                 --d->template_qualifiers;
                 --d->fixed_qualifiers;
+            }
+        } else if (kind == DeclKind::Var && p->head_count != 0 && d->template_qualifiers != 0 && d->has_template_args) {
+            // (A partial specialization of a variable template of the class's specialization written so,
+            // "template <class T> template <class A> int C<T*>::w<A*> = 3;": it is of the template declared there.)
+            const u32 written = d->fixed_qualifiers == d->template_qualifiers ? written_specialization_scope(p, d->name_tok, scope) : 0;
+            const u32 spec_scope = written != 0 ? written : written_partial_specialization_scope(p, d->name_tok, scope, d->template_qualifiers);
+            const u32 of = spec_scope != 0 ? lookup_local(p, spec_scope, d->name) : 0;
+            if (of != 0 && p->decls.data[of].kind == DeclKind::VarTemplate) {
+                scope = spec_scope;
+                d->name_decl = of;
             }
         }
     } else if (ds->is_friend) {

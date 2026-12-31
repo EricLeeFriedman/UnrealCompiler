@@ -46280,6 +46280,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             continue;
         }
         if (d.kind != DeclKind::Var || (where != ScopeKind::Namespace && where != ScopeKind::Class)) continue;
+        // (A partial specialization of a member template, "template <class A> int C<int>::w<A*> = 1;", is made where it is used.)
+        if (where == ScopeKind::Class && (d.flags & kDeclSpecialization) && has_template_parameters(p, decl)) continue;
         // An explicit specialization of a variable template is a variable like any other, used here
         // or not (an inline one only where used).
         // (Or of a class's variable template, "template <> int S::s<int> = f();".)

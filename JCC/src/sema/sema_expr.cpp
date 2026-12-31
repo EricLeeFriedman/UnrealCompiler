@@ -6814,7 +6814,9 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (t->lambda_count == 0 || (d.kind != DeclKind::Var && d.kind != DeclKind::Param) || !(d.flags & kDeclLocal) || d.name == 0 || d.name >= kNameSpecial) return;
-    if (t->in_template || t->body_inst != 0 || t->judging || s->unevaluated != 0 || p->lang_c || (d.flags & (kDeclTemplated | kDeclHidden | kDeclPack | kDeclFriend))) return;
+    if (t->body_inst != 0 || t->judging || s->unevaluated != 0 || p->lang_c || (d.flags & (kDeclTemplated | kDeclHidden | kDeclPack | kDeclFriend))) return;
+    // (In a template, only a variable whose type the parameters have no part in.)
+    if (t->in_template && !local_of_fixed_type(s, decl, 0)) return;
     if (n.extra != 0 && n.extra != n.tok) return;
     bool captured_by_all = true;
     for (u32 i = t->lambda_count; i > 0 && captured_by_all; --i) {
@@ -6827,7 +6829,7 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
     if (d.kind == DeclKind::Param) return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured);
     if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_) ||
                                     has_specifier(s, decl, Kw::constexpr_) || has_specifier(s, decl, Kw::const_))) return;
-    const QualType type = decl_type(s, decl, 0);
+    const QualType type = t->in_template ? decl_type_written(s, decl) : decl_type(s, decl, 0);
     if (type == 0) return;
     // ("auto x = 1;" is no constant: only "const" before it would make one, seen above.)
     if (!is_unresolved(s, type)) {
@@ -6967,6 +6969,24 @@ static void report_uncaptured_operands(Typer* t, u32 node, u32 depth) {
             default: report_uncaptured_operand(t, node, 0); break;
         }
     }
+}
+
+// The names in a template's lambdas: a local of a fixed type that one does not capture is wrong before any instance,
+// where no statement is typed to say so.
+static void walk_templated_captures(Typer* t, u32 node, u32 depth) {
+    const Parser* p = t->s->p;
+    if (node == 0 || depth > 200) return;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Name && n.ref != 0 && n.ref < p->decls.count) report_uncaptured(t, n, n.ref);
+    const bool lambda = n.kind == NodeKind::Lambda && t->lambda_count < kMaxLambdaDepth;
+    if (lambda) t->lambdas[t->lambda_count++] = node;
+    for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) walk_templated_captures(t, c, depth + 1);
+    // (What a declaration's names are given is found through the names.)
+    for (u32 x = n.ref; n.kind == NodeKind::DeclStmt && x < n.extra && x < p->decls.count; ++x) {
+        const Decl& v = p->decls.data[x];
+        if (v.kind == DeclKind::Var && v.parent == n.last && v.init != 0) walk_templated_captures(t, v.init, depth + 1);
+    }
+    if (lambda) --t->lambda_count;
 }
 
 // Whether an attribute written in the tokens [first, end) is named `name` or `other`: "[[name]]",
@@ -8902,6 +8922,8 @@ static bool calls_or_chooses(const Parser* p, u32 node, u32 depth) {
     }
     return false;
 }
+
+void check_templated_captures(Typer* t, u32 node, u32 depth) { walk_templated_captures(t, node, depth); }
 
 // "T x = e;" or "return e;" in a template, where neither depends on a parameter.
 void report_written_conversion(Typer* t, QualType type, u32 value_node, bool returned) {
@@ -19528,8 +19550,18 @@ static void check_reference_initialized(Sema* s, u32 decl) {
     if (home.kind == ScopeKind::Class && tok_is(s, d.tok + 1, Tok::Semi) && !tok_is(s, d.tok - 1, Tok::ColonColon) && kw_at(s, d.tok - 1) == Kw::auto_ && kw_at(s, d.tok - 2) == Kw::static_) {
         return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoWithoutInitializer);
     }
-    if ((home.flags & kScopeTemplated) || home.kind == ScopeKind::TemplateParams) return;
-    if (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_) || decl_is_dependent(s, decl)) return;
+    if (home.kind == ScopeKind::TemplateParams) return;
+    // ("auto x;" in a template is wrong whatever its arguments are, and "int& r;" too.)
+    const bool templated_local = (home.kind == ScopeKind::Block || home.kind == ScopeKind::Function) && decl_is_dependent(s, decl);
+    if ((home.flags & kScopeTemplated) && !templated_local) return;
+    if (has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::typedef_)) return;
+    if (templated_local && tok_is(s, d.tok + 1, Tok::Semi) && kw_at(s, d.tok - 1) == Kw::auto_) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoWithoutInitializer);
+    // ("T&& r;" of a template's parameter T is a reference whatever T is.)
+    if (templated_local && tok_is(s, d.tok + 1, Tok::Semi) && d.tok > 2 && (tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp)) && p->tok_ref.data[d.tok - 2] != 0 &&
+        p->decls.data[p->tok_ref.data[d.tok - 2]].kind == DeclKind::TemplateTypeParam) {
+        return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ReferenceWithoutInitializer);
+    }
+    if (decl_is_dependent(s, decl) && !(templated_local && local_of_fixed_type(s, decl, 0))) return;
     // ("extern "C" int& r;" without braces is a declaration as "extern" alone makes one, [dcl.link]/8.)
     if (const DeclSyntax* x = syntax_or_null(s, decl); x != nullptr && x->spec_first >= 2 && tok_is(s, x->spec_first - 1, Tok::StringLiteral) && kw_at(s, x->spec_first - 2) == Kw::extern_) return;
     // ("int (&r)[3];", "void (&f)();": the declarator goes on after the name.)
@@ -19554,7 +19586,7 @@ static void check_reference_initialized(Sema* s, u32 decl) {
         if (has_specifier(s, decl, Kw::auto_)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoWithoutInitializer);
         if (!has_specifier(s, decl, Kw::inline_)) return;
     }
-    QualType type = decl_type(s, decl, 0);
+    QualType type = templated_local ? decl_type_written(s, decl) : decl_type(s, decl, 0);
     // ("auto x;" has nothing to deduce its type from.)
     if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Auto && has_specifier(s, decl, Kw::auto_)) {
         return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoWithoutInitializer);
@@ -23846,7 +23878,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     if (p->nodes.data[at].first != 0 && top < 64) stack[top++] = p->nodes.data[at].first;
                 }
             }
-            if (t->free_function && written_here && t->cls == 0 && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ThisOutsideMember);
+            if (t->free_function && written_here && t->cls == 0 && t->body_inst == 0 && s->unevaluated == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ThisOutsideMember);
             if (written_here) report_this_word_uncaptured(t, n);
             if (t->cls == 0 || !t->this_known) return unknown();
             QualType cls = t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0);

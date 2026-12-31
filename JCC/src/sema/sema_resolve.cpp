@@ -555,7 +555,6 @@ bool decl_is_dependent(const Sema* s, u32 decl) {
     return false;
 }
 
-static bool local_of_fixed_type(Sema* s, u32 decl, u32 depth);
 
 // Whether the tokens [first, end), but the one at `skip`, name only what depends on no template: fundamental types and classes,
 // enums and typedefs that are no template's or are written without its parameters, specializations of a class template that is
@@ -620,7 +619,7 @@ static bool names_fixed_types(Sema* s, u32 first, u32 end, u32 skip, bool* place
 
 // Whether a variable, parameter or structured binding of a template's function has a type that does not depend on the template:
 // the written one names nothing that does, and neither does what a placeholder or an array of unknown bound takes it from.
-static bool local_of_fixed_type(Sema* s, u32 decl, u32 depth) {
+bool local_of_fixed_type(Sema* s, u32 decl, u32 depth) {
     const Parser* p = s->p;
     if (depth > 16) return false;
     // (A binding is of what the whole is made of.)

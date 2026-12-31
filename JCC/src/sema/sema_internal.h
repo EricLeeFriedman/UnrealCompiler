@@ -481,6 +481,8 @@ bool bases_doubtful(Sema* s, Entity cls, u32 depth = 0);
 // or protected in it or in it more than once: itself, or as the argument of the constructor that makes the object. *from and *base are those.
 bool base_given(Sema* s, const Expr& value, QualType to, bool direct, Entity* from, Entity* base, u32 depth = 0);
 // Whether `base` is `derived` or one of its bases. False with *why set if it cannot be told.
+// Whether the value `arg` certainly does not convert to `param`.
+bool argument_certainly_refused(Sema* s, const Expr& arg, QualType param);
 bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth);
 // How many subobjects of class `base` an object of `derived` has, and whether one is reached through a virtual base. False where that is not known.
 bool base_subobjects(Sema* s, Entity base, Entity derived, u32* count, bool* virtual_seen);

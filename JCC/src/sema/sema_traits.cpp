@@ -8362,6 +8362,15 @@ bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* 
     return told;
 }
 
+bool argument_certainly_refused(Sema* s, const Expr& arg, QualType param) {
+    const QualType object = canonical(s, arg.type);
+    const QualType from = arg.category == kPrvalue ? object & ~kQualMask : type_reference(s, object, arg.category != kLvalue);
+    const QualType types[2] = {from, param};
+    Value converts = {};
+    Why why = Why::None;
+    return trait_value(s, Trait::IsConvertibleTo, types, 2, &converts, &why) && converts.bits == 0;
+}
+
 bool ends_trivially(Sema* s, QualType type) {
     if (type == 0 || is_unresolved(s, type)) return false;
     Type c = canonical_type(s, type);

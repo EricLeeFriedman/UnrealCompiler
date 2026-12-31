@@ -7699,6 +7699,25 @@ int deduce_call(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_
     return deduced;
 }
 
+// Whether an argument of class type certainly does not convert to its parameter's class type, a class that no template parameter
+// is in, of a function declared to return "auto". `ft` is the template's function type.
+static bool class_argument_refused(Sema* s, u32 fn, const Type& ft, const Expr* args, u32 count) {
+    const QualType written = decl_type_written(s, fn);
+    const Type wt = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
+    if (wt.kind != TypeKind::Function || wt.a == 0 || !is_unresolved(s, wt.a) || unresolved_why(s, wt.a) != Why::Auto) return false;
+    for (u32 i = 0; i < count && i < ft.c; ++i) {
+        const QualType param = s->type_lists.data[ft.b + i];
+        if (type_of(s, canonical(s, param)).kind == TypeKind::PackExpansion) break;
+        if (is_unresolved(s, param) || args[i].type == 0 || is_unresolved(s, args[i].type)) continue;
+        Type pt = canonical_type(s, param);
+        if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) pt = canonical_type(s, pt.a);
+        const Type at = canonical_type(s, args[i].type);
+        if (pt.kind != TypeKind::Record || at.kind != TypeKind::Record) continue;
+        if (argument_certainly_refused(s, args[i], param)) return true;
+    }
+    return false;
+}
+
 static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* inst_out) {
     const Parser* p = s->p;
     // (kDeduceAddress: the function's address is taken, "&f<A>": nothing is deduced from a call,
@@ -8645,6 +8664,9 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
     if (holds == 1) holds = clause_holds(s, trailing_requires(s, fn), Env{inst, fn});
     s->clause_untold = holds < 0;
     if (holds != 1) return holds;
+    // (Before an "auto" return type is worked out, which looks into the body: clang does not where an argument cannot be
+    // converted, "move(epsilon, T)" given a pop_input, whose body would call what called it, without end.)
+    if (class_argument_refused(s, fn, ft, args, argc)) return 0;
     QualType made = decl_type(s, fn, inst);
     if (made == 0) return -1;
     if (!is_unresolved(s, made) && !s->p->lang_c && empty_array_made(s, templated_type(s, tmpl, parent), made, 0)) return 0;

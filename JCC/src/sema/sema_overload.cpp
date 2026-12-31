@@ -10905,6 +10905,38 @@ bool class_converts_by_templates_only(Sema* s, QualType cls) {
     return c.kind == TypeKind::Record && gather_conversions(s, c, 0, false, list, &count, &templates) && templates && count == 0;
 }
 
+// Whether each conversion function that class `cls` or a base of it has, templates too, gives a value: no reference to an lvalue,
+// through which a built-in "+=" or "++" would change something. False where that is not told.
+static bool converts_to_values(Sema* s, Entity cls, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 64 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* named = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+    for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        const u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
+        if (++steps > 128 || fn == 0 || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) return false;
+        const QualType to = conversion_target(s, fn, env);
+        if (to == 0 || canonical_type(s, to).kind == TypeKind::LValueRef) return false;
+    }
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].decl == 0 || !converts_to_values(s, Entity{bases[i].decl, bases[i].inst}, depth + 1)) return false;
+    }
+    return true;
+}
+
+bool class_converts_to_values_only(Sema* s, QualType cls) {
+    const Type c = canonical_type(s, cls);
+    return c.kind == TypeKind::Record && converts_to_values(s, Entity{c.a, c.d}, 0);
+}
+
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst) {
     u32 fn = 0;
     return scalar_conversion(s, cls, false, kConvertPointers, &fn, inst) == 1 ? fn : 0;

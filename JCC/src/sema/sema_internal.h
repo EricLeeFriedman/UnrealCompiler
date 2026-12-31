@@ -1997,6 +1997,7 @@ u32 class_pointer_function(Sema* s, QualType cls, u32* inst);
 bool class_converts_to_no_pointer(Sema* s, QualType cls);
 // The same of numbers: false where it converts to one, or to a bool, or that is not known.
 bool class_converts_to_no_number(Sema* s, QualType cls);
+bool class_converts_to_values_only(Sema* s, QualType cls);
 // Whether every conversion function of the class that is not explicit is a template's, of which there is one at least.
 bool class_converts_by_templates_only(Sema* s, QualType cls);
 // The conversion function to a pointer or reference to function whose function takes these arguments, a surrogate call

@@ -15418,6 +15418,13 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             continue;
         }
         if (op == Tok::Comma || (op == Tok::Amp && count == 1)) continue;  // take a class as it is
+        // (A built-in "+=" or "++" changes what an lvalue refers to: a class none of whose conversion functions gives one is no
+        // operand of it, "j += 1" of a class with a "template <class T> operator T()" and an operator+= of its own.)
+        if (i == 0 && assigns_result(op) && class_converts_to_values_only(s, operands[i].type)) {
+            possible = 0;
+            converts = false;
+            continue;
+        }
         int k = class_operand_conversion(s, operands[i], to_bool, &plain[i], operand_wanted(s, op, operands[i], count == 2 && !postfix ? operands[1 - i] : Expr{}, i == 0));
         if (k == 1 && t->judging) {
             const u32 fn = class_operand_function(s, operands[i], to_bool, operand_wanted(s, op, operands[i], count == 2 && !postfix ? operands[1 - i] : Expr{}, i == 0));

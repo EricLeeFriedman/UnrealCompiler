@@ -56,8 +56,11 @@ def programs(library, root):
         names = ["test", "test_flags", "test_switch", "test_utility", "test_operators", "test_format", "test_aliases",
                  "test_containers", "test_wchar_t", "test_range", "test_reflection", "test_no_named_zero_in_flags",
                  "test_no_check_out_of_range", "test_no_check_multibit_flags"]
-        return [(name, [join("test", f) for f in [name + ".cpp", *extra.get(name, []), "test_main.cpp"]], includes, flags,
-                 ["--no-version", "--no-colors"]) for name in names]
+        # (What their CMakeLists.txt defines for these.)
+        define = {"test_no_named_zero_in_flags": "NO_NAMED_ZERO_IN_FLAGS", "test_no_check_out_of_range": "NO_CHECK_OUT_OF_RANGE",
+                  "test_no_check_multibit_flags": "NO_CHECK_MULTIBIT_FLAGS"}
+        return [(name, [join("test", f) for f in [name + ".cpp", *extra.get(name, []), "test_main.cpp"]], includes,
+                 flags + (["/DMAGIC_ENUM_" + define[name]] if name in define else []), ["--no-version", "--no-colors"]) for name in names]
     raise ValueError(library)
 
 

@@ -43653,10 +43653,11 @@ static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool v
         Why why = Why::None;
         if (!read_qualifier(s, tok, at, env, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) break;
         const Type c = canonical_type(s, type);
-        // ("typename T::type" of an "int" or a pointer, in a use of the template, and "T::value" in what a function does. Not of a value
+        // ("typename T::type" of an "int" or a pointer, in a use of the template, "T::X<0>" and "T::template X", and "T::value" in what a function does. Not of a value
         // in a declaration, which may be in a template we make and clang never does. Nor where members can be left out of a
         // template's explicit instantiation.)
-        if (c.kind != TypeKind::Enum && certainly_no_class(s, type) && (in_body || kw_at(s, tok - 1) == Kw::typename_) && !may_leave_members_out(s) &&
+        if (c.kind != TypeKind::Enum && certainly_no_class(s, type) && (in_body || kw_at(s, tok - 1) == Kw::typename_ || tok_is(s, name + 1, Tok::Less) || name == at + 2) &&
+            !may_leave_members_out(s) &&
             env.inst != 0 && !(s->insts.data[env.inst].flags & (kInstDependent | kInstRaw)) && !in_pack_expansion(s, name)) {
             sema_report(s, name, DiagSeverity::Error, DiagCode::QualifierHasNoMembers);
             break;

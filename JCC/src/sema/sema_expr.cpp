@@ -20661,7 +20661,11 @@ static void check_incomplete_object(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Var && value != 0 && !p->lang_c && p->nodes.data[value].kind == NodeKind::Call &&
         (has_specifier(s, decl, Kw::auto_) || (d.tok > 4 && tok_is(s, d.tok - 1, Tok::RParen) && kw_at(s, d.tok - 2) == Kw::auto_ && kw_at(s, d.tok - 4) == Kw::decltype_))) {
         Typer t = {};
-        typer_begin(s, &t, decl);
+        // (A local is typed where it stands: in a const member function "f()" is the const one, and what is deduced here is kept.)
+        u32 around = d.flags & kDeclLocal ? d.parent : 0;
+        while (around != 0 && p->decls.data[around].kind != DeclKind::Function) around = p->decls.data[around].parent;
+        if (around != 0) body_begin(s, &t, around, 0);
+        else typer_begin(s, &t, decl);
         t.judging = true;  // (what a "using namespace" of the block brings in is not found from here: no error for that)
         const Expr made = type_expr(&t, value, 0);
         const Type m = made.type != 0 && !is_unresolved(s, made.type) ? canonical_type(s, made.type) : Type{};

@@ -5,7 +5,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?N@@3HA" = internal global i32 0, align 4
 
-define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
 L0:
   %v103 = alloca ptr, align 8
   %v104 = alloca i32, align 4
@@ -33,7 +33,7 @@ L0:
   ret i32 %t3
 }
 
-define internal i32 @"lambda.0"(ptr %closure) {
+define internal i32 @"lambda.1"(ptr %closure) {
 L0:
   %v109 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -99,7 +99,7 @@ L0:
   %t27 = call ptr @"??0T@@QEAA@$$QEAU0@@Z"(ptr %v111, ptr %t26)
   store ptr %v111, ptr %v112, align 8
   %t28 = load ptr, ptr %v112, align 8
-  %t29 = call i32 @"lambda.0"(ptr %t28)
+  %t29 = call i32 @"lambda.1"(ptr %t28)
   call void @"?put@@YAXH@Z"(i32 %t29)
   %t30 = load ptr, ptr %v112, align 8
   call void @"??$destruct_items@V<lambda_3>@?4??run@@YAHXZ@@@YAXPEAV<lambda_3>@?4??run@@YAHXZ@H@Z"(ptr %t30, i32 1)
@@ -455,7 +455,7 @@ L0:
   store i32 %a1, ptr %v60, align 4
   %t0 = load ptr, ptr %v59, align 8
   %t1 = load i32, ptr %v60, align 4
-  %t2 = call i32 @"lambda.1"(ptr %t0, i32 %t1)
+  %t2 = call i32 @"lambda.0"(ptr %t0, i32 %t1)
   ret i32 %t2
 }
 

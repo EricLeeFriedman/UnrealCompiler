@@ -31164,6 +31164,22 @@ bool size_with_closures(Emit* e, QualType type, u64* size, u32* align) {
     return closures_in_args(e, type, 0) && sema_size_align(s, type, size, align, &why);
 }
 
+// The lambdas with captures that a call in the tree at `node` is given, "make([x](int) {...})",
+// each laid out. A return type may ask how large such a closure is, or whether it is empty, and
+// what is worked out without knowing is kept: so this is done before the call is typed.
+static void prepare_lambda_arguments(Emit* e, u32 node, u32 depth) {
+    const Parser* p = e->s->p;
+    if (node == 0 || depth > kTreeDepth || e->why != nullptr) return;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Lambda) return;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (n.kind == NodeKind::Call && child != n.first && p->nodes.data[child].kind == NodeKind::Lambda && !lambda_captures_nothing(e->s, child)) {
+            prepare_lambdas(e, child, 0);
+        }
+        prepare_lambda_arguments(e, child, depth + 1);
+    }
+}
+
 void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
     if (e->why != nullptr || node == 0) return;
     if (depth > kTreeDepth) {
@@ -31174,6 +31190,7 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Lambda || n.kind == NodeKind::SehFinally) return;  // its body's variables are its own function's
+    if (n.kind == NodeKind::Call) prepare_lambda_arguments(e, node, 0);
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
             const Decl& d = p->decls.data[decl];
@@ -31199,6 +31216,8 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
                 continue;
             }
             e->at_tok = d.tok;  // (where a failure here is said to be)
+            prepare_lambda_arguments(e, d.init, 0);
+            if (e->why != nullptr) return;
             QualType type = declared_type(e, decl);
             if (type == 0 || is_unresolved(s, type)) {
                 fail(e, "a local variable with no type");

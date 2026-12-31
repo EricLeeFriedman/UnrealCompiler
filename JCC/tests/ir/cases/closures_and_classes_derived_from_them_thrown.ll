@@ -489,7 +489,7 @@ L2:
   ret i32 %t7
 }
 
-define internal i32 @"lambda.13"(ptr %closure) {
+define internal i32 @"lambda.14"(ptr %closure) {
 L0:
   %v199 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -500,7 +500,7 @@ L0:
   ret i32 %t2
 }
 
-define internal i32 @"lambda.14"(ptr %closure) {
+define internal i32 @"lambda.13"(ptr %closure) {
 L0:
   %v199 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -1529,7 +1529,7 @@ L1:
 L3:
   %cp3 = catchpad within %cs1 [ptr @"??_R0?AV<lambda_2>@?1??run@c10@@YAHXZ@@8", i32 8, ptr %v195]
   %t3 = load ptr, ptr %v195, align 8
-  %t4 = call i32 @"lambda.13"(ptr %t3) [ "funclet"(token %cp3) ]
+  %t4 = call i32 @"lambda.14"(ptr %t3) [ "funclet"(token %cp3) ]
   store i32 %t4, ptr %v194, align 4
   catchret from %cp3 to label %L2
 L2:
@@ -1561,7 +1561,7 @@ L6:
 L7:
   %cp7 = catchpad within %cs4 [ptr @"??_R0?AV<lambda_2>@?1??run@c10@@YAHXZ@@8", i32 8, ptr %v197]
   %t13 = load ptr, ptr %v197, align 8
-  %t14 = call i32 @"lambda.13"(ptr %t13) [ "funclet"(token %cp7) ]
+  %t14 = call i32 @"lambda.14"(ptr %t13) [ "funclet"(token %cp7) ]
   %t15 = mul nsw i32 %t14, 10
   %t16 = load i32, ptr %v194, align 4
   %t17 = add nsw i32 %t16, %t15

@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?log@@3HA" = internal global i32 0, align 4
 
-define internal void @"lambda.1"(ptr %closure) {
+define internal void @"lambda.0"(ptr %closure) {
 L0:
   %v38 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -11,7 +11,7 @@ L0:
   ret void
 }
 
-define internal void @"lambda.2"(ptr %closure) {
+define internal void @"lambda.1"(ptr %closure) {
 L0:
   %v39 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -19,7 +19,7 @@ L0:
   ret void
 }
 
-define internal void @"lambda.3"(ptr %closure) {
+define internal void @"lambda.2"(ptr %closure) {
 L0:
   %v40 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -27,7 +27,7 @@ L0:
   ret void
 }
 
-define internal void @"lambda.0"(ptr %closure) {
+define internal void @"lambda.3"(ptr %closure) {
 L0:
   %v39 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0

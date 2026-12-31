@@ -15,12 +15,12 @@ L0:
   ret i32 %t3
 }
 
-define internal void @"lambda.3"(ptr %closure) {
+define internal void @"lambda.6"(ptr %closure) {
 L0:
   ret void
 }
 
-define internal double @"lambda.4"(ptr %closure) {
+define internal double @"lambda.5"(ptr %closure) {
 L0:
   %v22 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -30,7 +30,7 @@ L0:
   ret double %t1
 }
 
-define internal i32 @"lambda.5"(ptr %closure) {
+define internal i32 @"lambda.4"(ptr %closure) {
 L0:
   %v13 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -40,7 +40,7 @@ L0:
   ret i32 %t1
 }
 
-define internal i32 @"lambda.6"(ptr %closure) {
+define internal i32 @"lambda.3"(ptr %closure) {
 L0:
   %v21 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0

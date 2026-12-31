@@ -888,7 +888,7 @@ L0:
   ret i32 %t3
 }
 
-define internal i32 @"lambda.8"(ptr %closure) {
+define internal i32 @"lambda.7"(ptr %closure) {
 L0:
   %v91 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -900,7 +900,7 @@ L0:
   ret i32 %t2
 }
 
-define internal i32 @"lambda.7"(ptr %closure) {
+define internal i32 @"lambda.6"(ptr %closure) {
 L0:
   %v91 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -910,7 +910,7 @@ L0:
   ret i32 %t1
 }
 
-define internal i32 @"lambda.6"(ptr %closure) {
+define internal i32 @"lambda.8"(ptr %closure) {
 L0:
   ret i32 7
 }
@@ -1216,11 +1216,11 @@ L0:
   %c2 = getelementptr inbounds i8, ptr %closure, i64 12
   store ptr %c2, ptr %v167, align 8
   %t0 = load ptr, ptr %v167, align 8
-  %t1 = call i32 @"lambda.6"(ptr %t0)
+  %t1 = call i32 @"lambda.8"(ptr %t0)
   %t2 = load ptr, ptr %v168, align 8
-  %t3 = call i32 @"lambda.7"(ptr %t2)
+  %t3 = call i32 @"lambda.6"(ptr %t2)
   %t4 = load ptr, ptr %v169, align 8
-  %t5 = call i32 @"lambda.8"(ptr %t4)
+  %t5 = call i32 @"lambda.7"(ptr %t4)
   %t6 = add nsw i32 %t3, %t5
   %t7 = add nsw i32 %t1, %t6
   ret i32 %t7

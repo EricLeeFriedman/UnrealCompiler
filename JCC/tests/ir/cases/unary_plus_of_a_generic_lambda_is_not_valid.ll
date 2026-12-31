@@ -1,14 +1,14 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal void @"lambda.1"(ptr %closure, i32 %a0) {
+define internal void @"lambda.2"(ptr %closure, i32 %a0) {
 L0:
   %v44 = alloca i32, align 4
   store i32 %a0, ptr %v44, align 4
   ret void
 }
 
-define internal i32 @"lambda.3"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
 L0:
   %v48 = alloca ptr, align 8
   %v50 = alloca i32, align 4
@@ -71,7 +71,7 @@ L0:
   %v37 = alloca ptr, align 8
   store ptr %a0, ptr %v37, align 8
   %t0 = load ptr, ptr %v37, align 8
-  %t1 = call i32 @"??$kind@XH@@YAHP6AXH@Z@Z"(ptr @"lambda.1.invoke")
+  %t1 = call i32 @"??$kind@XH@@YAHP6AXH@Z@Z"(ptr @"lambda.2.invoke")
   ret i32 %t1
 }
 
@@ -135,9 +135,9 @@ L0:
 
 $"??$kind@V<lambda_4>@?1??run@@YAHXZ@@@YAH$$QEAV<lambda_4>@?1??run@@YAHXZ@@Z" = comdat any
 
-define internal void @"lambda.1.invoke"(i32 %a0) {
+define internal void @"lambda.2.invoke"(i32 %a0) {
 L0:
-  call void @"lambda.1"(ptr null, i32 %a0)
+  call void @"lambda.2"(ptr null, i32 %a0)
   ret void
 }
 

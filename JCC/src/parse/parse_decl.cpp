@@ -4118,6 +4118,14 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             bool implicit_int = p->lang_c && ds.end_tok > ds.first_tok;
             if (!ds.has_type && !implicit_int && !(d.flags & (kNameIsConstructor | kNameIsDestructor | kNameIsConversion)) && !d.is_function) {
                 declarator_leave(p, &d);
+                // ("Cx& r;" and "Cx* h();" of a name that is no type: shown at the name, as clang does, not at what follows it.)
+                const u32 after = p->pos;
+                if (after > 0 && p->toks.data[after - 1].kind == Tok::Identifier && (at(p, Tok::Amp) || at(p, Tok::AmpAmp) || at(p, Tok::Star) || at(p, Tok::Identifier))) {
+                    p->pos = after - 1;
+                    fail(p, "a type name that is not declared");
+                    p->pos = after;
+                    return false;
+                }
                 return fail(p, "expected a type");
             }
             u32 decl = declare_entity(p, &ds, &d, ctx);

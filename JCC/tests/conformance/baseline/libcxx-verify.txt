@@ -283,6 +283,8 @@ std/thread/thread.mutex/thread.lock/types.verify.cpp
 std/thread/thread.semaphore/ctor.verify.cpp
 std/thread/thread.stoptoken/stopsource/nodiscard.verify.cpp
 std/thread/thread.stoptoken/stoptoken/nodiscard.verify.cpp
+std/time/time.cal/time.cal.day/time.cal.day.nonmembers/literals.verify.cpp
+std/time/time.cal/time.cal.year/time.cal.year.nonmembers/literals.verify.cpp
 std/time/time.hms/hhmmss.verify.cpp
 std/utilities/allocator.adaptor/allocator.adaptor.members/allocate_size.verify.cpp
 std/utilities/allocator.adaptor/allocator.adaptor.members/allocate_size_hint.verify.cpp

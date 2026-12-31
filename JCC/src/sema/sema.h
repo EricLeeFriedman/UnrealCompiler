@@ -1237,6 +1237,7 @@ struct Sema {
     u32 asking_tok;               // the token of the expression the checks are typing
     u32 current_ask;              // 1 + the place in asks of the body being checked, 0 in the file's own
     HashMap<u64, u32> generic_call_index;  // those in generic_calls
+    u32 closures_weighed;          // above 0: closures are asked what a call of them gives, one of which is chosen ("using Fs::operator()...;")
     QualType refused_cls;          // the class resolve_constructor last found no constructor of, 0 if it found one
     u32 refused_argc;              // how many arguments it was given
     Expr refused_args[kRefusedArgs];  // and the first of them

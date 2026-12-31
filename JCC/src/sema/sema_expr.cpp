@@ -7361,6 +7361,14 @@ static bool reads_what_runs(Typer* t, u32 decl) {
     return false;
 }
 
+// Whether the variable's value is known when the program is compiled all the same: "const int a = sizeof x, b = x;", "false && x".
+static bool known_when_compiled(Sema* s, u32 decl) {
+    const u32 init = s->p->decls.data[decl].init;
+    Value value = {};
+    Why why = Why::None;
+    return init != 0 && eval_number_node(s, init, Env{0, decl}, &value, &why);
+}
+
 // A local variable or parameter used in a lambda declared inside its scope that neither names
 // it in its captures nor has a capture default ([expr.prim.lambda.capture]/7). Not a variable that
 // may be usable in a constant expression (const, constexpr, a reference), which needs no capture.
@@ -7391,7 +7399,7 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
     // (A const object of a class is no constant, and a const number only one whose value is known when compiled: they are
     // captured too.)
     if (!of_range && d.kind == DeclKind::Var && has_specifier(s, decl, Kw::const_)) {
-        if ((!is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record) || reads_what_runs(t, decl)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured);
+        if ((!is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record) || (reads_what_runs(t, decl) && !known_when_compiled(s, decl))) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured);
         return;
     }
     // ("auto x = 1;" is no constant: only "const" before it would make one, seen above.)
@@ -9923,6 +9931,7 @@ static u32 closure_param_count(const Typer* t, QualType closure);
 static bool range_has_member(Sema* s, const Expr& over, Str word);
 static void report_captures(Typer* t, u32 lambda);
 static void report_lambda_parameters(Typer* t, u32 lambda);
+static void note_generic_call(Sema* s, QualType closure, QualType function);
 static void report_jumps_out(Sema* s, u32 body);
 static void report_declared_returns(Typer* t, Typer* body, u32 lambda);
 static void check_conditions(Sema* s, Typer* t, u32 node, u32 depth);
@@ -11027,7 +11036,9 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
         const Expr* given = args - takes;
         u32 count = argc + takes;
         const u32 told = static_cast<u32>(s->diags.count);
+        if (set.count > 1) ++s->closures_weighed;
         QualType function = own_fn != 0 ? decl_type(s, own_fn, env) : depth < 48 ? body_closure_function(t, closure, given, count) : 0;
+        if (set.count > 1) --s->closures_weighed;
         // (What is wrong in the body of a generic lambda for these arguments is no error where another function is called.)
         if (set.count > 1) s->diags.truncate(told);
         if (function == 0 || is_unresolved(s, function)) continue;
@@ -11094,6 +11105,7 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
         return of_declared(s, canonical_type(s, best_function).a, false);
     }
     if (call != 0) s->callees.put(call, (u64{0xFFFFFFFDu} << 32) | qt_index(set.list[best].closure));
+    if (set.count > 1 && best_generic && typed_for_code(t)) note_generic_call(s, set.list[best].closure, best_function);
     return of_declared(s, canonical_type(s, best_function).a, false);
 }
 
@@ -37107,7 +37119,7 @@ static bool names_generic(Sema* s, u32 inner, u32 outer) {
 static void note_generic_call(Sema* s, QualType closure, QualType function) {
     const u64 call = (u64{closure} << 32) | function;
     // (A lambda that calls itself with another type each time has no end of them.)
-    if (s->generic_calls.count >= 256 || s->generic_call_index.find(hash_u64(call) | 1) != nullptr) return;
+    if (s->closures_weighed != 0 || s->generic_calls.count >= 256 || s->generic_call_index.find(hash_u64(call) | 1) != nullptr) return;
     s->generic_call_index.put(hash_u64(call) | 1, 1);
     s->generic_calls.push(call);
     s->generic_call_asked.push(new_ask(s, s->asking_tok));

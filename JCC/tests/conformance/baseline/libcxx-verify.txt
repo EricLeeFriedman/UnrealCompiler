@@ -128,15 +128,19 @@ std/concepts/concepts.lang/concept.default.init/default_initializable.verify.cpp
 std/containers/associative/map/allocator_mismatch.verify.cpp
 std/containers/associative/map/map.access/empty.verify.cpp
 std/containers/associative/map/map.cons/deduct.verify.cpp
+std/containers/associative/map/map.nonmember/compare.three_way.verify.cpp
 std/containers/associative/multimap/allocator_mismatch.verify.cpp
 std/containers/associative/multimap/empty.verify.cpp
 std/containers/associative/multimap/multimap.cons/deduct.verify.cpp
+std/containers/associative/multimap/multimap.nonmember/compare.three_way.verify.cpp
 std/containers/associative/multiset/allocator_mismatch.verify.cpp
 std/containers/associative/multiset/empty.verify.cpp
 std/containers/associative/multiset/multiset.cons/deduct.verify.cpp
+std/containers/associative/multiset/multiset.nonmember/compare.three_way.verify.cpp
 std/containers/associative/set/allocator_mismatch.verify.cpp
 std/containers/associative/set/empty.verify.cpp
 std/containers/associative/set/set.cons/deduct.verify.cpp
+std/containers/associative/set/set.nonmember/compare.three_way.verify.cpp
 std/containers/container.adaptors/flat.map/flat.map.capacity/empty.verify.cpp
 std/containers/container.adaptors/flat.multimap/flat.multimap.capacity/empty.verify.cpp
 std/containers/container.adaptors/priority.queue/priqueue.members/empty.verify.cpp
@@ -149,6 +153,7 @@ std/containers/sequences/array/array.fill/fill.verify.cpp
 std/containers/sequences/array/array.swap/swap.verify.cpp
 std/containers/sequences/array/array.tuple/get.verify.cpp
 std/containers/sequences/array/array.tuple/tuple_element.verify.cpp
+std/containers/sequences/array/compare.three_way.verify.cpp
 std/containers/sequences/array/compare.verify.cpp
 std/containers/sequences/array/empty.verify.cpp
 std/containers/sequences/deque/allocator_mismatch.verify.cpp
@@ -218,6 +223,8 @@ std/input.output/filesystems/class.path/path.nonmember/comparison_ops.verify.cpp
 std/input.output/iostream.format/input.streams/istream.rvalue/not_istreamable.verify.cpp
 std/input.output/iostream.format/input.streams/istream/istream.cons/copy.verify.cpp
 std/input.output/iostream.format/output.streams/ostream.rvalue/not_ostreamable.verify.cpp
+std/input.output/iostream.format/quoted.manip/quoted_char.verify.cpp
+std/input.output/iostream.format/quoted.manip/quoted_traits.verify.cpp
 std/iterators/iterator.container/empty.array.verify.cpp
 std/iterators/iterator.container/empty.container.verify.cpp
 std/iterators/iterator.container/empty.initializer_list.verify.cpp
@@ -291,6 +298,7 @@ std/thread/thread.stoptoken/stopsource/nodiscard.verify.cpp
 std/thread/thread.stoptoken/stoptoken/nodiscard.verify.cpp
 std/time/time.cal/time.cal.day/time.cal.day.nonmembers/literals.verify.cpp
 std/time/time.cal/time.cal.year/time.cal.year.nonmembers/literals.verify.cpp
+std/time/time.clock/time.clock.local/ostream.verify.cpp
 std/time/time.hms/hhmmss.verify.cpp
 std/utilities/allocator.adaptor/allocator.adaptor.members/allocate_size.verify.cpp
 std/utilities/allocator.adaptor/allocator.adaptor.members/allocate_size_hint.verify.cpp
@@ -332,6 +340,7 @@ std/utilities/memory/default.allocator/allocator_types.deprecated_in_cxx23.verif
 std/utilities/memory/ptr.align/assume_aligned.nodiscard.verify.cpp
 std/utilities/memory/storage.iterator/deprecated.verify.cpp
 std/utilities/memory/temporary.buffer/depr.verify.cpp
+std/utilities/memory/unique.ptr/unique.ptr.special/io.verify.cpp
 std/utilities/memory/util.smartptr/util.smartptr.shared/util.smartptr.shared.const/shared_ptr_copy_move.verify.cpp
 std/utilities/memory/util.smartptr/util.smartptr.shared/util.smartptr.shared.obs/op_arrow.verify.cpp
 std/utilities/memory/util.smartptr/util.smartptr.shared/util.smartptr.shared.obs/op_bracket.verify.cpp

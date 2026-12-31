@@ -4,6 +4,7 @@ AST/ByteCode/builtins.cpp
 AST/ByteCode/comma.cpp
 AST/ByteCode/cond.cpp
 AST/ByteCode/cxx26.cpp
+AST/ByteCode/enums.cpp
 AST/ByteCode/eval-order.cpp
 AST/ByteCode/extern.cpp
 AST/ByteCode/ms.cpp
@@ -31,6 +32,7 @@ C/C99/float_h-characteristics.c
 C/C99/n570.c
 C/C99/n617.c
 C/C99/n629.c
+C/C99/n636.c
 C/C99/n725.c
 C/drs/dr411.c
 C/drs/dr464.c
@@ -42,6 +44,7 @@ CXX/basic/basic.lookup/basic.lookup.argdep/p2-inline-namespace.cpp
 CXX/basic/basic.lookup/basic.lookup.argdep/p2-template-id.cpp
 CXX/basic/basic.lookup/basic.lookup.argdep/p2.cpp
 CXX/basic/basic.lookup/basic.lookup.argdep/p4-friend-in-reachable-class.cpp
+CXX/basic/basic.lookup/basic.lookup.argdep/p4.cpp
 CXX/basic/basic.lookup/basic.lookup.classref/p1-cxx11.cpp
 CXX/basic/basic.lookup/basic.lookup.classref/p3.cpp
 CXX/basic/basic.lookup/basic.lookup.classref/p4-cxx11.cpp
@@ -129,6 +132,7 @@ CXX/dcl.dcl/dcl.spec/dcl.typedef/p3.cpp
 CXX/dcl.dcl/dcl.spec/dcl.typedef/p4.cpp
 CXX/dcl.decl/dcl.decomp/p2.cpp
 CXX/dcl.decl/dcl.fct.def/dcl.fct.def.delete/p4.cpp
+CXX/dcl.decl/dcl.fct.def/dcl.fct.def.general/p2.cpp
 CXX/dcl.decl/dcl.fct.def/dcl.fct.def.general/p8.cpp
 CXX/dcl.decl/dcl.init/dcl.init.aggr/p7.cpp
 CXX/dcl.decl/dcl.init/dcl.init.general/p16-cxx20.cpp
@@ -151,6 +155,7 @@ CXX/dcl.decl/dcl.meaning/dcl.fct.default/p9.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct/dcl.fct.def.default/p1.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct/p3.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct/p8-0x.cpp
+CXX/dcl.decl/dcl.meaning/dcl.fct/p8.cpp
 CXX/dcl.decl/dcl.meaning/dcl.fct/p9-0x.cpp
 CXX/dcl.decl/dcl.name/p1.cpp
 CXX/dcl.decl/p4-0x.cpp
@@ -161,6 +166,7 @@ CXX/except/except.spec/canonical.cpp
 CXX/except/except.spec/p11.cpp
 CXX/except/except.spec/p2-places-1z.cpp
 CXX/except/except.spec/template.cpp
+CXX/expr/expr.ass/p9-cxx11.cpp
 CXX/expr/expr.cast/p4-0x.cpp
 CXX/expr/expr.cond/p4.cpp
 CXX/expr/expr.const/p3-0x-nowarn.cpp
@@ -268,6 +274,7 @@ CXX/temp/concept/p4.cpp
 CXX/temp/temp.arg/temp.arg.type/p2-cxx0x.cpp
 CXX/temp/temp.constr/temp.constr.constr/function-templates.cpp
 CXX/temp/temp.constr/temp.constr.decl/p3.cpp
+CXX/temp/temp.constr/temp.constr.order/function-templates.cpp
 CXX/temp/temp.constr/temp.constr.order/non-template-functions.cpp
 CXX/temp/temp.decls/p3.cpp
 CXX/temp/temp.decls/temp.alias/p1.cpp
@@ -335,6 +342,7 @@ CXX/temp/temp.param/p10-0x.cpp
 CXX/temp/temp.param/p10.cpp
 CXX/temp/temp.param/p11.cpp
 CXX/temp/temp.param/p13.cpp
+CXX/temp/temp.param/p3.cpp
 CXX/temp/temp.param/p8.cpp
 CXX/temp/temp.res/temp.local/p7.cpp
 CXX/temp/temp.res/temp.local/p9.cpp
@@ -406,10 +414,13 @@ Parser/cxx-concept-declaration.cpp
 Parser/cxx-concepts-ambig-constraint-expr.cpp
 Parser/cxx-declarator-attribute-crash.cpp
 Parser/cxx-default-args.cpp
+Parser/cxx-default-delete.cpp
 Parser/cxx-extern-c-array.cpp
 Parser/cxx-extra-virtual-specifiers.cpp
 Parser/cxx-in-c.c
+Parser/cxx-keyword-identifiers.cpp
 Parser/cxx-namespace-after-missing-semicolon.cpp
+Parser/cxx-namespace-alias.cpp
 Parser/cxx-template-recovery.cpp
 Parser/cxx-throw.cpp
 Parser/cxx-typeid.cpp
@@ -593,6 +604,7 @@ Sema/int-arith-convert.c
 Sema/invalid-cast.cpp
 Sema/invalid-init-diag.c
 Sema/invalid-member.cpp
+Sema/invalid-struct-init.c
 Sema/local-class-friend.cpp
 Sema/many-logical-ops.c
 Sema/mingw-macro-qualified-type.c
@@ -632,6 +644,7 @@ Sema/typedef-redef.c
 Sema/typerep-typespec.c
 Sema/typo-correction-ambiguity.c
 Sema/typo-correction-ambiguity.cpp
+Sema/typo-correction-no-hang.c
 Sema/typo-correction-no-hang.cpp
 Sema/undefined-internal-typeof-c23.c
 Sema/unnamed-bitfield-init.c
@@ -763,6 +776,7 @@ SemaCXX/cxx0x-constexpr-const.cpp
 SemaCXX/cxx11-default-member-initializers.cpp
 SemaCXX/cxx11-inheriting-ctors.cpp
 SemaCXX/cxx11-unused.cpp
+SemaCXX/cxx14-access.cpp
 SemaCXX/cxx1z-init-statement.cpp
 SemaCXX/cxx20-constinit.cpp
 SemaCXX/cxx23-assume-disabled.cpp
@@ -808,6 +822,7 @@ SemaCXX/gh84473.cpp
 SemaCXX/gnu-case-ranges.cpp
 SemaCXX/goto2.cpp
 SemaCXX/has_unique_object_reps_bitint.cpp
+SemaCXX/illegal-member-initialization.cpp
 SemaCXX/imaginary-constants.cpp
 SemaCXX/implicit-int.cpp
 SemaCXX/incomplete-array-extent.cpp
@@ -818,6 +833,7 @@ SemaCXX/invalid-aligned-attr.cpp
 SemaCXX/invalid-if-constexpr.cpp
 SemaCXX/invalid-template-declaration.cpp
 SemaCXX/issue547.cpp
+SemaCXX/lambda-as-default-parameter.cpp
 SemaCXX/lambda-attributes.cpp
 SemaCXX/lambda-expressions-gh56071.cpp
 SemaCXX/lambdas-implicit-explicit-template.cpp
@@ -864,6 +880,7 @@ SemaCXX/pr18284-crash-on-invalid.cpp
 SemaCXX/pr47804.cpp
 SemaCXX/pr48848.cpp
 SemaCXX/pr50497-crash-typeid.cpp
+SemaCXX/pr51171-crash.cpp
 SemaCXX/pr62174.cpp
 SemaCXX/pr72025.cpp
 SemaCXX/pr98102.cpp
@@ -935,6 +952,7 @@ SemaCXX/warn-unsequenced-paren-list-init.cpp
 SemaCXX/warn-unused-local-typedef-x86asm.cpp
 SemaCXX/warn-unused-parameters.cpp
 SemaCXX/warn-unused-private-field-delayed-template.cpp
+SemaCXX/warn-unused-variables-error.cpp
 SemaTemplate/GH75426.cpp
 SemaTemplate/PR25708.cpp
 SemaTemplate/PR77189.cpp
@@ -949,6 +967,7 @@ SemaTemplate/argument-dependent-lookup.cpp
 SemaTemplate/array-redeclaration.cpp
 SemaTemplate/array-to-pointer-decay.cpp
 SemaTemplate/atomics.cpp
+SemaTemplate/class-template-id.cpp
 SemaTemplate/class-template-noexcept.cpp
 SemaTemplate/concepts-GH53354.cpp
 SemaTemplate/concepts-GH86757.cpp
@@ -982,6 +1001,7 @@ SemaTemplate/implicit-instantiation-1.cpp
 SemaTemplate/instantiate-abbreviated-template.cpp
 SemaTemplate/instantiate-array.cpp
 SemaTemplate/instantiate-attr.cpp
+SemaTemplate/instantiate-call.cpp
 SemaTemplate/instantiate-case.cpp
 SemaTemplate/instantiate-decl-dtor.cpp
 SemaTemplate/instantiate-decl-init.cpp
@@ -1005,6 +1025,7 @@ SemaTemplate/instantiate-typedef.cpp
 SemaTemplate/instantiation-default-3.cpp
 SemaTemplate/instantiation-depth-default.cpp
 SemaTemplate/issue150.cpp
+SemaTemplate/member-access-ambig.cpp
 SemaTemplate/member-access-expr.cpp
 SemaTemplate/member-function-template.cpp
 SemaTemplate/member-initializers.cpp
@@ -1025,12 +1046,14 @@ SemaTemplate/recovery-crash-cxx20.cpp
 SemaTemplate/recursive-template-instantiation.cpp
 SemaTemplate/sugar-crashes.cpp
 SemaTemplate/temp-param-subst-linear.cpp
+SemaTemplate/temp_arg.cpp
 SemaTemplate/temp_arg_pack.cpp
 SemaTemplate/temp_class_order.cpp
 SemaTemplate/temp_explicit_cxx0x.cpp
 SemaTemplate/temp_func_order.cpp
 SemaTemplate/template-args-deduction-aggregates.cpp
 SemaTemplate/template-class-traits.cpp
+SemaTemplate/template-decl-fail.cpp
 SemaTemplate/template-friend-definition-in-template.cpp
 SemaTemplate/trailing-return-short-circuit.cpp
 SemaTemplate/typename-specifier-2.cpp

@@ -815,13 +815,32 @@ DIRECTIVE = re.compile(r"\b([\w-]+?)-(error|warning|note|remark)(-re)?(?:@([+-]?
 CHECKED = ("error", "warning")  # notes and wording are not compared yet
 
 
+# A comment, or what may hold "//" and is none: a raw string, a string, a number with digit separators, a character.
+COMMENT_OR_LITERAL = re.compile(r'R"([^()\\\s]{0,16})\(.*?\)\1"|(//(?:[^\n]*\\[ \t\r]*\n)*[^\n]*|/\*.*?(?:\*/|\Z))'
+                                r'|"(?:\\.|[^"\\\n])*"|\b\d[\w\'.]*|\'(?:\\.|[^\'\\\n])*\'', re.S)
+
+
+def comment_lines(text):
+    """{line: the first line of its comment} for the later lines of a comment that a backslash at a line's end runs through.
+    clang joins those lines before it reads the directives, and every one of them counts as given on the first."""
+    found = {}
+    for m in COMMENT_OR_LITERAL.finditer(text):
+        comment = m.group(2)
+        if comment and re.search(r"\\[ \t\r]*\n", comment):
+            first = text.count("\n", 0, m.start()) + 1
+            found.update((line, first) for line in range(first + 1, first + comment.count("\n") + 1))
+    return found
+
+
 def expected_diagnostics(text, prefixes, skipped=frozenset()):
     """({(severity, line of the main file): count}, whether some are expected in another file or anywhere).
     `skipped`: the lines of blocks this run does not compile, whose comments clang does not read."""
     found, elsewhere = collections.Counter(), False
+    joined = comment_lines(text)
     for number, line in enumerate(text.splitlines(), 1):
         if number in skipped:
             continue
+        number = joined.get(number, number)
         for m in DIRECTIVE.finditer(line):
             if m.group(1) not in prefixes or m.group(2) not in CHECKED:
                 continue
@@ -840,12 +859,13 @@ def expected_diagnostics(text, prefixes, skipped=frozenset()):
 def labelled_diagnostics(text, prefixes):
     """{(severity, line of the main file)} of what is expected at a label, "expected-error@#CALL {{...}}", which stands in a comment on
     the line it is given on. One of these is not missed where we do not give it, but it is not unexpected where we do."""
-    labels = {m.group(1): number for number, line in enumerate(text.splitlines(), 1) for m in re.finditer(r"//.*?(?<!@)#([\w.-]+)", line)}
+    joined = comment_lines(text)
+    labels = {m.group(1): joined.get(number, number) for number, line in enumerate(text.splitlines(), 1) for m in re.finditer(r"//.*?(?<!@)#([\w.-]+)", line)}
     found = {(m.group(2), labels[m.group(3)]) for m in re.finditer(r"([\w-]+?)-(error|warning)(?:-re)?@#([\w.-]+)", text)
              if m.group(1) in prefixes and m.group(3) in labels}
     # "expected-error 0-1 {{...}}": may be given here, and need not be.
     for number, line in enumerate(text.splitlines(), 1):
-        found.update((m.group(2), number) for m in re.finditer(r"\b([\w-]+?)-(error|warning)(?:-re)?\s+0-\d+\s*\{\{", line) if m.group(1) in prefixes)
+        found.update((m.group(2), joined.get(number, number)) for m in re.finditer(r"\b([\w-]+?)-(error|warning)(?:-re)?\s+0-\d+\s*\{\{", line) if m.group(1) in prefixes)
     return found
 
 

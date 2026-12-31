@@ -35595,7 +35595,10 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
     auto spelled = [&](QualType one, QualType plain) {
         if (one == 0 || is_unresolved(s, one)) return plain;
         const QualType whole = canonical(s, one);
-        if ((whole & kQualConst) && canonical_type(s, whole).kind == TypeKind::Pointer) return plain;
+        if ((whole & kQualConst) && canonical_type(s, whole).kind == TypeKind::Pointer) {
+            // (By its own names still, "I *" of "I a[]".)
+            return canonical(s, one & ~u32{kQualConst}) == plain ? one & ~u32{kQualConst} : plain;
+        }
         char as_one[kPrintedType];  // plain-data-ok: filled up to `len`
         char as_plain[kPrintedType];  // plain-data-ok: filled up to `len`
         const u32 len = sema_print_type_cxx(s, one, as_one, sizeof(as_one));
@@ -35665,7 +35668,7 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
         if (placeholder.len != 0) {
             put(placeholder);
         } else {
-            put_type(conversion ? canonical(s, conversion_target(s, fn, 0)) : as_spelled ? spelled(written.a, ft.a) : ft.a);
+            put_type(conversion ? spelled(conversion_target(s, fn, 0), canonical(s, conversion_target(s, fn, 0))) : as_spelled ? spelled(written.a, ft.a) : ft.a);
         }
         const char last = arena->pos != start ? static_cast<char>(arena->base[arena->pos - 1]) : 0;
         if (result_why == Why::Decltype) put(str_lit("(auto)"));

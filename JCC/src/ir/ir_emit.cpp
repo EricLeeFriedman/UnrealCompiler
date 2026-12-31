@@ -36941,6 +36941,8 @@ static void emit_variable_here(Module* m, u32 var) {
         const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
         for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
             if (x == var || p->decls.data[x].kind != DeclKind::Var || p->decls.data[x].scope != d.scope) continue;
+            // (An "extern int a[3];" after it gives it no bound, as clang has it.)
+            if (p->decls.data[x].tok > d.tok && p->decls.data[x].init == 0 && says_extern(s, x)) continue;
             const QualType declared = decl_type(s, x, 0);
             if (p->decls.data[x].init != 0 || (declared != 0 && !is_unresolved(s, declared) && !(canonical_type(s, declared).flags & kTypeIncomplete))) return;
         }

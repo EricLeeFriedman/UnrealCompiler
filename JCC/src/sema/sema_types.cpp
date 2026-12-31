@@ -790,6 +790,13 @@ u64 sema_third_warning_bit(DiagCode code) {
     switch (code) {
         case DiagCode::FloatPrecision: return kThirdFloatPrecision;
         case DiagCode::FloatToInteger: return kThirdFloatToInt;
+        case DiagCode::VariableArrayExtension: return kThirdVlaExtension;
+        case DiagCode::LibraryRedeclared: return kThirdLibraryRedeclaration;
+        case DiagCode::StringPlusChar: return kThirdStringPlusChar;
+        case DiagCode::MissingPrototype: return kThirdMissingPrototypes;
+        case DiagCode::ShadowedField: return kThirdShadowField;
+        case DiagCode::ArrayCompare: return kThirdArrayCompare;
+        case DiagCode::ArrayParameter: return kThirdArrayParameter;
         case DiagCode::IntegerPrecision: return kThirdIntPrecision;
         case DiagCode::Shorten64: return kThirdShorten;
         case DiagCode::IntToFloat: return kThirdIntToFloat;
@@ -833,6 +840,7 @@ u64 sema_warning_bit(DiagCode code) {
         case DiagCode::ZeroDivisor: return kWarnDivisionByZero;
         case DiagCode::ShiftPastWidth: return kWarnShiftCountOverflow;
         case DiagCode::StringPlusInt: return kWarnStringPlusInt;
+        case DiagCode::ClassOnlyAttribute: return kWarnIgnoredAttributes;
         case DiagCode::EmptyBody: return kWarnEmptyBody;
         case DiagCode::UnreachableCode: return kWarnUnreachableCode;
         case DiagCode::UnreachableJump: return kWarnUnreachableJump;
@@ -1259,6 +1267,12 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::OverloadedVirtual: return "a function that hides a virtual function of a base";
         case DiagCode::ZeroDivisor: return "division by zero";
         case DiagCode::ShiftPastWidth: return "a shift by at least the width of the type";
+        case DiagCode::StringPlusChar: return "adding a character to a pointer to characters does not append to the text";
+        case DiagCode::MissingPrototype: return "this function is defined with no declaration before it: make it \"static\" if no other file calls it";
+        case DiagCode::ShadowedField: return "this member has the name of one the class inherits";
+        case DiagCode::ArrayCompare: return "comparing two arrays compares where they are, which C++20 deprecates: write \"+\" before them to say so";
+        case DiagCode::ArrayParameter: return "this parameter's array bound is not the one the declaration before wrote";
+        case DiagCode::ClassOnlyAttribute: return "this attribute only applies to classes, and is ignored";
         case DiagCode::StringPlusInt: return "adding a number to a string literal does not append to it";
         case DiagCode::UnreachableCode: return "this is never reached";
         case DiagCode::UnreachableJump: return "a \"break\" or \"return\" that is never reached";
@@ -1304,6 +1318,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::TypedefNoName: return "this typedef names nothing";
         case DiagCode::ConstantNotExact: return "this constant changes value as a floating number";
         case DiagCode::FloatPrecision: return "this conversion loses floating-point precision";
+        case DiagCode::VariableArrayExtension: return "an array whose length is not known before the program runs is not standard C++";
+        case DiagCode::LibraryRedeclared: return "this declares a function of the C library with another type than the library's";
         case DiagCode::FloatToInteger: return "this conversion turns a floating-point number into an integer";
         case DiagCode::IntegerPrecision: return "this conversion loses integer precision";
         case DiagCode::Shorten64: return "this conversion loses the upper half of a 64-bit integer";
@@ -1457,6 +1473,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ShadowedMember: return "this declaration hides a member of the class";
         case DiagCode::ShadowedGlobal: return "this declaration hides a variable of a namespace";
         case DiagCode::UnusedButSetParameter: return "a parameter is given values that are never read";
+        case DiagCode::BuiltinArgument: return "a function of the compiler's own cannot take these arguments";
+        case DiagCode::ArrayTooLarge: return "the array is too large for any address space";
+        case DiagCode::CStorageAtFileScope: return "this storage class is not for a variable outside a function";
+        case DiagCode::CAtomicType: return "\"_Atomic\" is not for an array, a function or a qualified type";
         case DiagCode::DefaultedDeleted: return "written \"= default\", it is deleted for what a member or base cannot do";
         case DiagCode::MismatchedTags: return "written \"class\" where the class is \"struct\", or the other way round";
         case DiagCode::VexingParse: return "this declares a function, not a variable";
@@ -1540,6 +1560,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::TemplateTemplateWithoutParams: return "a template template parameter needs parameters of its own";
         case DiagCode::SpecializationInFriend: return "a friend declaration cannot be or define a specialization";
         case DiagCode::QualifiedUnnamedBitField: return "an unnamed bit-field cannot be const or volatile";
+        case DiagCode::FriendTemplateDefault: return "a friend template that is not defined here takes no default argument";
         case DiagCode::ReferenceToReference: return "a reference to a reference is declared";
         case DiagCode::AutoInOwnInitializer: return "a variable declared \"auto\" is used in its own initializer";
         case DiagCode::JumpIntoHandler: return "a jump into a try block or a handler";
@@ -1585,6 +1606,9 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NoreturnNotFunction: return "'noreturn' can only be written on a function";
         case DiagCode::NoreturnNotFirst: return "a function declared 'noreturn' must say so on its first declaration";
         case DiagCode::FallthroughOutsideSwitch: return "'fallthrough' is only allowed inside a switch";
+        case DiagCode::AttributeNotOfDeclaration: return "this attribute cannot be applied where it is written";
+        case DiagCode::BuiltinRedeclared: return "a name of the compiler's own is declared again";
+        case DiagCode::FlexibleArrayInitialized: return "a flexible array member cannot be initialized here";
         case DiagCode::FallthroughOnDeclaration: return "'fallthrough' is written on an empty statement, not on a declaration";
         case DiagCode::AttributeBeforeFriend: return "an attribute list cannot stand before 'friend' unless the friend is defined";
         case DiagCode::AlignasCannotBeWritten: return "'alignas' cannot be written on an enumeration, a typedef, a function, a parameter, a handler's variable or a bit-field";

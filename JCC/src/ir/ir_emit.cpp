@@ -24884,7 +24884,8 @@ static Val statement_expr(Emit* e, u32 node) {
     e->jumped[e->jumped_count++] = from;
     for (u32 child = p->nodes.data[block].first; child != 0 && child != last; child = p->nodes.data[child].next) {
         // ("({ ...; again: x; })": the labels before the value, then the value below.)
-        const bool labeled = last != 0 && p->nodes.data[child].next == 0;
+        const u32 next = p->nodes.data[child].next;
+        const bool labeled = last != 0 && p->nodes.data[child].kind == NodeKind::Label && (next == 0 || p->nodes.data[next].kind == NodeKind::Null);
         if (!labeled) statement(e, child);
         for (u32 at = child; labeled && at != last && e->why == nullptr; at = p->nodes.data[at].last) {
             Node label = p->nodes.data[at];

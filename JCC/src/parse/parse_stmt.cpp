@@ -324,7 +324,7 @@ bool parse_compound_statement(Parser* p) {
                     const PpToken& word = p->toks.data[i];
                     if (word.kind == Tok::LBrace) ++depth;
                     if (word.kind == Tok::RBrace) --depth;
-                    if (word.kind == Tok::Identifier) p->pragma_unused.push(word.ident);
+                    if (word.kind == Tok::Identifier) p->pragma_unused.push(PragmaUnused{word.ident, PragmaUnused::kAnywhere});
                 }
                 ++groups;
                 continue;
@@ -734,7 +734,7 @@ bool parse_statement(Parser* p) {
                 if (!skip_exists_group(p, condition, nothing)) return false;
                 // (The names in a group that is not read may be uses: no warning says one of them is unused.)
                 for (u32 i = condition; !nothing && i < p->pos; ++i) {
-                    if (p->toks.data[i].kind == Tok::Identifier) p->pragma_unused.push(p->toks.data[i].ident);
+                    if (p->toks.data[i].kind == Tok::Identifier) p->pragma_unused.push(PragmaUnused{p->toks.data[i].ident, PragmaUnused::kAnywhere});
                 }
                 return true;
             }

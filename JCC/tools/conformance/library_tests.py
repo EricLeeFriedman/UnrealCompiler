@@ -121,6 +121,8 @@ def main():
     parser.add_argument("--cache", default="library-cache")
     args = parser.parse_args()
     jcc, clang_cl, cache = (os.path.abspath(p) for p in (args.jcc, args.clang_cl, args.cache))
+    with open(os.path.join(os.path.dirname(jcc), "jcc.cfg"), "w") as f:
+        f.write(f"real_compiler = {clang_cl}\nfrontend = 1\n")
     lines = ["| Library | Program | Level | Result |", "| --- | --- | --- | --- |"]
     details = []
     for library in [args.only] if args.only else sorted(LIBRARIES):

@@ -16979,9 +16979,14 @@ static Val wide_overflow(Emit* e, char which, const u32* args, const Scalar* giv
     const Str changed = temp_name(e);
     v.text = temp_name(e);
     putf(e->out, "  %.*s = trunc i128 %.*s to %s\n", S(cut), S(exact), ty);
-    putf(e->out, "  %.*s = %s %s %.*s to i128\n", S(back), to.is_signed ? "sext" : "zext", ty, S(cut));
-    // (Of unsigned ones no result is below zero: what the sign's bits would make it is another number.)
-    putf(e->out, "  %.*s = icmp ne i128 %.*s, %.*s\n", S(changed), S(back), S(exact));
+    if (all_unsigned && to.is_signed) {
+        // (No result of unsigned ones is below zero: all 128 bits set are a large number, not the -1 they are cut to.)
+        putf(e->out, "  %.*s = lshr i128 %.*s, %u\n", S(back), S(exact), to.bits - 1u);
+        putf(e->out, "  %.*s = icmp ne i128 %.*s, 0\n", S(changed), S(back));
+    } else {
+        putf(e->out, "  %.*s = %s %s %.*s to i128\n", S(back), to.is_signed ? "sext" : "zext", ty, S(cut));
+        putf(e->out, "  %.*s = icmp ne i128 %.*s, %.*s\n", S(changed), S(back), S(exact));
+    }
     putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(cut), S(out.text), scalar_align(to));
     putf(e->out, "  %.*s = or i1 %.*s, %.*s\n", S(v.text), S(over), S(changed));
     return v;
@@ -27938,25 +27943,6 @@ static bool has_effects(const Parser* p, u32 node, u32 depth) {
     return false;
 }
 
-// C's parameters declared as variable-length arrays, "int b[a++]": each bound that changes
-// something is evaluated when the function is entered, after the parameters are given their
-// values, as C11 6.9.1/10 has it (the parameter itself is a pointer).
-void params_variable_bounds(Emit* e, const u32* params, u32 count) {
-    Sema* s = e->s;
-    const Parser* p = s->p;
-    for (u32 i = 0; i < count && e->why == nullptr; ++i) {
-        const DeclSyntax* sx = syntax_or_null(s, params[i]);
-        if (sx == nullptr) continue;
-        for (u32 tok = sx->spec_first; tok < sx->decl_end && e->why == nullptr; ++tok) {
-            if (!tok_is(s, tok, Tok::LSquare)) continue;
-            const u32* bound = p->bounds.find(tok);
-            if (bound == nullptr || *bound == 0 || !has_effects(p, *bound, 0)) continue;
-            (void)expr(e, *bound);
-            flush_temps(e);
-        }
-    }
-}
-
 // The count of the bound at `node`: as it was kept where its array was declared, or for a type written in a
 // parameter, "int (*)[width]", evaluated here.
 static Str bound_count(Emit* e, u32 node) {
@@ -27971,6 +27957,21 @@ static Str bound_count(Emit* e, u32 node) {
     return to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
 }
 
+// Evaluates the bound at `node` here and keeps it for variable_bytes, if it is not kept yet.
+static void keep_bound(Emit* e, u32 node) {
+    for (u32 i = 0; i < e->variable_count; ++i) {
+        if (e->variable_bounds[i] == node) return;
+    }
+    const Str count = bound_count(e, node);
+    if (e->why != nullptr) return;
+    if (e->variable_count >= 128) {
+        fail(e, "too many variable-length array bounds");
+        return;
+    }
+    e->variable_bounds[e->variable_count] = node;
+    e->variable_counts[e->variable_count++] = count;
+}
+
 // The variable bounds of `type`'s array levels, outermost first, each evaluated here and kept for
 // variable_bytes. One already kept (a typedef's, when what is declared by it is made) is not again.
 static void evaluate_bounds(Emit* e, QualType type) {
@@ -27978,23 +27979,58 @@ static void evaluate_bounds(Emit* e, QualType type) {
     for (QualType level = type; contains_variable_array(s, level) && e->why == nullptr; level = canonical_type(s, level).a) {
         const Type lc = canonical_type(s, level);
         if (!(lc.flags & kTypeVariable)) continue;
-        bool kept = false;
-        for (u32 i = 0; i < e->variable_count; ++i) kept = kept || e->variable_bounds[i] == lc.b;
-        if (kept) continue;
-        Val bound = rvalue(e, lc.b);
-        if (e->why != nullptr) return;
-        if (bound.scalar.kind != kInt) {
-            fail(e, "a variable-length array whose bound is not an integer");
-            return;
+        keep_bound(e, lc.b);
+    }
+}
+
+// The variable bounds of what `type` points to, "int (*p)[n]", each evaluated here, once, as clang does where a pointer, a
+// typedef of one or a parameter is declared: "n" may have another value by the time the pointer is moved.
+static void evaluate_pointed_bounds(Emit* e, QualType type) {
+    Sema* s = e->s;
+    for (u32 depth = 0; depth < 16 && e->why == nullptr; ++depth) {
+        const Type c = canonical_type(s, type);
+        if (c.kind != TypeKind::Pointer && c.kind != TypeKind::Array) return;
+        if (c.kind == TypeKind::Pointer && contains_variable_array(s, c.a)) evaluate_bounds(e, c.a);
+        type = c.a;
+    }
+}
+
+// Whether the bound at `node` is one of what `type` points to.
+static bool points_to_bound(Sema* s, QualType type, u32 node) {
+    bool pointed = false;
+    for (u32 depth = 0; depth < 16; ++depth) {
+        const Type c = canonical_type(s, type);
+        if (c.kind != TypeKind::Pointer && c.kind != TypeKind::Array) return false;
+        if (pointed && (c.flags & kTypeVariable) && c.kind == TypeKind::Array && c.b == node) return true;
+        pointed = pointed || c.kind == TypeKind::Pointer;
+        type = c.a;
+    }
+    return false;
+}
+
+// C's parameters declared as variable-length arrays, "int b[a++]": each bound that changes
+// something is evaluated when the function is entered, after the parameters are given their
+// values, as C11 6.9.1/10 has it (the parameter itself is a pointer). So is each bound of what one points
+// to, "int p[][n]", which is kept.
+void params_variable_bounds(Emit* e, const u32* params, u32 count) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    for (u32 i = 0; i < count && e->why == nullptr; ++i) {
+        const DeclSyntax* sx = syntax_or_null(s, params[i]);
+        if (sx == nullptr) continue;
+        const QualType type = decl_type(s, params[i], e->inst);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        for (u32 tok = sx->spec_first; tok < sx->decl_end && e->why == nullptr; ++tok) {
+            if (!tok_is(s, tok, Tok::LSquare)) continue;
+            const u32* bound = p->bounds.find(tok);
+            if (bound == nullptr || *bound == 0) continue;
+            if (points_to_bound(s, type, *bound)) {
+                keep_bound(e, *bound);
+            } else if (has_effects(p, *bound, 0)) {
+                (void)expr(e, *bound);
+            }
+            flush_temps(e);
         }
-        Str count = to_scalar(e, bound, Scalar{kInt, 64, bound.scalar.is_signed}, false);
-        if (e->why != nullptr) return;
-        if (e->variable_count >= 128) {
-            fail(e, "too many variable-length array bounds");
-            return;
-        }
-        e->variable_bounds[e->variable_count] = lc.b;
-        e->variable_counts[e->variable_count++] = count;
     }
 }
 
@@ -28477,6 +28513,9 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         // first, as the C++ runtime's guard functions arrange: the guard is 0 until then,
         // _Init_thread_header waits for another thread that is making it and says (-1) if
         // this one must, and _Init_thread_footer marks it made.
+        const QualType pointer = p->lang_c ? declared_type(e, decl) : 0;
+        if (pointer != 0 && !is_unresolved(s, pointer)) evaluate_pointed_bounds(e, pointer);
+        if (e->why != nullptr) return;
         Str guard = {};
         u32 bit = 0;
         bool bytes_made = false;
@@ -28623,6 +28662,8 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         variable_array(e, decl, type);
         return;
     }
+    evaluate_pointed_bounds(e, type);
+    if (e->why != nullptr) return;
     if (canonical_type(s, type).kind == TypeKind::Closure) {
         // "auto f = [...] { ... };": the closure, whose bytes are what it captures.
         u32 size = 0;
@@ -29849,8 +29890,9 @@ void declaration_statement(Emit* e, const Node& n) {
                 // "typedef int c[i + 2];", "typedef int T[1][i];": each bound evaluated here, once, for
                 // "sizeof (c)" and for what is declared by the name.
                 QualType named = decl_type(e->s, decl, e->inst);
-                if (named == 0 || is_unresolved(e->s, named) || !contains_variable_array(e->s, named)) break;
+                if (named == 0 || is_unresolved(e->s, named)) break;
                 evaluate_bounds(e, named);
+                evaluate_pointed_bounds(e, named);
                 flush_temps(e);
                 break;
             }
@@ -32214,6 +32256,24 @@ bool size_with_closures(Emit* e, QualType type, u64* size, u32* align) {
     return closures_in_args(e, type, 0) && sema_size_align(s, type, size, align, &why);
 }
 
+// The lambdas with captures that a call in the tree at `node` is given, "make([x](int) {...})",
+// each laid out. A return type may ask how large such a closure is, or whether it is empty, and
+// what is worked out without knowing is kept: so this is done before the call is typed.
+static void prepare_lambda_arguments(Emit* e, u32 node, u32 depth) {
+    const Parser* p = e->s->p;
+    if (node == 0 || depth > kTreeDepth || e->why != nullptr) return;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Lambda) return;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        u32 given = child;
+        while (p->nodes.data[given].kind == NodeKind::Paren) given = p->nodes.data[given].first;
+        if (n.kind == NodeKind::Call && child != n.first && p->nodes.data[given].kind == NodeKind::Lambda && !lambda_captures_nothing(e->s, given)) {
+            prepare_lambdas(e, given, 0);
+        }
+        prepare_lambda_arguments(e, child, depth + 1);
+    }
+}
+
 void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
     if (e->why != nullptr || node == 0) return;
     if (depth > kTreeDepth) {
@@ -32224,6 +32284,7 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Lambda || n.kind == NodeKind::SehFinally) return;  // its body's variables are its own function's
+    if (n.kind == NodeKind::Call) prepare_lambda_arguments(e, node, 0);
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
             const Decl& d = p->decls.data[decl];
@@ -32249,6 +32310,8 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
                 continue;
             }
             e->at_tok = d.tok;  // (where a failure here is said to be)
+            prepare_lambda_arguments(e, d.init, 0);
+            if (e->why != nullptr) return;
             QualType type = declared_type(e, decl);
             if (type == 0 || is_unresolved(s, type)) {
                 fail(e, "a local variable with no type");

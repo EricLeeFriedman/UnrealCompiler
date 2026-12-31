@@ -812,6 +812,10 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         if (base & kClassReferenceOrConst) facts |= kClassDeletedDefault;
         // (One no constructor of which takes no arguments, as a member of such a class: implicit_default_by_members says.)
         if ((base & kClassUserCtor) && !(base & kClassDefaultCtor)) facts |= kClassDeletedDefault | kClassNonTrivialDefault;
+        // (Or its private one, "class B { B() = default; };", or two that nothing tells apart.)
+        const Entity base_class = {bases[i].decl, bases[i].inst};
+        if ((base & kClassDefaultCtor) && (default_hidden(s, base_class, def, true) || default_ambiguous(s, base_class)))
+            facts |= kClassDeletedDefault;
         // A base's private destructor deletes the class's own, unless the base befriends it.
         if (base & kClassPrivateDtor) {
             u32 base_def = 0;
@@ -4104,7 +4108,8 @@ static Answer implicit_default_by_members_walk(Sema* s, u32 decl, u32 inst, Why*
         QualType ended = type;
         while (ended != 0 && !is_unresolved(s, ended) && canonical_type(s, ended).kind == TypeKind::Array) ended = canonical_type(s, ended).a;
         if (ended != 0 && !is_unresolved(s, ended) && class_end_barred(s, ended, def)) return Answer::No;
-        // (Of a union with an initializer that member alone is made: MSVC's std::basic_format_arg.)
+        // (Of a union with an initializer that member alone is made: MSVC's std::basic_format_arg. Clang 20 has one of a class that nothing
+        // makes from no arguments delete it all the same, later ones follow CWG 2084 as we do: the <format> of MSVC 14.52 needs it.)
         if (member.init != 0 || some_given) continue;
         if (type == 0 || is_unresolved(s, type)) {
             result = Answer::Unknown;
@@ -4139,15 +4144,18 @@ static bool default_hidden(Sema* s, Entity cls, u32 user, bool as_base) {
     bool hidden = false;
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& member = p->decls.data[c];
-        // (A constructor template may be the one that is called.)
-        if (member.kind == DeclKind::FunctionTemplate && member.name == kNameConstructor) return false;
-        if (member.kind != DeclKind::Function || member.name != kNameConstructor || (member.flags & kDeclFriend)) continue;
+        const bool is_template = member.kind == DeclKind::FunctionTemplate;
+        if ((member.kind != DeclKind::Function && !is_template) || member.name != kNameConstructor || (member.flags & kDeclFriend)) continue;
+        if (is_template && member.target == 0) return false;
         bool takes = false;
-        for (u32 param = member.first_child; param != 0 && !takes; param = p->decls.data[param].next) {
+        for (u32 param = is_template ? p->decls.data[member.target].first_child : member.first_child; param != 0 && !takes;
+             param = p->decls.data[param].next) {
             const Decl& taken = p->decls.data[param];
             takes = taken.kind == DeclKind::Param && taken.init == 0 && !(taken.flags & kDeclPack);
         }
         if (takes) continue;
+        // (A constructor template that takes nothing may be the one that is called.)
+        if (is_template) return false;
         const u32 access = member.reserved & kDeclAccessMask;
         if ((access != kDeclPrivate && (access != kDeclProtected || as_base)) || has_trailing_requires(s, c)) return false;
         hidden = true;

@@ -21,6 +21,8 @@ L0:
   %v39 = alloca i8, align 1
   %v40 = alloca i64, align 8
   %v41 = alloca i64, align 8
+  %v42 = alloca i128, align 16
+  %v43 = alloca i8, align 1
   %t0 = sext i32 240 to i64
   store i64 %t0, ptr %v26, align 8
   %t1 = load atomic volatile i64, ptr %v26 acquire, align 8
@@ -260,9 +262,46 @@ L2:
   %t199 = srem i32 %t198, 7
   %t200 = add nsw i32 %t197, %t199
   store i32 %t200, ptr %v27, align 4
-  %t201 = load i32, ptr %v27, align 4
-  %t202 = and i32 %t201, 16777215
-  ret i32 %t202
+  %t201 = sext i32 0 to i128
+  %t202 = xor i128 %t201, -1
+  store i128 %t202, ptr %v42, align 16
+  %t203 = load i32, ptr %v27, align 4
+  %t204 = mul nsw i32 %t203, 3
+  %t205 = load volatile i128, ptr %v42, align 16
+  %t206 = zext i32 0 to i128
+  %t207 = call { i128, i1 } @llvm.uadd.with.overflow.i128(i128 %t205, i128 %t206)
+  %t208 = extractvalue { i128, i1 } %t207, 0
+  %t209 = extractvalue { i128, i1 } %t207, 1
+  %t210 = trunc i128 %t208 to i8
+  %t211 = lshr i128 %t208, 7
+  %t212 = icmp ne i128 %t211, 0
+  store i8 %t210, ptr %v43, align 1
+  %t213 = or i1 %t209, %t212
+  %t214 = zext i1 %t213 to i32
+  %t215 = add nsw i32 %t204, %t214
+  %t216 = load volatile i128, ptr %v42, align 16
+  %t217 = zext i32 1 to i128
+  %t218 = call { i128, i1 } @llvm.umul.with.overflow.i128(i128 %t216, i128 %t217)
+  %t219 = extractvalue { i128, i1 } %t218, 0
+  %t220 = extractvalue { i128, i1 } %t218, 1
+  %t221 = trunc i128 %t219 to i8
+  %t222 = lshr i128 %t219, 7
+  %t223 = icmp ne i128 %t222, 0
+  store i8 %t221, ptr %v36, align 1
+  %t224 = or i1 %t220, %t223
+  %t225 = zext i1 %t224 to i32
+  %t226 = mul nsw i32 %t225, 2
+  %t227 = add nsw i32 %t215, %t226
+  %t228 = load i8, ptr %v43, align 1
+  %t229 = sext i8 %t228 to i32
+  %t230 = add nsw i32 %t227, %t229
+  %t231 = load i8, ptr %v36, align 1
+  %t232 = sext i8 %t231 to i32
+  %t233 = add nsw i32 %t230, %t232
+  store i32 %t233, ptr %v27, align 4
+  %t234 = load i32, ptr %v27, align 4
+  %t235 = and i32 %t234, 16777215
+  ret i32 %t235
 }
 
 define linkonce_odr dso_local i32 @"?carried@@YAIII@Z"(i32 %a0, i32 %a1) comdat {
@@ -306,6 +345,10 @@ declare i32 @llvm.ctlz.i32(i32, i1)
 declare i8 @llvm.fshl.i8(i8, i8, i8)
 
 declare { i128, i1 } @llvm.sadd.with.overflow.i128(i128, i128)
+
+declare { i128, i1 } @llvm.uadd.with.overflow.i128(i128, i128)
+
+declare { i128, i1 } @llvm.umul.with.overflow.i128(i128, i128)
 
 declare { i32, i1 } @llvm.uadd.with.overflow.i32(i32, i32)
 

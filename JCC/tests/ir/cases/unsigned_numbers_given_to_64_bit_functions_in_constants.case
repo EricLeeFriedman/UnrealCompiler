@@ -1,0 +1,11 @@
+// An unsigned number of 32 bits given to a built-in function of 64: in a constant too it is not below zero.
+constexpr unsigned half = 0x80000000u;
+constexpr unsigned long long right = __builtin_rotateright64(half, 8);
+constexpr int ones = __builtin_popcountll(0xffffffffu);
+constexpr int zeros = __builtin_clzll(half);
+constexpr int all = __builtin_popcountll(-1);
+constexpr unsigned long long bytes = __builtin_bswap64(half);
+constexpr long long most = __builtin_llabs(0xffffffffu);
+int run() {
+    return static_cast<int>(right >> 16) + ones * 100 + zeros * 10 + all + static_cast<int>(most >> 28) + static_cast<int>(bytes >> 32);
+}

@@ -176,7 +176,7 @@ L0:
   ret i32 %t6
 }
 
-define internal i32 @"lambda.1"(ptr %closure) {
+define internal i32 @"lambda.2"(ptr %closure) {
 L0:
   %v151 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -186,7 +186,7 @@ L0:
   ret i32 %t1
 }
 
-define internal i32 @"lambda.2"(ptr %closure) {
+define internal i32 @"lambda.1"(ptr %closure) {
 L0:
   %v150 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -746,9 +746,9 @@ L0:
   store i32 %a0, ptr %v103, align 4
   store i32 %a1, ptr %v104, align 4
   store i32 %a2, ptr %v105, align 4
-  %t0 = call i32 @"lambda.2"(ptr %v103)
+  %t0 = call i32 @"lambda.1"(ptr %v103)
   %t1 = mul nsw i32 %t0, 100
-  %t2 = call i32 @"lambda.1"(ptr %v104)
+  %t2 = call i32 @"lambda.2"(ptr %v104)
   %t3 = mul nsw i32 %t2, 10
   %t4 = add nsw i32 %t1, %t3
   %t5 = load i32, ptr %v105, align 4

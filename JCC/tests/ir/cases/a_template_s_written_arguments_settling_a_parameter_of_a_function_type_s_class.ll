@@ -10,7 +10,7 @@ L0:
   ret i32 %t0
 }
 
-define internal void @"lambda.0"(ptr %closure, ptr %a0) {
+define internal void @"lambda.2"(ptr %closure, ptr %a0) {
 L0:
   %v84 = alloca ptr, align 8
   store ptr %a0, ptr %v84, align 8
@@ -25,7 +25,7 @@ L0:
   ret void
 }
 
-define internal void @"lambda.1"(ptr %closure, ptr %a0) {
+define internal void @"lambda.0"(ptr %closure, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v78 = alloca ptr, align 8
@@ -55,7 +55,7 @@ L0:
   ret void
 }
 
-define internal void @"lambda.2"(ptr %closure, ptr %a0) {
+define internal void @"lambda.3"(ptr %closure, ptr %a0) {
 L0:
   %v85 = alloca ptr, align 8
   store ptr %a0, ptr %v85, align 8
@@ -65,7 +65,7 @@ L0:
   ret void
 }
 
-define internal i32 @"lambda.3"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
 L0:
   %v78 = alloca ptr, align 8
   %v86 = alloca i32, align 4
@@ -258,7 +258,7 @@ L0:
   store ptr %a1, ptr %v90, align 8
   %t0 = load ptr, ptr %v24, align 8
   %t1 = load ptr, ptr %v90, align 8
-  call void @"lambda.0"(ptr %t0, ptr %t1)
+  call void @"lambda.2"(ptr %t0, ptr %t1)
   ret void
 }
 
@@ -272,7 +272,7 @@ L0:
   store ptr %a1, ptr %v90, align 8
   %t0 = load ptr, ptr %v24, align 8
   %t1 = load ptr, ptr %v90, align 8
-  call void @"lambda.1"(ptr %t0, ptr %t1)
+  call void @"lambda.0"(ptr %t0, ptr %t1)
   ret void
 }
 
@@ -316,7 +316,7 @@ L0:
   store ptr %a1, ptr %v90, align 8
   %t0 = load ptr, ptr %v24, align 8
   %t1 = load ptr, ptr %v90, align 8
-  call void @"lambda.2"(ptr %t0, ptr %t1)
+  call void @"lambda.3"(ptr %t0, ptr %t1)
   ret void
 }
 
@@ -330,7 +330,7 @@ L0:
   store i32 %a1, ptr %v90, align 4
   %t0 = load ptr, ptr %v24, align 8
   %t1 = load i32, ptr %v90, align 4
-  %t2 = call i32 @"lambda.3"(ptr %t0, i32 %t1)
+  %t2 = call i32 @"lambda.1"(ptr %t0, i32 %t1)
   ret i32 %t2
 }
 

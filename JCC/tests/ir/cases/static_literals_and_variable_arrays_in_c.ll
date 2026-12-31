@@ -181,24 +181,24 @@ L0:
   %t4 = call ptr @llvm.stacksave.p0()
   store ptr %t4, ptr %m0, align 8
   %v39 = alloca i8, i64 %t3, align 16
-  %t5 = mul i64 %t1, 4
-  %t6 = sext i32 3 to i64
-  %t7 = mul i64 %t6, %t5
-  %t8 = getelementptr inbounds i8, ptr %v39, i64 %t7
-  store ptr %t8, ptr %v40, align 8
-  %t9 = mul i64 %t1, 4
-  %t10 = sext i32 3 to i64
-  %t11 = mul i64 %t10, %t9
-  %t12 = getelementptr inbounds i8, ptr %v39, i64 %t11
-  %t13 = sext i32 0 to i64
-  %t14 = mul i64 %t13, 4
-  %t15 = getelementptr inbounds i8, ptr %t12, i64 %t14
-  store i32 2, ptr %t15, align 4
-  %t16 = load ptr, ptr %v40, align 8
-  %t17 = load i32, ptr %v37, align 4
-  %t18 = sext i32 %t17 to i64
-  %t19 = mul i64 %t18, 4
-  %t20 = ptrtoint ptr %t16 to i64
+  %t5 = load i32, ptr %v37, align 4
+  %t6 = sext i32 %t5 to i64
+  %t7 = mul i64 %t1, 4
+  %t8 = sext i32 3 to i64
+  %t9 = mul i64 %t8, %t7
+  %t10 = getelementptr inbounds i8, ptr %v39, i64 %t9
+  store ptr %t10, ptr %v40, align 8
+  %t11 = mul i64 %t1, 4
+  %t12 = sext i32 3 to i64
+  %t13 = mul i64 %t12, %t11
+  %t14 = getelementptr inbounds i8, ptr %v39, i64 %t13
+  %t15 = sext i32 0 to i64
+  %t16 = mul i64 %t15, 4
+  %t17 = getelementptr inbounds i8, ptr %t14, i64 %t16
+  store i32 2, ptr %t17, align 4
+  %t18 = load ptr, ptr %v40, align 8
+  %t19 = mul i64 %t6, 4
+  %t20 = ptrtoint ptr %t18 to i64
   %t21 = ptrtoint ptr %v39 to i64
   %t22 = sub i64 %t20, %t21
   %t23 = sdiv exact i64 %t22, %t19
@@ -210,34 +210,30 @@ L0:
   %t29 = getelementptr inbounds i8, ptr %v39, i64 %t28
   %t30 = load ptr, ptr %v40, align 8
   %t31 = sub nsw i32 0, 1
-  %t32 = load i32, ptr %v37, align 4
-  %t33 = sext i32 %t32 to i64
-  %t34 = mul i64 %t33, 4
-  %t35 = sext i32 %t31 to i64
-  %t36 = mul i64 %t35, %t34
-  %t37 = getelementptr inbounds i8, ptr %t30, i64 %t36
-  %t38 = mul i64 %t1, 4
-  %t39 = ptrtoint ptr %t29 to i64
-  %t40 = ptrtoint ptr %t37 to i64
-  %t41 = sub i64 %t39, %t40
-  %t42 = sdiv exact i64 %t41, %t38
-  %t43 = trunc i64 %t42 to i32
-  %t44 = add nsw i32 %t25, %t43
-  %t45 = load ptr, ptr %v40, align 8
-  %t46 = load i32, ptr %v37, align 4
-  %t47 = sext i32 %t46 to i64
-  %t48 = mul i64 %t47, 4
-  %t49 = sext i32 0 to i64
-  %t50 = mul i64 %t49, %t48
-  %t51 = getelementptr inbounds i8, ptr %t45, i64 %t50
-  %t52 = sext i32 0 to i64
-  %t53 = mul i64 %t52, 4
-  %t54 = getelementptr inbounds i8, ptr %t51, i64 %t53
-  %t55 = load i32, ptr %t54, align 4
-  %t56 = add nsw i32 %t44, %t55
-  %t57 = load ptr, ptr %m0, align 8
-  call void @llvm.stackrestore.p0(ptr %t57)
-  ret i32 %t56
+  %t32 = mul i64 %t6, 4
+  %t33 = sext i32 %t31 to i64
+  %t34 = mul i64 %t33, %t32
+  %t35 = getelementptr inbounds i8, ptr %t30, i64 %t34
+  %t36 = mul i64 %t1, 4
+  %t37 = ptrtoint ptr %t29 to i64
+  %t38 = ptrtoint ptr %t35 to i64
+  %t39 = sub i64 %t37, %t38
+  %t40 = sdiv exact i64 %t39, %t36
+  %t41 = trunc i64 %t40 to i32
+  %t42 = add nsw i32 %t25, %t41
+  %t43 = load ptr, ptr %v40, align 8
+  %t44 = mul i64 %t6, 4
+  %t45 = sext i32 0 to i64
+  %t46 = mul i64 %t45, %t44
+  %t47 = getelementptr inbounds i8, ptr %t43, i64 %t46
+  %t48 = sext i32 0 to i64
+  %t49 = mul i64 %t48, 4
+  %t50 = getelementptr inbounds i8, ptr %t47, i64 %t49
+  %t51 = load i32, ptr %t50, align 4
+  %t52 = add nsw i32 %t42, %t51
+  %t53 = load ptr, ptr %m0, align 8
+  call void @llvm.stackrestore.p0(ptr %t53)
+  ret i32 %t52
 }
 
 define internal i32 @"atomic"() {

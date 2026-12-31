@@ -46,5 +46,9 @@ int run() {
     volatile unsigned long long many = 5000000000ull;
     volatile long long less = -3000000000ll;
     h = h * 3 + __builtin_mul_overflow(many, less, &w) + (int)(w >> 60) + __builtin_mul_overflow(many, 2ll, &m) + m % 7;
+    // (All 128 bits set are a large number, not the -1 they are cut to.)
+    volatile unsigned __int128 all = ~(unsigned __int128)0;
+    signed char small;
+    h = h * 3 + __builtin_add_overflow(all, 0u, &small) + __builtin_mul_overflow(all, 1u, &c) * 2 + small + c;
     return h & 0xffffff;
 }

@@ -19948,6 +19948,10 @@ static bool is_std_ordering(Sema* s, QualType type) {
     const Decl& cd = p->decls.data[c.a];
     const Str name = cd.name != 0 && cd.name < kNameSpecial ? ident_text(s, cd.name) : Str{};
     const Decl* ns = cd.parent != 0 ? &p->decls.data[cd.parent] : nullptr;
+    // (libc++'s are in "std::__1", an inline namespace of a reserved name.)
+    while (ns != nullptr && ns->kind == DeclKind::Namespace && ns->parent != 0 && ns->name != 0 && ns->name < kNameSpecial && ident_text(s, ns->name).len > 2 && ident_text(s, ns->name).data[0] == '_' && ident_text(s, ns->name).data[1] == '_') {
+        ns = &p->decls.data[ns->parent];
+    }
     if (ns == nullptr || ns->kind != DeclKind::Namespace || ns->name == 0 || ns->name >= kNameSpecial || !str_eq(ident_text(s, ns->name), str_lit("std"))) return false;
     return str_eq(name, str_lit("strong_ordering")) || str_eq(name, str_lit("weak_ordering")) || str_eq(name, str_lit("partial_ordering"));
 }

@@ -1861,8 +1861,11 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 if (at_ident(p) && peek(p, 1).kind == Tok::ColonColon) {
                     // A qualifier the function itself gives a name, "using Base = Redeclarable<T>; Prev->Base::Common": for semantic
                     // analysis, which looks in the object's class first.
+                    // (And a template's parameter, "this->T::v" of a base T.)
                     const u32 found = lookup_unqualified(p, cur(p).ident);
-                    if (p->decls.data[found].kind == DeclKind::Typedef && (p->decls.data[found].flags & kDeclLocal)) p->tok_ref.data[p->pos] = found;
+                    const DeclKind kind = p->decls.data[found].kind;
+                    if ((kind == DeclKind::Typedef && (p->decls.data[found].flags & kDeclLocal)) || kind == DeclKind::TemplateTypeParam)
+                        p->tok_ref.data[p->pos] = found;
                 }
                 NameInfo n = {};
                 u32 saved_object = p->member_object;

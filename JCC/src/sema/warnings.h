@@ -218,8 +218,13 @@ enum : u64 {
     kThirdIntToFloat = u64{1} << 5,      // "float f = i;"
     kThirdVlaExtension = u64{1} << 6,    // "int a[n];" in C++
     kThirdLibraryRedeclaration = u64{1} << 7,  // C's "char memset(void);"
-    kThirdClangDefault = kThirdVlaExtension | kThirdLibraryRedeclaration,
+    kThirdStringPlusChar = u64{1} << 8,        // "s + 'c'"
+    kThirdMissingPrototypes = u64{1} << 9,     // "void f() {}" that nothing declared
+    kThirdShadowField = u64{1} << 10,          // a member named as an inherited one
+    kThirdArrayCompare = u64{1} << 11,         // "a == b" of two arrays
+    kThirdClangDefault = kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdArrayCompare,
     kThirdConversions = kThirdFloatToInt | kThirdFloatPrecision | kThirdIntPrecision | kThirdShorten | kThirdIntToFloat,  // what the walk of a body is asked for
+    kThirdWalked = kThirdConversions | (u64{1} << 8) | (u64{1} << 11),  // what a walk of the statements finds (bits 8 and 11: kThirdStringPlusChar, kThirdArrayCompare)
 };
 
 // The same of the third word: returns `third` with the flag applied.
@@ -229,9 +234,11 @@ inline u64 sema_apply_third_warning_flag(u64 third, Str flag) {
         u64 bits;
     };
     static const Named kNamed[] = {
-        {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdComment}, {"most", kThirdComment}, {"everything", kThirdComment | kThirdConversions | kThirdVlaExtension | kThirdLibraryRedeclaration},
+        {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdComment}, {"most", kThirdComment}, {"everything", kThirdComment | kThirdConversions | kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdMissingPrototypes | kThirdShadowField | kThirdArrayCompare},
         {"float-conversion", kThirdFloatToInt}, {"implicit-float-conversion", kThirdFloatPrecision | kThirdIntToFloat}, {"implicit-int-float-conversion", kThirdIntToFloat}, {"conversion", kThirdConversions}, {"implicit-int-conversion", kThirdIntPrecision | kThirdShorten}, {"shorten-64-to-32", kThirdShorten},
         {"incompatible-library-redeclaration", kThirdLibraryRedeclaration},
+        {"string-plus-char", kThirdStringPlusChar}, {"array-compare", kThirdArrayCompare},
+        {"missing-prototypes", kThirdMissingPrototypes}, {"shadow-field", kThirdShadowField}, {"shadow-all", kThirdShadowField},
         {"vla-cxx-extension", kThirdVlaExtension}, {"vla-extension", kThirdVlaExtension}, {"vla", kThirdVlaExtension},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return third;

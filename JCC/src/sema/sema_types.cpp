@@ -792,6 +792,10 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::FloatToInteger: return kThirdFloatToInt;
         case DiagCode::VariableArrayExtension: return kThirdVlaExtension;
         case DiagCode::LibraryRedeclared: return kThirdLibraryRedeclaration;
+        case DiagCode::StringPlusChar: return kThirdStringPlusChar;
+        case DiagCode::MissingPrototype: return kThirdMissingPrototypes;
+        case DiagCode::ShadowedField: return kThirdShadowField;
+        case DiagCode::ArrayCompare: return kThirdArrayCompare;
         case DiagCode::IntegerPrecision: return kThirdIntPrecision;
         case DiagCode::Shorten64: return kThirdShorten;
         case DiagCode::IntToFloat: return kThirdIntToFloat;
@@ -1261,6 +1265,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::OverloadedVirtual: return "a function that hides a virtual function of a base";
         case DiagCode::ZeroDivisor: return "division by zero";
         case DiagCode::ShiftPastWidth: return "a shift by at least the width of the type";
+        case DiagCode::StringPlusChar: return "adding a character to a pointer to characters does not append to the text";
+        case DiagCode::MissingPrototype: return "this function is defined with no declaration before it: make it \"static\" if no other file calls it";
+        case DiagCode::ShadowedField: return "this member has the name of one the class inherits";
+        case DiagCode::ArrayCompare: return "comparing two arrays compares where they are, which C++20 deprecates: write \"+\" before them to say so";
         case DiagCode::StringPlusInt: return "adding a number to a string literal does not append to it";
         case DiagCode::UnreachableCode: return "this is never reached";
         case DiagCode::UnreachableJump: return "a \"break\" or \"return\" that is never reached";
@@ -1594,6 +1602,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::NoreturnNotFunction: return "'noreturn' can only be written on a function";
         case DiagCode::NoreturnNotFirst: return "a function declared 'noreturn' must say so on its first declaration";
         case DiagCode::FallthroughOutsideSwitch: return "'fallthrough' is only allowed inside a switch";
+        case DiagCode::AttributeNotOfDeclaration: return "this attribute cannot be applied where it is written";
+        case DiagCode::BuiltinRedeclared: return "a name of the compiler's own is declared again";
         case DiagCode::FallthroughOnDeclaration: return "'fallthrough' is written on an empty statement, not on a declaration";
         case DiagCode::AttributeBeforeFriend: return "an attribute list cannot stand before 'friend' unless the friend is defined";
         case DiagCode::AlignasCannotBeWritten: return "'alignas' cannot be written on an enumeration, a typedef, a function, a parameter, a handler's variable or a bit-field";

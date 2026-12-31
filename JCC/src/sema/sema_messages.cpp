@@ -670,6 +670,10 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::ShiftPastWidth: return str_lit("shift-count-overflow");
         case DiagCode::ShiftCountNegative: return str_lit("shift-count-negative");
         case DiagCode::StringPlusInt: return str_lit("string-plus-int");
+        case DiagCode::StringPlusChar: return str_lit("string-plus-char");
+        case DiagCode::MissingPrototype: return str_lit("missing-prototypes");
+        case DiagCode::ShadowedField: return str_lit("shadow-field");
+        case DiagCode::ArrayCompare: return str_lit("array-compare");
         case DiagCode::EmptyBody: return str_lit("empty-body");
         case DiagCode::UnreachableCode: return str_lit("unreachable-code");
         case DiagCode::UnreachableJump: return str_lit("unreachable-code-aggressive");

@@ -20474,8 +20474,12 @@ static bool escalates(Sema* s, u32 node, Env env, u32 depth) {
             u32 fn = 0;
             u32 inst = 0;
             bool immediate = false;
-            if (n.kind == NodeKind::Call && n.first != 0) {
-                const QualType called = known_type(s, n.first, env);
+            u32 callee = n.kind == NodeKind::Call ? n.first : 0;
+            while (callee != 0 && p->nodes.data[callee].kind == NodeKind::Paren) callee = p->nodes.data[callee].first;
+            // (A member function that a pointer names has no type but in its call, "(x.*f)(a)", and is not asked for one.)
+            const Tok member = callee != 0 && p->nodes.data[callee].kind == NodeKind::Binary ? static_cast<Tok>(p->nodes.data[callee].op) : Tok::None;
+            if (callee != 0 && member != Tok::PeriodStar && member != Tok::ArrowStar) {
+                const QualType called = known_type(s, callee, env);
                 const Type c = called != 0 ? canonical_type(s, called) : Type{};
                 immediate = c.kind == TypeKind::Closure && is_immediate_lambda(s, c.a, c.d);
             }

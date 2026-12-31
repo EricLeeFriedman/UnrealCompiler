@@ -1,0 +1,35 @@
+// What noexcept says of a defaulted operator<=>, the parts' comparisons and what is made of their results, and of a
+// delete expression.
+namespace std { struct strong_ordering { int n; constexpr operator int() const { return n; } static const strong_ordering less, equal, greater, equivalent; friend constexpr bool operator==(strong_ordering a, int) noexcept { return a.n == 0; } friend constexpr bool operator<(strong_ordering a, int) noexcept { return a.n < 0; } friend constexpr bool operator>(strong_ordering a, int) noexcept { return a.n > 0; } friend constexpr bool operator!=(strong_ordering a, int) noexcept { return a.n != 0; } }; inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::greater{1}, strong_ordering::equivalent{0}; }
+namespace std { struct destroying_delete_t { explicit destroying_delete_t() = default; }; inline constexpr destroying_delete_t destroying_delete{}; }
+namespace n0 {
+struct Cat { Cat(std::strong_ordering); operator std::strong_ordering(); };
+bool operator!=(Cat o, int n) noexcept;
+struct A { friend Cat operator<=>(A, A) noexcept; };
+struct B { A a; std::strong_ordering operator<=>(const B&) const = default; };
+struct C { int n; Cat operator<=>(const C&) const = default; };
+struct D { int n; std::strong_ordering operator<=>(const D&) const = default; };
+struct Cat2 { Cat2(std::strong_ordering) noexcept; operator std::strong_ordering() noexcept; };
+bool operator!=(Cat2 o, int n);
+struct E { friend Cat2 operator<=>(E, E) noexcept; };
+struct F { E e; std::strong_ordering operator<=>(const F&) const = default; };
+struct G { int n; Cat2 operator<=>(const G&) const = default; };
+struct X { friend std::strong_ordering operator<=>(X, X); };
+struct Y : X { friend std::strong_ordering operator<=>(Y, Y) = default; };
+int run() { return noexcept(B() <=> B()) + 2 * noexcept(C() <=> C()) + 4 * noexcept(D() <=> D()) + 8 * noexcept(F() <=> F()) + 16 * noexcept(G() <=> G()) + 32 * noexcept(Y() <=> Y()); }
+}
+namespace n1 {
+struct E { ~E() noexcept(false) {} void operator delete(E*, std::destroying_delete_t) noexcept {} };
+struct F { ~F() noexcept(false) {} void operator delete(F*, std::destroying_delete_t) noexcept(false) {} };
+struct G { ~G() noexcept {} void operator delete(G*, std::destroying_delete_t) noexcept(false) {} };
+E* e;
+F* f;
+G* g;
+int run() { return noexcept(delete e) + 2 * noexcept(delete f) + 4 * noexcept(delete g); }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    return static_cast<int>(h);
+}

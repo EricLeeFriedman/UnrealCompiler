@@ -183,7 +183,7 @@ L4:
 
 $"??$Sum@U?$TPair@UInner@Outer@@H@Parts@Game@@@TypeName@@YAIXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$Sum@UHidden@?A0x74C3D617@@@TypeName@@YAIXZ"() comdat {
+define internal i32 @"??$Sum@UHidden@?A0x74C3D617@@@TypeName@@YAIXZ"() {
 L0:
   %v37 = alloca [16 x i8], align 8
   %v41 = alloca i32, align 4
@@ -219,8 +219,6 @@ L4:
   %t15 = load i32, ptr %v41, align 4
   ret i32 %t15
 }
-
-$"??$Sum@UHidden@?A0x74C3D617@@@TypeName@@YAIXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$Sum@PEBD@TypeName@@YAIXZ"() comdat {
 L0:

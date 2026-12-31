@@ -1,0 +1,222 @@
+// "int* __ptr32": a pointer kept in 4 bytes, of a type of its own, made as wide as any other where it is read, by its
+// sign or with "__uptr" by zeros. Two of them are compared by their 32 bits, and one is thrown as any other pointer
+// is.
+namespace n0 {
+struct S { int* __ptr32 p; int q; };
+struct T { char c; void* __ptr32 a; char d; };
+static_assert(sizeof(int* __ptr32) == 4);
+static_assert(sizeof(S) == 8);
+static_assert(sizeof(T) == 12);
+static_assert(alignof(int* __ptr32) == 4);
+static_assert(sizeof(int* __ptr64) == 8);
+int run() { return sizeof(S) + sizeof(T) * 100; }
+}
+namespace n1 {
+int run() { int* __ptr32 p = nullptr; int x = 5; int* q = p; return (q == nullptr) + (p == nullptr) * 2 + (p ? 4 : 8); }
+}
+namespace n2 {
+template<class T> struct is { static const int v = 0; };
+template<class T> struct is<T*> { static const int v = 1; };
+template<class T> struct is<T* __ptr32> { static const int v = 2; };
+int run() { return is<int*>::v + is<int* __ptr32>::v * 10 + __is_same(int*, int* __ptr32) * 100; }
+}
+namespace n3 {
+int f(int*) { return 1; }
+int f(char*) { return 2; }
+int run() { int* a = 0; int* __ptr32 b = 0; return f(a) * 10 + f(b); }
+}
+namespace n4 {
+int run() { unsigned u = 0x80001000u; void* __sptr __ptr32 a = (void* __sptr __ptr32)u; void* __ptr32 __uptr b = (void* __ptr32 __uptr)u; unsigned long long x = (unsigned long long)(void*)a, y = (unsigned long long)(void*)b; return (x >> 32 != 0) + (y >> 32 != 0) * 2; }
+}
+namespace n5 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int* __ptr32 g;
+int* __ptr32 h = nullptr;
+void* __ptr32 k = (void* __ptr32)0x1234;
+int* __ptr32 a[3];
+int* __ptr32 b[2] = {0, 0};
+struct M { char c; int* __ptr32 p; int* q; int x; };
+int G;
+M m = {1, 0, &G, 5};
+const M n[2] = {{1, 0, 0, 3}, {2, nullptr, &G, 4}};
+int run() { printf("%d %d %llx %d %d %d %d\n", g == 0, h == 0, (unsigned long long)k, (int)sizeof(a), b[1] == 0, m.x, n[1].x + (n[1].q == &G)); auto l = [k = k](void* __ptr32 p) { return p == k; }; void* __ptr32 z = k; auto w = [z, &a = a] { return sizeof(a) + (z == k); }; printf("%d %d\n", l(k), (int)w()); int* __ptr32& r = g; r = (int* __ptr32)8; int* __ptr32* rp = &g; printf("%d\n", *rp == r); return 0; }
+}
+namespace n6 {
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template<class T> int which(T) { return sizeof(T); }
+template<class T> int ptr(T*) { return sizeof(T); }
+int o(int*) { return 1; }
+int o(void*) { return 2; }
+int o2(void* __ptr32) { return 1; }
+int o2(double) { return 2; }
+int o3(const int*) { return 3; }
+int run() { int* __ptr32 p = 0; int* q = 0; printf("%d %d %d %d %d %d\n", which(p), which(q), ptr(p), o(p), o2(q), o3(p)); bool b = true; printf("%d %d\n", (int)sizeof(b ? p : p), (b ? p : q) == q); q = p; p = q; const void* cv = p; printf("%d\n", cv == p); return 0; }
+}
+namespace n7 {
+int run() { int x = 7; int* __ptr32 p = (int* __ptr32)&x; int r = sizeof(p); void* v = &p; struct S { int* __ptr32 a, *b; int* __ptr32 *c; }; return r + sizeof(S) * 10 + sizeof(int* __ptr32 *) * 1000; }
+}
+namespace n8 {
+typedef void* __ptr32 P32;
+typedef void* __ptr32 __uptr U32;
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template<class T> struct N { static const int v = 0; };
+template<class T> struct N<T*> { static const int v = 1; typedef T type; };
+template<class T> struct N<T* __ptr32> { static const int v = 2; };
+template<class T> struct N<T* __ptr32 __uptr> { static const int v = 3; };
+struct S { char c; P32 p; U32 u; void* q; };
+union V { P32 p; int i; unsigned long long l; };
+P32 id(P32 p) { return p; }
+U32 toU(P32 p) { return p; }
+void* wide(P32 p) { return p; }
+void* wideu(U32 p) { return p; }
+unsigned long long num(P32 p) { return (unsigned long long)p; }
+int run() { P32 a = (P32)0x80001000u; U32 b = (U32)0x80001000u; S s = {1, a, b, a}; S t = s; printf("%llx %llx %llx\n", (unsigned long long)(void*)t.p, (unsigned long long)(void*)t.u, (unsigned long long)t.q); return 0; }
+}
+namespace n9 {
+typedef void* __ptr32 P32;
+typedef void* __ptr32 __uptr U32;
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template<class T> struct N { static const int v = 0; };
+template<class T> struct N<T*> { static const int v = 1; typedef T type; };
+template<class T> struct N<T* __ptr32> { static const int v = 2; };
+template<class T> struct N<T* __ptr32 __uptr> { static const int v = 3; };
+struct S { char c; P32 p; U32 u; void* q; };
+union V { P32 p; int i; unsigned long long l; };
+P32 id(P32 p) { return p; }
+U32 toU(P32 p) { return p; }
+void* wide(P32 p) { return p; }
+void* wideu(U32 p) { return p; }
+unsigned long long num(P32 p) { return (unsigned long long)p; }
+int run() { P32 a = (P32)0x80001000u; U32 b = (U32)0x80001000u; printf("%llx %llx\n", (unsigned long long)wide(a), (unsigned long long)wideu(b)); return 0; }
+}
+namespace n10 {
+typedef void* __ptr32 P32;
+typedef void* __ptr32 __uptr U32;
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template<class T> struct N { static const int v = 0; };
+template<class T> struct N<T*> { static const int v = 1; typedef T type; };
+template<class T> struct N<T* __ptr32> { static const int v = 2; };
+template<class T> struct N<T* __ptr32 __uptr> { static const int v = 3; };
+struct S { char c; P32 p; U32 u; void* q; };
+union V { P32 p; int i; unsigned long long l; };
+P32 id(P32 p) { return p; }
+U32 toU(P32 p) { return p; }
+void* wide(P32 p) { return p; }
+void* wideu(U32 p) { return p; }
+unsigned long long num(P32 p) { return (unsigned long long)p; }
+int run() { P32 a = (P32)0x80001000u; U32 b = (U32)0x80001000u; printf("%llx %llx\n",num(a), (unsigned long long)wide(id(a))); return 0; }
+}
+namespace n11 {
+typedef void* __ptr32 P32;
+typedef void* __ptr32 __uptr U32;
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template<class T> struct N { static const int v = 0; };
+template<class T> struct N<T*> { static const int v = 1; typedef T type; };
+template<class T> struct N<T* __ptr32> { static const int v = 2; };
+template<class T> struct N<T* __ptr32 __uptr> { static const int v = 3; };
+struct S { char c; P32 p; U32 u; void* q; };
+union V { P32 p; int i; unsigned long long l; };
+P32 id(P32 p) { return p; }
+U32 toU(P32 p) { return p; }
+void* wide(P32 p) { return p; }
+void* wideu(U32 p) { return p; }
+unsigned long long num(P32 p) { return (unsigned long long)p; }
+int run() { P32 a = (P32)0x80001000u; U32 b = (U32)0x80001000u; printf("%d\n", a == b); return 0; }
+}
+namespace n12 {
+typedef void* __ptr32 P32;
+typedef void* __ptr32 __uptr U32;
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template<class T> struct N { static const int v = 0; };
+template<class T> struct N<T*> { static const int v = 1; typedef T type; };
+template<class T> struct N<T* __ptr32> { static const int v = 2; };
+template<class T> struct N<T* __ptr32 __uptr> { static const int v = 3; };
+struct S { char c; P32 p; U32 u; void* q; };
+union V { P32 p; int i; unsigned long long l; };
+P32 id(P32 p) { return p; }
+U32 toU(P32 p) { return p; }
+void* wide(P32 p) { return p; }
+void* wideu(U32 p) { return p; }
+unsigned long long num(P32 p) { return (unsigned long long)p; }
+int run() { P32 a = (P32)0x80001000u; U32 b = (U32)0x80001000u; P32 arr[3] = {a, 0, b}; printf("%d %d %d %d\n", (int)sizeof(arr), arr[0] == a, arr[1] == nullptr, arr[2] == a); return 0; }
+}
+namespace n13 {
+typedef void* __ptr32 P32;
+typedef void* __ptr32 __uptr U32;
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template<class T> struct N { static const int v = 0; };
+template<class T> struct N<T*> { static const int v = 1; typedef T type; };
+template<class T> struct N<T* __ptr32> { static const int v = 2; };
+template<class T> struct N<T* __ptr32 __uptr> { static const int v = 3; };
+struct S { char c; P32 p; U32 u; void* q; };
+union V { P32 p; int i; unsigned long long l; };
+P32 id(P32 p) { return p; }
+U32 toU(P32 p) { return p; }
+void* wide(P32 p) { return p; }
+void* wideu(U32 p) { return p; }
+unsigned long long num(P32 p) { return (unsigned long long)p; }
+int run() { P32 a = (P32)0x80001000u; U32 b = (U32)0x80001000u; char* __ptr32 c = (char* __ptr32)0x1000; c += 5; ++c; char* d = c + 1; printf("%llx %d %lld\n", (unsigned long long)d, c < d, (long long)(d - c));  auto e = c; printf("%d %d\n", (int)sizeof(e), !c); return 0; }
+}
+namespace n14 {
+typedef void* __ptr32 P32;
+typedef void* __ptr32 __uptr U32;
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+template<class T> struct N { static const int v = 0; };
+template<class T> struct N<T*> { static const int v = 1; typedef T type; };
+template<class T> struct N<T* __ptr32> { static const int v = 2; };
+template<class T> struct N<T* __ptr32 __uptr> { static const int v = 3; };
+struct S { char c; P32 p; U32 u; void* q; };
+union V { P32 p; int i; unsigned long long l; };
+P32 id(P32 p) { return p; }
+U32 toU(P32 p) { return p; }
+void* wide(P32 p) { return p; }
+void* wideu(U32 p) { return p; }
+unsigned long long num(P32 p) { return (unsigned long long)p; }
+int run() { P32 a = (P32)0x80001000u; U32 b = (U32)0x80001000u; int* __ptr32 x = 0; int* __ptr32 y = x + 3; printf("%d %d\n", (int)(y - x), (int)((int*)y - x)); y -= 2; y++; printf("%d\n", (int)(y - x)); const int* __ptr32 z = y; printf("%d", z == y && (z != nullptr) && z > x); return 0; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    h = h * 31 + n5::said;
+    h = h * 31 + n6::run();
+    h = h * 31 + n6::said;
+    h = h * 31 + n7::run();
+    h = h * 31 + n8::run();
+    h = h * 31 + n8::said;
+    h = h * 31 + n9::run();
+    h = h * 31 + n9::said;
+    h = h * 31 + n10::run();
+    h = h * 31 + n10::said;
+    h = h * 31 + n11::run();
+    h = h * 31 + n11::said;
+    h = h * 31 + n12::run();
+    h = h * 31 + n12::said;
+    h = h * 31 + n13::run();
+    h = h * 31 + n13::said;
+    h = h * 31 + n14::run();
+    h = h * 31 + n14::said;
+    return static_cast<int>(h);
+}

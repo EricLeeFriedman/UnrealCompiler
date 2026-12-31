@@ -1,0 +1,21 @@
+// "sum{{1, 2}}": the list as a whole is for the constructor that takes a std::initializer_list, as with two lists in it.
+namespace std {
+template <class E> class initializer_list {
+    const E* first; const E* last;
+public:
+    constexpr initializer_list() : first(nullptr), last(nullptr) {}
+    constexpr const E* begin() const { return first; }
+    constexpr const E* end() const { return last; }
+};
+}
+struct Term { int a; int b; };
+template <class It = const Term*> struct Sum {
+    int total = 0;
+    Sum(std::initializer_list<Term> l) { for (const Term& t : l) total = total * 10 + t.a + t.b; }
+};
+int run() {
+    Sum one{{1, 2}};
+    auto two = Sum{{1, 2}, {3, 4}};
+    Sum three({{2, 2}});
+    return one.total * 10000 + two.total * 10 + three.total;
+}

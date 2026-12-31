@@ -60,7 +60,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local i32 @"?g@<unnamed-type-s>@?1???$?RH@<lambda_1>@?1??t14@?A0x74C3D617@n0@@YAHXZ@QEBA@H@Z@QEAAHXZ"(ptr %this) comdat {
+define internal i32 @"?g@<unnamed-type-s>@?1???$?RH@<lambda_1>@?1??t14@?A0x74C3D617@n0@@YAHXZ@QEBA@H@Z@QEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -68,8 +68,6 @@ L0:
   %t1 = load i32, ptr %t0, align 4
   ret i32 %t1
 }
-
-$"?g@<unnamed-type-s>@?1???$?RH@<lambda_1>@?1??t14@?A0x74C3D617@n0@@YAHXZ@QEBA@H@Z@QEAAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$q@H@n0@@YAHH@Z"(i32 %a0) comdat {
 L0:

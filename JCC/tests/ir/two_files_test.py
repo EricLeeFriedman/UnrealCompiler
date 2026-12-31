@@ -92,7 +92,8 @@ SHARED_PRINTS = "first 11 12011 13 14\nsecond 21 22021 23 24\n"
 
 
 # Two files of one name in two folders, "a/util.cpp" and "b/util.cpp", as two libraries have them: what each class is given (its copy, move,
-# assignment and destructor) is that file's, though the classes have the same name.
+# assignment and destructor) is that file's, though the classes have the same name. So are the functions written in such a class, in one local
+# to a function of the file, and in an instance of a template for one.
 GIVEN = """\
 extern "C" int printf(const char*, ...);
 struct Part {
@@ -107,7 +108,45 @@ GIVEN_USE = """\
 template <class T> struct Holder { T made; Part a, b, c, d; };
 namespace { struct Own { Part a, b, c, d; int e[N]; }; struct Tag { char c; }; }
 static auto number = [] { return N; };
+#define OUT_OF_LINE __declspec(noinline)
+struct Asked { virtual int asked() = 0; };
+template <class T> struct Written {
+    OUT_OF_LINE Written() {}
+    OUT_OF_LINE int get() { static int first = T().get(); return first; }
+    OUT_OF_LINE static int all() { return T().get(); }
+    template <class U> OUT_OF_LINE int with(U) { return T().get(); }
+};
+template <class T> OUT_OF_LINE int of(T t) { return t.get(); }
+template <class T> OUT_OF_LINE int in_template(T t) { struct Local { OUT_OF_LINE int get() { return N; } }; return Local().get(); }
+namespace { struct Get { OUT_OF_LINE int get() { return N; } struct In { OUT_OF_LINE int get() { return N * 2; } }; }; enum class Kind { a }; }
+struct { int a; } state = {N * 6};
+enum { kNone, kFirst } kind = kFirst;
+OUT_OF_LINE int taken(Get g) { return g.get(); }
+OUT_OF_LINE int named(decltype(state)* s) { return s->a; }
+Kind made() { return Kind::a; }
+template <class T> struct Named { OUT_OF_LINE int get() { return N; } };
+static int local() {
+    struct Q : Asked {
+        int v;
+        OUT_OF_LINE Q() : v(N) {}
+        OUT_OF_LINE ~Q() { printf(" ~%d", N); }
+        OUT_OF_LINE int get() { return v; }
+        int asked() override { return N * 5; }
+        struct In { OUT_OF_LINE int get() { return N * 3; } };
+    } q;
+    auto in_lambda = [] { struct R { OUT_OF_LINE int get() { return N * 4; } }; return R().get(); };
+    Asked* asked = &q;
+    printf(" %d %d %d %d %d %d", q.get(), Q::In().get(), in_lambda(), asked->asked(), Written<Q::In>().get(), of(Q::In()));
+    return 0;
+}
+static int written() {
+    printf(" %d %d %d %d %d", Get().get(), Get::In().get(), Written<Get>().get(), Written<Get>::all(), Written<Get>().with(1));
+    printf(" %d %d %d", of(Get()), in_template(Get()), Named<Kind>().get());
+    printf(" %d %d %d %d", taken(Get()), named(&state), kind, made() == Kind::a);
+    return local();
+}
 int FUNCTION() {
+    written();
     Own x = {1, 2, 3, 4, {5}};
     Own y = x;
     y = x;

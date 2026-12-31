@@ -1092,7 +1092,13 @@ void put_type_inner(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
     const Type ty = type_of(s, t);
     u32 quals = qt_quals(t);
     switch (ty.kind) {
-        case TypeKind::Pointer: put_wrapped(s, out, ty.a, declarator, str_lit("*"), quals, brief); return;
+        case TypeKind::Pointer:
+            put_wrapped(s, out, ty.a, declarator,
+                        !(ty.flags & kTypePointer32)      ? str_lit("*")
+                        : ty.flags & kTypePointerUnsigned ? str_lit("* __ptr32 __uptr ")
+                                                          : str_lit("* __ptr32 "),
+                        quals, brief);
+            return;
         case TypeKind::LValueRef: put_wrapped(s, out, ty.a, declarator, str_lit("&"), 0, brief); return;
         case TypeKind::RValueRef: put_wrapped(s, out, ty.a, declarator, str_lit("&&"), 0, brief); return;
         case TypeKind::MemberPointer: {

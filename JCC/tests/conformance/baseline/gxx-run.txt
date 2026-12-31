@@ -519,6 +519,7 @@ torture/20230313.C
 torture/alias-1.C
 torture/builtin-location.C
 torture/pr101256.C
+torture/pr10148.C
 torture/pr103040.C
 torture/pr103266.C
 torture/pr105189.C

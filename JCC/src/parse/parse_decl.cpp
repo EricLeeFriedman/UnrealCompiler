@@ -4318,6 +4318,22 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
     return parse_simple_declaration(p, ctx, kEndSemi, nullptr);
 }
 
+// Whether the "(" at the token is closed before an operator that no declarator, with its initializer, has
+// after it: "T(a), f(x).y;" is an expression.
+static bool group_is_operand(Parser* p) {
+    u32 depth = 0;
+    for (u32 q = p->pos; q + 1 < p->toks.count; ++q) {
+        const Tok kind = p->toks.data[q].kind;
+        if (kind == Tok::LParen) ++depth;
+        if (kind != Tok::RParen || --depth != 0) continue;
+        const Tok next = p->toks.data[q + 1].kind;
+        return next == Tok::Period || next == Tok::PeriodStar || next == Tok::ArrowStar || next == Tok::PlusPlus || next == Tok::MinusMinus ||
+               next == Tok::Plus || next == Tok::Minus || next == Tok::Slash || next == Tok::Percent || next == Tok::Question ||
+               next == Tok::PipePipe || next == Tok::LessLess || next == Tok::EqualEqual || next == Tok::ExclaimEqual;
+    }
+    return false;
+}
+
 // After the first declarator of "T(a)...", at what follows it: whether the rest of the statement reads as the
 // declaration's, [stmt.ambig]: each initializer is stepped over, and each "," has a declarator after it. A list of
 // more than one that no ";" ends, "if (T(a), x)", is no condition's declaration. (Where an initializer has a "<",
@@ -4346,7 +4362,7 @@ static bool later_declarators_declare(Parser* p) {
         const Tok after = tk(p);
         const bool follows = after == Tok::Semi || after == Tok::Equal || after == Tok::Comma || after == Tok::LBrace || after == Tok::Colon ||
                              after == Tok::LParen || after == Tok::RParen || at_kw(p, Kw::attribute) || at_kw(p, Kw::asm_);
-        if (!follows) return false;
+        if (!follows || (after == Tok::LParen && group_is_operand(p))) return false;
     }
     return true;
 }
@@ -4410,7 +4426,8 @@ bool starts_declaration(Parser* p) {
                 Tok after = tk(p);
                 result = (after == Tok::Semi && (!cast_or_auto || d.is_function)) || after == Tok::Equal || after == Tok::Comma ||
                          after == Tok::LBrace || after == Tok::Colon || after == Tok::LParen || at_kw(p, Kw::attribute);
-                if (after == Tok::LParen) {
+                if (after == Tok::LParen && group_is_operand(p)) result = false;
+                if (result && after == Tok::LParen) {
                     // "T(a)(1)(2);" is a call: the initializer "(1)" is not followed by another "(".
                     u32 q = p->pos, depth = 0;
                     for (; q < p->toks.count; ++q) {
@@ -4452,6 +4469,9 @@ bool parse_translation_unit_tokens(Parser* p) {
         if (t.kind != Tok::Identifier || t.reserved == 0) continue;
         Kw k = kw_of(t);
         if (k != Kw::uptr && k != Kw::sptr) continue;
+        // ("(void* __ptr32 __uptr)x": of that pointer.)
+        if (i != 0 && p->toks.data[i - 1].reserved != 0 && (kw_of(p->toks.data[i - 1]) == Kw::ptr32 || kw_of(p->toks.data[i - 1]) == Kw::ptr64))
+            continue;
         Tok next = p->toks.data[i + 1].kind;
         if (next == Tok::Semi || next == Tok::Comma || next == Tok::RParen || next == Tok::Equal || next == Tok::Colon) t.reserved = 0;
     }

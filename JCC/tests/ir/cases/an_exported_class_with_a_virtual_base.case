@@ -1,0 +1,15 @@
+// (An importer ends an object of it by "??_D", which the exporting module must have.)
+static int ended = 0;
+struct __declspec(dllexport) Base {
+    int b = 3;
+    virtual ~Base() { ended += b; }
+};
+class __declspec(dllexport) Widget : public virtual Base {
+public:
+    int w = 4;
+    ~Widget() override { ended += w * 10; }
+};
+int run() {
+    { Widget a; Widget* p = new Widget(a); delete p; }
+    return ended;
+}

@@ -2454,6 +2454,7 @@ cpp1z/class-deduction60.C
 cpp1z/class-deduction61.C
 cpp1z/class-deduction62.C
 cpp1z/class-deduction63.C
+cpp1z/class-deduction65.C
 cpp1z/class-deduction71.C
 cpp1z/class-deduction75.C
 cpp1z/class-deduction76.C

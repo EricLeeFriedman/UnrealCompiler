@@ -171,6 +171,7 @@ CXX/expr/expr.cast/p4-0x.cpp
 CXX/expr/expr.cond/p4.cpp
 CXX/expr/expr.const/p3-0x-nowarn.cpp
 CXX/expr/expr.const/p8-2a.cpp
+CXX/expr/expr.mptr.oper/p6-0x.cpp
 CXX/expr/expr.post/expr.call/p4.cpp
 CXX/expr/expr.post/expr.dynamic.cast/p3-0x.cpp
 CXX/expr/expr.post/expr.ref/p3.cpp
@@ -185,6 +186,7 @@ CXX/expr/expr.prim/expr.prim.id/mixed-constraints.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p11.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p15.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p18.cpp
+CXX/expr/expr.prim/expr.prim.lambda/p19.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p20.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p21.cpp
 CXX/expr/expr.prim/expr.prim.lambda/p9.cpp
@@ -672,6 +674,7 @@ SemaCXX/2008-01-11-BadWarning.cpp
 SemaCXX/GH106182.cpp
 SemaCXX/GH41441.cpp
 SemaCXX/GH62596.cpp
+SemaCXX/GH95854.cpp
 SemaCXX/MicrosoftCompatibilityNoExceptions.cpp
 SemaCXX/P1155.cpp
 SemaCXX/P30636.cpp
@@ -781,6 +784,7 @@ SemaCXX/cxx14-access.cpp
 SemaCXX/cxx1z-init-statement.cpp
 SemaCXX/cxx20-constinit.cpp
 SemaCXX/cxx23-assume-disabled.cpp
+SemaCXX/cxx2a-lambda-default-ctor-assign.cpp
 SemaCXX/cxx2a-lambda-equals-this.cpp
 SemaCXX/cxx2a-virtual-base-used.cpp
 SemaCXX/cxx2b-deducing-this-constexpr.cpp
@@ -928,6 +932,7 @@ SemaCXX/trivial-constructor.cpp
 SemaCXX/trivial-destructor.cpp
 SemaCXX/try-print-as-string-literal-type-check.cpp
 SemaCXX/type-formatting.cpp
+SemaCXX/type-traits-incomplete.cpp
 SemaCXX/type-traits-nonobject.cpp
 SemaCXX/typeof.cpp
 SemaCXX/typo-correction-cxx11.cpp

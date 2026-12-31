@@ -411,7 +411,7 @@ int main(int argc, char** argv) {
                 // line above.)
                 const char* msg = parser.diags.data[i].message;
                 bool after_previous = tok > 0 && strncmp(msg, "expected '", 10) == 0 && strchr(";)],(", msg[10]) != nullptr && msg[11] == '\'';
-                parse_token_place(&parser, after_previous ? tok - 1 : tok, &file, &line);
+                parse_token_error_place(&parser, after_previous ? tok - 1 : tok, &file, &line);  // (a macro's: where it is used)
                 printf("  error %.*s(%u): %s, at:", static_cast<int>(file.len), file.data, line, parser.diags.data[i].message);
                 // (The tokens around it, as macros made them.)
                 for (u32 k = tok >= 6 ? tok - 6 : 0; k < tok + 4 && k < parser.toks.count; ++k) {

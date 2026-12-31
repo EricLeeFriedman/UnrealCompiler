@@ -921,7 +921,7 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
         for (u32 i = 0; settings.verbose && i < parser->diags.count && i < 20; ++i) {
             Str file = {};
             u32 line = 0;
-            parse_token_place(parser, parser->diags.data[i].tok, &file, &line);
+            parse_token_error_place(parser, parser->diags.data[i].tok, &file, &line);
             errf("jcc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, parser->diags.data[i].message);
         }
         return leave_errors(arena, settings, cc, options.cwd, parser, nullptr);

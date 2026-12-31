@@ -325,18 +325,15 @@ void put_text(Writer* w, const SemaDiag& diag) {
     for (u64 i = 0; i < diag.detail.len; ++i) w->text.push(static_cast<u8>(diag.detail.data[i]) < 0x20 ? ' ' : diag.detail.data[i]);
 }
 
-struct PpWarningBits {
-    u64 bit;
-    u64 more;
-};
 
-PpWarningBits pp_warning_bits(u32 which) {
+WarningSet pp_warning_bits(u32 which) {
     switch (which) {
-        case kPpWarnUndef: return {kWarnUndef, 0};
-        case kPpWarnMacroRedefined: return {kWarnMacroRedefined, 0};
-        case kPpWarnExtraTokens: return {kWarnExtraTokens, 0};
-        case kPpWarnDirective: return {0, kMoreWarningDirective};
-        case kPpWarnPragmaMessage: return {0, kMorePragmaMessage};
+        case kPpWarnUndef: return {{kWarnUndef}};
+        case kPpWarnMacroRedefined: return {{kWarnMacroRedefined}};
+        case kPpWarnExtraTokens: return {{kWarnExtraTokens}};
+        case kPpWarnDirective: return {{0, kMoreWarningDirective}};
+        case kPpWarnPragmaMessage: return {{0, kMorePragmaMessage}};
+        case kPpWarnComment: return {{0, 0, kThirdComment}};
         default: return {};
     }
 }
@@ -348,6 +345,7 @@ Str pp_warning_name(u32 which) {
         case kPpWarnExtraTokens: return str_lit("extra-tokens");
         case kPpWarnDirective: return str_lit("#warnings");
         case kPpWarnPragmaMessage: return str_lit("#pragma-messages");
+        case kPpWarnComment: return str_lit("comment");
         default: return Str{};
     }
 }
@@ -361,8 +359,7 @@ bool is_on(const Sema* s, const SemaDiag& diag) {
 }
 
 bool pp_warning_is_error(const Pp* pp, u32 index, const WarningsAsErrors& as) {
-    const PpWarningBits bits = pp_warning_bits(pp->warnings.data[index].warning);
-    return ((pp->warnings_as_errors >> index) & 1) || sema_warning_is_error(as, WarningSet{{bits.bit, bits.more}});
+    return ((pp->warnings_as_errors >> index) & 1) || sema_warning_is_error(as, pp_warning_bits(pp->warnings.data[index].warning));
 }
 
 }  // namespace

@@ -208,6 +208,30 @@ enum : u64 {
     kMoreExtra = kMoreAll | kMoreMissingFieldInitializers | kMoreMissingDesignated,
 };
 
+// The third word, for which there is no room in the two above.
+enum : u64 {
+    kThirdComment = u64{1} << 0,  // "/*" inside a comment, a "//" comment that goes on (the preprocessor's)
+};
+
+// The same of the third word: returns `third` with the flag applied.
+inline u64 sema_apply_third_warning_flag(u64 third, Str flag) {
+    struct Named {
+        const char* name;
+        u64 bits;
+    };
+    static const Named kNamed[] = {
+        {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdComment}, {"most", kThirdComment}, {"everything", kThirdComment},
+    };
+    if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return third;
+    Str name = {flag.data + 2, flag.len - 2};
+    const bool off = name.len > 3 && name.data[0] == 'n' && name.data[1] == 'o' && name.data[2] == '-';
+    if (off) name = Str{name.data + 3, name.len - 3};
+    for (const Named& n : kNamed) {
+        if (str_eq(name, str_from_cstr(n.name))) return off ? (third & ~n.bits) : (third | n.bits);
+    }
+    return third;
+}
+
 // The name of the warning MSVC's number stands for in "/wd<number>" and "#pragma warning(disable : <number>)"; empty for a
 // number clang gives no meaning.
 inline Str sema_msvc_warning(Str number) {
@@ -222,7 +246,7 @@ inline Str sema_msvc_warning(Str number) {
 inline u32 sema_pp_warnings(const WarningSet& set) {
     const u64 warnings = set.words[0];
     const u64 more = set.words[1];
-    return ((more & kMoreWarningDirective) ? kPpWarnDirective : 0u) | ((more & kMorePragmaMessage) ? kPpWarnPragmaMessage : 0u) | ((warnings & kWarnUndef) ? kPpWarnUndef : 0u) | ((warnings & kWarnMacroRedefined) ? kPpWarnMacroRedefined : 0u) | ((warnings & kWarnExtraTokens) ? kPpWarnExtraTokens : 0u);
+    return ((more & kMoreWarningDirective) ? kPpWarnDirective : 0u) | ((more & kMorePragmaMessage) ? kPpWarnPragmaMessage : 0u) | ((set.words[2] & kThirdComment) ? kPpWarnComment : 0u) | ((warnings & kWarnUndef) ? kPpWarnUndef : 0u) | ((warnings & kWarnMacroRedefined) ? kPpWarnMacroRedefined : 0u) | ((warnings & kWarnExtraTokens) ? kPpWarnExtraTokens : 0u);
 }
 
 // The same of the second word: returns `more` with the flag applied.
@@ -318,6 +342,7 @@ inline u64 sema_apply_warning_flag(u64 warnings, Str flag) {
 inline void sema_apply_warning_flag(WarningSet* set, Str flag) {
     set->words[0] = sema_apply_warning_flag(set->words[0], flag);
     set->words[1] = sema_apply_more_warning_flag(set->words[1], flag);
+    set->words[2] = sema_apply_third_warning_flag(set->words[2], flag);
 }
 
 // What clang has on with no flag.

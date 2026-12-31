@@ -9,6 +9,8 @@ struct O { int m; O(int x = 4) : m(x) { ev(7, x); } O(O&& o) : m(o.m + 2) { o.m 
 struct K { int m; K(int x = 5) : m(x) { ev(11, x); } K(const K& o) : m(o.m + 1) { ev(12, m); } K& operator=(const K& o) { m = o.m + 3; ev(13, m); return *this; } };
 struct P { int m; P(int x = 6) : m(x) {} };
 template <class T> T&& mv(T& x) { return static_cast<T&&>(x); }
+// (Asked of "new T(x)", which clang refuses where the inherited constructor is deleted.)
+template <class T, class U, class F> void with(int x, int y, F f) { if constexpr (requires { new T(x); new U(y); }) { T a(x); U b(y); f(a, b); } else ev(61, x); }
 '''
 def cls(R,i,made):
     n=f'C{i}'; bases=[]; o=[]
@@ -18,6 +20,7 @@ def cls(R,i,made):
     keep=[]
     for b in bases:
         if any(b['n'] in c['all'] or c['n'] in b['all'] for c in keep): continue
+        if any(set(b['all'])&set(c['all']) for c in keep): continue  # (a base that is there twice)
         keep.append(b)
     bases=[(b,R.random()<.4) for b in keep]
     head=', '.join(('virtual ' if v else '')+R.choice(['','public ']).strip()+' '+b['n'] for b,v in bases)
@@ -34,7 +37,7 @@ def cls(R,i,made):
     for b in inherit: o.append(f'using {b["n"]}::{b["n"]};')
     if not inherit or R.random()<.3: o.append(f'{n}(int x) : {init("x + 9")} {{ ev(20, {i}); }}')
     if not inherit and R.random()<.5 or R.random()<.15: o.append(f'{n}(int x, int y) : {init("x * y")} {{ ev(21, y); }}')
-    if R.random()<.15: o.append(f'{n}(char x, ...) : {init("x")} {{ va_list ap; __builtin_va_start(ap, x); ev(22, __builtin_va_arg(ap, int)); __builtin_va_end(ap); }}')
+    if R.random()<.15: o.append(f'{n}(char x, ...) : {init("x")} {{ va_list ap; __builtin_va_start(ap, x); ev(22, x == 99 ? __builtin_va_arg(ap, int) : 0); __builtin_va_end(ap); }}')
     if R.random()<.15: o.append(f'template <class U> {n}(U* p, int x) : {init("*p")} {{ ev(23, x); }}')
     if R.random()<.3: o.append(f'{n}() : {n}({i}) {{}}' if not inherit else f'{n}() = default;')
     for b,v in bases:
@@ -74,15 +77,15 @@ def gen(R):
         ask={0:f'T({val})' if val and '{' not in val else (f'T{val}' if val else 'T()'),5:f'new T{{{val}}}'}.get(c)
         if ask is None:
             if c in (2,3): ask=stm.split(';')[0]
-            else: continue_with=None; ask=f'take<T>({src()})'; stm=f'take<T>(ARG); T y(T({R.randint(1,9)})); y.see{i}();'.replace('ARG',ask[len("take<T>("):-1])
+            else: continue_with=None; ask=f'take<T>({src()})'; stm=f'take<T>(ARG); if constexpr (requires {{ new T(3); }}) {{ T y(T({R.randint(1,9)})); y.see{i}(); }}'.replace('ARG',ask[len("take<T>("):-1])
         guard=R.random()<.93
         body=f'if constexpr (requires {{ {ask}; }}) {{ {stm} }} else ev(60, {k});' if guard else stm
         o.append(f'template <class T, class S_> void op{k}(T& x, S_& S) {{ int n = 5; ev(70, {k}); {body} }}')
-        ops.append(f'{{ {T} a({R.randint(1,9)}); {U} b({R.randint(1,9)}); op{k}(a, b); a.see{i}(); b.see{U[1:]}(); }} printf("%u ", h);')
+        ops.append(f'with<{T}, {U}>({R.randint(1,9)}, {R.randint(1,9)}, [](auto& a, auto& b) {{ op{k}(a, b); a.see{i}(); b.see{U[1:]}(); }}); printf("%u ", h);')
     o.insert(1,'template <class T> void take(T a) { ev(80, sizeof(a)); }')
     if R.random()<.5:
         T=R.choice(names); i=T[1:]
-        ops.append(f'{{ {T} a(2); a = {T}(5); a.see{i}(); }}')
+        ops.append(f'with<{T}, {T}>(2, 5, [](auto& a, auto& b) {{ if constexpr (requires {{ a = mv(b); }}) a = mv(b); a.see{i}(); }});')
     o.append('int run() { '+' '.join(ops)+' printf("%d", live); return h % 100003; }')
     return '\n'.join(o)
 for i in range(N):

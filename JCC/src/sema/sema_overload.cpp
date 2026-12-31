@@ -7418,6 +7418,13 @@ static bool declares_refused_assignment(Sema* s, QualType self) {
     return false;
 }
 
+// Whether an object of class `cls` would be made of `value`, which is of no class, by two of its constructors alike.
+bool made_by_several(Sema* s, QualType cls, const Expr& value) {
+    if (canonical_type(s, cls).kind != TypeKind::Record || value.type == 0 || is_unresolved(s, value.type) || canonical_type(s, value.type).kind == TypeKind::Record) return false;
+    const OverloadResult made = resolve_constructor(s, cls, &value, 1, true, false);
+    return made.kind != Overload::Chosen && made.kind != Overload::None && made.surely_ambiguous;
+}
+
 // "a = b" of a class that declares operator= but not its copy or move assignment, or none where a base does: what is weighed
 // is what the class declares and the assignments it is given, a base's being hidden by those, [class.copy.assign]. `*told`
 // is Nothing for any other class, and where that is not told. `operands[0]` is of the class.
@@ -7554,8 +7561,16 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
             for (u32 k = 0; k < i && !apart; ++k) {
                 const Conv& x = set.list.data[i].conv[1];
                 const Conv& y = set.list.data[k].conv[1];
-                apart = x.maker_class != 0 && x.maker_class == y.maker_class && x.rref && y.rref && compare_conversions(s, set.list.data[i], 1, set.list.data[k], 1) == 0;
+                const bool of_one = (x.maker_class != 0 && x.maker_class == y.maker_class) || (list && x.list_class != 0 && x.list_class != kListAggregate && x.list_class == y.list_class);
+                apart = of_one && x.rref == y.rref && compare_conversions(s, set.list.data[i], 1, set.list.data[k], 1) == 0;
             }
+        }
+        // (Or the class of each by two of its constructors alike.)
+        for (u32 i = 0; made && !apart && !list && i < set.list.count && (i == 0 || made); ++i) {
+            const Candidate& one = set.list.data[i];
+            const QualType to = one.implicit != kImplicitNone ? canonical_type(s, one.result).a : converted_to(s, one, 1);
+            made = to != 0 && made_by_several(s, canonical(s, to) & ~kQualMask, operands[1]);
+            if (made && i + 1 == set.list.count) apart = true;
         }
         if (made && apart) out.surely_ambiguous = true;
     }

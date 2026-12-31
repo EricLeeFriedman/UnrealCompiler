@@ -17014,8 +17014,9 @@ bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* temp
         bool base_moves = false;
         bool base_templates = false;
         if (!assignment_members(s, all[i], &base_declares, &base_moves, &base_templates)) return false;
-        if (base_declares) continue;
-        brought->moves[brought->count] = base_moves;
+        // (One that declares its move alone has its copy all the same, a deleted one.)
+        if (base_declares && implicit_assignment_deleted(s, all[i]) != 3) continue;
+        brought->moves[brought->count] = base_moves && !base_declares;
         brought->hidden[brought->count] = hidden[i];
         brought->types[brought->count++] = all[i];
     }
@@ -25904,7 +25905,10 @@ static int list_assignment_valid(Typer* t, const Expr& left, u32 list, u32 depth
             const OverloadResult all = assignment_with_implicit(s, pair, false, &told);
             if (told == AssignmentTold::Refusal && all.kind == Overload::None && all.implicit == kImplicitCopy) return 0;  // (a copy, deleted)
             if (told == AssignmentTold::All) {
-                if (all.kind == Overload::Chosen && all.implicit != kImplicitNone && !all.deleted_arg) return 1;
+                if (all.kind == Overload::Chosen && all.implicit != kImplicitNone && !all.deleted_arg) {
+                    // (Of what an empty list makes, where the default constructor is not deleted.)
+                    return first != 0 || all.value.type == 0 || object_made(t, canonical(s, all.value.type) & ~kQualMask, Form::CopyBraces, 0, depth) != 0 ? 1 : 0;
+                }
                 if (all.kind != Overload::Chosen && (all.surely_ambiguous || all.surely_none)) return 0;
                 if (all.kind == Overload::Chosen) weighed = all;
             }

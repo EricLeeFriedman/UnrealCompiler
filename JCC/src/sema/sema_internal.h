@@ -700,6 +700,8 @@ bool copied_from_nonconst(Sema* s, QualType type, bool assign);
 bool returned_as_lvalue(Sema* s, QualType type);
 // Whether class `type` is an aggregate, as __is_aggregate says. False where not told.
 bool class_not_aggregate(Sema* s, QualType type);  // (certainly none)
+// Whether an object of class `cls` would be made of `value`, which is of no class, by two of its constructors alike.
+bool made_by_several(Sema* s, QualType cls, const Expr& value);
 // Whether constructor `fn` (in `inst`), which class `made` inherits, is deleted in it for what else the class holds.
 bool inherited_constructor_deleted(Sema* s, QualType made, u32 fn, u32 inst);
 bool class_is_aggregate(Sema* s, QualType type);

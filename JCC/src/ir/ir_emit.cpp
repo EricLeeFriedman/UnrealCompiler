@@ -7591,6 +7591,12 @@ static bool inline_zero_array_member(Sema* s, u32 decl, u32 inst) {
     return sc.kind == kInt || sc.kind == kPointer || sc.kind == kBool || sc.kind == kFloat;
 }
 
+// Whether `type` is a class, or an array of one, "static inline R table[2];".
+static bool holds_objects(Sema* s, QualType type) {
+    while (canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;
+    return canonical_type(s, type).kind == TypeKind::Record;
+}
+
 bool inline_number_member(Sema* s, u32 decl, u32 inst) {
     u64 bits = 0;
     return inline_member_value(s, decl, inst, &bits);
@@ -10176,7 +10182,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 // program keeps one.)
                 // (Or with no initializer, an object its default constructor makes: "inline static
                 // FWordMutex FreeListMutex;".)
-                bool made_object = d.init == 0 && canonical_type(s, declared).kind == TypeKind::Record && has_specifier(s, decl, Kw::inline_);
+                bool made_object = d.init == 0 && holds_objects(s, declared) && has_specifier(s, decl, Kw::inline_);
                 if (placed && (defined_here || made_object) && (d.init != 0 || made_object) && !is_reference(s, declared) &&
                     (has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::constexpr_) || (is_const && (known_as.kind == kInt || known_as.kind == kBool)))) {
                     // (A "static const int L = 2;" too, whose object is wanted: clang and cl.exe define it where it is used.)
@@ -10303,8 +10309,9 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         // file that uses it makes it, by a function its comdat keeps, and the program keeps one.)
         // (Or with no initializer, an object its default constructor makes: "inline static
         // std::atomic<FTable*> GlobalTable;", "inline static FWordMutex CreateMutex;".)
-        if (p->scopes.data[d.scope].kind == ScopeKind::Class && (d.init != 0 || canonical_type(s, declared).kind == TypeKind::Record) &&
-            d.parent == p->scopes.data[d.scope].owner && has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_) && !is_reference(s, declared)) {
+        if (p->scopes.data[d.scope].kind == ScopeKind::Class && (d.init != 0 || holds_objects(s, declared)) &&
+            d.parent == p->scopes.data[d.scope].owner && has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_) &&
+            !is_reference(s, declared)) {
             Value value = {};
             Why why = Why::None;
             Scalar sc = scalar_of(s, declared);
@@ -39544,6 +39551,23 @@ static bool constant_value_text_as_asked(Emit* e, QualType type, u32 var, u32 in
     return true;
 }
 
+// Whether variable `var`, an object or an array of them that a constant could make, has a part that is given no value.
+static bool leaves_unset(Emit* e, QualType type, u32 var, u32 inst, u64 size) {
+    Sema* s = e->s;
+    if (!holds_objects(s, type)) return false;
+    Temp temp = temp_begin(e->scratch);
+    u8* bytes = push_array_zero<u8>(e->scratch, size);
+    const u32 cap = static_cast<u32>(size / 8 < (1u << 16) ? size / 8 + 1 : (1u << 16));
+    ConstString* strings = push_array_zero<ConstString>(e->scratch, cap);
+    u32 count = 0;
+    bool left = false;
+    const bool known = constant_variable_image(s, var, inst, type, bytes, size, e->scratch, strings, cap, &count, false, &left);
+    temp_end(temp);
+    const RecordLayout* layout =
+        !known && s->p->decls.data[var].init == 0 && canonical_type(s, type).kind == TypeKind::Record ? plain_layout(s, type) : nullptr;
+    return known ? left : layout != nullptr && default_leaves_indeterminate(s, layout, 0);
+}
+
 bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text,
                          Temporaries* temporaries) {
     (void)is_constant;
@@ -39552,11 +39576,7 @@ bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 
     s->asked_whether_constant = false;
     bool made = constant_value_text_as_asked(e, type, var, inst, size, evaluated_only, false, value_text, temporaries);
     // ("M m;" that leaves a member of M without a value is no constant initialization: the question's answer in it is no, when the program starts.)
-    const RecordLayout* left =
-        made && s->asked_whether_constant && s->p->decls.data[var].init == 0 && canonical_type(s, type).kind == TypeKind::Record
-            ? plain_layout(s, type)
-            : nullptr;
-    const bool computed = left != nullptr && default_leaves_indeterminate(s, left, 0);
+    const bool computed = made && s->asked_whether_constant && leaves_unset(e, type, var, inst, size);
     made = made && !computed;
     // (One that is no constant where "is_constant_evaluated()" is true, "int n = is_constant_evaluated() ? other : 7;", may have a value
     // where it is false, as it is in the initializer of a variable with no constant initialization: that one from the start, as clang has it.)
@@ -43832,7 +43852,7 @@ static void instantiate_static(Module* m, u32 decl) {
     if (member == 0 || class_has_declspec(s, decl, str_lit("dllimport")) || is_imported(s, member)) return;
     const Decl& d = p->decls.data[member];
     const u32 outside = d.init == 0 ? sema_template_member_definition(s, member) : 0;
-    if (d.init == 0 && outside == 0) return;
+    if (d.init == 0 && outside == 0 && !has_specifier(s, member, Kw::inline_)) return;
     const u32 made = outside != 0 && p->decls.data[outside].init != 0 ? outside : member;
     const QualType type = decl_type(s, made, inst);
     if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) return;

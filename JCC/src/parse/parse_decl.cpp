@@ -2353,6 +2353,8 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
                 heads_scope = scope_push(p, ScopeKind::TemplateParams, tmpl);
                 scope_pop(p);
             }
+            // (Its body is a template's too: a class declared there is one for each instance.)
+            if (d->proto_scope != 0) p->scopes.data[d->proto_scope].flags |= kScopeTemplated;
             for (u32 param = d->params.first; param != 0; param = p->decls.data[param].next) {
                 const Decl& pd = p->decls.data[param];
                 if (pd.kind == DeclKind::Param) {

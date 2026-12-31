@@ -22146,6 +22146,12 @@ static u32 extended_operand(Emit* e, u32 init) {
     return init;
 }
 
+// Whether what `operand` (extended_operand's) makes, which a reference keeps alive, is an object that nothing is run for when it ends:
+// "const Pair& p = Pair{L(5).v, 1};". No temporary of the expression is kept, then.
+static bool extends_nothing(Emit* e, u32 operand) {
+    const Expr made = body_expr(&e->typer, operand);
+    return made.type != 0 && made.category == kPrvalue && !needs_destruction(e->s, made.type, 0) && closure_with_objects(e->m, e->s, made.type) == nullptr;
+}
 
 // A member that is a reference, at `address`, is bound to what its initializer names.
 void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
@@ -22417,6 +22423,7 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
             eh_mark(e);
             return;
         }
+        if (extends_nothing(e, operand)) return;
         for (u32 i = temps_before; i < e->temp_count; ++i) push_clean(e, e->stacks.temp_at[i], e->stacks.temp_type[i]);
         e->temp_count = temps_before;
         eh_mark(e);
@@ -28170,6 +28177,8 @@ static void keep_temp_bound_into(Emit* e, u32 from, Str bound, bool elided) {
             Str was = temp_name(e);
             putf(e->out, "  %.*s = load i8, ptr %.*s, align 1\n", S(was), S(flag));
             putf(e->out, "  %.*s = icmp ne i8 %.*s, 0\n", S(made), S(was));
+            // (The two below say it from here on: made again or not, when a loop comes back.)
+            putf(e->out, "  store i8 0, ptr %.*s, align 1\n", S(flag));
         } else {
             putf(e->out, "  %.*s = icmp eq i8 0, 0\n", S(made));
         }
@@ -28220,6 +28229,10 @@ static void extend_temps(Emit* e, u32 init, u32 operand, Str object, Str bound) 
     // known when it is bound: that one is kept, and the others end with the expression.)
     bool any_flagged = false;
     for (u32 i = e->temp_floor; i < e->temp_count; ++i) any_flagged = any_flagged || e->stacks.temp_flag[i].len != 0;
+    if (!any_flagged && extends_nothing(e, operand)) {
+        flush_temps(e);
+        return;
+    }
     // ("a ?: b": a is evaluated once and what it makes is not extended, as clang does not see through that.)
     bool elided = false;
     {

@@ -922,7 +922,8 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             Str file = {};
             u32 line = 0;
             parse_token_error_place(parser, parser->diags.data[i].tok, &file, &line);
-            errf("jcc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, parser->diags.data[i].message);
+            const Str macro = parse_token_macro_name(parser, parser->diags.data[i].tok);
+            errf("jcc:   %.*s(%u): %s%s%.*s\n", static_cast<int>(file.len), file.data, line, parser->diags.data[i].message, macro.len != 0 ? " in the macro " : "", static_cast<int>(macro.len), macro.data);
         }
         return leave_errors(arena, settings, cc, options.cwd, parser, nullptr);
     }
@@ -1000,7 +1001,8 @@ static i32 compile(Arena* arena, const CcSettings& settings, Slice<Str> raw, CcP
             // (What a macro writes is reported at the macro's use, as clang does.)
             if (diag.severity == static_cast<u8>(DiagSeverity::Error)) parse_token_error_place(parser, diag.tok, &file, &line);
             else parse_token_use(parser, diag.tok, &file, &line);
-            errf("jcc:   %.*s(%u): %s\n", static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(diag.code)));
+            const Str macro = diag.severity == static_cast<u8>(DiagSeverity::Error) ? parse_token_macro_name(parser, diag.tok) : Str{};
+            errf("jcc:   %.*s(%u): %s%s%.*s\n", static_cast<int>(file.len), file.data, line, sema_diag_text(static_cast<DiagCode>(diag.code)), macro.len != 0 ? " in the macro " : "", static_cast<int>(macro.len), macro.data);
         }
         prof->sema_ir_ns += checked_ns;
         if (sema->error_count != 0 || sema_warnings_as_errors(sema, cc.as_errors) != 0) return leave_errors(arena, settings, cc, options.cwd, parser, sema);

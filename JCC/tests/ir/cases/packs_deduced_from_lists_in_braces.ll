@@ -227,7 +227,7 @@ L0:
   store double 0x400C000000000000, ptr %t11, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %m11, i8 0, i64 4, i1 false)
   store i32 1, ptr %m11, align 4
-  %t12 = call i32 @"??$both@HND$00$01$02@@YAHAEAY00$$CBHAEAY01$$CBNAEAY02$$CBD@Z"(ptr %m11, ptr %m10, ptr %m9)
+  %t12 = call i32 @"??$both@HND$$Z$00$01$02@@YAHAEAY00$$CBHAEAY01$$CBNAEAY02$$CBD@Z"(ptr %m11, ptr %m10, ptr %m9)
   %t13 = add nsw i32 %t8, %t12
   store i32 %t13, ptr %v106, align 4
   store double 0x3FF0000000000000, ptr %m13, align 8
@@ -366,7 +366,7 @@ L0:
 
 $"??$agree@H$01@@YAHAEAY01$$CBH0@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$both@HND$00$01$02@@YAHAEAY00$$CBHAEAY01$$CBNAEAY02$$CBD@Z"(ptr %a0, ptr %a1, ptr %a2) comdat {
+define linkonce_odr dso_local i32 @"??$both@HND$$Z$00$01$02@@YAHAEAY00$$CBHAEAY01$$CBNAEAY02$$CBD@Z"(ptr %a0, ptr %a1, ptr %a2) comdat {
 L0:
   %v108 = alloca ptr, align 8
   %v109 = alloca ptr, align 8
@@ -384,7 +384,7 @@ L0:
   ret i32 %t6
 }
 
-$"??$both@HND$00$01$02@@YAHAEAY00$$CBHAEAY01$$CBNAEAY02$$CBD@Z" = comdat any
+$"??$both@HND$$Z$00$01$02@@YAHAEAY00$$CBHAEAY01$$CBNAEAY02$$CBD@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$listed@HDN@@YAHV?$initializer_list@H@std@@V?$initializer_list@D@1@V?$initializer_list@N@1@@Z"(ptr %a0, ptr %a1, ptr %a2) comdat {
 L0:

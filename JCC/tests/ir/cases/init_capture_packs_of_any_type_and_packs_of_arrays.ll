@@ -124,7 +124,7 @@ L0:
   %t29 = mul i64 %t28, 4
   %t30 = getelementptr inbounds i8, ptr %v137, i64 %t29
   %t31 = call i32 @"??$adjusted@$$BY03DHH@@YAHAEAY03DAEAH1@Z"(ptr %v138, ptr %v135, ptr %t30)
-  %t32 = call i32 @"??$arrays@NH$01$02@@YAHAEAY01$$CBNAEAY02$$CBH@Z"(ptr %v136, ptr %v137)
+  %t32 = call i32 @"??$arrays@NH$$Z$01$02@@YAHAEAY01$$CBNAEAY02$$CBH@Z"(ptr %v136, ptr %v137)
   %t33 = call i32 (ptr, ...) @"printf"(ptr @.str.2, i32 %t32, i32 %t31)
   %t34 = call i32 @"??$counted@$0A@@@YAHXZ"()
   %t35 = call i32 @"??$counted@$03@@YAHXZ"()
@@ -1348,7 +1348,7 @@ L0:
 
 $"??$adjusted@$$BY03DHH@@YAHAEAY03DAEAH1@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$arrays@NH$01$02@@YAHAEAY01$$CBNAEAY02$$CBH@Z"(ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local i32 @"??$arrays@NH$$Z$01$02@@YAHAEAY01$$CBNAEAY02$$CBH@Z"(ptr %a0, ptr %a1) comdat {
 L0:
   %v140 = alloca ptr, align 8
   %v141 = alloca ptr, align 8
@@ -1375,7 +1375,7 @@ L0:
   ret i32 %t17
 }
 
-$"??$arrays@NH$01$02@@YAHAEAY01$$CBNAEAY02$$CBH@Z" = comdat any
+$"??$arrays@NH$$Z$01$02@@YAHAEAY01$$CBNAEAY02$$CBH@Z" = comdat any
 
 define internal i32 @"lambda.44"(ptr %closure, i8 %a0) {
 L0:

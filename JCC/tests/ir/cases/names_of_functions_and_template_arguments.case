@@ -1,0 +1,75 @@
+// The names functions have in an object file: two parameter packs of one template ("$$Z" between them), null and data member pointers as
+// arguments, also of classes with virtual bases, "auto*" and "auto&" parameters, const parameters of functions pointed to, values given
+// to a pack before deduced parameters.
+namespace nulls {
+struct S { int a; int f(int); int g(char) const; }; struct V1 { virtual int f(); }; struct V2 { int k;}; struct M : S, V2 {}; struct V : virtual V2 {}; struct U;
+template <auto V> struct Na { int n; }; template <auto V> void fa() {} template <class T, T V> void ft() {} template <class T, T V> struct Tv { int n; };
+template <auto... V> struct Np {}; template <auto... V> void fp() {}
+#define NULLS(n, T) void f##n(Na<(T)nullptr>, Np<1, (T)nullptr>) {} void t##n(Tv<T, nullptr>) {} template void fa<(T)nullptr>(); template void ft<T, nullptr>(); template void fp<(T)nullptr, 1>();
+NULLS(1, int S::*) NULLS(2, int M::*) NULLS(3, int V::*) NULLS(4, int U::*) NULLS(5, int V1::*) NULLS(6, int (S::*)(int)) NULLS(7, int (M::*)(int)) NULLS(8, int (V::*)(int)) NULLS(9, int (U::*)(int)) NULLS(10, int (V1::*)()) NULLS(11, void*) NULLS(12, int(*)()) NULLS(13, decltype(nullptr)) NULLS(14, void(M::*const)())
+}
+namespace autos {
+struct S { int a; int f(int); }; int gi; int gf(int);
+template <auto* P> void ap() {} template <auto& P> void ar() {} template <const auto P> void ca() {} template <decltype(auto) P> void da() {} template <auto S::*P> void am() {} template <class T> concept C = true; template <C auto P> void co() {} template <auto (*P)(int)> void af() {}
+template <auto* P> struct Ap {}; template <auto& P> struct Ar {}; template <const auto P> struct Ca {}; template <decltype(auto) P> struct Da {}; template <auto S::*P> struct Am {}; template <C auto... P> struct Co {}; template <auto (*P)(int)> struct Af {};
+template void ap<&gi>(); template void ap<gf>(); template void ap<(int*)nullptr>(); template void ar<gi>(); template void ar<gf>(); template void ca<3>(); template void ca<&gi>(); template void ca<&S::a>(); template void am<&S::a>(); template void co<3>(); template void af<&gf>(); 
+void a1(Ap<&gi>) {} void a2(Ap<gf>) {} void a3(Ap<(int*)nullptr>) {} void a4(Ar<gi>, Ar<gf>) {} void a5(Ca<3>, Ca<&gi>, Ca<&S::a>) {} void a7(Am<&S::a>) {} void a8(Co<3, 4u>, Co<>) {} void a9(Af<gf>) {}
+template <auto X, decltype(X) Y> struct Dx {}; void b1(Dx<3, 4>) {} template <class T, T* P> struct Tp {}; void b2(Tp<int, &gi>, Tp<int, nullptr>) {}
+int ga[4]; template void ap<&ga[1]>(); template void ar<ga[1]>(); void c1(Ap<&ga[1]>, Ar<ga[1]>) {} template void ap<ga>(); template void ar<ga>(); void c2(Ap<ga>, Ar<ga>, Ca<ga>) {} template void ca<&ga>(); extern S gs; template void ap<&gs>(); template void ap<&gs.a>(); template void ar<gs.a>(); template <auto& P, auto* Q> int v1 = 1; int* v = &v1<gi, &gi>;
+}
+namespace virtual_bases {
+struct V1 { virtual int v(int) { return 0; } int d; }; struct Vb : virtual V1 { int vb; int vf(int) { return 0; } virtual void vx(); }; struct V2 { virtual int w(); int e; }; struct M2 : V1, V2 { int m; int mf(int); virtual int mv(); }; struct U; 
+template <auto V> struct Na { int n; }; template <auto V> void fa() {} template <class T, T V> void ft() {} template <int Vb::*P> void fv() {} template <int Vb::*P> struct Sv {};template <int (Vb::*P)(int)> void fw() {} template <int (Vb::*P)(int)> struct Sw {};
+template void fa<&Vb::vb>(); template void fa<&Vb::vf>(); void a1(Na<&Vb::vb>) {} void a2(Na<&Vb::vf>) {} template void ft<int Vb::*, &Vb::vb>(); template void fv<&Vb::vb>(); void a3(Sv<&Vb::vb>) {} template void fw<&Vb::vf>(); void a4(Sw<&Vb::vf>) {} 
+template void fa<&Vb::vx>(); template void fa<&Vb::v>(); template void fa<&Vb::d>(); template void fa<&M2::e>(); template void fa<&M2::w>(); template void fa<&M2::m>(); template void fa<&M2::mf>(); template void fa<&M2::mv>(); void a5(Na<&Vb::vx>) {}
+void a6(Na<&M2::m>, Na<&M2::mf>, Na<&M2::mv>, Na<&M2::e>, Na<&M2::w>) {} void a7(Na<&V1::d>, Na<&V1::v>) {}
+struct W { template <class T> operator T() { return 0; } operator const int*() { return 0; } operator int&() { static int i; return i; } }; const int* run(W& w) { return w.operator __typeof__(const int*)(); } int& run2(W& w) { return w.operator __typeof__(int&)(); }
+}
+namespace two_packs {
+template <class... T> struct P1 {}; template <auto... V, class... X> void a(P1<X...>) {} template <class... T, class... X> void b(P1<X...>) {} template <class T, class... U, auto... V, class... X> void c(P1<X...>, T) {}
+template <class... U> void d(auto... x) {} template <class... U> void e(auto y, auto... x) {} template <template <class> class... TT, class... X> void f(P1<X...>) {} template <class A> struct Q {};
+template <class... U> void g(auto... x) requires true {} template <class... U, class R = int, class... X> void h(P1<X...>) {} void i(auto... x) {} 
+void main9() { a<1, 2>(P1<int, char>()); a<>(P1<int>()); a<1>(P1<>()); a<>(P1<>()); b<int>(P1<char>()); b<>(P1<char>()); b<int>(P1<>()); b<>(P1<>()); c<int, long, char>(P1<int, short>(), 1);
+ d<int>(1, 2); d<>(1); d<>(); d<int>(); e<int>(1); e<int>(1, 'a'); f<Q>(P1<int>()); f<>(P1<int>()); f<Q>(P1<>()); g<int>(1); h<int>(P1<char>()); i(1, 2); i(); }
+template <class... T> struct O { template <class... U> void m(U...) {} template <class... U> struct I { template <class... W> static void s(W...) {} }; void n(auto...) {} }; void r() { O<int> o; o.m(1); o.m<>(); O<>().m(1); O<int>::I<char>::s(1); o.n(1, 2); }
+}
+namespace before_deduced {
+struct S { int a, b; }; 
+template <auto... P> int a1(auto& o) { return 1; } int d1(S& l) { return a1<&S::a, &S::b>(l); }  int d2(S& l) { return a1<&S::a>(l); }
+template <auto... P, class T> int a2(T& o) { return 1; } int d3(S& l) { return a2<&S::a, &S::b>(l); }
+template <auto... P> int a3(S& o) { return 1; } int d4(S& l) { return a3<&S::a, &S::b>(l); }
+int g; int f(); template <auto... P, class T> int a4(T& o) { return 1; } int d5(S& l) { return a4<&g>(l); } int d6(S& l) { return a4<&f>(l); } int d7(S& l) { return a4<&f, 1, &g>(l); } int d8(S& l) { return a4<nullptr, 1, 2>(l); }
+template <int S::*... P, class T> int a5(T& o) { return 1; } int e1(S& l) { return a5<&S::a>(l); }
+template <auto... P, class T> auto a6(T& o) { return (0 + ... + (o.*P)); } int e2(S& l) { return a6<&S::a, &S::b>(l); }
+template <class> struct Q {}; template <template <class> class... TT, class T> int a7(T& o) { return sizeof...(TT); } int e3(S& l) { return a7<Q, Q>(l); }
+struct L { int a; }; template <L... P, class T> int a8(T& o) { return (0 + ... + P.a); } int e4(S& l) { return a8<L{1}, L{2}>(l); } int e5(S& l) { return a8<{1}, {2}>(l); }
+int h(char) { return 1; } int h(int) { return 2; } template <int (*...P)(int), class T> int a9(T& o) { return (0 + ... + P(1)); } int e6(S& l) { return a9<h, h>(l); } template <auto... P, class T> int a10(T& o) { return sizeof...(P); }
+template <L... P> int b1(auto o) { return (0 + ... + P.a); } int e8(S& l) { return b1<{1}, {2}>(l) + b1<{1}, L{2}>(l) + b1<>(l); } template <L... P> int b2() { return (0 + ... + P.a); } int e9(S& l) { return b2<{1}, {2}>(); }
+int f2(S&l) { return a10<L{2}>(l); } int f3(S&l) { return a10<1.5>(l); }
+}
+namespace written_parameters {
+using F = void (*)(int* const, char* __restrict); using G = int (int* const); struct S {};
+template <class T> T mk() { return T(); } template F mk<F>(); template <class T> void tk(T) {} template void tk<F>(F); template <class T> void tk2(T) {} void u1(F f) { tk2(f); tk2<F>(f); }
+template <class T> struct X { void m(T) {} T n() { return T(); } using type = T; static void s(T* , G*) {} }; template struct X<F>; void k1(X<F>) {} void k2(X<F>::type) {} void k3(F) {} void k4(F*, F&, F S::*) {} void k5(void (S::*)(int* const)) {}
+template <class T> using Id = T; template <class T> struct Rr { using type = T&; }; void k7(Rr<F>::type) {} void k8(G*) {} void k9(__typeof__(F)) {} F gf; void k11(decltype(gf)) {}
+template <class T> void t1(T*, F) {} void u2() { t1<int>(0, 0); } template <class T> void t2(void (*)(T const)) {} void u3() { t2<int*>(0); } template <class T> void t3(void (*)(T* const), T) {} void u4() { t3<int>(0, 0); }
+void k12(void (*)(F)) {} void k13(void (*)(const F)) {} void k14(void (*const)(int* const)) {} void k15(int, void (*)(int* const), void (*)(int*), void(*)(int*const)) {} F k16() { return 0; } struct Y { operator F() { return 0; } }; F u5(Y y) { return y; }
+template <class... T> void t4(T...) {} void u6() { t4<F, F>(0, 0); } template <class T> struct Z { template <class U> void q(T, U, F) {} }; void u7() { Z<F>().q<F>(0, 0, 0); } void k17(void (*)(const int, int const*const, void(*)(int*const))) {}
+auto l1 = [](F) {}; F vf; F vfa[2]; template <class T> T vt; void u8() { vt<F> = 0; } void k18(const F) {} void k20(F(&)[3]) {} using H = F; void k21(H) {} void k22(const volatile H*) {}
+}
+namespace conversions {
+struct W { operator const int*() { return 0; } operator int&() { static int i; return i; } }; 
+void r1(W& w) { w.operator __typeof__(const int*)(); }
+void r2(W& w) { w.operator decltype((const int*)0)(); }
+void r3(W& w) { w.operator const int*(); }
+struct X { operator __typeof__(const int*)() { return 0; } operator int&() { static int i; return i; } }; 
+void r4(X& w) { w.operator __typeof__(const int*)(); }
+void r5(X& w) { w.operator const int*(); }
+void r6(X& w) { const int* p = w; }
+typedef __typeof__(const int*) T; struct Y { operator T() { return 0; } };  void r7(Y& w) { w.operator T(); } void r8(Y& w) { w.operator const int*(); }
+enum class E4 : short { a }; struct Z { operator __underlying_type(E4)() { return 1; } }; int r9(Z& z) { return z + z.operator short(); }
+template <class T> struct Q { operator __typeof__(T*)() { return 0; } }; int* r10(Q<int>& q) { return q; } int* r11(Q<int>& q) { return q.operator int*(); }
+struct M { operator decltype(1)() { return 1; } operator decltype(1.5)() { return 2; } operator __typeof__(int*)() { return 0; } }; double s1(M& m) { return m.operator decltype(1.5)() + m.operator double(); } int* s2(M& m) { return m.operator __typeof__(int*)(); } int s3(M& m) { return m.operator decltype(3)(); }
+double (M::*s4())() { return &M::operator decltype(1.5); }
+}
+int run() { return 0; }

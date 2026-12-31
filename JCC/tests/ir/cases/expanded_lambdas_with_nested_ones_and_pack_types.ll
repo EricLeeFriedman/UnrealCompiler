@@ -40,9 +40,9 @@ L0:
   call void @"?mix@@YAXH@Z"(i32 %t0)
   call void @"??$f@HH@?$S@HF@@SAXHH@Z"(i32 1, i32 2)
   %t1 = sext i32 2 to i64
-  call void @"??$two@H_JHH@@YAXH_JHH@Z"(i32 1, i64 %t1, i32 3, i32 4)
-  call void @"??$two@DHH@@YAXDHH@Z"(i8 1, i32 2, i32 3)
-  call void @"??$often@HF_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z"(ptr @"?first@@YAXHF@Z", ptr @"?second@@YAX_JD@Z")
+  call void @"??$two@H_J$$ZHH@@YAXH_JHH@Z"(i32 1, i64 %t1, i32 3, i32 4)
+  call void @"??$two@D$$ZHH@@YAXDHH@Z"(i8 1, i32 2, i32 3)
+  call void @"??$often@HF$$Z_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z"(ptr @"?first@@YAXHF@Z", ptr @"?second@@YAX_JD@Z")
   %t2 = load i32, ptr @"?h@@3IA", align 4
   %t3 = urem i32 %t2, 1000000
   ret i32 %t3
@@ -698,7 +698,7 @@ L0:
   ret i32 %t1
 }
 
-define linkonce_odr dso_local void @"??$two@H_JHH@@YAXH_JHH@Z"(i32 %a0, i64 %a1, i32 %a2, i32 %a3) comdat {
+define linkonce_odr dso_local void @"??$two@H_J$$ZHH@@YAXH_JHH@Z"(i32 %a0, i64 %a1, i32 %a2, i32 %a3) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
@@ -730,11 +730,11 @@ L0:
   store ptr %v83, ptr %m7, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m6, ptr align 8 %m7, i64 8, i1 false)
   %t5 = load i64, ptr %m6, align 8
-  call void @"??$g@V<lambda_1_bbb95d6e3d6e919f>@?1???$two@H_JHH@@YAXH_JHH@Z@V<lambda_1_eb791ed090057d3>@?1???$two@H_JHH@@YAXH0HH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@H_JHH@@YAXH0HH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@H_JHH@@YAXH0HH@Z@@@YAXV<lambda_1_bbb95d6e3d6e919f>@?1???$two@H_JHH@@YAXH_JHH@Z@V<lambda_1_eb791ed090057d3>@?1???$two@H_JHH@@YAXH0HH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@H_JHH@@YAXH0HH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@H_JHH@@YAXH0HH@Z@@Z"(i64 %t5, i64 %t4, i32 %t3, i32 %t1)
+  call void @"??$g@V<lambda_1_bbb95d6e3d6e919f>@?1???$two@H_J$$ZHH@@YAXH_JHH@Z@V<lambda_1_eb791ed090057d3>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@@@YAXV<lambda_1_bbb95d6e3d6e919f>@?1???$two@H_J$$ZHH@@YAXH_JHH@Z@V<lambda_1_eb791ed090057d3>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@@Z"(i64 %t5, i64 %t4, i32 %t3, i32 %t1)
   ret void
 }
 
-$"??$two@H_JHH@@YAXH_JHH@Z" = comdat any
+$"??$two@H_J$$ZHH@@YAXH_JHH@Z" = comdat any
 
 define internal i32 @"lambda.42"(ptr %closure) {
 L0:
@@ -769,7 +769,7 @@ L0:
   ret i8 %t1
 }
 
-define linkonce_odr dso_local void @"??$two@DHH@@YAXDHH@Z"(i8 %a0, i32 %a1, i32 %a2) comdat {
+define linkonce_odr dso_local void @"??$two@D$$ZHH@@YAXDHH@Z"(i8 %a0, i32 %a1, i32 %a2) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
@@ -794,13 +794,13 @@ L0:
   store ptr %v83, ptr %m5, align 8
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %m4, ptr align 8 %m5, i64 8, i1 false)
   %t4 = load i64, ptr %m4, align 8
-  call void @"??$g@V<lambda_1_bbb95d6e3d6e919f>@?1???$two@DHH@@YAXDHH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@DHH@@YAXDHH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@DHH@@YAXDHH@Z@@@YAXV<lambda_1_bbb95d6e3d6e919f>@?1???$two@DHH@@YAXDHH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@DHH@@YAXDHH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@DHH@@YAXDHH@Z@@Z"(i64 %t4, i32 %t3, i32 %t1)
+  call void @"??$g@V<lambda_1_bbb95d6e3d6e919f>@?1???$two@D$$ZHH@@YAXDHH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@D$$ZHH@@YAXDHH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@D$$ZHH@@YAXDHH@Z@@@YAXV<lambda_1_bbb95d6e3d6e919f>@?1???$two@D$$ZHH@@YAXDHH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@D$$ZHH@@YAXDHH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@D$$ZHH@@YAXDHH@Z@@Z"(i64 %t4, i32 %t3, i32 %t1)
   ret void
 }
 
-$"??$two@DHH@@YAXDHH@Z" = comdat any
+$"??$two@D$$ZHH@@YAXDHH@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$often@HF_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z"(ptr %a0, ptr %a1) comdat {
+define linkonce_odr dso_local void @"??$often@HF$$Z_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z"(ptr %a0, ptr %a1) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [1 x i8], align 1
@@ -814,11 +814,11 @@ L0:
   %t0 = load i8, ptr %m0, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m2, ptr align 1 %m3, i64 1, i1 false)
   %t1 = load i8, ptr %m2, align 1
-  call void @"??$add@V<lambda_1_bbb95d6e3d6e919f>@?1???$often@HF_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z@V<lambda_1_eb791ed090057d3>@?1???$often@HF_JD@@YAX02@Z@@@YAXHV<lambda_1_bbb95d6e3d6e919f>@?1???$often@HF_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z@V<lambda_1_eb791ed090057d3>@?1???$often@HF_JD@@YAX02@Z@@Z"(i32 3, i8 %t1, i8 %t0)
+  call void @"??$add@V<lambda_1_bbb95d6e3d6e919f>@?1???$often@HF$$Z_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z@V<lambda_1_eb791ed090057d3>@?1???$often@HF$$Z_JD@@YAX02@Z@@@YAXHV<lambda_1_bbb95d6e3d6e919f>@?1???$often@HF$$Z_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z@V<lambda_1_eb791ed090057d3>@?1???$often@HF$$Z_JD@@YAX02@Z@@Z"(i32 3, i8 %t1, i8 %t0)
   ret void
 }
 
-$"??$often@HF_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z" = comdat any
+$"??$often@HF$$Z_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z" = comdat any
 
 define linkonce_odr dso_local void @"??$g@V<lambda_1_bbb95d6e3d6e919f>@?1???$nested@HHH@@YAXHHH@Z@V<lambda_1_eb791ed090057d3>@?1???$nested@HHH@@YAXHHH@Z@V<lambda_1_a661cef192e182f1>@?1???$nested@HHH@@YAXHHH@Z@@@YAXV<lambda_1_bbb95d6e3d6e919f>@?1???$nested@HHH@@YAXHHH@Z@V<lambda_1_eb791ed090057d3>@?1???$nested@HHH@@YAXHHH@Z@V<lambda_1_a661cef192e182f1>@?1???$nested@HHH@@YAXHHH@Z@@Z"(i64 %a0, i64 %a1, i64 %a2) comdat {
 L0:
@@ -1019,7 +1019,7 @@ L0:
 
 $"??$given@V<lambda_4_bbb95d6e3d6e919f>@?1???$f@HH@?$S@HF@@SAXHH@Z@V<lambda_4_eb791ed090057d3>@?1???$f@HH@2@SAXHH@Z@@@YAX$$QEAV<lambda_4_bbb95d6e3d6e919f>@?1???$f@HH@?$S@HF@@SAXHH@Z@$$QEAV<lambda_4_eb791ed090057d3>@?1???$f@HH@1@SAXHH@Z@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$g@V<lambda_1_bbb95d6e3d6e919f>@?1???$two@H_JHH@@YAXH_JHH@Z@V<lambda_1_eb791ed090057d3>@?1???$two@H_JHH@@YAXH0HH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@H_JHH@@YAXH0HH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@H_JHH@@YAXH0HH@Z@@@YAXV<lambda_1_bbb95d6e3d6e919f>@?1???$two@H_JHH@@YAXH_JHH@Z@V<lambda_1_eb791ed090057d3>@?1???$two@H_JHH@@YAXH0HH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@H_JHH@@YAXH0HH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@H_JHH@@YAXH0HH@Z@@Z"(i64 %a0, i64 %a1, i32 %a2, i32 %a3) comdat {
+define linkonce_odr dso_local void @"??$g@V<lambda_1_bbb95d6e3d6e919f>@?1???$two@H_J$$ZHH@@YAXH_JHH@Z@V<lambda_1_eb791ed090057d3>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@@@YAXV<lambda_1_bbb95d6e3d6e919f>@?1???$two@H_J$$ZHH@@YAXH_JHH@Z@V<lambda_1_eb791ed090057d3>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@@Z"(i64 %a0, i64 %a1, i32 %a2, i32 %a3) comdat {
 L0:
   %v83 = alloca [8 x i8], align 8
   %v84 = alloca [8 x i8], align 8
@@ -1041,9 +1041,9 @@ L0:
   ret void
 }
 
-$"??$g@V<lambda_1_bbb95d6e3d6e919f>@?1???$two@H_JHH@@YAXH_JHH@Z@V<lambda_1_eb791ed090057d3>@?1???$two@H_JHH@@YAXH0HH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@H_JHH@@YAXH0HH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@H_JHH@@YAXH0HH@Z@@@YAXV<lambda_1_bbb95d6e3d6e919f>@?1???$two@H_JHH@@YAXH_JHH@Z@V<lambda_1_eb791ed090057d3>@?1???$two@H_JHH@@YAXH0HH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@H_JHH@@YAXH0HH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@H_JHH@@YAXH0HH@Z@@Z" = comdat any
+$"??$g@V<lambda_1_bbb95d6e3d6e919f>@?1???$two@H_J$$ZHH@@YAXH_JHH@Z@V<lambda_1_eb791ed090057d3>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@@@YAXV<lambda_1_bbb95d6e3d6e919f>@?1???$two@H_J$$ZHH@@YAXH_JHH@Z@V<lambda_1_eb791ed090057d3>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@H_J$$ZHH@@YAXH0HH@Z@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$g@V<lambda_1_bbb95d6e3d6e919f>@?1???$two@DHH@@YAXDHH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@DHH@@YAXDHH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@DHH@@YAXDHH@Z@@@YAXV<lambda_1_bbb95d6e3d6e919f>@?1???$two@DHH@@YAXDHH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@DHH@@YAXDHH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@DHH@@YAXDHH@Z@@Z"(i64 %a0, i32 %a1, i32 %a2) comdat {
+define linkonce_odr dso_local void @"??$g@V<lambda_1_bbb95d6e3d6e919f>@?1???$two@D$$ZHH@@YAXDHH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@D$$ZHH@@YAXDHH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@D$$ZHH@@YAXDHH@Z@@@YAXV<lambda_1_bbb95d6e3d6e919f>@?1???$two@D$$ZHH@@YAXDHH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@D$$ZHH@@YAXDHH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@D$$ZHH@@YAXDHH@Z@@Z"(i64 %a0, i32 %a1, i32 %a2) comdat {
 L0:
   %v83 = alloca [8 x i8], align 8
   %v84 = alloca [4 x i8], align 4
@@ -1061,7 +1061,7 @@ L0:
   ret void
 }
 
-$"??$g@V<lambda_1_bbb95d6e3d6e919f>@?1???$two@DHH@@YAXDHH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@DHH@@YAXDHH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@DHH@@YAXDHH@Z@@@YAXV<lambda_1_bbb95d6e3d6e919f>@?1???$two@DHH@@YAXDHH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@DHH@@YAXDHH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@DHH@@YAXDHH@Z@@Z" = comdat any
+$"??$g@V<lambda_1_bbb95d6e3d6e919f>@?1???$two@D$$ZHH@@YAXDHH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@D$$ZHH@@YAXDHH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@D$$ZHH@@YAXDHH@Z@@@YAXV<lambda_1_bbb95d6e3d6e919f>@?1???$two@D$$ZHH@@YAXDHH@Z@V<lambda_2_bbb95d6e3d6e919f>@?1???$two@D$$ZHH@@YAXDHH@Z@V<lambda_2_eb791ed090057d3>@?1???$two@D$$ZHH@@YAXDHH@Z@@Z" = comdat any
 
 define internal i32 @"lambda.49"(ptr %closure, i32 %a0) {
 L0:
@@ -1151,7 +1151,7 @@ L0:
   ret i32 %t20
 }
 
-define linkonce_odr dso_local void @"??$add@V<lambda_1_bbb95d6e3d6e919f>@?1???$often@HF_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z@V<lambda_1_eb791ed090057d3>@?1???$often@HF_JD@@YAX02@Z@@@YAXHV<lambda_1_bbb95d6e3d6e919f>@?1???$often@HF_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z@V<lambda_1_eb791ed090057d3>@?1???$often@HF_JD@@YAX02@Z@@Z"(i32 %a0, i8 %a1, i8 %a2) comdat {
+define linkonce_odr dso_local void @"??$add@V<lambda_1_bbb95d6e3d6e919f>@?1???$often@HF$$Z_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z@V<lambda_1_eb791ed090057d3>@?1???$often@HF$$Z_JD@@YAX02@Z@@@YAXHV<lambda_1_bbb95d6e3d6e919f>@?1???$often@HF$$Z_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z@V<lambda_1_eb791ed090057d3>@?1???$often@HF$$Z_JD@@YAX02@Z@@Z"(i32 %a0, i8 %a1, i8 %a2) comdat {
 L0:
   %v53 = alloca i32, align 4
   %v83 = alloca [1 x i8], align 1
@@ -1168,7 +1168,7 @@ L0:
   ret void
 }
 
-$"??$add@V<lambda_1_bbb95d6e3d6e919f>@?1???$often@HF_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z@V<lambda_1_eb791ed090057d3>@?1???$often@HF_JD@@YAX02@Z@@@YAXHV<lambda_1_bbb95d6e3d6e919f>@?1???$often@HF_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z@V<lambda_1_eb791ed090057d3>@?1???$often@HF_JD@@YAX02@Z@@Z" = comdat any
+$"??$add@V<lambda_1_bbb95d6e3d6e919f>@?1???$often@HF$$Z_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z@V<lambda_1_eb791ed090057d3>@?1???$often@HF$$Z_JD@@YAX02@Z@@@YAXHV<lambda_1_bbb95d6e3d6e919f>@?1???$often@HF$$Z_JD@@YAXP6AXHF@ZP6AX_JD@Z@Z@V<lambda_1_eb791ed090057d3>@?1???$often@HF$$Z_JD@@YAX02@Z@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

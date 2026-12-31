@@ -91,6 +91,7 @@ struct DeclaredSpecials {
 UC_ASSERT_PLAIN_DATA(DeclaredSpecials);
 
 static DeclaredSpecials declared_specials(Sema* s, const RecordLayout* layout);
+static bool special_deleted(Sema* s, const RecordLayout* layout, u32 kind, u32 depth);
 static u32 needed_params(const Parser* p, u32 fn);
 static bool implicitly_declared(const DeclaredSpecials& d, u32 kind);
 
@@ -2023,29 +2024,6 @@ bool vbtable_index(Sema* s, const RecordLayout* layout, const RecordLayout* vbas
     return false;
 }
 
-// The class the vbptr of an object of `layout`'s class was made for: the class itself, or the base it shares it with, whose own
-// place for it is what the vbtable's entry 0 says. Null if that base's layout is not known.
-const RecordLayout* vbptr_maker(Sema* s, const RecordLayout* layout) {
-    for (u32 steps = 0; layout != nullptr && layout->shared_vbptr_base.decl != 0; ++steps) {
-        Why why = Why::None;
-        layout = steps == kClassDepth ? nullptr : layout_of(s, layout->shared_vbptr_base.decl, layout->shared_vbptr_base.inst, &why);
-    }
-    return layout;
-}
-
-// How far into an object of class `cls`, of the virtual inheritance model, entry 0 of its vbtable leads: to the class its vbptr
-// was made for, not to the object's start. A pointer to a member that is in no virtual base is kept from there.
-bool vbptr_maker_place(Sema* s, QualType cls, u32* at) {
-    const Type c = canonical_type(s, cls);
-    Why why = Why::None;
-    const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
-    if (layout == nullptr || !(layout->flags & kLayoutVbptr)) return false;
-    const RecordLayout* maker = vbptr_maker(s, layout);
-    if (maker == nullptr || maker->vbptr_offset > layout->vbptr_offset) return false;
-    *at = static_cast<u32>(layout->vbptr_offset - maker->vbptr_offset);
-    return true;
-}
-
 // Where in an object of `layout`'s class the part of class `cls` (itself or a base, found the
 // way base_place finds one) is, when that part is in one of its virtual bases: the virtual
 // base, its vbtable entry, and the part's offset within it.
@@ -3387,6 +3365,100 @@ void complex_passing(Passing* pass) {
     pass->scalar = small ? Scalar{kInt, static_cast<u8>(size * 8), false} : Scalar{};
 }
 
+// Whether the copy constructor (or, `kind` kSpecialDestructor, the destructor) of a class counts as trivial for a call, clang's
+// hasTrivialCopyConstructorForCall: it is, or the class says trivial_abi, or the ones it runs of its bases and members count so.
+static bool special_trivial_for_call(Sema* s, const RecordLayout* layout, u32 kind, u32 depth);
+static bool passed_as_trivial(Sema* s, const RecordLayout* layout, u32 depth);
+
+static bool type_trivial_for_call(Sema* s, QualType type, u32 kind, u32 depth) {
+    while (type != 0 && canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const TypeKind of = canonical_type(s, type).kind;
+    if (of == TypeKind::Closure) return kind == kSpecialDestructor ? !needs_destruction(s, type, 0) : copy_trivial(s, type, 0);
+    if (of != TypeKind::Record) return true;
+    Why why = Why::None;
+    const RecordLayout* inner = sema_type_layout(s, canonical(s, type) & ~kQualMask, &why);
+    return inner != nullptr && special_trivial_for_call(s, inner, kind, depth + 1);
+}
+
+// The same of each base and member of a class. `passed`: whether each may itself be passed in a register.
+static bool parts_trivial_for_call(Sema* s, const RecordLayout copy, u32 kind, bool passed, u32 depth) {
+    const Parser* p = s->p;
+    for (u32 i = 0; i < copy.base_count; ++i) {
+        const BasePlace base = s->bases.data[copy.first_base + i];
+        const RecordLayout* inner = base.decl != 0 ? layout_of_base(s, base) : nullptr;
+        if (base.decl == 0 ? !type_trivial_for_call(s, base.inst, kind, depth) : inner == nullptr) return false;
+        if (inner != nullptr && !(passed ? passed_as_trivial(s, inner, depth + 1) : special_trivial_for_call(s, inner, kind, depth + 1)))
+            return false;
+    }
+    for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
+        if (!is_object_member(p, child)) continue;
+        QualType type = object_member_type(s, child, copy.inst);
+        if (!passed) {
+            if (!type_trivial_for_call(s, type, kind, depth)) return false;
+            continue;
+        }
+        while (type != 0 && canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;
+        if (type == 0 || is_unresolved(s, type)) return false;
+        if (canonical_type(s, type).kind != TypeKind::Record) continue;
+        Why why = Why::None;
+        const RecordLayout* inner = sema_type_layout(s, canonical(s, type) & ~kQualMask, &why);
+        if (inner == nullptr || !passed_as_trivial(s, inner, depth + 1)) return false;
+    }
+    return true;
+}
+
+// Whether a class, or one that is a base or a member of it, says trivial_abi.
+static bool holds_trivial_abi(Sema* s, const RecordLayout copy, u32 depth) {
+    const Parser* p = s->p;
+    if (depth > kClassDepth) return false;
+    if (says_trivial_abi(s, copy.decl)) return true;
+    for (u32 i = 0; i < copy.base_count; ++i) {
+        const BasePlace base = s->bases.data[copy.first_base + i];
+        const RecordLayout* inner = base.decl != 0 ? layout_of_base(s, base) : nullptr;
+        if (inner != nullptr && holds_trivial_abi(s, *inner, depth + 1)) return true;
+    }
+    for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
+        if (!is_object_member(p, child)) continue;
+        QualType type = object_member_type(s, child, copy.inst);
+        while (type != 0 && canonical_type(s, type).kind == TypeKind::Array) type = canonical_type(s, type).a;
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) continue;
+        Why why = Why::None;
+        const RecordLayout* inner = sema_type_layout(s, canonical(s, type) & ~kQualMask, &why);
+        if (inner != nullptr && holds_trivial_abi(s, *inner, depth + 1)) return true;
+    }
+    return false;
+}
+
+static bool special_trivial_for_call(Sema* s, const RecordLayout* layout, u32 kind, u32 depth) {
+    if (depth > kClassDepth || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || layout->vbase_count != 0) return false;
+    const RecordLayout copy = *layout;
+    if (!holds_trivial_abi(s, copy, depth)) {
+        bool sure = true;
+        return kind == kSpecialDestructor ? !class_ends_with_destructor(s, copy, depth, &sure) : copy_trivial_class(s, &copy, 0);
+    }
+    if (special_deleted(s, &copy, kind, 0)) return false;
+    const DeclaredSpecials own = declared_specials(s, &copy);
+    const bool given = own.decl[kind] == 0 || own.defaulted[kind];
+    // (clang drops the attribute from a class with a base or a member that is not passed so, but the copy constructor it was given
+    // counts as trivial by then.)
+    if (says_trivial_abi(s, copy.decl) && (given || parts_trivial_for_call(s, copy, kind, true, depth))) return true;
+    return given && parts_trivial_for_call(s, copy, kind, false, depth);
+}
+
+// Whether an object of a class of 8 bytes or less is passed in a register: its copy constructor is trivial, or that and its destructor
+// count as trivial for a call.
+static bool passed_as_trivial(Sema* s, const RecordLayout* layout, u32 depth) {
+    const RecordLayout copy = *layout;
+    if (copy_trivial_class(s, &copy, 0)) return true;
+    // (No class of the program says trivial_abi.)
+    StrId word = {};
+    const StringTable* idents = &s->p->pp->session->idents;
+    if (!strtab_find(idents, str_lit("trivial_abi"), &word) && !strtab_find(idents, str_lit("__trivial_abi__"), &word)) return false;
+    return holds_trivial_abi(s, copy, depth) && special_trivial_for_call(s, &copy, kSpecialCopy, depth) &&
+           special_trivial_for_call(s, &copy, kSpecialDestructor, depth);
+}
+
 Passing param_passing(Sema* s, QualType type) {
     Passing pass = {};
     if (type == 0 || is_unresolved(s, type)) return pass;
@@ -3397,7 +3469,7 @@ Passing param_passing(Sema* s, QualType type) {
         pass.align = layout->align;
         // (In a register where its copy constructor is trivial, whether or not it has a
         // destructor; the callee destroys it either way.)
-        bool small = (layout->size == 1 || layout->size == 2 || layout->size == 4 || layout->size == 8) && copy_trivial_class(s, layout, 0);
+        bool small = (layout->size == 1 || layout->size == 2 || layout->size == 4 || layout->size == 8) && passed_as_trivial(s, layout, 0);
         layout = plain_layout(s, type);
         pass.how = small ? kPassCoerced : kPassAddress;
         if (small) pass.scalar = Scalar{kInt, static_cast<u8>(layout->size * 8), false};
@@ -9941,6 +10013,15 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
                 // (Of the unspecified inheritance model: with its two other fields, both zero.)
                 char* fields = static_cast<char*>(arena_push(e->scratch, 48, 1));
                 len = std::snprintf(fields, 48, "{ i32 %lld, i32 0, i32 0 }", static_cast<long long>(given.value));
+                offset.text = Str{fields, static_cast<u64>(len)};
+                offset.scalar = held;
+            } else if (held.kind == kMember) {
+                // (Of the virtual one: from the base its vbptr was made for, and in no virtual base.)
+                u32 start = 0;
+                if (!vbptr_maker_place(s, canonical_type(s, given.type).b, &start))
+                    return fail(e, "a pointer to a member of a class whose layout is not known");
+                char* fields = static_cast<char*>(arena_push(e->scratch, 48, 1));
+                len = std::snprintf(fields, 48, "{ i32 %lld, i32 0 }", static_cast<long long>(given.value) - static_cast<long long>(start));
                 offset.text = Str{fields, static_cast<u64>(len)};
                 offset.scalar = held;
             }
@@ -41843,8 +41924,6 @@ static bool implicitly_declared(const DeclaredSpecials& d, u32 kind) {
     }
 }
 
-static bool special_deleted(Sema* s, const RecordLayout* layout, u32 kind, u32 depth);
-
 // Whether a member or base of type `type` keeps the special member `kind` of a class that has
 // it from being made: a class whose own is deleted; for an assignment, a reference or a const
 // object.
@@ -42809,6 +42888,16 @@ static bool eh_bases(Emit* e, QualType type, EhPlace at, bool pointer, const Rtt
     return true;
 }
 
+// The name of the function that ends a whole object of a class with virtual bases, "??_DC@@QEAAXXZ", of its destructor's,
+// "??1C@@UEAA@XZ": it is never virtual, and as public, protected or private as the destructor.
+static Str complete_destructor_name(Arena* out, Str destructor) {
+    const char access = destructor.data[destructor.len - 7];
+    const char letter = access == 'U' ? 'Q' : access == 'M' ? 'I' : access == 'E' ? 'A' : access;
+    const u64 at = arena_pos(out);
+    putf(out, "??_D%.*s%cEAAXXZ", static_cast<int>(destructor.len - 10), destructor.data + 3, letter);
+    return Str{reinterpret_cast<const char*>(out->base) + at, arena_pos(out) - at};
+}
+
 // The ThrowInfo of an object of type `thrown`, which a throw hands to _CxxThrowException and
 // __GetExceptionInfo gives: its name in `*ti_out`, with the type as it is thrown (an array or a
 // function decays; a pointer's pointee has no qualifiers: they are the ThrowInfo's) and the
@@ -42851,9 +42940,7 @@ static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* siz
         if (e->why == nullptr && layout.vbase_count != 0 && destructor.len > 10) {
             // (A class with virtual bases: the runtime ends the whole object with "??_D", as "??1" ends all but
             // those. Its name is the class's of "??1C@@UEAA@XZ".)
-            const u64 at = arena_pos(m->scratch);
-            putf(m->scratch, "??_D%.*sQEAAXXZ", static_cast<int>(destructor.len - 10), destructor.data + 3);
-            const Str complete = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+            const Str complete = complete_destructor_name(m->scratch, destructor);
             destructor = eh_special(e, type, kSpecialDestructor, complete);
         }
         if (e->why != nullptr) return false;
@@ -44294,9 +44381,7 @@ static void export_class_specials(Module* m, QualType type, IrStats* stats, u32 
             const bool named = own != 0 ? sema_mangle(s, own, layout.inst, m->scratch) : sema_mangle_special(s, type, kSpecialDestructor, is_virtual, m->scratch);
             const u64 length = arena_pos(m->scratch) - at;
             if (named && length > 10) {
-                const u64 complete_at = arena_pos(m->scratch);
-                putf(m->scratch, "??_D%.*sQEAAXXZ", static_cast<int>(length - 10), reinterpret_cast<const char*>(m->scratch->base) + at + 3);
-                const Str complete = Str{reinterpret_cast<const char*>(m->scratch->base) + complete_at, arena_pos(m->scratch) - complete_at};
+                const Str complete = complete_destructor_name(m->scratch, Str{reinterpret_cast<const char*>(m->scratch->base) + at, length});
                 emit_special(m, type, kSpecialDestructor, own, is_virtual, stats, true, false, complete);
             }
         }

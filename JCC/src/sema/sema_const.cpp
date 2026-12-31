@@ -4325,9 +4325,11 @@ static bool base_slot_of(Sema* s, QualType derived, QualType base, u32* at, u32 
 // The class that the qualifier of the member named by `n` names, "B" of "B::x" and of "a.B::x" with an object of class `object`; 0 if none.
 static QualType named_class(Eval* e, const Node& n, QualType object) {
     Sema* s = e->s;
-    if (n.tok < 2 || !tok_is(s, n.tok - 1, Tok::ColonColon)) return 0;
-    const u32 end = n.tok - 1;
-    const u32 start = n.kind == NodeKind::Member ? member_qualifier_start(s, n.tok) : n.extra;
+    // ("B::template get<0>()" as "B::get<0>()".)
+    const u32 name = n.tok > 2 && kw_at(s, n.tok - 1) == Kw::template_ ? n.tok - 1 : n.tok;
+    if (name < 2 || !tok_is(s, name - 1, Tok::ColonColon)) return 0;
+    const u32 end = name - 1;
+    const u32 start = n.kind == NodeKind::Member ? member_qualifier_start(s, name) : n.extra;
     if (start == 0 || start >= end) return 0;
     const Type oc = canonical_type(s, object);
     QualType named = n.kind == NodeKind::Member && start + 1 == end && oc.kind == TypeKind::Record ? class_or_base_named(s, Entity{oc.a, oc.d}, tok_at(s, start).ident) : 0;
@@ -14256,7 +14258,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         Why why = Why::None;
         // ("x.Base::f()": looked for in that class, and run on that part of the object.)
         QualType qualifier = 0;
-        if (tok_is(s, callee.tok - 1, Tok::ColonColon)) {
+        if (tok_is(s, callee.tok - (kw_at(s, callee.tok - 1) == Kw::template_ ? 2 : 1), Tok::ColonColon)) {
             qualifier = oc.kind == TypeKind::Record ? named_class(e, callee, type_record(s, oc.a, oc.d)) : 0;
             if (qualifier == 0) return fail(e, Why::Call);
             oc = canonical_type(s, qualifier);
@@ -20491,11 +20493,11 @@ static bool member_function_arg(Sema* s, u32 decl, u32 inst, TArg* out) {
     Why why = Why::None;
     if (!sema_size_align(s, pointer, &size, &align, &why)) return false;
     if (size != 8) {
-        // (Of a class with more than one base and no virtual one: the function and a "this"
+        // (Of a class with more than one base, or a virtual one: the function and a "this"
         // adjustment, which the generator works out, "&T::Reset" of a class with two bases. And two fields more, both zero, in the
         // unspecified inheritance model.)
         const RecordLayout* layout = size == 16 || size == 24 ? sema_type_layout(s, cls, &why) : nullptr;
-        if (layout == nullptr || layout->vbase_count != 0) return false;
+        if (layout == nullptr) return false;
     }
     *out = {};
     out->kind = ArgKind::Value;
@@ -20810,7 +20812,7 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
     const Decl& d = p->decls.data[decl];
     if (d.kind == DeclKind::Field && address_of && n.extra != 0 && n.extra != n.tok) {
         // "&C::m" of a data member: its offset in its class, and a pointer to a member of that
-        // class. (Of a class with no virtual base: its pointer is that number.)
+        // class. (Of a class with virtual bases as well: the first field of its pointer, the others being zero.)
         u32 owner = p->scopes.data[d.scope].owner;
         if (owner == 0) return false;
         bool outside = false;
@@ -20819,7 +20821,7 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         QualType cls = type_record(s, tag_key(s, owner), owner_instance);
         Why why = Why::None;
         const RecordLayout* layout = sema_type_layout(s, cls, &why);
-        if (layout == nullptr || layout->vbase_count != 0) return false;
+        if (layout == nullptr) return false;
         i64 offset = -1;
         for (u32 i = 0; i < layout->field_count; ++i) {
             if (s->field_decls.data[layout->first_field + i] == decl) offset = static_cast<i64>(s->field_offsets.data[layout->first_field + i] / 8);
@@ -20832,7 +20834,7 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
             if (hops == 8 || outer == 0) return false;
             cls = type_record(s, tag_key(s, outer), owner_instance);
             layout = sema_type_layout(s, cls, &why);
-            if (layout == nullptr || layout->vbase_count != 0) return false;
+            if (layout == nullptr) return false;
             i64 at = -1;
             for (u32 i = 0; i < layout->field_count; ++i) {
                 if (s->field_decls.data[layout->first_field + i] == owner) at = static_cast<i64>(s->field_offsets.data[layout->first_field + i] / 8);

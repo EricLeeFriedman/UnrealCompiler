@@ -8059,6 +8059,13 @@ bool conversion_written(Sema* s, Env env, u32 op_tok, Entity cls, u32* decl, u32
     // address "&A::operator T", what goes on with the expression.)
     while (end < limit) {
         u32 after = tok_is(s, end, Tok::Less) ? skip_template_args(s, end) : 0;
+        // ("operator decltype(x)", "operator __typeof__(int*)": the parentheses are part of the type.)
+        const Kw word = kw_at(s, end);
+        if ((word == Kw::decltype_ || word == Kw::typeof_ || word == Kw::underlying_type || word == Kw::attribute || word == Kw::declspec) &&
+            tok_is(s, end + 1, Tok::LParen)) {
+            const u32 close = skip_group(s, end + 1, limit);
+            after = close > end + 1 ? close : 0;
+        }
         if (after == 0 && !tok_is(s, end, Tok::Identifier) && !tok_is(s, end, Tok::ColonColon) && !tok_is(s, end, Tok::Star) && !tok_is(s, end, Tok::Amp) &&
             !tok_is(s, end, Tok::AmpAmp)) {
             break;

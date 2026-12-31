@@ -40579,6 +40579,10 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
             Expr made = type_expr(t, node, 0);
             warn = made.type != 0 && !is_unresolved(s, made.type) && made.category == kPrvalue && canonical_type(s, made.type).kind == TypeKind::Record &&
                    type_says_nodiscard(s, made.type);
+            // ("range | std::views::all;": the operator chosen says it itself.)
+            u32 fn = 0;
+            u32 inst = 0;
+            if (!warn && body_chosen(t, node, &fn, &inst) && fn < p->decls.count && p->decls.data[fn].kind == DeclKind::Function) warn = says_nodiscard(s, fn);
             break;
         }
         case NodeKind::Construct: {

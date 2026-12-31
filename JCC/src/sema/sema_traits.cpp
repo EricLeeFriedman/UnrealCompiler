@@ -2474,10 +2474,9 @@ static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) 
             OverloadResult made = !known                          ? OverloadResult{}
                                   : pf.kind == TypeKind::Record ? resolve_constructor(s, plain_to & ~kQualMask, &given, 1, true, false)
                                                                 : constructors_by_standard(s, plain_to & ~kQualMask, given);
-            // (The copy it does not declare, chosen for an object of the class itself, is deleted
-            // where it declares a move and no copy or a base or field cannot be copied.)
-            if (made.kind == Overload::Chosen && made.implicit == kImplicitCopy && pf.kind == TypeKind::Record && pf.a == tt.a && pf.d == tt.d &&
-                implicit_copy_deleted(s, tt.a, tt.d)) {
+            // (The copy it does not declare, chosen for an object of the class itself or of one derived from it, is
+            // deleted where it declares a move and no copy or a base or field cannot be copied.)
+            if (made.kind == Overload::Chosen && made.implicit == kImplicitCopy && pf.kind == TypeKind::Record && implicit_copy_deleted(s, tt.a, tt.d)) {
                 return Answer::No;
             }
             // (The one chosen "= delete": the conversion is ill-formed, "Immobile" from "Immobile".)
@@ -2628,6 +2627,12 @@ bool assigned_from(Sema* s, QualType cls, QualType given, QualType* from, bool* 
 static bool chosen_deleted(Sema* s, u32 fn);
 static bool chosen_unusable(Sema* s, u32 fn, QualType cls);
 static bool assignment_refused(Sema* s, const OverloadResult& r, const Expr& value, QualType cls);
+
+// Whether function `fn` is declared "= default".
+static bool declared_default(Sema* s, u32 fn) {
+    const DeclSyntax* fx = syntax_or_null(s, fn);
+    return fx != nullptr && (fx->extra & kSyntaxDefaulted) != 0;
+}
 
 // Whether an object that an implicit conversion of a `source` makes is assigned to a `cls`, as an rvalue of the class is: the copy of it may be
 // deleted ("struct N { N(int); N(const N&) = delete; }"), its assignment not. No only where the object is made and cannot be assigned.
@@ -3805,13 +3810,15 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
         // arguments: "template <class... A> explicit TUniqueObj(A&&...)".
         // (No only where every constructor was seen and none takes no arguments, or the
         // object could not be ended.)
-        Answer made = chosen_constructor(s, constructors_for(s, t0 & ~kQualMask, nullptr, 0, false, false, true), outside);
+        const OverloadResult r = constructors_for(s, t0 & ~kQualMask, nullptr, 0, false, false, true);
+        Answer made = chosen_constructor(s, r, outside);
+        // (One of a base's that the class inherits, where another base or a member is not made from nothing.)
+        if (made == Answer::Yes && inherited_deleted(s, t0, r.decl, r.inst)) made = Answer::No;
         bool chosen = !(facts & kClassDeletedDtor) && made == Answer::Yes;
         if (chosen) result = trait == Trait::IsConstructible ? Answer::Yes : Answer::Unknown;
         if (chosen && trait != Trait::IsConstructible) {
             // (One that a template of no arguments written provides: never trivial, and not
             // throwing where it says so, std::pair's.)
-            OverloadResult r = constructors_for(s, t0 & ~kQualMask, nullptr, 0, false, false, true);
             const DeclSyntax* fx = r.kind == Overload::Chosen && r.decl != 0 ? syntax_or_null(s, r.decl) : nullptr;
             if (fx != nullptr && !(fx->extra & (kSyntaxDefaulted | kSyntaxDeleted))) {
                 if (trait == Trait::IsTriviallyConstructible) {
@@ -3900,6 +3907,31 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
     return result;
 }
 
+// Whether the virtual bases of a class, its own and its bases', are made of nothing without throwing, but for `left_out`, which is made another way.
+static Answer virtual_bases_nothrow(Sema* s, u32 decl, u32 inst, QualType left_out, u32 depth) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (depth > kClassDepth || !class_pattern(s, decl, inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return Answer::Unknown;
+    Answer result = Answer::Yes;
+    for (u32 i = 0; i < count; ++i) {
+        const QualType type = type_of_base(s, bases[i]);
+        if (type == 0 || is_unresolved(s, type)) return Answer::Unknown;
+        const Type t = canonical_type(s, type);
+        if (t.kind != TypeKind::Record) continue;
+        Answer told = virtual_bases_nothrow(s, t.a, t.d, left_out, depth + 1);
+        if (told == Answer::Yes && bases[i].is_virtual && (canonical(s, type) & ~kQualMask) != left_out) {
+            const QualType whole = type_record(s, t.a, t.d);
+            told = defaulted_may_throw(s, whole, 0, kNameConstructor) ? Answer::No : class_value_init(s, whole, t, Trait::IsNothrowConstructible, &why, false);
+        }
+        if (told == Answer::No) return told;
+        if (told == Answer::Unknown) result = told;
+    }
+    return result;
+}
+
 // Whether constructor `fn` (in `inst`) makes an object of class `made` without throwing, 1 or 0, or -1 where that is not known. One that is
 // inherited makes the base it is of, and the other bases and the members of each class on the way as a default constructor
 // would, [class.inhctor.init]: it throws where one of those does.
@@ -3915,8 +3947,13 @@ static int made_without_throwing(Sema* s, QualType made, u32 fn, u32 inst) {
     const u32 length = inherited_constructor_path(s, made, home, inst, path, 8);
     u32 facts = 0;
     Why why = Why::None;
-    // (A virtual base further up is made by the class too: not looked for.)
-    int result = class_facts(s, canonical_type(s, made).a, canonical_type(s, made).d, &facts, &why, 0) && !(facts & kClassVirtualBases) ? 1 : -1;
+    int result = class_facts(s, canonical_type(s, made).a, canonical_type(s, made).d, &facts, &why, 0) ? 1 : -1;
+    if (result == 1 && length != 0 && (facts & kClassVirtualBases)) {
+        // (Those further up are made by the class too.)
+        const Answer above = virtual_bases_nothrow(s, canonical_type(s, made).a, canonical_type(s, made).d, canonical(s, path[length - 1]) & ~kQualMask, 0);
+        if (above == Answer::No) return 0;
+        if (above == Answer::Unknown) result = -1;
+    }
     for (u32 i = 0; i < length; ++i) {
         const Type c = canonical_type(s, made);
         const Answer rest = implicit_default_nothrow(s, c.a, c.d, 0, canonical(s, path[i]) & ~kQualMask);
@@ -5041,9 +5078,35 @@ bool by_value_copy_impossible(Sema* s, const OverloadResult& r, const Expr* args
 }
 
 bool copy_impossible(Sema* s, QualType param_type, const Expr& arg, u32 user, bool let_end) {
-    if (arg.type == 0 || is_unresolved(s, arg.type) || arg.is_list || arg.category == kPrvalue) return false;
+    if (arg.is_list && arg.list_count == 1 && arg.list_items == 0 && arg.list_inner == 0 && arg.designated == 0) {
+        // (An object of the class or of one derived from it, alone in braces: copied as by itself.)
+        const Expr one = list_element(s, arg);
+        const Type taken = canonical_type(s, param_type);
+        const Type given = one.type != 0 && !one.is_list && !is_unresolved(s, one.type) ? canonical_type(s, one.type) : Type{};
+        bool of_class = taken.kind == TypeKind::Record && given.kind == TypeKind::Record && taken.a == given.a && taken.d == given.d;
+        Why one_why = Why::None;
+        if (taken.kind != TypeKind::Record || given.kind != TypeKind::Record ||
+            (!of_class && (!is_base_of(s, Entity{taken.a, taken.d}, Entity{given.a, given.d}, &of_class, &one_why, 0) || !of_class))) {
+            return false;
+        }
+        return copy_impossible(s, param_type, one, user, let_end);
+    }
+    if (arg.type == 0 || is_unresolved(s, arg.type) || arg.is_list) return false;
     const QualType param = canonical(s, param_type);
     const Type pc = type_of(s, param);
+    if (arg.category == kPrvalue) {
+        // (A temporary is the parameter itself; one of a class derived from the parameter's is moved from.)
+        const Type given = canonical_type(s, arg.type);
+        bool derived = false;
+        Why derived_why = Why::None;
+        if (pc.kind != TypeKind::Record || given.kind != TypeKind::Record || (pc.a == given.a && pc.d == given.d) ||
+            !is_base_of(s, Entity{pc.a, pc.d}, Entity{given.a, given.d}, &derived, &derived_why, 0) || !derived) {
+            return false;
+        }
+        Expr moved = arg;
+        moved.category = kXvalue;
+        return copy_impossible(s, param_type, moved, user, let_end);
+    }
     const Type ac = canonical_type(s, arg.type);
     if (ac.kind != TypeKind::Record) return false;
     const bool refers = pc.kind == TypeKind::RValueRef || (pc.kind == TypeKind::LValueRef && (qt_quals(canonical(s, pc.a)) & kQualMask) == kQualConst);
@@ -5085,7 +5148,7 @@ bool copy_impossible(Sema* s, QualType param_type, const Expr& arg, u32 user, bo
         const QualType maker = copied.kind == Overload::Chosen && copied.implicit == kImplicitNone && copied.decl != 0 ? decl_type(s, copied.decl, copied.inst) : 0;
         const Type mt = maker != 0 && !is_unresolved(s, maker) ? canonical_type(s, maker) : Type{};
         const TypeKind taken = mt.kind == TypeKind::Function && mt.c != 0 ? type_of(s, canonical(s, s->type_lists.data[mt.b])).kind : TypeKind::None;
-        impossible = copied.kind != Overload::Chosen || direct.kind != Overload::Chosen || (taken == TypeKind::LValueRef || taken == TypeKind::RValueRef ? chosen_unusable(s, copied.decl, object) : copied.decl == direct.decl && copied.inst == direct.inst) || by_value_copy_impossible(s, copied, &arg, 1, user);
+        impossible = copied.kind != Overload::Chosen || direct.kind != Overload::Chosen || (taken == TypeKind::LValueRef || taken == TypeKind::RValueRef ? chosen_unusable(s, copied.decl, object) || (copied.decl == direct.decl && declared_default(s, copied.decl)) : copied.decl == direct.decl && copied.inst == direct.inst) || by_value_copy_impossible(s, copied, &arg, 1, user);
     }
     // (Nor of the class itself: where the copy that is deleted is explicit, another constructor may take the object.)
     if ((impossible || let_end) && of_itself) {
@@ -6044,6 +6107,19 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 out->bits = none ? 0 : 1;
                 return true;
             }
+            // (One the class declares or brings in from a base, chosen beside those: whether it may be called and is not deleted.)
+            const QualType assigned_to = c0.kind != TypeKind::Record ? canonical(s, c0.a) : canonical(s, types[0]);
+            if (told == AssignmentTold::All && trait == Trait::IsAssignable && r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 &&
+                class_uses_base_assignment(s, assigned_to & ~kQualMask)) {
+                // (One declared "= default", its own or the base's, is deleted for what that class holds.)
+                const QualType type = declared_default(s, r.decl) ? decl_type(s, r.decl, r.inst) : 0;
+                const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                const Type param = ft.kind == TypeKind::Function && ft.c == 1 ? canonical_type(s, s->type_lists.data[ft.b]) : Type{};
+                const Type held = param.kind == TypeKind::LValueRef ? canonical_type(s, param.a) : Type{};
+                const bool deleted = held.kind == TypeKind::Record && members_refuse_copy_assign(s, Entity{held.a, held.d});
+                out->bits = deleted || assignment_refused(s, r, operands[1], assigned_to) ? 0 : 1;
+                return true;
+            }
             // (The one it is given, chosen beside the templates it declares: as each base and member is assigned.)
             u32 facts = 0;
             u32 def = 0;
@@ -6983,8 +7059,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                     // (A copy constructor it defaults, "T(const T&) = default", is deleted as the
                     // implicit one is where a base or field cannot be copied: a class with a
                     // reference to an rvalue, libc++'s tuple<T&&>.)
-                    if (usable == Answer::Yes && chosen.kind == Overload::Chosen && chosen.implicit == kImplicitNone && chosen.decl != 0 && plain.kind == TypeKind::Record &&
-                        plain.a == c0.a && plain.d == c0.d) {
+                    if (usable == Answer::Yes && chosen.kind == Overload::Chosen && chosen.implicit == kImplicitNone && chosen.decl != 0 && of_class) {
                         const DeclSyntax* dx = syntax_or_null(s, chosen.decl);
                         if (dx != nullptr && (dx->extra & kSyntaxDefaulted)) {
                             QualType ctor_type = decl_type(s, chosen.decl, c0.d);

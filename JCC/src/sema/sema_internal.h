@@ -104,6 +104,7 @@ QualType closure_pointed_function(Sema* s, QualType closure);  // the same, noex
 int closure_noexcept(Sema* s, QualType closure);  // the same of a closure's type, a condition worked out where it depends on no "auto" parameter
 int lambda_noexcept(Sema* s, u32 lambda);  // whether it is declared noexcept: 1, 0, or -1 for a condition
 QualType std_list_element(Sema* s, QualType type);
+Expr list_element(Sema* s, const Expr& list);  // the one initializer of a list, "{x}", as an argument itself
 bool is_character(const Type& c);
 int lambda_generic(Sema* s, u32 lambda, u32 env);
 bool lambda_is_mutable(Sema* s, u32 lambda);

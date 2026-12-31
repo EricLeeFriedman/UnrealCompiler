@@ -541,6 +541,7 @@ struct InheritedStep {
     u32 which;
     u64 offset;
     u32 first_part;  // where its bases and members made so far begin among the temporaries (made_part)
+    u32 virtual_base;  // which of the object's virtual bases it goes on to, + 1; 0 for a base that is not virtual
 };
 UC_ASSERT_PLAIN_DATA(InheritedStep);
 
@@ -549,6 +550,11 @@ struct InheritedCall {
     InheritedStep steps[8];
     u32 depth;
     Str to;
+    bool whole;         // the object has virtual bases, which are its own to make
+    u32 virtual_step;   // the last step to a virtual base, + 1; 0 if none is
+    u32 virtual_base;   //   and which of the virtual bases, in the order they are made
+    u32 virtual_part;   //   and where those are listed among the temporaries
+    bool made_elsewhere;  // the constructor is of a virtual base, and this is a part of a bigger object, which makes that: only its arguments
 };
 UC_ASSERT_PLAIN_DATA(InheritedCall);
 
@@ -4606,7 +4612,7 @@ void store(Emit* e, Val v, Str address);
 
 const Scope& home_scope(const Parser* p, u32 fn);
 
-// Whether `fn` (in `inst`) is a constructor of a class with virtual bases: one that takes, last,
+// Whether `fn` (in `inst`) is a constructor of a class with virtual bases: one that takes, last (or with "..." right after the object),
 // whether it makes the whole object (1) or a base's part of one (0), which does not make the
 // virtual bases.
 bool constructor_takes_flag(Sema* s, u32 fn, u32 inst) {
@@ -4815,7 +4821,11 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
         putf(e->out, "  call void @\"%.*s\"(ptr %.*s)\n", S(name), S(at));
     } else {
         Str ignored = temp_name(e);
-        putf(e->out, "  %.*s = call ptr @\"%.*s\"(ptr %.*s, ptr %.*s", S(ignored), S(name), S(object), S(other));
+        const bool flagged = constructor_takes_flag(s, fn, inst);
+        const bool flag_first = flagged && (canonical_type(s, decl_type(s, fn, inst)).flags & kTypeVariadic) != 0;
+        putf(e->out, "  %.*s = call ptr @\"%.*s\"(ptr %.*s", S(ignored), S(name), S(object));
+        if (flag_first) putf(e->out, ", i32 %d", part ? 0 : 1);
+        putf(e->out, ", ptr %.*s", S(other));
         // (The parameters after the first, which have defaults: those numbers.)
         u32 seen = 0;
         for (u32 child = p->decls.data[fn].first_child; child != 0; child = p->decls.data[child].next) {
@@ -4832,7 +4842,7 @@ void special_call(Emit* e, u32 fn, u32 inst, Str object, Str other) {
             }
             putf(e->out, ", %s%s %llu", reg_type(sc), sc.kind == kBool ? " zeroext" : "", static_cast<unsigned long long>(dv.bits));
         }
-        if (constructor_takes_flag(s, fn, inst)) putf(e->out, ", i32 %d", part ? 0 : 1);
+        if (flagged && !flag_first) putf(e->out, ", i32 %d", part ? 0 : 1);
         put(e->out, str_lit(")\n"));
     }
 }
@@ -6122,7 +6132,7 @@ bool closures_wanted(Emit* e, QualType type);
 Val conditional_made(Emit* e, u32 node, Str into);
 Val referent_for(Emit* e, Val v, QualType reference, bool direct = false);
 void list_constructed(Emit* e, QualType type, const OverloadResult& r, const u32* nodes, u32 count, Str to);
-static bool inherited_into(Emit* e, QualType type, const OverloadResult& r, const u32* args, u32 argc, bool braced, Str to);
+static bool inherited_into(Emit* e, QualType type, const OverloadResult& r, const u32* args, u32 argc, bool braced, Str to, bool part);
 // The value of `node` as a variable, member or parameter of type `target` is given it. `direct`: in "x(a)" or "x{a}", where an
 // object's explicit conversion function is one to choose too.
 Val rvalue_for(Emit* e, u32 node, QualType target, bool direct = false);
@@ -12048,7 +12058,8 @@ static u32 conversion_to_derived_object(Emit* e, const Expr& given, QualType ref
 // assigned to, "operator D&() const" or "operator D() const": the operator's reference is bound
 // to that object's part, and no temporary of the class is made of it. `moves`: the operator
 // that moves. `handled`: whether the assignment is such a one.
-static Val assigned_part(Emit* e, u32 node, QualType type, const RecordLayout* layout, u64 part_at, bool moves, bool* handled) {
+template <class PartAssigned>
+static Val assigned_part(Emit* e, u32 node, QualType type, const RecordLayout* layout, PartAssigned part_assigned, bool moves, bool* handled) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
     const Expr given = body_expr(&e->typer, n.last);
@@ -12064,8 +12075,8 @@ static Val assigned_part(Emit* e, u32 node, QualType type, const RecordLayout* l
     Val target = expr(e, n.first);
     if (e->why != nullptr) return Val{};
     if (!target.is_lvalue) return fail(e, "an assignment to this");
-    if (part_at != 0) target.text = offset_address(e, target.text, part_at);
-    e->moving = moves || body_assignment_moves(&e->typer, node);
+    part_assigned(&target);
+    e->moving = moves;
     copy_bytes(e, target.text, part, layout, true);
     e->moving = false;
     return target;
@@ -12084,6 +12095,8 @@ Val assign_expr(Emit* e, u32 node) {
             return inner != Tok::Eof ? property_put(e, use, inner, n.last, false) : fail(e, "an assignment operator not generated yet");
         }
     }
+    // Whether the operator= chosen is one that moves: one the class has with none declared, or one declared "= default".
+    bool moves_chosen = body_assignment_moves(&e->typer, node);
     {
         // An operator= declared "= default" is the one the class would have had anyway: the
         // object is copied as one with none declared is.
@@ -12101,9 +12114,14 @@ Val assign_expr(Emit* e, u32 node) {
             // (After the object's own parameter, "operator=(this S&, S&&)".)
             u32 shift = has_explicit_object(p, chosen) ? 1 : 0;
             bool moves = ft.kind == TypeKind::Function && ft.c == 1 + shift && canonical_type(s, s->type_lists.data[ft.b + shift]).kind == TypeKind::RValueRef;
+            moves_chosen = moves_chosen || moves;
             Expr to = body_expr(&e->typer, n.first);
             Expr given = body_expr(&e->typer, n.last);
-            const RecordLayout* layout = to.type != 0 ? plain_layout(s, to.type) : nullptr;
+            // (The operator= of a base, brought in by "using Base::operator=;", assigns that part alone: done below.)
+            const Expr assigned = body_expr(&e->typer, node);
+            const bool of_base = to.type != 0 && assigned.type != 0 && canonical_type(s, assigned.type).kind == TypeKind::Record &&
+                                 canonical(s, assigned.type & ~kQualMask) != canonical(s, to.type & ~kQualMask);
+            const RecordLayout* layout = to.type != 0 && !of_base ? plain_layout(s, to.type) : nullptr;
             // (Nor are the bytes of one with a member that an assignment template takes when it is moved.)
             const bool plain = layout != nullptr && bytes_class(s, layout, 0) && !(moves && holds_forwarding_constructor_template(s, layout, 0, false, true, true, kAssigns));
             if (moves && layout != nullptr && !plain && given.type != 0 &&
@@ -12138,8 +12156,8 @@ Val assign_expr(Emit* e, u32 node) {
             }
             if (moves && layout != nullptr && !plain && given.type != 0) {
                 bool by_part = false;
-                const Val assigned = assigned_part(e, node, to.type, layout, 0, true, &by_part);
-                if (by_part) return assigned;
+                const Val result = assigned_part(e, node, to.type, layout, [](Val*) {}, true, &by_part);
+                if (by_part) return result;
             }
             if (moves && layout != nullptr && !plain && given.type != 0) {
                 // (From something else the class is made from: a temporary of the class, moved from.)
@@ -12168,7 +12186,7 @@ Val assign_expr(Emit* e, u32 node) {
                 e->moving = false;
                 return left;
             }
-            if (moves && !plain) return fail(e, "a move assignment that is defaulted, of a class that is not plain bytes");
+            if (moves && !plain && !of_base) return fail(e, "a move assignment that is defaulted, of a class that is not plain bytes");
         }
     }
     Tok op = tok_at(s, n.tok).kind;
@@ -12187,17 +12205,26 @@ Val assign_expr(Emit* e, u32 node) {
         Expr to = body_expr(&e->typer, n.first);
         // (Or its part of a base whose operator= it brings in, "using Base::operator=;",
         // assigned an object of that base: the assignment is of the base's type.)
-        u64 part_at = 0;
-        bool to_part = false;
+        QualType whole = 0;  // (the class of the object given, where a part of it is assigned)
         Expr assigned = op == Tok::Equal && to.type != 0 ? body_expr(&e->typer, node) : Expr{};
         if (assigned.type != 0 && canonical_type(s, assigned.type).kind == TypeKind::Record && canonical(s, assigned.type & ~kQualMask) != canonical(s, to.type & ~kQualMask)) {
-            bool down = false;
-            if (!class_offset(s, to.type & ~kQualMask, assigned.type & ~kQualMask, &part_at, &down) || down || in_virtual_base(s, to.type & ~kQualMask, assigned.type & ~kQualMask)) {
+            if (canonical(s, to.type & ~kQualMask) == canonical(s, assigned.type & ~kQualMask) || !class_or_derived(s, to.type, assigned.type)) {
                 return fail(e, "an assignment to an object of a class from its base's operator= that is not at a known place");
             }
+            whole = to.type & ~kQualMask;
             to.type = assigned.type & ~kQualMask;
-            to_part = true;
         }
+        const auto part_assigned = [e, s, whole, &to](Val* target) {
+            if (whole == 0) return;
+            u64 at = 0;
+            bool down = false;
+            if (in_virtual_base(s, whole, to.type)) {
+                target->text = virtual_base_part(e, target->text, canonical(s, whole) & ~kQualMask, canonical(s, to.type) & ~kQualMask);
+            } else if (class_offset(s, whole, to.type, &at, &down) && at != 0) {
+                target->text = offset_address(e, target->text, at);
+            }
+            target->type = to.type;
+        };
         const RecordLayout* layout = op == Tok::Equal && to.type != 0 ? plain_layout(s, to.type) : nullptr;
         if (layout != nullptr) {
             if (e->s->p->nodes.data[n.last].kind == NodeKind::InitList) {
@@ -12209,34 +12236,33 @@ Val assign_expr(Emit* e, u32 node) {
                 Val target = expr(e, n.first);
                 if (e->why != nullptr) return Val{};
                 if (!target.is_lvalue) return fail(e, "an assignment to this");
-                if (part_at != 0) target.text = offset_address(e, target.text, part_at);
+                part_assigned(&target);
                 // (Moved from, by the members' own functions that move, where the class's
                 // operator= that moves is the one chosen.)
                 if (is_atomic(e, target)) {
                     atomic_object_copy(e, target, true, made);
                     return target;
                 }
-                e->moving = !of_lvalue && body_assignment_moves(&e->typer, node);
+                e->moving = !of_lvalue && moves_chosen;
                 copy_bytes(e, target.text, made, plain_layout(s, to.type), true);
                 e->moving = false;
                 return target;
             }
             {
                 bool by_part = false;
-                const Val given = assigned_part(e, node, to.type, layout, part_at, false, &by_part);
+                const Val given = assigned_part(e, node, to.type, layout, part_assigned, moves_chosen, &by_part);
                 if (by_part) return given;
             }
             // (From something else its class can be made from, "Type = Name": a temporary of
             // the class is made from it, and that is copied; or what a conversion function gives a reference to.)
-            const bool move_chosen = body_assignment_moves(&e->typer, node);
-            Str converted = converted_for_reference(e, n.last, move_chosen ? to.type : to.type | kQualConst, move_chosen);
+            Str converted = converted_for_reference(e, n.last, moves_chosen ? to.type : to.type | kQualConst, moves_chosen);
             if (e->why != nullptr) return Val{};
             if (converted.len != 0) {
                 Val target = expr(e, n.first);
                 if (e->why != nullptr) return Val{};
                 if (!target.is_lvalue) return fail(e, "an assignment to this");
-                if (part_at != 0) target.text = offset_address(e, target.text, part_at);
-                e->moving = body_assignment_moves(&e->typer, node);
+                part_assigned(&target);
+                e->moving = moves_chosen;
                 copy_bytes(e, target.text, converted, layout, true);
                 e->moving = false;
                 return target;
@@ -12244,10 +12270,8 @@ Val assign_expr(Emit* e, u32 node) {
             Val from = expr(e, n.last);
             Val left = expr(e, n.first);
             if (e->why != nullptr) return Val{};
-            if (to_part) {
-                if (part_at != 0) left.text = offset_address(e, left.text, part_at);
-                left.type = to.type;
-            }
+            part_assigned(&left);
+            if (e->why != nullptr) return Val{};
             u64 base_at = 0;
             bool down = false;
             if (from.is_lvalue && left.is_lvalue && canonical(s, from.type & ~kQualMask) != canonical(s, left.type & ~kQualMask) &&
@@ -12272,7 +12296,7 @@ Val assign_expr(Emit* e, u32 node) {
             // (What is not an lvalue is moved, where the class is given an operator= that
             // moves: each member by its own function that moves, if it has one.)
             const Expr source = body_expr(&e->typer, n.last);
-            e->moving = body_assignment_moves(&e->typer, node);
+            e->moving = moves_chosen;
             copy_source(e, source.type, source.category);
             copy_bytes(e, left.text, from.text, layout, true, is_volatile(e, left) || is_volatile(e, from));
             e->moving = false;
@@ -14604,6 +14628,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         const u32 given_away = parts_done(e, first_argument, last_argument);
         for (u32 i = 0; inherited != nullptr && i < inherited->depth; ++i) inherited->steps[i].first_part -= given_away;
     }
+    if (inherited != nullptr && inherited->made_elsewhere) return v;
     ensure_block(e);
     Str through = {};
     if (is_virtual) {
@@ -14622,6 +14647,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
     }
     put(e->out, str_lit("call "));
     if (ft.flags & kTypeVectorcall) put(e->out, str_lit("x86_vectorcallcc "));
+    const bool flagged = constructed.len != 0 && constructor_takes_flag(s, callee, callee_inst);
     if (constructed.len != 0) {
         put(e->out, str_lit("ptr"));
     } else if (result.how == kPassScalar) {
@@ -14635,7 +14661,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         put(e->out, str_lit(" ("));
         bool any = false;
         if (has_object) {
-            put(e->out, str_lit("ptr"));
+            put(e->out, flagged ? str_lit("ptr, i32") : str_lit("ptr"));
             any = true;
         }
         if (result.how == kPassAddress) {
@@ -14657,9 +14683,17 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         putf(e->out, " @\"%.*s\"(", S(name));
     }
     bool first = true;
+    const auto put_flag = [&] {
+        if (delegate_call) {
+            put(e->out, str_lit(", i32 %is_most_derived"));
+        } else {
+            putf(e->out, ", i32 %d", part_call ? 0 : 1);
+        }
+    };
     if (has_object) {
         putf(e->out, "ptr %.*s", S(object));
         first = false;
+        if (flagged && (ft.flags & kTypeVariadic)) put_flag();
     }
     if (result.how == kPassAddress) {
         putf(e->out, "%sptr sret([%u x i8]) align %u %.*s", first ? "" : ", ", result.size, result.align, S(made));
@@ -14672,13 +14706,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         if ((ft.flags & kTypeVectorcall) && in_ymm(args[i].scalar)) e->features |= kFeatureAvx;
         putf(e->out, "%s%s %.*s", reg_type(args[i].scalar), args[i].scalar.kind == kBool ? " zeroext" : args[i].scalar.kind == kHva ? " inreg" : "", S(args[i].text));
     }
-    if (constructed.len != 0 && constructor_takes_flag(s, callee, callee_inst)) {
-        if (delegate_call) {
-            put(e->out, str_lit(", i32 %is_most_derived"));
-        } else {
-            putf(e->out, ", i32 %d", part_call ? 0 : 1);
-        }
-    }
+    if (flagged && !(ft.flags & kTypeVariadic)) put_flag();
     put(e->out, stays_a_call ? str_lit(") noinline\n") : str_lit(")\n"));
     if (result.how == kPassCoerced) {
         // The integer is the object's bytes.
@@ -21683,6 +21711,7 @@ static void make_bases(Emit* e, QualType type, u32 first, u32 end, Str to) {
         const bool has_virtual = ol->vbase_count != 0;
         const u32 floor = e->temp_floor;
         e->temp_floor = e->temp_count;
+        e->part = has_virtual;
         construct_into(e, made, 0, true, offset_address(e, to, offset));
         flush_temps(e);
         e->temp_floor = floor;
@@ -21690,12 +21719,53 @@ static void make_bases(Emit* e, QualType type, u32 first, u32 end, Str to) {
     }
 }
 
-void make_bases_before(Emit* e, InheritedCall* call) {
-    for (u32 i = 0; i < call->depth && e->why == nullptr; ++i) {
+// The virtual bases of class `type` from the `first`th to before the `end`th, in the order they are made, of the whole object at `to`, made
+// as with nothing written.
+static void make_virtual_bases(Emit* e, QualType type, u32 first, u32 end, Str to) {
+    Sema* s = e->s;
+    const RecordLayout* order[kMaxVbases] = {};
+    u32 count = 0;
+    if (!collect_vbases(s, plain_layout(s, type), order, &count, kMaxVbases, 0)) return (void)fail(e, "an object with more virtual bases than are followed");
+    for (u32 k = first; k < end && k < count && e->why == nullptr; ++k) {
+        u64 offset = 0;
+        if (!vbase_offset(s, plain_layout(s, type), order[k], &offset)) return (void)fail(e, "a virtual base whose place is not known");
+        const QualType made = layout_type(s, order[k]);
+        const bool has_virtual = order[k]->vbase_count != 0;
+        const u32 floor = e->temp_floor;
+        e->temp_floor = e->temp_count;
+        e->part = true;
+        construct_into(e, made, 0, true, offset_address(e, to, offset));
+        flush_temps(e);
+        e->temp_floor = floor;
+        made_base(e, to, offset, made, has_virtual);
+    }
+}
+
+// How many bases of `type` are not virtual.
+static u32 plain_base_count(Sema* s, QualType type) {
+    const RecordLayout* layout = plain_layout(s, type);
+    return layout->base_count - layout->vbase_count;
+}
+
+// The bases that the steps from the `first`th to before the `end`th make before the one each goes on to.
+static void make_step_bases(Emit* e, InheritedCall* call, u32 first, u32 end) {
+    for (u32 i = first; i < end && e->why == nullptr; ++i) {
         InheritedStep* step = &call->steps[i];
         step->first_part = e->temp_count;
-        if (step->which != 0) make_bases(e, step->type, 0, step->which, offset_address(e, call->to, step->offset));
+        const u32 plain = plain_base_count(e->s, step->type);
+        const u32 before = step->which < plain ? step->which : plain;
+        if (before != 0) make_bases(e, step->type, 0, before, offset_address(e, call->to, step->offset));
     }
+}
+
+void make_bases_before(Emit* e, InheritedCall* call) {
+    call->virtual_part = e->temp_count;
+    if (call->whole) {
+        ensure_block(e);
+        store_vbptrs(e, call->to, plain_layout(e->s, call->steps[0].type));
+        make_virtual_bases(e, call->steps[0].type, 0, call->virtual_step != 0 ? call->virtual_base : kMaxVbases, call->to);
+    }
+    make_step_bases(e, call, call->virtual_step, call->depth);
 }
 
 // The members of class `type`, of the object at `to`, each made by its own initializer.
@@ -21711,6 +21781,49 @@ static void make_members(Emit* e, QualType type, Str to) {
         e->temp_floor = floor;
         made_member(e, plain_layout(s, type), i, to);
     }
+}
+
+// Ends the steps from the `end`th down to the `first`th: what each class makes after the base its step went on to.
+static void finish_steps(Emit* e, InheritedCall* call, u32 first, u32 end) {
+    for (u32 i = end; i-- > first && e->why == nullptr;) {
+        const InheritedStep step = call->steps[i];
+        const Str base_part = offset_address(e, call->to, step.offset);
+        make_bases(e, step.type, step.which + 1, plain_base_count(e->s, step.type), base_part);
+        if (e->why != nullptr) return;
+        store_table(e, base_part, plain_layout(e->s, step.type));
+        make_members(e, step.type, base_part);
+        parts_done(e, step.first_part);
+        if (i != 0) made_base(e, base_part, 0, step.type, plain_layout(e->s, step.type)->vbase_count != 0);
+    }
+}
+
+// The steps from the `first`th until one goes on to a virtual base, which is made by itself: the bases and members of each class.
+static void make_steps_from(Emit* e, InheritedCall* call, u32 first) {
+    u32 end = first;
+    while (end < call->depth && call->steps[end].virtual_base == 0) ++end;
+    if (end < call->depth) ++end;
+    make_step_bases(e, call, first, end);
+    finish_steps(e, call, first, end);
+}
+
+// What the whole object makes after the virtual base that the constructor is of, or that is on the way to it from the last one: the virtual
+// bases that follow, those that inherit the constructor too as parts of the object, and the object's own bases and members.
+static void make_after_virtual(Emit* e, InheritedCall* call) {
+    Sema* s = e->s;
+    const QualType type = call->steps[0].type;
+    const RecordLayout* order[kMaxVbases] = {};
+    u32 count = 0;
+    if (!collect_vbases(s, plain_layout(s, type), order, &count, kMaxVbases, 0)) return (void)fail(e, "an object with more virtual bases than are followed");
+    for (u32 k = call->virtual_base + 1; k < count && e->why == nullptr; ++k) {
+        u32 on_way = 0;
+        while (on_way + 1 < call->virtual_step && call->steps[on_way].virtual_base != k + 1) ++on_way;
+        if (on_way + 1 < call->virtual_step) {
+            make_steps_from(e, call, on_way + 1);
+        } else {
+            make_virtual_bases(e, type, k, k + 1, call->to);
+        }
+    }
+    make_steps_from(e, call, 0);
 }
 
 void converted_into(Emit* e, u32 node, const Expr& source, QualType from, QualType type, u32 converter, u32 converter_inst, Str to, const OverloadResult* taker);
@@ -21799,12 +21912,23 @@ static u32 through_casts_of_prvalues(Emit* e, u32 node, QualType type) {
     }
 }
 
+// Whether function `fn` takes an object by value that has a destructor, which the function called runs.
+static bool ends_a_parameter(Sema* s, u32 fn, u32 inst) {
+    const QualType type = decl_type(s, fn, inst);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    for (u32 i = 0; ft.kind == TypeKind::Function && i < ft.c; ++i) {
+        const QualType param = s->type_lists.data[ft.b + i];
+        if (canonical_type(s, param).kind == TypeKind::Record && needs_destruction(s, param, 0)) return true;
+    }
+    return false;
+}
+
 // A constructor the class inherits from its base ("using Base::Base;"), or that base
 // from its own: the constructor makes the part of the object that is its class, and
 // each class on the way out is finished as a constructor of its own with nothing
 // written would: its table of virtual functions, then its members' own initializers.
 // False where `r` is a constructor of `type`'s own, and nothing is done.
-static bool inherited_into(Emit* e, QualType type, const OverloadResult& r, const u32* args, u32 argc, bool braced, Str to) {
+static bool inherited_into(Emit* e, QualType type, const OverloadResult& r, const u32* args, u32 argc, bool braced, Str to, bool part) {
     Sema* s = e->s;
     const Parser* p = s->p;
     InheritedCall call = {};
@@ -21829,39 +21953,61 @@ static bool inherited_into(Emit* e, QualType type, const OverloadResult& r, cons
                (canonical(s, type_record(s, s->bases.data[layout->first_base + which].decl, s->bases.data[layout->first_base + which].inst)) & ~kQualMask) != path[depth]) {
             ++which;
         }
-        if (depth >= length || which == layout->base_count || layout->vbase_count != 0) {
+        const bool to_virtual = which + layout->vbase_count >= layout->base_count;
+        if (depth >= length || which == layout->base_count) {
             fail(e, "an object of a class that inherits its base's constructors");
             return true;
         }
-        call.steps[depth] = InheritedStep{at, which, offset, 0};
+        call.steps[depth] = InheritedStep{at, which, offset, 0, 0};
         ++depth;
+        if (depth == 1) call.whole = layout->vbase_count != 0 && !part;
+        if (to_virtual && part) {
+            // (A part of a bigger object does not make its virtual bases, [class.inhctor.init]/1.)
+            call.made_elsewhere = true;
+            break;
+        }
         const BasePlace& base = s->bases.data[layout->first_base + which];
         const RecordLayout* bl = layout_of_base(s, base);
         if (bl == nullptr) {
             fail(e, "a base whose layout is not known");
             return true;
         }
-        offset += base.offset;
+        if (to_virtual) {
+            // (Where the whole object has it, made in its turn among the virtual bases.)
+            const RecordLayout* all = plain_layout(s, call.steps[0].type);
+            const RecordLayout* order[kMaxVbases] = {};
+            u32 count = 0;
+            u32 k = 0;
+            if (collect_vbases(s, all, order, &count, kMaxVbases, 0)) {
+                while (k < count && order[k] != bl) ++k;
+            }
+            if (k == count || !vbase_offset(s, all, bl, &offset)) {
+                fail(e, "a virtual base whose place is not known");
+                return true;
+            }
+            call.virtual_step = depth;
+            call.virtual_base = k;
+            call.steps[depth - 1].virtual_base = k + 1;
+        } else {
+            offset += base.offset;
+        }
         at = layout_type(s, bl);
     }
     if (depth != 0) {
         call.depth = depth;
         e->inherited = &call;
         e->args_in_order = braced;
-        const bool has_virtual = plain_layout(s, at)->vbase_count != 0;
-        emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, offset_address(e, to, offset));
-        made_base(e, to, offset, at, has_virtual);
-        while (depth != 0 && e->why == nullptr) {
-            --depth;
-            const InheritedStep step = call.steps[depth];
-            Str base_part = offset_address(e, to, step.offset);
-            make_bases(e, step.type, step.which + 1, plain_layout(s, step.type)->base_count, base_part);
-            if (e->why != nullptr) return true;
-            store_table(e, base_part, plain_layout(s, step.type));
-            make_members(e, step.type, base_part);
-            parts_done(e, step.first_part);
-            if (depth != 0) made_part(e, base_part, 0, step.type);
+        if (call.made_elsewhere && ends_a_parameter(s, r.decl, r.inst)) {
+            fail(e, "an inherited constructor of a virtual base that is made elsewhere, with a parameter that has a destructor");
+            return true;
         }
+        const bool has_virtual = plain_layout(s, at)->vbase_count != 0;
+        e->part_call = has_virtual;
+        emit_call(e, 0, r.decl, r.inst, 0, false, args, argc, false, offset_address(e, to, offset));
+        if (!call.made_elsewhere) made_base(e, to, offset, at, has_virtual);
+        finish_steps(e, &call, call.virtual_step, depth);
+        if (call.virtual_step != 0) make_after_virtual(e, &call);
+        if (call.whole) parts_done(e, call.virtual_part);
         return true;
     }
     return false;
@@ -22504,7 +22650,7 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
     }
     // (What is written in braces is evaluated in the order written, [dcl.init.list]/4.)
     const bool braced = init != 0 && p->nodes.data[init].kind == NodeKind::InitList;
-    if (inherited_into(e, type, r, args, argc, braced, to)) return;
+    if (inherited_into(e, type, r, args, argc, braced, to, part)) return;
     e->part_call = part;
     e->delegate_call = delegate;
     e->args_in_order = braced;
@@ -22545,7 +22691,7 @@ void list_constructed(Emit* e, QualType type, const OverloadResult& r, const u32
     given.is_lvalue = true;
     e->call_given = &given;
     e->call_given_count = 1;
-    if (inherited_into(e, type, r, nullptr, 0, false, to)) return;
+    if (inherited_into(e, type, r, nullptr, 0, false, to, part_call)) return;
     e->part_call = part_call;
     emit_call(e, 0, r.decl, r.inst, 0, false, nullptr, 0, false, to);
 }
@@ -22911,7 +23057,7 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
         u64 offset = 0;
         bool down = false;
         if (from != 0 && from != (canonical(s, type) & ~kQualMask) && canonical_type(s, from).kind == TypeKind::Record &&
-            class_offset(s, from, canonical(s, type) & ~kQualMask, &offset, &down) && !down) {
+            ((class_offset(s, from, canonical(s, type) & ~kQualMask, &offset, &down) && !down) || in_virtual_base(s, from, canonical(s, type) & ~kQualMask))) {
             const RecordLayout* whole = whole_layout(e, from);
             if (whole == nullptr) {
                 fail(e, "an object of a class that is not plain");
@@ -22931,7 +23077,8 @@ void value_into(Emit* e, u32 node, Str to, QualType type) {
             bool was = e->moving;
             e->moving = source.category != kLvalue;
             copy_source(e, source.type, source.category, direct);
-            copy_object(e, to, offset_address(e, made, offset), type, false, 0);
+            const QualType part = canonical(s, type) & ~kQualMask;
+            copy_object(e, to, in_virtual_base(s, from, part) ? virtual_base_part(e, made, from, part) : offset_address(e, made, offset), type, false, 0);
             e->moving = was;
             return;
         }
@@ -35784,6 +35931,9 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             put(e->out, str_lit("ptr %this"));
             first_param = false;
         }
+        // (A constructor of a class with virtual bases is told last whether it makes the whole object; one with "..." first.)
+        const bool flagged = is_constructor && constructor_takes_flag(s, fn, inst);
+        if (flagged && (ft.flags & kTypeVariadic)) put(e->out, str_lit(", i32 %is_most_derived"));
         if (result.how == kPassAddress) {
             putf(e->out, "%sptr sret([%u x i8]) align %u %%ret", first_param ? "" : ", ", result.size, result.align);
             first_param = false;
@@ -35817,8 +35967,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
                                  d.init != 0 && has_coroutine_operator(p, d.init, 0);
             putf(e->out, spilled ? " %%a%u.in" : " %%a%u", i);
         }
-        // (A constructor of a class with virtual bases is told last whether it makes the whole object.)
-        if (is_constructor && constructor_takes_flag(s, fn, inst)) put(e->out, str_lit(", i32 %is_most_derived"));
+        if (flagged && !(ft.flags & kTypeVariadic)) put(e->out, str_lit(", i32 %is_most_derived"));
         if (ft.flags & kTypeVariadic) put(e->out, first_param ? str_lit("...") : str_lit(", ..."));
         put(e->out, str_lit(")"));
         put_inlining(e, fn);
@@ -40097,6 +40246,8 @@ void declare_function(Module* m, const Used& used) {
         put(m->out, str_lit("ptr"));
         first = false;
     }
+    const bool flagged = constructor_takes_flag(s, used.decl, used.inst);
+    if (flagged && (ft.flags & kTypeVariadic)) put(m->out, str_lit(", i32"));
     if (result.how == kPassAddress) {
         putf(m->out, "%sptr sret([%u x i8]) align %u", first ? "" : ", ", result.size, result.align);
         first = false;
@@ -40112,7 +40263,7 @@ void declare_function(Module* m, const Used& used) {
             if (pass.how == kPassCoerced && pass.scalar.kind == kHva) put(m->out, str_lit(" inreg"));
         }
     }
-    if (constructor_takes_flag(s, used.decl, used.inst)) put(m->out, str_lit(", i32"));
+    if (flagged && !(ft.flags & kTypeVariadic)) put(m->out, str_lit(", i32"));
     // (A C function with no prototype is declared as one that takes any arguments, as clang does.)
     if (ft.flags & (kTypeVariadic | kTypeNoProto)) put(m->out, first ? str_lit("...") : str_lit(", ..."));
     put(m->out, str_lit(")\n\n"));

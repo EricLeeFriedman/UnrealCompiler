@@ -404,6 +404,13 @@ static bool constructor_barred(Typer* t, const OverloadResult& r) {
     return (r.decl != 0 && r.implicit == kImplicitNone && member_access_denied(t, r.decl, 0)) || argument_hidden(t, r);
 }
 
+// Whether `r`, chosen to make an object of class `made` of `from`, is the copy the class does not declare, and that is deleted.
+static bool given_copy_deleted(Typer* t, const OverloadResult& r, QualType made, const Expr& from) {
+    Sema* s = t->s;
+    return r.kind == Overload::Chosen && r.implicit == kImplicitCopy && canonical_type(s, from.type).kind == TypeKind::Record &&
+           class_constructible_from(s, canonical(s, made) & ~kQualMask, from, t->in_decltype) == 0;
+}
+
 // Whether the function chosen takes an object of a class that is never defined by value: no such argument or parameter can be
 // made, [expr.call].
 static bool takes_the_undefined_by_value(Sema* s, const OverloadResult& r) {
@@ -25397,7 +25404,9 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         if (class_has_default_constructor(s, self) && class_value_inits(s, self) == 0) return 0;
         // (Nor by one that takes a list.)
         const OverloadResult listed = constructors_for(s, self, nullptr, 0, form == Form::CopyBraces, true, true);
-        return listed.kind == Overload::None || constructor_barred(t, listed) ? 0 : -1;
+        // (One of a base's, inherited, that is deleted here.)
+        const bool deleted = listed.kind == Overload::Chosen && listed.implicit == kImplicitNone && listed.list_element == 0 && class_value_inits(s, self) == 0;
+        return listed.kind == Overload::None || deleted || constructor_barred(t, listed) ? 0 : -1;
     }
     const bool itself = given.count == 1 && !given.lists && (canonical(s, given.values[0].type) & ~kQualMask) == self;
     // (A class that takes its bases' constructors is made by one of those.)
@@ -25429,7 +25438,13 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     if (r.kind != Overload::Chosen) return -1;
     // (A copy that is given or defaulted may be deleted for what the class holds. What ends the object is another matter, "new T(t)" of a
     // class that declares its destructor deleted.)
-    if (r.implicit != kImplicitNone && !itself) return -1;
+    if (r.implicit != kImplicitNone && !itself) {
+        // (Of an object of a class derived from it.)
+        const Type gc = given.count == 1 && !given.lists ? canonical_type(s, given.values[0].type) : Type{};
+        const bool copies = (r.implicit == kImplicitCopy || r.implicit == kImplicitMove) && gc.kind == TypeKind::Record && class_reaches_base(s, gc.a, gc.d, c.a, c.d, false, 0);
+        return copies ? class_constructible_from(s, self, given.values[0], true) : -1;
+    }
+    if (itself && given.values[0].category == kPrvalue) return 1;  // (The object itself: nothing copies it.)
     if (itself && (r.implicit != kImplicitNone || defaulted_function(s, r.decl))) {
         const int copied = class_constructible_from(s, self, given.values[0], true);
         if (r.implicit != kImplicitNone || copied == 0) return copied;
@@ -25668,7 +25683,18 @@ static int list_assignment_valid(Typer* t, const Expr& left, u32 list, u32 depth
     if (declares || templates || class_uses_base_assignment(s, self)) {
         const Expr pair[2] = {left, list_argument(t, list, depth + 1)};
         if (!pair[1].is_list) return -1;
-        const OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), pair, 2, false);
+        OverloadResult weighed = {};
+        if (class_uses_base_assignment(s, self)) {
+            // (Those a base brings in, beside those the class is given or declares: weighed together, as weighed_list_assignment does.)
+            AssignmentTold told = AssignmentTold::Nothing;
+            const OverloadResult all = assignment_with_implicit(s, pair, false, &told);
+            if (told == AssignmentTold::All) {
+                if (all.kind == Overload::Chosen && all.implicit != kImplicitNone && !all.deleted_arg) return 1;
+                if (all.kind != Overload::Chosen && (all.surely_ambiguous || all.surely_none)) return 0;
+                if (all.kind == Overload::Chosen) weighed = all;
+            }
+        }
+        const OverloadResult r = weighed.kind == Overload::Chosen ? weighed : typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), pair, 2, false);
         if (r.kind == Overload::Chosen) {
             const DeclSyntax* sx = r.decl != 0 ? syntax_or_null(s, r.decl) : nullptr;
             if ((sx != nullptr && (sx->extra & kSyntaxDeleted)) || (r.decl != 0 && member_access_denied(t, r.decl, 0))) return 0;
@@ -25678,6 +25704,10 @@ static int list_assignment_valid(Typer* t, const Expr& left, u32 list, u32 depth
             QualType param = canonical(s, s->type_lists.data[ft.b]);
             const Type pc = canonical_type(s, param);
             if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) param = canonical(s, pc.a);
+            if ((param & ~kQualMask) == self && defaulted_function(s, r.decl) && (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) &&
+                assignable_types(s, type_reference(s, left.type, left.category != kLvalue), type_reference(s, param, pc.kind == TypeKind::RValueRef)) == 0) {
+                return 0;  // (Declared "= default", and deleted for what the class holds.)
+            }
             param &= ~kQualMask;
             if (param == self) {
                 // (An object of the class alone in the list is taken as it is, no copy made of it.)
@@ -25697,7 +25727,9 @@ static int list_assignment_valid(Typer* t, const Expr& left, u32 list, u32 depth
     if (first != 0 && s->p->nodes.data[first].next == 0 && s->p->nodes.data[first].kind != NodeKind::InitList && s->p->nodes.data[first].kind != NodeKind::Pack) {
         // (An object of the class alone in the list: assigned itself, no copy made of it.)
         const Expr one = type_expr(t, first, 0);
-        if (one.type != 0 && !is_unresolved(s, one.type) && (canonical(s, one.type) & ~kQualMask) == self) {
+        // (Or one of a class derived from it.)
+        const Type oc = one.type != 0 && !is_unresolved(s, one.type) ? canonical_type(s, one.type) : Type{};
+        if (oc.kind == TypeKind::Record && ((canonical(s, one.type) & ~kQualMask) == self || class_reaches_base(s, oc.a, oc.d, c.a, c.d, false, 0))) {
             return assignable_types(s, type_reference(s, left.type, left.category != kLvalue), type_reference(s, one.type, one.category != kLvalue));
         }
     }
@@ -26896,6 +26928,7 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 if (constructor_barred(t, made_result)) return 0;
                 // (An aggregate: where its first element takes the value.)
                 if (made == Overload::Chosen && made_result.implicit == kImplicitAggregate) return value_barred(t, target) ? 0 : object_made(t, target, Form::Parens, operand, depth);
+                if (given_copy_deleted(t, made_result, target, from)) return 0;
                 if (made == Overload::Chosen) return made_result.deleted_arg ? 0 : 1;
                 if (made == Overload::Unknown && made_result.why == kWhyAmbiguous && made_result.surely_ambiguous) return 0;
                 // (Or by a conversion function of the value's class to it, an explicit one
@@ -27269,6 +27302,8 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                 // has none or the value does not convert: "X(1)" of an empty class.)
                 if (made == Overload::Chosen && made_result.implicit == kImplicitAggregate && class_constructible_from(s, canonical(s, written) & ~kQualMask, from, t->in_decltype) == 0) return 0;
                 if (constructor_barred(t, made_result) || (made == Overload::Chosen && by_value_copy_impossible(s, made_result, &from, 1, t->function != 0 ? t->function : t->cls))) return 0;
+                // (The copy it does not declare, of an object of a class derived from it: deleted by what the class declares or holds.)
+                if (given_copy_deleted(t, made_result, written, from)) return 0;
                 if (made == Overload::Chosen) return 1;
                 if (made == Overload::None || (made == Overload::Unknown && made_result.why == kWhyAmbiguous && made_result.surely_ambiguous)) return 0;
             }

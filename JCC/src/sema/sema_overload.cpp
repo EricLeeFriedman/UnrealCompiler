@@ -2872,13 +2872,8 @@ QualType std_list_element(Sema* s, QualType type) {
     return element.type;
 }
 
-namespace {
-
-// (A list of more lists than this is not judged by a class's constructors that take each as an argument.)
-constexpr u32 kMaxListRows = 32;
-
 // The one initializer of a list, "{x}", as an argument itself.
-static Expr list_element(Sema* s, const Expr& list) {
+Expr list_element(Sema* s, const Expr& list) {
     Expr element = expr_of_declared(s, list.type, false);
     element.category = list.list_category;
     // (A number's prvalue has none.)
@@ -2887,6 +2882,11 @@ static Expr list_element(Sema* s, const Expr& list) {
     element.is_string = (list.list_strings & 1u) != 0;
     return element;
 }
+
+namespace {
+
+// (A list of more lists than this is not judged by a class's constructors that take each as an argument.)
+constexpr u32 kMaxListRows = 32;
 
 // Whether initializer `index` of a list is a string literal, which also makes a "char*".
 static bool list_string(const Expr& list, u32 index) { return index < 16 && ((list.list_strings >> index) & 1u) != 0; }
@@ -3239,8 +3239,10 @@ static bool list_not_constructed(Sema* s, const Expr& arg, QualType target, bool
     if (s->unevaluated == 0 || s->copy_probe != 0 || arg.list_count != 1 || arg.list_inner != 0 || arg.designated != 0 || is_ref || arg.type == 0 || is_unresolved(s, arg.type)) return false;
     if (canonical_type(s, arg.type).builtin == Builtin::Void || canonical_type(s, target).kind != TypeKind::Record) return false;
     const QualType made_class = target & ~kQualMask;
-    if (starts_base(s, list_element(s, arg), made_class)) return false;
     Expr element = list_element(s, arg);
+    if (starts_base(s, element, made_class)) return false;
+    // (An object of the class made there is the parameter itself.)
+    if (element.category == kPrvalue && (canonical(s, element.type) & ~kQualMask) == made_class) return false;
     element.is_null = arg.list_zero;
     // (An aggregate is made of its members, and a std::initializer_list of its elements, by no constructor.)
     const bool of_members = canonical_type(s, element.type).kind != TypeKind::Record && class_is_aggregate(s, made_class) && !class_not_aggregate(s, made_class);
@@ -4682,7 +4684,8 @@ static bool unequal_beside(Sema* s, u32 equal, u32 inst, const Expr* object) {
 }
 
 // The class of parameter type `param`, an object of it or a reference to one, where `arg`, of no class or of one that converts to none
-// of that class, is made one by a constructor that the class declares itself; 0 where it is none, or may inherit the one that is meant.
+// of that class, is made one by a constructor: the class that declares the one that does, its own or a base's
+// that it inherits; 0 where it is none or not told.
 static QualType made_by_constructor_of(Sema* s, const Expr& arg, QualType param) {
     if (arg.type == 0 || arg.is_list || is_unresolved(s, arg.type) || is_unresolved(s, param)) return 0;
     const Type from = canonical_type(s, arg.type);
@@ -4717,7 +4720,13 @@ static QualType made_by_constructor_of(Sema* s, const Expr& arg, QualType param)
         s->makers_judged = true;
         const OverloadResult made = resolve_constructor(s, held & ~kQualMask, &arg, 1, true, false);
         s->makers_judged = false;
-        if (made.kind != Overload::Chosen || made.decl == 0 || s->p->decls.data[made.decl].scope != s->p->decls.data[def].own_scope) return 0;
+        if (made.kind != Overload::Chosen || made.decl == 0 || made.implicit != kImplicitNone || made.converter != 0) return 0;
+        if (s->p->decls.data[made.decl].scope != s->p->decls.data[def].own_scope) {
+            // (Or a base's: of that base.)
+            QualType path[8] = {};
+            const u32 length = inherited_constructor_path(s, held & ~kQualMask, tag_key(s, s->p->scopes.data[s->p->decls.data[made.decl].scope].owner), made.inst, path, 8);
+            return length != 0 && length <= 8 ? canonical(s, path[length - 1]) & ~kQualMask : 0;
+        }
     }
     return held & ~kQualMask;
 }
@@ -6172,6 +6181,7 @@ static bool same_params(Sema* s, const Candidate& a, const Candidate& b) {
 // Of two constructors a class has, one of them inherited through the class (or base) the other is of: that other one,
 // where neither is better by the arguments, [over.match.best]/2. (The standard asks for parameters of the same types too,
 // which clang does not look at.) -1 if `a`, 1 if `b`, 0 if neither.
+static bool better_crosswise(Sema* s, const Candidate& a, const Candidate& b);
 static int inheriting_constructor_order(Sema* s, const Candidate& a, const Candidate& b) {
     const Parser* p = s->p;
     if (a.decl == 0 || b.decl == 0 || a.conv_count != b.conv_count || p->decls.data[a.decl].name != kNameConstructor || p->decls.data[b.decl].name != kNameConstructor) return 0;
@@ -6373,7 +6383,9 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     // (A conversion function beside a constructor the class inherits: as beside any that is not its own, in clang-cl. Not where both are templates.)
     if (a.implicit != b.implicit && a.is_template && b.is_template && (a.implicit == kImplicitConversion || b.implicit == kImplicitConversion)) return 0;
     if ((a.implicit == kImplicitConversion && b.inherited) || (b.implicit == kImplicitConversion && a.inherited)) return b.inherited ? -1 : 1;
-    return inheriting_constructor_order(s, a, b);
+    // (Each better for another argument: neither is taken, whichever class each is of.)
+    const int nearer = inheriting_constructor_order(s, a, b);
+    return nearer != 0 && better_crosswise(s, a, b) ? 0 : nearer;
 }
 
 // Whether neither of two candidates converts an argument better than the other.
@@ -7483,6 +7495,10 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
         made.conv[made.conv_count++] = bound;
         made.conv[made.conv_count++] = given;
         if (given.rank == Rank::User) made.conv[1].maker_class = made_by_constructor_of(s, operands[1], param);
+        // (A constructor of a base that both inherit makes either from a list, as from a value.)
+        if (list && given.rank == Rank::User && given.list_class != 0 && given.list_class != kListAggregate) {
+            made.conv[1].list_class = list_constructor_class(s, given.list_class, operands[1]);
+        }
         set.list.push(made);
     }
     out = choose(&set);
@@ -7515,6 +7531,14 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
             // (Nor are objects that a list in braces makes of two classes told apart.)
             apart = apart || (made && list && one.conv[1].list_class != set.list.data[0].conv[1].list_class && one.conv[1].list_class != 0 && set.list.data[0].conv[1].list_class != 0);
             apart = apart || (made && (one.conv[1].user_several || one.conv[1].user_fn != set.list.data[0].conv[1].user_fn || made_apart(s, one, 1, set.list.data[0], 1)));
+        }
+        // (Or two through the one constructor of a base, which both classes inherit: "C&&" and "Base&&" of a number.)
+        for (u32 i = 0; made && !apart && i < set.list.count; ++i) {
+            for (u32 k = 0; k < i && !apart; ++k) {
+                const Conv& x = set.list.data[i].conv[1];
+                const Conv& y = set.list.data[k].conv[1];
+                apart = x.maker_class != 0 && x.maker_class == y.maker_class && x.rref && y.rref && compare_conversions(s, set.list.data[i], 1, set.list.data[k], 1) == 0;
+            }
         }
         if (made && apart) out.surely_ambiguous = true;
     }

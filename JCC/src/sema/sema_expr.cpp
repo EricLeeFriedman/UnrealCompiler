@@ -43701,6 +43701,7 @@ static void want_members(Sema* s, u32 cls, u32 inst, u32 at, u32 depth) {
         const Decl& d = p->decls.data[child];
         if (d.flags & (kDeclTemplated | kDeclFriend | kDeclLocal | kDeclLambda | kDeclSpecialization)) continue;
         if (d.kind == DeclKind::Class && d.own_scope != 0 && depth < 8) {
+            if (class_has_declspec(s, child, str_lit("exclude_from_explicit_instantiation"))) continue;
             u32 def = 0;
             u32 env = 0;
             Why why = Why::None;
@@ -43708,6 +43709,7 @@ static void want_members(Sema* s, u32 cls, u32 inst, u32 at, u32 depth) {
             continue;
         }
         if (d.kind != DeclKind::Function || (has_trailing_requires(s, child) && trailing_clause_holds(s, child, inst) != 1)) continue;
+        if (expr_says_instantiated_anyway(s, child)) continue;
         if (definition_of(s, child, inst) < at) want_body(s, child, inst);
     }
 }

@@ -3117,6 +3117,7 @@ QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
 }  // namespace
 
 bool typed_arguments(Typer* t, u32 arg, Expr* args, u32* argc, u32 depth);
+static void offer_given_assignments(Typer* t, u32 node, Expr* arg);
 
 // "auto Args = {a, b...};": its type, a std::initializer_list of the first element's type; 0
 // if it is not one.
@@ -13170,7 +13171,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             list_unsure = list_unsure || strings_untold(p, w.node);
             return list;
         }
-        if (w.use == 0) return type_expr(t, w.node, depth + 1);
+        if (w.use == 0) {
+            Expr one = type_expr(t, w.node, depth + 1);
+            offer_given_assignments(t, w.node, &one);
+            return one;
+        }
         u32 before = body_pack_begin(t, uses[w.use - 1], w.element);
         Expr typed = type_expr(t, w.node, depth + 1);
         body_pack_end(t, uses[w.use - 1], before);
@@ -30967,11 +30972,58 @@ bool expr_is_scoped_enum(Sema* s, const Type& c) { return is_scoped_enum(s, c); 
 
 // The argument at `arg`, typed and added to `args`: one, or for "pattern..." one for each
 // element of the packs the pattern names. False if one has no type or there are too many.
+// "&C::operator=" as the argument `arg`, where C declares no assignment, or one that takes no C: a name of that and of the copy assignment C
+// is given, and of the move assignment where it has one, for the parameter to pick from.
+static void offer_given_assignments(Typer* t, u32 node, Expr* arg) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (arg->address_set != 0 || (arg->type != 0 && (is_unresolved(s, arg->type) || canonical_type(s, arg->type).kind != TypeKind::MemberPointer)))
+        return;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    if (p->nodes.data[node].kind != NodeKind::Unary || static_cast<Tok>(p->nodes.data[node].op) != Tok::Amp || p->nodes.data[node].first == 0) return;
+    const Node name = p->nodes.data[p->nodes.data[node].first];
+    if (name.kind != NodeKind::Name || kw_at(s, name.tok) != Kw::operator_ || !tok_is(s, name.tok + 1, Tok::Equal)) return;
+    if (name.extra == 0 || name.tok < name.extra + 2 || !tok_is(s, name.tok - 1, Tok::ColonColon)) return;
+    QualType self = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, name.extra, name.tok - 1, t->env, &self, &is_namespace, &why) || is_namespace || self == 0 || is_unresolved(s, self))
+        return;
+    self = canonical(s, self) & ~kQualMask;
+    bool declares = false;
+    bool can_move = false;
+    bool templates = false;
+    if (!assignment_members(s, self, &declares, &can_move, &templates) || declares) return;
+    // (One of a base that C does not bring in is hidden. Templates among those it declares are left to the caller.)
+    QualType offered[10] = {};
+    u32 count = 0;
+    if (templates && arg->type != 0) {
+        offered[count++] = canonical(s, arg->type);
+    } else if (templates) {
+        u32 member = 0;
+        u32 member_inst = 0;
+        u32 fns[8] = {};
+        u32 insts[8] = {};
+        if (!resolve_set(t, name, &member, &member_inst) || !member_overloads(s, member, member_inst, fns, insts, offered, &count)) return;
+    }
+    for (u32 i = 0; i < (can_move ? 2u : 1u); ++i) {
+        const QualType taken = type_reference(s, i == 0 ? self | kQualConst : self, i != 0);
+        offered[count++] = type_member_pointer(s, type_function(s, type_reference(s, self, false), &taken, 1, 0), self);
+    }
+    *arg = prvalue(offered[0]);
+    arg->address_set = kFunctionSet;
+    arg->takes_address = true;
+    arg->address_inst = s->type_lists.count;
+    s->type_lists.push(count);
+    for (u32 i = 0; i < count; ++i) s->type_lists.push(offered[i]);
+}
+
 bool typed_arguments(Typer* t, u32 arg, Expr* args, u32* argc, u32 depth) {
     const Parser* p = t->s->p;
     if (p->nodes.data[arg].kind != NodeKind::Pack) {
         if (*argc == kMaxCallArgs) return false;
         args[*argc] = type_expr(t, arg, depth + 1);
+        offer_given_assignments(t, arg, &args[*argc]);
         return args[(*argc)++].type != 0;
     }
     PackUse use = {};
@@ -31470,6 +31522,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             copy_init = true;
         } else {
             Expr value = type_expr(t, init, depth + 1);
+            offer_given_assignments(t, init, &value);
             u32 set_name = 0;
             u32 set_fns[8] = {};
             u32 set_insts[8] = {};
@@ -31595,6 +31648,12 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 }
             }
             if (kind != NodeKind::Pack && set_total < 3 && argc < kMaxCallArgs && type_expr(t, arg, depth + 1).type == 0) {
+                Expr assignments = {};
+                offer_given_assignments(t, arg, &assignments);
+                if (assignments.type != 0) {
+                    args[argc++] = assignments;
+                    continue;
+                }
                 FunctionSet& set = sets[set_total];
                 if (argument_function_set(t, arg, &set.name, set.fns, set.insts, set.pointers, &set.count)) {
                     set.at = argc;

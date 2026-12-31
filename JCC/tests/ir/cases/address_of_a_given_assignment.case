@@ -1,0 +1,165 @@
+// "&A::operator=" where a class declares other assignments, or none: the copy or move assignment it is given, by what
+// it is given to.
+namespace n0 {
+struct A { int v; A& operator=(int x) { v = x + 100; return *this; } };
+using M = A& (A::*)(const A&);
+using N = A& (A::*)(A&&);
+using I = A& (A::*)(int);
+int use(M m) { A a{1}, b{2}; (a.*m)(b); return a.v; }
+int usen(N m) { A a{1}, b{2}; (a.*m)(static_cast<A&&>(b)); return a.v; }
+static unsigned said;
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int run() { bool z = false; M* p = new M(&A::operator=); printf("%d %d %d %d %d ", use(M(&A::operator=)), use(M{&A::operator=}), use((M)&A::operator=), use(*p), use(z ? nullptr : static_cast<M>(&A::operator=)));
+ printf("%d %d %d", usen(N(&A::operator=)), usen((N)&A::operator=), usen(static_cast<N>(&A::operator=))); A a{1}; (a.*(I)&A::operator=)(5); return a.v; }
+}
+namespace n1 {
+struct A { int v; A& operator=(int x) { v = x + 100; return *this; } };
+using M = A& (A::*)(const A&);
+struct B { int v; B& operator=(const B&) = default; B& operator=(int) { v = 9; return *this; } };
+using MB = B& (B::*)(const B&);
+int g(M m, A& a, const A& b) { (a.*m)(b); return a.v; }
+int gb(MB m, B& a, const B& b) { (a.*m)(b); return a.v; }
+int o(M m) { return 1; }
+int o(int (*)(int)) { return 2; }
+struct K { M m; K(M x) : m(x) {} };
+M ret() { return &A::operator=; }
+int run() { A x{1}, y{2}; B p{1}, q{2}; K k(&A::operator=); K l = &A::operator=; return g(&A::operator=, x, y) + 10 * gb(&B::operator=, p, q) + 100 * o(&A::operator=) + 1000 * g(k.m, x, y) + 10000 * g(l.m, x, y) + 100000 * g(ret(), x, y); }
+}
+namespace n2 {
+struct A { int v; A& operator=(int x) { v = x + 100; return *this; } };
+using M = A& (A::*)(const A&);
+int run() { A x{1}, y{2}; M* p = new M(&A::operator=); M* q = new M{&A::operator=}; (x.**p)(y); int r = x.v; y.v = 3; (x.**q)(y); return r * 10 + x.v; }
+}
+namespace n3 {
+struct A { int v; A& operator=(int x) { v = x + 100; return *this; } };
+template <class T> int d(T& (T::*m)(const T&)) { T a{1}, b{2}; (a.*m)(b); return a.v; }
+int run() { return d<A>(&A::operator=) + 10 * d(&A::operator=); }
+}
+namespace n4 {
+struct A { int v; A& operator=(int x) { v = x + 100; return *this; } };
+using M = A& (A::*)(const A&);
+struct S { M m = &A::operator=; };
+int g(M m = &A::operator=) { A a{1}, b{3}; (a.*m)(b); return a.v; }
+int run() { A x{1}, y{2}; S s; (x.*s.m)(y); S t{&A::operator=}; M ar[2] = {&A::operator=, nullptr}; M z; z = &A::operator=; A u{1}, w{1}, v{1}; (u.*t.m)(y); (w.*ar[0])(y); (v.*z)(y); return x.v + 10 * g() + 100 * u.v + 1000 * w.v + 10000 * v.v; }
+}
+namespace n5 {
+struct A { int v; int f(int) { return 1; } int f(double) { return 2; } };
+using M = int (A::*)(double);
+int run() { A a{}; M* p = new M(&A::f); M* q = new M{&A::f}; return (a.**p)(1) * 10 + (a.**q)(2); }
+}
+namespace n6 {
+template <class T> struct A { T v; A& operator=(int x) { v = x + 100; return *this; } };
+template <class T> int g(A<T>& (A<T>::*m)(const A<T>&)) { A<T> x{1}, y{2}; (x.*m)(y); return x.v; }
+template <class T> int h() { using M = A<T>& (A<T>::*)(A<T>&&); M m = (M)&A<T>::operator=; A<T> x{1}, y{2}; (x.*m)(static_cast<A<T>&&>(y)); return x.v + 10 * g<T>(&A<T>::operator=) + 100 * g(&A<T>::operator=); }
+int run() { return h<int>() + 1000 * h<long>(); }
+}
+namespace n7 {
+struct A { int v; A& operator=(int x) { v = x + 100; return *this; } };
+struct D { int v; D(D&&) = default; D& operator=(int) { return *this; } };
+template <class F> constexpr int k(F) { return 1; }
+constexpr int k(...) { return 2; }
+template <class T> constexpr bool b = requires { k<A& (A::*)(T)>(&A::operator=); };
+int n(A& (A::*)(A&&)) { return 3; }
+int n(A& (A::*)(long)) { return 4; }
+int m(A& (A::*)(const A&) const) { return 5; }
+int m(A& (A::*)(int)) { return 6; }
+int run() { return n(&A::operator=) + 10 * m(&A::operator=) + 100 * b<int> + 200 * b<long> + 400 * b<const A&> + 800 * b<A&&> + 1600 * b<A&>; }
+}
+namespace n8 {
+struct A { int v; };
+using M = A& (A::*)(const A&);
+struct B { int v; B& operator=(int) { v = 70; return *this; } };
+struct D : B { int w; };
+using MD = D& (D::*)(const D&);
+int g(M m) { A a{1}, b{2}; (a.*m)(b); return a.v; }
+int gd(MD m) { D a, b; a.v = a.w = 1; b.v = b.w = 4; (a.*m)(b); return a.v + a.w; }
+struct K { M m; K(M x) : m(x) {} };
+template <class T> int d(T& (T::*m)(const T&)) { return sizeof(T); }
+template <class T> int d(T& (T::*m)(const T&), T) { return sizeof(T) + 1; }
+int run() { K k(&A::operator=); K l = &A::operator=; return g(&A::operator=) + 10 * g(M(&A::operator=)) + 100 * g((M)&A::operator=) + 1000 * gd(&D::operator=) + 10000 * d(&D::operator=) + 100000 * g(k.m) + 1000000 * g(l.m); }
+}
+namespace n9 {
+struct B { int v; B& operator=(int) { v = 70; return *this; } };
+struct D : B { int w; using B::operator=; };
+using MD = D& (D::*)(const D&);
+using MB = B& (B::*)(int);
+int gd(MD m) { D a, b; a.v = a.w = 1; b.v = b.w = 4; (a.*m)(b); return a.v + a.w; }
+int gb(MB m) { B b{1}; (b.*m)(3); return b.v; }
+int run() { return gd(&D::operator=) + 1000 * gb(&D::operator=); }
+}
+namespace n10 {
+struct T0 { template <class T> T0& operator=(T) { return *this; } int v; };
+using MT = T0& (T0::*)(const T0&);
+int gt(MT m) { T0 a, b; a.v = 1; b.v = 2; (a.*m)(b); return a.v; }
+int run() { MT m = &T0::operator=; return gt(&T0::operator=) + 10 * gt((MT)&T0::operator=) + 100 * gt(m) + 1000 * gt(static_cast<MT>(&T0::operator=)); }
+}
+namespace n11 {
+struct B { int v; B& operator=(int) { v = 9; return *this; } };
+using MB = B& (B::*)(const B&);
+struct T { MB a, b; };
+constexpr T t = {&B::operator=, nullptr};
+constexpr MB m = &B::operator=;
+MB gm = &B::operator=;
+static MB ar[] = {&B::operator=};
+int run() { B x{1}, y{2}; (x.*t.a)(y); B z{1}; (z.*m)(y); B w{1}; (w.*gm)(y); B u{1}; (u.*ar[0])(y); return x.v + 10 * z.v + 100 * w.v + 1000 * u.v; }
+}
+namespace n12 {
+struct B { int v; B& operator=(int) { v = 9; return *this; } };
+using MB = B& (B::*)(const B&);
+static constexpr MB ar[] = {&B::operator=, 0};
+int run() { static const MB m = &B::operator=; constexpr MB q = &B::operator=; B x{1}, y{2}; (x.*m)(y); int r = x.v; x.v = 1; (x.*q)(y); r = r * 10 + x.v; x.v = 1; (x.*ar[0])(y); return r * 10 + x.v; }
+}
+namespace n13 {
+struct B { int v; constexpr B& operator=(int) { v = 9; return *this; } };
+using MB = B& (B::*)(const B&);
+constexpr int f() { MB m = &B::operator=; B x{1}, y{2}; (x.*m)(y); return x.v; }
+constexpr int k = f();
+int run() { return k; }
+}
+namespace n14 {
+struct A { int v; A& operator=(int x) { v = x + 100; return *this; } A& operator=(double x) { v = x + 200; return *this; } };
+using M = A& (A::*)(const A&);
+using N = A& (A::*)(A&&);
+using I = A& (A::*)(int);
+using D = A& (A::*)(double);
+int g(M m) { A a{1}, b{2}; (a.*m)(b); return a.v; }
+int gn(N m) { A a{1}, b{3}; (a.*m)(static_cast<A&&>(b)); return a.v; }
+int gi(I m) { A a{1}; (a.*m)(5); return a.v; }
+int gd(D m) { A a{1}; (a.*m)(5); return a.v; }
+struct K { M m; D d; K(M x, D y) : m(x), d(y) {} };
+struct L { D d; L(D y) : d(y) {} };
+int run() { K k(&A::operator=, &A::operator=); L l = &A::operator=; return g(&A::operator=) + 2 * gn(&A::operator=) + 3 * gi(&A::operator=) + 5 * gd(&A::operator=) + 7 * g(k.m) + 11 * gd(k.d) + 13 * gd(l.d) + 17 * g((M)&A::operator=) + 19 * gd((D)&A::operator=) + 23 * gd(D{&A::operator=}); }
+}
+namespace n15 {
+struct B { int v; B& operator=(int) { v = 70; return *this; } B& operator=(double) { v = 80; return *this; } };
+struct D : B { int w; using B::operator=; D& operator=(long) { v = 90; return *this; } };
+using MD = D& (D::*)(const D&);
+using MB = B& (B::*)(int);
+using ML = D& (D::*)(long);
+int gd(MD m) { D a, b; a.v = a.w = 1; b.v = b.w = 4; (a.*m)(b); return a.v + a.w; }
+int gb(MB m) { B b{1}; (b.*m)(3); return b.v; }
+int gl(ML m) { D b; (b.*m)(3); return b.v; }
+int run() { return gd(&D::operator=) + 1000 * gb(&D::operator=) + 100000 * gl(&D::operator=); }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n0::said;
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    h = h * 31 + n6::run();
+    h = h * 31 + n7::run();
+    h = h * 31 + n8::run();
+    h = h * 31 + n9::run();
+    h = h * 31 + n10::run();
+    h = h * 31 + n11::run();
+    h = h * 31 + n12::run();
+    h = h * 31 + n13::run();
+    h = h * 31 + n14::run();
+    h = h * 31 + n15::run();
+    return static_cast<int>(h);
+}

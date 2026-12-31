@@ -410,6 +410,7 @@ struct Module {
     Array<Str> static_end_names;   // the static locals to end when the program does: each one's name,
     Array<QualType> static_end_types;  //   and its type
     Array<u32> making_globals;     // the variables being made by made_at_start now (their index in `used`): one that names itself
+    u32 making_variable;           // the variable emit_variable is making, or 0
     u32 instantiating;             // the explicit instantiation whose variables are being made, or 0
     u32 only_if_computed;  // a static member being made though unused: not where its value is a constant
     Array<u32> anonymous_unions;   // the unnamed unions of namespaces and static ones of blocks this module has defined, each with its function's instance
@@ -8620,6 +8621,7 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
     for (u32 i = 0; i < m->making_globals.count; ++i) {
         if (m->making_globals.data[i] == index) return true;
     }
+    if (m->making_variable == pattern && var_inst == 0) return true;  // (or by emit_variable: "constexpr F f{f.a + 1, {4, 5}};")
     u32 making = m->making_globals.count;
     m->making_globals.push(index);
     // (Inside a pack's expansion, "(Bases<I>::Name, ...)": the instance names every argument,
@@ -18295,16 +18297,6 @@ static void new_check_begin(Emit* e, u32 allocator, u32 inst, Str memory, NewChe
     branch_if(e, there, make, check->done);
     begin_block(e, make);
     ++e->conditional;
-}
-
-// Whether an operator delete of function type `ft` is a destroying one, [expr.delete]/10: it takes
-// a std::destroying_delete_t after the object's address, and ends the object itself.
-static bool is_destroying_delete(Sema* s, const Type& ft) {
-    if (ft.c < 2) return false;
-    const Type tag = canonical_type(s, s->type_lists.data[ft.b + 1]);
-    if (tag.kind != TypeKind::Record) return false;
-    const u32 name = s->p->decls.data[tag.a].name;
-    return name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("destroying_delete_t"));
 }
 
 // The form of the program's operator delete that gives back the memory of a "new" whose constructor throws, [expr.new]/28: for
@@ -36944,7 +36936,10 @@ static void emit_variable_here(Module* m, u32 var) {
     bool made_at_start = (canonical_type(s, type).kind == TypeKind::Record || holds_captures) && (!says_extern(s, var) || d.init != 0) &&
                          (p->scopes.data[d.scope].kind == ScopeKind::Namespace || static_member);
     if (made_at_start) {
+        const u32 around = m->making_variable;
+        m->making_variable = var;
         emit_global_made(m, var, type);
+        m->making_variable = around;
         return;
     }
     bool in_class = p->scopes.data[d.scope].kind == ScopeKind::Class && d.parent == p->scopes.data[d.scope].owner;

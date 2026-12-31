@@ -4602,8 +4602,21 @@ static QualType class_of_defaults(Sema* s, u32 tmpl, u32 parent, u32 params, u32
 // (`preset`: arguments already given for some of the template's parameters, by position, the
 // rest ArgKind::None; nullptr for none.)
 // (`taken_by`: the copy of a specialization is left out, and this set to the type of the guide or constructor chosen, as deduced.)
+// Whether alias template `alias`, which stands for `pattern`, names class `made` for some arguments that its requires-clause takes.
+static bool alias_names(Sema* s, u32 alias, QualType pattern, QualType made, u32 tok) {
+    Deduction d = {};
+    deduction_begin(s, &d, alias);
+    if (made == 0 || is_unresolved(s, made) || d.count == 0 || !deduce_type(&d, pattern, made, 0)) return false;
+    for (u32 i = 0; i < d.count; ++i) {
+        if (d.slots[i].kind == ArgKind::None) return false;
+    }
+    const QualType named = apply_template(s, alias, 0, d.slots, d.count, tok);
+    return named != 0 && !is_unresolved(s, named) && ((canonical(s, named) ^ canonical(s, made)) & ~kQualMask) == 0;
+}
+
+// `alias`: the alias template that names the class, `pattern` the class as it names it: only a guide that makes one it can name is a candidate.
 static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, const TArg* preset, u32 preset_count,
-                                  u32 guides_before, const u32* names = nullptr, Type* taken_by = nullptr) {
+                                  u32 guides_before, const u32* names = nullptr, Type* taken_by = nullptr, u32 alias = 0, QualType pattern = 0) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
     if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return 0;
@@ -4659,6 +4672,14 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
                 known = true;
             }
         }
+        const u32 all = guides.count;
+        if (alias != 0 && known) {
+            guides.count = 0;
+            for (u32 i = 0; i < all; ++i) {
+                const ClassGuide guide = guides.data[i];
+                if (alias_names(s, alias, pattern, guide.made, tok)) guides.data[guides.count++] = guide;
+            }
+        }
         // The one better than each other one. (Two that make one class need no choice between them.)
         QualType made = 0;
         for (u32 i = 0; i < guides.count && known && made == 0; ++i) {
@@ -4673,9 +4694,8 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             made = guides.data[i].made;
             if (taken_by != nullptr && guides.data[i].bound != 0) *taken_by = canonical_type(s, guides.data[i].bound);
         }
-        const bool none = guides.count == 0;
         temp_end(temp);
-        if (!known || !none) return made;
+        if (!known || all != 0) return made;
     }
     QualType result = 0;
     if (argc == 1 && args[0].is_list && !args[0].list_whole && names == nullptr && (steps != 0 || has_written_guide(s, tmpl, guides_before))) {
@@ -4881,15 +4901,8 @@ static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Exp
         if (given.kind == ArgKind::Type && given.type != 0 && !is_unresolved(s, given.type)) preset[i] = given;
         if (given.kind == ArgKind::Value) preset[i] = given;
     }
-    QualType made = deduce_class_with(s, in.tmpl, 0, args, argc, tok, preset, in.arg_count, guides_before);
-    if (made == 0 || is_unresolved(s, made)) return 0;
-    Deduction d = {};
-    deduction_begin(s, &d, alias);
-    if (d.count == 0 || !deduce_type(&d, pattern, made, 0)) return 0;
-    for (u32 i = 0; i < d.count; ++i) {
-        if (d.slots[i].kind == ArgKind::None) return 0;
-    }
-    return made;
+    QualType made = deduce_class_with(s, in.tmpl, 0, args, argc, tok, preset, in.arg_count, guides_before, nullptr, nullptr, alias, pattern);
+    return made != 0 && !is_unresolved(s, made) && alias_names(s, alias, pattern, made, tok) ? made : 0;
 }
 
 // Whether class `decl` of instance `inst` may derive from a specialization of class template

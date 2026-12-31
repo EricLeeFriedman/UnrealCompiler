@@ -662,6 +662,12 @@ int declared_noexcept(Sema* s, u32 fn);
 // Whether `fn` says outright that it may throw: "noexcept(false)" or "throw(...)".
 bool declared_may_throw(Sema* s, u32 fn);
 bool function_never_throws(Sema* s, u32 fn, u32 inst);
+// Whether constructor `fn` of instance `inst`, the class's own or an inherited one, makes an object of class `made` without throwing: 1, 0, or -1
+// if not told.
+int made_without_throwing(Sema* s, QualType made, u32 fn, u32 inst);
+// Whether an operator delete of function type `ft` is a destroying one, [expr.delete]/10: it takes a std::destroying_delete_t after the object's
+// address, and ends the object itself.
+bool is_destroying_delete(Sema* s, const Type& ft);
 bool allocation_is_global(const Sema* s, u32 node);
 bool declared_nothrow_spec(Sema* s, u32 fn);
 bool nothrow_before(Sema* s, u32 decl, u32 inst, QualType type);  // whether a declaration before `decl`, of its scope and type, says so

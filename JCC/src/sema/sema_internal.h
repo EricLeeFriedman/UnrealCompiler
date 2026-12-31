@@ -94,6 +94,8 @@ u32 specialized_member_class(Sema* s, u32 cls, u32 inst);
 QualType enumerator_type(Sema* s, u32 enumeration, u32 inst);
 // Inside a template: what is declared there depends on its parameters.
 bool decl_is_dependent(const Sema* s, u32 decl);
+// Whether a local variable or parameter of a template has a type that depends on none of its parameters.
+bool local_of_fixed_type(Sema* s, u32 decl, u32 depth);
 // "false", "'\0'" or a constant number variable of value 0: a null pointer constant, as clang-cl has it (sema_expr.cpp).
 bool zero_constant(Sema* s, const Node& n);
 // Whether two explicit specializations of one class template have the same arguments (false if not certain).
@@ -118,6 +120,10 @@ int closure_base_converts(Sema* s, QualType cls, QualType to, u32 depth);
 bool read_class_template_name(Sema* s, u32 first, u32 end, Env env, u32* key, u32* owner);
 // The type a name at *pos stands for, with its qualifiers and template arguments.
 QualType read_type_name_at(Sema* s, u32* pos, u32 end, Env env);
+// Whether a value written for class template `tmpl` is certainly none of its parameter's values.
+bool template_value_refused(Sema* s, u32 tmpl, u32 parent, const TArg* args, u32 count);
+// A type that is no class, whatever template arguments there are: a built-in one, a pointer, an enum.
+bool certainly_no_class(Sema* s, QualType type);
 // Whether `type` is one that cannot be: an array of references, a pointer to a reference, a function that returns one, and their like.
 bool cannot_be_formed(Sema* s, QualType type);
 // Whether instance `inst` is of a class template that is never defined and has no specialization.
@@ -1044,6 +1050,8 @@ void body_begin_variable_inst(Sema* s, Typer* t, u32 variable, u32 inst);
 Expr body_expr(Typer* t, u32 node);
 void report_discarded_object(Typer* t, u32 node);
 void report_written_conversion(Typer* t, QualType type, u32 value_node, bool returned);
+// The names in a template's lambdas that no capture names, of locals of a fixed type.
+void check_templated_captures(Typer* t, u32 node, u32 depth);
 // Whether the list in braces at `list` holds an object of class `type` alone, "{a}", which a std::initializer_list is a copy of.
 bool body_list_of_itself(Typer* t, u32 list, QualType type);
 // Whether "return x;" at `node`, x typed as `value`, moves from x.
@@ -1500,6 +1508,8 @@ bool has_consteval_constructor(Sema* s, QualType to);
 // The type of the string literal at `node`, an array of its characters ("const char[3]" of
 // "ab"); 0 for one with a suffix or one not read here.
 QualType string_literal_type(Sema* s, u32 node);
+// Whether "__is_literal_type(type)" is told and is false.
+bool certainly_no_literal_type(Sema* s, QualType type);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);

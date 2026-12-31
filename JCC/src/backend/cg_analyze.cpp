@@ -929,25 +929,13 @@ bool address_parts(FnCg* c, const Inst& inst, Operand* base, Operand* index, u64
         Operand o = x[2 + 2 * k];
         i64 v = 0;
         bool constant = const_int(c, o, index_type, &v);
-        if (k > 0 && c->m->types[t].kind == TY_STRUCT) {
-            *disp += static_cast<i64>(type_member_offset(c->m, t, static_cast<u64>(v)));
-            t = type_member(c->m, t, static_cast<u64>(v));
-            continue;
-        }
-        u64 step = 0;
-        if (k == 0) {
-            step = type_size(c->m, t);
-        } else {
-            bool vector = c->m->types[t].kind == TY_VECTOR;
-            t = c->m->types[t].elem;
-            step = vector ? type_store_size(c->m, t) : type_size(c->m, t);
-        }
+        const GepStep step = gep_step(c->m, &t, k, v);
         if (constant) {
-            *disp += v * static_cast<i64>(step);
+            *disp += step.at + v * static_cast<i64>(step.size);
         } else {
             if (*index || type_info(c, index_type).bits != 64) return false;
             *index = o;
-            *scale = step;
+            *scale = step.size;
         }
     }
     return true;

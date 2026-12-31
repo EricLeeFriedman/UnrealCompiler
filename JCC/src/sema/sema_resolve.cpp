@@ -555,7 +555,6 @@ bool decl_is_dependent(const Sema* s, u32 decl) {
     return false;
 }
 
-static bool local_of_fixed_type(Sema* s, u32 decl, u32 depth);
 
 // Whether the tokens [first, end), but the one at `skip`, name only what depends on no template: fundamental types and classes,
 // enums and typedefs that are no template's or are written without its parameters, specializations of a class template that is
@@ -620,7 +619,7 @@ static bool names_fixed_types(Sema* s, u32 first, u32 end, u32 skip, bool* place
 
 // Whether a variable, parameter or structured binding of a template's function has a type that does not depend on the template:
 // the written one names nothing that does, and neither does what a placeholder or an array of unknown bound takes it from.
-static bool local_of_fixed_type(Sema* s, u32 decl, u32 depth) {
+bool local_of_fixed_type(Sema* s, u32 decl, u32 depth) {
     const Parser* p = s->p;
     if (depth > 16) return false;
     // (A binding is of what the whole is made of.)
@@ -1555,6 +1554,9 @@ Named read_name(Reader* r, bool* single_param) {
                     // or constraints they do not satisfy. Said where a declaration that is no template writes it.)
                     if (is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution && cur.ttp == 0 && cur.inst == 0 && template_args_known(s, args.data, args.count) &&
                         parameters_tell(s, cur.decl)) {
+                        s->bad_template_ids.put(name_tok, 1);
+                    } else if (!is_unresolved(s, type) && cur.ttp == 0 && cur.inst == 0 && s->p->decls.data[cur.decl].kind == DeclKind::ClassTemplate && template_args_known(s, args.data, args.count) &&
+                               template_value_refused(s, cur.decl, cur.inst, args.data, args.count)) {
                         s->bad_template_ids.put(name_tok, 1);
                     }
                     // ("X<Id<int&>*>": an argument that is no type, made through an alias or written so.)

@@ -33,6 +33,15 @@ def main():
             warnings = any(flag.startswith("-W") for flag in flags)
             r = subprocess.run([frontend, "--jobs", os.path.join(folder, "jobs.txt"), "--check", *flags], capture_output=True, text=True, timeout=120)
             got = {int(m.group(2)) for m in re.finditer(r"^\s*(error|warning) .*?\((\d+)\):", r.stdout, re.M) if m.group(1) == "error" or warnings}
+            # "// error, meant 'name'" and "// error, meant nothing": what the message suggests (with "// flags: --messages").
+            for i, line in enumerate(lines):
+                m = re.search(r"// error, meant (?:'(\w+)'|nothing)", line)
+                if not m:
+                    continue
+                said = re.findall(rf"\({i + 1},\d+\): error: .*", r.stdout)
+                want = f"; did you mean '{m.group(1)}'?" if m.group(1) else ""
+                if not said or (want and not said[0].endswith(want)) or (not want and "did you mean" in said[0]):
+                    got.discard(i + 1)
             if r.returncode not in (0, 1) or got != expected:
                 failed += 1
                 print(f"FAIL {name}: expected errors on lines {sorted(expected)}, got {sorted(got)}\n{r.stdout[-600:]}")

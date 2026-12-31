@@ -1367,16 +1367,8 @@ Operand fold_gep(Folder* f) {
     for (u32 k = 0; k < inst->b; k++) {
         i64 v = 0;
         if (!int_value(m, x[2 + 2 * k], x[1 + 2 * k], &v)) return 0;
-        if (k == 0) {
-            distance += v * static_cast<i64>(type_size(m, t));
-        } else if (m->types.data[t].kind == TY_STRUCT) {
-            distance += static_cast<i64>(type_member_offset(m, t, static_cast<u64>(v)));
-            t = type_member(m, t, static_cast<u64>(v));
-        } else {
-            bool vector = m->types.data[t].kind == TY_VECTOR;
-            t = m->types.data[t].elem;
-            distance += v * static_cast<i64>(vector ? type_store_size(m, t) : type_size(m, t));
-        }
+        const GepStep step = gep_step(m, &t, k, v);
+        distance += step.at + v * static_cast<i64>(step.size);
     }
     u16 flags = inst->flags;
     *inst = make_inst(OP_PTRADD, T_I64, x[0], int_operand(m, T_I64, distance));

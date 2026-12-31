@@ -1,0 +1,13 @@
+extern "C" int strcmp(const char*, const char*);
+struct A { struct G { struct H {}; enum class K { k0, k1 }; typedef int I; }; typedef G GA; };
+template <class T, A::G::K k> struct Q {};
+namespace N { enum class E { X }; template <E e> struct W {}; struct B { enum D { d0 }; }; }
+int a(Q<A::G, A::G::K::k1>&, N::W<N::E::X>) { return strcmp(__PRETTY_FUNCTION__, "int a(Q<A::G, A::G::K::k1> &, N::W<N::E::X>)") == 0; }
+int b(A::G&, A::G::H*, A::GA::I) { return strcmp(__PRETTY_FUNCTION__, "int b(A::G &, A::G::H *, A::GA::I)") == 0; }
+int c(struct A::G, enum N::B::D, Q<int, (A::G::K)1>&) { return strcmp(__PRETTY_FUNCTION__, "int c(struct A::G, enum N::B::D, Q<int, (A::G::K)1> &)") == 0; }
+int run() {
+    Q<A::G, A::G::K::k1> q;
+    Q<int, (A::G::K)1> r;
+    A::G g;
+    return a(q, N::W<N::E::X>()) + 2 * b(g, nullptr, 1) + 4 * c(g, N::B::d0, r);
+}

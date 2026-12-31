@@ -16880,8 +16880,10 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
                 if (((object_quals & kQualConst) && !(fn.flags & kTypeConst)) || ((object_quals & kQualVolatile) && !(fn.flags & kTypeVolatile)) ||
                     ((fn.flags & kTypeRefRValue) && lvalue_object) ||
                     ((fn.flags & kTypeRefLValue) && (!(fn.flags & kTypeConst) || (fn.flags & kTypeVolatile)) && !lvalue_object)) {
-                    // ("(a.*p)()" of a const object and a member function that is not.)
-                    if (checked_here(t) && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && (object_quals & kQualConst) && !(fn.flags & kTypeConst)) {
+                    // ("(a.*p)()" of a const object and a member function that is not, or of a temporary and one that is "&".)
+                    const bool const_lost = (object_quals & kQualConst) && !(fn.flags & kTypeConst);
+                    const bool category_wrong = ((fn.flags & kTypeRefRValue) && lvalue_object) || ((fn.flags & kTypeRefLValue) && !(fn.flags & kTypeConst) && !lvalue_object);
+                    if (checked_here(t) && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && (const_lost || category_wrong)) {
                         sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
                     }
                     t->invalid = true;
@@ -22794,7 +22796,7 @@ static void report_trait_of_incomplete(Typer* t, const Node& n) {
                           str_lit("__is_nothrow_constructible"), str_lit("__is_trivially_destructible"), str_lit("__is_destructible"), str_lit("__is_nothrow_destructible"),
                           str_lit("__is_aggregate"), str_lit("__is_final"), str_lit("__is_trivially_copyable"), str_lit("__is_assignable"), str_lit("__is_pod"),
                           str_lit("__is_trivial"), str_lit("__has_virtual_destructor"), str_lit("__is_standard_layout"), str_lit("__is_literal_type"),
-                          str_lit("__has_unique_object_representations")};
+                          str_lit("__has_unique_object_representations"), str_lit("__is_trivially_relocatable")};
     u32 at = 0;
     while (at < sizeof(traits) / sizeof(traits[0]) && !str_eq(name, traits[at])) ++at;
     if (at == sizeof(traits) / sizeof(traits[0])) return;
@@ -32549,6 +32551,10 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         while (c.kind == TypeKind::Array) {
             type = c.a;
             c = canonical_type(s, type);
+        }
+        // ("decltype(x) y;" of a lambda that captures: its class has no default constructor.)
+        if (c.kind == TypeKind::Closure && d.init == 0 && !has_specifier(s, decl, Kw::extern_) && !has_specifier(s, decl, Kw::typedef_) && !(d.flags & kDeclHidden) && !lambda_captures_nothing(s, c.a)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
         }
         if (c.kind != TypeKind::Record) {
             report_invalid_initialization(s, t, decl, is_array ? canonical(s, declared) : type);

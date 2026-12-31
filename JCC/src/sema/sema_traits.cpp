@@ -5830,7 +5830,7 @@ int implicit_assignment_deleted(Sema* s, QualType self) {
     if (c.kind != TypeKind::Record || !class_facts(s, c.a, c.d, &facts, &why, 0) || (facts & kClassUnknown)) return -1;
     if (facts & kClassMoveNoCopyAssign) return 3;
     if (facts & kClassReferenceOrConst) return 2;
-    return (facts & kClassDeletedCopyAssign) != 0 ? 1 : 0;
+    return (facts & kClassDeletedCopyAssign) != 0 || members_refuse_copy_assign(s, Entity{c.a, c.d}) ? 1 : 0;
 }
 
 int assignable_types(Sema* s, QualType target, QualType source) {
@@ -8138,8 +8138,8 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 if (owner != 0 && tag_key(s, owner) != tag_key(s, to.a) && !class_uses_base_assignment(s, canonical(s, operands[0].type) & ~kQualMask)) r = {};
             }
             if (r.kind == Overload::Chosen && (r.deleted_arg || (r.hidden_maker != 0 && s->access_inside == 0))) result = Answer::No;
-            // (Or by a copy declared "= default" that is deleted, given an object of a class derived from it.)
-            if (from.kind == TypeKind::Record && r.kind == Overload::Chosen && r.decl != 0 && declared_default(s, r.decl) && assignment_refused(s, r, operands[1], operands[0].type)) result = Answer::No;
+            // (Or by a copy declared "= default" that is deleted, given an object of a derived class or one made for it.)
+            if (r.kind == Overload::Chosen && r.decl != 0 && declared_default(s, r.decl) && assignment_refused(s, r, operands[1], operands[0].type)) result = Answer::No;
             // (Or by one that takes it for a base of it that is private, or in it twice.)
             const QualType declared = r.kind == Overload::Chosen && r.decl != 0 && r.implicit == kImplicitNone ? decl_type(s, r.decl, r.inst) : 0;
             const Type ft = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
@@ -8155,7 +8155,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             Why made_why = Why::None;
             const QualType self = canonical(s, operands[0].type) & ~kQualMask;
             if (result == Answer::Yes && assignment_members(s, self, &declares, &can_move, &templates) && !declares && !templates && r.kind != Overload::Chosen &&
-                converts(s, types[1], self, &made_why) == Answer::No) {
+                !(from.kind == TypeKind::Record && derived_from(s, from, to)) && converts(s, types[1], self, &made_why) == Answer::No) {
                 result = Answer::No;
             }
         }

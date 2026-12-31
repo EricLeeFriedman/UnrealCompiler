@@ -466,6 +466,8 @@ static bool defaulted_function(Sema* s, u32 fn);
 // deleted.
 static bool given_copy_deleted(Typer* t, const OverloadResult& r, QualType made, const Expr& from) {
     Sema* s = t->s;
+    // (An object of the class made there is that object itself.)
+    if (from.category == kPrvalue && (canonical(s, from.type) & ~kQualMask) == (canonical(s, made) & ~kQualMask)) return false;
     const bool given = r.implicit == kImplicitCopy || (r.implicit == kImplicitNone && r.decl != 0 && r.converter == 0 && defaulted_function(s, r.decl));
     return r.kind == Overload::Chosen && given && canonical_type(s, from.type).kind == TypeKind::Record &&
            class_constructible_from(s, canonical(s, made) & ~kQualMask, from, t->in_decltype) == 0;
@@ -25899,7 +25901,7 @@ static int list_assignment_valid(Typer* t, const Expr& left, u32 list, u32 depth
         const Expr pair[2] = {left, list_argument(t, list, depth + 1)};
         if (!pair[1].is_list) return -1;
         OverloadResult weighed = {};
-        if (class_uses_base_assignment(s, self)) {
+        if (!declares || class_uses_base_assignment(s, self)) {
             // (Those a base brings in, beside those the class is given or declares: weighed together, as weighed_list_assignment does.)
             AssignmentTold told = AssignmentTold::Nothing;
             const OverloadResult all = assignment_with_implicit(s, pair, false, &told);
@@ -25923,8 +25925,8 @@ static int list_assignment_valid(Typer* t, const Expr& left, u32 list, u32 depth
             QualType param = canonical(s, s->type_lists.data[ft.b]);
             const Type pc = canonical_type(s, param);
             if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) param = canonical(s, pc.a);
-            if ((param & ~kQualMask) == self && defaulted_function(s, r.decl) && (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) &&
-                assignable_types(s, type_reference(s, left.type, left.category != kLvalue), type_reference(s, param, pc.kind == TypeKind::RValueRef)) == 0) {
+            if (canonical_type(s, param).kind == TypeKind::Record && defaulted_function(s, r.decl) && (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) &&
+                assignable_types(s, type_reference(s, param & ~kQualMask, false), type_reference(s, param, pc.kind == TypeKind::RValueRef)) == 0) {
                 return 0;  // (Declared "= default", and deleted for what the class holds.)
             }
             param &= ~kQualMask;

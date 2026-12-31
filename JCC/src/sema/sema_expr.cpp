@@ -31176,6 +31176,7 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
 static bool typed_in_its_lambda(Sema* s, u32 node, u32 depth);
 static bool emitted_lambda_typer(Sema* s, u32 node, Env env, Typer* t);
 static bool is_of_its_lambda(Sema* s, u32 node, u32 depth);
+static bool in_a_lambda(Sema* s, u32 tok);
 static bool names_local_variable(Sema* s, u32 node, u32 depth);
 static u32 lambdas_within(Sema* s, u32 decl, u32 tok, u32* out);
 
@@ -31252,7 +31253,8 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         t->called_all_the_same = s->judged_operands == 0;
         // (An expression in the body of a lambda in such an initializer, of a variable its capture list declares,
         // "auto y = [q = 5]() { return q + 1; }();": typed in that lambda, as its body is.)
-        if (is_of_its_lambda(s, node, 0)) t->lambda_count = lambdas_within(s, env.of, p->nodes.data[node].tok, t->lambdas);
+        if (in_a_lambda(s, p->nodes.data[node].tok) && is_of_its_lambda(s, node, 0))
+            t->lambda_count = lambdas_within(s, env.of, p->nodes.data[node].tok, t->lambdas);
         // (In one with "auto" parameters being run: as below.)
         if (of.kind == DeclKind::Var || of.kind == DeclKind::Field) bind_call_types(t, env.of, p->nodes.data[node].tok);
         return true;
@@ -31274,7 +31276,7 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         t->body_inst = env.inst;
         t->judging = true;
         if (in_default) {
-            if (is_of_its_lambda(s, node, 0)) t->lambda_count = lambdas_within(s, fn, tok, t->lambdas);
+            if (in_a_lambda(s, tok) && is_of_its_lambda(s, node, 0)) t->lambda_count = lambdas_within(s, fn, tok, t->lambdas);
             if (s->pack_subs.count != 0) bind_call_types(t, fn, tok);
         }
         return true;
@@ -31285,7 +31287,7 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         typer_begin(s, t, fn);
     }
     if (p->decls.data[env.of].kind == DeclKind::Enumerator) t->enumerator = env.of;
-    if (t->lambda_count == 0 && is_of_its_lambda(s, node, 0)) {
+    if (t->lambda_count == 0 && in_a_lambda(s, tok) && is_of_its_lambda(s, node, 0)) {
         // An expression inside a lambda, of a variable its capture list declares, "const int a =
         // M.GetFirst();" with "[M = V]": typed in that lambda, as its body is. (Or of the function it is in, by its name. Or of a variable
         // that it copies, const there, "[a] { auto& c = a; return g(c); }": the type is kept with the expression.)
@@ -31780,6 +31782,27 @@ u32 lambdas_around(Sema* s, u32 tok, u32* out) {
     return count;
 }
 
+// Whether token `tok` is in the body of a lambda. (Asked for many expressions of one function: the tokens around one that is in none are kept.)
+static bool in_a_lambda(Sema* s, u32 tok) {
+    lambda_spans_fill(s);
+    if (s->no_lambda_seen == s->lambda_spans.count && tok >= s->no_lambda_first && tok < s->no_lambda_end) return false;
+    u32 first = 0;
+    u32 end = ~0u;
+    for (const LambdaSpan& span : s->lambda_spans) {
+        if (tok <= span.open) {
+            end = min_of(end, span.open + 1);
+        } else if (tok >= span.close) {
+            first = max_of(first, span.close);
+        } else {
+            return true;
+        }
+    }
+    s->no_lambda_first = first;
+    s->no_lambda_end = end;
+    s->no_lambda_seen = static_cast<u32>(s->lambda_spans.count);
+    return false;
+}
+
 // Those of lambdas_around written in declaration `decl`: not one around it, as a class's in a lambda has around its members.
 static u32 lambdas_within(Sema* s, u32 decl, u32 tok, u32* out) {
     const u32 count = lambdas_around(s, tok, out);
@@ -32242,7 +32265,7 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         typer_begin(s, &t, fn);
     }
     bind_call_types(&t, fn, tok);
-    if (t.lambda_count == 0 && is_of_its_lambda(s, *kept, 0)) {
+    if (t.lambda_count == 0 && in_a_lambda(s, tok) && is_of_its_lambda(s, *kept, 0)) {
         // Inside a lambda, of a variable its capture list declares, "decltype(Callback(T{}, 0))"
         // of "[Callback = Forward<Func>(InCallback)]": typed in that lambda, as its body is.
         t.lambda_count = lambdas_around(s, tok, t.lambdas);

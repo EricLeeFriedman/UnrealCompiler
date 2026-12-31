@@ -1575,8 +1575,21 @@ bool eval_line(Pp* pp, PpContext* c, const Directive& d) {
     return value;
 }
 
+// The "#if" that the group of directive `index` belongs to: clang says an unterminated conditional there, not at its "#else".
+static const Directive& opening_if(const PpContext* c, u32 index) {
+    u32 inside = 0;
+    for (u32 i = index + 1; i-- > 0;) {
+        const Dir kind = c->file->directives[i].kind;
+        if (kind == Dir::Endif && i != index) ++inside;
+        if (kind != Dir::If && kind != Dir::Ifdef && kind != Dir::Ifndef) continue;
+        if (inside == 0) return c->file->directives[i];
+        --inside;
+    }
+    return c->file->directives[index];
+}
+
 void unterminated(Pp* pp, PpContext* c, u32 directive_index) {
-    const Directive& d = c->file->directives[directive_index];
+    const Directive& d = opening_if(c, directive_index);
     pp_error(pp, c->loc_base + c->file->tokens[d.hash_tok].loc, "unterminated conditional directive");
     c->dir = c->file->directive_count;
     c->tok = c->file->token_count - 1;
@@ -1586,7 +1599,7 @@ void unterminated(Pp* pp, PpContext* c, u32 directive_index) {
 // A group that is taken but never closed: said once, and the rest of the file is read.
 void check_closed(Pp* pp, PpContext* c, const Directive& d) {
     if (d.next_branch == 0 && d.kind != Dir::Endif && !(d.flags & kDirBad)) {
-        pp_error(pp, c->loc_base + c->file->tokens[d.hash_tok].loc, "unterminated conditional directive");
+        pp_error(pp, c->loc_base + c->file->tokens[opening_if(c, static_cast<u32>(&d - &c->file->directives[0])).hash_tok].loc, "unterminated conditional directive");
     }
 }
 

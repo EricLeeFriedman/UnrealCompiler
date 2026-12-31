@@ -674,6 +674,8 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::MissingPrototype: return str_lit("missing-prototypes");
         case DiagCode::ShadowedField: return str_lit("shadow-field");
         case DiagCode::ArrayCompare: return str_lit("array-compare");
+        case DiagCode::ArrayParameter: return str_lit("array-parameter");
+        case DiagCode::ClassOnlyAttribute: return str_lit("ignored-attributes");
         case DiagCode::EmptyBody: return str_lit("empty-body");
         case DiagCode::UnreachableCode: return str_lit("unreachable-code");
         case DiagCode::UnreachableJump: return str_lit("unreachable-code-aggressive");

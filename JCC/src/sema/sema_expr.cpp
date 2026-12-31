@@ -9072,6 +9072,11 @@ static bool c_never_converts(Typer* t, QualType type, u32 value_node, bool eleme
         u32 inner = value_node;
         while (p->nodes.data[inner].kind == NodeKind::Paren && p->nodes.data[inner].first != 0) inner = p->nodes.data[inner].first;
         const NodeKind kind = p->nodes.data[inner].kind;
+        // ("({ (void)x; })", and one that ends in no expression.)
+        if (kind == NodeKind::StmtExpr) {
+            const u32 last = stmt_expr_value(p, inner);
+            return last == 0 || p->nodes.data[last].kind == NodeKind::CStyleCast;
+        }
         return kind == NodeKind::Call || kind == NodeKind::Conditional || kind == NodeKind::CStyleCast;
     }
     if (to.kind == TypeKind::Record) return from.kind != TypeKind::Record || to.a != from.a || to.d != from.d;
@@ -25384,6 +25389,15 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (!t->judging && !t->in_template && t->body_inst == 0) {
                     const Type c = canonical_type(s, to);
                     if ((c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) || (c.kind == TypeKind::Record && never_defined_class(s, to))) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
+                    // ("__builtin_va_arg((char*)0, int)" and one of a "void*" name no list: the list is an object, a "char*" here.)
+                    if (s->p->lang_c && !is_unresolved(s, list.type)) {
+                        const Type l = canonical_type(s, list.type);
+                        const Type pointee = l.kind == TypeKind::Pointer && l.a != 0 ? canonical_type(s, l.a) : Type{};
+                        const bool characters = pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Char;
+                        if ((l.kind == TypeKind::Pointer && !characters) || (l.kind == TypeKind::Builtin && builtin_is_integer(l.builtin)) || (characters && list.category == kPrvalue)) {
+                            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+                        }
+                    }
                 }
                 return prvalue(to & ~kQualMask);
             }
@@ -28096,6 +28110,17 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
                     const TypeKind kind = canonical_type(s, target).kind;
                     if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef || kind == TypeKind::Array || kind == TypeKind::Function || value_barred(t, target)) return 0;
                     if (kind == TypeKind::Record && never_defined_class(s, canonical(s, target) & ~kQualMask)) return 0;
+                }
+                if (target != 0 && !is_unresolved(s, target) && operand != 0 && !several && !p->lang_c) {
+                    // ("bool(f())" and "int{f()}" of a void call: no number or pointer is made of it.)
+                    const Type c = canonical_type(s, target);
+                    const Node& value = p->nodes.data[operand];
+                    const u32 only = value.kind != NodeKind::InitList ? operand : value.first == value.last ? value.first : 0;
+                    if (only != 0 && ((c.kind == TypeKind::Builtin && is_arithmetic(c)) || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer)) {
+                        const Expr from = type_expr(t, only, 0);
+                        const Type fc = from.type != 0 && !is_unresolved(s, from.type) ? canonical_type(s, from.type) : Type{};
+                        if (fc.kind == TypeKind::Builtin && fc.builtin == Builtin::Void) return 0;
+                    }
                 }
                 if (target != 0 && !is_unresolved(s, target) && operand != 0 && !several && !listed && !p->lang_c) {
                     // ("T(a)" of a reference or void: the cast "(T)a".)
@@ -33845,6 +33870,14 @@ u32 stmt_expr_value(const Parser* p, u32 node) {
     if (block == 0 || p->nodes.data[block].kind != NodeKind::Compound) return 0;
     u32 last = p->nodes.data[block].last;
     if (last == 0) return 0;
+    // ("({ x;; })": the empty statements after it are not the last.)
+    if (p->nodes.data[last].kind == NodeKind::Null) {
+        last = 0;
+        for (u32 child = p->nodes.data[block].first; child != 0; child = p->nodes.data[child].next) {
+            if (p->nodes.data[child].kind != NodeKind::Null) last = child;
+        }
+        if (last == 0) return 0;
+    }
     // (A label may stand before it, "({ again: x; })".)
     for (u32 steps = 0; steps < 64 && p->nodes.data[last].kind == NodeKind::Label && p->nodes.data[last].last != 0; ++steps) last = p->nodes.data[last].last;
     NodeKind kind = p->nodes.data[last].kind;
@@ -40040,6 +40073,104 @@ static void check_attribute_places(Sema* s, u32 decl) {
     }
 }
 
+static void check_c_flexible_init(Sema* s, u32 record, u32 list, bool allowed, u32 depth);
+
+// The member of the structure or union `cls` named `name`, its unnamed members looked into; `direct` says it is its own.
+static u32 c_member_named(Sema* s, u32 cls, u32 name, bool* direct, u32 depth) {
+    const Parser* p = s->p;
+    for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind == DeclKind::Field && d.name == name) return child;
+        if (d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember) && d.name == 0 && depth < 16) {
+            if (const u32 found = c_member_named(s, child, name, direct, depth + 1)) {
+                *direct = false;
+                return found;
+            }
+        }
+    }
+    return 0;
+}
+
+// The value `value` written for the member `member`. False where the braces do not tell which member the next value is for.
+static bool check_c_member_value(Sema* s, u32 member, u32 list, u32 value, bool allowed, u32 depth) {
+    const Parser* p = s->p;
+    const QualType type = decl_type(s, member, 0);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    const bool braced = p->nodes.data[value].kind == NodeKind::InitList;
+    if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete)) {
+        // ("{ 5, {} }" gives it nothing.)
+        if (braced && p->nodes.data[value].first == 0) return false;
+        // (The lists C's designators were rewritten into carry the outer brace: ".y = 2" and ".y[2] = 1" are never right.)
+        const bool made = braced && p->nodes.data[value].tok == p->nodes.data[list].tok;
+        u32 at = value;  // (the value written, past the lists made for it)
+        for (u32 steps = 0; made && steps < 8 && p->nodes.data[at].kind == NodeKind::InitList && p->nodes.data[at].first != 0; ++steps) at = p->nodes.data[at].last;
+        if (!allowed || made) sema_report(s, p->nodes.data[at].tok, DiagSeverity::Error, DiagCode::FlexibleArrayInitialized);
+        return false;
+    }
+    if (c.kind == TypeKind::Record) {
+        if (braced) check_c_flexible_init(s, c.a, value, false, depth + 1);
+        return braced;
+    }
+    if (c.kind == TypeKind::Array) {
+        const Type element = canonical_type(s, c.a);
+        for (u32 one = braced && element.kind == TypeKind::Record ? p->nodes.data[value].first : 0; one != 0; one = p->nodes.data[one].next) {
+            if (p->nodes.data[one].kind == NodeKind::InitList) check_c_flexible_init(s, element.a, one, false, depth + 1);
+        }
+        return braced || is_string_node(p, value);
+    }
+    return true;
+}
+
+// The braces at `list` initialize the structure or union `record` of C. A flexible array member is given elements only where the
+// object lives as long as the program and is the structure's own: "allowed".
+static void check_c_flexible_init(Sema* s, u32 record, u32 list, bool allowed, u32 depth) {
+    const Parser* p = s->p;
+    if (record == 0 || record >= p->decls.count || depth > 8) return;
+    u32 member = p->decls.data[record].first_child;
+    for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) {
+        const Node& n = p->nodes.data[item];
+        if (n.kind == NodeKind::Designator) {
+            // (What is left of them picks a union's member.)
+            if (tok_at(s, n.tok).kind != Tok::Identifier || n.first == 0) return;
+            bool direct = true;
+            const u32 found = c_member_named(s, record, tok_at(s, n.tok).ident, &direct, 0);
+            if (found != 0) check_c_member_value(s, found, list, n.last, allowed && direct, depth);
+            return;
+        }
+        // (Unnamed bit-fields and the types declared within take no value.)
+        while (member != 0) {
+            const Decl& d = p->decls.data[member];
+            if (d.kind == DeclKind::Field && d.name != 0) break;
+            if (d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember) && d.name == 0) break;
+            member = d.next;
+        }
+        if (member == 0) return;
+        if (p->decls.data[member].kind == DeclKind::Class) {
+            if (n.kind != NodeKind::InitList) return;
+            check_c_flexible_init(s, member, item, false, depth + 1);
+        } else if (!check_c_member_value(s, member, list, item, allowed, depth)) {
+            return;
+        }
+        member = p->decls.data[member].next;
+    }
+}
+
+// The same for an object of type `type`, initialized with `init`.
+static void check_c_flexible_object(Sema* s, QualType type, u32 init, bool static_storage) {
+    const Parser* p = s->p;
+    if (type == 0 || init == 0 || is_unresolved(s, type) || p->nodes.data[init].kind != NodeKind::InitList) return;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Record) {
+        check_c_flexible_init(s, c.a, init, static_storage, 0);
+        return;
+    }
+    const Type element = c.kind == TypeKind::Array ? canonical_type(s, c.a) : Type{};
+    for (u32 one = element.kind == TypeKind::Record ? p->nodes.data[init].first : 0; one != 0; one = p->nodes.data[one].next) {
+        if (p->nodes.data[one].kind == NodeKind::InitList) check_c_flexible_init(s, element.a, one, false, 1);
+    }
+}
+
 // The rules of C that no other walk asks of an expression: how many arguments a call gives and whether a structure is one of
 // them where a number is taken, and no structure or "void" where a number or a pointer is needed.
 static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
@@ -40082,6 +40213,10 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
             if (record != 0 && canonical_type(s, record).kind == TypeKind::Record && never_defined_class(s, record)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
             break;
         }
+        case NodeKind::CompoundLiteral:
+            // ("(struct s){2, {3, 4}}" in a function lives as long as its block.)
+            if (t->function != 0) check_c_flexible_object(s, type_expr(t, node, 0).type, n.last, false);
+            break;
         case NodeKind::Label:
             if (says_likely_before(s, n.tok)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AttributeNotOfDeclaration);
             break;
@@ -42140,6 +42275,113 @@ static void check_shadow_field(Sema* s, u32 decl) {
     }
 }
 
+// -Wignored-attributes of "__declspec(novtable)" and "(empty_bases)" written of what is no class: they stand after "class",
+// "struct" or "union", with other "__declspec" between perhaps. (Before the keyword they are another warning's.)
+static void check_class_only_declspecs(Sema* s) {
+    const Parser* p = s->p;
+    const u32 end = static_cast<u32>(p->toks.count);
+    const Array<u32>& noted = p->class_only_declspecs;
+    for (u32 n = 0; n < noted.count; ++n) {
+        bool again = false;
+        for (u32 k = n > 8 ? n - 8 : 0; k < n && !again; ++k) again = noted.data[k] == noted.data[n];
+        const u32 t = noted.data[n] - 2;  // "__declspec"
+        if (again || t == 0) continue;
+        u32 before = t - 1;
+        for (u32 steps = 0; steps < 8 && before > 0; ++steps) {
+            const bool square = tok_is(s, before, Tok::RSquare);  // ("[[nodiscard]]")
+            if (!square && !tok_is(s, before, Tok::RParen)) break;
+            const Tok open = square ? Tok::LSquare : Tok::LParen;
+            const Tok close = square ? Tok::RSquare : Tok::RParen;
+            u32 depth = 0;
+            while (before > 0 && !(tok_is(s, before, open) && depth == 1)) {
+                depth += tok_is(s, before, close) ? 1u : 0u;
+                depth -= tok_is(s, before, open) ? 1u : 0u;
+                --before;
+            }
+            if (square) {
+                before -= before > 0 ? 1u : 0u;
+                continue;
+            }
+            if (before < 2 || !(kw_at(s, before - 1) == Kw::declspec || kw_at(s, before - 1) == Kw::attribute || kw_at(s, before - 1) == Kw::alignas_)) break;
+            before -= 2;
+        }
+        const auto class_key = [&](u32 at) { const Kw kw = kw_at(s, at); return kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_; };
+        u32 after = t + 4;
+        while (after + 1 < end && kw_at(s, after) == Kw::declspec && tok_is(s, after + 1, Tok::LParen)) {
+            u32 depth = 0;
+            for (++after; after < end; ++after) {
+                depth += tok_is(s, after, Tok::LParen) ? 1u : 0u;
+                if (tok_is(s, after, Tok::RParen) && --depth == 0) break;
+            }
+            ++after;
+        }
+        if (class_key(before) || class_key(after)) continue;
+        sema_report(s, t + 2, DiagSeverity::Warning, DiagCode::ClassOnlyAttribute);
+    }
+}
+
+// Whether a number is written in decimal digits alone, with no zero before them.
+static bool decimal_digits(Str text) {
+    if (text.len == 0 || text.data[0] == '0') return false;
+    for (u64 i = 0; i < text.len; ++i) {
+        if (text.data[i] < '0' || text.data[i] > '9') return false;
+    }
+    return true;
+}
+
+// -Warray-parameter: a parameter written as an array, with another bound than the declaration before this one wrote.
+static void check_array_parameters(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclDependent)) || d.prev_named == 0) return;
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    u32 before = d.prev_named;
+    for (u32 steps = 0; before != 0; before = p->decls.data[before].prev_named) {
+        const Decl& other = p->decls.data[before];
+        if (other.kind == DeclKind::Function && other.scope == d.scope && canonical(s, decl_type(s, before, 0)) == canonical(s, type)) break;
+        if (++steps == 16) return;
+    }
+    if (before == 0) return;
+    // The parameters of each, in order.
+    u32 mine[32] = {};
+    u32 theirs[32] = {};
+    const auto parameters = [&](u32 fn, u32* out) {
+        u32 count = 0;
+        for (u32 x = fn > 256 ? fn - 256 : 1; x < fn && count < 32; ++x) {  // (they are declared before it)
+            if (p->decls.data[x].kind == DeclKind::Param && p->decls.data[x].parent == fn) out[count++] = x;
+        }
+        return count;
+    };
+    const u32 count = parameters(decl, mine);
+    if (count != parameters(before, theirs)) return;
+    for (u32 i = 0; i < count; ++i) {
+        const u32 a = p->decls.data[mine[i]].tok;
+        const u32 b = p->decls.data[theirs[i]].tok;
+        if (p->decls.data[mine[i]].name == 0 || p->decls.data[theirs[i]].name == 0 || !tok_is(s, a + 1, Tok::LSquare) || !tok_is(s, b + 1, Tok::LSquare) || !(p->toks.data[a].flags & kPpFileLoc)) continue;
+        // (0: "[]". One token: a number, a name or "*". Anything longer is not compared.)
+        const bool a_empty = tok_is(s, a + 2, Tok::RSquare);
+        const bool b_empty = tok_is(s, b + 2, Tok::RSquare);
+        if ((!a_empty && !tok_is(s, a + 3, Tok::RSquare)) || (!b_empty && !tok_is(s, b + 3, Tok::RSquare))) continue;
+        // ("[*]" says as little as "[]".)
+        bool differs = a_empty != b_empty && !tok_is(s, (a_empty ? b : a) + 2, Tok::Star);
+        if (!differs && !a_empty) {
+            const PpToken& x = tok_at(s, a + 2);
+            const PpToken& y = tok_at(s, b + 2);
+            if (x.kind != y.kind) differs = x.kind == Tok::Star || y.kind == Tok::Star;
+            else if (x.kind == Tok::Number) {
+                const u64 mark = s->arena.pos;
+                const Str one = pp_spelling(p->pp, &s->arena, p->toks.data[a + 2]);
+                const Str two = pp_spelling(p->pp, &s->arena, p->toks.data[b + 2]);
+                // (Of numbers written another way, "0x2" and "2u", nothing is said.)
+                differs = decimal_digits(one) && decimal_digits(two) && !str_eq(one, two);
+                s->arena.pos = mark;
+            }
+        }
+        if (differs) sema_report(s, a, DiagSeverity::Warning, DiagCode::ArrayParameter);
+    }
+}
+
 // The C library's functions that clang knows the type of: the name, then what is returned and each parameter as
 // "v"oid, "p"ointer, "i"nteger, "f"loat, "d"ouble or "l" (long double), and "." for more.
 static const char* const kLibraryFunctions[] = {
@@ -43683,6 +43925,9 @@ static void check_c_declaration(Sema* s, u32 decl) {
             const Type& e = canonical_type(s, element);
             if ((e.kind == TypeKind::Builtin && e.builtin == Builtin::Void) || (e.kind == TypeKind::Record && never_defined_class(s, element))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteType);
         }
+    }
+    if (d.kind == DeclKind::Var && d.init != 0) {
+        check_c_flexible_object(s, decl_type(s, decl, 0), d.init, home == ScopeKind::Namespace || has_specifier(s, decl, Kw::static_));
     }
     // ("typedef int A[n];" at file scope: only a block's array may have a length found as the program runs.)
     if (d.kind == DeclKind::Typedef && home == ScopeKind::Namespace) {
@@ -45545,6 +45790,10 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     if (s->options.warnings.words[1] & (kMoreMain | kMoreExternInitializer)) {
         for (u32 decl : checked.decls) check_global_variable_form(s, decl);
     }
+    if (s->options.warnings.words[2] & kThirdArrayParameter) {
+        for (u32 decl : checked.decls) check_array_parameters(s, decl);
+    }
+    if ((s->options.warnings.words[0] & kWarnIgnoredAttributes) && !p->lang_c) check_class_only_declspecs(s);
     if (s->options.warnings.words[2] & kThirdMissingPrototypes) {
         for (u32 decl : checked.decls) check_missing_prototype(s, decl);
     }

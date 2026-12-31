@@ -796,6 +796,7 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::MissingPrototype: return kThirdMissingPrototypes;
         case DiagCode::ShadowedField: return kThirdShadowField;
         case DiagCode::ArrayCompare: return kThirdArrayCompare;
+        case DiagCode::ArrayParameter: return kThirdArrayParameter;
         case DiagCode::IntegerPrecision: return kThirdIntPrecision;
         case DiagCode::Shorten64: return kThirdShorten;
         case DiagCode::IntToFloat: return kThirdIntToFloat;
@@ -839,6 +840,7 @@ u64 sema_warning_bit(DiagCode code) {
         case DiagCode::ZeroDivisor: return kWarnDivisionByZero;
         case DiagCode::ShiftPastWidth: return kWarnShiftCountOverflow;
         case DiagCode::StringPlusInt: return kWarnStringPlusInt;
+        case DiagCode::ClassOnlyAttribute: return kWarnIgnoredAttributes;
         case DiagCode::EmptyBody: return kWarnEmptyBody;
         case DiagCode::UnreachableCode: return kWarnUnreachableCode;
         case DiagCode::UnreachableJump: return kWarnUnreachableJump;
@@ -1269,6 +1271,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::MissingPrototype: return "this function is defined with no declaration before it: make it \"static\" if no other file calls it";
         case DiagCode::ShadowedField: return "this member has the name of one the class inherits";
         case DiagCode::ArrayCompare: return "comparing two arrays compares where they are, which C++20 deprecates: write \"+\" before them to say so";
+        case DiagCode::ArrayParameter: return "this parameter's array bound is not the one the declaration before wrote";
+        case DiagCode::ClassOnlyAttribute: return "this attribute only applies to classes, and is ignored";
         case DiagCode::StringPlusInt: return "adding a number to a string literal does not append to it";
         case DiagCode::UnreachableCode: return "this is never reached";
         case DiagCode::UnreachableJump: return "a \"break\" or \"return\" that is never reached";
@@ -1604,6 +1608,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::FallthroughOutsideSwitch: return "'fallthrough' is only allowed inside a switch";
         case DiagCode::AttributeNotOfDeclaration: return "this attribute cannot be applied where it is written";
         case DiagCode::BuiltinRedeclared: return "a name of the compiler's own is declared again";
+        case DiagCode::FlexibleArrayInitialized: return "a flexible array member cannot be initialized here";
         case DiagCode::FallthroughOnDeclaration: return "'fallthrough' is written on an empty statement, not on a declaration";
         case DiagCode::AttributeBeforeFriend: return "an attribute list cannot stand before 'friend' unless the friend is defined";
         case DiagCode::AlignasCannotBeWritten: return "'alignas' cannot be written on an enumeration, a typedef, a function, a parameter, a handler's variable or a bit-field";

@@ -526,6 +526,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->ptms.init(&p->arena);
     p->early_members.init(&p->arena);
     p->pragma_unused.init(&p->arena);
+    p->class_only_declspecs.init(&p->arena);
     p->vtordisp_value = 0;
     p->vtordisp_depth = 0;
     p->linker_pragmas.init(&p->arena);
@@ -1205,7 +1206,14 @@ static bool gnu_brackets_to_attribute(Parser* p, u32 start, u32 end) {
 }
 
 // Notes a "property(get=..., put=...)" among the tokens [first, end) of a __declspec's parentheses.
+// Or, alone in them, a word that is of classes only.
 static void note_property_clause(Parser* p, u32 first, u32 end) {
+    if (first + 3 == end) {
+        const PpToken& word = p->toks.data[first + 1];
+        if (word.kind == Tok::Identifier && (word.flags & kPpFileLoc) &&
+            (word.ident == p->keywords->words[kWord_novtable] || word.ident == p->keywords->words[kWord_empty_bases])) p->class_only_declspecs.push(first + 1);
+        return;
+    }
     for (u32 i = first + 1; i + 1 < end; ++i) {
         const PpToken& t = p->toks.data[i];
         if (t.kind == Tok::Identifier && t.ident == p->keywords->words[kWord_property] && p->toks.data[i + 1].kind == Tok::LParen) {

@@ -660,6 +660,7 @@ struct Parser {
     ChildList* late_tags;  // if set, where "class X" in a type declares X (inside a base clause)
     u32 tentative;      // > 0: looking ahead; nothing is declared and errors only fail the attempt
     u32 property_clause;  // the "property" token of the last __declspec(property(...)) stepped over, or 0
+    Array<u32> class_only_declspecs;  // the words "novtable" and "empty_bases" a file writes in a __declspec; one may be noted twice
     u32 has_properties;   // whether the program has a __declspec(property(...)) at all
     u32 known_gnu_attributes[64];  // names of an __attribute__ found to be known, each in the place its lowest bits say
     u32 unknown_attributes[64];  // the names in "[[ ]]" and __attribute__ that are no attribute clang knows, the first of them

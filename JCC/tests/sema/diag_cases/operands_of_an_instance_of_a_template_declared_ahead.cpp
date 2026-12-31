@@ -6,7 +6,7 @@ template<class T> bool operator==(const V<T>&, const V<T>&);
 struct Later;
 void f() {
     V<int> a, c;
-    V<float> b;
+    V<float> b = {};
     a == c;
     a == b;    // error
 }

@@ -2606,7 +2606,11 @@ bool parse_braced_init_list(Parser* p) {
             bump(p);
             designator = node_new(p, NodeKind::Designator, p->pos);
             bump(p);
-            if (at(p, Tok::Equal)) bump(p);
+            if (at(p, Tok::Equal)) {
+                bump(p);
+            } else if (!p->lang_c && !at(p, Tok::LBrace) && p->tentative == 0) {
+                fail(p, "expected '=' after the designator");  // (and read on)
+            }
         } else if (at_ident(p) && peek(p).kind == Tok::Colon) {
             // GNU's old form "member: value", as ".member = value".
             designator = node_new(p, NodeKind::Designator, p->pos);

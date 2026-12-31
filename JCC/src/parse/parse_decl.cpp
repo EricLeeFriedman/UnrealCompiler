@@ -1520,6 +1520,8 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     skip_attributes(p);
     ds->has_type = true;
     if (scoped && !named && !p->lang_c && p->tentative == 0) fail(p, "a scoped enumeration needs a name");  // (and read on)
+    // ("enum class F int;": the ':' is missing.)
+    if (scoped && named && !p->lang_c && p->tentative == 0 && is_builtin_type(kw(p))) fail(p, "expected ':', '{' or ';' after the enumeration's name");
     bool qualified = (n.flags & kNameQualified) != 0;
     u32 under_first = 0;
     u32 under_end = 0;
@@ -3432,6 +3434,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                 }
                 default:
                     if (is_builtin_type(k)) {
+                        // ("V int x;": a type named and then a type written.)
+                        if (ds->named_type && !p->lang_c && p->tentative == 0) fail(p, "a type cannot follow another type");  // (and read on)
                         if (k == Kw::bool_ || k == Kw::signed_ || k == Kw::unsigned_) {
                             const Kw after = kw_of(peek(p));
                             if (after == Kw::bool_ || after == Kw::signed_ || after == Kw::unsigned_) p->odd_forms.push(p->pos);
@@ -3546,6 +3550,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                 p->unfound_names.push(UnfoundName{n.name_tok, p->scope, 1});
             }
         }
+        // (A name that is not found to be a type has its own error.)
+        ds->named_type = !guessed && (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate);
         ds->has_type = true;
         if (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate) {
             ds->type_decl = n.decl;
@@ -3926,6 +3932,8 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 if (ctx != DeclCtx::Namespace) flags |= kDeclaratorStrict;
             }
             if (!parse_declarator(p, &d, flags)) return false;
+            // ("int = 5;": a value given to nothing that is named.)
+            if (d.name == 0 && !p->lang_c && p->tentative == 0 && ctx != DeclCtx::Condition && ds.has_type && at(p, Tok::Equal) && !at_binding(p, &ds)) fail(p, "expected a name before '='");
             if (d.qualifier_scope != 0 || (d.flags & kNameQualified)) {
                 // A qualified name: dependent names in the parameters were types after all.
                 // (The check above was made before the name was known to be qualified only
@@ -4385,6 +4393,8 @@ bool starts_declaration(Parser* p) {
             result = true;
         } else if (is_qualifier(kw(p)) || k == Tok::Ellipsis || at_decltype_member_pointer(p)) {
             result = true;
+        } else if (k == Tok::Equal && !p->lang_c) {
+            result = true;  // ("int = 5;": a declaration that names nothing, which is said where it is read)
         } else if (k == Tok::LSquare) {
             result = ds.is_auto;
         } else if (k == Tok::LParen || k == Tok::ColonColon) {

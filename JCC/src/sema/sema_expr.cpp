@@ -9129,6 +9129,8 @@ static void report_member_of_non_class(Typer* t, const Node& n, u32 depth) {
     }
     // (C has no "operator->": a structure is no pointer.)
     if (arrow && s->p->lang_c && c.kind == TypeKind::Record) number = true;
+    // ("v.Add(1).x" of a function that gives nothing.)
+    if (!arrow && c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) number = true;
     if (number || (!arrow && (c.kind == TypeKind::Pointer || c.kind == TypeKind::Array || c.kind == TypeKind::MemberPointer))) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberOfNonClass);
     }

@@ -1177,6 +1177,9 @@ struct Sema {
     u32 deducing;                 // not 0 while a function template is weighed for a call: what its declaration names may not be instantiated
                                   //   at all, as substitution stops at the first thing the arguments do not fit
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
+    Array<u64> generic_calls;     // the calls of generic lambdas whose bodies are still to be checked: the closure's type, then the type of the call
+    HashMap<u64, u32> generic_call_index;  // those in generic_calls
+    u32 lambdas_of_call;          // while one of those bodies is checked: how many of the lambdas around it have their types
                                   //   here: the bodies to instantiate, in the order they were asked for
     HashMap<u32, u64> decltype_lambdas; // a Lambda node written in "decltype(...)" to that decltype's place in
                                         //   decltype_roots << 32 | how many lambdas are written in it up to this one

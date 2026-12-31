@@ -25454,6 +25454,7 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         if (r.implicit != kImplicitNone || copied == 0) return copied;
     }
     if (given.count == 1 && !given.lists && given_copy_deleted(t, r, self, given.values[0])) return 0;
+    if (inherited_constructor_deleted(s, self, r.decl, r.inst)) return 0;
     const QualType type = decl_type(s, r.decl, r.inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     if (ft.kind != TypeKind::Function) return -1;
@@ -25693,6 +25694,7 @@ static int list_assignment_valid(Typer* t, const Expr& left, u32 list, u32 depth
             // (Those a base brings in, beside those the class is given or declares: weighed together, as weighed_list_assignment does.)
             AssignmentTold told = AssignmentTold::Nothing;
             const OverloadResult all = assignment_with_implicit(s, pair, false, &told);
+            if (told == AssignmentTold::Refusal && all.kind == Overload::None && all.implicit == kImplicitCopy) return 0;  // (a copy, deleted)
             if (told == AssignmentTold::All) {
                 if (all.kind == Overload::Chosen && all.implicit != kImplicitNone && !all.deleted_arg) return 1;
                 if (all.kind != Overload::Chosen && (all.surely_ambiguous || all.surely_none)) return 0;

@@ -3591,24 +3591,6 @@ static Answer made_from_nothing(Sema* s, QualType type, u32 user);
 static bool member_blocks_default(Sema* s, u32 cls, u32 inst);
 static Answer implicit_default_by_members(Sema* s, u32 decl, u32 inst, Why* why);
 
-// Whether constructor `fn` (in `inst`), which class `made` inherits, is deleted in it: another base, or a member with no initializer, of it or
-// of a class on the way cannot be made of nothing, [class.inhctor.init]/1.
-static bool inherited_deleted(Sema* s, QualType made, u32 fn, u32 inst) {
-    const Decl& d = s->p->decls.data[fn];
-    if (fn == 0 || d.name != kNameConstructor || d.scope == 0 || s->p->scopes.data[d.scope].kind != ScopeKind::Class) return false;
-    const u32 home = tag_key(s, s->p->scopes.data[d.scope].owner);
-    made = canonical(s, made) & ~kQualMask;
-    if (canonical_type(s, made).kind != TypeKind::Record || tag_key(s, canonical_type(s, made).a) == home) return false;
-    QualType path[8] = {};
-    const u32 length = inherited_constructor_path(s, made, home, inst, path, 8);
-    for (u32 i = 0; i < length; ++i) {
-        const QualType base = canonical(s, path[i]) & ~kQualMask;
-        if (aggregate_rest_made(s, made, 0, base) == Answer::No) return true;
-        made = base;
-    }
-    return false;
-}
-
 // Whether a virtual base of class `decl` in `inst`, other than `left_out`, which the class makes itself, cannot be made of nothing.
 // (`user`: the class whose constructor makes it.)
 static bool virtual_base_not_made(Sema* s, u32 decl, u32 inst, QualType left_out, u32 user, u32 depth) {
@@ -3629,24 +3611,31 @@ static bool virtual_base_not_made(Sema* s, u32 decl, u32 inst, QualType left_out
     return refused;
 }
 
-// Whether the constructor without parameters that class `made` inherits, `fn` in `inst`, is deleted in it for a virtual base
-// or in its own class.
-static bool inherited_default_deleted(Sema* s, QualType made, u32 fn, u32 inst) {
+// Whether constructor `fn` (in `inst`), which class `made` inherits, is deleted in it: another base, or a member with no initializer, of it or
+// of a class on the way cannot be made of nothing, [class.inhctor.init]/1.
+static bool inherited_deleted(Sema* s, QualType made, u32 fn, u32 inst) {
     const Decl& d = s->p->decls.data[fn];
-    const Type c = canonical_type(s, made);
-    if (fn == 0 || d.name != kNameConstructor || d.scope == 0 || s->p->scopes.data[d.scope].kind != ScopeKind::Class || c.kind != TypeKind::Record) return false;
+    if (fn == 0 || d.name != kNameConstructor || d.scope == 0 || s->p->scopes.data[d.scope].kind != ScopeKind::Class) return false;
     const u32 home = tag_key(s, s->p->scopes.data[d.scope].owner);
-    if (tag_key(s, c.a) == home) return false;
+    made = canonical(s, made) & ~kQualMask;
+    if (canonical_type(s, made).kind != TypeKind::Record || tag_key(s, canonical_type(s, made).a) == home) return false;
+    const Type of = canonical_type(s, made);
     QualType path[8] = {};
-    const u32 length = inherited_constructor_path(s, canonical(s, made) & ~kQualMask, home, inst, path, 8);
+    const u32 length = inherited_constructor_path(s, made, home, inst, path, 8);
+    for (u32 i = 0; i < length; ++i) {
+        const QualType base = canonical(s, path[i]) & ~kQualMask;
+        if (aggregate_rest_made(s, made, 0, base) == Answer::No) return true;
+        made = base;
+    }
     if (length == 0) return false;
-    // (Or where it is written "= default" and deleted in its own class.)
-    const QualType of = canonical(s, path[length - 1]) & ~kQualMask;
-    const Type base = canonical_type(s, of);
+    // (Or a virtual base further up. Or it is written "= default", and deleted in its own class.)
+    const Type base = canonical_type(s, made);
     Why why = Why::None;
-    if (declared_default(s, fn) && (member_blocks_default(s, base.a, base.d) || implicit_default_by_members(s, base.a, base.d, &why) == Answer::No)) return true;
-    return virtual_base_not_made(s, c.a, c.d, of, tag_key(s, c.a), 0);
+    if (d.first_child == 0 && declared_default(s, fn) && (member_blocks_default(s, base.a, base.d) || implicit_default_by_members(s, base.a, base.d, &why) == Answer::No)) return true;
+    return virtual_base_not_made(s, of.a, of.d, made, tag_key(s, of.a), 0);
 }
+
+bool inherited_constructor_deleted(Sema* s, QualType made, u32 fn, u32 inst) { return inherited_deleted(s, made, fn, inst); }
 
 // What the constructor chosen for some arguments says of making the class from them: no where
 // none takes them or the one chosen is deleted, or, asked from `outside` the class (a trait), is
@@ -3888,7 +3877,7 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
         const OverloadResult r = constructors_for(s, t0 & ~kQualMask, nullptr, 0, false, false, true);
         Answer made = chosen_constructor(s, r, outside);
         // (One of a base's that the class inherits, where another base or a member is not made from nothing.)
-        if (made == Answer::Yes && (inherited_deleted(s, t0, r.decl, r.inst) || inherited_default_deleted(s, t0, r.decl, r.inst))) made = Answer::No;
+        if (made == Answer::Yes && inherited_deleted(s, t0, r.decl, r.inst)) made = Answer::No;
         bool chosen = !(facts & kClassDeletedDtor) && made == Answer::Yes;
         if (chosen) result = trait == Trait::IsConstructible ? Answer::Yes : Answer::Unknown;
         if (chosen && trait != Trait::IsConstructible) {

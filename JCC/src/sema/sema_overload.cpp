@@ -3236,6 +3236,16 @@ static bool starts_base(Sema* s, const Expr& item, QualType cls) {
 // Asked of its validity, "f<T>({std::declval<U>()})": whether the constructor that makes the parameter's class from the list's one
 // initializer is deleted, or not there. The list is still converted to it, and the call is then ill-formed.
 static bool list_not_constructed(Sema* s, const Expr& arg, QualType target, bool is_ref) {
+    if (s->unevaluated != 0 && s->copy_probe == 0 && arg.list_count > 1 && arg.designated == 0 && canonical_type(s, target).kind == TypeKind::Record &&
+        takes_constructors_of_base(s, target)) {
+        // (By a constructor of a base's that is deleted here.)
+        Expr items[kMaxNestedItems];  // plain-data-ok: told_items fills list_count of them
+        if (!told_items(s, arg, items)) return false;
+        ++s->copy_probe;
+        const OverloadResult made = resolve_constructor(s, target & ~kQualMask, items, arg.list_count, true, true);
+        --s->copy_probe;
+        return made.kind == Overload::Chosen && made.decl != 0 && made.implicit == kImplicitNone && inherited_constructor_deleted(s, target & ~kQualMask, made.decl, made.inst);
+    }
     if (s->unevaluated == 0 || s->copy_probe != 0 || arg.list_count != 1 || arg.list_inner != 0 || arg.designated != 0 || is_ref || arg.type == 0 || is_unresolved(s, arg.type)) return false;
     if (canonical_type(s, arg.type).builtin == Builtin::Void || canonical_type(s, target).kind != TypeKind::Record) return false;
     const QualType made_class = target & ~kQualMask;

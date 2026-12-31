@@ -13092,17 +13092,17 @@ static bool report_ambiguous_conversion(Typer* t, u32 tok, const Expr& object, Q
     const Type wanted = canonical_type(s, to);
     const bool refers = wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef;
     const bool of_class = (refers ? canonical_type(s, wanted.a) : wanted).kind == TypeKind::Record;
-    // (No conversion function makes an object of its own class or of a base of it [class.conv.fct]: "operator Base&()".)
-    const Type source = canonical_type(s, object.type);
-    const Type& target = refers ? canonical_type(s, wanted.a) : wanted;
-    if (of_class && source.kind == TypeKind::Record) {
-        bool base = false;
-        Why why = Why::None;
-        if ((source.a == target.a && source.d == target.d) || (is_base_of(s, Entity{target.a, target.d}, Entity{source.a, source.d}, &base, &why, 0) && base)) return false;
-    }
     const bool tied = of_class ? (refers || !direct) && class_made_two_ways(s, object, to) : class_conversion_tied(s, object, to, direct);
     if (!tied) {
         if (is_unresolved(s, to) || canonical_type(s, object.type).kind != TypeKind::Record) return false;
+        // (No conversion function makes an object of its own class or of a base of it [class.conv.fct]: "operator Base&()".)
+        const Type source = canonical_type(s, object.type);
+        const Type& target = refers ? canonical_type(s, wanted.a) : wanted;
+        if (of_class && source.kind == TypeKind::Record) {
+            bool base = false;
+            Why why = Why::None;
+            if ((source.a == target.a && source.d == target.d) || (is_base_of(s, Entity{target.a, target.d}, Entity{source.a, source.d}, &base, &why, 0) && base)) return false;
+        }
         u32 inst = 0;
         const u32 fn = class_conversion_to(s, canonical(s, object.type), canonical(s, to), &inst, direct);
         return fn != 0 && report_function_access(t, tok, fn, object.type, inst);

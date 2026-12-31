@@ -9914,8 +9914,15 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             const u32 given_inst = static_cast<u32>(given.value >> 32);
             const u32 given_template = given_inst != 0 ? s->insts.data[given_inst].tmpl : 0;
             const bool of_template = given_template != 0 && p->decls.data[given_template].kind == DeclKind::VarTemplate;
+            // (A static local of a function template's instance, "static constexpr sv key = keys[I];": its value is what it is in
+            // that instance, not in the one that names it here.)
+            const u32 outer_inst = e->inst;
+            const u32 outer_env = e->typer.env.inst;
+            if (given_inst != 0 && (p->decls.data[static_cast<u32>(given.value)].flags & kDeclLocal)) e->inst = e->typer.env.inst = given_inst;
             Val variable = of_template ? variable_template_object(e, static_cast<u32>(given.value), given_inst, decl_type(s, static_cast<u32>(given.value), given_inst))
                                        : declared_expr(e, node, static_cast<u32>(given.value));
+            e->inst = outer_inst;
+            e->typer.env.inst = outer_env;
             e->place_of = outer_place;
             e->forced_member = saved_member;
             e->forced_member_inst = saved_member_inst;
@@ -21002,6 +21009,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
     // ("{ { base's members }, members }", as UHT's FFunctionParams are written), or the base's
     // members with the braces left out. Each base the list leaves out is made as with nothing.
     const u32 parts = e->temp_count;
+    u32 packed = 0;  // (the bases the elements of a pack at first_item have made)
     for (u32 b = 0; b < layout->base_count && e->why == nullptr; ++b) {
         const BasePlace base = s->bases.data[layout->first_base + b];
         if (base.decl == 0) {
@@ -21036,6 +21044,33 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             return 0;
         }
         QualType base_type = layout_type(s, bl);
+        if (first_item != 0 && p->nodes.data[first_item].kind == NodeKind::Pack) {
+            // "{{ts}...}": the pattern once for each element of its packs, each for the next base.
+            PackUse use = {};
+            if (!body_pack_use(&e->typer, first_item, &use)) {
+                fail(e, "an initializer that is a pack whose elements are not known");
+                return 0;
+            }
+            if (packed == use.count) {
+                first_item = p->nodes.data[first_item].next;
+                packed = 0;
+                --b;  // (this base again, from what follows the pack)
+                continue;
+            }
+            const u32 pattern = p->nodes.data[first_item].first;
+            const Str at = offset_address(e, to, base.offset);
+            const u32 before = body_pack_begin(&e->typer, use, packed++);
+            if (takes_elided(e, pattern, base_type)) {
+                fail(e, "a list of initializers of this form");
+            } else {
+                e->part = bl->vbase_count == 0;
+                object_into(e, pattern, at, base_type);
+                e->part = false;
+            }
+            body_pack_end(&e->typer, use, before);
+            made_part(e, at, 0, base_type);
+            continue;
+        }
         Str at = offset_address(e, to, base.offset);
         // (A list of designators, "{ .Member = x }", names members only: each base is made
         // as with nothing.)
@@ -21061,6 +21096,15 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
         e->part = false;
         made_part(e, at, 0, base_type);
         first_item = p->nodes.data[first_item].next;
+    }
+    if (e->why == nullptr && first_item != 0 && p->nodes.data[first_item].kind == NodeKind::Pack && packed != 0) {
+        PackUse use = {};
+        if (body_pack_use(&e->typer, first_item, &use) && packed == use.count) {
+            first_item = p->nodes.data[first_item].next;
+        } else {
+            fail(e, "a pack of initializers more than the bases take");
+            return 0;
+        }
     }
     u32 index = 0;
     // (A union takes one initializer, for its first member.)

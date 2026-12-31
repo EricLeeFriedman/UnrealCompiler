@@ -372,6 +372,34 @@ void put_debug_character(Buf* out, char ch) {
 
 // An object of a class given as a template argument, from its slots, as clang writes its value (APValue::printPretty):
 // "{1, {2, true}}", bases then members. False for what is not followed: a union, an array, a bit-field, and the like.
+// The name of variable `var` (of instance `inst`) as clang writes it in an address, "om" or "N::om": a variable template's without its arguments.
+static void put_address_name(Sema* s, Buf* out, u32 var, u32 inst) {
+    const Decl& d = s->p->decls.data[var];
+    put_qualified(s, out, var, (d.flags & kDeclTemplated) && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace ? 0 : inst, false, false);
+}
+
+// "&om.x", "&arr[1]": the address of the `to` that is `offset` bytes into variable `var`.
+static bool put_place(Sema* s, Buf* out, u32 var, u32 inst, u64 offset, QualType to) {
+    const u32 name = s->p->decls.data[var].name;
+    const QualType type = decl_type(s, var, inst);
+    PlaceStep steps[kMaxPlaceSteps] = {};
+    u32 count = 0;
+    if (name == 0 || name >= kNameSpecial || type == 0 || is_unresolved(s, type) || !object_place_steps(s, type, offset, to, steps, &count)) return false;
+    put(out, "&");
+    put_address_name(s, out, var, inst);
+    for (u32 i = 0; i < count; ++i) {
+        if (steps[i].name != 0) {
+            put(out, ".");
+            put(out, ident_text(s, steps[i].name));
+        } else {
+            put(out, "[");
+            put_u64(out, steps[i].index);
+            put(out, "]");
+        }
+    }
+    return true;
+}
+
 static bool put_object_slots(Sema* s, Buf* out, QualType type, const Value* slots, u32 length, u32* at, u32 depth) {
     if (depth > 16) return false;
     const Type c = canonical_type(s, type);
@@ -402,17 +430,13 @@ static bool put_object_slots(Sema* s, Buf* out, QualType type, const Value* slot
     if ((!scalar && c.kind != TypeKind::Pointer) || *at >= length) return false;
     const Value v = slots[(*at)++];
     if (c.kind == TypeKind::Pointer) {
-        const u32 var = constant_address_of_variable(s, v);
-        if (var == 0) {
+        ConstString place = {};
+        if (!constant_pointer_address(s, v, canonical(s, type) & ~kQualMask, &place) || place.variable == 0) {
             if (v.object != 0 || v.bits != 0) return false;
             put(out, "nullptr");
             return true;
         }
-        const u32 name = s->p->decls.data[var].name;
-        if (name == 0 || name >= kNameSpecial) return false;
-        put(out, "&");
-        put(out, ident_text(s, name));
-        return true;
+        return put_place(s, out, place.variable, place.variable_inst, place.element * place.unit, canonical(s, c.a) & ~kQualMask);
     }
     if (v.object != 0) return false;
     if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool) {
@@ -513,6 +537,29 @@ void put_value(Sema* s, Buf* out, const TArg& arg, u8 brief) {
         }
     }
     if (arg.reserved == kArgMember && brief == 2 && put_data_member(s, out, arg, c, 2)) return;
+    if (arg.reserved == kArgSubobject && brief == 2) {
+        // "&om.x", "&arr[1]" for a pointer's, without the "&" for a reference's. (Not the place past an object.)
+        const u32 head = static_cast<u32>(arg.value);
+        const u32 count = s->targs.data[head].reserved2;
+        const TArg* steps = s->targs.data + head + 3;
+        const u64 var = s->targs.data[head].value;
+        const u32 name = p->decls.data[static_cast<u32>(var)].name;
+        if (name != 0 && name < kNameSpecial && (count == 0 || steps[count - 1].reserved2 != 3)) {
+            if (c.kind == TypeKind::Pointer) put(out, "&");
+            put_address_name(s, out, static_cast<u32>(var), static_cast<u32>(var >> 32));
+            for (u32 i = 0; i < count; ++i) {
+                if (steps[i].reserved2 == 0) {
+                    put(out, "[");
+                    put_u64(out, steps[i].value);
+                    put(out, "]");
+                } else {
+                    put(out, ".");
+                    put(out, ident_text(s, p->decls.data[static_cast<u32>(steps[i].value)].name));
+                }
+            }
+            return;
+        }
+    }
     if (arg.reserved == kArgVariable) {
         // "&N" for a pointer's, the variable's name for a reference's.
         const u32 var = static_cast<u32>(arg.value);
@@ -779,7 +826,7 @@ void put_written_args(Sema* s, Buf* out, u32 spec, u32 parent) {
 // its suffix or cast ("7U", "-9LL", "(short)3", "u8'a'"), a null pointer "nullptr". False if it would not be read back right.
 static bool put_pretty_argument(Sema* s, Buf* out, const TArg& arg) {
     bool first = true;
-    if (arg.kind != ArgKind::Value || arg.type == 0 || arg.reserved == kArgFunction || arg.reserved == kArgVariable || arg.reserved == kArgMember || arg.reserved == kArgObject || arg.reserved == kArgParamObject) {
+    if (arg.kind != ArgKind::Value || arg.type == 0 || arg.reserved == kArgFunction || arg.reserved == kArgVariable || arg.reserved == kArgMember || arg.reserved == kArgObject || arg.reserved == kArgParamObject || arg.reserved == kArgSubobject) {
         put_arg(s, out, arg, 2, &first);
         return true;
     }

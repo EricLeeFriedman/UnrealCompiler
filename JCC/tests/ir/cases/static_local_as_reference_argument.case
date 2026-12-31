@@ -1,0 +1,11 @@
+// A static local of a function, "static constexpr auto key = keys[I];", as the argument for a parameter that is a reference.
+struct sv { const char* p; unsigned long long n; };
+template <const sv& K> constexpr unsigned long long fa() { return K.n; }
+template <const sv& K> inline constexpr auto va = K.n;
+constexpr sv keys0[3] = {{"a", 1}, {"bb", 2}, {"ccc", 3}};
+int a() { static constexpr sv key = keys0[1]; return (int)fa<key>(); }
+int b() { static constexpr auto key = keys0[2]; return (int)va<key>; }
+int c() { static constexpr auto key = keys0[1]; return (int)fa<key>(); }
+template <int I> int d() { static constexpr sv key = keys0[I]; return (int)fa<key>(); }
+template <int I> int e() { static constexpr sv keys[3] = {{"a", 1}, {"bb", 2}, {"ccc", 3}}; static constexpr sv key = keys[I]; return (int)fa<key>(); }
+int run() { return a() * 10000 + b() * 1000 + c() * 100 + d<1>() * 10 + e<1>(); }

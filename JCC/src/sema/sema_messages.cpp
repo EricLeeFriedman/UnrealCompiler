@@ -575,6 +575,31 @@ void write_sema_message(Writer* w, const SemaDiag& diag) {
         put(w, str_lit("asked for here"));
         put_tail(w, asked.loc, asked.length, Str{}, false);
     }
+    for (u32 k = 0; k < 4 && diag.considered[k] != 0; ++k) {
+        const Place candidate = place_of(w->p, diag.considered[k]);
+        put_head(w, candidate.loc, Kind::Note);
+        const u32 number = (diag.considered_why[k] >> 4) & 0xFFF;
+        const u32 given = diag.considered_why[k] >> 16;
+        switch (static_cast<CandidateRefused>(diag.considered_why[k] & 0xF)) {
+            case CandidateRefused::Count:
+            case CandidateRefused::TooFew:
+                if (static_cast<CandidateRefused>(diag.considered_why[k] & 0xF) == CandidateRefused::TooFew) put(w, str_lit("not taken: it needs at least "));
+                else put(w, str_lit("not taken: it takes "));
+                put_number(w, number);
+                if (number == 1) put(w, str_lit(" argument, given "));
+                else put(w, str_lit(" arguments, given "));
+                put_number(w, given);
+                break;
+            case CandidateRefused::Argument:
+                put(w, str_lit("not taken: argument "));
+                put_number(w, number);
+                put(w, str_lit(" does not convert to its parameter"));
+                break;
+            case CandidateRefused::Template: put(w, str_lit("not taken: its template arguments cannot be deduced, or a requirement of it fails")); break;
+            case CandidateRefused::Other: put(w, str_lit("not taken with these arguments")); break;
+        }
+        put_tail(w, candidate.loc, candidate.length, Str{}, false);
+    }
 }
 
 // What `s` found, in the order of the code, whichever check found it: the warnings, and with `errors` the errors.

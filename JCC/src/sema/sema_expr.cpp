@@ -11127,6 +11127,57 @@ static void report_list_operator(Typer* t, u32 tok, const OverloadResult& r) {
     t->invalid = true;
 }
 
+// For the error just said at `tok`, that no function of a name takes the arguments: up to four of the functions, the latest
+// declared first, and why each does not. Asked only once the error is there, so that code without one pays nothing.
+static void note_candidates(Sema* s, u32 tok, u32 found, u32 inst, const Expr* args, u32 argc) {
+    const Parser* p = s->p;
+    if (s->diags.count == 0 || found == 0) return;
+    SemaDiag* diag = &s->diags.data[s->diags.count - 1];
+    if (diag->tok != tok || diag->code != static_cast<u16>(DiagCode::NoMatchingFunction) || diag->considered[0] != 0) return;
+    u32 n = 0;
+    QualType seen[4] = {};
+    for (u32 x = found, steps = 0; x != 0 && steps < 64 && n < 4; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        if (d.tok == 0 || (d.flags & kDeclHidden)) continue;
+        u32 why = 0;
+        if (d.kind == DeclKind::FunctionTemplate) {
+            why = static_cast<u32>(CandidateRefused::Template);
+        } else if (d.kind == DeclKind::Function && written_deduced(s, x)) {
+            // (What it returns is not asked: that reads its body, which may be wrong for these arguments.)
+            why = static_cast<u32>(CandidateRefused::Other);
+        } else if (d.kind == DeclKind::Function) {
+            const QualType type = decl_type(s, x, inst);
+            if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) continue;
+            // (A declaration of a function already listed is the same function.)
+            bool again = false;
+            for (u32 k = 0; k < n; ++k) again = again || seen[k] == canonical(s, type);
+            if (again) continue;
+            seen[n] = canonical(s, type);
+            const Type ft = canonical_type(s, type);
+            u32 count = 0;
+            bool pack = false;
+            const u32 needed = params_needed(s, x, &count, &pack);
+            const bool variadic = (ft.flags & kTypeVariadic) != 0;
+            if (argc < needed || (argc > ft.c && !variadic && !pack)) {
+                const bool range = needed != ft.c || variadic || pack;
+                why = static_cast<u32>(range && argc < needed ? CandidateRefused::TooFew : CandidateRefused::Count) | ((argc < needed ? needed : ft.c) << 4) | (argc << 16);
+            } else {
+                why = static_cast<u32>(CandidateRefused::Other);
+                for (u32 k = 0; k < argc && k < ft.c; ++k) {
+                    if (args[k].is_list || args[k].type == 0 || expr_converts(s, args[k], s->type_lists.data[ft.b + k]) != 0) continue;
+                    why = static_cast<u32>(CandidateRefused::Argument) | ((k + 1) << 4);
+                    break;
+                }
+            }
+        } else {
+            continue;
+        }
+        diag = &s->diags.data[s->diags.count - 1];
+        diag->considered[n] = d.tok;
+        diag->considered_why[n++] = why;
+    }
+}
+
 // Whether `object` is of a class, known whole, that has no conversion function to a number or a pointer.
 static bool converts_to_nothing(Sema* s, const Expr& object) {
     const Type c = canonical_type(s, object.type);
@@ -15372,6 +15423,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_n == 0 && templates_n == 0 && (!any_list || !list_unsure) && !written_dependent) {
             // (Lists: only where no candidate is a template, which deduction from a list may leave out.)
             sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+            note_candidates(s, target->tok, found, inst, args, argc);
         }
     }
     if (tied && !p->lang_c && !t->judging && !t->in_template && (s->unevaluated == 0 || (t->body_inst == 0 && t->auto_count == 0 && t->auto_pack == 0)) && instance_plain && !written_dependent &&

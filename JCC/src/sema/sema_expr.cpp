@@ -1347,6 +1347,12 @@ static bool written_deduced(Sema* s, u32 fn) {
     return at != 0 && kw_at(s, at) == Kw::decltype_ && tok_is(s, at + 1, Tok::LParen) && kw_at(s, at + 2) == Kw::auto_;
 }
 
+// An ask, from the body being checked, at `tok`: 1 + its place in asks.
+static u32 new_ask(Sema* s, u32 tok) {
+    s->asks.push(Ask{tok, s->current_ask});
+    return static_cast<u32>(s->asks.count);
+}
+
 void want_body(Sema* s, u32 fn, u32 inst) {
     const Parser* p = s->p;
     if (s->unevaluated != 0 || s->returns_asked != 0 || inst == 0) return;
@@ -1365,6 +1371,7 @@ void want_body(Sema* s, u32 fn, u32 inst) {
     }
     if (s->body_insts.count >= 100000) return;
     s->body_insts.push(Entity{fn, inst});
+    s->body_inst_asked.push(new_ask(s, s->asking_tok));
     s->body_inst_next.push(head != nullptr ? *head : 0);
     s->body_inst_index.put(key, s->body_insts.count);
 }
@@ -34823,6 +34830,7 @@ static Str annotate_expression(void* context, u32 node, u32 function, const u32*
     node &= ~kBodyUnevaluated;
     a->s->report_muted += a->undecided;
     a->s->returns_asked += operand;
+    a->s->asking_tok = a->s->p->nodes.data[node & ~kBodyCondition].tok;
     annotation_begin(a, function);
     // (A friend function defined in a class template is one too.)
     const Decl& own = a->s->p->decls.data[function];
@@ -36512,6 +36520,7 @@ static void note_generic_call(Sema* s, QualType closure, QualType function) {
     if (s->generic_calls.count >= 256 || s->generic_call_index.find(hash_u64(call) | 1) != nullptr) return;
     s->generic_call_index.put(hash_u64(call) | 1, 1);
     s->generic_calls.push(call);
+    s->generic_call_asked.push(new_ask(s, s->asking_tok));
 }
 
 // The typer where the lambda `closure` is the class of is written.
@@ -36761,7 +36770,12 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
     // (Parameters with defaults may be left out, "[](auto& Old, FExpressionInput& New, uint32
     // OperationType = SUBSTRATE_MOVE_CONNECTION)" called with two.)
     if ((pack == 0 && argc > n.op) || argc < lambda_required(p, c.a)) return 0;
-    if (pack == 0 && typed_for_code(t) && t->body_inst == 0) check_generic_lambda_members(s, c.a, args, argc);
+    if (pack == 0 && typed_for_code(t) && t->body_inst == 0) {
+        const u32 around = s->current_ask;
+        s->current_ask = new_ask(s, s->asking_tok);
+        check_generic_lambda_members(s, c.a, args, argc);
+        s->current_ask = around;
+    }
     Typer there = {};
     bool here = false;
     if (!closure_typer(t, closure, &there, &here)) return 0;
@@ -47892,10 +47906,14 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 i = 0;; ++i) {
         // (All that are there at once: the bodies they ask for are one link of the chain counted below, not one each.)
         while (i == s->body_insts.count && next_call < s->generic_calls.count) {
-            for (const u32 end = s->generic_calls.count; next_call < end; ++next_call) check_generic_call(s, s->generic_calls.data[next_call]);
+            for (const u32 end = s->generic_calls.count; next_call < end; ++next_call) {
+                s->current_ask = s->generic_call_asked.data[next_call];
+                check_generic_call(s, s->generic_calls.data[next_call]);
+            }
         }
         if (i >= s->body_insts.count || s->instances_too_deep) break;
         Entity body = s->body_insts.data[i];
+        s->current_ask = s->body_inst_asked.data[i];
         if (i == chain_end) {
             chain_end = s->body_insts.count;
             if (++chain_length > kMostChainedBodies) {
@@ -47947,6 +47965,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         parse_print_body(s->p, arena, body.decl, annotate_expression, &a, annotate_branch);
         check_instance_mistakes(s, body.decl, body.inst);
     }
+    s->current_ask = 0;
     check_class_asserts(s, checked.decls);
     for (u32 decl : checked.decls) value_constexpr_member(s, decl);
     check_never_values(s);

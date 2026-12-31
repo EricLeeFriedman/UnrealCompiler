@@ -1183,6 +1183,9 @@ u32 bind_call_subs(Sema* s, u32 inst);
 // before the function it is in was typed, or in a declaration: a template parameter's default, a
 // constraint.
 void note_lambda_site(Sema* s, u32 node, Env env);
+// Notes where lambda `node` is written: in function `fn`, or, where that is 0, in the initializer of the variable or member env.of, or in that of
+// a variable of a lambda in one's.
+void note_in_initializer(Sema* s, u32 node, Env env, u32 fn);
 // The lambda's parameter pack, or 0.
 u32 lambda_pack_param(Sema* s, u32 lambda);
 u32 lambda_required(const Parser* p, u32 lambda);

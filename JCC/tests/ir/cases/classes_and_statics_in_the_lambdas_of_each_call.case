@@ -1,0 +1,105 @@
+// Each call of a generic lambda, or of one with template parameters of its own, has classes and static variables of its own in the lambdas and
+// initializers it holds: named by "decltype", through a variable, or in a lambda that says what it returns.
+namespace t0 {
+inline int given = 0;
+extern "C" int printf(const char*, ...);
+template<class T> int uid() { static int mine = ++given; return mine; }
+template<class T> int uid_of(const T&) { return uid<T>(); }
+struct P2 { static inline int a = [](auto f) { return f.template operator()<1>() * 7 + f.template operator()<2>(); }([]<int N19>() { int a = [&] { int a = [=](int v23) -> int { auto Loc = [](int z) { return z + 24; }; return uid_of(Loc); }('a'); return a; }(); return a; }); };
+int run() { return P2::a * 100 + given; }
+}
+namespace t1 {
+inline int given = 0;
+template<class T> int uid() { static int mine = ++given; return mine; }
+template<class T> int uid_of(const T&) { return uid<T>(); }
+int a0 = [](auto f) { return f.template operator()<1>() * 7 + f.template operator()<2>(); }([]<int N19>() { int a = [](int v = 1) -> int { auto Loc = [] { return 24; }; return uid_of(Loc); }(); return a; });
+int run() { return a0 * 100 + given; }
+}
+namespace t2 {
+inline int given = 0;
+template<class T> int uid() { static int mine = ++given; return mine; }
+int a0 = [](auto f) { return f.template operator()<1>() * 7 + f.template operator()<2>(); }([]<int N19>() { int a = [] { auto Loc = [] { return 24; }; decltype(Loc) l; return uid<decltype(l)>(); }(); return a; });
+int run() { return a0 * 100 + given; }
+}
+namespace t3 {
+inline int given = 0;
+template<class T> int uid() { static int mine = ++given; return mine; }
+int run() { int a0 = [](auto f) { return f.template operator()<1>() * 7 + f.template operator()<2>(); }([]<int N19>() { auto Loc = [] { return 24; }; return [=] { int a = uid<decltype(Loc)>(); return a; }(); }); return a0 * 100 + given; }
+}
+namespace t4 {
+inline int given = 0;
+template<class T> int uid() { static int mine = ++given; return mine; }
+template<class T> int uid_of(const T&) { return uid<T>(); }
+template<int... I> struct Seq {};
+template<class> struct Bx {};
+int g0 = [](auto f) { return f.template operator()<int>() * 7 + f.template operator()<char>(); }([]<class T>() { int k = 3; auto Loc = [k] { static int n = 0; return ++n + k; }; decltype(Loc) M = Loc; M(); return Loc() * 100 + uid<decltype(M)>() * 10 + uid_of(Loc); }) * 10 + given;
+int run() { return g0; }
+}
+namespace t5 {
+inline int given = 0;
+template<class T> int uid() { static int mine = ++given; return mine; }
+template<class T> int uid_of(const T&) { return uid<T>(); }
+template<int... I> struct Seq {};
+template<class> struct Bx {};
+int g0 = [](auto f) { return f.template operator()<int, 1>(1) * 7 + f.template operator()<int, 2>(1); }([]<class T, int N>(T a) { auto Loc = [] { return 24; }; return uid<decltype(Loc)>() * 10 + uid_of(Loc); }) * 10 + given;
+int run() { return g0; }
+}
+namespace t6 {
+inline int given = 0;
+template<class T> int uid() { static int mine = ++given; return mine; }
+template<class T> int uid_of(const T&) { return uid<T>(); }
+template<int... I> struct Seq {};
+template<class> struct Bx {};
+int g0 = [](auto f) { return f.operator()(Seq<1>{}) * 7 + f.operator()(Seq<1,2>{}); }([]<int... N>(Seq<N...>) { int k = 3; auto Loc = [k] { static int n = 0; return ++n + k; }; decltype(Loc) M = Loc; M(); return Loc() * 100 + uid<decltype(M)>() * 10 + uid_of(Loc); }) * 10 + given;
+int run() { return g0; }
+}
+namespace t7 {
+inline int given = 0;
+template<class T> int uid() { static int mine = ++given; return mine; }
+template<class T> int uid_of(const T&) { return uid<T>(); }
+template<int... I> struct Seq {};
+template<class> struct Bx {};
+int g0 = [](auto f) { return f.operator()(1, 1) * 7 + f.operator()(1, 'c'); }([](auto... x) { int k = 3; auto Loc = [k] { static int n = 0; return ++n + k; }; decltype(Loc) M = Loc; M(); return Loc() * 100 + uid<decltype(M)>() * 10 + uid_of(Loc); }) * 10 + given;
+int run() { return g0; }
+}
+namespace t8 {
+inline int given = 0;
+template<class T> int uid() { static int mine = ++given; return mine; }
+template<class T> int uid_of(const T&) { return uid<T>(); }
+template<class T> int vt = [](auto f) { return f(1) * 7 + f('c'); }([](auto n) { int a = [=](int v = 1) -> int { auto Loc = [] { return 24; }; static int k = 0; struct Q {}; return uid_of(Loc) * 10 + uid<Q>() + ++k * 1000; }(); return a; });
+int run() { return (vt<int> * 3 + vt<char>) * 100; }
+}
+namespace t9 {
+inline int given = 0;
+template<class T> int uid() { static int mine = ++given; return mine; }
+template<class T> int uid_of(const T&) { return uid<T>(); }
+struct S { int a = [](auto f) { return f(1) * 7 + f('c'); }([](auto n) { int a = [=](int v = 1) -> int { auto Loc = [] { return 24; }; static int k = 0; struct Q {}; return uid_of(Loc) * 10 + uid<Q>() + ++k * 1000; }(); return a; }); int b = [](auto f) { return f(1) * 7 + f('c'); }([](auto n) { int a = [=](int v = 1) -> int { auto Loc = [] { return 24; }; static int k = 0; struct Q {}; return uid_of(Loc) * 10 + uid<Q>() + ++k * 1000; }(); return a; }); };
+int run() { S s; return (s.a * 3 + s.b) * 100 + given; }
+}
+namespace t10 {
+inline int given = 0;
+template<class T> int uid() { static int mine = ++given; return mine; }
+int run() { auto g = [](auto a) { struct Loc { decltype(a) x; }; Loc l; decltype(l) M = l; decltype(M) N = M; return uid<decltype(N)>() * 10 + sizeof(N); }; return g(1) * 1000 + g('c') * 10 + given; }
+}
+namespace t11 {
+inline int given = 0;
+template<class T> int uid() { static int mine = ++given; return mine; }
+template<class T> int p3 = [](auto v33) { int a = [&](const auto& v35) { static int n = given + 36; n += 1; return n; }(35); return a; }(33);
+int run() { return p3<int> * 100 + p3<char>; }
+}
+int run() {
+    unsigned h = 0;
+    h = h * 31 + t0::run();
+    h = h * 31 + t1::run();
+    h = h * 31 + t2::run();
+    h = h * 31 + t3::run();
+    h = h * 31 + t4::run();
+    h = h * 31 + t5::run();
+    h = h * 31 + t6::run();
+    h = h * 31 + t7::run();
+    h = h * 31 + t8::run();
+    h = h * 31 + t9::run();
+    h = h * 31 + t10::run();
+    h = h * 31 + t11::run();
+    return h & 0xffffff;
+}

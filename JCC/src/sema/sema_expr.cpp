@@ -7191,10 +7191,42 @@ static void report_undeclared_name(Typer* t, const Node& n) {
     if (name_is_undeclared(t, n)) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
 }
 
+// "V::value_type", "decltype(vec)::value_type" and, in an instance, "T::value_type" where that names a type and a value is
+// wanted: the name is the token `last`, its qualifier from `first`. Not where "(", "{" or "<" follows, a type's own use.
+static void report_member_type_as_value(Typer* t, u32 first, u32 last) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (p->lang_c || t->in_template || t->judging || first == 0 || last < first + 2 || !tok_is(s, last - 1, Tok::ColonColon)) return;
+    const Tok next = tok_at(s, last + 1).kind;
+    if (next == Tok::LParen || next == Tok::LBrace || next == Tok::Less || next == Tok::ColonColon) return;
+    const PpToken& word = tok_at(s, last);
+    if (word.kind != Tok::Identifier || word.reserved != 0 || pp_in_system_header(p->pp, word.loc)) return;
+    QualType type = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, first, last - 1, t->env, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) return;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record || c.a == 0 || decl_is_dependent(s, c.a)) return;
+    u32 found = 0;
+    u32 found_inst = 0;
+    if (lookup_in_class(s, c.a, c.d, word.ident, &found, &found_inst, &why, 0) != Found::Yes || found == 0) return;
+    // (A class's own name is its constructors' too.)
+    const DeclKind kind = p->decls.data[found].kind;
+    if (kind == DeclKind::Typedef || kind == DeclKind::Enum || (kind == DeclKind::Class && p->decls.data[found].name != p->decls.data[c.a].name)) {
+        sema_report(s, last, DiagSeverity::Error, DiagCode::TypeAsValue);
+    }
+}
+
 // "g(T, 1)", "return T;" of a class, an enum or an alias T: a type where a value is wanted.
 static void report_type_as_value(Typer* t, u32 tok) {
     Sema* s = t->s;
     const Parser* p = s->p;
+    // (The whole of a qualified name, "int a = V::value_type;".)
+    if (t->body_inst == 0 && s->unevaluated == 0 && tok_is(s, tok + 1, Tok::ColonColon) && p->toks.data[tok].kind == Tok::Identifier) {
+        u32 last = tok;
+        while (tok_is(s, last + 1, Tok::ColonColon) && tok_at(s, last + 2).kind == Tok::Identifier) last += 2;
+        if (tok_is(s, last + 1, Tok::Semi) || tok_is(s, last + 1, Tok::Comma) || tok_is(s, last + 1, Tok::RParen)) report_member_type_as_value(t, tok, last);
+    }
     // ("Data<int>(1)" of a "Data" that is no template: a comparison with "int".)
     if (!p->lang_c && !t->in_template && !t->judging && t->body_inst == 0 && s->unevaluated == 0 && tok >= 2 && p->toks.data[tok].reserved != 0 && tok_is(s, tok - 1, Tok::Less) &&
         tok_is(s, tok - 2, Tok::Identifier) && (tok_is(s, tok + 1, Tok::Greater) || tok_is(s, tok + 1, Tok::Comma))) {
@@ -7877,6 +7909,9 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
             sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::TypeAsValue);
             return unknown();
         }
+    }
+    if ((kind_named == DeclKind::Typedef || kind_named == DeclKind::Enum || kind_named == DeclKind::Class) && n.kind == NodeKind::Name && n.extra != 0 && n.extra < n.tok) {
+        report_member_type_as_value(t, n.extra, n.tok);
     }
     if (kind_named == DeclKind::Namespace || kind_named == DeclKind::NamespaceAlias) {
         if (!t->in_template && !t->judging && t->body_inst == 0) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::NamespaceAsValue);
@@ -42808,7 +42843,17 @@ static void check_template_argument_counts(Sema* s) {
         u32 arguments = 1;
         bool expanded = false;
         bool lambda = false;  // (in the parameters of "[]<class T, class U>(T, U) {}")
+        u32 value_at[8];  // plain-data-ok: the arguments that are a literal and nothing else, "same<T, 5>"
+        u32 value_index[8];  // plain-data-ok: which arguments those are
+        u32 values = 0;
         for (u32 at = t + 2; at < close; ++at) {
+            const Tok k = tok_at(s, at).kind;
+            const Kw word_at = kw_at(s, at);
+            if (values < 8 && !lambda && (at == t + 2 || tok_is(s, at - 1, Tok::Comma)) && (tok_is(s, at + 1, Tok::Comma) || at + 1 == close) &&
+                (k == Tok::Number || k == Tok::CharConstant || word_at == Kw::true_ || word_at == Kw::false_ || word_at == Kw::nullptr_)) {
+                value_at[values] = at;
+                value_index[values++] = arguments - 1;
+            }
             const u32 after = tok_is(s, at, Tok::Less) ? skip_template_args(s, at) : 0;
             if (after == 0 && tok_is(s, at, Tok::Less) && tok_is(s, at - 1, Tok::RSquare)) lambda = true;
             if (lambda && tok_is(s, at, Tok::LParen)) lambda = false;
@@ -42824,6 +42869,17 @@ static void check_template_argument_counts(Sema* s) {
         }
         u32 params[32];  // plain-data-ok: template_params fills `count`
         const u32 count = template_params(s, named, params, 32);
+        // (A value where a type is wanted, in a template too. Not of a concept, whose first argument a constraint leaves out.)
+        if (values != 0 && !expanded && kind != DeclKind::Concept && count != 0 && count < 32 && !may_name_another_template(s, t) && !error_reported_at(s, t)) {
+            for (u32 v = 0; v < values; ++v) {
+                u32 i = 0;
+                while (i + 1 < count && i < value_index[v] && !(p->decls.data[params[i]].flags & kDeclPack)) ++i;
+                if ((i == value_index[v] || (p->decls.data[params[i]].flags & kDeclPack)) && p->decls.data[params[i]].kind == DeclKind::TemplateTypeParam) {
+                    sema_report(s, value_at[v], DiagSeverity::Error, DiagCode::TemplateArguments);
+                    break;
+                }
+            }
+        }
         if (expanded || arguments <= count || count >= 32 || may_name_another_template(s, t)) continue;
         bool pack = false;
         for (u32 i = 0; i < count; ++i) pack = pack || (p->decls.data[params[i]].flags & kDeclPack);

@@ -12,3 +12,5 @@ void t() {
     d([] { return B{}; });
     d([] { return 1; });
 }
+template <class F> void e(F f) { bool x = !f(); } // error
+void u() { e([] {}); }

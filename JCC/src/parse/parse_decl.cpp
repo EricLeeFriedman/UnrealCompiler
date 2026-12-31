@@ -1119,6 +1119,18 @@ static void note_extra_qualification(Parser* p, u32 qualifier, u32 name_tok) {
     p->extra_qualified[p->extra_qualified_count++] = name_tok;
 }
 
+// "namespace N { void A::f() {} }" where N is not around A: a member is defined only in a namespace that encloses its own.
+static void check_qualifier_enclosed(Parser* p, u32 qualifier) {
+    u32 scope = p->scopes.data[p->scope].kind == ScopeKind::Redirect ? p->scopes.data[p->scope].lexical : p->scope;
+    while (scope != 0 && p->scopes.data[scope].kind == ScopeKind::TemplateParams) scope = p->scopes.data[scope].parent;
+    if (p->scopes.data[scope].kind != ScopeKind::Namespace) return;
+    u32 around = qualifier;
+    for (u32 steps = 0; around != 0 && steps < 64; ++steps, around = p->scopes.data[around].parent) {
+        if (around == scope) return;
+    }
+    fail(p, "a member is defined in a namespace that does not enclose it");  // (and read on)
+}
+
 // In C a struct, union or enum declared inside a struct, and an enumerator, belong to the scope
 // around the outermost struct ("struct Hash { struct _ht { ... } *ht; };" then "struct _ht* e"):
 // they are declared there, beside any variable of the same name.
@@ -1353,6 +1365,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         if (p->scopes.data[inside].flags & kScopeTemplated) r->flags |= kScopeTemplated;
         // (Of a namespace's: "struct N::S" in N itself.)
         if (p->tentative == 0 && !p->lang_c && p->scopes.data[n.scope].kind == ScopeKind::Namespace) note_extra_qualification(p, n.scope, n.name_tok);
+        if (p->tentative == 0 && !p->lang_c) check_qualifier_enclosed(p, n.scope);
         // ("struct A::B {};" where A declares no B.)
         // (One name before it only: "C::X::Y" may find Y through a base of C.)
         if (p->tentative == 0 && !p->lang_c && found == 0 && n.decl == 0 && !has_args && n.template_qualifiers == 0 && !(p->scopes.data[n.scope].flags & kScopeTemplated) &&
@@ -2008,6 +2021,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 if (p->scopes.data[n.scope].flags & kScopeTemplated) r->flags |= kScopeTemplated;
                 d->redirect_scope = redirect;
                 if (p->tentative == 0 && !p->lang_c) note_extra_qualification(p, n.scope, n.name_tok);
+                if (p->tentative == 0 && !p->lang_c) check_qualifier_enclosed(p, n.scope);
                 // ("template <typename T> void O<T>::Q::f(T)" where Q is a typedef of a class that is no template's: the
                 // head is the member's own, as clang takes it.)
                 if (p->head_count == 1 && n.template_qualifiers == 1 && n.fixed_qualifiers == 0 && !d->has_template_args && !(p->scopes.data[n.scope].flags & kScopeTemplated) &&

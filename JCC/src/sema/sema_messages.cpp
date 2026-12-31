@@ -243,6 +243,7 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::ArrayIndexPast: return "the index is past the end of the array '%'";
         case DiagCode::ArrayIndexBefore: return "the index is before the beginning of the array '%'";
         case DiagCode::UndeclaredIdentifier: return "'%' is not declared";
+        case DiagCode::TypeAsValue: return "'%' is a type, and a value is wanted";
         case DiagCode::UnknownTypeName: return "there is no type named '%'";
         case DiagCode::NoMember: return "there is no member named '%'";
         case DiagCode::NoMatchingFunction: return "no function '%' can take these arguments";

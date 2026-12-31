@@ -43,6 +43,7 @@ conversion/ptrmem7.C
 conversion/ptrmem9.C
 conversion/qual1.C
 conversion/qual2.C
+conversion/qual3.C
 conversion/ref11.C
 conversion/ref4.C
 conversion/ref5.C
@@ -659,6 +660,7 @@ diagnostic/wrong-tag-1.C
 eh/catch2.C
 eh/catch3.C
 eh/catch4.C
+eh/dtor4.C
 expr/bitfield3.C
 expr/bitfield4.C
 expr/bitfield6.C
@@ -879,6 +881,7 @@ parse/bitfield8.C
 parse/casting-operator2.C
 parse/catch1.C
 parse/catch2.C
+parse/class2.C
 parse/close-brace.C
 parse/colon-autocorrect-2.C
 parse/comma2.C
@@ -886,6 +889,7 @@ parse/cond1.C
 parse/cond4.C
 parse/cond6.C
 parse/cond8.C
+parse/constructor3.C
 parse/crash1.C
 parse/crash16.C
 parse/crash18.C
@@ -1004,6 +1008,7 @@ parse/namespace13.C
 parse/namespace14.C
 parse/namespace5.C
 parse/namespace6.C
+parse/namespace7.C
 parse/new-placement1.C
 parse/new2.C
 parse/new3.C
@@ -1182,6 +1187,7 @@ template/error60.C
 template/error60a.C
 template/error9.C
 template/explicit6.C
+template/explicit8.C
 template/fn.C
 template/fnspec1.C
 template/friend43.C
@@ -1234,10 +1240,12 @@ template/sizeof-template-argument.C
 template/spec17.C
 template/spec22.C
 template/spec23.C
+template/spec25.C
 template/spec26.C
 template/spec30.C
 template/spec32.C
 template/spec39.C
+template/static10.C
 template/static36.C
 template/static4.C
 template/stmtexpr2.C

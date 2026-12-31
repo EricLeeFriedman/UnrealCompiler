@@ -41732,6 +41732,17 @@ static void check_parts_made(Sema* s, u32 fn, u32 inst) {
     }
 }
 
+// "template <float F> struct A;": a non-type template parameter is of a floating type only since C++20.
+static void check_floating_template_parameter(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::TemplateValueParam || !p->before_cxx20 || p->lang_c) return;
+    const QualType type = decl_type_written(s, decl);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FloatingTemplateParameter);
+}
+
 static void check_global_initializer(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -48649,6 +48660,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         if (p->decls.data[decl].name == kNameConstructor && !(p->decls.data[decl].flags & kDeclTemplated) && !decl_is_dependent(s, decl)) check_parts_made(s, decl, 0);
     }
     for (u32 decl : checked.decls) check_global_initializer(s, decl);
+    for (u32 decl : checked.decls) check_floating_template_parameter(s, decl);
     for (const NameRival& rival : p->rivals) {
         if (rival.tok >= checks_begin_tokens(s)) check_name_rival(s, rival);
     }

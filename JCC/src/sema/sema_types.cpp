@@ -1515,6 +1515,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::TemplateDefaultMissing: return "this template parameter needs a default argument, as one before it has";
         case DiagCode::TemplateDefaultRepeated: return "this template parameter's default argument is given twice";
         case DiagCode::TemplateParamsDiffer: return "the template parameters differ from those of an earlier declaration";
+        case DiagCode::FloatingTemplateParameter: return "a non-type template parameter cannot be of a floating type before C++20";
         case DiagCode::TemplateArgumentsNeeded: return "a class template is named without its template arguments, where nothing deduces them";
         case DiagCode::TemplateKindRedeclared: return "a class and a class template cannot share one name";
         case DiagCode::PartialDefaultArgument: return "a partial specialization's parameter cannot have a default argument";

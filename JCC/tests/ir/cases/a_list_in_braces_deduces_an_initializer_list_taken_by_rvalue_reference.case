@@ -1,0 +1,18 @@
+// "std::initializer_list<V>&&" deduces V from "{1, 2}", as by value and by const reference, and is what takes the braces
+// beside a "U&&", which deduces nothing from them.
+namespace std {
+template<class T> struct initializer_list {
+    const T* first;
+    decltype(sizeof 0) count;
+    const T* begin() const { return first; }
+    const T* end() const { return first + count; }
+};
+}
+template<class U> int f(U&&) { return 1; }
+template<class V> int f(std::initializer_list<V>&& l) { return 3 + static_cast<int>(l.count); }
+template<class V> V sum(std::initializer_list<V>&& l) { V s = 0; for (V v : l) s += v; return s; }
+struct S { template<class V> int operator()(std::initializer_list<V>&& l) const { return static_cast<int>(sizeof(V) * l.count); } };
+int run() {
+    int x = 3;
+    return f({1, 2}) + f(x) * 10 + sum({1, 2, 3}) * 100 + static_cast<int>(sum<long long>({4, 5})) * 1000 + S()({'a', 'b'}) * 100000;
+}

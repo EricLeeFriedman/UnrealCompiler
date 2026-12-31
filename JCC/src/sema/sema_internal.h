@@ -469,6 +469,9 @@ u32 inherited_constructor_path(Sema* s, QualType type, u32 home, u32 inst, QualT
 // Whether an object of class `derived` certainly has more than one subobject of class `base` (a virtual base is one
 // however often it is named): no conversion to it is unambiguous, [conv.ptr]/3.
 bool base_is_repeated(Sema* s, Entity derived, Entity base);
+// Whether the function `fn` in `inst` is a member of a base that an object of class `cls` has more than once, and that the class does not itself
+// name as a base: a call of it does not say of which one.
+bool member_of_repeated_base(Sema* s, Entity cls, u32 fn, u32 inst);
 // Whether class `def` takes a base's constructors with a using-declaration.
 bool class_inherits_constructors(Sema* s, u32 def);
 // Whether `base` is among the bases class `derived` itself names.

@@ -3559,6 +3559,42 @@ bool is_direct_base(Sema* s, Entity derived, Entity base) {
     return false;
 }
 
+// The base of `derived`, however far up, that the class `owner` in `env` defines: a template, or a partial specialization with its arguments.
+static bool base_defined_by(Sema* s, Entity derived, u32 owner, u32 env, u32 depth, Entity* base) {
+    u32 def = 0;
+    u32 own_env = 0;
+    Why why = Why::None;
+    const BaseSpec* listed = nullptr;
+    u32 count = 0;
+    if (depth > kClassDepth || !class_pattern(s, derived.decl, derived.inst, &def, &own_env, &why)) return false;
+    if (depth != 0 && own_env == env && tag_key(s, def) == tag_key(s, owner)) {
+        *base = derived;
+        return true;
+    }
+    if (!class_bases(s, def, own_env, &listed, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        // (A copy: what is asked further up may move the list.)
+        const Entity next = {listed[i].decl, listed[i].inst};
+        if (base_defined_by(s, next, owner, env, depth + 1, base)) return true;
+        if (!class_bases(s, def, own_env, &listed, &count, &why)) return false;
+    }
+    return false;
+}
+
+bool member_of_repeated_base(Sema* s, Entity cls, u32 fn, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (cls.decl == 0 || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class || p->scopes.data[d.scope].owner == 0 ||
+        !bases_doubtful(s, cls))
+        return false;
+    // (Of a function template's instance, the class's is the one around it.)
+    const u32 maker = inst != 0 ? s->insts.data[inst].tmpl : 0;
+    const u32 env = maker != 0 && p->decls.data[maker].kind == DeclKind::FunctionTemplate ? s->insts.data[inst].parent : inst;
+    Entity base = {};
+    if (!base_defined_by(s, cls, p->scopes.data[d.scope].owner, env, 0, &base)) return false;
+    return base_is_repeated(s, cls, base) && !is_direct_base(s, cls, base);
+}
+
 bool base_is_repeated(Sema* s, Entity derived, Entity base) {
     u32 count = 0;
     bool hidden = false;

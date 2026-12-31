@@ -3040,6 +3040,26 @@ static bool starts_another_declaration(Kw k) {
            k == Kw::using_ || k == Kw::auto_ || is_builtin_type(k);
 }
 
+// Whether the token at `i` names a type and a declarator's start follows it, "F& G()", "F f".
+static bool type_then_declarator(Parser* p, u32 i) {
+    const PpToken& name = p->toks.data[i];
+    if (name.kind != Tok::Identifier || name.reserved != 0) return false;
+    const Tok after = p->toks.data[i + 1].kind;
+    if (after != Tok::Identifier && after != Tok::Amp && after != Tok::Star && after != Tok::AmpAmp) return false;
+    if (after == Tok::Identifier && p->toks.data[i + 1].reserved != 0) return false;  // ("A __attribute__((aligned(16)))")
+    const u32 found = lookup_unqualified(p, name.ident);
+    if (found == 0) return false;
+    const DeclKind kind = p->decls.data[found].kind;
+    return kind == DeclKind::Class || kind == DeclKind::ClassTemplate || kind == DeclKind::Typedef || kind == DeclKind::Enum;
+}
+
+// Whether what follows a specifier names a type, "inline F& G()", "static struct S s".
+static bool type_name_follows(Parser* p) {
+    const PpToken& next = peek(p);
+    if (next.kind != Tok::Identifier) return false;
+    return next.reserved != 0 ? starts_another_declaration(kw_of(next)) : type_then_declarator(p, p->pos + 1);
+}
+
 // Whether the qualified name here ends in "::*": "A::B::*", "A<T>::*", a pointer to a member.
 static bool at_member_pointer(const Parser* p) {
     u32 i = p->pos;
@@ -3163,6 +3183,11 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
             ok = semicolon_missing_after(p, body_close);
             break;
         }
+        // ("class A { } F f;": nor a type's name with a declarator after it.)
+        if (body_close != 0 && p->tentative == 0 && !p->lang_c && ds->tag_decl != 0 && type_then_declarator(p, p->pos)) {
+            ok = semicolon_missing_after(p, body_close);
+            break;
+        }
         if (t.kind == Tok::Identifier && t.reserved != 0) {
             Kw k = kw_of(t);
             bool done = false;
@@ -3170,6 +3195,11 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
             // declaration, so the ";" after it was forgotten. Said at the "}", as clang does.
             // (In C "auto" is a storage class, and can.)
             if (body_close != 0 && p->tentative == 0 && starts_another_declaration(k) && !(p->lang_c && k == Kw::auto_)) {
+                ok = semicolon_missing_after(p, body_close);
+                break;
+            }
+            // ("class A { } inline F& G();": nor a specifier that a type's name follows, as clang reads it.)
+            if (body_close != 0 && p->tentative == 0 && !p->lang_c && k != Kw::friend_ && is_bare_specifier(t) && type_name_follows(p)) {
                 ok = semicolon_missing_after(p, body_close);
                 break;
             }

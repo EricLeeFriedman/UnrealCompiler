@@ -9977,12 +9977,24 @@ static void report_range_element(Typer* t, u32 node) {
                 sema_report(s, p->decls.data[r.variable].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
         }
     }
-    if (it.kind != TypeKind::Pointer) return;
-    if (is_unresolved(s, it.a)) return;
     Expr element = {};
-    element.type = canonical(s, it.a);
-    element.category = kLvalue;
-    if (report_element_copied(t, r, element)) return;
+    if (it.kind == TypeKind::Pointer) {
+        if (is_unresolved(s, it.a)) return;
+        element.type = canonical(s, it.a);
+        element.category = kLvalue;
+        if (report_element_copied(t, r, element)) return;
+    } else {
+        // (Of a class iterator, only a class bound or copied to another, "const I& x" of elements that are P: what "*it" gives
+        // of anything else is not as certain.)
+        element = r.element;
+        if (r.is_array || element.type == 0 || is_unresolved(s, element.type) || canonical_type(s, element.type).kind != TypeKind::Record || has_specifier(s, r.variable, Kw::auto_)) return;
+        QualType held = decl_type(s, r.variable, 0);
+        if (held == 0 || is_unresolved(s, held)) return;
+        Type h = canonical_type(s, held);
+        if (h.kind == TypeKind::LValueRef || h.kind == TypeKind::RValueRef) h = canonical_type(s, h.a);
+        const Type from = canonical_type(s, element.type);
+        if (h.kind != TypeKind::Record || (h.a == from.a && h.d == from.d)) return;
+    }
     const QualType made = decl_type(s, r.variable, 0);
     if (made == 0 || is_unresolved(s, made)) return;
     if (expr_converts(s, element, canonical(s, made)) == 0) sema_report_types(s, p->decls.data[r.variable].tok, DiagCode::InvalidConversion, element.type, made);
@@ -10933,8 +10945,9 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
             // (Or one to something else, TUniquePtr's "explicit operator bool()" beside its
             // deleter base's "operator()(T*)": no surrogate either.)
             if (by_conversion == 0 || (target.kind != TypeKind::None && pointee.kind != TypeKind::Function && target.kind != TypeKind::Function)) {
-                // (Not where an operator() is a template, a customization point's constrained ones: our answer for those is not certain.)
-                if (r.why == kWhyNoCandidate && !any_list && !has_template_call(s, canonical_type(s, object.type))) return no_such_call(t, callee);
+                // (Where what the call gives is only asked, not where an operator() is a template, a customization point's constrained
+                // ones: our answer for those is not certain. In code to be generated it is said, as of a function template.)
+                if (r.why == kWhyNoCandidate && !any_list && (typed_for_code(t) || !has_template_call(s, canonical_type(s, object.type)))) return no_such_call(t, callee);
                 t->invalid = true;
             }
         }

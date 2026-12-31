@@ -344,7 +344,7 @@ None of these occurred in the 72 compiles.
 - **`__is_identifier(x)`** and the other feature questions for a name outside the generated
   table answer 0.
 - **Messages.** The wording is ours, and of the preprocessor's warnings only `#warning` (`-W#warnings`), `-Wundef`,
-  `-Wmacro-redefined` and `-Wextra-tokens` are given ([Diagnostics](#diagnostics)).
+  `-Wmacro-redefined`, `-Wextra-tokens` and `-Wcomment` are given ([Diagnostics](#diagnostics)).
 - **Modules and `#embed`** are not implemented.
 
 ## The parser (`src/parse`)
@@ -671,7 +671,7 @@ expressions without one says how much is left. What it does:
   raw strings, adjacent literals and UTF-8, UTF-16 and UTF-32 encoding are all followed. One that
   initializes an array of characters is instead a prvalue of the array's type, as clang has it.
   `__FUNCTION__`, `__func__` and `L__FUNCTION__` are arrays as long as the function's name:
-  with its namespaces and classes for `__FUNCTION__`, as cl.exe spells it, alone for the
+  with its namespaces (but for inline ones) and classes for `__FUNCTION__`, as clang-cl spells it, alone for the
   other two (`tools/funcsig/funcsig.cpp` is the program its spellings were read from). In C++,
   `__FUNCDNAME__` is the function's mangled name, and `__FUNCSIG__` its signature as clang-cl
   spells it, "auto __cdecl N::f(void) [T = N::W]": a program that finds `__clang__` defined, as
@@ -1154,7 +1154,8 @@ Thing.h(3,9): warning: the variable 'Count' is never used [-Wunused-variable]
       |         ^~~~~
 ```
 
-The words are ours. The name in brackets is clang's flag, so `-Wno-<name>` and `#pragma clang diagnostic ignored` work as they do
+The words are ours. An unknown name that is one letter off a known one is told with that one ("'cuont' is not declared; did you mean
+'count'?"). The name in brackets is clang's flag, so `-Wno-<name>` and `#pragma clang diagnostic ignored` work as they do
 there. Notes say where a macro wrote the code, what a declaration hides, or where a function was marked deprecated. `/FC`, `/diagnostics:`,
 `-fdiagnostics-absolute-paths`, `-fno-caret-diagnostics`, `-fno-show-column`, `-fno-diagnostics-show-option` and
 `-fcolor-diagnostics` change the form. `#warning` and `#pragma message` are told the same way.
@@ -1189,7 +1190,8 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `while`, `for` or `switch` condition; a range-for's is warned of.
 - **`-Wreorder-ctor`** (also under `-Wall`): member and base initializers not written in the order they run.
 - **`-Wreturn-type`** also says that a function that returns a value can reach its end, where the statements' shape
-  makes that certain. A call or a `switch` at the end is not warned of.
+  makes that certain. A `switch` at the end is warned of where it has no `default` and is not over an enumeration, or where
+  its `default` breaks out of it. A call at the end is not.
 - **`-Wparentheses`**: an assignment as a condition without a second pair of parentheses, and a dangling `else`.
 - **The warnings that find bugs**, each only where it is certain: `-Winfinite-recursion` (a call of itself before any
   other call, jump or branch), `-Wreturn-stack-address`, `-Wsizeof-pointer-memaccess`, `-Wdynamic-class-memaccess`,
@@ -1197,7 +1199,7 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   a class that is not trivially copyable), `-Woverloaded-virtual`, `-Wdivision-by-zero` and `-Wshift-count-overflow`
   (a literal), `-Wstring-plus-int`, `-Wempty-body` (a `;` on the line of the `)`, of a `switch`, of an `if` with no `else`, of a range-based `for`, or
   of a loop that a `{` or a statement set further in follows), and `-Wreturn-type` of a
-  lambda that writes a built-in type or leaves its result to be deduced. A divisor may also be a `const` variable that is 0. Not in templates,
+  lambda that writes a built-in type or leaves its result to be deduced. A divisor may also be made of literals (`1 - 1`), or a `const` variable that is 0. Not in templates,
   but for the division and the shift, which are looked at in each instance and only where they can be reached.
 - **Slips and dead code**, not in templates: `-Wunreachable-code` (the statement after a `return`, `break`,
   `continue`, `goto`, `throw`, or an `if` whose two sides do; not one a macro wrote, and as in clang only in the file
@@ -1214,7 +1216,7 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `-Wshadow-field-in-constructor-modified` (with `-Wshadow`) and `-Wexceptions` (a handler after its base's, a `throw`
   out of a `noexcept` function).
 - Also not in templates: `-Wunknown-attributes` (in `[[ ]]`) and `-Wcall-to-pure-virtual-from-ctor-dtor`.
-- On with no flag, not in templates: `-Wfortify-source` (`memcpy` or `strcpy` of more than the variable holds), `-Wnonnull` (null for a
+- On with no flag, not in templates: `-Wfortify-source` (`memcpy` or `strcpy` of more than the variable, or what is left of it from the member named, holds), `-Wnonnull` (null for a
   parameter, or from a function, declared not to take or give it) and
   `-Wtautological-constant-out-of-range-compare` (`c == 300` of an `unsigned char`, `flag < 2` of a `bool`, `(a < b) > 1`).
 - Also on with no flag: `-Winteger-overflow` (`1024 * 1024 * 4096`), C++20's `-Wdeprecated-enum-compare`,
@@ -1226,8 +1228,12 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `-Wunevaluated-expression` (`sizeof(x++)`), `-Wint-to-pointer-cast` and `-Wpointer-to-int-cast`,
   `-Wnull-dereference`, `-Wunsequenced` (the two sides of an operator), `-Wxor-used-as-pow`, `-Wshift-count-negative`,
   `-Wmemset-transposed-args`, `-Wabsolute-value`, `-Wmissing-field-initializers` and `-Wmissing-braces`.
+- **Conversions that can lose something**, off unless asked for by name or with `-Wconversion` or `-Weverything`, and in template instances too:
+  `-Wimplicit-int-conversion` (`char c = i;`) with `-Wshorten-64-to-32` (`int n = wide;`), where the value can need more bits than
+  there are, `-Wimplicit-float-conversion` (`float f = d;`) with `-Wimplicit-int-float-conversion` (`float f = i;`, `i * 0.5f`), and
+  `-Wfloat-conversion` (`int k = d;`, `if (d)`). The arguments of calls are looked at too.
 - **Declarations**: `-Wvexing-parse` (`T x();` in a function, which declares a function), `-Wdefaulted-function-deleted`
-  (`= default` of a copy, move or constructor that a member or base makes deleted), both on with no flag, and
+  (`= default` of a copy, move, constructor or comparison that a member or base makes deleted), both on with no flag, and
   `-Wmismatched-tags` (`class X` of what is elsewhere `struct X`; in `-Wall`). Also on with no flag:
   `-Wmicrosoft-extra-qualification` (`void C::f();` in `C` itself), `-Wmissing-declarations` (`int;`),
   `-Wextern-initializer` (`extern int x = 1;`), `-Wmain-return-type` (`void main(void)` in C), `-Wmain` (a variable named `main`, or `return true;` from it),
@@ -1240,7 +1246,8 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   a pointer or reference left pointing into a temporary: its array member, or what a member function marked
   `[[clang::lifetimebound]]` gives of it (as `*FString`), a pointer made with `new` or captured by a lambda that is kept, what a `[[clang::lifetimebound]]` parameter of a function or constructor keeps (a string view made of a temporary string), what `return` gives of a local through them, and what
   `return` gives (`-Wreturn-stack-address`). Braced lists for aggregates and the parameters of operators are looked at too.
-  Not yet: assignments to a view, `gsl` types, templates. `-Wno-dangling` turns both off, as in clang.
+  So is what points into a string or container of the standard library (`make_name().c_str()`, a `string_view` of a local `string`).
+  Not yet: assignments to a view, other `gsl` types, templates. `-Wno-dangling` turns both off, as in clang.
 - Bit-fields: `-Wbitfield-constant-conversion` (on with no flag) for a constant that does not fit, and `-Wbitfield-enum-conversion`
   (on in an Unreal build, as an error) for an enumeration whose values may not. Looked at where `=` assigns one, and where its
   declaration or a constructor initializes it; not in a braced list for the class, nor in templates.
@@ -1251,6 +1258,8 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 - **`#pragma clang diagnostic ignored`** turns each of these off, as it does the others.
 - **`-Wmacro-redefined`** and **`-Wextra-tokens`** (after `#else` and `#endif`): found by the preprocessor, so
   reported in headers too.
+- **`-Wcomment`** (in `-Wall`): a `/*` inside a comment, and a `//` comment that a `\` at its end carries on to the next line. Also the
+  preprocessor's.
 - **`-Wundef`** (also under `-Weverything`): a name that is no macro where `#if` or `#elif` evaluates it, outside
   system headers. `#pragma clang diagnostic` turns it off and on. The preprocessor finds these, so they are reported
   in every file, headers too.
@@ -1319,7 +1328,8 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 
 One check is an error rather than a warning, as in clang: a list initializer of a number
 (`T x{e}`, `T x = {e}`, an array's elements) that narrows a variable, parameter or member of a
-wider or other type. `-Wno-c++11-narrowing` or `-Wno-narrowing` turns it off.
+wider or other type, or a `case` whose value the type of its `switch` cannot hold (`case -1:` of an unsigned one).
+`-Wno-c++11-narrowing` or `-Wno-narrowing` turns it off.
 
 ### Mangled names
 

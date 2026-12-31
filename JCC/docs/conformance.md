@@ -189,20 +189,20 @@ For the code on `main` on 2026-12-31 (MSVC STL, `SingleSource` C++ and the rows 
 |---|---|---|---|---|
 | GCC torture (`gcc.c-torture/execute`) | 1,626 | 1,485 | 1,485 | 100% |
 | The same on Windows | 1,626 | 1,506 | 1,506 | 100% |
-| llvm-test-suite `SingleSource`, C | 391 | 292 | 291 | 99.7% |
+| llvm-test-suite `SingleSource`, C | 391 | 292 | 292 | 100% |
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
 | llvm-test-suite `MultiSource`, C | 154 | 132 | 132 | 100% |
 | llvm-test-suite `MultiSource`, C++ | 25 | 22 | 22 | 100% |
 | MSVC STL `tests/std` (Windows) | 822 | 802 | 796 | 99.3% |
-| clang `-verify`, C and C++ | 4,963 | 3,496 | 1,029 | 29.4% |
+| clang `-verify`, C and C++ | 4,963 | 3,496 | 1,038 | 29.7% |
 | clang, valid code compiled (`clang-accept`) | 4,963 | 566 | 565 | 99.8% |
 | clang, more valid code checked (`clang-valid`) | 8,985 | 2,650 | 2,642 | 99.7% |
 | lldb, compiler-rt and libc++abi test programs (`programs`) | 3,506 | 2,149 | 2,149 | 100% |
 | libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,756 | 7,756 | 100% |
-| GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,321 | 602 | 598 | 99.3% |
-| The same on Windows | 1,321 | 852 | 839 | 98.5% |
-| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,960 | 7,046 | 7,015 | 99.6% |
-| GCC 14 `g++.dg`, errors (`gxx-errors`) | 11,960 | 2,558 | 1,259 | 49.2% |
+| GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,321 | 602 | 599 | 99.5% |
+| The same on Windows | 1,321 | 852 | 840 | 98.6% |
+| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,960 | 7,046 | 7,019 | 99.6% |
+| GCC 14 `g++.dg`, errors (`gxx-errors`) | 11,960 | 2,558 | 1,293 | 50.5% |
 
 A percentage is of the counted tests only. **Tests** is what the suite's folders hold that the runner looks at
 (`libcxx` looks only at `.pass.cpp` files).
@@ -255,7 +255,7 @@ at random, and the `weak_ptr::expired()` one discards a plain load, which optimi
 death test then exits cleanly, so it fails. A third, P0980R1_constexpr_strings, wants exactly 1 or -1 from
 `basic_string::compare`, which may return any number of the right sign. It fails with clang-cl too.
 
-Of clang's `-verify` tests that fail, 1,731 expect an error we do not give and 704 a
+Of clang's `-verify` tests that fail, 1,718 expect an error we do not give and 707 a
 warning. The frontend's errors are being added most common first (#595; warnings are #167 and
 #174). It now reports parse errors on the line clang does and keeps parsing after one, and sema
 reports an undeclared identifier, an unknown type name, a name a namespace or class does not have,
@@ -264,7 +264,8 @@ operands, an invalid conversion, a redefinition, an assignment to a const variab
 a member function, a cast that is not allowed, a member declared twice, a special member or an
 overriding function of the wrong form, a specialization that matches no template or comes after its use, a type used before it is
 declared, more template arguments than there are parameters, a value
-that is no constant where one is needed, and more. Where it cannot be sure the code is wrong it still says
+that is no constant where one is needed, a coroutine where none may be, a lambda that uses a variable it does not capture,
+a constructor that delegates to itself, an operator found in two bases, and more. Where it cannot be sure the code is wrong it still says
 nothing. `jcc-frontend`, which the suites run, gives a warning only if a `-W` flag turns it on (see
 [frontend.md](frontend.md#diagnostics)); the clang-verify harness passes each test's own `-W` flags.
 

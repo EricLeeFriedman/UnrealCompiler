@@ -3368,7 +3368,8 @@ static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written) 
             if (d.kind == DeclKind::Param && result != 0 && !is_unresolved(s, result)) {
                 // A parameter declared as an array or a function is a pointer to it.
                 const Type c = canonical_type(s, result);
-                if (c.kind == TypeKind::Array) result = type_pointer(s, c.a);
+                // (The element as written, adjust_parameter: a mangled name shows what qualifies the parameters of a function it points to.)
+                if (c.kind == TypeKind::Array) result = adjust_parameter(s, result) & ~kQualMask;
                 if (c.kind == TypeKind::Function) result = type_pointer(s, result);
             }
             if (d.kind == DeclKind::Var) {

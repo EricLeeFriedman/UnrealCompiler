@@ -4334,6 +4334,25 @@ bool takes_literal(Sema* s, u32 fn, const Expr* args, u32 argc) {
     return true;
 }
 
+// Whether literal operator template `tmpl` is one that a literal with the template arguments `written` calls, by its parameters alone
+// ([lex.ext], [over.literal]/5): "template <char...>" for a number, "template <Fixed S>" for a string as an object, and "template <class C, C...>",
+// GNU's, for a string's characters. (A one-digit number, 5_x, is no argument for the second.)
+bool template_takes_literal(const Sema* s, u32 tmpl, const TArg* written, u32 written_count) {
+    if (written_count == 0) return false;  // (a function's arguments, "operator\"\"_x(const char*)")
+    const Parser* p = s->p;
+    u32 count = 0;
+    u32 packs = 0;
+    bool type_first = false;
+    for (u32 c = p->decls.data[tmpl].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& d = p->decls.data[c];
+        if (d.kind != DeclKind::TemplateTypeParam && d.kind != DeclKind::TemplateValueParam && d.kind != DeclKind::TemplateTemplateParam) continue;
+        if (count++ == 0) type_first = d.kind == DeclKind::TemplateTypeParam;
+        packs += (d.flags & kDeclPack) != 0 ? 1u : 0u;
+    }
+    if (written[0].kind == ArgKind::Type) return count == 2 && packs == 1 && type_first;
+    return count == 1 && !type_first && packs == (written[0].reserved == kArgObject ? 0u : 1u);
+}
+
 }  // namespace
 
 bool is_static_member(Sema* s, u32 fn) {
@@ -5418,6 +5437,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
             }
         }
         if (d.kind == DeclKind::FunctionTemplate) set->template_seen = true;
+        if (set->of_literal && d.kind == DeclKind::FunctionTemplate && !template_takes_literal(s, x, set->written, set->written_count)) continue;
         if (set->of_literal && d.kind == DeclKind::Function && !takes_literal(s, x, args, argc)) continue;
         add_candidate(set, x, inst, object, args, argc, reversed);
     }

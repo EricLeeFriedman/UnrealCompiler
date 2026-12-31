@@ -75,8 +75,9 @@ static bool ellipsis_follows(Sema* s, u32 tok, u32 end) {
 // Whether pack `decl`, which the lambda at `node` names, is a parameter pack, or an init-capture pack of a lambda around that one, "[...xs = args]".
 static bool pack_around(const Parser* p, u32 node, u32 decl) {
     const Decl& d = p->decls.data[decl];
-    return d.kind == DeclKind::Param || d.kind == DeclKind::TemplateTypeParam || d.kind == DeclKind::TemplateValueParam || d.kind == DeclKind::TemplateTemplateParam ||
-           (d.kind == DeclKind::Var && d.tok < p->nodes.data[node].tok);
+    return d.tok < p->nodes.data[node].tok &&
+           (d.kind == DeclKind::Param || d.kind == DeclKind::TemplateTypeParam || d.kind == DeclKind::TemplateValueParam || d.kind == DeclKind::TemplateTemplateParam ||
+            d.kind == DeclKind::Var);
 }
 
 // The packs the lambda at `node` names that an expansion around it steps: not those it names only
@@ -112,6 +113,43 @@ u32 lambda_unexpanded_packs(Sema* s, u32 node, u32* packs, u32 cap) {
 bool lambda_names_unexpanded_pack(Sema* s, u32 node) {
     u32 tok = 0;
     return unexpanded_pack_names(s, node, &tok, 1) != 0;
+}
+
+u32 element_around(const Sema* s, u32 element, u32 tok) {
+    const Parser* p = s->p;
+    while (element != 0) {
+        const ClosureElement& one = s->closure_elements.data[element - 1];
+        const Node& n = p->nodes.data[one.lambda];
+        const u32 open = p->nodes.data[n.last].tok;
+        if (tok > n.tok && (tok < open || tok < skip_group(const_cast<Sema*>(s), open, p->toks.count))) break;
+        element = one.outer;
+    }
+    return element;
+}
+
+void enter_closure_element(Typer* t, u32 bind) {
+    Sema* s = t->s;
+    const u32 pack_at = bind != 0 ? s->closure_bind_list.data[bind - 1].pack_at : 0;
+    if (bind != 0) t->element = s->closure_bind_list.data[bind - 1].element;
+    if (pack_at == 0) {
+        t->pack_at = 0;
+    } else {
+        const ClosureElement made = {s->closure_bind_list.data[bind - 1].lambda, pack_at, t->element};
+        u32 at = 0;
+        // (From the last: the one asked about again is.)
+        for (u32 i = s->closure_elements.count; i-- > 0 && at == 0;) {
+            const ClosureElement& one = s->closure_elements.data[i];
+            if (one.lambda == made.lambda && one.pack_at == made.pack_at && one.outer == made.outer) at = i + 1;
+        }
+        if (at == 0) {
+            s->closure_elements.push(made);
+            at = s->closure_elements.count;
+        }
+        t->element = at;
+        // (One that steps no pack the expansion does is read as if it were written outside it, its own expansions of those too.)
+        t->pack_at = lambda_names_unexpanded_pack(s, made.lambda) ? pack_at : 0;
+    }
+    if (t->element != 0 && t->pack_at == 0) t->variant = hash_u64(t->variant ^ (u64{t->element} << 32)) | 1;
 }
 
 u32 element_packs_begin(Sema* s, u32 node, Env env, u32 index) {
@@ -187,21 +225,27 @@ static u32 closure_bind(Typer* t, u32 node) {
     // (A lambda inside one whose pack is bound is a class for each call, whether or not it names
     // the pack: what it captures may have its type from it, "auto a = first(xs...);".)
     bool pack = t->auto_pack != 0 && p->decls.data[t->auto_pack].tok < p->nodes.data[node].tok;
-    if (t->auto_pack != 0 ? !pack : t->auto_count == 0 && t->pack_at == 0) return 0;
+    if (t->auto_pack != 0 ? !pack : t->auto_count == 0 && t->pack_at == 0 && t->element == 0) return 0;
     // (Only the parameters of the lambdas it is written in, which come before it: not those of
     // one written after it that names it, "[&Get](auto X) { Get(0); }".)
     u32 count = 0;
     while (count < t->auto_count && p->decls.data[t->auto_params[count]].tok < p->nodes.data[node].tok) ++count;
-    // (Only one that names a pack: any other is the same class for every element, and may be
-    // written before the pattern, "auto Sep = [&B]() {...}; ((Sep() << V), ...)".)
-    u32 pack_at = t->pack_at != 0 && names_a_pack(s, node) ? t->pack_at : 0;
-    if (count == 0 && pack_at == 0 && !pack) return 0;
+    // (Only one written in the pattern: any other is the same class for every element, "auto Sep = [&B]() {...}; ((Sep() << V), ...)".)
+    u32 pack_at = t->pack_at != 0 && ((p->nodes.data[node].reserved & kLambdaInPattern) || names_a_pack(s, node)) ? t->pack_at : 0;
+    u32 around = element_around(s, t->element, p->nodes.data[node].tok);
+    if (t->element != 0 && s->closure_elements.data[t->element - 1].lambda == node) {
+        // (Asked of the very lambda whose body is being typed.)
+        pack_at = s->closure_elements.data[t->element - 1].pack_at;
+        around = s->closure_elements.data[t->element - 1].outer;
+    }
+    if (count == 0 && pack_at == 0 && !pack && around == 0) return 0;
     ClosureBind bind = {};
     bind.lambda = node;
     bind.inst = t->body_inst;
     bind.count = count;
     bind.variant = pack ? t->variant : count != 0 ? t->auto_variants[count - 1] : 0;
     bind.pack_at = pack_at;
+    bind.element = around;
     if (pack) {
         bind.pack_param = t->auto_pack;
         bind.pack_types = t->auto_pack_types;
@@ -215,7 +259,7 @@ static u32 closure_bind(Typer* t, u32 node) {
     }
     // (Not by `variant`: the same types make the same class however they came to be read, "decltype(Bound)" of a variable and the
     // variable itself.)
-    u64 key = hash_u64((u64{t->body_inst} << 32) | node) ^ (u64{pack_at} * 0xD6E8FEB86659FD93ull);
+    u64 key = hash_u64((u64{t->body_inst} << 32) | node) ^ (u64{pack_at} * 0xD6E8FEB86659FD93ull) ^ (u64{around} * 0xA0761D6478BD642Full);
     for (u32 i = 0; i < count; ++i) {
         bind.params[i] = t->auto_params[i];
         bind.types[i] = canonical(s, t->auto_types[i]);
@@ -4643,7 +4687,14 @@ static QualType closure_result_typed(Typer* t, u32 lambda, const QualType* bound
     const Node n = p->nodes.data[lambda];
     u64 key = node_key(t, lambda);
     // (Inside a lambda with "auto" parameters: kept by its class, one for each call of that one.)
-    if (u32 bind = closure_bind(t, lambda); bind != 0 && t->pack_at == 0) key = closure_key(lambda, t->body_inst, bind);
+    const u32 bind = closure_bind(t, lambda);
+    if (bind != 0 && t->pack_at == 0) key = closure_key(lambda, t->body_inst, bind);
+    Typer body = {};
+    if (bind != 0 && s->closure_bind_list.data[bind - 1].pack_at != 0) {
+        body = *t;
+        enter_closure_element(&body, bind);
+        t = &body;
+    }
     u64 variant = 0;
     // (Template arguments written for this call, "f.operator()<T>()": bound with its types.)
     TArg explicit_types[kMaxExplicitOwn] = {};
@@ -5315,6 +5366,7 @@ bool pack_use_between(Typer* t, u32 first, u32 end, PackUse* out, const InnerExp
                 }
             }
             if (decl == 0 || p->decls.data[decl].kind != DeclKind::Param || !(p->decls.data[decl].flags & kDeclPack) || sizeof_pack_operand(s, tok)) continue;
+            if (p->decls.data[decl].tok >= first && p->decls.data[decl].tok < end) continue;  // (a lambda's own, written in the pattern)
             // ("Fixed<size_of(xs)>::value + ...": in a template's arguments, which are read apart from the expression, each is bound by its type.)
             for (u32 b = tok; b-- > from[r] && !out->lambda;)
                 out->lambda = tok_is(s, b, Tok::Less) && b > 0 && tok_at(s, b - 1).kind == Tok::Identifier && skip_template_args(s, b) > tok;
@@ -34503,7 +34555,6 @@ static bool closure_site(Sema* s, Typer* there, QualType closure) {
             there->auto_variants[i] = bind.variants[i];
         }
         there->variant = bind.variant;
-        there->pack_at = bind.pack_at != 0 && lambda_names_unexpanded_pack(s, bind.lambda) ? bind.pack_at : 0;
         there->auto_pack = bind.pack_param;
         there->auto_pack_types = bind.pack_types;
         there->auto_pack_count = bind.pack_count;
@@ -34513,6 +34564,7 @@ static bool closure_site(Sema* s, Typer* there, QualType closure) {
             there->own_values[i] = bind.own_values[i];
             there->own_value_args[i] = bind.own_value_args[i];
         }
+        enter_closure_element(there, c.b);
     }
     return true;
 }
@@ -34571,9 +34623,7 @@ static bool closure_typer(const Typer* t, QualType closure, Typer* there, bool* 
     if (!*here) return closure_site(s, there, closure);
     *there = *t;
     // (One of "pattern..." that names the pack stays at its element, "[a]{ return [a] { return a; }(); }...".)
-    const Type c = canonical_type(s, closure);
-    const u32 pack_at = c.b != 0 ? s->closure_bind_list.data[c.b - 1].pack_at : 0;
-    there->pack_at = pack_at != 0 && lambda_names_unexpanded_pack(s, s->closure_bind_list.data[c.b - 1].lambda) ? pack_at : 0;
+    enter_closure_element(there, canonical_type(s, closure).b);
     return true;
 }
 
@@ -43706,6 +43756,7 @@ static void want_members(Sema* s, u32 cls, u32 inst, u32 at, u32 depth) {
         const Decl& d = p->decls.data[child];
         if (d.flags & (kDeclTemplated | kDeclFriend | kDeclLocal | kDeclLambda | kDeclSpecialization)) continue;
         if (d.kind == DeclKind::Class && d.own_scope != 0 && depth < 8) {
+            if (class_has_declspec(s, child, str_lit("exclude_from_explicit_instantiation"))) continue;
             u32 def = 0;
             u32 env = 0;
             Why why = Why::None;
@@ -43713,6 +43764,7 @@ static void want_members(Sema* s, u32 cls, u32 inst, u32 at, u32 depth) {
             continue;
         }
         if (d.kind != DeclKind::Function || (has_trailing_requires(s, child) && trailing_clause_holds(s, child, inst) != 1)) continue;
+        if (expr_says_instantiated_anyway(s, child)) continue;
         if (definition_of(s, child, inst) < at) want_body(s, child, inst);
     }
 }

@@ -8176,6 +8176,8 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         for (u32 i = 0; i < outer.count; ++i) variant = hash_u64(variant ^ canonical(s, s->type_lists.data[outer.types + i]));
         variant |= 1;
     }
+    // (Or of a lambda in "pattern...", for each element.)
+    if (const u32 element = element_around(s, e->typer.element, d.tok); element != 0) variant = hash_u64(variant ^ (u64{element} << 32)) | 1;
     if (variant != 0) key = hash_u64(key ^ variant) | (u64{1} << 63);
     // (A thread_local one is one object for each thread, whose first value is a constant.)
     bool per_thread = has_specifier(s, decl, Kw::thread_local_);
@@ -31293,7 +31295,7 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
         // a = 3; a; });".)
         for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {
             const Decl& d = p->decls.data[decl];
-            if (d.kind == DeclKind::Var && d.parent == n.last && d.init != 0) put_local_slots(e, d.init, depth + 1);
+            if ((d.kind == DeclKind::Var || d.kind == DeclKind::Decomposition) && d.parent == n.last && d.init != 0) put_local_slots(e, d.init, depth + 1);
         }
         return;
     }
@@ -34850,8 +34852,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
     e->inst = outer->inst;
     e->fn_start = from;
     e->typer = outer->typer;
-    // (Generated inside "pattern..." that steps nothing it names: "[](auto b) { f((a + b)...); }(x)...".)
-    if (e->typer.pack_at != 0 && !lambda_names_unexpanded_pack(s, info.node)) e->typer.pack_at = 0;
+    // (Generated inside "pattern...": a body for each element.)
+    if (!info.remote) enter_closure_element(&e->typer, info.bind);
     e->initializers = outer->initializers;
     const Type ft = canonical_type(s, info.fn_type);
     // (One generated where it is called: typed where it is written, for that call's types.)

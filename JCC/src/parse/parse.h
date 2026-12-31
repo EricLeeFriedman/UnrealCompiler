@@ -243,6 +243,10 @@ struct Node {
 };
 UC_ASSERT_PLAIN_DATA(Node);
 
+enum : u8 {
+    kLambdaInPattern = 1 << 0,  // Node::reserved of a Lambda: written in the pattern of an expansion or in a fold
+};
+
 // Redirect: what follows a qualified declarator-id ("void A::f() ..."); its parent is the
 // scope the qualifier names.
 enum class ScopeKind : u8 { None, Namespace, Class, Enum, TemplateParams, Function, Block, Redirect };

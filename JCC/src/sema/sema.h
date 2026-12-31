@@ -527,6 +527,7 @@ struct ClosureBind {
     u64 variants[kMaxAutoBound];
     u64 variant;
     u32 pack_at;  // written in "pattern...": the element it is made for, + 1 (each its own class)
+    u32 element;  // Typer::element there
     u32 pack_param;  // the "auto... xs" of a lambda around it that it names, 0 for none:
     u32 pack_types;  //   where its elements' types are in Sema::type_lists, and how many
     u32 pack_count;
@@ -538,6 +539,14 @@ struct ClosureBind {
     bool own_mark;  //   with the file's mark: another file cannot tell that it is the same
 };
 UC_ASSERT_PLAIN_DATA(ClosureBind);
+
+// The body of a lambda written in "pattern...", for one element of the expansion: what is declared there is that element's own.
+struct ClosureElement {
+    u32 lambda;
+    u32 pack_at;  // the element, + 1
+    u32 outer;    // 1 + that of such a lambda around it in Sema::closure_elements, or 0
+};
+UC_ASSERT_PLAIN_DATA(ClosureElement);
 
 enum : u32 { kMaxReturnsDeducing = 256 };
 // How many template arguments a call of a lambda's own template parameters may write,
@@ -1314,6 +1323,7 @@ struct Sema {
                                          //   instance it is typed in and the types they had (hashed), to 1 + its
                                          //   ClosureBind in closure_bind_list
     Array<ClosureBind> closure_bind_list;
+    Array<ClosureElement> closure_elements;
     Array<OuterPack> outer_packs;
     Array<Value> const_cells;     // objects of classes and arrays that constants hold, past the call that
                                   //   made them: each a cell holding its length and type, then its slots

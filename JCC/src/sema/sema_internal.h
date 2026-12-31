@@ -906,6 +906,7 @@ struct Typer {
                           //   found in the class template's own class are looked up again in its class
     QualType this_type; // in an instance: the class "this" points to; 0 where it is tag_key(cls)
     u32 pack_at;        // inside "pattern...": which element is being typed, + 1; 0 outside one
+    u32 element;        // in the body of a lambda written in one: 1 + that in Sema::closure_elements, or 0
     u64 op_key;         // the operator expression being typed, as Sema::callees names a call: what
                         // operator_expr decides is kept under it. 0 where nothing is kept
     u32 op_tok;         // that expression's operator token, or 0
@@ -950,6 +951,11 @@ Str unnamed_enum_variable_name(Sema* s, u32 cls);
 // Sema::type_lists, and how many.
 // Whether the lambda at `node` names a pack that an expansion around it would step.
 bool lambda_names_unexpanded_pack(Sema* s, u32 node);
+// `t`, a typer where the lambda of class `bind` (Type::b, or 0) is written, as it is in the lambda's body: each element of an
+// expansion around the lambda has a body of its own.
+void enter_closure_element(Typer* t, u32 bind);
+// Typer::element for what is declared at token `tok`: that of the innermost lambda it is in.
+u32 element_around(const Sema* s, u32 element, u32 tok);
 u32 lambda_unexpanded_packs(Sema* s, u32 node, u32* packs, u32 cap);  // those packs, up to `cap` (8 at most)
 // The pack an init-capture pack "[...x = a]" or "[...x = a * 2]" steps with; else `decl`.
 u32 made_pack_source(Sema* s, u32 decl);

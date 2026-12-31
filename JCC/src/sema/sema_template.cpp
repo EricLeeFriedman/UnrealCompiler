@@ -9184,6 +9184,27 @@ static u64 hash_call_args(const Sema* s, const TArg* args, u32 count, u64 h) {
     return h;
 }
 
+// `arg` with its types as canonical() has them, a pack's too: one call's are the same however they are written.
+static TArg canonical_call_arg(Sema* s, TArg arg) {
+    if (arg.kind == ArgKind::Type && arg.type != 0) arg.type = canonical(s, arg.type);
+    if (arg.kind != ArgKind::Pack) return arg;
+    const u32 count = pack_count(arg);
+    bool same = true;
+    for (u32 i = 0; i < count && same; ++i) {
+        const TArg one = s->targs.data[pack_first(arg) + i];
+        same = one.kind != ArgKind::Type || one.type == 0 || one.type == canonical(s, one.type);
+    }
+    if (same) return arg;
+    const u32 first = s->targs.count;
+    for (u32 i = 0; i < count; ++i) {
+        TArg one = s->targs.data[pack_first(arg) + i];
+        if (one.kind == ArgKind::Type && one.type != 0) one.type = canonical(s, one.type);
+        s->targs.push(one);
+    }
+    arg.value = (u64{first} << 32) | count;
+    return arg;
+}
+
 // What the body of a generic lambda declares, `decl`, where the types of one call are known: they are bound by pack_subs
 // (bind_auto_subs), or by an instance among `inst` and those around it. The instance of the body for those types, inside `inst`,
 // that a class declared there is made in: each call has a class of its own. (Inside that of a lambda around the lambda, if that
@@ -9226,8 +9247,7 @@ static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown, bool mak
                 if (sub.param != param || ((p->decls.data[param].flags & kDeclPack) && sub.arg.kind != ArgKind::Pack)) continue;
                 if (count == kMaxBound) return false;
                 params[count] = param;
-                args[count] = sub.arg;
-                if (sub.arg.kind == ArgKind::Type && sub.arg.type != 0) args[count].type = canonical(s, sub.arg.type);
+                args[count] = canonical_call_arg(s, sub.arg);
                 ++count;
                 return true;
             }
@@ -9241,8 +9261,7 @@ static u32 lambda_call_inst(Sema* s, u32 decl, u32 inst, bool* unknown, bool mak
                 const PackSub& sub = s->pack_subs.data[i];
                 if (sub.param != param || sub.arg.kind == ArgKind::Pack || sub.arg.kind == ArgKind::None) continue;
                 params[count] = param;
-                args[count] = sub.arg;
-                if (sub.arg.kind == ArgKind::Type && sub.arg.type != 0) args[count].type = canonical(s, sub.arg.type);
+                args[count] = canonical_call_arg(s, sub.arg);
                 ++count;
                 return true;
             }
@@ -9939,6 +9958,8 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         // ("sizeof...(Ts)" names a pack and expands none: "(b + sizeof...(Ts))..." is as long as b's.)
         if (t >= 3 && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t - 2, Tok::Ellipsis) && kw_at(s, t - 3) == Kw::sizeof_) continue;
         const Decl& d = p->decls.data[decl];
+        // (Nor does one that a lambda written there declares, "[]<int... I>(Num<I>...) {}": its own calls bind it.)
+        if (tok.reserved == 0 && is_template_param(d.kind) && d.tok >= first && d.tok < end) continue;
         // (Or a lambda's "auto&&... Values", bound for this reading as a pack.)
         bool bound_pack = false;
         if (d.kind == DeclKind::Param && (d.flags & kDeclPack)) {

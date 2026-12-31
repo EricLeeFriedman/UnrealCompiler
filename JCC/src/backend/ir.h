@@ -559,6 +559,14 @@ inline bool type_is_aggregate(const Module* m, TypeId t) { return m->types.data[
 // The type of member `index` of a struct, or the element type of an array or vector.
 TypeId type_member(Module* m, TypeId t, u64 index);
 u64 type_member_offset(Module* m, TypeId t, u64 index);
+// What index `k` of a getelementptr, of value `v`, adds to an address of a `*t`: `at` + `v` * `size` bytes. `*t` is then the type of
+// what is there. Of a struct's index, which is a constant in valid IR, `size` is 0; for any other `v` need not be known.
+struct GepStep {
+    u64 size;
+    i64 at;
+};
+UC_ASSERT_PLAIN_DATA(GepStep);
+GepStep gep_step(Module* m, TypeId* t, u32 k, i64 v);
 
 // ---- reading a function ---------------------------------------------------------------------------
 

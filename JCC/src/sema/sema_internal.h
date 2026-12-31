@@ -1488,6 +1488,8 @@ bool has_consteval_constructor(Sema* s, QualType to);
 // The type of the string literal at `node`, an array of its characters ("const char[3]" of
 // "ab"); 0 for one with a suffix or one not read here.
 QualType string_literal_type(Sema* s, u32 node);
+// Whether "__is_literal_type(type)" is told and is false.
+bool certainly_no_literal_type(Sema* s, QualType type);
 // The function the Call (or the operator expression) at `node` means, and the instance it is
 // in. False if it is not resolved to a function: a built-in, a closure, a function pointer.
 bool body_callee(Typer* t, u32 node, u32* decl, u32* inst);

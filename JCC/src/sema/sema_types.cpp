@@ -1541,6 +1541,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::IncompleteTypeid: return "\"typeid\" of a class that is only declared";
         case DiagCode::IncompleteTrait: return "a type trait asks about a class that is only declared";
         case DiagCode::ClassDefinedInType: return "a class cannot be defined in a parameter or a result type (is a ';' missing after it?)";
+        case DiagCode::TypeDefinedInExpression: return "a type cannot be defined in a cast, a template argument, \"sizeof\" or the like";
         case DiagCode::EnumDefinedInType: return "an enumeration cannot be defined in a parameter or a result type";
         case DiagCode::BindingNoValue: return "a structured binding needs an initializer";
         case DiagCode::BindingConstexpr: return "a structured binding cannot be declared \"constexpr\"";
@@ -1562,6 +1563,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::TypedefTakesClassName: return "a typedef gives the name of a class to another type";
         case DiagCode::MemberIsType: return "a member that is a type cannot be named after '.' or '->'";
         case DiagCode::CatchRValueReference: return "an exception cannot be caught by rvalue reference";
+        case DiagCode::NoexceptMissing: return "this function is declared again without the \"noexcept\" it was declared with";
         case DiagCode::ConstexprMismatch: return "one declaration of the function says \"constexpr\" and another does not";
         case DiagCode::ConstinitNotConstant: return "a constinit variable is not given a constant value";
         case DiagCode::ConstevalNotConstant: return "a call of a consteval function is given what is no constant";

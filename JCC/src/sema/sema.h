@@ -877,6 +877,7 @@ enum class DiagCode : u16 {
     TypedefTakesClassName,
     EnumDefinedInType,
     ClassDefinedInType,
+    TypeDefinedInExpression,
     IncompleteTrait,
     IncompleteTypeid,
     PartialSpecializationFriend,
@@ -926,6 +927,7 @@ enum class DiagCode : u16 {
     VexingParse,
     MismatchedTags,
     DefaultedDeleted,
+    NoexceptMissing,
     Count,
 };
 struct SemaDiag {

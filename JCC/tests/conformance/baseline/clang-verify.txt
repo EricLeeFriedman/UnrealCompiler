@@ -787,6 +787,7 @@ SemaCXX/err-missing-noreturn-2.cpp
 SemaCXX/err_reference_bind_drops_quals.cpp
 SemaCXX/explicitly-defaulted.cpp
 SemaCXX/fntype-decl.cpp
+SemaCXX/for-range-crash.cpp
 SemaCXX/format-strings-0x-nopedantic.cpp
 SemaCXX/friend-out-of-line.cpp
 SemaCXX/function-overload-typo-crash.cpp

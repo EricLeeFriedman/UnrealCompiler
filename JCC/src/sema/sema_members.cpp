@@ -1406,6 +1406,10 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
         }
     }
     if (in_class && d.kind == DeclKind::Function && !p->lang_c) check_override_without_base(s, decl, x);
+    // (A constructor and a template are never virtual: "A() override {}", "template <class T> void f() override;".)
+    if (d.kind == DeclKind::Function && !p->lang_c && (x.extra & (kSyntaxOverride | kSyntaxFinal)) && !(d.flags & kDeclFriend) && (d.name == kNameConstructor || (d.flags & kDeclTemplated))) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
+    }
     if (d.kind == DeclKind::Field && x.extra != 0) check_bit_field(s, decl, x);
     if (in_class && d.name == kNameConstructor && !p->lang_c &&
         ((p->scopes.data[d.scope].flags & kScopeTemplated) || (p->decls.data[p->scopes.data[d.scope].owner].flags & kDeclSpecialization)) &&

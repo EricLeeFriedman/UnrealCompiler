@@ -1,0 +1,10 @@
+// "Ts...[N]" as an alias's and a member's type.
+template<class... T> struct W { using first = T...[0]; using last = T...[sizeof...(T) - 1]; };
+template<unsigned N, class... T> using at = T...[N];
+int run() {
+    W<short, long long>::first a = 1;
+    W<short, long long>::last b = 2;
+    at<1, char, long> c = 3;
+    at<0, char, long> d = 4;
+    return static_cast<int>(sizeof(a) * 1000 + sizeof(b) * 100 + sizeof(c) * 10 + sizeof(d) + a + b + c + d);
+}

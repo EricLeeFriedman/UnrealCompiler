@@ -1237,7 +1237,8 @@ static QualType specialization_among_bases(Sema* s, u32 cls, u32 inst, u32 tmpl,
     for (u32 i = 0; i < count; ++i) {
         const BaseSpec base = bases[i];
         QualType one = 0;
-        if (base.inst != 0 && s->insts.data[base.inst].tmpl == tmpl) {
+        // (A member class of a specialization, "struct s : sched", has the specialization's instance but is not it.)
+        if (base.inst != 0 && s->insts.data[base.inst].tmpl == tmpl && template_of_class(s, base.decl) == tmpl) {
             one = type_record(s, base.decl, base.inst);
         } else {
             one = specialization_among_bases(s, base.decl, base.inst, tmpl, depth + 1);
@@ -2576,8 +2577,30 @@ static bool no_element(const Sema* s, QualType type, bool element) {
     return t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef || (t.kind == TypeKind::Builtin && t.builtin == Builtin::Void) || (element && t.kind == TypeKind::Function);
 }
 
+// "Ts...[N]" (C++26), `r` at the "..." after the name of a pack: the pack's N-th type in place of `base`.
+static void read_pack_index(Reader* r, QualType* base) {
+    Sema* s = r->s;
+    const Parser* p = s->p;
+    const u32 dots = r->pos;
+    const u32 param = dots != 0 ? p->tok_ref.data[dots - 1] : 0;
+    if (param == 0 || p->decls.data[param].kind != DeclKind::TemplateTypeParam || !(p->decls.data[param].flags & kDeclPack)) return;
+    r->pos = skip_group(s, dots + 1, r->end);
+    const u32* node = p->bounds.find(dots + 1);
+    TArg pack = {};
+    Value index = {};
+    Why why = Why::None;
+    if (node == nullptr || !eval_number_node(s, *node, r->env, &index, &why) || !find_binding(s, r->env.inst, param, &pack) || pack.kind != ArgKind::Pack) {
+        *base = type_unresolved(s, why == Why::None ? Why::Dependent : why, dots);
+        return;
+    }
+    // (An index past the end, or a negative one: a substitution that fails.)
+    const TArg* one = index.bits < pack_count(pack) ? &s->targs.data[pack_first(pack) + static_cast<u32>(index.bits)] : nullptr;
+    *base = one != nullptr && one->kind == ArgKind::Type ? add_quals(s, one->type, qt_quals(*base)) : type_unresolved(s, Why::Substitution, dots);
+}
+
 QualType read_declarator(Reader* r, QualType base, bool* has_name) {
     Sema* s = r->s;
+    if (r->pos + 1 < r->end && tok_is(s, r->pos, Tok::Ellipsis) && tok_is(s, r->pos + 1, Tok::LSquare)) read_pack_index(r, &base);
     // Pointer operators, applied in order.
     while (r->pos < r->end) {
         u32 t = r->pos;

@@ -30,7 +30,7 @@ def programs(library, root):
         sources = [os.path.join(folder, f) for f in sorted(os.listdir(folder)) if f.endswith(".cpp")]
         flags = ["/std:c++20", "/DDOCTEST_CONFIG_COLORS_NONE", "/DDOCTEST_CONFIG_NO_POSIX_SIGNALS", "/DDOCTEST_CONFIG_NO_WINDOWS_SEH"]
         # (What threads print has no order.)
-        return [("all_features", sources, [root], flags, ["--no-version", "--no-skipped-summary", "-sfe=*concurrency.cpp"])]
+        return [("all_features", sources, [root, join("doctest", "parts")], flags, ["--no-version", "--no-skipped-summary", "-sfe=*concurrency.cpp"])]
     if library == "fmt":
         main = [join("test", f) for f in ("test-main.cc", "gtest-extra.cc", "util.cc")]
         main += [join("test", "gtest", "gmock-gtest-all.cc"), join("src", "os.cc")]
@@ -45,7 +45,8 @@ def programs(library, root):
             own = flags + ["/DFMT_HEADER_ONLY"] if name in ("format-impl", "no-builtin-types", "scan", "unicode") else flags
             if name not in ("format-impl", "no-builtin-types", "scan", "unicode"):
                 sources.append(join("src", "format.cc"))
-            if name == "enforce-checks":
+            if name == "enforce-checks":  # (it has its own main)
+                sources = [f for f in sources if not f.endswith("test-main.cc")]
                 own = own + ["/DFMT_ENFORCE_COMPILE_STRING"]
             result.append((name, sources, includes, own, []))
         return result

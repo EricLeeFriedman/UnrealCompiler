@@ -60,3 +60,32 @@ jobs:
       - name: The library's tests
         shell: pwsh
         run: python tools/conformance/library_tests.py --only ${{ matrix.library }} --jcc build\bin\jcc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe"
+      - name: probe (temporary)
+        if: matrix.library == 'fmt'
+        shell: pwsh
+        run: |
+          @'
+          #include <fmt/chrono.h>
+          #include <cstdio>
+          #include <locale>
+          int main() {
+            std::locale loc("es_ES.UTF-8");
+            std::locale::global(loc);
+            auto sat = fmt::weekday(6);
+            printf("1 %s\n", fmt::format(loc, "{:L}", sat).c_str());
+            printf("2 %s\n", fmt::format(loc, "{:L%a}", sat).c_str());
+            printf("3 %s\n", fmt::format("{:L}", sat).c_str());
+            printf("4 %s\n", fmt::format(loc, "{:L}", sat).c_str());
+            printf("5 %s\n", fmt::format(loc, "{:L}", fmt::month(6)).c_str());
+          }
+          '@ | Set-Content probe.cpp
+          $f = "/nologo","/EHsc","/MD","/utf-8","/std:c++20","/Od","/Ilibrary-cache\fmt\include","/c"
+          $env:JCC_REAL_COMPILER = "$PWD\llvm\bin\clang-cl.exe"; $env:JCC_CLANG = "$PWD\llvm\bin\clang.exe"; $env:JCC_BACKEND = "llvm"; $env:JCC_CACHE_DIR = "$PWD\probe-cache"
+          foreach ($s in "probe.cpp","library-cache\fmt\src\format.cc") {
+            $n = [IO.Path]::GetFileNameWithoutExtension($s)
+            & build\bin\jcc-shim.exe @f $s "/Foours-$n.obj"; & llvm\bin\clang-cl.exe @f $s "/Foref-$n.obj"
+          }
+          foreach ($c in "ref-probe ref-format","ours-probe ours-format","ours-probe ref-format","ref-probe ours-format") {
+            "== $c"; $o = $c.Split(" ") | ForEach-Object { "$_.obj" }
+            & llvm\bin\clang-cl.exe /nologo /MD @o /Feprobe.exe; & .\probe.exe
+          }

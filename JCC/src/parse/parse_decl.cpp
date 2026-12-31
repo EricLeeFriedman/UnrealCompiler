@@ -3599,9 +3599,10 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     is_type = true;
                     // A dependent name that is called is a constructor-like declarator only
                     // in a class; elsewhere what follows decides nothing more.
-                } else if (is_ident(after) || (after_specifier && (after.kind == Tok::Amp || after.kind == Tok::AmpAmp || after.kind == Tok::Star))) {
+                } else if (is_ident(after) || (after_specifier && (after.kind == Tok::Amp || after.kind == Tok::AmpAmp || after.kind == Tok::Star)) ||
+                           (ctx == DeclCtx::Block && !(n.flags & kNameQualified) && undeclared_type_of_pointer(p, n.name_tok))) {
                     // (A name from a base that is a template's specialization: "const P& c"
-                    // with P a member of the base's own base.)
+                    // with P a member of the base's own base, and "P* c = x;".)
                     is_type = true;
                     guessed = true;
                 }

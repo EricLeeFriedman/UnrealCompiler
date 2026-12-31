@@ -1,0 +1,4 @@
+// "Item* p = &x;" with Item a type of a base that depends on a parameter: a declaration.
+template<class T> struct Base { using Item = int; using Vec = T; };
+template<class T> struct D : Base<T> { int f(int x) { Item* p = &x; const Item& r = x; Vec* q = &x; Vec& z = x; z = 9; return *p + r * 100 + *q * 10000; } };
+int run() { D<int> d; return d.f(3); }

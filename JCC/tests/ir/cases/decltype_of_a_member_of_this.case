@@ -1,0 +1,43 @@
+// "decltype(this->x)" in a member function: the member's declared type, and with parentheses its type through "this".
+struct In { int t; };
+struct S {
+    int t;
+    short a[3];
+    In s;
+    int g() const { return 1; }
+    int plain() const {
+        decltype(this->t) x = 3;
+        using A = decltype((this->t));
+        using B = decltype((*this).t);
+        using C = decltype(this->a[0]);
+        using D = decltype(this->s.t);
+        using E = decltype((this->s.t));
+        using F = decltype((this)->t);
+        using G = decltype(this->g());
+        return x + __is_same(A, const int&) * 10 + __is_same(B, int) * 20 + __is_same(C, const short&) * 40 + __is_same(D, int) * 80 + __is_same(E, const int&) * 160 +
+               __is_same(F, int) * 320 + __is_same(G, int) * 640;
+    }
+    int changing() {
+        decltype(this->t) x = 3;
+        return x + __is_same(decltype((this->t)), int&) * 10 + int(sizeof(decltype(this->a)));
+    }
+    template <class T>
+    int with() const {
+        decltype(this->t) x = 3;
+        return x + __is_same(decltype((this->t)), const int&) * 10 + int(sizeof(T));
+    }
+};
+template <class T>
+struct Of {
+    T t;
+    int f() const {
+        decltype(this->t) x = 5;
+        auto l = [this] { return __is_same(decltype((this->t)), const T&) + __is_same(decltype(this->t), T) * 2; };
+        return x + l() * 10;
+    }
+};
+int run() {
+    const S s{1, {}, {2}};
+    S m{1, {}, {2}};
+    return s.plain() + m.changing() * 10000 + s.with<char>() * 1000000 + Of<char>{1}.f() * 100000000;
+}

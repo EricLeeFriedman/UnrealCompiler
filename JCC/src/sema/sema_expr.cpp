@@ -30568,7 +30568,8 @@ static bool uncalled_member(Sema* s, u32 node, Env env) {
     t.body_inst = env.inst;
     t.judging = true;
     t.in_decltype = true;
-    t.variant = pack_variant(s, 0);
+    // (Kept apart from what the function's body types for the same nodes: this typer has no "this", "decltype(this->x)".)
+    t.variant = pack_variant(s, 0x554E43414C4C4544ull);
     ++s->unevaluated;
     const Expr object = type_expr(&t, n.first, 0);
     Type c = object.type != 0 && !is_unresolved(s, object.type) ? canonical_type(s, object.type) : Type{};

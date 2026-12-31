@@ -27335,8 +27335,8 @@ static void debug_record(DebugTypes* t, QualType record, u32 id) {
         QualType self = canonical(s, record) & ~kQualMask;
         for (u32 child = p->decls.data[layout.decl].first_child; child != 0; child = p->decls.data[child].next) {
             const Decl& cd = p->decls.data[child];
-            if (cd.kind == DeclKind::Var && !(cd.flags & kDeclTemplated) && cd.name != 0 && cd.name < kNameSpecial) {
-                // A static member.
+            if (cd.kind == DeclKind::Var && !(cd.flags & (kDeclTemplated | kDeclSpecialization)) && cd.name != 0 && cd.name < kNameSpecial) {
+                // A static member. (Not a specialization of a member template, "template <> constexpr int x<1> = 7;": clang names none.)
                 QualType var_type = decl_type(s, child, layout.inst);
                 if (var_type == 0 || is_unresolved(s, var_type)) continue;
                 u32 type_node = debug_type(t, var_type);

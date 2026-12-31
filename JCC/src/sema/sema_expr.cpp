@@ -23459,6 +23459,18 @@ Expr cast_expr(Typer* t, const Node& n) {
         }
     }
     const Kw word = n.kind == NodeKind::NamedCast ? kw_at(s, n.tok) : Kw::static_cast_;
+    // (Where only asked, "decltype(bool(v()))" in a template's default argument: no number and no pointer is made of "void".)
+    if (t->judging && value_node != 0 && s->p->nodes.data[value_node].next == 0 && !is_unresolved(s, type) &&
+        ((c.kind == TypeKind::Builtin && is_arithmetic(c)) || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer)) {
+        const Node& value = s->p->nodes.data[value_node];
+        const u32 only = value.kind != NodeKind::InitList ? value_node : value.first == value.last ? value.first : 0;
+        const Expr given = only != 0 && s->p->nodes.data[only].kind != NodeKind::Pack ? type_expr(t, only, 1) : unknown();
+        const Type from = given.type != 0 && !is_unresolved(s, given.type) ? canonical_type(s, given.type) : Type{};
+        if (from.kind == TypeKind::Builtin && from.builtin == Builtin::Void) {
+            t->invalid = true;
+            return unknown();
+        }
+    }
     // ("(T)x" and "T(x)" between types that no cast goes between.)
     if (n.kind != NodeKind::NamedCast && typed_for_code(t) && value_node != 0 && s->p->nodes.data[value_node].next == 0 &&
         s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack && !is_unresolved(s, type)) {

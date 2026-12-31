@@ -10066,6 +10066,7 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
     u32 best = ~0u;
     u32 best_ranks[kMaxCallArgs] = {};
     bool best_generic = false;
+    bool best_pack = false;
     bool ambiguous = false;
     QualType best_function = 0;
     for (u32 i = 0; i < set.count; ++i) {
@@ -10102,9 +10103,12 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
             QualType declared = expr_decl_type(s, param, cc.d);
             generic = generic || declared == 0 || (is_unresolved(s, declared) && unresolved_why(s, declared) == Why::Auto);
         }
+        // ("[](auto... a)" beside "[](auto i)": the one with no pack is the more specialized.)
+        const bool pack = own_fn == 0 && lambda_pack_param(s, cc.a) != 0;
         if (best == ~0u) {
             best = i;
             best_generic = generic;
+            best_pack = pack;
             best_function = function;
             for (u32 k = 0; k < argc; ++k) best_ranks[k] = ranks[k];
             continue;
@@ -10119,9 +10123,14 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
             better = best_generic && !generic;
             worse = !best_generic && generic;
         }
+        if (!better && !worse && generic && best_generic) {
+            better = best_pack && !pack;
+            worse = !best_pack && pack;
+        }
         if (better && !worse) {
             best = i;
             best_generic = generic;
+            best_pack = pack;
             best_function = function;
             ambiguous = false;
             for (u32 k = 0; k < argc; ++k) best_ranks[k] = ranks[k];
@@ -10971,7 +10980,8 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
         if (of_pointer && str_eq(rest, str_lit("bool_compare_and_swap"))) return prvalue(type_builtin(s, Builtin::Bool));
         if (pc.kind != TypeKind::Builtin || !builtin_is_integer(pc.builtin) || pc.builtin == Builtin::Bool) return unknown();
         static const char* const gives_value[] = {"fetch_and_add", "fetch_and_sub", "fetch_and_and", "fetch_and_or", "fetch_and_xor", "add_and_fetch",
-                                                  "sub_and_fetch", "and_and_fetch", "or_and_fetch", "xor_and_fetch", "val_compare_and_swap", "lock_test_and_set"};
+                                                  "sub_and_fetch", "and_and_fetch", "or_and_fetch", "xor_and_fetch", "val_compare_and_swap", "lock_test_and_set",
+                                                  "fetch_and_nand", "nand_and_fetch"};
         for (const char* known : gives_value) {
             if (str_eq(rest, str_from_cstr(known))) return prvalue(pointee);
         }

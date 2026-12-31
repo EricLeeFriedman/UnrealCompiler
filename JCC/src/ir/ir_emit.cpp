@@ -16631,6 +16631,12 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
                 after = true;
             }
         }
+        // (Not-and: "~(was & v)".)
+        if (str_eq(rest, str_lit("fetch_and_nand"))) operation = "nand";
+        if (str_eq(rest, str_lit("nand_and_fetch"))) {
+            operation = "nand";
+            after = true;
+        }
         if (sc.kind == kPointer && operation != nullptr) return fail(e, "an atomic operation on this");
         if (str_eq(rest, str_lit("lock_test_and_set"))) operation = "xchg";
         if (operation != nullptr && argc == 2) {
@@ -16643,7 +16649,13 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             if (after) {
                 Str was = v.text;
                 v.text = temp_name(e);
-                putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(v.text), operation, ty, S(was), S(operand.text));
+                const bool negated = operation[0] == 'n';
+                putf(e->out, "  %.*s = %s %s %.*s, %.*s\n", S(v.text), negated ? "and" : operation, ty, S(was), S(operand.text));
+                if (negated) {
+                    const Str both = v.text;
+                    v.text = temp_name(e);
+                    putf(e->out, "  %.*s = xor %s %.*s, -1\n", S(v.text), ty, S(both));
+                }
             }
             return v;
         }
@@ -36429,9 +36441,12 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
     const Decl& d = p->decls.data[var];
     const Type c = canonical_type(s, type);
     Scalar sc = scalar_of(s, c.a);
-    if (c.b == 0) {
-        // GNU's array of no elements, "int i0[0];" or "static int d[][8] = {};": defined, of no
-        // bytes, as clang does in C.
+    u64 whole = 1;
+    u32 whole_align = 0;
+    Why whole_why = Why::None;
+    if (c.b == 0 || (p->lang_c && d.init == 0 && sema_size_align(s, type, &whole, &whole_align, &whole_why) && whole == 0)) {
+        // GNU's array of no elements, "int i0[0];" or "static int d[][8] = {};" (or of elements
+        // of no bytes, "int g[][1][0];"): defined, of no bytes, as clang does in C.
         if (!p->lang_c || (says_extern(s, var) && d.init == 0)) return;
         u64 at = arena_pos(m->scratch);
         if (!sema_mangle(s, var, 0, m->scratch)) return;
@@ -36919,6 +36934,17 @@ static void emit_variable_here(Module* m, u32 var) {
         p->nodes.data[d.init].first == 0) {
         // ("static int d[][8] = {};": of no elements.)
         emit_array_variable(m, var, type);
+        return;
+    }
+    if (canonical_type(s, type).kind == TypeKind::Array && p->lang_c && d.init == 0 && p->scopes.data[d.scope].kind == ScopeKind::Namespace && !says_extern(s, var)) {
+        // ("int a[];" in C, with no bound given anywhere else in the file: one element, C11 6.9.2.)
+        const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+        for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
+            if (x == var || p->decls.data[x].kind != DeclKind::Var || p->decls.data[x].scope != d.scope) continue;
+            const QualType declared = decl_type(s, x, 0);
+            if (p->decls.data[x].init != 0 || (declared != 0 && !is_unresolved(s, declared) && !(canonical_type(s, declared).flags & kTypeIncomplete))) return;
+        }
+        emit_array_variable(m, var, type_array(s, canonical_type(s, type).a, 1, false));
         return;
     }
     Scalar sc = scalar_of(s, type);

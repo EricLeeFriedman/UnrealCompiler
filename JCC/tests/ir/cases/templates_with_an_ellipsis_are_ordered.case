@@ -1,0 +1,12 @@
+// Arguments that two function templates both take by "..." tell nothing when they are ordered: the more specialized one
+// by the others is called.
+template <class T> struct A {};
+template <class U> int foo(const U&, ...) { return 1; }
+template <class T> int foo(const A<T>&, ...) { return 2; }
+template <class U> int g(U, ...) { return 3; }
+template <class T> int g(T*, ...) { return 4; }
+int run() {
+    A<int> a;
+    int n = 0;
+    return foo(a, "y") * 1000 + foo(n, 1, 2) * 100 + g(&n, "y") * 10 + g(n) + foo(a) * 10000;
+}

@@ -770,6 +770,7 @@ enum class DiagCode : u16 {
     AbstractClassObject,
     InvalidOperands,
     NotCallable,
+    OverloadedNameAlone,
     ArrowOnObject,
     NotACondition,
     ClassNotMade,

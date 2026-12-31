@@ -9511,13 +9511,13 @@ static void report_no_range(Typer* t, const RangeFor& r) {
     bool none = c.kind == TypeKind::Builtin && c.builtin != Builtin::Void;
     StrId id = {};
     const bool free_begin = strtab_find(&p->pp->session->idents, str_lit("begin"), &id) && sema_name_is_declared(s, id.value) && !sema_name_only_in_classes(s, id.value);
-    if (c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer) none = !free_begin;
+    if (c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer) none = !free_begin || r.no_call;
     // ("extern int a[];": an array whose length is not known has no end.)
     if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete)) none = true;
     // (Or an instance of a class template, one that is complete and depends on nothing.)
     const bool instance = c.kind == TypeKind::Record && c.d != 0 && !(s->insts.data[c.d].flags & (kInstDependent | kInstRaw)) && class_defined(s, c.a, c.d);
     if (c.kind == TypeKind::Record && c.a != 0 && (instance || (c.d == 0 && !decl_is_dependent(s, c.a) && !never_defined_class(s, r.over.type)))) {
-        none = !free_begin && !range_has_member(s, r.over, str_lit("begin")) && !range_has_member(s, r.over, str_lit("end"));
+        none = r.no_call || (!free_begin && !range_has_member(s, r.over, str_lit("begin")) && !range_has_member(s, r.over, str_lit("end")));
     }
     if (none) sema_report(s, p->nodes.data[r.range].tok, DiagSeverity::Error, DiagCode::NoRange);
 }
@@ -9682,13 +9682,15 @@ static void report_range_element(Typer* t, u32 node) {
     const Parser* p = s->p;
     if (!checked_here(t) || p->lang_c) return;
     if (t->body_inst != 0) {
-        // (In an instance, only what is no range at all: neither an array nor of a class with a "begin".)
+        // (In an instance, only what is no range at all: neither an array nor of a class with a "begin" and an "end".)
         const Node& loop = p->nodes.data[node];
         u32 range = loop.first;  // (after the statement before it, if any, and the declaration)
         for (u32 steps = (loop.reserved & 1) ? 2 : 1; steps != 0 && range != 0; --steps) range = p->nodes.data[range].next;
         const Expr over = range != 0 ? type_expr(t, range, 0) : Expr{};
         if (over.type == 0 || is_unresolved(s, over.type)) return;
-        if (canonical_type(s, over.type).kind == TypeKind::Array || range_has_member(s, over, str_lit("begin"))) return;
+        if (canonical_type(s, over.type).kind == TypeKind::Array ||
+            (range_has_member(s, over, str_lit("begin")) && range_has_member(s, over, str_lit("end"))))
+            return;
     }
     RangeFor r = {};
     if (!body_range_for(t, node, &r)) {
@@ -10505,6 +10507,15 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
                 ++at;
                 if (param_at != 0) param_at = p->decls.data[param_at].next;
             }
+            // (Its parameters that say their types take only what converts to those.)
+            const u32 own = explicit_object ? 1 : 0;
+            u32 told = p->nodes.data[c.a].ref;
+            for (u32 i = 0; told != 0 && i < at && c.b == 0 && !t->in_template && i < p->nodes.data[c.a].op; told = p->decls.data[told].next, ++i) {
+                if (p->decls.data[told].flags & kDeclPack) break;
+                const QualType declared =
+                    i >= own && !args[i].is_list && args[i].type != 0 && !is_unresolved(s, args[i].type) ? expr_decl_type(s, told, c.d) : 0;
+                if (declared != 0 && !is_unresolved(s, declared) && expr_converts(s, args[i], declared) == 0) return no_such_call(t, callee);
+            }
             QualType function = at == argc && depth < 48 ? body_closure_function(t, object.type, args, argc) : 0;
             if (function == 0) return unknown();
             if (call != 0) s->callees.put(call, (u64{0xFFFFFFFDu} << 32) | qt_index(canonical(s, object.type)));
@@ -10533,7 +10544,7 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         u32 converts_inst = 0;
         Why converts_why = Why::None;
         if (settled && lookup_in_class(s, c.a, c.d, kNameConversion, &converts, &converts_inst, &converts_why, 0) != Found::No) settled = false;
-        if ((settled && !written) || argc > kMaxCallArgs) return quick;
+        if ((settled && !written && !typed_for_code(t)) || argc > kMaxCallArgs) return quick;
         // Not told by the number of arguments: the class's operator() chosen for their types.
         const Parser* p = s->p;
         Expr args[kMaxCallArgs] = {};
@@ -11688,6 +11699,12 @@ Expr call_expr(Typer* t, u32 node, const Node& n, u32 depth) {
             const Type c = canonical_type(t->s, value.type);
             if (certainly_no_function(t->s, c)) sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::NotCallable);
         }
+    }
+    // ("f(1)()" where f returns a number.)
+    if (e.type == 0 && bn.kind == NodeKind::Call && typed_for_code(t)) {
+        const Expr value = type_expr(t, through, depth + 1);
+        if (value.type != 0 && !is_unresolved(t->s, value.type) && certainly_no_function(t->s, canonical_type(t->s, value.type)))
+            sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::NotCallable);
     }
     // (The result by value must be of a complete class, [expr.call]; not asked inside decltype.)
     if (e.type != 0 && e.category == kPrvalue) require_complete(t, e.type, n.tok, DiagCode::IncompleteCast);
@@ -32370,6 +32387,10 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
             type = c.a;
             c = canonical_type(s, type);
         }
+        if (c.kind == TypeKind::Closure && d.init == 0 && defined_with_nothing(s, decl) && typed_for_code(t) &&
+            (!lambda_captures_nothing(s, c.a) || p->before_cxx20)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMatchingConstructor);
+        }
         if (c.kind != TypeKind::Record) {
             report_invalid_initialization(s, t, decl, is_array ? canonical(s, declared) : type);
             put_text(scratch, str_lit("-"));
@@ -32386,6 +32407,13 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         }
         bool direct = d.init != 0 && (p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList);
         OverloadResult r = constructor_for(t, type, d.init, direct, 0);
+        if (r.kind == Overload::Chosen && r.decl != 0 && r.inst != 0 && (direct || d.init == 0) && typed_for_code(t)) {
+            u32 given = 0;
+            bool packed = false;
+            for (u32 arg = d.init != 0 ? p->nodes.data[d.init].first : 0; arg != 0; arg = p->nodes.data[arg].next, ++given)
+                packed = packed || p->nodes.data[arg].kind == NodeKind::Pack;
+            if (!packed) check_used_defaults(s, r.decl, r.inst, given);
+        }
         if (!direct && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::InitList) report_object_not_made(t, decl, type, r);
         // (With no initializer: not the variable of a range-based for or of a catch, and not one declared extern.)
         const bool one = d.init != 0 && p->nodes.data[d.init].kind == NodeKind::ParenInit && p->nodes.data[d.init].first != 0;
@@ -33203,7 +33231,7 @@ bool class_uuid(Sema* s, u32 cls, u8* guid) {
 
 // The member function `word` ("begin", "end") of the class the range `over` is, called with no
 // arguments: what it gives.
-static bool range_member(Sema* s, u32 function, const Expr& over, Str word, u32* fn, u32* inst, Expr* result) {
+static bool range_member(Sema* s, u32 function, const Expr& over, Str word, u32* fn, u32* inst, Expr* result, bool* none) {
     const Type c = canonical_type(s, over.type);
     StrId id = {};
     if (c.kind != TypeKind::Record || !strtab_find(&s->p->pp->session->idents, word, &id)) return false;
@@ -33216,6 +33244,7 @@ static bool range_member(Sema* s, u32 function, const Expr& over, Str word, u32*
         // (Not one plain function: "using FCbFieldView::begin;", or several, as a call
         // "r.begin()" decides.)
         OverloadResult r = resolve_call(s, function, found, id.value, *inst, &over, nullptr, 0, false, nullptr, 0);
+        *none = *none || r.kind == Overload::None;
         if (r.kind != Overload::Chosen || r.value.type == 0) return false;
         *fn = r.decl;
         *inst = r.inst;
@@ -33230,7 +33259,7 @@ static bool range_member(Sema* s, u32 function, const Expr& over, Str word, u32*
 
 // "begin(r)" or "end(r)" of a class with no member of either name: found through the class's
 // namespaces and friends (Unreal's TFieldRange has its begin and end as friends).
-static bool range_free(Sema* s, u32 function, const Expr& over, Str word, u32* fn, u32* inst, Expr* result) {
+static bool range_free(Sema* s, u32 function, const Expr& over, Str word, u32* fn, u32* inst, Expr* result, bool* none) {
     const Type c = canonical_type(s, over.type);
     StrId id = {};
     // (Of a class, or of a pointer to one, whose begin and end argument-dependent lookup finds:
@@ -33239,6 +33268,7 @@ static bool range_free(Sema* s, u32 function, const Expr& over, Str word, u32* f
     bool to_class = c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Record;
     if ((c.kind != TypeKind::Record && c.kind != TypeKind::Enum && !to_class) || !strtab_find(&s->p->pp->session->idents, word, &id)) return false;
     OverloadResult r = resolve_call(s, function, 0, id.value, 0, nullptr, &over, 1, true, nullptr, 0);
+    *none = *none || r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate);
     if (r.kind != Overload::Chosen || r.value.type == 0) return false;
     *fn = r.decl;
     *inst = r.inst;
@@ -33667,13 +33697,14 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
     }
     Expr first = {};
     Expr last = {};
-    if (!range_has_member(s, out->over, str_lit("begin")) && !range_has_member(s, out->over, str_lit("end"))) {
-        if (!range_free(s, t->function, out->over, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first) ||
-            !range_free(s, t->function, out->over, str_lit("end"), &out->end_fn, &out->end_inst, &last)) {
+    // (A class with a member of only one of the names has neither for this: [stmt.ranged]/1 since P0962.)
+    if (!range_has_member(s, out->over, str_lit("begin")) || !range_has_member(s, out->over, str_lit("end"))) {
+        if (!range_free(s, t->function, out->over, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first, &out->no_call) ||
+            !range_free(s, t->function, out->over, str_lit("end"), &out->end_fn, &out->end_inst, &last, &out->no_call)) {
             return false;
         }
-    } else if (!range_member(s, t->function, out->over, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first) ||
-               !range_member(s, t->function, out->over, str_lit("end"), &out->end_fn, &out->end_inst, &last)) {
+    } else if (!range_member(s, t->function, out->over, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first, &out->no_call) ||
+               !range_member(s, t->function, out->over, str_lit("end"), &out->end_fn, &out->end_inst, &last, &out->no_call)) {
         return false;
     }
     out->iterator = canonical(s, first.type) & ~kQualMask;
@@ -39414,6 +39445,30 @@ static void check_decltype_alias(Sema* s, u32 decl) {
     decl_type(s, decl, 0);
 }
 
+// "decltype(f) a;" where several functions go by the name f: which one is meant is not said. By the tokens.
+static void check_decltype_of_overloads(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Typedef && d.kind != DeclKind::Var && d.kind != DeclKind::Field) || p->lang_c ||
+        (d.flags & (kDeclTemplated | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated))
+        return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr || x->spec_end < x->spec_first + 4 || !tok_is(s, x->spec_end - 1, Tok::RParen) ||
+        tok_at(s, x->spec_end - 2).kind != Tok::Identifier)
+        return;
+    const u32 name = x->spec_end - 2;
+    u32 first = name;
+    while (first > x->spec_first + 2 && tok_is(s, first - 1, Tok::ColonColon) && tok_at(s, first - 2).kind == Tok::Identifier) first -= 2;
+    if (first < x->spec_first + 2 || !tok_is(s, first - 1, Tok::LParen) || kw_at(s, first - 2) != Kw::decltype_ || name >= p->tok_ref.count) return;
+    const u32 ref = p->tok_ref.data[name];
+    if (ref == 0 || p->decls.data[ref].kind != DeclKind::Function || !several_functions(s, ref, name)) return;
+    // (An "enable_if" may leave one of them.)
+    for (u32 other = ref, steps = 0; other != 0 && steps < 256; other = p->decls.data[other].prev_named, ++steps) {
+        if (limited_by_enable_if(s, other)) return;
+    }
+    sema_report(s, name, DiagSeverity::Error, DiagCode::OverloadedNameAlone);
+}
+
 // Whether the name at `tok` may be one that is declared there, "int a", "Bx<int> a{1};", "auto [a]", "enum {a}", and so no use of a
 // pack of that name around it: told by the tokens beside it, some uses with them.
 static bool may_declare_name(Sema* s, u32 tok) {
@@ -42431,6 +42486,12 @@ static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool v
         Why why = Why::None;
         if (!read_qualifier(s, tok, at, env, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) break;
         const Type c = canonical_type(s, type);
+        // ("int::x": what is no class has no members.)
+        if (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::Array || c.kind == TypeKind::LValueRef ||
+            c.kind == TypeKind::RValueRef || c.kind == TypeKind::MemberPointer) {
+            if (!in_pack_expansion(s, name)) sema_report(s, name, DiagSeverity::Error, DiagCode::NoMember);
+            break;
+        }
         if (c.kind != TypeKind::Record || (c.d != 0 && (s->insts.data[c.d].flags & (kInstDependent | kInstRaw))) || p->decls.data[c.a].name == member.ident) break;
         if (never_defined_class(s, type)) {
             sema_report(s, name, DiagSeverity::Error, DiagCode::IncompleteType);
@@ -43837,6 +43898,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         arena_reset_to(arena, mark);
     }
     for (u32 decl : checked.decls) check_decltype_alias(s, decl);
+    for (u32 decl : checked.decls) check_decltype_of_overloads(s, decl);
     for (u32 decl : checked.decls) check_types_accessible(s, decl);
     if (s->options.warnings & (kWarnUnusedVariable | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedParameter | kWarnShadow)) {
         const u64 mark = arena->pos;

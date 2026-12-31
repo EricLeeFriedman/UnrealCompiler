@@ -1596,6 +1596,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AbstractClassObject: return "an object of an abstract class is made";
         case DiagCode::DeletedFunction: return "the function called is deleted";
         case DiagCode::NotCallable: return "a value that is not a function is called";
+        case DiagCode::OverloadedNameAlone: return "the name of an overloaded function does not say which one is meant";
         case DiagCode::ArrowOnObject: return "\"->\" needs a pointer or an object with operator->";
         case DiagCode::NotACondition: return "the value cannot be a condition";
         case DiagCode::ClassNotMade: return "nothing converts the value to the class";

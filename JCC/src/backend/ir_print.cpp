@@ -948,6 +948,8 @@ void put_inst(Writer* w, const Inst& inst, u32 value) {
             put_block(w, inst.b);
             put(w, ", label ");
             put_block(w, inst.type);
+            if (inst.flags & BR_SELDOM_YES) put(w, ", !prof !{!\"branch_weights\", i32 1, i32 2000}");
+            else if (inst.flags & BR_SELDOM_NO) put(w, ", !prof !{!\"branch_weights\", i32 2000, i32 1}");
             break;
         case OP_SWITCH: {
             const u32* x = extra + inst.b;

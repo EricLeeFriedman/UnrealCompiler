@@ -34,7 +34,8 @@
 //     mov eax, r10d; jmp done      more: ..
 //     more: ..                     (after the function) out: mov eax, r10d; jmp done
 //
-// So does what comes back but has a breakpoint in it, as a check that fails does: it is there for what never happens.
+// So does what comes back but has a breakpoint in it, as a check that fails does: it is there for what never happens. And so do,
+// outside loops too, the blocks that the program seldom comes to (BF_COLD).
 // (The end of the function itself: its funclets come after that.)
 //
 // Nothing in the blocks changes, and only bytes are moved here.
@@ -63,6 +64,9 @@ struct Cut {
     u32 from, to;
     u32 label;  // LABEL_BIT | the label of where it is now
     bool returns;  // it goes on to what follows it
+    u32 back;      // and that is this block or label, or 0: where the jump over it goes
+    u8 before;     // the size of the jump, right before it, that is no longer needed, or 0
+    bool asks;     // that is one on a condition: the opposite one takes its place, and goes to where the code is now
 };
 UC_ASSERT_PLAIN_DATA(Cut);
 
@@ -84,6 +88,16 @@ bool is_jcc(const Asm& a, const Fixup& fix) { return is_jump(fix) && a.start[fix
 
 u32 first_fixup(const Fixup* fixups, u32 count, u32 offset) {
     return static_cast<u32>(std::lower_bound(fixups, fixups + count, offset, [](const Fixup& fix, u32 at) { return fix.offset < at; }) - fixups);
+}
+
+// Whether all blocks from `from` up to `to` are ones the program seldom comes to.
+bool is_cold(const FnCg* c, u32 own_blocks, u32 from, u32 to) {
+    const u32* at = std::lower_bound(c->order, c->order + own_blocks, from, [&](u32 block, u32 offset) { return c->block_start[block] < offset; });
+    if (at == c->order + own_blocks || c->block_start[*at] != from) return false;
+    for (; at < c->order + own_blocks && c->block_start[*at] < to; at++) {
+        if (!(c->block_flags[*at] & (BF_COLD | BF_PASSED))) return false;
+    }
+    return true;
 }
 
 bool has_trap(const FnCg* c, u32 from, u32 to) {
@@ -148,13 +162,13 @@ bool find_turn(FnCg* c, const Loop& loop, u32 own_blocks, Turn* t, Array<Cut>* c
             const Fixup& out = a.fixups[ends];
             const u32 goes = place_of(c, out);
             if (ends != n && (ends < t->back || !t->back) && is_jump(out) && !is_jcc(a, out) && out.offset + 4 == to && (goes < t->head || goes >= end)) {
-                cuts->push(Cut{n, from, to, 0, false});
+                cuts->push(Cut{n, from, to, 0, false, 0, JCC_SIZE, true});
                 next = ends + 1;
                 continue;
             }
             // (Not where the jump back is in it, or where it goes on into the last block, which may move.)
-            if (ends < (t->back ? t->back : end_fix) && to != t->last && has_trap(c, from, to)) {
-                cuts->push(Cut{n, from, to, 0, true});
+            if (ends < (t->back ? t->back : end_fix) && to != t->last && (has_trap(c, from, to) || is_cold(c, own_blocks, from, to))) {
+                cuts->push(Cut{n, from, to, 0, true, 0, JCC_SIZE, true});
                 next = ends + 1;
                 continue;
             }
@@ -181,11 +195,48 @@ bool find_turn(FnCg* c, const Loop& loop, u32 own_blocks, Turn* t, Array<Cut>* c
     return t->back || t->split || t->end_cut > t->first_cut;
 }
 
+// Finds the blocks outside the loops of `turns` that the program seldom comes to and that others jump over.
+void find_cold(const FnCg* c, u32 own_blocks, const Turn* turns, u32 turn_count, Array<Cut>* cuts) {
+    const Asm& a = c->a;
+    const auto start = [&](u32 k) { return k < own_blocks ? c->block_start[c->order[k]] : c->body_end; };
+    const auto flags = [&](u32 k) { return c->block_flags[c->order[k]]; };
+    u32 turn = 0, pad = 0;
+    for (u32 k = 1, next = 1; k < own_blocks; k = next) {
+        next = k + 1;
+        if (!(flags(k) & BF_COLD)) continue;
+        while (next < own_blocks && (flags(next) & (BF_COLD | BF_PASSED))) next++;
+        // (The padding of a loop that follows stays before it.)
+        const u32 from = start(k);
+        u32 to = start(next);
+        while (pad < c->pads.count && c->pads[pad].offset < from) pad++;
+        bool has_pad = false;
+        for (u32 p = pad; p < c->pads.count && c->pads[p].offset < to; p++) {
+            if (c->pads[p].offset + c->pads[p].size == to) to = c->pads[p].offset;
+            else has_pad = true;  // (a loop: its padding is of use only where it is)
+        }
+        if (from >= to || has_pad) continue;
+        const u32 fix = first_fixup(a.fixups.data, a.fixups.count, from);
+        if (!fix || !is_jump(a.fixups[fix - 1]) || a.fixups[fix - 1].offset + 4 != from) continue;
+        const Fixup& over = a.fixups[fix - 1];
+        // (A loop that ends with that jump may come to end with another.)
+        while (turn < turn_count && turns[turn].after < over.offset) turn++;
+        if (turn < turn_count && c->pads[turns[turn].pad].offset < to) continue;
+        const bool asks = is_jcc(a, over), goes_over = place_of(c, over) >= to && place_of(c, over) <= start(next);
+        if (asks && !goes_over) continue;
+        const u32 end = first_fixup(a.fixups.data, a.fixups.count, to);
+        const bool returns = !(end > fix && is_jump(a.fixups[end - 1]) && a.fixups[end - 1].offset + 4 == to && !is_jcc(a, a.fixups[end - 1]));
+        cuts->push(Cut{fix - 1, from, to, 0, returns, next < own_blocks ? c->order[next] | JUMP_BIT : c->epilogue | JUMP_BIT, goes_over ? static_cast<u8>(asks ? JCC_SIZE : JMP_SIZE) : u8{0}, asks});
+    }
+}
+
 }  // namespace
 
-void turn_loops(FnCg* c) {
+void place_code(FnCg* c) {
     // (What a structured exception's handler is for is said of all there is between two calls, and a load may be the cause of one.)
-    if (c->eh == EH_SEH || !c->inner_loops.count) return;
+    if (c->eh == EH_SEH) return;
+    bool any_cold = false;
+    for (u32 k = 0; k < c->order_count && !any_cold; k++) any_cold = (c->block_flags[c->order[k]] & BF_COLD) != 0;
+    if (!any_cold && !c->inner_loops.count) return;
     Asm* a = &c->a;
     // (Of the function itself: the loops of funclets stay as they are.)
     const u32 own_blocks = c->parts.count ? c->parts[0].last : c->order_count;
@@ -203,7 +254,9 @@ void turn_loops(FnCg* c) {
         t.pad = pad;
         turns[count++] = t;
     }
-    if (!count) return;
+    const u32 of_turns = cuts.count;
+    if (any_cold) find_cold(c, own_blocks, turns, count, &cuts);
+    if (!count && cuts.count == of_turns) return;
     c->is_turned = true;
 
     const u32 size = asm_at(a), own_size = c->parts.count ? c->parts[0].end : size, fix_count = a->fixups.count, line_count = c->lines.count, label_count = a->labels.count;
@@ -215,7 +268,7 @@ void turn_loops(FnCg* c) {
     if (line_count) memcpy(lines, c->lines.data, u64{line_count} * sizeof(LineEntry));
     a->p = a->start;
     a->fixups.count = c->lines.count = 0;
-    Piece* pieces = push_array<Piece>(c->scratch, u64{count} * 4 + u64{cuts.count} * 2 + 2);
+    Piece* pieces = push_array<Piece>(c->scratch, u64{count} * 4 + u64{cuts.count} * 3 + 2);
     u32 piece_count = 0;
     auto move = [&](u32 from, u32 to) {
         const u32 now = asm_at(a);
@@ -233,23 +286,30 @@ void turn_loops(FnCg* c) {
         for (; line < line_count && lines[line].offset < to; line++) c->lines.push(LineEntry{lines[line].offset - from + now, lines[line].loc});
     };
     auto opposite = [&](u32 jump) { return cond_not(static_cast<Cond>(old[fixups[jump].offset - 1] & 15)); };
-    auto move_without_cuts = [&](const Turn& t, u32 from, u32 to) {
-        for (u32 n = t.first_cut; n < t.end_cut; n++) {
+    auto move_without = [&](u32 first_cut, u32 end_cut, u32 from, u32 to) {
+        for (u32 n = first_cut; n < end_cut; n++) {
             Cut* cut = &cuts[n];
             if (cut->from < from || cut->from >= to) continue;
-            move(from, cut->from - JCC_SIZE);
+            move(from, cut->from - cut->before);
             cut->label = asm_label(a);
-            jcc_to(a, opposite(cut->jump), cut->label);
+            if (cut->asks) jcc_to(a, opposite(cut->jump), cut->label);
             from = cut->to;
         }
         move(from, to);
+    };
+    auto move_without_cuts = [&](const Turn& t, u32 from, u32 to) { move_without(t.first_cut, t.end_cut, from, to); };
+    u32 next_cold = of_turns;
+    auto move_outside = [&](u32 from, u32 to) {
+        const u32 first = next_cold;
+        while (next_cold < cuts.count && cuts[next_cold].from < to) next_cold++;
+        move_without(first, next_cold, from, to);
     };
     u32 done = 0;
     for (u32 n = 0; n < count; n++) {
         const Turn& t = turns[n];
         LoopPad* before = &c->pads[t.pad];
         if (t.split) {
-            move(done, before->offset);
+            move_outside(done, before->offset);
             if (before->size) pieces[piece_count++] = Piece{before->offset, asm_at(a)};
             jmp_to(a, t.head_block);
             before->offset = asm_at(a);
@@ -265,13 +325,13 @@ void turn_loops(FnCg* c) {
             continue;
         }
         if (!t.back) {
-            move(done, t.head);
+            move_outside(done, t.head);
             move_without_cuts(t, t.head, t.after);
             done = t.after;
             continue;
         }
         const u32 after = asm_label(a);
-        move(done, before->offset);
+        move_outside(done, before->offset);
         // (A block with nothing in it that goes on into the loop starts where the padding did.)
         if (before->size) pieces[piece_count++] = Piece{before->offset, asm_at(a)};
         jmp_to(a, fixups[t.back].target & ~JUMP_BIT);
@@ -289,11 +349,11 @@ void turn_loops(FnCg* c) {
         asm_bind(a, after);
         done = t.after;
     }
-    move(done, own_size);
+    move_outside(done, own_size);
     for (Cut& cut : cuts) {
         asm_bind(a, cut.label);
         move(cut.from, cut.to);
-        if (cut.returns) jmp_to(a, fixups[cut.jump].target & ~JUMP_BIT);
+        if (cut.returns) jmp_to(a, (cut.back ? cut.back : fixups[cut.jump].target) & ~JUMP_BIT);
     }
     const u32 own_end = asm_at(a);
     if (own_size < size) move(own_size, size);
@@ -346,6 +406,7 @@ void turn_loops(FnCg* c) {
         call.end = moved(call.end - 1) + 1;
     }
     std::sort(c->eh_calls.data, c->eh_calls.data + c->eh_calls.count, [](const EhCall& x, const EhCall& y) { return x.start < y.start; });
+    std::sort(c->pads.data, c->pads.data + c->pads.count, [](const LoopPad& x, const LoopPad& y) { return x.offset < y.offset; });
     c->epilogue_end = moved(c->epilogue_end - 1) + 1;
     c->body_end = moved(c->body_end);
 }

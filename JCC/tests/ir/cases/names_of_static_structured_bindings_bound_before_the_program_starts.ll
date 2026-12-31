@@ -216,7 +216,7 @@ L0:
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
+  br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
   call void @_Init_thread_header(ptr @"static.141.0.guard")
   %t4 = load atomic i32, ptr @"static.141.0.guard" unordered, align 4
@@ -233,7 +233,7 @@ L3:
   %t8 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t9 = load i32, ptr %t8, align 4
   %t10 = icmp sgt i32 %t7, %t9
-  br i1 %t10, label %L4, label %L6
+  br i1 %t10, label %L4, label %L6, !prof !{!"branch_weights", i32 1, i32 2000}
 L4:
   call void @_Init_thread_header(ptr @"static.141.0.guard0")
   %t11 = load atomic i32, ptr @"static.141.0.guard0" unordered, align 4
@@ -286,7 +286,7 @@ L0:
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
+  br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
   call void @_Init_thread_header(ptr @"static.149.1.guard0")
   %t4 = load atomic i32, ptr @"static.149.1.guard0" unordered, align 4
@@ -515,7 +515,7 @@ L0:
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
+  br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
   call void @_Init_thread_header(ptr @"?$TSS0@?1???$h@$03@@YAHXZ@4HA")
   %t4 = load atomic i32, ptr @"?$TSS0@?1???$h@$03@@YAHXZ@4HA" unordered, align 4
@@ -532,7 +532,7 @@ L3:
   %t8 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t9 = load i32, ptr %t8, align 4
   %t10 = icmp sgt i32 %t7, %t9
-  br i1 %t10, label %L4, label %L6
+  br i1 %t10, label %L4, label %L6, !prof !{!"branch_weights", i32 1, i32 2000}
 L4:
   call void @_Init_thread_header(ptr @"?$S1@?1???$h@$03@@YAHXZ@4UC@@A.guard0")
   %t11 = load atomic i32, ptr @"?$S1@?1???$h@$03@@YAHXZ@4UC@@A.guard0" unordered, align 4
@@ -587,7 +587,7 @@ L0:
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
-  br i1 %t3, label %L1, label %L3
+  br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
   call void @_Init_thread_header(ptr @"?$TSS0@?1???$h@$04@@YAHXZ@4HA")
   %t4 = load atomic i32, ptr @"?$TSS0@?1???$h@$04@@YAHXZ@4HA" unordered, align 4
@@ -604,7 +604,7 @@ L3:
   %t8 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t9 = load i32, ptr %t8, align 4
   %t10 = icmp sgt i32 %t7, %t9
-  br i1 %t10, label %L4, label %L6
+  br i1 %t10, label %L4, label %L6, !prof !{!"branch_weights", i32 1, i32 2000}
 L4:
   call void @_Init_thread_header(ptr @"?$S1@?1???$h@$04@@YAHXZ@4UC@@A.guard0")
   %t11 = load atomic i32, ptr @"?$S1@?1???$h@$04@@YAHXZ@4UC@@A.guard0" unordered, align 4

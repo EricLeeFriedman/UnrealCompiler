@@ -37,7 +37,7 @@ L0:
   %t7 = icmp eq i32 %t6, 1
   %t8 = zext i1 %t7 to i32
   %t9 = icmp ne i32 %t8, 0
-  br i1 %t9, label %L1, label %L2
+  br i1 %t9, label %L1, label %L2, !prof !{!"branch_weights", i32 2000, i32 1}
 L1:
   br label %L3
 L2:

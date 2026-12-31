@@ -25,18 +25,20 @@ defaults:
 
 jobs:
   without:
-    name: Without pass ${{ matrix.pass }}
+    name: With ${{ matrix.flags }}
     runs-on: ubuntu-24.04
     timeout-minutes: 60
     strategy:
       fail-fast: false
       max-parallel: 2
       matrix:
-        # The letters of docs/backend/optimizer.md, "Switching passes off".
-        pass: [i, p, f, r, l, b, u, d, t, w, h, j, s, a, c, m]
+        # The letters of docs/backend/optimizer.md, "Switching passes off", and all of them with branches said to seldom go one
+        # way: what is seldom done is not copied in, and its code is moved to the end of its function.
+        flags: [--no-pass=i, --no-pass=p, --no-pass=f, --no-pass=r, --no-pass=l, --no-pass=b, --no-pass=u, --no-pass=d, --no-pass=t, --no-pass=w,
+                --no-pass=h, --no-pass=j, --no-pass=s, --no-pass=a, --no-pass=c, --no-pass=m, --random-hints]
     env:
       LLVM_VERSION: "20.1.8"
-      JCC_OPT_FLAGS: "--opt-check --no-pass=${{ matrix.pass }}"
+      JCC_OPT_FLAGS: "--opt-check ${{ matrix.flags }}"
     steps:
       - uses: actions/checkout@v4
       - uses: actions/cache@v4
@@ -64,13 +66,14 @@ jobs:
           status=0
           # Two programs that only work with a pass on, and not because of a wrong instruction.
           skip=""
-          case "${{ matrix.pass }}" in
+          case "${{ matrix.flags }}" in
             # stkalign.c compares where the locals of two calls land and asks for -fno-inline, which the suite
             # does not pass: with `l` off, the frame of main, where we inlined them, comes out otherwise.
-            l) skip="--skip stkalign.c --skip McGill/chomp.c" ;;
+            # (With random hints too little is inlined for either.)
+            --no-pass=l | --random-hints) skip="--skip stkalign.c --skip McGill/chomp.c" ;;
             # chomp.c calls scanf in a branch never taken, and jcc-objrun has no scanf: it loads only when
             # that branch is removed, which takes `l` and `b`.
-            b) skip="--skip McGill/chomp.c" ;;
+            --no-pass=b) skip="--skip McGill/chomp.c" ;;
           esac
           for run in "backend-cases clang" "backend-torture clang" "backend-singlesource clang" "backend-singlesource-cxx clang" "backend-torture jcc" "backend-singlesource jcc"; do
             read -r suite ir <<< "$run"
@@ -81,5 +84,5 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: failure()
         with:
-          name: without-pass-${{ matrix.pass }}
+          name: backend-passes${{ matrix.flags }}
           path: "JCC/backend-*.json"

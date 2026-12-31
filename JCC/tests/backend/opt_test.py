@@ -52,6 +52,7 @@ def check(backend, objrun, work, module, is_own):
 
     if not is_own:
         compiled([])
+        compiled(["--random-hints"])
         return wrong
     optimized = os.path.join(work, name[:-3] + ".opt.ll")
     with open(module, encoding="utf-8") as f:
@@ -69,6 +70,7 @@ def check(backend, objrun, work, module, is_own):
             found = f.read().count(bytes.fromhex(code))
         if found != int(count):
             wrong.append(f"{name}: `{code}` is in the object {found} times, not {count}")
+    compiled(["--random-hints"])
     for letter in PASSES:
         compiled(["--no-pass=" + letter])
     for limit in (1, 2, 5, 10, 20):

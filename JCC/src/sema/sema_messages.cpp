@@ -805,6 +805,8 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::VariableArrayExtension: return str_lit("vla-cxx-extension");
         case DiagCode::LibraryRedeclared: return str_lit("incompatible-library-redeclaration");
         case DiagCode::IntegerPrecision: return str_lit("implicit-int-conversion");
+        case DiagCode::SignConversion: return str_lit("sign-conversion");
+        case DiagCode::OldStyleCast: return str_lit("old-style-cast");
         case DiagCode::Shorten64: return str_lit("shorten-64-to-32");
         case DiagCode::IntToFloat: return str_lit("implicit-int-float-conversion");
         case DiagCode::LogicalOfConstant: return str_lit("constant-logical-operand");

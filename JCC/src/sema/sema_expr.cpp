@@ -48619,6 +48619,42 @@ static Checked decls_to_check(Sema* s, Arena* arena) {
     return Checked{decls.slice(), here};
 }
 
+// -Wold-style-cast: "(int)x" as written in C++, wherever it stands, but for "(void)x".
+static void check_old_style_casts(Sema* s) {
+    const Parser* p = s->p;
+    // (The names that are "void" by another name: "typedef void V;".)
+    Array<u32> voids = {};
+    voids.init(&s->scratch);
+    for (u32 d = 1; d < p->decls.count && d < p->syntax.count; ++d) {
+        const Decl& decl = p->decls.data[d];
+        const DeclSyntax& written = p->syntax.data[d];
+        if (decl.kind != DeclKind::Typedef || written.spec_end <= written.spec_first) continue;
+        // ("typedef void V": the specifiers are "typedef void"; "using V = void": "void". A declarator of more than the name is
+        // a pointer or a function.)
+        bool is_void = false;
+        for (u32 tok = written.spec_first; tok < written.spec_end && !is_void; ++tok) is_void = kw_at(s, tok) == Kw::void_;
+        if (is_void && written.decl_end <= written.decl_first + 1u) voids.push(decl.name);
+    }
+    SourceFile in = {};
+    for (u32 n = checks_begin_nodes(s); n < p->nodes.count; ++n) {
+        const Node& node = p->nodes.data[n];
+        if (node.kind != NodeKind::CStyleCast || node.tok + 2u >= p->toks.count) continue;
+        // (Not what a system header writes, its macros included.)
+        const PpToken& at = p->toks.data[node.tok];
+        if (!(at.flags & kPpFileLoc) && (at.loc >= kPpScratchBase || pp_in_system_header(p->pp, at.loc))) continue;
+        const u32 type = node.tok + 1u;
+        if (p->toks.data[type + 1u].kind == Tok::RParen) {
+            if (kw_at(s, type) == Kw::void_) continue;
+            bool named_void = false;
+            for (u32 i = 0; i < voids.count && !named_void; ++i) named_void = p->toks.data[type].kind == Tok::Identifier && p->toks.data[type].ident == voids.data[i];
+            if (named_void) continue;
+        }
+        // (A header's casts are not looked at where only source files are, and must not fill the room for warnings.)
+        if (s->options.source_files_only && !in_source_file(s, node.tok, &in)) continue;
+        sema_report(s, node.tok, DiagSeverity::Warning, DiagCode::OldStyleCast);
+    }
+}
+
 // The class a "class X" or "struct X" is of: its template's declaration if it is one's, and the first of its declarations.
 static u32 tagged_class(const Parser* p, u32 decl) {
     const Decl& d = p->decls.data[decl];
@@ -48953,6 +48989,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         for (u32 decl : checked.decls) check_array_parameters(s, decl);
     }
     if ((s->options.warnings.words[0] & kWarnIgnoredAttributes) && !p->lang_c) check_class_only_declspecs(s);
+    if ((s->options.warnings.words[2] & kThirdOldStyleCast) && !p->lang_c) check_old_style_casts(s);
     if (s->options.warnings.words[2] & kThirdMissingPrototypes) {
         for (u32 decl : checked.decls) check_missing_prototype(s, decl);
     }

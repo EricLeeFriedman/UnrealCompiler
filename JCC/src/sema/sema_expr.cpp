@@ -5295,7 +5295,10 @@ bool param_pack_range(Sema* s, u32 param, u32 inst, u32* first, u32* count, u32*
     QualType type = expr_decl_type(s, fn, inst);
     bool deducing = (type == 0 || is_unresolved(s, type)) && s->deducing_type != 0 && s->deducing_inst == inst &&
                     (s->deducing_fn == fn || function_definition(s, s->deducing_fn, inst) == fn);
-    if (!deducing && (type == 0 || is_unresolved(s, type))) return false;
+    // (Or one whose result its body did not tell: its parameters' types are there all the same, and its body's errors are to be told.)
+    bool parameters_known = !deducing && type != 0 && is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function;
+    for (u32 i = 0; parameters_known && i < canonical_type(s, type).c; ++i) parameters_known = !is_unresolved(s, s->type_lists.data[canonical_type(s, type).b + i]);
+    if (!deducing && !parameters_known && (type == 0 || is_unresolved(s, type))) return false;
     // (The type of a function whose result is being worked out from its body: its parameters are known.)
     const Type ft = deducing ? type_of(s, s->deducing_type) : canonical_type(s, type);
     if (ft.kind != TypeKind::Function) return false;
@@ -10572,6 +10575,7 @@ static void report_no_range(Typer* t, const RangeFor& r) {
     StrId id = {};
     const bool free_begin = strtab_find(&p->pp->session->idents, str_lit("begin"), &id) && sema_name_is_declared(s, id.value) && !sema_name_only_in_classes(s, id.value);
     if (c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || c.kind == TypeKind::MemberPointer) none = !free_begin || r.no_call;
+    if (c.kind == TypeKind::Closure) none = !free_begin || r.no_call;
     // ("extern int a[];": an array whose length is not known has no end.)
     if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete)) none = true;
     // (Or an instance of a class template, one that is complete and depends on nothing.)
@@ -36509,7 +36513,7 @@ static bool range_free(Sema* s, const Expr& over, Str word, u32* fn, u32* inst, 
     // "for (const FActiveGameplayEffect& Effect : &ActiveGameplayEffects)" by the container's
     // friends "begin(const FActiveGameplayEffectsContainer*)" and "end(...)".)
     bool to_class = c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Record;
-    if ((c.kind != TypeKind::Record && c.kind != TypeKind::Enum && !to_class) || !strtab_find(&s->p->pp->session->idents, word, &id)) return false;
+    if ((c.kind != TypeKind::Record && c.kind != TypeKind::Closure && c.kind != TypeKind::Enum && !to_class) || !strtab_find(&s->p->pp->session->idents, word, &id)) return false;
     // (From no function: by argument-dependent lookup only, [stmt.ranged]/1. A "begin" around the loop is not it.)
     OverloadResult r = resolve_call(s, 0, 0, id.value, 0, nullptr, &over, 1, true, nullptr, 0);
     *none = *none || r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate);

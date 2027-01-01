@@ -905,7 +905,8 @@ static bool put_function_address(Mangler* m, const Type& vt, u64 function, u32 m
         if (is_virtual || unknown) {
             u32 slot = 0;
             u32 owner = s->p->scopes.data[fd.scope].owner;
-            if (unknown || !sema_vtable_place(s, member_declaration(s, fn, owner_instance), owner_instance, &table, &slot) || (table != 0 && !fields)) return false;
+            if (unknown || !sema_vtable_place(s, member_declaration(s, fn, owner_instance), owner_instance, &table, &slot) || (table != 0 && !fields))
+                return false;
             // (Its slot may be in the table of a virtual base of the class that declares it.)
             Why why = Why::None;
             const RecordLayout* own = table != 0 ? layout_of(s, owner, owner_instance, &why) : nullptr;

@@ -2876,13 +2876,15 @@ Val member_moved(Emit* e, const Val& v, QualType to, Scalar held) {
     made.scalar = held;
     made.text = v.text;
     const bool function = canonical_type(s, canonical_type(s, to).a).kind == TypeKind::Function;
-    if ((canonical_type(s, canonical_type(s, v.type).a).kind == TypeKind::Function) != function) return fail(e, "a conversion of a pointer to a member of this kind");
+    if ((canonical_type(s, canonical_type(s, v.type).a).kind == TypeKind::Function) != function)
+        return fail(e, "a conversion of a pointer to a member of this kind");
     const QualType from_class = canonical(s, canonical_type(s, v.type).b) & ~kQualMask;
     const QualType to_class = canonical(s, canonical_type(s, to).b) & ~kQualMask;
     if (from_class == to_class) return made;
     u64 offset = 0;
     bool down = false;
-    if (!class_offset(s, to_class, from_class, &offset, &down) || offset > 0x7FFFFFFF) return fail(e, "a pointer to a member of a class that is not a base, as one of this kind");
+    if (!class_offset(s, to_class, from_class, &offset, &down) || offset > 0x7FFFFFFF)
+        return fail(e, "a pointer to a member of a class that is not a base, as one of this kind");
     Why why = Why::None;
     const Type fc = canonical_type(s, from_class);
     const Type tc = canonical_type(s, to_class);
@@ -2911,7 +2913,8 @@ Val member_moved(Emit* e, const Val& v, QualType to, Scalar held) {
     u32 renumbered = 0;
     if (named && to_fields) {
         u32 count = 0;
-        if (whole == nullptr || !collect_vbases(s, from, bases, &count, kMaxVbases, 0)) return fail(e, "a pointer to a member of a class whose layout is not known");
+        if (whole == nullptr || !collect_vbases(s, from, bases, &count, kMaxVbases, 0))
+            return fail(e, "a pointer to a member of a class whose layout is not known");
         for (u32 i = 0; i < count; ++i) {
             u32 old_entry = 0;
             u32 new_entry = 0;
@@ -3057,7 +3060,9 @@ Val convert(Emit* e, Val v, QualType to, bool is_explicit) {
             v.scalar = Scalar{kInt, 32, true};
         }
     }
-    if (e->why == nullptr && v.type != 0 && (v.scalar.kind == kMember || made.scalar.kind == kMember || ((v.scalar.kind == kPair || made.scalar.kind == kPair) && v.text.len != 0 && v.text.data[0] != '%')) &&
+    if (e->why == nullptr && v.type != 0 &&
+        (v.scalar.kind == kMember || made.scalar.kind == kMember ||
+         ((v.scalar.kind == kPair || made.scalar.kind == kPair) && v.text.len != 0 && v.text.data[0] != '%')) &&
         canonical_type(s, to).kind == TypeKind::MemberPointer && canonical_type(s, v.type).kind == TypeKind::MemberPointer) {
         return member_moved(e, v, to, made.scalar);
     }
@@ -8782,7 +8787,8 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     if (!ok) {
         // Not a value known while compiling: zeros, and made the first time the declaration is
         // come to (declare_local), behind a guard.
-        bool number = sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer || sc.kind == kFloat || sc.kind == kVector || sc.kind == kPair || sc.kind == kMember;
+        bool number = sc.kind == kInt || sc.kind == kBool || sc.kind == kPointer || sc.kind == kFloat || sc.kind == kVector || sc.kind == kPair ||
+                      sc.kind == kMember;
         // (An array of plain elements too: filled from its list as a local one is.)
         bool plain_array = c.kind == TypeKind::Array && !(c.flags & kTypeIncomplete) && bytes_type(s, type, 0) && !needs_destruction(s, type, 0);
         // (Or of objects: their constructors run as a local array's do, and those that need
@@ -39768,7 +39774,8 @@ static bool image_member_pointer(Emit* e, ConstImage* image, QualType type, u32 
     Value zero = {};
     Why why = Why::None;
     if (p->nodes.data[inner].kind == NodeKind::Nullptr ||
-        (p->nodes.data[inner].kind == NodeKind::Number && scalar_of(s, body_expr(&e->typer, inner).type).kind == kInt && scalar_node(s, inner, e->typer.env, &zero, &why) && zero.bits == 0)) {
+        (p->nodes.data[inner].kind == NodeKind::Number && scalar_of(s, body_expr(&e->typer, inner).type).kind == kInt &&
+         scalar_node(s, inner, e->typer.env, &zero, &why) && zero.bits == 0)) {
         text = zero_text(s, type, held);
     } else if (!function_address_to(s, inner, e->typer.env, function ? canonical(s, tc.a) & ~kQualMask : 0, &given, 0) || given.type == 0 ||
                canonical_type(s, given.type).kind != TypeKind::MemberPointer || given.reserved != (function ? kArgFunction : kArgMember)) {

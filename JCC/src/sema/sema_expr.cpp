@@ -27995,11 +27995,22 @@ static int scalar_from(Typer* t, const Expr& from, u32 node, QualType to, bool b
         const RecordLayout* layout = layout_of(s, fc.a, fc.d, &why);
         // (A function that reads none of the object's data gives a constant whatever that is: a parameter does.)
         const bool empty = layout != nullptr && (layout->flags & kLayoutEmpty) != 0;
-        if (!any_object_as(s, from.type, number, t->env, &held, !empty) && (node == 0 || !eval_object_as(s, node, t->env, number, &held))) {
-            const Node* n = node != 0 ? &s->p->nodes.data[node] : nullptr;
-            const bool variable = n != nullptr && n->kind == NodeKind::Name && n->ref != 0 && !(canonical(s, from.type) & kQualConst) &&
-                                  (s->p->decls.data[n->ref].kind == DeclKind::Var || s->p->decls.data[n->ref].kind == DeclKind::Param);
-            return variable && !empty ? 0 : -1;
+        if (!any_object_as(s, from.type, number, t->env, &held, !empty)) {
+            // (Nothing is read in a variable that is not constexpr, const or not. What is given may be a reference that a call returns to its
+            // one argument, "std::move(x)".)
+            u32 name = node;
+            for (u32 steps = 0; name != 0 && steps < 8; ++steps) {
+                const Node& n = s->p->nodes.data[name];
+                const bool call = n.kind == NodeKind::Call && from.category != kPrvalue && n.first != 0 && s->p->nodes.data[n.first].next != 0 &&
+                                  s->p->nodes.data[n.first].next == n.last;
+                if (n.kind != NodeKind::Paren && !call) break;
+                name = call ? n.last : n.first;
+            }
+            const u32 object = name != 0 && s->p->nodes.data[name].kind == NodeKind::Name ? s->p->nodes.data[name].ref : 0;
+            const bool variable = object != 0 && ((s->p->decls.data[object].kind == DeclKind::Var && !has_specifier(s, object, Kw::constexpr_)) ||
+                                                  s->p->decls.data[object].kind == DeclKind::Param);
+            if (variable && !empty) return 0;
+            if (node == 0 || !eval_object_as(s, node, t->env, number, &held)) return -1;
         }
         if (tc.kind != TypeKind::Builtin) return -1;
         if (!floating_type(s, number)) return constant_fits(held, tc);
@@ -28327,6 +28338,12 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
             return value_init_valid(t, self);
         // (Nor by one that takes a list.)
         const OverloadResult listed = constructors_for(s, self, nullptr, 0, form == Form::CopyBraces, true, true);
+        if (listed.kind == Overload::Chosen && listed.list_element != 0) {
+            return constructor_usable(s, listed) == 0 || constructor_barred(t, listed) ||
+                           (form == Form::CopyBraces && constructor_is_explicit(s, listed.decl, listed.inst) == 1)
+                       ? 0
+                       : 1;
+        }
         // (One of a base's, inherited, that is deleted here.)
         const bool deleted =
             listed.kind == Overload::Chosen && listed.implicit == kImplicitNone && listed.list_element == 0 && class_value_inits(s, self) == 0;
@@ -28353,7 +28370,13 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         given.values[i] = list_argument(t, node, depth + 1);
         if (!given.values[i].is_list) return -1;
     }
+    s->direct_list = braces && form != Form::CopyBraces;
     OverloadResult r = constructors_for(s, self, given.values, given.count, form == Form::CopyBraces, braces, true);
+    if (form == Form::CopyBraces && r.kind == Overload::None && given.count == 1 && !given.lists &&
+        canonical_type(s, given.values[0].type).kind == TypeKind::Record) {
+        // ("T t = {x};" by "explicit operator T()" of x's class, which clang-cl takes here.)
+        r = constructors_for(s, self, given.values, given.count, false, braces, true);
+    }
     if (form == Form::CopyBraces && copied_list_takes_explicit(s, self, given.values, given.count)) r.kind = Overload::None;
     if (itself && given.values[0].category == kPrvalue && r.list_element == 0) return 1;  // (The object itself: nothing copies it.)
     if (r.kind == Overload::None || constructor_barred(t, r)) return 0;
@@ -28381,6 +28404,8 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     if (r.implicit != kImplicitNone && !itself) {
         // (Of an object of a class derived from it.)
         const Type gc = given.count == 1 && !given.lists ? canonical_type(s, given.values[0].type) : Type{};
+        // (Or what a conversion function of its class returns.)
+        if (r.converter != 0 && r.weighed) return made_by_unusable(t, given.values[0], self) ? 0 : 1;
         const bool copies = (r.implicit == kImplicitCopy || r.implicit == kImplicitMove) && gc.kind == TypeKind::Record &&
                             class_reaches_base(s, gc.a, gc.d, c.a, c.d, false, 0);
         return copies ? class_constructible_from(s, self, given.values[0], true) : -1;
@@ -35948,6 +35973,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
         }
     }
     const u32 pointers_before = s->numbers_to_pointers;
+    s->direct_list = braces && init != 0 && p->nodes.data[init].kind == NodeKind::InitList && !copy_listed(s, p->nodes.data[init].tok);
     OverloadResult made = constructor_of_args(t, type, init, args, argc, copy_init, braces, depth);
     if (nulls_from != 0 && (s->numbers_to_pointers != pointers_before || (made.kind != Overload::Chosen && (made.kind == Overload::None || made.surely_none || made.why == kWhyNoCandidate)))) {
         // (With what is a null pointer constant by its value taken as one: where no argument is a pack, whose elements have no node. In a

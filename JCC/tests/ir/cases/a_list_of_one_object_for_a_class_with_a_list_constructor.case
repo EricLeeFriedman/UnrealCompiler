@@ -1,0 +1,15 @@
+// "{s}" and "{{s}}" for a class with a constructor that takes a std::initializer_list of itself, as a JSON value has.
+namespace std { template <class E> class initializer_list { const E* b; decltype(sizeof(0)) n; public: constexpr decltype(sizeof(0)) size() const { return n; } }; }
+struct T { int id; constexpr T(int i) : id(i) {} constexpr T(const char*) : id(77) {} constexpr T(std::initializer_list<T> l) : id(100 + (int)l.size()) {} constexpr T(const T& o) : id(1000 + o.id) {} };
+struct O { int z = 0; }; struct S { int z = 0; constexpr operator T() const { return T(5); } }; struct I { int z = 0; constexpr operator int() const { return 6; } };
+constexpr int by(T t) { return t.id; } constexpr int cr(const T& t) { return t.id; } struct Agg { T t; };
+template <class S> concept B0 = requires(S s) { by({s}); }; template <class S> concept B1 = requires(S s) { T{s}; }; template <class S> concept B2 = requires(S s) { T({s}); }; template <class S> concept B3 = requires(S s) { T{{s}}; }; template <class S> concept B4 = requires(S s) { cr({s}); }; template <class S> concept B5 = requires(S s) { by({{s}}); }; template <class S> concept B6 = requires(S s) { Agg{{s}}; }; template <class S> concept B7 = requires(S s) { new T{s}; }; template <class S> concept B8 = requires(S s) { by({s, s}); }; template <class S> concept B9 = requires(S s) { T{s, {s, 1}}; };
+#define A(X, n) int u_##n() { return B0<X> + B1<X> * 2 + B2<X> * 4 + B3<X> * 8 + B4<X> * 16 + B5<X> * 32 + B6<X> * 64 + B7<X> * 128 + B8<X> * 256 + B9<X> * 512; }
+A(int, a) A(O, b) A(S, c) A(I, d) A(T, e) A(const char*, f)
+#define V(X, n) int u_v##n##0(X s) { return by({s}); } int u_v##n##1(X s) { return T{s}.id; } int u_v##n##2(X s) { return T({s}).id; } int u_v##n##3(X s) { return T{{s}}.id; } int u_v##n##4(X s) { return cr({s}); } int u_v##n##5(X s) { return by({{s}}); } int u_v##n##6(X s) { return Agg{{s}}.t.id; } int u_v##n##8(X s) { return by({s, s}); } int u_v##n##9(X s) { return T{s, {s, 1}}.id; }
+V(int, a) V(S, c) V(T, e) V(const char*, f)
+int u_vd1(I s) { return T{s}.id; } int u_vd3(I s) { return T{{s}}.id; } int u_vd0(I s) { return by({s}); }
+int run() {
+    unsigned h = 0;
+    return static_cast<int>(h & 0x7fffffff);
+}

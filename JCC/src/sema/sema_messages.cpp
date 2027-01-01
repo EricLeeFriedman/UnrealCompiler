@@ -460,6 +460,12 @@ void put_text(Writer* w, const SemaDiag& diag) {
         else w->text.push(*c);
     }
     if (code == DiagCode::StaticAssertFailed) put_assert_message(w, diag.tok);
+    // (Which class the member was looked for in.)
+    if (code == DiagCode::NoMember && diag.among != 0 && w->p->decls.data[diag.among].name != 0) {
+        put(w, str_lit(" in '"));
+        put(w, strtab_get(&w->p->pp->session->idents, StrId{w->p->decls.data[diag.among].name}));
+        put(w, str_lit("'"));
+    }
     const Str meant = meant_name(w->p, diag, code);
     if (meant.len != 0) {
         put(w, str_lit("; did you mean '"));
@@ -654,6 +660,10 @@ void write_sema_message(Writer* w, const SemaDiag& diag) {
                 put(w, str_lit("not taken: argument "));
                 put_number(w, number);
                 put(w, str_lit(" does not convert to its parameter"));
+                if (diag.unfit[k].len != 0) {
+                    put(w, str_lit(": "));
+                    put(w, diag.unfit[k]);
+                }
                 break;
             case CandidateRefused::Template:
                 if (diag.unmet[k].how == UnmetPart::None) {

@@ -950,7 +950,7 @@ void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u3
             return;
         }
     }
-    SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code), note, detail.len != 0 ? push_str(&s->arena, detail) : Str{}, 0, {}, {}, {}};
+    SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code), note, detail.len != 0 ? push_str(&s->arena, detail) : Str{}, 0, {}, {}, {}, {}};
     // (Of a long chain of asks, the two nearest and the first of all, which is in the code the reader wrote.)
     for (u32 a = severity == DiagSeverity::Error ? s->current_ask : 0, k = 0; a != 0; a = s->asks.data[a - 1].from, ++k) diag.asked[k < 2 ? k : 2] = s->asks.data[a - 1].tok;
     s->diags.push(diag);
@@ -971,8 +971,7 @@ static u64 tag_word(Str text) {
 
 void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType second) { sema_report_types_as(s, tok, DiagSeverity::Error, code, first, second); }
 
-void sema_report_types_as(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, QualType first, QualType second) {
-    if (s->report_muted != 0 || (s->warnings_only != 0 && severity == DiagSeverity::Error)) return;
+Str sema_type_pair(Sema* s, QualType first, QualType second, Str between) {
     char text[512];  // plain-data-ok: filled up to `length`
     u32 length = 0;
     const auto add = [&](Str part) {
@@ -996,12 +995,18 @@ void sema_report_types_as(Sema* s, u32 tok, DiagSeverity severity, DiagCode code
         }
         // (Of a very long name the start.)
         const u64 shown = name.len < 200 ? name.len : 200;
-        if (length != 0) add(code == DiagCode::InvalidOperands ? str_lit(" and ") : str_lit(" to "));
+        if (length != 0) add(between);
         add(str_lit("'"));
         add({name.data, shown});
         add(shown < name.len ? str_lit("...'") : str_lit("'"));
     }
-    sema_report_more(s, tok, severity, code, 0, Str{text, length});
+    return push_str(&s->arena, Str{text, length});
+}
+
+void sema_report_types_as(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, QualType first, QualType second) {
+    if (s->report_muted != 0 || (s->warnings_only != 0 && severity == DiagSeverity::Error)) return;
+    const Str text = sema_type_pair(s, first, second, code == DiagCode::InvalidOperands ? str_lit(" and ") : str_lit(" to "));
+    sema_report_more(s, tok, severity, code, 0, text);
 }
 
 void instance_too_deep(Sema* s, u32 decl) {

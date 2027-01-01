@@ -10265,7 +10265,7 @@ static void report_member_of_non_class(Typer* t, const Node& n, u32 depth) {
     // ("v.Add(1).x" of a function that gives nothing.)
     if (!arrow && c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) number = true;
     if (number || (!arrow && (c.kind == TypeKind::Pointer || c.kind == TypeKind::Array || c.kind == TypeKind::MemberPointer))) {
-        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberOfNonClass);
+        sema_report_types(s, n.tok, DiagCode::MemberOfNonClass, object.type, 0);
     }
 }
 
@@ -11499,6 +11499,7 @@ static void note_candidates(Sema* s, u32 tok, u32 found, u32 inst, const Expr* a
         const Decl& d = p->decls.data[x];
         if (d.tok == 0 || (d.flags & kDeclHidden)) continue;
         u32 why = 0;
+        Str unfit = {};
         if (d.kind == DeclKind::FunctionTemplate) {
             why = static_cast<u32>(CandidateRefused::Template);
             // (Too few arguments or too many for its parameters is why, whatever its template arguments would be.)
@@ -11538,12 +11539,16 @@ static void note_candidates(Sema* s, u32 tok, u32 found, u32 inst, const Expr* a
                 for (u32 k = 0; k < have && k < ft.c; ++k) {
                     if (args[k].is_list || args[k].type == 0 || expr_converts(s, args[k], s->type_lists.data[ft.b + k]) != 0) continue;
                     why = static_cast<u32>(CandidateRefused::Argument) | ((k + 1) << 4);
+                    unfit = sema_type_pair(s, args[k].type, s->type_lists.data[ft.b + k], str_lit(" to "));
                     break;
                 }
                 // (One argument, of a function that has no object to be const and no clause to fail: it is the argument,
                 // a list that makes nothing or a value its reference does not bind to.)
                 const bool free_of_clauses = code == DiagCode::NoMatchingConstructor ? inst == 0 : p->scopes.data[d.scope].kind == ScopeKind::Namespace;
-                if (code != DiagCode::AmbiguousCall && why == static_cast<u32>(CandidateRefused::Other) && argc == 1 && have == 1 && ft.c != 0 && free_of_clauses) why = static_cast<u32>(CandidateRefused::Argument) | (1u << 4);
+                if (code != DiagCode::AmbiguousCall && why == static_cast<u32>(CandidateRefused::Other) && argc == 1 && have == 1 && ft.c != 0 && free_of_clauses) {
+                    why = static_cast<u32>(CandidateRefused::Argument) | (1u << 4);
+                    if (!args[0].is_list && args[0].type != 0) unfit = sema_type_pair(s, args[0].type, s->type_lists.data[ft.b], str_lit(" to "));
+                }
             }
         } else {
             continue;
@@ -11553,6 +11558,7 @@ static void note_candidates(Sema* s, u32 tok, u32 found, u32 inst, const Expr* a
         const UnmetText unmet = d.kind == DeclKind::FunctionTemplate && why == static_cast<u32>(CandidateRefused::Template) ? unmet_of(s, x) : UnmetText{};
         diag = &s->diags.data[s->diags.count - 1];
         diag->unmet[n] = unmet;
+        diag->unfit[n] = unfit;
         diag->considered[n] = d.tok;
         diag->considered_why[n++] = why;
     }
@@ -11573,6 +11579,9 @@ static void note_constructors(Sema* s, u32 tok) {
     if (found == nullptr) return;
     const u32 have = s->refused_argc < kRefusedArgs ? s->refused_argc : kRefusedArgs;
     note_candidates(s, tok, *found, env, s->refused_args, s->refused_argc, have, DiagCode::NoMatchingConstructor);
+    // (Which class it is.)
+    SemaDiag* diag = s->diags.count != 0 ? &s->diags.data[s->diags.count - 1] : nullptr;
+    if (diag != nullptr && diag->tok == tok && diag->code == static_cast<u16>(DiagCode::NoMatchingConstructor) && diag->detail.len == 0) diag->detail = sema_type_pair(s, s->refused_cls, 0, Str{});
 }
 
 // Whether `object` is of a class, known whole, that has no conversion function to a number or a pointer.

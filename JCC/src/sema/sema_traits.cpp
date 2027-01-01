@@ -9131,6 +9131,17 @@ int class_value_inits(Sema* s, QualType cls) {
     return a == Answer::Yes ? 1 : a == Answer::No ? 0 : -1;
 }
 
+// The same in a decltype, which asks for no destructor: of a class whose own is deleted, by its default constructor alone.
+int class_value_inits_unended(Sema* s, QualType cls) {
+    const Type c = type_of(s, canonical(s, cls) & ~kQualMask);
+    u32 facts = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_facts(s, c.a, c.d, &facts, &why, 0) || (facts & kClassDeletedDtor) == 0 ||
+        (facts & (kClassUnknown | kClassReferenceOrConst)) != 0 || ((facts & kClassUserCtor) != 0 && (facts & kClassDefaultCtor) == 0))
+        return class_value_inits(s, cls);
+    return (facts & kClassDeletedDefault) != 0 ? 0 : 1;
+}
+
 // Whether a constructor chosen for "T(a, b)" makes it well-formed, asked from where the class's
 // members may be: 1 where it is one the class declares, public and not deleted, 0 where none
 // takes the arguments or the one chosen is deleted, -1 if not told.

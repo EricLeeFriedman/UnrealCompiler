@@ -28054,6 +28054,9 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         if (class_is_aggregate(s, self) && !class_not_aggregate(s, self)) return aggregate_from(t, self, &in, 0);
         // (By the default constructor where there is one, deleted though it is, [dcl.init.list]/3.5.)
         if (class_has_default_constructor(s, self) && class_value_inits(s, self) == 0) return 0;
+        // (In a decltype, of a class whose destructor is deleted: by its default constructor, as "T()".)
+        if (t->in_decltype && class_has_default_constructor(s, self) && class_value_inits(s, self) < 0 && class_value_inits_unended(s, self) >= 0)
+            return value_init_valid(t, self);
         // (Nor by one that takes a list.)
         const OverloadResult listed = constructors_for(s, self, nullptr, 0, form == Form::CopyBraces, true, true);
         // (One of a base's, inherited, that is deleted here.)
@@ -28444,7 +28447,7 @@ static int list_assignment_valid(Typer* t, const Expr& left, u32 list, u32 depth
 // Whether "T()" of the class `made` is valid here: 1, 0, or -1 where that is not told.
 static int value_init_valid(Typer* t, QualType made) {
     Sema* s = t->s;
-    const int told = class_value_inits(s, made);
+    const int told = t->in_decltype ? class_value_inits_unended(s, made) : class_value_inits(s, made);
     if (told == 0) return 0;
     const OverloadResult r = resolve_constructor(s, canonical(s, made) & ~kQualMask, nullptr, 0, false, false);
     const Decl& by = s->p->decls.data[r.decl];

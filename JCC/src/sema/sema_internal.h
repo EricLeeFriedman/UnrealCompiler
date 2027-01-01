@@ -1938,6 +1938,7 @@ bool converts_itself(Sema* s, QualType cls, const Expr& arg);
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth);
 int class_list_value_inits(Sema* s, QualType cls);
 int class_value_inits(Sema* s, QualType cls);
+int class_value_inits_unended(Sema* s, QualType cls);  // (in a decltype: no destructor is asked for)
 // The first token of the expression at `node`.
 u32 first_token(const Parser* p, u32 node, u32 depth);
 // Whether a conversion function makes the object itself, by returning one of its class: no constructor is called, so the copy or

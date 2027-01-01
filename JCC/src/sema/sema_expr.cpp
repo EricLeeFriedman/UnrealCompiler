@@ -9016,6 +9016,8 @@ static bool may_be_friend(Sema* s, u32 cls, const AccessContext& c) {
             const u32 qualifier = tok_is(s, at - 1, Tok::ColonColon) && tok_at(s, at - 2).kind == Tok::Identifier && tok_at(s, at - 2).reserved == 0 ? at - 2 : 0;
             bool in_qualifier = qualifier == 0 || (p->tok_ref.data[qualifier] != 0 && p->decls.data[p->tok_ref.data[qualifier]].kind != DeclKind::Class);
             for (u32 i = 0; i < c.count; ++i) in_qualifier = in_qualifier || p->decls.data[c.decls[i]].name == tok_at(s, qualifier).ident;
+            // ("friend class X::Base;" written in X: the injected-class-name of a base, which is found as a member of X.)
+            in_qualifier = in_qualifier || (qualifier != 0 && tok_is(s, at + 1, Tok::Semi) && p->decls.data[cls].name == tok_at(s, qualifier).ident);
             const bool a_function = tok_is(s, at + 1, Tok::LParen) && qualifier == 0 && !tok_is(s, at - 1, Tok::ColonColon);
             for (u32 i = 0; i < c.count && in_qualifier; ++i) {
                 const Decl& around = p->decls.data[c.decls[i]];

@@ -3858,14 +3858,32 @@ bool this_is_const(const Typer* t) {
     return copier != 0 && !lambda_is_mutable(t->s, copier) ? true : t->is_const;
 }
 
+// The token after the operand of "sizeof" and its like that begins at `first`: the parentheses, or an unparenthesized operand,
+// "sizeof *p.x[0]" (which "sizeof i + i" does not reach beyond).
+static u32 end_of_operand(Sema* s, u32 first) {
+    const u32 count = s->p->toks.count;
+    u32 t = first;
+    if (tok_is(s, t, Tok::Ellipsis)) ++t;  // ("sizeof...(Ts)")
+    while (t + 1 < count && (tok_is(s, t, Tok::Star) || tok_is(s, t, Tok::Amp) || tok_is(s, t, Tok::Minus) || tok_is(s, t, Tok::Plus) || tok_is(s, t, Tok::Exclaim) || tok_is(s, t, Tok::Tilde) || tok_is(s, t, Tok::PlusPlus) || tok_is(s, t, Tok::MinusMinus))) ++t;
+    if (t >= count) return count;
+    t = tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::LBrace) ? skip_group(s, t, count) : t + 1;
+    while (t + 1 < count) {
+        if (tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::LSquare)) t = skip_group(s, t, count);
+        else if (tok_is(s, t, Tok::Period) || tok_is(s, t, Tok::Arrow) || tok_is(s, t, Tok::ColonColon)) t += 2;
+        else if (tok_is(s, t, Tok::PlusPlus) || tok_is(s, t, Tok::MinusMinus)) ++t;
+        else break;
+    }
+    return t;
+}
+
 // Whether the statement the token stands in may have it unevaluated, "sizeof(a)": some such word comes before it there. Not every
 // place that types an operand of one says that it is unevaluated.
 static bool in_unevaluated_words(Sema* s, u32 tok) {
     for (u32 i = tok; i > 0 && tok - i < 256; --i) {
         if (tok_is(s, i - 1, Tok::Semi) || tok_is(s, i - 1, Tok::LBrace) || tok_is(s, i - 1, Tok::RBrace)) return false;
         const Kw k = kw_at(s, i - 1);
-        if (k == Kw::sizeof_ || k == Kw::alignof_ || k == Kw::decltype_ || k == Kw::noexcept_ || k == Kw::typeid_ || k == Kw::typeof_ || k == Kw::requires_ ||
-            k == Kw::builtin_offsetof) return true;
+        if (k == Kw::requires_ || k == Kw::builtin_offsetof) return true;
+        if ((k == Kw::sizeof_ || k == Kw::alignof_ || k == Kw::decltype_ || k == Kw::noexcept_ || k == Kw::typeid_ || k == Kw::typeof_) && tok < end_of_operand(s, i)) return true;
     }
     return true;
 }

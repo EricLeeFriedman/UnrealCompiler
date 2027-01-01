@@ -1,0 +1,11 @@
+// "count(e)" of an unnamed enum declared in an inline function: one instance for the program, as the
+// function is one, and so is the static variable in it.
+template <class T> int count(T) { static int c; return ++c; }
+inline int use() { enum { A } e = A; return count(e); }
+struct S { int go() { enum { B } e = B; return count(e); } };
+int run() {
+  int a = use() * 10 + use();
+  S s;
+  int b = s.go() * 10 + s.go();
+  return a == 12 && b == 12 ? 0 : 1;
+}

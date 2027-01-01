@@ -1,0 +1,19 @@
+// D is not trivially copyable to clang (its base's assignment template), yet has no assignment to choose, so what holds it is.
+struct C0 {
+    int& m1;
+    template <class W> C0& operator=(W&&);
+};
+struct D : C0 {
+    C0& m0;
+};
+struct C5 {
+    D m1[2];
+};
+struct C6 : D {};
+struct C7 {
+    C0 m;
+};
+
+int run() {
+    return __is_trivially_copyable(C5) * 1000 + __is_trivially_copyable(C6) * 100 + __is_trivially_copyable(D) * 10 + __is_trivially_copyable(C7);
+}

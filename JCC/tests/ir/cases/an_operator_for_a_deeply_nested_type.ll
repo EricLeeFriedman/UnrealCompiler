@@ -22,7 +22,7 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 4 %v36, i8 0, i64 4, i1 false)
   store i32 0, ptr %v36, align 4
   store ptr @"static.37.0", ptr %v38, align 8
-  store i32 300, ptr @"static.37.0", align 4
+  store i32 300, ptr @"static.37.0", align 1
   %t0 = load ptr, ptr %v38, align 8
   %t1 = call i32 @"?use@@YAHAEAUAr@N@@AEAU?$W@U?$W@U?$W@U?$W@U?$W@U?$W@U?$W@U?$W@U?$W@U?$W@U?$W@U?$W@U?$W@U?$W@U?$W@U?$W@U?$W@U?$W@U?$W@U?$W@ULeaf@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@Z"(ptr %v36, ptr %t0)
   ret i32 %t1

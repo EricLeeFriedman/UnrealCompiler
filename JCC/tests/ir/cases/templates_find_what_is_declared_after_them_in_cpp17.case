@@ -1,0 +1,52 @@
+// Before C++20 the body of a template is read at the end of the file, as clang-cl does: it finds what is declared after it, and the better function that is. Not a constexpr function's, one whose result is deduced, or an explicit specialization's.
+int f(long) { return 1; }
+namespace n { int h(long) { return 1; } struct S {}; int operator+(S, long) { return 1; } }
+template <class T> int function(T) { return f(1) * 10 + n::h(1); }
+template <class T> int operators(T) { n::S s; return s + 1; }
+template <class T> int only_later(T) { Late l{3}; return l.a + variable + later<T>(1) + Kind::k + sizeof(Box<T>); }
+template <class T> struct X {
+    T t;
+    X(T x) : t(x + f(1)) {}
+    int member() { return f(1); }
+    int outside();
+    template <class U> int both(U);
+    struct In { int inside() { return f(1); } };
+};
+template <class T> int X<T>::outside() { return f(1) + 10; }
+template <class T> template <class U> int X<T>::both(U) { return f(1) + 20; }
+template <> int X<char>::outside() { return f(1) + 30; }
+template <class T> struct Y { int m() { return f(1); } };
+template <> struct Y<int> { int m() { return f(1); } };
+template <class T> auto deduced(T) { return f(1); }
+template <class T> constexpr int constant(T) { return sizeof(n::h(1)) + (true ? 1 : f(1)); }
+template <class T> auto written(T) -> int { return f(1); }
+template <class T> int lambda(T t) { auto l = [&](auto x) { return f(1) + x + t; }; return l(1); }
+template <class T> int local(T) { struct L { int m() { return f(1); } }; return L().m(); }
+struct Late { int a; };
+int variable = 5;
+enum class Dummy {};
+struct Kind { enum { k = 3 }; };
+template <class T> struct Box { T t[3]; };
+template <class T> int later(int) { return 7; }
+int f(int) { return 2; }
+namespace n { int h(int) { return 2; } int operator+(S, int) { return 2; } }
+int c_function() { return function(1); }
+int c_operators() { return operators(1); }
+int c_only_later() { return only_later('c'); }
+int c_members() { X<int> x(3); return x.t * 1000 + x.member() * 100 + x.outside(); }
+int c_members_outside() { return X<int>(0).both(1) + X<int>::In().inside() * 100; }
+int c_specializations() { return X<char>(1).outside() * 100 + Y<char>().m() * 10 + Y<int>().m(); }
+int c_at_once() { return deduced(1) * 100 + constant(1) * 10 + written(1); }
+int c_inside() { return lambda(1) * 10 + local(1); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_function());
+    h = h * 31 + static_cast<unsigned>(c_operators());
+    h = h * 31 + static_cast<unsigned>(c_only_later());
+    h = h * 31 + static_cast<unsigned>(c_members());
+    h = h * 31 + static_cast<unsigned>(c_members_outside());
+    h = h * 31 + static_cast<unsigned>(c_specializations());
+    h = h * 31 + static_cast<unsigned>(c_at_once());
+    h = h * 31 + static_cast<unsigned>(c_inside());
+    return static_cast<int>(h & 0x7fffffff);
+}

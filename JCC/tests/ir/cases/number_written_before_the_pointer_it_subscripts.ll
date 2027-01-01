@@ -102,10 +102,9 @@ L0:
 define dso_local i32 @"?u_h@@YAHXZ"() {
 L0:
   %v82 = alloca i32, align 4
-  %t0 = call i32 @"?f7@@YAHXZ"()
-  store i32 %t0, ptr %v82, align 4
-  %t1 = load i32, ptr %v82, align 4
-  ret i32 %t1
+  store i32 218, ptr %v82, align 4
+  %t0 = load i32, ptr %v82, align 4
+  ret i32 %t0
 }
 
 define dso_local i32 @"?w_h@@YAHXZ"() {
@@ -159,10 +158,9 @@ L0:
 define dso_local i32 @"?u_m@@YAHXZ"() {
 L0:
   %v94 = alloca i32, align 4
-  %t0 = call i32 @"?f12@@YAHXZ"()
-  store i32 %t0, ptr %v94, align 4
-  %t1 = load i32, ptr %v94, align 4
-  ret i32 %t1
+  store i32 37, ptr %v94, align 4
+  %t0 = load i32, ptr %v94, align 4
+  ret i32 %t0
 }
 
 define dso_local i32 @"?w_m@@YAHXZ"() {
@@ -202,10 +200,9 @@ L0:
 define dso_local i32 @"?c_p@@YAHXZ"() {
 L0:
   %v111 = alloca i32, align 4
-  %t0 = call i32 @"?f15@@YAHXZ"()
-  store i32 %t0, ptr %v111, align 4
-  %t1 = load i32, ptr %v111, align 4
-  ret i32 %t1
+  store i32 8058, ptr %v111, align 4
+  %t0 = load i32, ptr %v111, align 4
+  ret i32 %t0
 }
 
 define dso_local i32 @"?w_p@@YAHXZ"() {

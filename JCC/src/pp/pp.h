@@ -193,6 +193,13 @@ enum : u32 {
     kPpNoPasteError = 64,       // -Wno-invalid-token-paste: a "##" that makes no token is no error
 };
 
+// When the body of a template is read.
+enum : u8 {
+    kTemplatesAsOfLanguage = 0,  // at the end of the file before C++20, as clang-cl does, and from then on where it is written
+    kTemplatesAtOnce = 1,        // where it is written: /permissive-, /Zc:twoPhase
+    kTemplatesAtEnd = 2,         // at the end of the file: /permissive, /Zc:twoPhase-
+};
+
 struct PpOptions {
     u32 warnings;  // the kPpWarn bits of the warnings that are on
     Str cwd;                     // absolute; relative paths below are relative to it
@@ -211,6 +218,7 @@ struct PpOptions {
                                  //   0: all of them
     bool lang_c;                 // the translation unit is C (a .c file, /TC), not C++: C17 with
                                  //   clang's GNU and Microsoft extensions
+    u8 templates;                // when the body of a template is read, one of kTemplates...: Parser::templates_at_end
 };
 UC_ASSERT_PLAIN_DATA(PpOptions);
 
@@ -221,6 +229,7 @@ bool pp_is_c23(const PpOptions& options);
 // Whether the translation unit is C++17 or earlier: C++, and the "#define _MSVC_LANG" of its predefines gives less than 202002. (Not
 // __cplusplus, which is 199711 in every C++ unless /Zc:__cplusplus is given. With neither it is C++20.)
 bool pp_before_cxx20(const PpOptions& options);
+bool pp_has_char8_t(const PpOptions& options);  // __cpp_char8_t is predefined: C++20, or /Zc:char8_t
 bool pp_is_cxx23(const PpOptions& options);  // C++23 or later
 bool pp_is_cxx26(const PpOptions& options);
 

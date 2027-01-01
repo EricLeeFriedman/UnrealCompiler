@@ -3,6 +3,7 @@
 
 #include "base/array.h"
 #include "base/os.h"
+#include "pp/pp.h"
 
 #include <cstring>
 
@@ -429,6 +430,12 @@ CcCompile cc_read(Arena* arena, Slice<Str> args) {
         if (a.len > 2 && a.data[0] == '-' && a.data[1] == 'W') cc_warning_flag(&cc, a);
         // (clang-cl's levels: /W1 to /W3 are -Wall, /W4 adds -Wextra, /Wall is -Weverything.)
         if (is(a, "/W1") || is(a, "-W1") || is(a, "/W2") || is(a, "-W2") || is(a, "/W3") || is(a, "-W3")) cc_warning_flag(&cc, str_lit("-Wall"));
+        // (The last of them counts.)
+        if (is(a, "/permissive-") || is(a, "-permissive-") || is(a, "/Zc:twoPhase") || is(a, "-Zc:twoPhase") ||
+            is(a, "-fno-delayed-template-parsing"))
+            cc.templates = kTemplatesAtOnce;
+        if (is(a, "/permissive") || is(a, "-permissive") || is(a, "/Zc:twoPhase-") || is(a, "-Zc:twoPhase-") || is(a, "-fdelayed-template-parsing"))
+            cc.templates = kTemplatesAtEnd;
         if (is(a, "/W4") || is(a, "-W4")) {
             cc_warning_flag(&cc, str_lit("-Wall"));
             cc_warning_flag(&cc, str_lit("-Wextra"));

@@ -1,0 +1,22 @@
+// Which operator delete "delete" calls, and what that is told: the object in a virtual base, the alignment, the size of one element.
+typedef decltype(sizeof 0) size_t;
+namespace std { enum class align_val_t : size_t {}; struct destroying_delete_t {}; }
+inline unsigned seen = 1;
+inline void* got(unsigned k, size_t n) { alignas(64) static char all[8192]; static size_t used = 0; used += 512; seen = seen * 31 + k * 1000 + static_cast<unsigned>(n); return all + used % 4096; }
+inline void gone(unsigned k, size_t n = 0, size_t a = 0) { seen = seen * 31 + k * 1000 + static_cast<unsigned>(n + a * 100); }
+struct Rows { int a; static void* operator new[](size_t n) { return got(1, n); } static void operator delete[](void*, size_t n) { gone(2, n); } };
+struct Destroyed { int a = 5; static void* operator new(size_t n) { return got(3, n); } static void operator delete(Destroyed* p, std::destroying_delete_t) { gone(4, static_cast<size_t>(p->a)); } virtual ~Destroyed() {} };
+struct Derived : virtual Destroyed { int b = 6; };
+struct Several { int a; static void* operator new(size_t n) { return got(5, n); } static void operator delete(void*, size_t) { gone(6); } static void operator delete(void*) { gone(7); } static void operator delete(void*, std::align_val_t) { gone(8); } };
+struct alignas(64) Apart { int a; static void* operator new(size_t n) { return got(9, n); } static void operator delete(void*, size_t) { gone(10); } static void operator delete(void*, size_t n, std::align_val_t a) { gone(11, n, static_cast<size_t>(a)); } };
+struct Dies { int a; virtual ~Dies() {} };
+struct alignas(32) Wide { int a; virtual ~Wide() {} };
+void whole(Dies* p, Wide* q, Rows* r) { ::delete p; ::delete q; ::delete[] r; }
+int run() {
+    Rows(*rows)[3] = new Rows[2][3];
+    delete[] rows;
+    delete new Derived;
+    delete new Several;
+    delete new Apart;
+    return static_cast<int>(seen & 0x7fffffff);
+}

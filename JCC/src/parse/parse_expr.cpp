@@ -1013,6 +1013,7 @@ bool parse_new(Parser* p) {
     u32 saved = nest_begin(p);
     bool ok = true;
     bool typed = false;
+    bool left_out = false;  // the array's first bound, "new int[]{...}", "new int[][2]{...}": the initializer gives it
     if (at(p, Tok::LParen)) {
         if (paren_holds_type(p)) {
             bump(p);
@@ -1056,9 +1057,10 @@ bool parse_new(Parser* p) {
         if (ok) {
             node_add(p, made, node_type(p, first));
             node_add(p, made, d.first_bound);
+            left_out = d.bound_seen && d.first_bound == 0;
         }
     }
-    if (ok && !typed && p->tentative == 0 && p->pos >= 2 && p->toks.data[p->pos - 1].kind == Tok::RSquare && p->toks.data[p->pos - 2].kind == Tok::LSquare && !at(p, Tok::LParen) && !at(p, Tok::LBrace))
+    if (ok && left_out && p->tentative == 0 && !at(p, Tok::LParen) && !at(p, Tok::LBrace))
         fail(p, "an array made by 'new' needs a size or an initializer");  // (and read on)
     if (ok) {
         if (at(p, Tok::LParen)) {
@@ -1506,12 +1508,19 @@ bool parse_primary(Parser* p) {
             // ("K = Pair{a, b}" where nothing seen is named Pair, a base that is not followed here may have it: only a type is
             // followed by a brace. Not after "requires" or in a clause of several: the function's body.)
             const Tok before = first != 0 ? p->toks.data[first - 1].kind : Tok::Semi;
-            const bool named_by_base = n.decl == 0 && (n.kind == NameKind::Unknown || n.kind == NameKind::Dependent) && n.name_tok == first && at(p, Tok::LBrace) && in_class_scope(p) && may_name_unseen_member(p, n) &&
-                                       before != Tok::AmpAmp && before != Tok::PipePipe && kw_of(p->toks.data[first != 0 ? first - 1 : 0]) != Kw::requires_;
+            // (Nor is it known what a class template's member type has, "Id<A>::type::B{1}".)
+            const bool of_member_type = n.name_tok >= first + 5 && p->toks.data[n.name_tok - 1].kind == Tok::ColonColon &&
+                                        p->toks.data[n.name_tok - 2].kind == Tok::Identifier &&
+                                        p->toks.data[n.name_tok - 3].kind == Tok::ColonColon && !(n.flags & kNameIsDestructor) && !p->lang_c;
+            const bool unseen_type = n.decl == 0 && (n.kind == NameKind::Unknown || n.kind == NameKind::Dependent) && at(p, Tok::LBrace) &&
+                                     (n.name_tok == first ? in_class_scope(p) && may_name_unseen_member(p, n) : of_member_type) &&
+                                     before != Tok::AmpAmp && before != Tok::PipePipe &&
+                                     kw_of(p->toks.data[first != 0 ? first - 1 : 0]) != Kw::requires_;
             // ("return T;" or "x = T;" with T a typedef: C makes no value of a type by naming it. Said only there: builtins are given types.)
             if (p->lang_c && p->tentative == 0 && at(p, Tok::Semi) && (before == Tok::Equal || kw_of(p->toks.data[first != 0 ? first - 1 : 0]) == Kw::return_) &&
                 (n.kind == NameKind::Type || (n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef))) fail(p, "a type name cannot be used as an expression");  // (and read on)
-            if (n.kind == NameKind::Type || named_by_base || (at(p, Tok::LParen) && type_of_base(p, n)) || (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
+            if (n.kind == NameKind::Type || unseen_type || (at(p, Tok::LParen) && type_of_base(p, n)) ||
+                (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
                 return parse_functional_cast_tail(p, node_type(p, first));
             }
             if ((n.flags & kNameIsDestructor) && n.name_tok >= first + 3 && p->toks.data[n.name_tok - 2].kind == Tok::ColonColon && at(p, Tok::LParen)) {
@@ -1966,8 +1975,14 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 p->node = 0;
                 // ("s[]" gives no argument to an "operator[]" before C++23, which first lets it take none.)
                 if (at(p, Tok::RSquare) && !p->cxx23 && !p->lang_c && p->tentative == 0) fail(p, "expected an expression between '[' and ']'");  // (and read on)
-                bool ok = at(p, Tok::RSquare) || parse_expression_list(p, Tok::RSquare);
-                if (ok && p->toks.data[p->pos - 1].kind != Tok::RSquare) ok = expect(p, Tok::RSquare, "expected ']'");
+                // (Before C++23 a comma there is the operator, "c[1, 2]": one argument.)
+                bool ok = true;
+                if (p->cxx23 || at(p, Tok::RSquare) || at(p, Tok::LBrace)) {
+                    ok = at(p, Tok::RSquare) || parse_expression_list(p, Tok::RSquare);
+                    if (ok && p->toks.data[p->pos - 1].kind != Tok::RSquare) ok = expect(p, Tok::RSquare, "expected ']'");
+                } else {
+                    ok = parse_expression(p) && expect(p, Tok::RSquare, "expected ']'");
+                }
                 nest_end(p, saved);
                 if (!ok) return false;
                 node_add(p, made, p->node);

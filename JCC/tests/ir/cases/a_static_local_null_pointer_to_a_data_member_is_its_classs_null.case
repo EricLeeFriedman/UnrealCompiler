@@ -1,0 +1,13 @@
+struct Plain { int a; int b; };
+struct Poly { int a; virtual void f() {} };  // plain-data-ok: what is tested
+
+int run() {
+    static int Plain::* s = nullptr;
+    static int Plain::* t{};
+    static int Plain::* u = &Plain::b;
+    static int Poly::* v = static_cast<int Poly::*>(nullptr);
+    static constexpr int Poly::* w = static_cast<int Poly::*>(nullptr);
+    static int Poly::* x = 0;
+    static int Plain::* const y(nullptr);
+    return (s == nullptr) + 2 * (t == nullptr) + 4 * (u != nullptr) + 8 * (v == nullptr) + 16 * (w == nullptr) + 32 * (x == nullptr) + 64 * (y == nullptr);
+}

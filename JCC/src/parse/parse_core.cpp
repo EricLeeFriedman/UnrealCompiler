@@ -58,7 +58,7 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
     for (const Spelling& s : kSpellings) {
         switch (s.kw) {
             case Kw::concept_: case Kw::requires_: case Kw::consteval_: case Kw::constinit_: case Kw::co_await_:
-            case Kw::co_return_: case Kw::co_yield_:
+            case Kw::co_return_: case Kw::co_yield_: case Kw::char8_t_:
                 if (s.text[0] != '_') table->cxx17_kw_of[strtab_intern(idents, str_from_cstr(s.text)).value] = 0;
                 break;
             default: break;
@@ -404,6 +404,7 @@ void take_tokens(Parser* p, u32 from) {
     bool in_pragma = false;
     u32 pragma_first = 0;
     u32 call = p->pp_calls;
+    const bool has_char8_t = p->before_cxx20 && pp_has_char8_t(pp->options);
     for (u32 i = from; i < pp->out.count; ++i) {
         const PpToken& token = pp->out.data[i];
         if (call < pp->calls.count && pp->calls.data[call].tok == i) {
@@ -448,8 +449,13 @@ void take_tokens(Parser* p, u32 from) {
                 // (Before C++20 its words are names where one can stand, "int requires;", "concept + 1". Before a name, a brace
                 // or a parenthesis they are still read as the keywords, so that what is written with them then gets its error.)
                 if (p->before_cxx20 && keywords->cxx17_kw_of[t.ident] != t.reserved) {
-                    const Tok next = i + 1 < pp->out.count ? pp->out.data[i + 1].kind : Tok::Eof;
-                    if (next != Tok::Identifier && next != Tok::LBrace && next != Tok::LParen) t.reserved = 0;
+                    // ("char8_t" is a name whatever follows it, "typedef char char8_t;", unless /Zc:char8_t makes the type.)
+                    if (t.reserved == static_cast<u8>(Kw::char8_t_)) {
+                        if (!has_char8_t) t.reserved = 0;
+                    } else {
+                        const Tok next = i + 1 < pp->out.count ? pp->out.data[i + 1].kind : Tok::Eof;
+                        if (next != Tok::Identifier && next != Tok::LBrace && next != Tok::LParen) t.reserved = 0;
+                    }
                 }
             }
         }
@@ -531,6 +537,8 @@ void parser_begin(Parser* p, Pp* pp) {
     p->lang_c = pp->options.lang_c;
     p->c23 = pp_is_c23(pp->options);
     p->before_cxx20 = pp_before_cxx20(pp->options);
+    p->templates_at_end =
+        !p->lang_c && (pp->options.templates == kTemplatesAtEnd || (pp->options.templates == kTemplatesAsOfLanguage && p->before_cxx20));
     p->cxx23 = pp_is_cxx23(pp->options);
     p->cxx26 = pp_is_cxx26(pp->options);
     p->c_linkage = p->lang_c ? 1 : 0;
@@ -561,6 +569,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->name_scopes.init(&p->arena);
     p->template_names.init(&p->arena, 1 << 12);
     p->deferred.init(&p->arena);
+    p->at_end.init(&p->arena);
     p->heads.init(&p->arena);
     p->split_log.init(&p->arena);
     p->closer_log.init(&p->arena);
@@ -659,6 +668,19 @@ static u32 token_use_loc(const Parser* p, u32 tok) {
     return call != nullptr ? call->loc : p->toks.data[tok].loc;
 }
 
+u32 parse_names_until(const Parser* p, u32 tok) {
+    // The last of those bodies that starts at the token or before it.
+    u32 low = 0, high = p->at_end.count;
+    while (low < high) {
+        const u32 mid = (low + high) / 2;
+        if (p->at_end.data[mid].tok <= tok)
+            low = mid + 1;
+        else
+            high = mid;
+    }
+    return low != 0 && tok < p->at_end.data[low - 1].end ? p->toks.count : tok;
+}
+
 bool parse_name_still_unfound(Parser* p, const UnfoundName& at) {
     if (p->tok_ref.data[at.tok] != 0) return false;
     // (In "enum class A::E { x = Y };" what A declares is found by semantic analysis.)
@@ -673,13 +695,16 @@ bool parse_name_still_unfound(Parser* p, const UnfoundName& at) {
         // ("B b; struct B {};": a type of a namespace, declared only further on, or only where it is not looked for, "template <class T> struct S {}; T v;".)
         if (found == 0) return true;
         const Decl& t = p->decls.data[found];
-        return (t.kind == DeclKind::Class || t.kind == DeclKind::ClassTemplate || t.kind == DeclKind::Typedef || t.kind == DeclKind::Enum || t.kind == DeclKind::AliasTemplate) &&
-               p->scopes.data[t.scope].kind == ScopeKind::Namespace && t.tok > at.tok && !(t.flags & (kDeclHidden | kDeclFriend));
+        return (t.kind == DeclKind::Class || t.kind == DeclKind::ClassTemplate || t.kind == DeclKind::Typedef || t.kind == DeclKind::Enum ||
+                t.kind == DeclKind::AliasTemplate) &&
+               p->scopes.data[t.scope].kind == ScopeKind::Namespace && t.tok > parse_names_until(p, at.tok) &&
+               !(t.flags & (kDeclHidden | kDeclFriend));
     }
     if (found == 0) return true;
     // (A variable or an enumerator of a namespace that is declared after it is used; of a class, a member function sees what comes later.)
     const Decl& d = p->decls.data[found];
-    return (d.kind == DeclKind::Var || d.kind == DeclKind::Enumerator) && p->scopes.data[d.scope].kind == ScopeKind::Namespace && d.tok > at.tok && !(d.flags & kDeclHidden);
+    return (d.kind == DeclKind::Var || d.kind == DeclKind::Enumerator) && p->scopes.data[d.scope].kind == ScopeKind::Namespace &&
+           d.tok > parse_names_until(p, at.tok) && !(d.flags & kDeclHidden);
 }
 
 bool parse_token_is_argument(const Parser* p, u32 tok) {

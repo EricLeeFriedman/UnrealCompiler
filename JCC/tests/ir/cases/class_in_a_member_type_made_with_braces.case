@@ -1,0 +1,36 @@
+// What a class template's member type has, made with braces outside a template: 'Id<A>::type::B{1}'. Not where a requires-clause ends and the body begins.
+template <class T> struct Id { using type = T; };
+template <class T> struct X { struct In { int t; int n() { return t; } }; };
+struct Y { struct In { int t; int n() { return t; } }; };
+int f(int a) { return a + 1; }
+int c_a() { return f(Id<Y>::type::In{1}.n()); }
+int c_b() { return f(Id<X<int>>::type::In{1}.n()); }
+int c_c() { return Id<X<int>>::type::In{1}.n(); }
+int c_d() { using A = X<int>; return f(A::In{1}.n()); }
+int c_e() { return f(X<int>::In{1}.n()); }
+int c_g() { return f(Id<X<int>>::type::In().n()); }
+int c_h() { return Id<X<int>>::type::In{1}.n() + 1; }
+template <class T> struct Q { template <class U> struct R { U u; }; };
+template <class T> int t1(T) { return Id<Y>::type::In{2}.n() + typename Id<T>::type::In{3}.n(); }
+int c_i() { return t1(Y()); }
+template <class T> struct Cv { static constexpr bool value = true; struct type { static constexpr bool v = true; }; };
+template <class T> requires Id<Cv<T>>::type::value int r1(T) { return 1; }
+template <class T> struct RR { int m() requires Id<Cv<T>>::type::value { return 2; } int k() requires (sizeof(T) == 4) && Id<Cv<T>>::type::value { return 3; } int j() requires (sizeof(T) == 4 || Id<Cv<T>>::type::value) { return 3; } };
+int c_j() { RR<int> r; return r1(1) + r.m() + r.k() + r.j(); }
+int c_k() { auto l = [](auto x) requires Id<Cv<int>>::type::value { return 1; }; return l(1); }
+int c_l() { int z = Id<Y>::type::In{}.t; for (int i : Id<X<int>>::type::In{}.n() ? "ab" : "cd") z += i; return z; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_g());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    h = h * 31 + static_cast<unsigned>(c_i());
+    h = h * 31 + static_cast<unsigned>(c_j());
+    h = h * 31 + static_cast<unsigned>(c_k());
+    h = h * 31 + static_cast<unsigned>(c_l());
+    return static_cast<int>(h & 0x7fffffff);
+}

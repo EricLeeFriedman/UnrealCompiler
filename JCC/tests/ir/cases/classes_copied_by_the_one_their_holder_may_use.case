@@ -1,0 +1,19 @@
+// Which of a member's copy constructors counts: C(C&) where its holder is copied from an object that is not const, and only if the holder may use it.
+struct Plain { int v; Plain(int n) : v(n) {} Plain(Plain&) = default; protected: Plain(const Plain&) = default; };
+struct HoldsPlain { Plain m; HoldsPlain(int n) : m(n) {} HoldsPlain(HoldsPlain&) = default; HoldsPlain(HoldsPlain&&) = delete; };
+struct Implicit { Plain m; };
+struct OnlyPlain { short v; OnlyPlain(OnlyPlain&) = default; };
+struct HidesPlain { char v; protected: HidesPlain(HidesPlain&) = default; public: HidesPlain(const HidesPlain&) = default; };
+struct Both { int v; OnlyPlain m0; HidesPlain m1; };
+struct Friendly { char v; private: Friendly(Friendly&) = default; friend struct HoldsFriendly; public: Friendly(const Friendly&) = default; };
+struct HoldsFriendly { int v; OnlyPlain m0; Friendly m1; };
+struct Alone { HidesPlain m; Alone(Alone&) = default; Alone(const Alone&) = default; };
+int u_in_register(int a, HoldsPlain x, int b) { return x.m.v + a + b; }
+int u_by_address(int a, Implicit x, int b) { return x.m.v + a + b; }
+int u_both(int a, Both x, int b) { return x.v + a + b; }
+int u_friend(int a, HoldsFriendly x, int b) { return x.v + a + b; }
+int u_const_one(int a, Alone x, int b) { return a + b; }
+int run() {
+    unsigned h = 0;
+    return static_cast<int>(h & 0x7fffffff);
+}

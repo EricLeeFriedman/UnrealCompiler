@@ -1,0 +1,44 @@
+// A function's type with a parameter of type void is none, "void (*)(T)" of a T that is void: the template is left out.
+template <class T> struct Fn { using type = void (*)(T); };
+template <class T> using A1 = void (*)(T);
+template <class T> using A2 = void(T);
+template <class T> using A3 = int (*)(int, T);
+template <class... T> using A4 = int (*)(T...);
+template <class T> struct Q { static int f(void (*)(T)) { return 1; } };
+struct W {
+ template <class T> static int a(void (*)(T)) { return 1; } template <class T> static int a(...) { return 2; }
+ template <class T, class = void (*)(T)> static int b(int) { return 1; } template <class T> static int b(...) { return 2; }
+ template <class T, class = A1<T>> static int c(int) { return 1; } template <class T> static int c(...) { return 2; }
+ template <class T, class = A2<T>> static int d(int) { return 1; } template <class T> static int d(...) { return 2; }
+ template <class T, class = A3<T>> static int e(int) { return 1; } template <class T> static int e(...) { return 2; }
+ template <class T, class = A4<T>> static int f(int) { return 1; } template <class T> static int f(...) { return 2; }
+ template <class T, class = decltype(static_cast<void (*)(T)>(nullptr))> static int g(int) { return 1; } template <class T> static int g(...) { return 2; }
+ template <class T, class = void (W::*)(T) const> static int h(int) { return 1; } template <class T> static int h(...) { return 2; }
+ template <class T> static auto i(int) -> void (*)(T) { return 0; } template <class T> static int i(...) { return 2; }
+};
+int c_0() { return W::a<void>(nullptr); } int c_1() { return W::b<void>(0); } int c_2() { return W::c<void>(0); } int c_3() { return W::d<void>(0); } int c_4() { return W::e<void>(0); }
+int c_5() { return W::f<void>(0); } int c_6() { return W::g<void>(0); } int c_7() { return W::h<void>(0); } int c_8() { return sizeof(W::i<void>(0)); }
+int c_9() { return W::a<const void>(nullptr); } int c_10() { return W::a<int>(nullptr); } int c_11() { return W::a<int&>(nullptr); } int c_12() { return W::a<int[3]>(nullptr); } int c_13() { return W::a<void()>(nullptr); }
+template <class T> concept K0 = requires { typename A1<T>; }; template <class T> concept K1 = requires (void (*p)(T)) { p; }; template <class T> concept K2 = requires { new (void (*)(T)); };
+int c_14() { return K0<void>; } int c_15() { return K1<void>; } int c_16() { return K2<void>; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    return static_cast<int>(h & 0x7fffffff);
+}

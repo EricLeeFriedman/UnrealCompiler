@@ -32595,7 +32595,19 @@ void put_local_slots_in_typer(Emit* e, u32 node, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
     const Node& n = p->nodes.data[node];
-    if (n.kind == NodeKind::Lambda || n.kind == NodeKind::SehFinally) return;  // its body's variables are its own function's
+    if (n.kind == NodeKind::SehFinally) return;  // its body's variables are its own function's
+    if (n.kind == NodeKind::Lambda) {
+        // (So are its body's. Not those of what its captures are made from, "[x = ({ int a = 3; a; })]".)
+        u32 open = 0;  // (the brackets around: 1 in the introducer itself)
+        for (u32 i = n.tok; i < p->toks.count; ++i) {
+            const Tok kind = p->toks.data[i].kind;
+            if (kind == Tok::LSquare || kind == Tok::LParen || kind == Tok::LBrace) ++open;
+            if ((kind == Tok::RSquare || kind == Tok::RParen || kind == Tok::RBrace) && --open == 0) break;
+            const u32 var = kind == Tok::Identifier && open == 1 ? p->tok_ref.data[i] : 0;
+            if (var != 0 && p->decls.data[var].kind == DeclKind::Var && p->decls.data[var].tok == i) put_local_slots(e, p->decls.data[var].init, depth + 1);
+        }
+        return;
+    }
     if (n.kind == NodeKind::Call) prepare_lambda_arguments(e, node, 0);
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 decl = n.ref; decl < n.extra && e->why == nullptr; ++decl) {

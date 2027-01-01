@@ -1,0 +1,19 @@
+// "template <class T> operator void (&)(T)()" gives a reference to a function: T is told by the function wanted.
+static int told = 0;
+static void add_int(int n) { told += n; }
+static void add_float(float n) { told += static_cast<int>(n * 10); }
+struct Z {
+    template <class T> using Ref = void (&)(T);
+    template <class T> static void pick(T) {}
+    static void (&of(int*))(int) { return add_int; }
+    static void (&of(float*))(float) { return add_float; }
+    template <class T> operator Ref<T>() { return of(static_cast<T*>(nullptr)); }
+};
+int run() {
+    Z z;
+    void (&by_int)(int) = z;
+    void (&by_float)(float) = z;
+    by_int(3);
+    by_float(1.5f);
+    return told;
+}

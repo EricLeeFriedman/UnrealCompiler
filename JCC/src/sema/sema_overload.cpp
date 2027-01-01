@@ -6546,9 +6546,9 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     // (A conversion function beside a constructor the class inherits: as beside any that is not its own, in clang-cl. Not where both are templates.)
     if (a.implicit != b.implicit && a.is_template && b.is_template && (a.implicit == kImplicitConversion || b.implicit == kImplicitConversion)) return 0;
     if ((a.implicit == kImplicitConversion && b.inherited) || (b.implicit == kImplicitConversion && a.inherited)) return b.inherited ? -1 : 1;
-    // (The class's own implicit copy or move constructor beside an inherited one: "T({})".)
-    if ((a.implicit == kImplicitCopy || a.implicit == kImplicitMove) && b.inherited && b.decl != 0) return -1;
-    if ((b.implicit == kImplicitCopy || b.implicit == kImplicitMove) && a.inherited && a.decl != 0) return 1;
+    // (The class's own implicit copy or move constructor beside an inherited one, "T({})": not an assignment beside one a base brings in.)
+    if (!a.has_object && (a.implicit == kImplicitCopy || a.implicit == kImplicitMove) && b.inherited && b.decl != 0) return -1;
+    if (!b.has_object && (b.implicit == kImplicitCopy || b.implicit == kImplicitMove) && a.inherited && a.decl != 0) return 1;
     // (Each better for another argument: neither is taken, whichever class each is of.)
     const int nearer = inheriting_constructor_order(s, a, b);
     return nearer != 0 && better_crosswise(s, a, b) ? 0 : nearer;

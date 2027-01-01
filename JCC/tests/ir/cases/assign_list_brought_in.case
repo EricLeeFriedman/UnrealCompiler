@@ -1,0 +1,32 @@
+// A list assigned to a class that brings in the assignments of a base, which has the same constructors: ambiguous.
+struct M { int m; M(int x = 3); M(const M&); M(M&&); M& operator=(const M&); ~M(); };
+struct C0 { int g0 = 0; C0(char, ...); C0(int); C0(C0&&); C0& operator=(C0&&);C0& operator=(const C0&); };
+struct C1 : public C0 { C1& operator=(int x); C1(int x, int y);  C1(int x); M f1; using C0::operator=; };
+struct D1 : public C0 { D1(int x, int y);  D1(int x); M f1; using C0::operator=; };
+struct E1 : public C0 { E1& operator=(int x); E1(int x, int y); using C0::operator=; };
+struct G0 { int g0 = 0; G0(char, int); G0(int);  };
+struct F1 : public G0 { F1(int x, int y); using G0::operator=; };
+struct H0 { int g0 = 0; H0(char, ...); H0(int);  };
+struct H1 : public H0 { H1(int x, int y); H1(int); using H0::operator=; };
+template <class T> constexpr bool q = requires (T& x) { x = {3, 4}; };
+template <class T> constexpr bool q1 = requires (T& x) { x = {3}; };
+template <class T> constexpr bool q0 = requires (T& x) { x = {}; };
+template <class T> constexpr int a = q<T> * 100 + q1<T> * 10 + q0<T>;
+int c_c() { return a<C1>; }
+int c_d() { return a<D1>; }
+int c_e() { return a<E1>; }
+int c_f() { return a<F1>; }
+int c_h() { return a<H1>; }
+struct P0 { int g0 = 0; P0(char, int); P0(int); P0(P0&&); P0& operator=(P0&&);P0& operator=(const P0&); };
+struct P2 : public P0 { P2(int x, int y);  P2(int x);  using P0::operator=; };
+int c_p() { return a<P2>; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    h = h * 31 + static_cast<unsigned>(c_p());
+    return static_cast<int>(h & 0x7fffffff);
+}

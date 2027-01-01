@@ -35686,8 +35686,6 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
     return Str{text + start, scratch->pos - start};
 }
 
-// An argument that "..." takes and that has no type of its own: a list in braces, or the name of an
-// overloaded function ([expr.call], [over.over]).
 // An object of a class that is copied, moved or destroyed by code of its own cannot be given to "...": clang-cl says so, and what is
 // called would get the object's bytes.
 static void report_class_for_ellipsis(Typer* t, u32 arg) {
@@ -35703,6 +35701,8 @@ static void report_class_for_ellipsis(Typer* t, u32 arg) {
     sema_report_types(s, n.tok, DiagCode::ClassForEllipsis, given.type, 0);
 }
 
+// An argument that "..." takes and that has no type of its own: a list in braces, or the name of an
+// overloaded function ([expr.call], [over.over]).
 static void report_argument_for_ellipsis(Sema* s, u32 call, u32 arg) {
     const Parser* p = s->p;
     if (p->lang_c) return;

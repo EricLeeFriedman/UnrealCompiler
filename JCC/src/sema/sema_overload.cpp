@@ -9667,6 +9667,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         }
         if (!again) add_candidate(&set, x, env, nullptr, args, argc, false);
     }
+    bool base_given = false;
     // (A base that declares no constructor has its default one inherited too, which makes the object as an implicit one would.)
     // (Beside a template of the class's own that may take nothing too, and is preferred to it by nothing. Not beside its own default constructor.)
     if (argc == 0 && any_declared && !default_plain && (levels == 1 || (levels > 1 && bases[1].through != 0))) {
@@ -9677,6 +9678,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             made.result = type_builtin(s, Builtin::Void);
             made.state = kViable;
             set.list.push(made);
+            base_given = true;
         }
     }
     // The base's constructors it inherits: all but the ones that copy or move the base.
@@ -9710,9 +9712,10 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                     u32 needed = required_params(s, x, &count, &pack);
                     if (needed <= 1 && argc == 1 && copies_the_class(s, s->type_lists.data[ft.b], base_self, self)) continue;
                     // (Nor its default constructor where the class is given its own.)
-                    if (needed == 0 && argc == 0 && !any_declared) continue;
+                    if (needed == 0 && argc == 0 && (!any_declared || base_given)) continue;
                 }
-                if (ft.kind == TypeKind::Function && ft.c == 0 && !any_declared && (argc == 0 || !(ft.flags & kTypeVariadic))) continue;
+                if (ft.kind == TypeKind::Function && ft.c == 0 && (!any_declared || base_given) && (argc == 0 || !(ft.flags & kTypeVariadic)))
+                    continue;
                 // (Hidden by one with the same parameters of the class, or of a base it is inherited through. Two
                 // bases side by side each give theirs.)
                 // (Also by one that is no candidate here: explicit, deleted, or with fewer default arguments.)

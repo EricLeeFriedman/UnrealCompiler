@@ -7093,8 +7093,8 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 if (class_facts(s, part.a, part.d, &facts, why, 0)) {
                     if (!moves && (qt_quals(canonical(s, operands[1].type)) & kQualConst))
                         facts = facts_assigned_const(s, Entity{part.a, part.d}, facts);
-                    const u32 against = kClassUnknown | kClassReferenceOrConst |
-                                        (moves ? kClassNonTrivialMoveAssign : kClassNonTrivialCopyAssign | kClassDeletedCopyAssign);
+                    const u32 against = kClassUnknown | kClassReferenceOrConst | kClassNonTrivialCopyAssign |
+                                        (moves ? kClassNonTrivialMoveAssign : kClassDeletedCopyAssign);
                     if (!(facts & against)) {
                         out->bits = 1;
                         return true;
@@ -9590,7 +9590,9 @@ int class_list_value_inits(Sema* s, QualType cls) {
     if (c.kind != TypeKind::Record) return -1;
     if (class_is_abstract(s, t0)) return 0;
     if (plain_aggregate(s, t0) && empty_list_member_inits(s, t0, 0) == 0) return 0;
-    return class_value_init(s, t0, c, Trait::IsConstructible, &why, false) == Answer::Yes ? 1 : -1;
+    const Answer made = class_value_init(s, t0, c, Trait::IsConstructible, &why, false);
+    // (Nor by the default constructor a base is given, inherited, where another base or a member is not made from nothing.)
+    return made == Answer::Yes ? 1 : made == Answer::No && inherits_given_default(s, c.a, c.d) ? 0 : -1;
 }
 
 int type_is_trivial(Sema* s, QualType type) {

@@ -29,3 +29,13 @@ void h() {
     Never info; // error
     info.x = 1;
 }
+// A constructor that is only declared makes no table, and an "extern" variable of a class never defined has no error of its own.
+template <class T> struct V {
+    V();
+    virtual void r() { T::missing(); }
+};
+void unmade() { V<int> v; }
+void elsewhere() {
+    extern Never n;
+    n.x = 1; // error
+}

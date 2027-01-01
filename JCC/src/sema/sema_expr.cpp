@@ -7307,18 +7307,21 @@ static bool class_has_no_member(Sema* s, QualType type, u32 name) {
     return lookup_in_class(s, c.a, c.d, name, &found, &found_inst, &why, 0) == Found::No && !may_have_using_enum(s, Entity{c.a, c.d}, 0);
 }
 
-// "N::f" where N is a namespace and the parser found no declaration of that name in it (nor in
-// the namespaces it reaches by using-directives and inline namespaces), or a class: an error. Only a plain
 // "x.m" of a variable "x" whose class is never defined: the variable is told, and nothing of what is done with it.
 static bool of_incomplete_variable(Typer* t, const Node& n) {
     Sema* s = t->s;
     if (n.first == 0) return false;
     const Node& object = s->p->nodes.data[n.first];
-    if (object.kind != NodeKind::Name || object.ref == 0 || s->p->decls.data[object.ref].kind != DeclKind::Var) return false;
+    if (object.kind != NodeKind::Name || object.ref == 0) return false;
+    // (Not an "extern" one nor a static data member, whose definition is told nowhere.)
+    const Decl& variable = s->p->decls.data[object.ref];
+    if (variable.kind != DeclKind::Param && (variable.kind != DeclKind::Var || s->p->scopes.data[variable.scope].kind == ScopeKind::Class || has_specifier(s, object.ref, Kw::extern_))) return false;
     const QualType type = decl_type(s, object.ref, t->body_inst);
     return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record && never_defined_class(s, type);
 }
 
+// "N::f" where N is a namespace and the parser found no declaration of that name in it (nor in
+// the namespaces it reaches by using-directives and inline namespaces), or a class: an error. Only a plain
 // identifier after "::", not followed by "<", outside templates and where only judged.
 static void report_missing_namespace_member(Typer* t, const Node& n) {
     Sema* s = t->s;
@@ -9728,7 +9731,106 @@ static void report_deleted_allocation(Typer* t, u32 tok, u32 function, QualType 
     if (x != nullptr && (x->extra & kSyntaxDeleted)) sema_report(t->s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
 }
 
-// An object of class type `type` is made and ended: its destructor and its virtual functions are used, and those of its bases and members.
+// A table of virtual functions of the instance is made, which uses each that is not pure: their bodies are instantiated.
+static void want_virtual_members(Sema* s, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    if (inst == 0 || (s->insts.data[inst].flags & (kInstDependent | kInstRaw)) || sema_instantiated_extern(s, inst) != 0) return;
+    for (u32 child = cls != 0 ? p->decls.data[cls].first_child : 0; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclFriend)) || !member_is_virtual(s, child, inst)) continue;
+        const DeclSyntax* x = syntax_or_null(s, child);
+        if (x != nullptr && (x->extra & kSyntaxPure)) continue;
+        if (has_trailing_requires(s, child) && trailing_clause_holds(s, child, inst) != 1) continue;
+        want_body(s, child, inst);
+    }
+}
+
+// Whether the class says how it is made: a constructor is declared that is not defaulted.
+static bool says_how_made(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if ((d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate) || d.name != kNameConstructor || (d.flags & kDeclFriend)) continue;
+        const DeclSyntax* x = d.kind == DeclKind::Function ? syntax_or_null(s, child) : nullptr;
+        if (x == nullptr || !(x->extra & kSyntaxDefaulted)) return true;
+    }
+    return false;
+}
+
+// The constructor of class `cls` that is written and takes nothing, used by one the compiler writes.
+static void want_default_constructor(Sema* s, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    for (u32 child = inst != 0 ? p->decls.data[cls].first_child : 0; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind != DeclKind::Function || d.name != kNameConstructor || (d.flags & (kDeclTemplated | kDeclFriend))) continue;
+        if (has_trailing_requires(s, child) && trailing_clause_holds(s, child, inst) != 1) continue;
+        const QualType type = decl_type(s, child, inst);
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) continue;
+        u32 param = d.first_child;
+        while (param != 0 && p->decls.data[param].kind != DeclKind::Param) param = p->decls.data[param].next;
+        if (canonical_type(s, type).c == 0 || (param != 0 && p->decls.data[param].init != 0)) return want_body(s, child, inst);
+    }
+}
+
+// A copy or a move the compiler writes, or a class made from a list of its parts: its own table of virtual functions is made. (Its
+// parts are copied or given, none made from nothing.)
+static void want_copied(Sema* s, QualType type) {
+    type = objects_in(s, type);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type c = canonical_type(s, type);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || (c.d != 0 && (s->insts.data[c.d].flags & (kInstDependent | kInstRaw))) || !class_defined(s, c.a, c.d) || !class_pattern(s, c.a, c.d, &def, &env, &why)) return;
+    if (env != 0) want_virtual_members(s, def, env);
+}
+
+static void want_made(Sema* s, QualType type, u32 depth, bool chosen);
+
+// What the constructor chosen for an object of `type` uses, where the compiler writes that constructor.
+static void want_compilers(Sema* s, QualType type, const OverloadResult& r) {
+    if (r.kind != Overload::Chosen) return;
+    const DeclSyntax* x = r.implicit == kImplicitNone && r.decl != 0 ? syntax_or_null(s, r.decl) : nullptr;
+    if (r.implicit == kImplicitNone && (x == nullptr || !(x->extra & kSyntaxDefaulted))) return;
+    bool takes = false;
+    for (u32 param = x != nullptr ? s->p->decls.data[r.decl].first_child : 0; param != 0; param = s->p->decls.data[param].next) takes = takes || s->p->decls.data[param].kind == DeclKind::Param;
+    if (r.implicit == kImplicitDefault || (x != nullptr && !takes)) want_made(s, type, 0, true);
+    else want_copied(s, type);
+}
+
+// An object of class type `type` is made by the constructor the compiler writes: its table of virtual functions is made, and so are
+// its bases and members. (One of a class that says how it is made: where that constructor is read.)
+static void want_made(Sema* s, QualType type, u32 depth, bool chosen) {
+    const Parser* p = s->p;
+    type = objects_in(s, type);
+    if (type == 0 || is_unresolved(s, type) || depth > 32) return;
+    const Type c = canonical_type(s, type);
+    u32 def = 0;
+    u32 env = 0;
+    if (c.kind != TypeKind::Record || (c.d != 0 && (s->insts.data[c.d].flags & (kInstDependent | kInstRaw))) || !class_defined(s, c.a, c.d)) return;
+    Why unread = Why::None;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &unread)) return;
+    // (Once each: a constructor's choice and what is a part of what ask again.)
+    bool added = false;
+    s->made_by_compiler.find_or_add((u64{env} << 32) | def, chosen ? 1u : 2u, &added);
+    if (!added) return;
+    // (A part of a class that says how it is made: its constructor that takes nothing.)
+    if (!chosen && says_how_made(s, def)) return want_default_constructor(s, def, env);
+    if (env != 0) want_virtual_members(s, def, env);
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind == DeclKind::Field && d.init == 0 && !(p->decls.data[def].flags & kDeclUnion)) want_made(s, decl_type(s, child, env), depth + 1, false);
+    }
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    for (u32 i = 0; class_bases(s, def, env, &bases, &count, &why) && i < count; ++i) {  // (read again: asking may move the list)
+        if (bases[i].decl != 0) want_made(s, type_record(s, bases[i].decl, bases[i].inst), depth + 1, false);
+    }
+}
+
+// An object of class type `type` is ended: its destructor is used, and those of its bases and members. The table of virtual functions
+// is made where the destructor that ends it is the compiler's own and does something.
 static void want_object(Sema* s, QualType type, u32 depth) {
     const Parser* p = s->p;
     type = objects_in(s, type);
@@ -9744,10 +9846,17 @@ static void want_object(Sema* s, QualType type, u32 depth) {
         const DeclSyntax* x = d.kind == DeclKind::Function && d.name == kNameDestructor && !(d.flags & kDeclFriend) ? syntax_or_null(s, child) : nullptr;
         if (x != nullptr && !(x->extra & kSyntaxDefaulted)) return;
     }
+    bool written = false;
+    for (u32 child = p->decls.data[def].first_child; child != 0 && env != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        const DeclSyntax* x = d.kind == DeclKind::Function && d.name == kNameDestructor && !(d.flags & kDeclFriend) ? syntax_or_null(s, child) : nullptr;
+        written = written || (x != nullptr && !(x->extra & kSyntaxDefaulted));
+    }
+    if (env != 0 && polymorphic && !written && needs_destroying(s, type)) want_virtual_members(s, def, env);
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::Function && !(d.flags & (kDeclFriend | kDeclTemplated))) {
-            if (env == 0 || (d.name != kNameDestructor && !(polymorphic && member_is_virtual(s, child, env)))) continue;
+            if (env == 0 || d.name != kNameDestructor) continue;
             // (Of several destructors, the one whose requires-clause holds.)
             if (!has_trailing_requires(s, child) || trailing_clause_holds(s, child, env) == 1) want_body(s, child, env);
         } else if (d.kind == DeclKind::Field && !(p->decls.data[def].flags & kDeclUnion)) {
@@ -19603,6 +19712,8 @@ static bool no_parameter(Sema* s, u32 fn, u32 inst) {
 }
 
 // "S s;": an error where the default constructor is deleted, one written "= delete" or an implicit one that cannot make a part.
+static void want_made(Sema* s, QualType type, u32 depth, bool chosen);
+static void want_compilers(Sema* s, QualType type, const OverloadResult& r);
 static void report_made_by_deleted(Sema* s, Typer* t, u32 tok, QualType type, const OverloadResult& r) {
     if (r.kind != Overload::Chosen || !typed_for_code(t)) return;
     if (r.implicit == kImplicitNone) {
@@ -35745,6 +35856,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         }
         bool direct = d.init != 0 && (p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList);
         OverloadResult r = constructor_for(t, type, d.init, direct, 0);
+        if (typed_for_code(t)) want_compilers(s, type, r);
         if (r.kind == Overload::Chosen && r.decl != 0 && r.inst != 0 && (direct || d.init == 0) && typed_for_code(t)) {
             u32 given = 0;
             bool packed = false;
@@ -35788,6 +35900,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         } else if (r.kind == Overload::Chosen) {
             // (Nothing makes the variable of a range-based for from no arguments.)
             if (r.implicit == kImplicitNone && (d.init != 0 || defined_with_nothing(s, decl))) want_body(s, r.decl, r.inst);
+            else if (r.converter == 0) want_compilers(s, type, r);
             // ("T x = s;" and "return s;" by a conversion function of s's class.)
             want_body(s, r.converter, r.converter_inst);
             if (quiet) continue;
@@ -35855,6 +35968,7 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
     // ("T()" and "new T[3]", where nothing makes a part. "new T": judged where its type is.)
     const DeclSyntax* written = r.implicit == kImplicitNone && r.decl != 0 ? syntax_or_null(s, r.decl) : nullptr;
     const bool defaulted = written != nullptr && (written->extra & (kSyntaxDefaulted | kSyntaxDeleted)) == kSyntaxDefaulted;
+    if (as_written(t)) want_compilers(s, type, r);
     if ((r.implicit == kImplicitDefault || defaulted) && (n.kind != NodeKind::New || array)) report_made_by_deleted(s, t, n.tok, type, r);
     report_private_constructor(s, t, n.tok, type, r);
     // ("std::format_string<int>{"{:s}"}".)
@@ -35873,6 +35987,7 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         return Str{text, 7 + length};
     }
     if (r.implicit == kImplicitNone) want_body(s, r.decl, r.inst);
+    else if (r.converter == 0) want_compilers(s, type, r);
     want_body(s, r.converter, r.converter_inst);
     if (quiet) return Str{};
     u64 start = scratch->pos;
@@ -50074,7 +50189,10 @@ static void check_parts_made(Sema* s, u32 decl) {
         if (!(init.first != 0 && said_as_deleted_copy(&t, made, init.first))) report_no_constructor(s, &t, init.tok, r);
         report_constructor_called(s, &t, init.tok, braces ? init.first : child, r);
         if (!braces) report_narrowing_constructor(&t, made, child, r);
-        if (r.implicit == kImplicitDefault) report_made_by_deleted(s, &t, init.tok, made, r);
+        if (r.implicit == kImplicitDefault) {
+            want_made(s, made, 0, true);
+            report_made_by_deleted(s, &t, init.tok, made, r);
+        }
         report_constructor_base(s, &t, init.tok, r);
         if (init.ref != 0 && p->decls.data[init.ref].kind == DeclKind::Field) {
             report_private_constructor(s, &t, init.tok, canonical(s, made) & ~kQualMask, r);
@@ -50097,6 +50215,7 @@ static void check_parts_made(Sema* s, u32 decl) {
         const QualType type = type_record(s, base.decl, base.inst);
         const OverloadResult r = constructor_for(&t, type, 0, false, 0);
         const bool own = r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0;
+        if (r.kind == Overload::Chosen && r.implicit != kImplicitNone) want_made(s, type, 0, true);
         if ((own && member_hidden(s, r.decl, base, &self, c)) || member_hidden(s, only_own_function(s, type, kNameDestructor), base, &self, c)) {
             return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
         }
@@ -50121,6 +50240,7 @@ static void check_parts_made(Sema* s, u32 decl) {
         if (report_destructor_access(&t, d.tok, type)) return;
         if (given) continue;
         const OverloadResult r = constructor_for(&t, type, 0, false, 0);
+        if (r.kind == Overload::Chosen && r.implicit != kImplicitNone && field.init == 0) want_made(s, type, 0, true);
         report_no_constructor(s, &t, d.tok, r);
         report_deleted_constructor(s, &t, d.tok, r);
         report_private_constructor(s, &t, d.tok, type, r);
@@ -50704,26 +50824,26 @@ static void want_members(Sema* s, u32 cls, u32 inst, u32 at, u32 depth) {
     }
 }
 
-// A constructor of an instance makes its table of virtual functions, which uses each that is not pure: their bodies are instantiated.
+// A constructor or a destructor of an instance that is read makes its table of virtual functions (want_virtual_members).
 static void want_virtuals(Sema* s, u32 ctor, u32 inst) {
     const Parser* p = s->p;
     const Decl& f = p->decls.data[ctor];
-    if (p->lang_c || inst == 0 || f.kind != DeclKind::Function || f.name != kNameConstructor || f.scope == 0 || p->scopes.data[f.scope].kind != ScopeKind::Class) return;
-    if (s->insts.data[inst].flags & (kInstDependent | kInstRaw)) return;
+    if (p->lang_c || inst == 0 || f.kind != DeclKind::Function || (f.name != kNameConstructor && f.name != kNameDestructor) || f.scope == 0 || p->scopes.data[f.scope].kind != ScopeKind::Class) return;
     // (A constructor template's instance is in its class's.)
     if (const u32 own = s->insts.data[inst].tmpl; own != 0 && p->decls.data[own].kind == DeclKind::FunctionTemplate) inst = s->insts.data[inst].parent;
     const u32 tmpl = inst != 0 ? s->insts.data[inst].tmpl : 0;
     if (tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate) return;
-    const u32 cls = p->scopes.data[f.scope].owner;
-    for (u32 child = cls != 0 ? p->decls.data[cls].first_child : 0; child != 0; child = p->decls.data[child].next) {
-        const Decl& d = p->decls.data[child];
-        if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclFriend)) || !member_is_virtual(s, child, inst)) continue;
-        const DeclSyntax* x = syntax_or_null(s, child);
-        if (x != nullptr && (x->extra & kSyntaxPure)) continue;
-        if (has_trailing_requires(s, child) && trailing_clause_holds(s, child, inst) != 1) continue;
-        s->asking_tok = f.tok;
-        want_body(s, child, inst);
-    }
+    s->asking_tok = f.tok;
+    want_virtual_members(s, p->scopes.data[f.scope].owner, inst);
+}
+
+// "W<int> w;" at namespace scope, or of a static member: what makes it, where the compiler writes that.
+static void want_defined_object(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Var || d.init != 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLocal)) || decl_is_dependent(s, decl) || only_declares_variable(s, decl)) return;
+    s->asking_tok = d.tok;
+    want_made(s, decl_type(s, decl, 0), 0, true);
 }
 
 // The explicit instantiation definitions, "template void f<int>(int);", "template class X<int>;" and "template void X<int>::f();", use
@@ -51069,6 +51189,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     // The bodies of the template instances that calls resolved to: typing one may ask for more.
     // (In the order they are asked for: those the bodies up to `chain_end` ask for are one longer a chain of bodies from the file's own.)
     want_instantiated(s, checked.decls);
+    for (u32 decl : checked.decls) want_defined_object(s, decl);
     u32 chain_length = 0;
     u32 chain_end = s->body_insts.count;
     u32 next_call = 0;

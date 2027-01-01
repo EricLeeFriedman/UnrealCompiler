@@ -1,0 +1,159 @@
+namespace q6a1 {
+struct A { int v; constexpr A operator,(A o) const { return {v * 10 + o.v}; } };
+constexpr int f(bool b) {
+    return (A{1}, A{2}, A{3}).v;
+}
+constexpr int k = f(true);
+}  // namespace q6a1
+
+namespace q6a2 {
+struct A { int v; }; constexpr int operator,(A& a, int n) { a.v += n; return a.v * 2; }
+constexpr int f(bool b) {
+    A a{3};
+    int r = (a, 4);
+    a, 5;
+    return r * 100 + a.v;
+}
+constexpr int k = f(true);
+}  // namespace q6a2
+
+namespace q6a3 {
+enum class E { x = 2, y = 5 }; constexpr E operator,(E a, E b) { return E((int)a * 10 + (int)b); }
+constexpr int f(bool b) {
+    return int((E::x, E::y, 7, E::x)) + (1, 2);
+}
+constexpr int k = f(true);
+}  // namespace q6a3
+
+namespace q6a4 {
+struct L { int v[8] = {}; int n = 0; struct In { L& l; constexpr In operator,(int x) { l.v[l.n++] = x; return *this; } }; constexpr In operator<<(int x) { v[n++] = x; return In{*this}; } };
+constexpr int f(bool b) {
+    L l; l << 1, 2, 3; int r = 0; for (int i = 0; i < l.n; ++i) r = r * 10 + l.v[i]; return r;
+}
+constexpr int k = f(true);
+}  // namespace q6a4
+
+namespace q6a5 {
+struct S { int t = 0; }; template<class T> constexpr S operator,(S a, T b) { a.t = a.t * 10 + (int)b; return a; } template<class... T> constexpr int sum(T... t) { return (S{}, ..., t).t; }
+constexpr int f(bool b) {
+    return sum(1, 2, 3) + sum(4);
+}
+constexpr int k = f(true);
+}  // namespace q6a5
+
+namespace q6a6 {
+struct A { int v; }; constexpr int operator,(A a, A b) { return a.v - b.v; } struct B { int v; };
+constexpr int f(bool b) {
+    int i = 0; for (A a{0}; i < 4; ++i, a = A{i}) ; return (B{1}, B{2}).v + (A{9}, A{2}) * 10 + (++i, i);
+}
+constexpr int k = f(true);
+}  // namespace q6a6
+
+namespace q6a7 {
+struct A { int v; constexpr A operator,(A o) const { return {v * 10 + o.v}; } }; constexpr A g = (A{4}, A{6}); constexpr int h = (g, A{1}).v; static_assert(h == 461);
+constexpr int f(bool b) {
+    return g.v + h;
+}
+constexpr int k = f(true);
+}  // namespace q6a7
+
+namespace q10a1 {
+struct A { int v; constexpr A(int x) : v(x) {} constexpr bool operator&&(A o) const { return v + o.v == 5; } constexpr bool operator||(const A& o) const { return v * o.v == 6; } };
+constexpr int f(bool b) {
+    A a{2}, c{3};
+    return (a && c) * 4 + (a || c) * 2 + (a && a) + (c && A{0}) * 8 + (A{1} || A{6}) * 16 + (true && false || 1) * 100;
+}
+constexpr int k = f(true);
+}  // namespace q10a1
+
+namespace q10a2 {
+struct E { int n; }; constexpr E operator&&(E a, E o) { return {a.n * 10 + o.n}; } constexpr E operator||(int a, E o) { return {a * 7 + o.n}; }
+constexpr int f(bool b) {
+    int k = 0;
+    auto r = E{1} && E{2} && E{3};
+    auto q = 1 || E{++k};
+    auto z = 0 || E{++k};
+    return r.n * 100 + q.n * 10 + z.n + k;
+}
+constexpr int k = f(true);
+}  // namespace q10a2
+
+namespace q10a4 {
+struct E { int n; }; constexpr int operator&&(E a, E o) { return a.n * 10 + o.n; } constexpr int g = E{1} && E{5}; constexpr E x{3}, y{4}; constexpr int h = x && y; static_assert(h == 34); template<int N> struct Q { static constexpr int v = N; };
+constexpr int f(bool b) {
+    return g + Q<(E{2} && E{2})>::v + h;
+}
+constexpr int k = f(true);
+}  // namespace q10a4
+
+namespace q10a5 {
+constexpr int h(int k) { return k + 1; } constexpr int h(long k) { return (int)k * 3; } struct S { int (*p)(long) = h; int (*q)(int); constexpr S() : q(&h) {} }; struct T { int (*p)(int); int (*q[2])(long); }; constexpr int (*pick(bool x))(int) { return h; } using F = int(long); constexpr F& rf() { return h; }
+constexpr int f(bool b) {
+    S s;
+    T t{h, {h, &h}};
+    int (&r)(int) = h;
+    int (*c)(long) = h;
+    return s.p(1) + s.q(1) * 10 + t.p(5) * 100 + t.q[1](2) * 1000 + pick(b)(8) + r(0) * 10000 + c(9) + rf()(100);
+}
+constexpr int k = f(true);
+}  // namespace q10a5
+
+namespace q8b1 {
+struct M { int v; constexpr int h(int k) const { return v + k; } constexpr int h(int k) { return v * k; } };
+constexpr int f(bool b) {
+    int (M::*p)(int) const = &M::h;
+    M m{5};
+    return (m.*p)(2);
+}
+constexpr int k = f(true);
+}  // namespace q8b1
+
+namespace q8b2 {
+struct M { int v; constexpr int h(int k) const { return v + k; } constexpr int h(int k) { return v * k; } };
+constexpr int f(bool b) {
+    int (M::*p)(int) = &M::h;
+    M m{5};
+    return (m.*p)(2);
+}
+constexpr int k = f(true);
+}  // namespace q8b2
+
+namespace q9b1 {
+constexpr int h(int k) { return k + 1; } constexpr int h(long k) { return (int)k * 3; } template<class T> constexpr T g(T a) { return a + 2; }
+constexpr int f(bool b) {
+    int (*p)(int) = h;
+    int (*q)(long) = &h;
+    int (*r)(int) = g;
+    long (*s)(long) = &g<long>;
+    p = &h;
+    return p(1) * 1000 + q(1) * 100 + r(1) * 10 + s(1);
+}
+constexpr int k = f(true);
+}  // namespace q9b1
+
+namespace q9b2 {
+struct M { static constexpr int h(int k) { return k + 1; } static constexpr int h(long k) { return (int)k * 3; } };
+constexpr int f(bool b) {
+    int (*p)(int) = &M::h;
+    int (*q)(long) = M::h;
+    return p(1) * 10 + q(1);
+}
+constexpr int k = f(true);
+}  // namespace q9b2
+
+namespace q9b3 {
+struct M { int v; constexpr int h(int k) const { return v + k; } constexpr int h(long k) const { return v * 2; } }; constexpr int ap(const M& m, int (M::*p)(long) const) { return (m.*p)(1); }
+constexpr int f(bool b) {
+    M m{4};
+    return ap(m, &M::h);
+}
+constexpr int k = f(true);
+}  // namespace q9b3
+
+const int* const all[] = {&q6a1::k, &q6a2::k, &q6a3::k, &q6a4::k, &q6a5::k, &q6a6::k, &q6a7::k, &q10a1::k, &q10a2::k, &q10a4::k, &q10a5::k, &q8b1::k, &q8b2::k, &q9b1::k, &q9b2::k, &q9b3::k};
+
+int run() {
+    int sum = 0;
+    for (const int* k : all) sum = (sum * 7 + *k) & 0xffff;
+    return sum;
+}

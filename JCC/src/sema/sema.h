@@ -1169,7 +1169,7 @@ struct Sema {
     Array<u32> key_of;            // by declaration: a template's key declaration, once asked for
     Array<u32> link;              // by declaration: the next declaration, or specialization, of the same template
     Array<u32> param_pos;         // by template parameter: its index in its list + 1, | (depth + 1) << 16 once known
-    u8 comma_operators;           // whether the program declares an operator, at all: 0 not looked yet, 1 no, 2 yes
+    u8 declared_operators;        // which operators the program declares, at all: 1 once looked, 2 "operator,", 4 "operator&&" or "operator||"
     u8 address_operators;         // the same of operator&
     HashMap<u64, u64> range_vars; // the variable a range-based for declares, to the statement's node: filled
     bool range_vars_filled;       //   from every such statement, the first time one is asked for
@@ -1183,6 +1183,7 @@ struct Sema {
                                         //   and its type as its `inst`
     HashMap<u64, u64> closure_told;     // the same key to size | alignment << 32 as told from the captures before the generator
                                         // laid the closure out (closure_told_size), 0 while being told and for one not told
+    HashMap<u64, u32> closure_ends_empty;  // the closures, by the same key, whose last capture of class type ends with an object of no size
     HashMap<u64, u64> closure_sizes;    // a Lambda node | instance << 32 to its closure's size | alignment << 32,
                                         //   as the generator lays the closure out (| kClosureHasObjects, | kClosureEndsObjects, | kClosureHoldsNothing)
     HashMap<u64, u64> class_variables;  // a variable of a class template's name alone | the instance its body is typed in << 32, to
@@ -1387,6 +1388,7 @@ struct Sema {
     bool asked_whether_constant;
     u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none
     u32 judged_operands;                // inside this many nested requirements of a function body: a "decltype" or "sizeof" operand is judged by the rules for calls
+    u32 requirement;                    // the token where the requirement being judged begins, 0 in none
     bool types_default_argument;        // while a default argument is typed for a call of its function, whose type is known
     HashMap<u64, u32> unequal_told;     // instance << 32 | operator== at namespace scope: whether an operator!= is beside it (unequal_beside)
     HashMap<u64, u32> no_conversions;   // instance << 32 | class: those with no conversion function (all_conversion_functions)

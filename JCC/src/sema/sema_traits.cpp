@@ -133,7 +133,7 @@ int noexcept_in(Sema* s, u32 fn, u32 inst) {
     if (condition == 0 || unevaluated_too_deep(s)) return -1;
     Value value = {};
     Why why = Why::None;
-    if (!eval_truth_node(s, condition, Env{inst, fn}, &value, &why)) return -1;
+    if (!eval_noexcept(s, condition, Env{inst, fn}, &value, &why)) return -1;
     return value.bits != 0 ? 1 : 0;
 }
 
@@ -471,12 +471,13 @@ static bool template_by_rvalue(Sema* s, Entity cls, u32 name) {
 }
 
 // Whether an object of class `cls` about to end is taken by a constructor template of it, "template <class U> B(U&&)", or with `assign` by
-// such an operator=: where it declares a copy, and so is given no move that would take it as well, or `of_const`, the object is const.
-static bool template_takes_ending(Sema* s, Entity cls, bool assign, bool of_const) {
+// such an operator=: where it declares a copy, and so is given no move that would take it as well, `of_const`, the object is const, or `no_move`:
+// the one it is given is deleted.
+static bool template_takes_ending(Sema* s, Entity cls, bool assign, bool of_const, bool no_move = false) {
     const QualType self = type_record(s, cls.decl, cls.inst);
     if (!template_by_rvalue(s, cls, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor})) return false;
     MoveDeclared declared = {};
-    if (!of_const && (!move_declared(s, cls.decl, cls.inst, &declared) || !declared.no_move)) return false;
+    if (!of_const && !no_move && (!move_declared(s, cls.decl, cls.inst, &declared) || !declared.no_move)) return false;
     Expr operands[2] = {};
     operands[0].type = operands[1].type = self;
     operands[0].category = kLvalue;
@@ -496,7 +497,8 @@ static bool template_takes_ending(Sema* s, Entity cls, bool assign, bool of_cons
 static u32 facts_from_const(Sema* s, Entity cls, u32 facts, bool const_part = false) {
     facts = facts_assigned_const(s, cls, facts);
     if ((facts & (kClassUserCtor | kClassNonTrivialMove)) == kClassUserCtor && template_takes_ending(s, cls, false, const_part)) facts |= kClassNonTrivialMove;
-    if (!(facts & kClassNonTrivialMoveAssign) && template_takes_ending(s, cls, true, false)) facts |= kClassNonTrivialMoveAssign;
+    if (!(facts & kClassNonTrivialMoveAssign) && template_takes_ending(s, cls, true, false, (facts & kClassReferenceOrConst) != 0))
+        facts |= kClassNonTrivialMoveAssign;
     if (!(facts & (kClassNonTrivialCopy | kClassThrowingCopy))) return facts;
     u32 def = 0;
     u32 env = 0;
@@ -2421,7 +2423,8 @@ static bool publicly_derives(Sema* s, Entity derived, Entity base, u32 depth) {
 }
 
 // Whether a class is certainly not converted to its base `base` from outside the classes: the base
-// is not public, or `derived` has more than one subobject of it and names none of them itself.
+// is not public, or `derived` has more than one subobject of it and names none of them itself. (One that it names is taken whatever its access is:
+// clang, compatible with cl, looks at no access then.)
 bool base_conversion_barred(Sema* s, Entity derived, Entity base) {
     u32 count = 0;
     bool hidden = false;
@@ -2430,16 +2433,7 @@ bool base_conversion_barred(Sema* s, Entity derived, Entity base) {
     if (!base_subobjects(s, derived, base, 0, &count, &hidden, seen, &seen_count, false)) return false;
     if (count < 2) return count == 1 && hidden && !publicly_derives(s, derived, base, 0);  // (a virtual base may be reached another way)
     // (One the class itself names is taken before those further away, as cl does and clang when it is compatible with cl.)
-    u32 def = 0;
-    u32 env = 0;
-    Why why = Why::None;
-    const BaseSpec* bases = nullptr;
-    u32 base_count = 0;
-    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return true;
-    for (u32 i = 0; i < base_count; ++i) {
-        if (bases[i].decl == base.decl && bases[i].inst == base.inst) return bases[i].access != kBaseSpecPublic;
-    }
-    return true;
+    return !is_direct_base(s, derived, base);
 }
 
 static bool inherited_deleted(Sema* s, QualType made, u32 fn, u32 inst);
@@ -5466,6 +5460,8 @@ static bool move_restricted_walk(Sema* s, Entity cls, u32 depth) {
         // (Those it declares "= default" are what its parts let them be.)
         OwnSpecials own = {};
         if (declared.nobodys || !own_specials(s, cls, &own) || (own.odd[0] && !own.by_value[0]) || (own.odd[1] && !own.by_value[1])) return declared.nobodys || declared.hidden_ctor || declared.hidden_assign;
+        // ("C& operator=(C)" beside one that takes a reference: an object about to end, or any, is given to neither.)
+        if (own.by_value[1] && (own.copy[1] != Special::NotDeclared || own.move[1] != Special::NotDeclared)) return true;
     }
     u32 def = 0;
     u32 env = 0;
@@ -6829,6 +6825,19 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             const OverloadResult r = assignment_with_implicit(s, operands, true, &told);
             const bool none = r.kind == Overload::None || r.surely_ambiguous;
             const bool given = told == AssignmentTold::All && r.kind == Overload::Chosen && r.implicit != kImplicitNone;
+            // (Given an object of a class that has this one as a base more than once.)
+            const Type whole = type_of(s, canonical(s, operands[1].type));
+            const Type part = type_of(s, canonical(s, operands[0].type));
+            OwnSpecials own = {};
+            if (whole.kind == TypeKind::Record && part.kind == TypeKind::Record && (whole.a != part.a || whole.d != part.d)) {
+                const Entity derived = {whole.a, whole.d};
+                const Entity base = {part.a, part.d};
+                if (base_is_repeated(s, derived, base) && !is_direct_base(s, derived, base) &&
+                    (given || (told != AssignmentTold::All && own_specials(s, base, &own) && !own.odd[1] && !own.by_template[1]))) {
+                    out->bits = 0;
+                    return true;
+                }
+            }
             // (The copy it is given is chosen where it is deleted too, for what a base or member does not do.)
             if (given && r.implicit == kImplicitCopy) {
                 // (Of the class, or of the base whose it is.)
@@ -8902,6 +8911,14 @@ bool ends_trivially(Sema* s, QualType type) {
     return class_facts(s, c.a, c.d, &facts, &why, 0) && !(facts & (kClassUnknown | kClassNonTrivialDtor | kClassDeletedDtor));
 }
 
+// Whether a closure is copied and ended as the bytes it is, and no call of it changes it.
+bool closure_is_plain(Sema* s, QualType closure) {
+    const Type c = canonical_type(s, closure);
+    if (lambda_captures_nothing(s, c.a)) return true;
+    return !lambda_is_mutable(s, c.a) &&
+           !(closure_facts(s, closure, 0) & (kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassNonTrivialDtor | kClassDeletedDtor));
+}
+
 // Whether ending an object of `type` may throw: 0 if its destructor, and its members' and bases',
 // certainly throw nothing, 1 if one is noexcept(false), -1 if not told.
 int ending_throws(Sema* s, QualType type) {
@@ -9229,12 +9246,17 @@ static int empty_list_member_inits(Sema* s, QualType member, u32 depth) {
     // (Nothing makes a reference, or a lambda that captures, from "{}".)
     if (mc.kind == TypeKind::LValueRef || mc.kind == TypeKind::RValueRef) return 0;
     if (mc.kind == TypeKind::Closure) return lambda_captures_nothing(s, mc.a) ? 1 : 0;
+    if (mc.kind == TypeKind::Array && mc.b != 0 && depth <= 8) return empty_list_member_inits(s, mc.a, depth + 1);  // (each element from "{}" too)
     if (mc.kind != TypeKind::Record || depth > 8) return 1;
     // (A class with "explicit S() = default;" declares a constructor, though plain_aggregate, which
     // asks for a user-provided one, takes it.)
     OverloadResult r = resolve_constructor(s, canonical(s, member) & ~kQualMask, nullptr, 0, false, false);
     if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && constructor_is_explicit(s, r.decl, r.inst) == 1) return 0;
-    if (!plain_aggregate(s, member)) return r.kind == Overload::Chosen ? 1 : -1;
+    if (!plain_aggregate(s, member)) {
+        if (r.kind == Overload::Chosen) return 1;
+        // (Two that are as good, "S(); S(int = 0);".)
+        return constructors_for(s, canonical(s, member) & ~kQualMask, nullptr, 0, false, false, true).surely_ambiguous ? 0 : -1;
+    }
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, mc.a, mc.d, &why);
     if (layout == nullptr) return -1;

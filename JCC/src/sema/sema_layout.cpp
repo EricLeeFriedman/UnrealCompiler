@@ -759,6 +759,17 @@ const RecordLayout* closure_base_layout(Sema* s, QualType closure, Why* why);
 
 }  // namespace
 
+void capture_ends_empty(Sema* s, QualType type, bool* ends) {
+    if (type == 0 || is_unresolved(s, type)) return;
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
+    if (c.kind != TypeKind::Record && c.kind != TypeKind::Closure) return;
+    Why why = Why::None;
+    const RecordLayout* layout =
+        c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : closure_base_layout(s, type_closure(s, c.a, c.d, c.b), &why);
+    if (layout != nullptr) *ends = (layout->flags & kLayoutEndsWithZeroSized) != 0;
+}
+
 // The layout of a base, a lambda's closure among them.
 const RecordLayout* layout_of_base(Sema* s, const BasePlace& base) {
     Why why = Why::None;
@@ -1059,6 +1070,9 @@ const RecordLayout* closure_base_layout(Sema* s, QualType closure, Why* why) {
     made.vbptr_offset = ~0u;
     made.inst = type;
     if (empty) made.flags = kLayoutEmpty | kLayoutEndsWithZeroSized | kLayoutLeadsWithZeroSized;
+    // (One that captures an object of an empty class last is as a class with such a member: an empty base after it is not at its end.)
+    const Type c = canonical_type(s, closure);
+    if (!empty && s->closure_ends_empty.find(closure_key(c.a, c.d, c.b)) != nullptr) made.flags = kLayoutEndsWithZeroSized;
     const u32 index = s->layouts.push(made);
     s->closure_layouts.put(type, index + 1);
     return &s->layouts.data[index];

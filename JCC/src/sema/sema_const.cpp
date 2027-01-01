@@ -12445,8 +12445,9 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
 // Calls inside calls are as deep as the stack allows them. A call takes 12 to 25 KB of it, up to four times that where the compiler is
 // built without optimizing, and clang's limit is 512. (What is left of
 // the thread's, build.py's BIG_STACK, by templates that need one another: see kInstanceStackBytes.)
-// (Under AddressSanitizer each frame is several times its size.)
-enum : u64 { kEvalStackBytes = u64{UC_ASAN ? 160 : 64} << 20 };
+// (Under AddressSanitizer each frame is several times its size. ThreadSanitizer keeps a stack of calls of its own, of a fixed size,
+// which calls nested 64 MB deep run past the end of.)
+enum : u64 { kEvalStackBytes = u64{UC_ASAN ? 160 : UC_TSAN ? 32 : 64} << 20 };
 
 // Whether a call's result can be kept for the rest of the translation unit (Sema::const_calls):
 // a call given nothing, of a constexpr function that is no member and returns a value, as
@@ -22892,12 +22893,6 @@ bool constant_object_image(Sema* s, const Value& object, u8* out, u64 size, Aren
 }
 
 bool constant_function_address(const Sema* s, const Value& v) { return function_address_value(s, v); }
-
-u32 constant_address_of_variable(const Sema* s, const Value& pointer) {
-    if (pointer.bits != 0 || !opaque_variable_block(s, pointer.object)) return 0;
-    const u32 base = (pointer.object & ~kValuePersist) - 1;
-    return variable_block_inst(s, base) == 0 ? s->const_cells.data[base].object : 0;
-}
 
 bool constant_address_named(const Sema* s, const Value& v, u32* decl, u32* inst, QualType* closure) {
     if (function_address_value(s, v) || member_function_value(s, v)) {

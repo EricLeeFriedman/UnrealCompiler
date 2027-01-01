@@ -2541,7 +2541,7 @@ static void order_outer_packs(Typer* t);
 static u32 capture_pack_param(Sema* s, u32 init);
 static u32 capture_pack_initializer(const Parser* p, u32 decl);
 static void push_pack_sub(Sema* s, u32 param, u32 types, u32 count);
-static u32 push_lambda_packs(Typer* t, u32 stepped);
+static void push_lambda_packs(Typer* t, u32 stepped);
 static QualType array_from_list(Sema* s, u32 init, Env env, QualType type);
 
 // (Asked where a pack is expanded, one element at a time: the initializer is not in that
@@ -4469,7 +4469,7 @@ static void bind_own_type_pack(Typer* inner, u32 lambda, u32 param, const QualTy
     for (u32 k = 0; k < count; ++k) {
         TArg one = {};
         Expr given = of_declared(s, bound[k], false);
-        if (given.type == 0 || !deduce_own_params(s, &own, 1, declared, &given, 0, &one)) return;
+        if (given.type == 0 || !deduce_own_params(s, &own, 1, declared, given, &one)) return;
         if (one.kind == ArgKind::Pack && static_cast<u32>(one.value) == 1) one = s->targs.data[one.value >> 32];
         if (one.kind != ArgKind::Type) return;
         elements[k] = one;
@@ -4502,7 +4502,7 @@ static bool deduce_own_packs(Sema* s, const u32* own, u32 own_count, QualType de
     for (u32 j = 0; j < count && fits; ++j) {
         TArg one[8] = {};
         for (u32 k = 0; k < own_count; ++k) one[k] = single[k];
-        fits = (args[j].type != 0 || args[j].is_list) && deduce_own_params(s, own, own_count, declared, &args[j], 0, one);
+        fits = (args[j].type != 0 || args[j].is_list) && deduce_own_params(s, own, own_count, declared, args[j], one);
         bool deduced = false;
         for (u32 k = 0; k < own_count && fits; ++k) {
             if (!is_pack[k]) {
@@ -4603,7 +4603,7 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
             // (From an argument of the parameter's type, an lvalue for a reference: "T&& P"
             // given an lvalue of X makes T an X&.)
             Expr given = of_declared(s, bound[i], false);
-            fits = given.type != 0 && deduce_own_params(s, own, own_count, declared, &given, 0, slots);
+            fits = given.type != 0 && deduce_own_params(s, own, own_count, declared, given, slots);
         }
         // (A pack of its own, "[]<typename... T>(T&&... Args)": an element of it from each
         // argument the pack of parameters takes.)
@@ -5917,21 +5917,15 @@ bool lambda_pack(const Typer* t, u32 decl, u32* types, u32* count) {
     return false;
 }
 
-// Binds the lambdas' own packs, whole, but for `stepped`; how many.
-static u32 push_lambda_packs(Typer* t, u32 stepped) {
+// Binds the lambdas' own packs, whole, but for `stepped`.
+static void push_lambda_packs(Typer* t, u32 stepped) {
     Sema* s = t->s;
-    u32 pushed = 0;
     for (u32 i = t->outer_packs; i != 0; i = s->outer_packs.data[i - 1].next) {
         const OuterPack outer = s->outer_packs.data[i - 1];
         if (outer.param == stepped) continue;
         push_pack_sub(s, outer.param, outer.types, outer.count);
-        ++pushed;
     }
-    if (t->auto_pack != 0 && t->auto_pack != stepped) {
-        push_pack_sub(s, t->auto_pack, t->auto_pack_types, t->auto_pack_count);
-        ++pushed;
-    }
-    return pushed;
+    if (t->auto_pack != 0 && t->auto_pack != stepped) push_pack_sub(s, t->auto_pack, t->auto_pack_types, t->auto_pack_count);
 }
 
 // For a lambda with "auto" parameters bound to one call's types: they are pushed on
@@ -13131,8 +13125,6 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
             list.list_bits = one.bit_width;
             list.list_quals = type != 0 ? static_cast<u8>(qt_quals(canonical(s, one.type))) : u8{0};
             list.list_zero = one.is_null && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin;
-            list.list_literal = p->nodes.data[item].kind == NodeKind::Number && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin &&
-                                builtin_is_integer(canonical_type(s, type).builtin) && canonical_type(s, type).builtin != Builtin::Bool;
         } else if (type == 0 || type != list.type) {
             uniform = false;
         }
@@ -13153,7 +13145,6 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     if (items != 1) {
         list.list_zero = false;
         list.list_bits = 0;
-        list.list_literal = false;
     }
     u32 first = p->nodes.data[node].first;
     if (first != 0 && p->nodes.data[first].kind == NodeKind::Designator && tok_at(s, p->nodes.data[first].tok).kind == Tok::Identifier) {
@@ -37770,7 +37761,7 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
                         QualType before_type = expr_decl_type(s, before, there.body_inst != 0 ? there.env.inst : 0);
                         if (before_type == 0 || !is_unresolved(s, before_type)) continue;
                         // (Where it deduces nothing, the slots are left as they are.)
-                        if (!deduce_own_params(s, own, own_count, before_type, &args[j], 0, own_slots)) continue;
+                        if (!deduce_own_params(s, own, own_count, before_type, args[j], own_slots)) continue;
                     }
                 }
                 // ("auto* p" given what is no pointer, nor becomes one: no call.)
@@ -37788,7 +37779,7 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
                 // what the others and the written arguments say.)
                 // (Nor does one of a type the written arguments tell, "operator()<long>(5)" of
                 // "(T v)": the argument converts to it.)
-                if ((args[count].type != 0 || args[count].is_list) && !deduce_own_params(s, own, own_count, declared, &args[count], 0, own_slots) &&
+                if ((args[count].type != 0 || args[count].is_list) && !deduce_own_params(s, own, own_count, declared, args[count], own_slots) &&
                     explicit_count == 0 && (!args[count].is_list || list_refused(s, declared, args[count]))) {
                     // (Where nothing the lambda takes fits that argument, "[]<class U>(const
                     // optional<U>&) {}(obj)" of a class that is no optional: no call, as a
@@ -37818,7 +37809,7 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
                 break;
             }
             // (Where it deduces nothing, the slots are left as they are.)
-            if (args[i].type != 0 || args[i].is_list) deduce_own_params(s, own, own_count, declared, &args[i], 0, own_slots);
+            if (args[i].type != 0 || args[i].is_list) deduce_own_params(s, own, own_count, declared, args[i], own_slots);
         }
         // (One nothing is deduced for is its default, "[]<class U = T>(U u = {})" called with nothing.)
         for (u32 k = 0; k < own_count; ++k) {

@@ -1885,11 +1885,10 @@ static bool constrained_sibling_holds(Sema* s, u32 def, u32 fn, u32 inst) {
 
 // Whether function `fn` takes one argument and then only ones that have defaults, as
 // "_State_manager(_State_manager&&, bool _Get_once = false)" does: still a move constructor.
-// `ft` is its type. (`*extra` the parameters after the first.)
-static bool one_argument_then_defaults(Sema* s, u32 fn, const Type& ft, u32* extra = nullptr) {
+// `ft` is its type.
+static bool one_argument_then_defaults(Sema* s, u32 fn, const Type& ft) {
     const Parser* p = s->p;
     if (ft.kind != TypeKind::Function || ft.c == 0) return false;
-    if (extra != nullptr) *extra = ft.c - 1;
     if (ft.c == 1) return true;
     u32 seen = 0;
     for (u32 child = p->decls.data[fn].first_child; child != 0; child = p->decls.data[child].next) {
@@ -4082,9 +4081,8 @@ QualType layout_type(Sema* s, const RecordLayout* layout) {
 // The mangled name of table `table` of the tables of class `type` (sema_vtables'): "??_7", the
 // class, "6B", and where the class has several, the class that brought in the table's pointer;
 // then "@". On `out`; empty if a class has no name.
-Str table_name(Sema* s, QualType type, const VTableAt* tables, u32 count, u32 table, Arena* out) {
+Str table_name(Sema* s, QualType type, const VTableAt* tables, u32 table, Arena* out) {
     u64 start = arena_pos(out);
-    (void)count;
     if (!sema_mangle_table(s, type, tables[table].path, tables[table].path_len, false, out)) {
         arena_reset_to(out, start);
         return Str{};
@@ -4130,7 +4128,7 @@ void store_table(Emit* e, Str to, const RecordLayout* layout) {
     for (u32 i = 0; i < e->m->tables.count; ++i) listed = listed || e->m->tables.data[i] == type;
     if (!listed) e->m->tables.push(type);
     for (u32 t = 0; t < tables.count && e->why == nullptr; ++t) {
-        Str name = table_name(s, type, tables.data, tables.count, t, e->scratch);
+        Str name = table_name(s, type, tables.data, t, e->scratch);
         if (name.len == 0) {
             fail(e, "a class whose table of virtual functions has no name yet");
             return;
@@ -8615,7 +8613,6 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     if (reference) type = type_pointer(s, canonical_type(s, type).a);
     Scalar sc = scalar_of(s, type);
     const Type c = canonical_type(s, type);
-    u64 mark = arena_pos(e->scratch);
     char* value = static_cast<char*>(arena_push(e->scratch, 32, 1));
     std::snprintf(value, 32, "zeroinitializer");
     u32 align = 1;
@@ -8931,7 +8928,6 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         m->uses_guards = true;
     }
     Str text = Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at};
-    (void)mark;
     m->static_keys.push(key);
     m->static_names.push(name);
     m->static_definitions.push(text);
@@ -19335,11 +19331,11 @@ static QualType innermost_element(Sema* s, QualType type, u64* count) {
 // Whether an array's elements, however many arrays deep, are not numbers or pointers, nor plain
 // objects with nothing to end (which are made by their constructors, if they have any, and ended
 // by none).
-static bool is_array_of_objects(Sema* s, QualType type, bool ended_later = true) {
+static bool is_array_of_objects(Sema* s, QualType type) {
     u64 count = 0;
     QualType element = innermost_element(s, type, &count);
     TypeKind kind = canonical_type(s, element).kind;
-    if (kind == TypeKind::Record) return plain_layout(s, element) == nullptr || (ended_later && needs_destruction(s, element, 0)) || own_allocation(s, element, kNameOperatorNew) ||
+    if (kind == TypeKind::Record) return plain_layout(s, element) == nullptr || needs_destruction(s, element, 0) || own_allocation(s, element, kNameOperatorNew) ||
                                          own_allocation(s, element, kNameOperatorDelete);
     return kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum;
 }
@@ -40185,7 +40181,7 @@ static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u
             tables.init(e->scratch);
             if (found == nullptr || !sema_vtables(s, found->decl, found->inst, &tables) || str.element >= tables.count) return false;
             QualType whole = layout_type(s, found);
-            Str name = table_name(s, whole, tables.data, tables.count, static_cast<u32>(str.element), e->scratch);
+            Str name = table_name(s, whole, tables.data, static_cast<u32>(str.element), e->scratch);
             if (name.len == 0) return false;
             char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
             text[0] = '@';
@@ -40523,7 +40519,7 @@ static bool image_record_items(Emit* e, ConstImage* image, QualType type, u32 no
         if (!sema_vtables(s, layout.decl, layout.inst, &tables) || tables.count == 0) return false;
         QualType whole = layout_type(s, found);
         for (u32 t = 0; t < tables.count; ++t) {
-            Str name = table_name(s, whole, tables.data, tables.count, t, e->scratch);
+            Str name = table_name(s, whole, tables.data, t, e->scratch);
             if (name.len == 0 || offset + tables.data[t].offset + 8 > image->size) return false;
             char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
             text[0] = '@';
@@ -42789,7 +42785,7 @@ static void emit_table(Module* m, QualType type) {
         Array<VSlot> slots = {};
         slots.init(m->scratch);
         bool known = sema_vtable_at(s, layout.decl, layout.inst, offset, &slots);
-        Str table = known ? table_name(s, type, tables.data, tables.count, t, m->scratch) : Str{};
+        Str table = known ? table_name(s, type, tables.data, t, m->scratch) : Str{};
         if (table.len == 0) {
             put(m->out, str_lit("; not generated: a table of virtual functions\n\n"));
             continue;

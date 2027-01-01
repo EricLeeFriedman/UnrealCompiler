@@ -1,0 +1,13 @@
+// "auto B::f(const S s)" defines "auto f(S s);" (protobuf's AllocateNameStrings).
+struct S { int v; };
+struct B {
+    auto f(S s, int n);
+    int g();
+};
+auto B::f(const S s, const int n) { return s.v * 10 + n; }
+int B::g() { return f(S{3}, 4); }
+
+int run() {
+    B b;
+    return b.g();
+}

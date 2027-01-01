@@ -9,5 +9,6 @@ int v = C; // error
 bool w = C<int>;
 template <C T> void k(C auto c) requires C<T> {}
 int r __asm__("named");
+int pieces __asm__("" "pieces");
 int s asm(L"wide"); // error
 void t() __asm__(""); // error

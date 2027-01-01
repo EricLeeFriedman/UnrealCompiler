@@ -1264,6 +1264,14 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
                                                                                     : n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Enum)) {
             fail(p, "this name was declared as another kind of tag");  // (and read on)
         }
+        // ("template <class T> friend class B;" of a class B that is no template.)
+        if (ds->is_friend && !has_args && p->head_count != 0 && n.template_qualifiers == 0 && found != 0 && p->decls.data[found].kind == DeclKind::Class &&
+            !(p->decls.data[found].flags & (kDeclTemplated | kDeclSpecialization)) && !p->lang_c && p->tentative == 0 &&
+            (qualified || p->decls.data[found].scope == scope || p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class) &&
+            // (Not the name of the class it is written in, "friend struct Out;" in a template Out.)
+            !(p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class && p->decls.data[p->scopes.data[p->decls.data[found].scope].owner].name == p->decls.data[found].name)) {
+            fail(p, "a template is declared friend by the name of a class that is none");  // (and read on)
+        }
         // A friend names a class declared before without declaring it again.
         if (ds->is_friend && found != 0 && p->head_count == 0) declares = false;
         if (ds->is_friend && !qualified && !has_args && p->head_count == 0 && found != 0 && p->tentative == 0 && !p->lang_c) note_unqualified_friend(p, found, tok);

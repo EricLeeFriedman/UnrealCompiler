@@ -9857,6 +9857,20 @@ static void want_made(Sema* s, QualType type, u32 depth, bool chosen) {
     }
 }
 
+// The body of conversion function `fn`, which an implicit conversion calls. Only of a class's one conversion function of its
+// name: which of two is called, "operator T() const&" or "operator T() &&", is not chosen surely enough to read a body by.
+static void want_converter(Sema* s, u32 fn, u32 inst) {
+    const Parser* p = s->p;
+    if (fn == 0) return;
+    const Decl& d = p->decls.data[fn];
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    u32 count = 0;
+    u32 steps = 0;
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) count += p->decls.data[x].scope == d.scope;
+    if (count > 1) return;
+    want_body(s, fn, inst);
+}
+
 // An object of class type `type` is ended: its destructor is used, and those of its bases and members. The table of virtual functions
 // is made where the destructor that ends it is the compiler's own and does something.
 static void want_object(Sema* s, QualType type, u32 depth) {
@@ -14410,7 +14424,7 @@ static bool report_given_base(Typer* t, u32 tok, const Expr& value, QualType to,
 static void want_converting_constructor(Sema* s, const Expr& value, QualType to) {
     if (value.is_list || s->in_default != 0) return;
     const OverloadResult r = resolve_constructor(s, canonical(s, to) & ~kQualMask, &value, 1, true, false);
-    if (r.converter != 0) want_body(s, r.converter, r.converter_inst);
+    if (r.converter != 0) want_converter(s, r.converter, r.converter_inst);
     else if (r.kind == Overload::Chosen && r.implicit == kImplicitNone) want_body(s, r.decl, r.inst);
 }
 
@@ -14456,7 +14470,7 @@ static bool report_ambiguous_conversion(Typer* t, u32 tok, const Expr& object, Q
         u32 inst = 0;
         // (Bound to a reference, "const T&", the function gives the class the reference is to.)
         const u32 fn = class_conversion_to(s, canonical(s, object.type), canonical(s, refers ? wanted.a : to) & ~kQualMask, &inst, direct);
-        if (fn != 0) want_body(s, fn, inst);
+        if (fn != 0) want_converter(s, fn, inst);
         return fn != 0 && report_function_access(t, tok, fn, object.type, inst);
     }
     sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
@@ -33124,8 +33138,6 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
     return r;
 }
 
-// A typer for the expression at `node` in `env`, as unevaluated_type types it. False if there
-// is none: in the function's own declaration, which the typer cannot begin in.
 // Whether token `at` is after the "->" of the lambda whose "[" is at `tok`: in its return type, not in its parameters or
 // exception specification, where a captured variable is not the closure's.
 static bool after_lambda_arrow(const Sema* s, u32 tok, u32 at) {
@@ -33141,6 +33153,8 @@ static bool after_lambda_arrow(const Sema* s, u32 tok, u32 at) {
     return false;
 }
 
+// A typer for the expression at `node` in `env`, as unevaluated_type types it. False if there
+// is none: in the function's own declaration, which the typer cannot begin in.
 static bool typed_in_its_lambda(Sema* s, u32 node, u32 depth);
 static bool emitted_lambda_typer(Sema* s, u32 node, Env env, Typer* t);
 static bool is_of_its_lambda(Sema* s, u32 node, u32 depth);
@@ -35711,7 +35725,7 @@ static OverloadResult constructor_chosen_for(Typer* t, QualType type, u32 init, 
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth) {
     const OverloadResult r = constructor_chosen_for(t, type, init, direct, depth);
     // (By a conversion function of the value's class, whose body is then used.)
-    if (r.converter != 0 && !t->judging && typed_for_code(t)) want_body(t->s, r.converter, r.converter_inst);
+    if (r.converter != 0 && !t->judging && typed_for_code(t)) want_converter(t->s, r.converter, r.converter_inst);
     return r;
 }
 
@@ -36058,7 +36072,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
             if (r.implicit == kImplicitNone && (d.init != 0 || defined_with_nothing(s, decl))) want_body(s, r.decl, r.inst);
             else if (r.converter == 0) want_compilers(s, type, r);
             // ("T x = s;" and "return s;" by a conversion function of s's class.)
-            want_body(s, r.converter, r.converter_inst);
+            want_converter(s, r.converter, r.converter_inst);
             if (quiet) continue;
             u64 at = scratch->pos;
             put_constructor(s, type, r, scratch);
@@ -36144,7 +36158,7 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
     }
     if (r.implicit == kImplicitNone) want_body(s, r.decl, r.inst);
     else if (r.converter == 0) want_compilers(s, type, r);
-    want_body(s, r.converter, r.converter_inst);
+    want_converter(s, r.converter, r.converter_inst);
     if (quiet) return Str{};
     u64 start = scratch->pos;
     put_text(scratch, str_lit(" Make@"));

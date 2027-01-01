@@ -948,6 +948,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     u32 non_const_copy = 0;           // the facts of the copy constructors it declares for an object that is not const, "T(T&)"
     bool given_non_const = false;     // one of those is defaulted
     bool provided_copy_assign = false;  // a copy assignment of its own with a body
+    bool assigned_by_value = false;
     bool copy_assign_usable = false;  // one whose requires-clause, if any, holds
     bool constrained_dtor = false;    // a destructor whose requires-clause holds
     bool keeps_value = false;         // a member of its own is a reference or const
@@ -1216,6 +1217,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     if (holds == 0) continue;
                     u32 adds = 0;
                     if (provided && !move) provided_copy_assign = true;
+                    if (provided && !by_ref) assigned_by_value = true;
                     if (!move) copy_assign_usable = true;
                     if (provided) adds |= move ? kClassNonTrivialMoveAssign : kClassNonTrivialCopyAssign;
                     if ((extra & kSyntaxDefaulted) && !(extra & kSyntaxDeleted) && move) adds |= kClassDefaultedMoveAssign;
@@ -1296,6 +1298,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     // [class.copy.assign]/4: that a base or member moves in a way of its own is then nothing of it.)
     if (!declares_move_ctor && (declares_copy || declares_copy_assign || declares_move_assign || declares_dtor)) facts &= ~kClassNonTrivialMove;
     if (!declares_move_assign && (declares_copy || declares_copy_assign || declares_move_ctor || declares_dtor)) facts &= ~kClassNonTrivialMoveAssign;
+    // ("C& operator=(C)" takes what is about to end too.)
+    if (assigned_by_value) facts |= kClassNonTrivialMoveAssign;
     if (copy_non_const && !copy_const) facts |= kClassCopyNonConst;
     if (given_non_const) non_const_copy |= parts_copied;
     // ("C(C&) = default;" copies each base and member from one that is not const, which a constructor template of it may take where its
@@ -3406,6 +3410,8 @@ static bool union_assigned_by_bytes(Sema* s, u32 def, u32 env, bool rvalue) {
     return true;
 }
 
+static Answer members_assignable(Sema* s, u32 def, u32 env, bool rvalue, bool others, u32 depth);
+
 // Whether every base and member of class `def` is assigned, from an rvalue or an lvalue, as the
 // copy or move assignment a class is given or defaults does it. `others`: it declares an operator= that
 // something else may choose.
@@ -3449,6 +3455,13 @@ static Answer members_assignable_walk(Sema* s, u32 def, u32 env, bool rvalue, bo
             Entity held = {};
             u32 facts = 0;
             if (inner == 0 || is_unresolved(s, inner) || !member_class(s, inner, &held) || !class_facts(s, held.decl, held.inst, &facts, &why, 0)) return Answer::Unknown;
+            if (!(d.flags & kDeclUnion) && (facts & (kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign | kClassDeletedCopy)) && !(facts & kClassUnknown)) {
+                // (A struct: each of its members as one of the class itself.)
+                const Answer each = members_assignable(s, held.decl, held.inst, rvalue, others, depth + 1);
+                if (each == Answer::No) return no;
+                if (each == Answer::Unknown) result = Answer::Unknown;
+                continue;
+            }
             // (A copy needs only what it holds to copy bit for bit: an iterator's own move
             // assignment does not keep common_iterator's _Variantish from being copied.)
             u32 against = kClassUnknown | kClassNonTrivialCopyAssign | kClassDeletedCopy | (rvalue ? kClassNonTrivialMoveAssign : 0u);
@@ -4720,6 +4733,7 @@ static bool own_assignment_quiet(Sema* s, const QualType* types) {
 
 
 static Answer part_assigned_by_value(Sema* s, Trait trait, Entity cls, bool rvalue);
+static Answer parts_taken(Sema* s, Trait trait, u32 def, u32 env, bool rvalue, bool from_non_const = false);
 
 // Whether the assignment a class is given (it declares none) throws nothing: where each base and
 // member that is a class is assigned from its own kind without throwing. One whose assignment is
@@ -4735,14 +4749,19 @@ static Answer given_assignment_nothrow(Sema* s, const Type& tt, QualType target,
         (layout->flags & kLayoutUnion)) {
         return Answer::Unknown;
     }
-    // (The members of an anonymous struct or union are not asked here.)
+    // (The members of an anonymous union are not asked here, those of an anonymous struct as the class's own.)
+    bool structs = false;
     u32 def = 0;
     u32 env = 0;
     Why def_why = Why::None;
     if (!class_pattern(s, tt.a, tt.d, &def, &env, &def_why)) return Answer::Unknown;
     for (u32 c = s->p->decls.data[def].first_child; c != 0; c = s->p->decls.data[c].next) {
-        if (s->p->decls.data[c].kind == DeclKind::Class && s->p->decls.data[c].reserved == kClassAnonymousMember) return Answer::Unknown;
+        const Decl& member = s->p->decls.data[c];
+        if (member.kind != DeclKind::Class || !(member.reserved & kClassAnonymousMember)) continue;
+        if (member.flags & kDeclUnion) return Answer::Unknown;
+        structs = true;
     }
+    if (structs) return parts_taken(s, Trait::IsNothrowAssignable, def, env, rvalue);
     for (u32 i = 0; i < layout->base_count + layout->field_count; ++i) {
         QualType part = 0;
         if (i < layout->base_count) {
@@ -4780,7 +4799,7 @@ static Answer given_assignment_nothrow(Sema* s, const Type& tt, QualType target,
 
 // Whether each base and member of class `def` is made or assigned (`trait`) as that says from its own kind, a const lvalue, with
 // `rvalue` one about to end, or with `from_non_const` an lvalue that is not const.
-static Answer parts_taken(Sema* s, Trait trait, u32 def, u32 env, bool rvalue, bool from_non_const = false) {
+static Answer parts_taken(Sema* s, Trait trait, u32 def, u32 env, bool rvalue, bool from_non_const) {
     const Parser* p = s->p;
     const bool assign = trait == Trait::IsTriviallyAssignable || trait == Trait::IsNothrowAssignable || trait == Trait::IsAssignable;
     Why why = Why::None;
@@ -4809,7 +4828,17 @@ static Answer parts_taken(Sema* s, Trait trait, u32 def, u32 env, bool rvalue, b
             // (An anonymous union of a class that can be assigned has a trivial assignment, which throws nothing: one with a member
             // that is assigned by more than a copy of its bytes would be deleted.)
             if (anonymous && assign && trait != Trait::IsAssignable && (p->decls.data[at].flags & kDeclUnion)) continue;
-            if (anonymous && trait != Trait::IsTriviallyConstructible && trait != Trait::IsAssignable) return Answer::Unknown;
+            if (anonymous && trait != Trait::IsTriviallyConstructible && trait != Trait::IsAssignable && trait != Trait::IsNothrowAssignable) return Answer::Unknown;
+            if (anonymous && trait == Trait::IsNothrowAssignable) {
+                // (A struct: each of its members as one of the class itself.)
+                const Entity inner = {type_of(s, canonical(s, type_record(s, tag_key(s, at), env))).a, type_of(s, canonical(s, type_record(s, tag_key(s, at), env))).d};
+                u32 inner_def = 0;
+                u32 inner_env = 0;
+                const Answer each = class_pattern(s, inner.decl, inner.inst, &inner_def, &inner_env, &why) ? parts_taken(s, trait, inner_def, inner_env, rvalue, from_non_const) : Answer::Unknown;
+                if (each == Answer::No) return each;
+                if (each == Answer::Unknown) result = each;
+                continue;
+            }
             if (!anonymous && p->decls.data[at].kind != DeclKind::Field) continue;
             part = anonymous ? type_record(s, tag_key(s, at), env) : decl_type(s, at, env);
             if (part == 0 || is_unresolved(s, part)) return Answer::Unknown;

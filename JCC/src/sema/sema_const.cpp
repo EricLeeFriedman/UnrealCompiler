@@ -9722,7 +9722,21 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
             as_evaluated(s, place, &frame.values[i]);
         }
         if (places == nullptr && i < argc && writes_a_number(s, param)) filled = false;
-        filled = filled && own_parameter(&inner, param, &frame.values[i], i < argc ? category_of(typed[i]) : u8{kPrvalue}, depth + 1);
+        u8 category = i < argc ? category_of(typed[i]) : u8{kPrvalue};
+        if (filled && i < argc && e->cells != nullptr && !is_unresolved(s, param) && !is_unresolved(s, typed[i].type) &&
+            !is_record_value(s, frame.values[i]) && frame.values[i].object != 0) {
+            // (A string or a pointer for a parameter of a class, "H(W w)" given "tag": the object its converting constructor
+            // makes of it.)
+            Type pc = canonical_type(s, param);
+            if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) pc = canonical_type(s, pc.a);
+            const Type given = canonical_type(s, typed[i].type);
+            if (pc.kind == TypeKind::Record && (given.kind == TypeKind::Pointer || given.kind == TypeKind::Array)) {
+                const Value from = frame.values[i];
+                filled = construct(e, type_record(s, pc.a, pc.d), &from, &typed[i], 1, &frame.values[i], depth + 1);
+                category = kPrvalue;
+            }
+        }
+        filled = filled && own_parameter(&inner, param, &frame.values[i], category, depth + 1);
     }
     frame.living = e->cells->living_count;
     Value result = {};

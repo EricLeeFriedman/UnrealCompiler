@@ -9865,15 +9865,15 @@ static void want_converter(Sema* s, u32 fn, u32 inst) {
     const u32 tmpl = p->decls.data[p->decls.data[fn].parent].kind == DeclKind::FunctionTemplate ? p->decls.data[fn].parent : 0;
     const Decl& d = p->decls.data[tmpl != 0 ? tmpl : fn];
     const u32 of_class = tmpl != 0 && inst != 0 ? s->insts.data[inst].parent : inst;
-    const QualType own = decl_type(s, fn, inst);
-    if (own == 0 || is_unresolved(s, own)) return;
-    const QualType made = canonical(s, canonical_type(s, own).a) & ~kQualMask;
+    const QualType to = conversion_target(s, fn, inst);
+    if (to == 0 || is_unresolved(s, to)) return;
+    const QualType made = canonical(s, to) & ~kQualMask;
     const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
     u32 steps = 0;
     for (u32 x = latest != nullptr ? *latest : 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
         if (x == fn || x == tmpl || p->decls.data[x].scope != d.scope) continue;
-        const QualType other = p->decls.data[x].kind == DeclKind::Function ? decl_type(s, x, of_class) : 0;
-        if (other == 0 || is_unresolved(s, other) || (canonical(s, canonical_type(s, other).a) & ~kQualMask) == made) return;
+        const QualType other = p->decls.data[x].kind == DeclKind::Function ? conversion_target(s, x, of_class) : 0;
+        if (other == 0 || is_unresolved(s, other) || (canonical(s, other) & ~kQualMask) == made) return;
     }
     want_body(s, fn, inst);
 }

@@ -263,6 +263,18 @@ static bool member_surely_not_template(Parser* p, u32 member, u32 name) {
     return false;
 }
 
+// Whether the "<" here closes as "...>)".
+static bool ends_in_expansion(const Parser* p) {
+    u32 depth = 0;
+    for (u32 t = p->pos; t < p->toks.count && t < p->pos + 64; ++t) {
+        const Tok kind = p->toks.data[t].kind;
+        if (kind == Tok::Semi || kind == Tok::LBrace) return false;
+        if (kind == Tok::Less) ++depth;
+        if (kind == Tok::Greater && --depth == 0) return p->toks.data[t - 1].kind == Tok::Ellipsis && t + 1 < p->toks.count && p->toks.data[t + 1].kind == Tok::RParen;
+    }
+    return false;
+}
+
 bool parse_template_args(Parser* p) {
     u32 open = p->pos;
     if (!expect(p, Tok::Less, "expected '<'")) return false;
@@ -655,6 +667,10 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                         // "allocator_traits<allocator<int>>::rebind_alloc<double>::value_type v;"
                         // as a statement. (The statement's other reading, "a < b > ::c", is no
                         // reading of a name that is declared as a template.)
+                        take = true;
+                    } else if (kind == NameKind::Dependent && qualified && ends_in_expansion(p)) {
+                        // "decltype(&C::Requires<Ts...>)" with "template" left out, which MSVC and clang-cl take: no
+                        // comparison has a pack expanded just before its ">".
                         take = true;
                     } else if (!(mode & kNameNoGuess) && !((mode & kNameMember) && member_surely_not_template(p, p->member_object, name)) &&
                                (p->template_names.contains(name) ||

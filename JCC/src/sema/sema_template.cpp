@@ -13481,7 +13481,7 @@ void check_template_declaration(Sema* s, u32 decl) {
     check_instantiated_undefined(s, decl);
     const Scope& home = p->scopes.data[d.scope];
     if (d.kind == DeclKind::Function && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && !(d.reserved & kFunctionInstantiation) && home.kind == ScopeKind::Namespace &&
-        !(home.flags & kScopeTemplated) && d.name != 0 && d.name < kNameSpecial && d.tok != 0 && specializes_no_template(s, decl)) {
+        !(home.flags & kScopeTemplated) && d.name != 0 && (d.name < kNameSpecial || d.name >= kNameOperatorTok) && d.tok != 0 && specializes_no_template(s, decl)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoTemplateToSpecialize);
         return;
     }

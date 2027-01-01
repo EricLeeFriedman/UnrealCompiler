@@ -835,6 +835,16 @@ static bool in_class_scope(const Parser* p) {
     return false;
 }
 
+// Whether a name that nothing seen declares may be a class's member all the same: of a base that is not followed here, or a type
+// that a class declares further down.
+static bool may_name_unseen_member(const Parser* p, const NameInfo& n) {
+    if (n.name < p->name_scopes.count && p->name_scopes.data[n.name].type_member) return true;
+    for (u32 scope = p->scope; scope != 0; scope = p->scopes.data[scope].parent) {
+        if (p->scopes.data[scope].kind == ScopeKind::Class && (p->scopes.data[scope].reserved & kScopeUnseenBase)) return true;
+    }
+    return false;
+}
+
 // Whether `n`, which nothing seen declares, is a type of a base class that is not followed here ("Base<int>"'s): outside
 // every template a name has to be declared before it is used, and only types are members of the name.
 bool type_of_base(const Parser* p, const NameInfo& n) {
@@ -1462,7 +1472,7 @@ bool parse_primary(Parser* p) {
             // ("K = Pair{a, b}" where nothing seen is named Pair, a base that is not followed here may have it: only a type is
             // followed by a brace. Not after "requires" or in a clause of several: the function's body.)
             const Tok before = first != 0 ? p->toks.data[first - 1].kind : Tok::Semi;
-            const bool named_by_base = n.decl == 0 && (n.kind == NameKind::Unknown || n.kind == NameKind::Dependent) && n.name_tok == first && at(p, Tok::LBrace) && in_class_scope(p) &&
+            const bool named_by_base = n.decl == 0 && (n.kind == NameKind::Unknown || n.kind == NameKind::Dependent) && n.name_tok == first && at(p, Tok::LBrace) && in_class_scope(p) && may_name_unseen_member(p, n) &&
                                        before != Tok::AmpAmp && before != Tok::PipePipe && kw_of(p->toks.data[first != 0 ? first - 1 : 0]) != Kw::requires_;
             if (n.kind == NameKind::Type || named_by_base || (at(p, Tok::LParen) && type_of_base(p, n)) || (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
                 return parse_functional_cast_tail(p, node_type(p, first));

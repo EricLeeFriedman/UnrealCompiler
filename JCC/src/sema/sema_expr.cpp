@@ -7110,6 +7110,25 @@ static bool only_elsewhere(Typer* t, u32 ident, bool qualifier) {
     return declared;
 }
 
+static bool only_declared_after_class_member(Typer* t, const Node& n, u32 ident) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (p->module_imported || !sema_name_declared_only_after(s, ident, n.tok)) return false;
+    if (t->function != 0 && (p->decls.data[t->function].flags & (kDeclTemplated | kDeclLambda | kDeclFriend))) return false;
+    const Decl& cls = p->decls.data[t->cls];
+    if (cls.own_scope == 0) return false;
+    for (u32 at = cls.own_scope; at != 0; at = p->scopes.data[at].parent) {
+        const Scope& sc = p->scopes.data[at];
+        if ((sc.flags & kScopeTemplated) || (sc.kind != ScopeKind::Namespace && sc.kind != ScopeKind::Class)) return false;
+        if (sc.kind != ScopeKind::Class || sc.owner == 0) continue;
+        u32 found = 0;
+        u32 found_inst = 0;
+        Why why = Why::None;
+        if (lookup_in_class(s, sc.owner, 0, ident, &found, &found_inst, &why, 0) != Found::No) return false;
+    }
+    return true;
+}
+
 // Whether the unqualified name at `n` is certainly declared nowhere: the parser found no declaration
 // for it, no declaration in the program has the name at all (so no base class, namespace or
 // argument-dependent lookup can find one), and it is not a name the compiler provides ("__builtin_FILE",
@@ -7160,6 +7179,9 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
     const Parser* p = s->p;
     if (left_out_scope(t, n, word.ident)) return true;
     if (!tok_is(s, n.tok + 1, Tok::LParen) && only_elsewhere(t, word.ident, false)) return true;
+    // (In a class that is no template, its members' bodies and initializers see all of its members and what is declared before
+    // them, and nothing of the namespace declared further down.)
+    if (t->cls != 0 && only_declared_after_class_member(t, n, word.ident)) return true;
     if (t->cls != 0 || t->function == 0 || t->this_known) return false;
     const Decl& fn = p->decls.data[t->function];
     if (fn.kind != DeclKind::Function || p->scopes.data[fn.scope].kind != ScopeKind::Namespace || (fn.flags & (kDeclTemplated | kDeclLambda | kDeclFriend)) || (p->scopes.data[fn.scope].flags & kScopeTemplated)) return false;
@@ -33207,8 +33229,9 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         }
         bool member_address = n.kind == NodeKind::Unary && n.op == static_cast<u16>(Tok::Amp) && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name;
         bool other = n.kind == NodeKind::Construct || n.kind == NodeKind::Binary || n.kind == NodeKind::Comma || n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast;
-        if (n.kind == NodeKind::Member && env.of != 0) {
-            // A member of an object, "decltype(std::declval<FV>().Value)": the member's declared type.
+        if (n.kind == NodeKind::Member) {
+            // A member of an object, "decltype(std::declval<FV>().Value)": the member's declared type, never a reference to it. (Also where
+            // what is around is not told, as by a check that reads the names of a file one after another.)
             Typer t = {};
             t.s = s;
             t.env = env;
@@ -40194,7 +40217,13 @@ bool specializes_no_template(Sema* s, u32 spec) {
         }
     }
     temp_end(temp);
-    return none && templates != 0;
+    // (Nor is there anything to specialize where no template anywhere has the name.)
+    for (u32 x = 1; x < p->decls.count && none && templates == 0; ++x) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.name == d.name && (xd.kind == DeclKind::FunctionTemplate || xd.kind == DeclKind::UsingDecl)) return false;
+    }
+    // (An operator's written arguments, "operator==<0>", are not read here: only where it has no template at all.)
+    return none && (templates == 0 || d.name < kNameSpecial);
 }
 
 Expr expr_operator_builtin(Sema* s, Tok op, const Expr* operands) { return builtin_binary(s, op, operands[0], operands[1]); }
@@ -48609,6 +48638,44 @@ static Checked decls_to_check(Sema* s, Arena* arena) {
     return Checked{decls.slice(), here};
 }
 
+// -Wold-style-cast: "(int)x" as written in C++, wherever it stands, but for "(void)x".
+static void check_old_style_casts(Sema* s) {
+    const Parser* p = s->p;
+    // (The names that are "void" by another name: "typedef void V;".)
+    Array<u32> voids = {};
+    voids.init(&s->scratch);
+    for (u32 d = 1; d < p->decls.count && d < p->syntax.count; ++d) {
+        const Decl& decl = p->decls.data[d];
+        const DeclSyntax& written = p->syntax.data[d];
+        if (decl.kind != DeclKind::Typedef || written.spec_end <= written.spec_first) continue;
+        // ("typedef void V": the specifiers are "typedef void"; "using V = void": "void". A declarator of more than the name is
+        // a pointer or a function.)
+        bool is_void = false;
+        for (u32 tok = written.spec_first; tok < written.spec_end && !is_void; ++tok) is_void = kw_at(s, tok) == Kw::void_;
+        if (is_void && written.decl_end <= written.decl_first + 1u) voids.push(decl.name);
+    }
+    SourceFile in = {};
+    for (u32 n = checks_begin_nodes(s); n < p->nodes.count; ++n) {
+        const Node& node = p->nodes.data[n];
+        if (node.kind != NodeKind::CStyleCast || node.tok + 2u >= p->toks.count) continue;
+        // (Not what a system header writes, its macros included.)
+        const PpToken& at = p->toks.data[node.tok];
+        if (!(at.flags & kPpFileLoc) && (at.loc >= kPpScratchBase || pp_in_system_header(p->pp, at.loc))) continue;
+        // ("(const void)x" and "(n::V)x" too: the last word says it, where the type is words alone.)
+        u32 last = node.tok + 1u;
+        bool words = true;
+        for (; words && last < p->toks.count && p->toks.data[last].kind != Tok::RParen; ++last) words = p->toks.data[last].kind == Tok::Identifier || p->toks.data[last].kind == Tok::ColonColon;
+        if (words && last < p->toks.count && last > node.tok + 1u) {
+            bool is_void = kw_at(s, last - 1u) == Kw::void_ || (last > node.tok + 2u && kw_at(s, last - 2u) == Kw::void_);
+            for (u32 i = 0; i < voids.count && !is_void; ++i) is_void = p->toks.data[last - 1u].ident == voids.data[i];
+            if (is_void) continue;
+        }
+        // (A header's casts are not looked at where only source files are, and must not fill the room for warnings.)
+        if (s->options.source_files_only && !in_source_file(s, node.tok, &in)) continue;
+        sema_report(s, node.tok, DiagSeverity::Warning, DiagCode::OldStyleCast);
+    }
+}
+
 // The class a "class X" or "struct X" is of: its template's declaration if it is one's, and the first of its declarations.
 static u32 tagged_class(const Parser* p, u32 decl) {
     const Decl& d = p->decls.data[decl];
@@ -48943,6 +49010,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         for (u32 decl : checked.decls) check_array_parameters(s, decl);
     }
     if ((s->options.warnings.words[0] & kWarnIgnoredAttributes) && !p->lang_c) check_class_only_declspecs(s);
+    if ((s->options.warnings.words[2] & kThirdOldStyleCast) && !p->lang_c) check_old_style_casts(s);
     if (s->options.warnings.words[2] & kThirdMissingPrototypes) {
         for (u32 decl : checked.decls) check_missing_prototype(s, decl);
     }

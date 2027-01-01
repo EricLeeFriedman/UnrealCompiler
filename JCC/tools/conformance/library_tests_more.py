@@ -3,10 +3,13 @@
 A library of many programs is split into shards ("asio-1of3"), so that each fits a CI job's time.
 """
 
+import hashlib
 import os
 import re
 import subprocess
 import sys
+import urllib.request
+import zipfile
 
 import library_tests as base
 
@@ -23,6 +26,8 @@ REPOSITORIES = {
     "catch2": ("https://github.com/catchorg/Catch2.git", "v3.7.1"),
     "lua": ("https://github.com/lua/lua.git", "v5.4.7"),
 }
+
+BOOST = "1.86.0"  # only its headers, which immer's tests include
 
 # What a library's tests are built with, fetched beside it.
 NEEDS = {"immer": ["catch2"], "sol2": ["catch2", "lua"], "spdlog": ["catch2"]}
@@ -47,12 +52,33 @@ def catch2(root):
     """(source, include folders) of Catch2, fetched beside `root`, with a folder of the headers' usual names."""
     shim = os.path.join(os.path.dirname(root), "catch-shim")
     for name in CATCH_HEADERS:
-        path = os.path.join(shim, "catch2", name)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        with open(path, "w") as f:
-            f.write("#include <catch_amalgamated.hpp>\n")
+        written(root, os.path.join("catch2", name), "#include <catch_amalgamated.hpp>\n")
     extras = os.path.join(os.path.dirname(root), "catch2", "extras")
     return os.path.join(extras, "catch_amalgamated.cpp"), [shim, extras]
+
+
+def written(root, name, text):
+    """The path of a file of ours beside `root`, with `text` in it."""
+    path = os.path.join(os.path.dirname(root), "catch-shim", name)
+    os.makedirs(os.path.dirname(path), exist_ok=True)
+    with open(path, "w") as f:
+        f.write(text)
+    return path
+
+
+def boost(cache):
+    """The folder that holds Boost's headers, downloaded once."""
+    name = "boost_" + BOOST.replace(".", "_")
+    folder = os.path.join(cache, name)
+    if not os.path.isdir(folder):
+        archive = folder + ".zip"
+        urllib.request.urlretrieve(f"https://archives.boost.io/release/{BOOST}/source/{name}.zip", archive)
+        with open(archive, "rb") as f:
+            print(f"boost {BOOST}: {hashlib.sha256(f.read()).hexdigest()}")
+        with zipfile.ZipFile(archive) as z:
+            z.extractall(cache, [m for m in z.namelist() if m.startswith(name + "/boost/")])
+        os.remove(archive)
+    return folder
 
 
 def every_program(library, root):
@@ -82,23 +108,33 @@ def every_program(library, root):
         main, includes = catch2(root)
         # (Every test in one program, as their CMakeLists.txt links them; the one for systemd is for Linux.)
         sources = sources_in(root, "tests", ("test_systemd.cpp",))
-        return [("tests", sources + [main], [join("include"), join("tests")] + includes, ["/std:c++17"], ["--order", "decl", "--rng-seed", "1"])]
+        # (The event log sink needs a library that no source names.)
+        libraries = written(root, "libraries.cpp", '#pragma comment(lib, "advapi32.lib")\n')
+        return [("tests", sources + [main, libraries], [join("include"), join("tests")] + includes, ["/std:c++17"], ["--order", "decl", "--rng-seed", "1"])]
     if library == "immer":
         main, includes = catch2(root)
         sources = []
         for folder, _, files in os.walk(join("test")):
             if "oss-fuzz" not in folder:
                 sources += [os.path.join(folder, f) for f in files if f.endswith(".cpp")]
-        return [(stem(os.path.relpath(s, join("test"))), [s, main], [root] + includes, ["/std:c++17"], ["--order", "decl", "--rng-seed", "1"])
-                for s in sorted(sources)]
+        headers = boost(os.path.dirname(root))
+        result = []
+        for s in sorted(sources):
+            with open(s, encoding="utf-8", errors="replace") as f:
+                own_main = ["/DCATCH_AMALGAMATED_CUSTOM_MAIN"] if re.search(r"^int\s+main\b", f.read(), re.M) else []
+            result.append((stem(os.path.relpath(s, join("test"))), [s, main], [root] + includes + [headers],
+                           ["/std:c++17"] + own_main, ["--order", "decl", "--rng-seed", "1"]))
+        return result
     if library == "sol2":
         main, includes = catch2(root)
         lua = os.path.join(os.path.dirname(root), "lua")
+        # (Lua's own repository leaves out the header for C++.)
+        written(root, "lua.hpp", 'extern "C" {\n#include <lua.h>\n#include <lualib.h>\n#include <lauxlib.h>\n}\n')
         sources = [os.path.join(lua, f) for f in sorted(os.listdir(lua)) if f.endswith(".c") and f not in ("lua.c", "onelua.c", "ltests.c")]
-        for folder, _, files in os.walk(join("tests", "runtime_tests")):
-            sources += [os.path.join(folder, f) for f in sorted(files) if f.endswith(".cpp")]
-        own = [join("include"), join("tests", "runtime_tests", "include"), join("tests", "common", "include"), lua]
-        return [("runtime_tests", sources + [main], own + includes, ["/std:c++17"], ["--order", "decl", "--rng-seed", "1"])]
+        tests = os.path.join("tests", "run_time", "source")
+        flags = ["/std:c++17", "/DSOL_ALL_SAFETIES_ON=1", "/DSOL_PRINT_ERRORS=1", "/DSOL_TESTS_SIZEOF_VOID_P=8"]
+        return [("run_time", sources + sources_in(root, tests) + [main], [join("include"), join(tests), lua] + includes, flags,
+                 ["--order", "decl", "--rng-seed", "1"])]
     if library == "taskflow":
         sources = sources_in(root, "unittests")
         includes = [root, join("3rd-party"), join("3rd-party", "doctest")]

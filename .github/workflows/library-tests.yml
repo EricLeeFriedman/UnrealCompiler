@@ -64,28 +64,20 @@ jobs:
         if: always() && matrix.library == 'fmt'
         shell: pwsh
         run: |
-          @'
-          #include <fmt/chrono.h>
-          #include <cstdio>
-          #include <locale>
-          int main() {
-            std::locale loc("es_ES.UTF-8");
-            std::locale::global(loc);
-            auto sat = fmt::weekday(6);
-            printf("1 %s\n", fmt::format(loc, "{:L}", sat).c_str());
-            printf("2 %s\n", fmt::format(loc, "{:L%a}", sat).c_str());
-            printf("3 %s\n", fmt::format("{:L}", sat).c_str());
-            printf("4 %s\n", fmt::format(loc, "{:L}", sat).c_str());
-            printf("5 %s\n", fmt::format(loc, "{:L}", fmt::month(6)).c_str());
-          }
-          '@ | Set-Content probe.cpp
-          $f = "/nologo","/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH","/EHsc","/MD","/utf-8","/std:c++20","/Od","/Ilibrary-cache\fmt\include","/c"
           $env:JCC_REAL_COMPILER = "$PWD\llvm\bin\clang-cl.exe"; $env:JCC_CLANG = "$PWD\llvm\bin\clang.exe"; $env:JCC_BACKEND = "llvm"; $env:JCC_CACHE_DIR = "$PWD\probe-cache"
-          foreach ($s in "probe.cpp","library-cache\fmt\src\format.cc") {
-            $n = [IO.Path]::GetFileNameWithoutExtension($s)
-            & build\bin\jcc-shim.exe @f $s "/Foours-$n.obj"; & llvm\bin\clang-cl.exe @f $s "/Foref-$n.obj"
+          $r = "library-cache\fmt"
+          $t = Get-Content "$r\test\chrono-test.cc" -Raw
+          $old = 'EXPECT_THAT(saturdays, Contains(fmt::format(loc, "{:L}", sat)));'
+          $new = 'printf("A %s\n", fmt::format(loc, "{:L}", sat).c_str()); printf("B %s\n", fmt::format(loc, "{:L%a}", sat).c_str()); printf("C %s\n", fmt::format(loc, fmt::runtime("{:L}"), sat).c_str()); printf("D %s\n", fmt::format("{:L}", sat).c_str()); printf("E %s\n", fmt::format(loc, "{:L}", sat).c_str()); { auto ctx = fmt::format_parse_context("L}"); fmt::formatter<fmt::weekday> f; auto e = f.parse(ctx); printf("F %d\n", int(e - ctx.begin())); }'
+          Set-Content "$r\test\probe.cc" $t.Replace($old, $new)
+          $f = "/nologo","/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH","/EHsc","/MD","/utf-8","/bigobj","/w","/std:c++20","/Od","/DGTEST_HAS_PTHREAD=0","/D_SILENCE_TR1_NAMESPACE_DEPRECATION_WARNING=1","/I$r\include","/I$r\test","/I$r\test\gtest","/c"
+          foreach ($s in "test\test-main.cc","test\gtest-extra.cc","test\util.cc","test\gtest\gmock-gtest-all.cc","src\os.cc","src\format.cc","test\probe.cc") {
+            $n = [IO.Path]::GetFileNameWithoutExtension($s); & llvm\bin\clang-cl.exe @f "$r\$s" "/Fo$n.obj"
           }
-          foreach ($c in "ref-probe ref-format","ours-probe ours-format","ours-probe ref-format","ref-probe ours-format") {
-            "== $c"; $o = $c.Split(" ") | ForEach-Object { "$_.obj" }
-            & llvm\bin\clang-cl.exe /nologo /MD @o /Feprobe.exe; & .\probe.exe
+          & build\bin\jcc-shim.exe @f "$r\test\probe.cc" /Foours.obj
+          & build\bin\jcc-shim.exe @f "$r\src\format.cc" /Foours-format.obj
+          $rest = "test-main.obj","gtest-extra.obj","util.obj","gmock-gtest-all.obj","os.obj"
+          foreach ($c in "probe.obj format.obj","ours.obj format.obj","probe.obj ours-format.obj") {
+            "== $c"; $o = $c.Split(" ")
+            & llvm\bin\clang-cl.exe /nologo /MD @rest @o /Feprobe.exe; & .\probe.exe --gtest_filter=chrono_test.weekday
           }

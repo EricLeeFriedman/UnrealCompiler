@@ -58,7 +58,7 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
     for (const Spelling& s : kSpellings) {
         switch (s.kw) {
             case Kw::concept_: case Kw::requires_: case Kw::consteval_: case Kw::constinit_: case Kw::co_await_:
-            case Kw::co_return_: case Kw::co_yield_:
+            case Kw::co_return_: case Kw::co_yield_: case Kw::char8_t_:
                 if (s.text[0] != '_') table->cxx17_kw_of[strtab_intern(idents, str_from_cstr(s.text)).value] = 0;
                 break;
             default: break;
@@ -404,6 +404,7 @@ void take_tokens(Parser* p, u32 from) {
     bool in_pragma = false;
     u32 pragma_first = 0;
     u32 call = p->pp_calls;
+    const bool has_char8_t = p->before_cxx20 && pp_has_char8_t(pp->options);
     for (u32 i = from; i < pp->out.count; ++i) {
         const PpToken& token = pp->out.data[i];
         if (call < pp->calls.count && pp->calls.data[call].tok == i) {
@@ -448,8 +449,13 @@ void take_tokens(Parser* p, u32 from) {
                 // (Before C++20 its words are names where one can stand, "int requires;", "concept + 1". Before a name, a brace
                 // or a parenthesis they are still read as the keywords, so that what is written with them then gets its error.)
                 if (p->before_cxx20 && keywords->cxx17_kw_of[t.ident] != t.reserved) {
+                    // ("char8_t" is a name whatever follows it, "typedef char char8_t;", unless /Zc:char8_t makes the type.)
+                    if (t.reserved == static_cast<u8>(Kw::char8_t_)) {
+                        if (!has_char8_t) t.reserved = 0;
+                    } else {
                     const Tok next = i + 1 < pp->out.count ? pp->out.data[i + 1].kind : Tok::Eof;
                     if (next != Tok::Identifier && next != Tok::LBrace && next != Tok::LParen) t.reserved = 0;
+                    }
                 }
             }
         }

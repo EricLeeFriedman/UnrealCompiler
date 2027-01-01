@@ -2459,6 +2459,8 @@ bool pp_before_cxx20(const PpOptions& options) {
     return language != 0 && language < 202002;
 }
 
+bool pp_has_char8_t(const PpOptions& options) { return predefined_number(options, str_lit("#define __cpp_char8_t ")) != 0; }
+
 static bool cxx_at_least(const PpOptions& options, u64 language) {
     if (options.lang_c) return false;
     return predefined_number(options, str_lit("#define _MSVC_LANG ")) >= language || predefined_number(options, str_lit("#define __cplusplus ")) >= language;

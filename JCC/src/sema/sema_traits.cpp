@@ -4954,7 +4954,9 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, Q
             Why inner = Why::None;
             if (i < base_count) {
                 // (A base is made as a part of the class, abstract or with constructors only a derived class may call.)
+                ++s->ending_ignored;  // (what ends it is no part of that)
                 Answer part = defaulted_may_throw(s, whole, 0, kNameConstructor) ? Answer::No : class_value_init(s, whole, t, Trait::IsNothrowConstructible, &inner, false);
+                --s->ending_ignored;
                 if (part == Answer::Unknown) {
                     // (By a protected one, as that says.)
                     const OverloadResult r = constructors_for(s, whole, nullptr, 0, false, false, true);

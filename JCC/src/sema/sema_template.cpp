@@ -7781,6 +7781,8 @@ int call_template_order(Sema* s, const CallTemplate& a_of, const CallTemplate& b
     lambda_template_begin(s, a_of, a);
     lambda_template_begin(s, b_of, b);
     int order = 0;
+    // (A pack that the other has a parameter for, "(T, U...)" and "(T, int = 7)", tells neither.)
+    const auto ends_beyond = [&](QualType with, QualType without) { return canonical_type(s, with).c > canonical_type(s, without).c; };
     if (a->type != 0 && b->type != 0) {
         const bool a_from_b = lambda_deducible(s, a, *b, argc, 0);
         const bool b_from_a = lambda_deducible(s, b, *a, argc, 0);
@@ -7796,7 +7798,7 @@ int call_template_order(Sema* s, const CallTemplate& a_of, const CallTemplate& b
             order = type_reference_order(s, a->type, b->type, argc, false);
             if (order == 2) {
                 order = 0;
-            } else if (order == 0 && a->packed != b->packed) {
+            } else if (order == 0 && a->packed != b->packed && ends_beyond(a->packed ? a->type : b->type, a->packed ? b->type : a->type)) {
                 order = a->packed ? 1 : -1;
             } else if (order == 0 && (a->constrained || b->constrained) && lambda_heads_alike(s, *a, *b)) {
                 order = a->constrained ? -1 : 1;

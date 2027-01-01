@@ -46267,6 +46267,15 @@ static void check_unexpanded_packs(Sema* s, u32 decl) {
         if (d.flags & kDeclLocal) return;  // (a statement of a body)
         const DeclSyntax* x = syntax_or_null(s, decl);
         if (x != nullptr) report_unexpanded_in(s, x->spec_first, count);
+    } else if (d.kind == DeclKind::Class && (d.flags & (kDeclSpecialization | kDeclFriend)) && d.tok + 1 < count && tok_is(s, d.tok + 1, Tok::Less)) {
+        // "struct A<T, U>" and "friend class S<Types>;" of a pack U: the arguments written.
+        const u32 after = skip_template_args(s, d.tok + 1);
+        if (after > d.tok + 2) report_unexpanded_in(s, d.tok + 2, after - 1);
+    } else if (d.kind == DeclKind::Enum && d.tok + 2 < count && tok_is(s, d.tok + 1, Tok::Colon)) {
+        // "enum E : T {}" of a pack T.
+        u32 open = d.tok + 2;
+        while (open < count && !tok_is(s, open, Tok::LBrace) && !tok_is(s, open, Tok::Semi)) ++open;
+        report_unexpanded_in(s, d.tok + 2, open);
     } else if (d.kind == DeclKind::Class && d.tok + 1 < count && tok_is(s, d.tok + 1, Tok::Colon)) {
         // "struct C : public T {};" of a pack T: the base clause, up to the body.
         u32 open = d.tok + 2;

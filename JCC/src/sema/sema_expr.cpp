@@ -10277,6 +10277,8 @@ static void report_arrow_on_object(Typer* t, const Node& n, u32 depth) {
     Why why = Why::None;
     // (A pointer to a pointer, "c->m" of "UComp**", has no members either.)
     if (c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void) || (c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Pointer) ||
+        // (A closure has no "operator->".)
+        c.kind == TypeKind::Closure ||
         ((plain_class(s, object.type) || (c.kind == TypeKind::Record && c.d != 0 && class_defined(s, c.a, c.d) && !(s->insts.data[c.d].flags & (kInstDependent | kInstRaw)))) && lookup_in_class(s, c.a, c.d, kNameOperatorTok + static_cast<u32>(Tok::Arrow), &found, &found_inst, &why, 0) == Found::No)) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ArrowOnObject);
         return;

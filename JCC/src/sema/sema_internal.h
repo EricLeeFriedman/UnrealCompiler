@@ -1334,6 +1334,7 @@ bool same_trailing_clause(Sema* s, u32 a_fn, u32 b_fn);
 enum class ClauseMatch : u8 { Differ, Unsure, Same };
 ClauseMatch compare_clauses(Sema* s, u32 a_fn, u32 b_fn);
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
+bool constructor_beaten(Sema* s, u32 x, const Type& type, u32 inst);
 bool defined_later(Sema* s, QualType type, u32 depth);  // after the static_assert at Sema::assert_at
 // Of two functions' trailing requires-clauses, which subsumes the other, written as a conjunction
 // of parts token for token the same in each: -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither is seen

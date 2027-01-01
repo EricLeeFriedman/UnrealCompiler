@@ -1582,7 +1582,7 @@ bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth) {
     return true;
 }
 
-bool copy_trivial(Sema* s, QualType type, u32 depth, u32 holder = 0);
+bool copy_trivial(Sema* s, QualType type, u32 depth, u32 holder = 0, u32* how = nullptr);
 
 // The name of "operator=".
 static constexpr u32 kAssigns = kNameOperatorTok + static_cast<u32>(Tok::Equal);
@@ -1666,26 +1666,47 @@ static bool holds_what_templates_copy(Sema* s, QualType type) {
 // "= default" in the class, or the implicit one, which a move constructor or move assignment
 // of its own deletes; with no virtual function or base, and the same of each base and member.
 // (A destructor does not count: a class of 8 bytes or less with one goes in a register too.)
-// `holder`: the class of which it is a member, or a base with `as_base`, 0 for none.
-bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth, u32 holder = 0, bool as_base = false) {
+// `holder`: the class of which it is a member, or a base with `as_base`, 0 for none. Bits are set in `*how` of how it is copied from an object
+// that is not const: kCopyOfPlainOnly, by "C(C&) = default;" and no const one is taken, so what holds it is given a copy constructor that takes
+// none either; kCopyOfPlainWritten, by a "C(C&)" or a constructor template that is not trivial; and kCopyOfConstWritten, where it is a const
+// one that is not copied trivially, beside "C(C&) = default;".
+constexpr u32 kCopyOfPlainOnly = 1;
+constexpr u32 kCopyOfPlainWritten = 2;
+constexpr u32 kCopyOfConstWritten = 4;
+bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth, u32 holder = 0, bool as_base = false, u32* how = nullptr) {
     const Parser* p = s->p;
     if (depth > kClassDepth || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || layout->vbase_count != 0) return false;
     const RecordLayout copy = *layout;
     QualType self = type_record(s, tag_key(s, copy.name_decl != 0 ? copy.name_decl : copy.decl), copy.inst);
     bool copy_declared = false;
-    bool copy_defaulted = false;
+    bool const_defaulted = false;
+    bool plain_defaulted = false;
     bool copy_takes_const = false;
     bool move_declared = false;
+    u32 parts = 0;  // `how` of its bases and members
+    bool copy_takes_plain = false;
     bool copy_hidden = false;  // no copy constructor of it is one that what holds it may see
     bool copy_open = false;
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::Field) {
             QualType member = decl_type(s, child, copy.inst);
-            if (!copy_trivial(s, member, depth + 1, copy.decl)) return false;
+            u32 part = 0;
+            if (!copy_trivial(s, member, depth + 1, copy.decl, &part)) return false;
+            QualType held = canonical(s, member);
+            u32 quals = qt_quals(held);
+            while (type_of(s, held).kind == TypeKind::Array) {
+                held = canonical(s, type_of(s, held).a);
+                quals |= qt_quals(held);
+            }
+            // (A volatile object of a class is taken by no copy constructor that is trivial.)
+            if (type_of(s, held).kind == TypeKind::Record && ((quals & kQualVolatile) || ((part & kCopyOfPlainOnly) && (quals & kQualConst))))
+                return false;
+            parts |= part;
             // (A mutable member is copied from an object that is not const: by a constructor template
             // that takes it as it is, not by the copy constructor.)
             if (member != 0 && !is_unresolved(s, member) && has_specifier(s, child, Kw::mutable_)) {
+                if (part & kCopyOfPlainWritten) return false;
                 const Type mc = canonical_type(s, member);
                 Why inner_why = Why::None;
                 const RecordLayout* inner = mc.kind == TypeKind::Record ? sema_type_layout(s, member, &inner_why) : nullptr;
@@ -1699,7 +1720,8 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth, u32 hold
         QualType ft = decl_type(s, child, copy.inst);
         if (ft == 0 || is_unresolved(s, ft)) return false;
         const Type fc = canonical_type(s, ft);
-        if (fc.kind != TypeKind::Function || fc.c != 1) continue;
+        // ("C(const C&, int = 0)" is a copy constructor too.)
+        if (fc.kind != TypeKind::Function || fc.c == 0 || (fc.c != 1 && needed_params(p, child) > 1)) continue;
         const Type taken = canonical_type(s, s->type_lists.data[fc.b]);
         if ((taken.kind != TypeKind::LValueRef && taken.kind != TypeKind::RValueRef) || (canonical(s, taken.a) & ~kQualMask) != (canonical(s, self) & ~kQualMask)) continue;
         if (taken.kind == TypeKind::RValueRef) {
@@ -1708,19 +1730,26 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth, u32 hold
         }
         if (!constructor) continue;
         copy_declared = true;
+        // (One whose requires-clause does not hold, or that a stricter one beats, is not eligible: the class is not given one either.)
+        const int holds = has_trailing_requires(s, child) ? trailing_clause_holds(s, child, copy.inst) : 1;
+        if (holds == 0 || constructor_beaten(s, child, canonical_type(s, ft), copy.inst)) continue;
+        // (What holds one copies it as a const object, by one that takes that where there is any.)
         const u32 access = d.reserved & kDeclAccessMask;
-        if (access == kDeclPrivate || (access == kDeclProtected && !as_base))
-            copy_hidden = true;
-        else
-            copy_open = true;
-        if (qt_quals(canonical(s, taken.a)) & kQualConst) copy_takes_const = true;
+        const bool hidden = access == kDeclPrivate || (access == kDeclProtected && !as_base);
+        const bool takes_const = (qt_quals(canonical(s, taken.a)) & kQualConst) != 0;
+        if (takes_const) {
+            if (!copy_takes_const) copy_hidden = copy_open = false;
+            copy_takes_const = true;
+            (hidden ? copy_hidden : copy_open) = true;
+        } else if (!copy_takes_const) {
+            (hidden ? copy_hidden : copy_open) = true;
+        }
         const DeclSyntax* sx = syntax_or_null(s, child);
-        if (sx != nullptr && (sx->extra & kSyntaxDefaulted) && !(sx->extra & kSyntaxDeleted)) copy_defaulted = true;
+        const bool defaulted = sx != nullptr && (sx->extra & kSyntaxDefaulted) && !(sx->extra & kSyntaxDeleted);
+        copy_takes_plain = copy_takes_plain || !takes_const;
+        (takes_const ? const_defaulted : plain_defaulted) |= defaulted;
     }
-    if (copy_declared ? !copy_defaulted : move_declared) return false;
-    // (Of a base or a member, copied from a const object: the copy constructors that are declared all take a
-    // non-const reference, so there is none to use, and the copy of what holds it is deleted.)
-    if (depth > 0 && copy_declared && !copy_takes_const) return false;
+    if (copy_declared ? !const_defaulted && !plain_defaulted : move_declared) return false;
     // (Nor one that is private, unless the class that holds it, `holder`, is a friend: "class R { R(const R&) = default; };".)
     if (holder != 0 && copy_hidden && !copy_open && !class_may_use(s, Entity{tag_key(s, copy.decl), copy.inst}, holder)) return false;
     for (u32 i = 0; i < copy.field_count; ++i) {
@@ -1729,32 +1758,44 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth, u32 hold
         if (p->decls.data[field].kind != DeclKind::Class) continue;
         Why why = Why::None;
         const RecordLayout* inner = layout_of(s, field, copy.inst, &why);
-        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1, 0, false)) return false;
+        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1, 0, false, &parts)) return false;
     }
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         if (base.decl == 0) {
-            if (!copy_trivial(s, base.inst, depth + 1, copy.decl)) return false;
+            if (!copy_trivial(s, base.inst, depth + 1, copy.decl, &parts)) return false;
             continue;
         }
         const RecordLayout* inner = layout_of_base(s, base);
-        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1, copy.decl, true)) return false;
+        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1, copy.decl, true, &parts)) return false;
     }
+    // (It is copied as its parts are: "C(const C&) = default;" of parts that are copied only from one that is not const is deleted.)
+    if (!copy_declared) {
+        copy_takes_plain = plain_defaulted = (parts & kCopyOfPlainOnly) != 0;
+        copy_takes_const = const_defaulted = !copy_takes_plain;
+    }
+    const bool const_trivial = const_defaulted && !(parts & (kCopyOfPlainOnly | kCopyOfConstWritten));
+    const bool plain_trivial = plain_defaulted && !(parts & kCopyOfPlainWritten);
+    if (!const_trivial && !plain_trivial) return false;
+    if (how == nullptr) return true;
+    if (!copy_takes_const) *how |= kCopyOfPlainOnly;
+    if (copy_takes_const && !const_trivial) *how |= kCopyOfConstWritten;
+    if (copy_takes_plain ? !plain_trivial : has_forwarding_constructor_template(s, &copy)) *how |= kCopyOfPlainWritten;
     return true;
 }
 
 // The same of a member's type: a number, a pointer or a reference to an object is copied
 // trivially; a reference to something about to end deletes the copy.
-bool copy_trivial(Sema* s, QualType type, u32 depth, u32 holder) {
+bool copy_trivial(Sema* s, QualType type, u32 depth, u32 holder, u32* how) {
     if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
     const Type c = canonical_type(s, type);
-    if (c.kind == TypeKind::Array) return copy_trivial(s, c.a, depth + 1, holder);
+    if (c.kind == TypeKind::Array) return copy_trivial(s, c.a, depth + 1, holder, how);
     if (c.kind == TypeKind::RValueRef) return false;
     if (c.kind == TypeKind::Closure) return bytes_type(s, type, depth + 1);
     if (c.kind != TypeKind::Record) return true;
     Why why = Why::None;
     const RecordLayout* layout = sema_type_layout(s, type, &why);
-    return layout != nullptr && copy_trivial_class(s, layout, depth + 1, holder, false);
+    return layout != nullptr && copy_trivial_class(s, layout, depth + 1, holder, false, how);
 }
 
 static bool class_ends_with_destructor(Sema* s, const RecordLayout copy, u32 depth, bool* sure);

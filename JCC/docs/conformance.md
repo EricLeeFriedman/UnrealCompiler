@@ -182,12 +182,15 @@ change that adds an error adds the valid programs next to it.
 The workflow "Random programs" runs both every night with new seeds, and [the backend's generators](backend-testing.md) too,
 two hours before the day's release. It keeps the programs that failed.
 
+The workflow "Library tests" builds the tests of doctest, fmt and magic_enum every night on Windows, with `jcc.exe` and with clang-cl, runs both
+and compares what they print (`tools/conformance/library_tests.py`).
+
 `tools/conformance/worklist.py` turns the results of `clang-verify` into a list of the tests left, by folder and nearest to
 passing first, with the messages each one misses.
 
 ## Where they stand
 
-For the code on `main` on 2026-12-31 (MSVC STL, `SingleSource` C++ and the rows marked Windows from CI's Windows runners):
+For the code on `main` on 2027-01-01 (MSVC STL, `SingleSource` C++ and the rows marked Windows from CI's Windows runners):
 
 | Suite | Tests | Counted | Pass | |
 |---|---|---|---|---|
@@ -197,17 +200,17 @@ For the code on `main` on 2026-12-31 (MSVC STL, `SingleSource` C++ and the rows 
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
 | llvm-test-suite `MultiSource`, C | 154 | 132 | 132 | 100% |
 | llvm-test-suite `MultiSource`, C++ | 25 | 22 | 22 | 100% |
-| MSVC STL `tests/std` (Windows) | 822 | 801 | 795 | 99.3% |
-| clang `-verify`, C and C++ | 4,963 | 3,496 | 1,167 | 33.4% |
+| MSVC STL `tests/std` (Windows) | 822 | 802 | 797 | 99.4% |
+| clang `-verify`, C and C++ | 4,963 | 3,496 | 1,188 | 34.0% |
 | clang, valid code compiled (`clang-accept`) | 4,963 | 565 | 564 | 99.8% |
 | clang, more valid code checked (`clang-valid`) | 8,985 | 2,649 | 2,642 | 99.7% |
 | lldb, compiler-rt and libc++abi test programs (`programs`) | 3,506 | 2,149 | 2,149 | 100% |
-| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,755 | 7,755 | 100% |
-| libc++, wrong uses of the library (`libcxx-verify`) | 487 | 472 | 299 | 63.3% |
+| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,754 | 7,754 | 100% |
+| libc++, wrong uses of the library (`libcxx-verify`) | 487 | 472 | 434 | 91.9% |
 | GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,321 | 602 | 600 | 99.7% |
-| The same on Windows | 1,321 | 851 | 840 | 98.7% |
-| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,960 | 7,046 | 7,021 | 99.6% |
-| GCC 14 `g++.dg`, errors (`gxx-errors`) | 11,960 | 2,558 | 1,347 | 52.7% |
+| The same on Windows | 1,321 | 852 | 841 | 98.7% |
+| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,960 | 7,046 | 7,025 | 99.7% |
+| GCC 14 `g++.dg`, errors (`gxx-errors`) | 11,960 | 2,558 | 1,368 | 53.5% |
 
 A percentage is of the counted tests only. **Tests** is what the suite's folders hold that the runner looks at
 (`libcxx` looks only at `.pass.cpp` files, `libcxx-verify` only at `.verify.cpp`).
@@ -229,17 +232,17 @@ which `conformance.py` prints after a run, with the most common reasons in each:
 | GCC torture (Windows) | 120 | 0 | 68 | 0 | 52 |
 | `SingleSource`, C | 99 | 3 | 90 | 0 | 6 |
 | `SingleSource`, C++ (Windows) | 21 | 0 | 17 | 0 | 4 |
-| MSVC STL (Windows) | 21 | 0 | 6 | 0 | 15 |
+| MSVC STL (Windows) | 20 | 0 | 5 | 0 | 15 |
 | `MultiSource`, C | 22 | 0 | 8 | 0 | 14 |
 | `MultiSource`, C++ | 3 | 0 | 3 | 0 | 0 |
 | clang `-verify` | 1,467 | 493 | 6 | 967 | 1 |
 | `clang-accept` | 4,398 | 103 | 12 | 4,275 | 8 |
 | `clang-valid` | 6,336 | 4,422 | 16 | 1,301 | 597 |
 | `programs` | 1,357 | 610 | 221 | 0 | 526 |
-| `libcxx` | 384 | 165 | 93 | 0 | 126 |
+| `libcxx` | 385 | 165 | 93 | 0 | 127 |
 | `libcxx-verify` | 15 | 14 | 0 | 0 | 1 |
 | `gxx-run` | 719 | 7 | 340 | 0 | 372 |
-| `gxx-run` (Windows) | 470 | 7 | 336 | 0 | 127 |
+| `gxx-run` (Windows) | 469 | 7 | 335 | 0 | 127 |
 | `gxx-accept` | 4,914 | 5 | 766 | 0 | 4,143 |
 | `gxx-errors` | 9,402 | 1 | 1,293 | 7,951 | 157 |
 
@@ -261,7 +264,7 @@ at random, and the `weak_ptr::expired()` one discards a plain load, which optimi
 death test then exits cleanly, so it fails. A third, P0980R1_constexpr_strings, wants exactly 1 or -1 from
 `basic_string::compare`, which may return any number of the right sign. It fails with clang-cl too.
 
-Of clang's `-verify` tests that fail, 1,578 expect an error we do not give and 710 a
+Of clang's `-verify` tests that fail, 1,559 expect an error we do not give and 707 a
 warning. The frontend's errors are being added most common first (#595; warnings are #167 and
 #174). It now reports parse errors on the line clang does and keeps parsing after one, and sema
 reports an undeclared identifier, an unknown type name, a name a namespace or class does not have,
@@ -273,7 +276,8 @@ declared, more template arguments than there are parameters, a value
 that is no constant where one is needed, a coroutine where none may be, a lambda that uses a variable it does not capture,
 a constructor that delegates to itself, an operator found in two bases, a type used as a value, a qualifier that nothing
 declares, a template that is not defined for its arguments, a built-in function given what it cannot take, the marks a merge left,
-and more. Where it cannot be sure the code is wrong it still says
+a coroutine whose promise or awaiter lacks what it needs, a template parameter of a class that is not structural, a constant that reads past
+the end of an object, a mistake in the body of a generic lambda, and more. Where it cannot be sure the code is wrong it still says
 nothing. `jcc-frontend`, which the suites run, gives a warning only if a `-W` flag turns it on (see
 [frontend.md](frontend.md#diagnostics)); the clang-verify harness passes each test's own `-W` flags.
 
@@ -306,8 +310,9 @@ needs to be:
    so it runs on Windows.
 
 Tests for a target other than x86 are run as Windows x64 where they do not depend on the target,
-and stay uncounted where they do. `-std=` modes: the frontend has one language mode, so tests
-that expect an error only in an older standard need it to honour `-std`.
+and stay uncounted where they do. `-std=` modes: the frontend follows some of what C++17 and older
+standards do differently (C++20's keywords are names there, and a template's body is judged only in its instances), not all of it, so some
+tests that expect an error only in an older standard still fail.
 
 Each fix is claimed with an issue before it starts (labelled `conformance`), and lands on `main`
 as a pull request that updates the baseline it moves.

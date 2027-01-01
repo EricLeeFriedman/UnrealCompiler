@@ -1391,8 +1391,8 @@ struct Sema {
     // Set around a class's deduction for "S x = e": no explicit guide is one then, [over.match.copy]. Taken by the deduction.
     bool deducing_copy;
     u32 deducing_depth;                 // how many such are being worked out, one inside another
-    u32 concept_depth;                  // concepts being asked about, each by the one before (one that needs itself never ends)
                                         //   whole, as for a call in a template's instance
+    u32 concept_depth;                  // concepts being asked about, each by the one before (one that needs itself never ends)
     bool list_whole;                    // braces being given whole, as one list, to a class's constructors
                                         //   (list_template_constructor): not again inside that
     bool clause_untold;                 // the last deduce_call answered "not told" because of the template's constraints

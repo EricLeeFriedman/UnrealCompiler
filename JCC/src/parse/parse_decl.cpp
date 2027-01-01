@@ -3053,14 +3053,18 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
             claim_set_owner(p, c, concept_decl);
             ParentSave saved = parent_begin(p, concept_decl);
             ok = expect(p, Tok::Equal, "expected '=' after the concept's name");
+            // (Its name is not declared in there: another scope's of that name is found, "namespace N { template <class T> concept C = C<T>; }".)
+            const u64 key = concept_decl != 0 ? (u64{p->decls.data[concept_decl].scope} << 32) | name : 0;
+            if (concept_decl != 0) p->names.put(key, p->decls.data[concept_decl].prev_named);
             const u32 from = p->pos;
             ok = ok && parse_assignment_expression(p);
-            // ("concept C = C<T*>;": the name with arguments, not as another scope's or an object's.)
+            if (concept_decl != 0) p->names.put(key, concept_decl);
+            // ("concept C = C<T*>;": the name with arguments, which names nothing else, and is not looked for in a scope or an object.)
             for (u32 t = from; ok && p->tentative == 0 && t + 1 < p->pos; ++t) {
                 const PpToken& word = p->toks.data[t];
-                if (word.kind != Tok::Identifier || word.ident != name || p->toks.data[t + 1].kind != Tok::Less) continue;
-                const Tok before = p->toks.data[t - 1].kind;
-                if (before == Tok::ColonColon || before == Tok::Period || before == Tok::Arrow) continue;
+                if (word.kind != Tok::Identifier || word.ident != name || p->toks.data[t + 1].kind != Tok::Less || p->tok_ref.data[t] != 0) continue;
+                const PpToken& before = p->toks.data[t - 1];
+                if (before.kind == Tok::ColonColon || before.kind == Tok::Period || before.kind == Tok::Arrow || kw_of(before) == Kw::template_) continue;
                 fail(p, "a concept cannot refer to itself");  // (and read on)
                 if (concept_decl != 0) p->node = 0;
                 break;

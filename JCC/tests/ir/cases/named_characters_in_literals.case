@@ -1,0 +1,29 @@
+// "\N{NAME}" in character and string literals of each kind, and in an #if.
+int c_a() { return '\N{DIGIT SEVEN}' * 100 + sizeof("\N{DEGREE SIGN}C"); }
+int c_b() { const char* p = "\N{DEGREE SIGN}C"; return (unsigned char)p[0] * 65536 + (unsigned char)p[1] * 256 + p[2]; }
+int c_c() { return L'\N{GREEK SMALL LETTER ALPHA}' + u'\N{EM DASH}' + U'\N{GRINNING FACE}'; }
+int c_d() { const wchar_t* p = L"\N{GRINNING FACE}!"; return (p[0] & 0xfff) * 65536 + p[1]; }
+int c_e() { return sizeof(L"\N{GRINNING FACE}!") * 1000 + sizeof(u8"\N{GRINNING FACE}!") * 100 + sizeof(U"\N{LINE FEED}\N{NO-BREAK SPACE}"); }
+constexpr char16_t s[] = u"a\N{EURO SIGN}b"; template<int N> struct K { static constexpr int v = N; }; int c_f() { return K<s[1]>::v; }
+constexpr int h(const char* p) { unsigned r = 0; while (*p) r = (r & 0xFFFFF) * 31 + (unsigned char)*p++; return r; } int c_g() { return K<h("x\N{MULTIPLICATION SIGN}y\n\N{QUOTATION MARK}")>::v; }
+#if '\N{LATIN CAPITAL LETTER A}' == 65
+int c_h() { return 1; }
+#endif
+int c_i() { return sizeof('\N{DIGIT SEVEN}'); }
+const char* ptr = "\N{SUPERSCRIPT TWO}"; int c_j() { return (unsigned char)ptr[1]; }
+int c_k() { return sizeof(R"(\N{DIGIT ONE})"); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_g());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    h = h * 31 + static_cast<unsigned>(c_i());
+    h = h * 31 + static_cast<unsigned>(c_j());
+    h = h * 31 + static_cast<unsigned>(c_k());
+    return static_cast<int>(h & 0x7fffffff);
+}

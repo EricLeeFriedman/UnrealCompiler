@@ -2704,6 +2704,14 @@ static u32 namespace_in_inline_one(Parser* p, u32 scope, u32 name, u32 depth) {
     return 0;
 }
 
+// "int x asm(L"y");" and "asm("")" after a declarator, at the "(": the name is a string of bytes, and not empty. (And read on.)
+static void check_asm_label(Parser* p) {
+    if (!at(p, Tok::LParen) || p->tentative != 0 || peek(p).kind < Tok::StringLiteral || peek(p).kind > Tok::Utf32StringLiteral) return;
+    const Str written = pp_spelling(p->pp, &p->arena, peek(p));
+    if (written.len != 0 && written.data[0] != '"') fail(p, "the name after asm is not a wide string");
+    else if (written.len == 2 && !(p->pos + 2 < p->toks.count && p->toks.data[p->pos + 2].kind == Tok::StringLiteral)) fail(p, "the name after asm is not empty");  // (glibc: asm("" "name").)
+}
+
 bool parse_namespace(Parser* p) {
     bool is_inline = eat_kw(p, Kw::inline_);
     u32 key_tok = p->pos;
@@ -2784,6 +2792,8 @@ bool parse_using(Parser* p) {
         fail(p, "'template' cannot follow 'using'");  // (and read on)
         bump(p);
     }
+    // ("using operator()...;" of no class: the name is written with one. And read on.)
+    if (at_kw(p, Kw::operator_) && p->tentative == 0 && !p->lang_c) fail(p, "a using-declaration names a member of a class or namespace: 'using X::name'");
     if (eat_kw(p, Kw::namespace_)) {
         skip_attributes(p);
         NameInfo n = {};
@@ -2888,7 +2898,8 @@ bool parse_using(Parser* p) {
         ChildList late = {};
         ChildList* saved_orphans = p->orphans;
         if (p->tentative == 0) p->orphans = &late;
-        bool name_ok = parse_name(p, &n, kNameNoGuess);
+        // ("using decltype(f)::operator();")
+        bool name_ok = parse_name(p, &n, at_kw(p, Kw::decltype_) ? kNameNoGuess | kNameWantType : kNameNoGuess);
         if ((n.flags & kNameIsDestructor) && !p->lang_c && p->tentative == 0) fail(p, "a using-declaration cannot name a destructor");  // (and read on)
         p->orphans = saved_orphans;
         if (!name_ok) return false;
@@ -3571,6 +3582,7 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                         break;
                     }
                     bump(p);
+                    const bool alone = p->tentative == 0 && !p->lang_c && at_ident(p) && peek(p).kind != Tok::ColonColon && peek(p).kind != Tok::Less && peek(p).kind != Tok::Ellipsis;
                     NameInfo n = {};
                     ok = parse_name(p, &n, kNameWantType);
                     if (!ok) break;
@@ -3578,6 +3590,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     if (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate) {
                         ds->type_decl = n.decl;
                     } else {
+                        // ("typename x" of a name alone that is no type here. Of a type, "typename T a", clang-cl takes it, as cl.exe does. And read on.)
+                        if (alone) fail(p, "expected a qualified name after 'typename'");
                         ds->is_dependent = true;
                     }
                     continue;
@@ -4025,6 +4039,8 @@ static bool unnamed_member(Parser* p, u32 type_decl) {
 bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
     DeclSpec ds = {};
     if (!parse_decl_specifiers(p, &ds, ctx)) return false;
+        // ("friend T...;" of each type of a pack: C++26's, which clang takes before it.)
+        if (!p->lang_c && ds.is_friend && at(p, Tok::Ellipsis)) bump(p);
     if (at(p, Tok::Semi) && end != kEndCondition) {
         // Only a type: "struct S { ... };", "friend class X;".
         give(p, &ds.orphans);
@@ -4220,6 +4236,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                         if (!ok) break;
                     } else if (at_kw(p, Kw::asm_)) {
                         bump(p);
+                        check_asm_label(p);
                         if (!at(p, Tok::LParen) || !skip_balanced(p)) ok = fail(p, "expected '(' after asm");
                         if (!ok) break;
                     } else {
@@ -4279,6 +4296,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     skip_attributes(p);
                     if (at_kw(p, Kw::asm_)) {
                         bump(p);
+                        check_asm_label(p);
                         if (!at(p, Tok::LParen) || !skip_balanced(p)) ok = fail(p, "expected '(' after asm");
                         skip_attributes(p);
                     }
@@ -4322,6 +4340,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
 bool parse_declaration(Parser* p, DeclCtx ctx) {
     const PpToken& t = cur(p);
     if (t.kind == Tok::Semi) {
+        if (p->tentative == 0 && !p->lang_c && (ctx == DeclCtx::Namespace || ctx == DeclCtx::Class)) p->extra_semis.push(p->pos * 4 + (ctx == DeclCtx::Class ? kExtraSemiClass : kExtraSemiOutside));
         bump(p);
         return true;
     }

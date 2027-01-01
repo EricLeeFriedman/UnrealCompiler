@@ -338,23 +338,6 @@ L0:
 
 $"?v@Both@@UEAAHH@Z" = comdat any
 
-@llvm.global_ctors = appending global [3 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?I@Plain@@2Q8Both@@EAAHH@ZEQ2@@@YAXXZ", ptr @"?I@Plain@@2Q8Both@@EAAHH@ZEQ2@" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?G@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@@@YAXXZ", ptr @"?G@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?I@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@@@YAXXZ", ptr @"?I@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@" }]
-
-@llvm.used = appending global [3 x ptr] [ptr @"?I@Plain@@2Q8Both@@EAAHH@ZEQ2@", ptr @"?G@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@", ptr @"?I@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@"], section "llvm.metadata"
-
-define linkonce_odr dso_local void @"??__E?I@Plain@@2Q8Both@@EAAHH@ZEQ2@@@YAXXZ"() comdat {
-L0:
-  %t0 = insertvalue { ptr, i32 } zeroinitializer, ptr @"?n@Two@@QEAAHH@Z", 0
-  store { ptr, i32 } %t0, ptr @"?I@Plain@@2Q8Both@@EAAHH@ZEQ2@", align 8
-  ret void
-}
-
-$"??__E?I@Plain@@2Q8Both@@EAAHH@ZEQ2@@@YAXXZ" = comdat any
-
-$"?I@Plain@@2Q8Both@@EAAHH@ZEQ2@" = comdat any
-
-@"?I@Plain@@2Q8Both@@EAAHH@ZEQ2@" = linkonce_odr dso_local global [16 x i8] zeroinitializer, comdat, align 8
-
 $"??_9Two@@$BA@AA" = comdat any
 
 define linkonce_odr dso_local void @"??_9Two@@$BA@AA"(ptr %this, ...) "thunk" comdat {
@@ -370,34 +353,21 @@ $"?H@Plain@@2Q8Two@@EAAHH@ZEQ2@" = comdat any
 
 @"?H@Plain@@2Q8Two@@EAAHH@ZEQ2@" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @"?n@Two@@QEAAHH@Z" }>, comdat, align 8
 
-define linkonce_odr dso_local void @"??__E?G@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@@@YAXXZ"() comdat {
-L0:
-  store { ptr, i32 } { ptr @"?z@Both@@QEAAHH@Z", i32 0 }, ptr @"?G@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@", align 8
-  ret void
-}
+$"?I@Plain@@2Q8Both@@EAAHH@ZEQ2@" = comdat any
 
-$"??__E?G@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@@@YAXXZ" = comdat any
+@"?I@Plain@@2Q8Both@@EAAHH@ZEQ2@" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr @"?n@Two@@QEAAHH@Z", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, comdat, align 8
 
 $"?G@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@" = comdat any
 
-@"?G@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@" = linkonce_odr dso_local global [16 x i8] zeroinitializer, comdat, align 8
+@"?G@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr @"?z@Both@@QEAAHH@Z", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, comdat, align 8
 
 $"?H@?$Made@UTwo@@@@2Q8Two@@EAAHH@ZEQ2@" = comdat any
 
 @"?H@?$Made@UTwo@@@@2Q8Two@@EAAHH@ZEQ2@" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @"?n@Two@@QEAAHH@Z" }>, comdat, align 8
 
-define linkonce_odr dso_local void @"??__E?I@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@@@YAXXZ"() comdat {
-L0:
-  %t0 = insertvalue { ptr, i32 } zeroinitializer, ptr @"?n@Two@@QEAAHH@Z", 0
-  store { ptr, i32 } %t0, ptr @"?I@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@", align 8
-  ret void
-}
-
-$"??__E?I@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@@@YAXXZ" = comdat any
-
 $"?I@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@" = comdat any
 
-@"?I@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@" = linkonce_odr dso_local global [16 x i8] zeroinitializer, comdat, align 8
+@"?I@?$Made@UTwo@@@@2Q8Both@@EAAHH@ZEQ2@" = linkonce_odr dso_local constant <{ ptr, [8 x i8] }> <{ ptr @"?n@Two@@QEAAHH@Z", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, comdat, align 8
 
 $"?N@?$Made@UTwo@@@@2Q8Two@@EAAHH@ZEQ2@" = comdat any
 

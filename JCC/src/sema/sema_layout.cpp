@@ -628,6 +628,75 @@ bool vbptr_maker_place(Sema* s, QualType cls, u32* at) {
     return true;
 }
 
+constexpr u32 kVbaseDepth = 1100;  // (clang goes 1024 instances deep)
+
+// The virtual bases of `layout`'s class in the order clang's CXXRecordDecl::vbases() has them:
+// for each direct base, its own virtual bases, then the base itself if it is virtual. Each
+// class once, as its layout. False if the bases are not known or there are more than `cap`.
+bool collect_vbases(Sema* s, const RecordLayout* layout, const RecordLayout** out, u32* count, u32 cap, u32 depth) {
+    if (depth > kVbaseDepth) return false;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, layout->decl, layout->inst, &def, &env, &why)) return false;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
+    for (u32 i = 0; i < base_count; ++i) {
+        const BaseSpec b = bases[i];
+        const RecordLayout* inner = layout_of_base(s, BasePlace{b.decl, b.inst});
+        if (inner == nullptr) return false;
+        const RecordLayout* own[kMaxVbases] = {};
+        u32 own_count = 0;
+        if (inner->vbase_count != 0 && !collect_vbases(s, inner, own, &own_count, kMaxVbases, depth + 1)) return false;
+        if (b.is_virtual) {
+            if (own_count == kMaxVbases) return false;
+            own[own_count++] = inner;
+        }
+        for (u32 k = 0; k < own_count; ++k) {
+            bool have = false;
+            for (u32 j = 0; j < *count && !have; ++j) have = out[j] == own[k];
+            if (have) continue;
+            if (*count == cap) return false;
+            out[(*count)++] = own[k];
+        }
+    }
+    return true;
+}
+
+// The entry of virtual base `vbase` in the vbtable of an object of `layout`'s class, as clang
+// numbers them: 0 is the vbptr's own place, then those of the base the vbptr is shared with,
+// then the rest in vbases() order. False if that cannot be told.
+bool vbtable_index(Sema* s, const RecordLayout* layout, const RecordLayout* vbase, u32* index, u32 depth) {
+    if (depth > kVbaseDepth) return false;
+    const RecordLayout* order[kMaxVbases] = {};
+    u32 count = 0;
+    if (layout->shared_vbptr_base.decl != 0) {
+        Why why = Why::None;
+        const RecordLayout* shared = layout_of(s, layout->shared_vbptr_base.decl, layout->shared_vbptr_base.inst, &why);
+        if (shared == nullptr || !collect_vbases(s, shared, order, &count, kMaxVbases, 0)) return false;
+        // (The shared base's own numbering, which this class keeps: worked out the same way.)
+        for (u32 i = 0; i < count; ++i) {
+            if (order[i] == vbase) return vbtable_index(s, shared, vbase, index, depth + 1);
+        }
+    }
+    const RecordLayout* all[kMaxVbases] = {};
+    u32 all_count = 0;
+    if (!collect_vbases(s, layout, all, &all_count, kMaxVbases, 0)) return false;
+    u32 next = 1 + count;
+    for (u32 i = 0; i < all_count; ++i) {
+        bool before = false;
+        for (u32 j = 0; j < count && !before; ++j) before = order[j] == all[i];
+        if (before) continue;
+        if (all[i] == vbase) {
+            *index = next;
+            return true;
+        }
+        ++next;
+    }
+    return false;
+}
+
 // Whether class `def` is written with clang's attribute trivial_abi, "struct [[clang::trivial_abi]] P".
 bool says_trivial_abi(const Sema* s, u32 def) { return class_says(s, def, str_lit("trivial_abi"), str_lit("__trivial_abi__")); }
 
@@ -758,6 +827,17 @@ const RecordLayout* layout_of_entity(Sema* s, u32 decl, u32 inst) {
 const RecordLayout* closure_base_layout(Sema* s, QualType closure, Why* why);
 
 }  // namespace
+
+void capture_ends_empty(Sema* s, QualType type, bool* ends) {
+    if (type == 0 || is_unresolved(s, type)) return;
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
+    if (c.kind != TypeKind::Record && c.kind != TypeKind::Closure) return;
+    Why why = Why::None;
+    const RecordLayout* layout =
+        c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : closure_base_layout(s, type_closure(s, c.a, c.d, c.b), &why);
+    if (layout != nullptr) *ends = (layout->flags & kLayoutEndsWithZeroSized) != 0;
+}
 
 // The layout of a base, a lambda's closure among them.
 const RecordLayout* layout_of_base(Sema* s, const BasePlace& base) {
@@ -1059,6 +1139,9 @@ const RecordLayout* closure_base_layout(Sema* s, QualType closure, Why* why) {
     made.vbptr_offset = ~0u;
     made.inst = type;
     if (empty) made.flags = kLayoutEmpty | kLayoutEndsWithZeroSized | kLayoutLeadsWithZeroSized;
+    // (One that captures an object of an empty class last is as a class with such a member: an empty base after it is not at its end.)
+    const Type c = canonical_type(s, closure);
+    if (!empty && s->closure_ends_empty.find(closure_key(c.a, c.d, c.b)) != nullptr) made.flags = kLayoutEndsWithZeroSized;
     const u32 index = s->layouts.push(made);
     s->closure_layouts.put(type, index + 1);
     return &s->layouts.data[index];
@@ -2028,16 +2111,17 @@ static bool nv_vtables_of(Sema* s, u32 class_decl, u32 inst, u64 at, Array<VTabl
     return true;
 }
 
-static bool vtables_of(Sema* s, u32 class_decl, u32 inst, u64 at, Array<VTableAt>* out, u32 depth) {
-    const RecordLayout* found = depth < 64 ? layout_of_base(s, BasePlace{class_decl, inst}) : nullptr;
+// The tables of an object of the class.
+static bool vtables_of(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out) {
+    const RecordLayout* found = layout_of_base(s, BasePlace{class_decl, inst});
     if (found == nullptr) return false;
     const RecordLayout layout = *found;
     if (!(layout.flags & kLayoutPolymorphic)) return true;
-    if (!nv_vtables_of(s, class_decl, inst, at, out, depth)) return false;
+    if (!nv_vtables_of(s, class_decl, inst, 0, out, 0)) return false;
     // Then each virtual base's, where the whole object has it.
     for (u32 i = layout.base_count - layout.vbase_count; i < layout.base_count; ++i) {
         const BasePlace base = s->bases.data[layout.first_base + i];
-        if (!nv_vtables_of(s, base.decl, base.inst, at + base.offset, out, depth + 1)) return false;
+        if (!nv_vtables_of(s, base.decl, base.inst, base.offset, out, 1)) return false;
     }
     return true;
 }
@@ -2212,7 +2296,7 @@ static bool named_pointers(Sema* s, u32 class_decl, u32 inst, bool vb, Array<VTa
 
 bool sema_vtables(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out) {
     u32 start = out->count;
-    if (!vtables_of(s, class_decl, inst, 0, out, 0)) return false;
+    if (!vtables_of(s, class_decl, inst, out)) return false;
     if (out->count - start <= 1) return true;
     // (Several: each named as its pointer is.)
     VTableAt named[64] = {};
@@ -2643,7 +2727,7 @@ bool sema_vtable_place(Sema* s, u32 fn, u32 inst, u64* offset, u32* index) {
     Array<VTableAt> tables = {};
     tables.init(&s->scratch);
     bool found = false;
-    if (vtables_of(s, cls, inst, 0, &tables, 0)) {
+    if (vtables_of(s, cls, inst, &tables)) {
         bool destructor = p->decls.data[fn].name == kNameDestructor;
         for (u32 t = 0; t < tables.count && !found; ++t) {
             Array<VSlot> slots = {};

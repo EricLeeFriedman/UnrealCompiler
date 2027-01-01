@@ -1,0 +1,19 @@
+// A union with no named member has a default constructor.
+union U1 { int : 3; }; union U2 { int : 3; using type = int; }; struct alignas(16) U3 { int : 3; }; union alignas(16) U4 { int : 3; }; union U5 {}; union U6 { int : 0; }; union U7 { int : 0; int a; }; union U8 { const int a; int b; }; union U9 { const int a; }; union U10 { const int a; int : 3; }; union U11 { int a : 3; const int b; };
+#define A(N) int u_a##N() { return __is_constructible(U##N) * 100 + __is_trivially_constructible(U##N) * 10 + __is_nothrow_constructible(U##N); }
+A(1) A(2) A(3) A(4) A(5) A(6) A(7) A(8) A(9) A(10) A(11)
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(u_a1());
+    h = h * 31 + static_cast<unsigned>(u_a2());
+    h = h * 31 + static_cast<unsigned>(u_a3());
+    h = h * 31 + static_cast<unsigned>(u_a4());
+    h = h * 31 + static_cast<unsigned>(u_a5());
+    h = h * 31 + static_cast<unsigned>(u_a6());
+    h = h * 31 + static_cast<unsigned>(u_a7());
+    h = h * 31 + static_cast<unsigned>(u_a8());
+    h = h * 31 + static_cast<unsigned>(u_a9());
+    h = h * 31 + static_cast<unsigned>(u_a10());
+    h = h * 31 + static_cast<unsigned>(u_a11());
+    return static_cast<int>(h & 0x7fffffff);
+}

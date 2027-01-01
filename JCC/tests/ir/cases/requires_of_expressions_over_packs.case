@@ -1,0 +1,77 @@
+// Which expressions over a pack of arguments are valid, each answer a bit of what the function returns: objects made of them, folds,
+// lambdas given them, arrays of no elements, and "noexcept" of them.
+struct FromInt { FromInt(int) {} };
+struct Quiet { Quiet(int) noexcept {} };
+struct NoDef { NoDef(int, int) {} };
+struct Empty {};
+struct MoveOnly { MoveOnly() = default; MoveOnly(MoveOnly&&) = default; };
+struct OfMoveOnly { OfMoveOnly(MoveOnly) {} };
+struct ExplicitDefault { explicit ExplicitDefault() {} template <class... T> ExplicitDefault(T...) {} };
+struct ExplicitInt { explicit operator int() const { return 8; } };
+template <class... T> struct Tup {};
+template <class A, int N> struct Arr { A a[N]; };
+template <class... T> void any(T&&...) noexcept;
+int fn(int, int = 0, int = 0);
+
+template <class C, class... A> int made(A... a) {
+    return requires { C(a...); } + 2 * requires { C{a...}; } + 4 * requires { C{{a...}}; } + 8 * requires { C({a...}); } +
+           16 * requires { { C(a..., 1) } noexcept; } + 32 * requires { { C{{a...}} } noexcept; };
+}
+template <class... A> int folded(A... a) {
+    return requires { (a == ...); } + 2 * requires { (a + ...); } + 4 * requires { (a = ...); } + 8 * requires { { (a = ...) } noexcept; };
+}
+template <class C, class... A> int given(A... a) {
+    return requires { [](C) {}(a...); } + 2 * requires { [](A...) {}(a...); } + 4 * requires { [](auto... x) { return sizeof...(x); }(a...); };
+}
+template <class C, class... A> int arrays(A... a) { return requires { Arr<C, sizeof...(a)>{a...}; } + 2 * requires { Arr<C, 2>{}; }; }
+template <class C> int nested(auto&&... z) {
+    return [](auto&&... a) {
+        return [&]<class... A>(Tup<A...>*) { return static_cast<int>(sizeof((any(fn(a, a...)...), 1))) + requires { any(fn(a, a...)...); }; }(static_cast<Tup<decltype(a)...>*>(nullptr));
+    }(z...);
+}
+template <class... A> int head(A...) { return 0; }
+template <class... A> requires requires (A... a) { { any(a++...) } noexcept; } int head(A...) { return 1; }
+
+// A requires-expression with parameters of its own, in a generic lambda called where it is written.
+int in_lambda() {
+    return [](auto v, auto... w) {
+        if constexpr (requires (decltype(v)& x, Tup<decltype(w)...> t) { x + 1; any(t); }) return 1;
+        else return 0;
+    }(1, 2);
+}
+int in_template_lambda() {
+    return []<class X>(X*) { return requires (X& x) { x + 1; }; }(static_cast<Empty*>(nullptr)) +
+           2 * []<class X>(X*) { return requires (void (*g)(X)) { g({1}); }; }(static_cast<FromInt*>(nullptr));
+}
+
+// (A noexcept condition that names "*this", asked for in a requirement first and then by itself.)
+template <class T> struct Range {
+    T v;
+    template <bool C> class It {
+        friend Range;
+        Range* p;
+        int n;
+        It(Range& t, int a) noexcept : p(&t), n(a) {}
+
+       public:
+        It() = default;
+        It(It<!C> o) requires (C) : p(o.p), n(o.n) {}
+    };
+    int one() noexcept { return 1; }
+    auto begin() noexcept(noexcept(It<false>{*this, one()})) { return It<false>{*this, one()}; }
+    auto begin() const noexcept(noexcept(It<true>{*this, one()})) requires (sizeof(T) == 2) { return It<true>{*this, one()}; }
+};
+Range<char> range;
+int asked_in_requirement() { return requires { range.begin(); } + noexcept(range.begin()) * 2; }
+int run() {
+    int n = 1;
+    const char* s = "";
+    int all = made<FromInt>(1) + made<FromInt>() * 3 + made<int>() * 5 + made<ExplicitDefault>() * 7 + made<Quiet>(2) * 11;
+    all += made<const int&>(ExplicitInt{}) * 13;
+    all += folded(&n, s) * 17 + folded(1, 2) * 19 + folded(FromInt{1}, n) * 23;
+    all += given<OfMoveOnly>(MoveOnly{}) * 29 + given<int>(2.5) * 31 + given<int>() * 37;
+    all += arrays<NoDef>() * 41 + arrays<ExplicitDefault>() * 43 + arrays<int>(1, 2) * 47;
+    all += nested<int>(1, 2) * 53 + nested<int>(1) * 59 + head(1) * 61 + in_lambda() * 67 + in_template_lambda() * 71;
+    all += asked_in_requirement() * 73;
+    return all % 251;
+}

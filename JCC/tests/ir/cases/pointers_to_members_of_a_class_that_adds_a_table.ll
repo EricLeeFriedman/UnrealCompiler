@@ -57,22 +57,15 @@ L0:
   %v36 = alloca ptr, align 8
   %v38 = alloca { ptr, i32 }, align 8
   store ptr %a0, ptr %v36, align 8
-  %t0 = insertvalue { ptr, i32 } zeroinitializer, ptr @"?get@Plain@@QEBAHXZ", 0
-  %t1 = extractvalue { ptr, i32 } %t0, 0
-  %t2 = extractvalue { ptr, i32 } %t0, 1
-  %t3 = add i32 %t2, 8
-  %t4 = insertvalue { ptr, i32 } %t0, i32 %t3, 1
-  %t5 = icmp eq ptr %t1, null
-  %t6 = select i1 %t5, { ptr, i32 } zeroinitializer, { ptr, i32 } %t4
-  store { ptr, i32 } %t6, ptr %v38, align 8
-  %t7 = load ptr, ptr %v36, align 8
-  %t8 = load { ptr, i32 }, ptr %v38, align 8
-  %t9 = extractvalue { ptr, i32 } %t8, 0
-  %t10 = extractvalue { ptr, i32 } %t8, 1
-  %t11 = sext i32 %t10 to i64
-  %t12 = getelementptr inbounds i8, ptr %t7, i64 %t11
-  %t13 = call i32 %t9(ptr %t12)
-  ret i32 %t13
+  store { ptr, i32 } { ptr @"?get@Plain@@QEBAHXZ", i32 8 }, ptr %v38, align 8
+  %t0 = load ptr, ptr %v36, align 8
+  %t1 = load { ptr, i32 }, ptr %v38, align 8
+  %t2 = extractvalue { ptr, i32 } %t1, 0
+  %t3 = extractvalue { ptr, i32 } %t1, 1
+  %t4 = sext i32 %t3 to i64
+  %t5 = getelementptr inbounds i8, ptr %t0, i64 %t4
+  %t6 = call i32 %t2(ptr %t5)
+  ret i32 %t6
 }
 
 define dso_local i32 @"?held@@YAHPEAUTable@@@Z"(ptr %a0) {

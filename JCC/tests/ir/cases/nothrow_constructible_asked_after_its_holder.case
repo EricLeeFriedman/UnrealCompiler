@@ -1,0 +1,12 @@
+// __is_nothrow_constructible of a class whose destructor may throw, asked after a class that holds one: what ends the part is no part of
+// making the holder, but of making the class itself it is.
+struct Loud { int a; ~Loud() noexcept(false) {} };
+struct Holder { Loud held; ~Holder() noexcept {} };
+struct Based : Loud { virtual ~Based() noexcept {} };
+int run() {
+    int all = 0;
+    all = all * 8 + __is_nothrow_constructible(Holder) + 2 * __is_nothrow_constructible(Holder, const Holder&) + 4 * noexcept(Holder());
+    all = all * 8 + __is_nothrow_constructible(Loud) + 2 * __is_nothrow_constructible(Loud, const Loud&) + 4 * noexcept(Loud());
+    all = all * 8 + __is_nothrow_constructible(Based) + 2 * __is_nothrow_constructible(Based, const Based&) + 4 * noexcept(Based());
+    return all * 2 + __is_nothrow_constructible(Loud, Loud);
+}

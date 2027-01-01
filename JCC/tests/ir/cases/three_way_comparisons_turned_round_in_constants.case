@@ -1,0 +1,26 @@
+// "a <=> b" by an operator<=> that takes them the other way round: its result is turned too, in a constant as at run time.
+struct zero_ { consteval zero_(int) {} };
+namespace std {
+struct partial_ordering { signed char v; static const partial_ordering less, equivalent, greater, unordered;
+  friend constexpr bool operator==(partial_ordering a, zero_) { return a.v == 0; } friend constexpr bool operator==(partial_ordering, partial_ordering) = default;
+  friend constexpr bool operator<(partial_ordering a, zero_) { return a.v == -1; } friend constexpr bool operator>(partial_ordering a, zero_) { return a.v == 1; }
+  friend constexpr bool operator<(zero_, partial_ordering a) { return a.v == 1; }
+  friend constexpr partial_ordering operator<=>(zero_, partial_ordering a) { return partial_ordering{(signed char)(a.v == 2 ? 2 : -a.v)}; } };
+inline constexpr partial_ordering partial_ordering::less{-1}, partial_ordering::equivalent{0}, partial_ordering::greater{1}, partial_ordering::unordered{2};
+struct strong_ordering { signed char v; static const strong_ordering less, equal, equivalent, greater;
+  friend constexpr bool operator==(strong_ordering a, zero_) { return a.v == 0; } friend constexpr bool operator==(strong_ordering, strong_ordering) = default;
+  friend constexpr bool operator<(strong_ordering a, zero_) { return a.v < 0; } friend constexpr bool operator>(strong_ordering a, zero_) { return a.v > 0; }
+  friend constexpr bool operator<(zero_, strong_ordering a) { return a.v == 1; }
+  friend constexpr strong_ordering operator<=>(zero_, strong_ordering a) { return strong_ordering{(signed char)-a.v}; } };
+inline constexpr strong_ordering strong_ordering::less{-1}, strong_ordering::equal{0}, strong_ordering::equivalent{0}, strong_ordering::greater{1};
+}
+struct B { int n; }; struct A { int n; constexpr A(int n) : n(n) {} constexpr A(B b) : n(b.n) {}
+  constexpr std::strong_ordering operator<=>(const B& b) const { return n <=> b.n; } constexpr std::partial_ordering operator<=>(double d) const { return (double)n <=> d; } };
+constexpr A a(3); constexpr B b{5};
+constexpr int s(auto o) { return o < 0 ? 1 : o > 0 ? 2 : o == 0 ? 3 : 4; }
+int run() {
+    constexpr int r[] = {s(a <=> b), s(b <=> a), s(2.0 <=> a), s(a <=> 2.0), b < a, 2.0 < a, s(__builtin_nan("") <=> a), s(3.0 <=> a)};
+    int sum = 0;
+    for (int i : r) sum = sum * 5 + i;
+    return sum;
+}

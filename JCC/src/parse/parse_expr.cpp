@@ -1,4 +1,5 @@
 // Names, template arguments and expressions.
+#include "lex/lexer.h"
 #include "parse/parse_internal.h"
 
 namespace uc {
@@ -82,15 +83,23 @@ bool parse_operator_id(Parser* p, NameInfo* out) {
             if (!expect(p, Tok::RSquare, "expected ']' in operator[]")) return false;
             out->name = kNameOperatorSubscript;
             return true;
-        case Tok::StringLiteral:
+        case Tok::StringLiteral: {
             // operator"" _x, or operator""_x where the suffix is part of the string token.
+            const Str written = pp_spelling(p->pp, &p->arena, cur(p));
+            bool suffixed = written.len != 0 && written.data[written.len - 1] != '"';
             bump(p);
             // (More empty strings join it, CWG 1473: operator"" "" _x.)
-            while (tk(p) == Tok::StringLiteral) bump(p);
+            while (tk(p) == Tok::StringLiteral) {
+                const Str more = pp_spelling(p->pp, &p->arena, cur(p));
+                suffixed = suffixed || (more.len != 0 && more.data[more.len - 1] != '"');
+                bump(p);
+            }
             // (The suffix may be a keyword's spelling: operator""if.)
             if (tk(p) == Tok::Identifier) bump(p);
+            else if (!suffixed && p->tentative == 0) fail(p, "expected the suffix's name after operator\"\"");  // (and read on)
             out->name = kNameLiteralOperator;
             return true;
+        }
         case Tok::Plus: case Tok::Minus: case Tok::Star: case Tok::Slash: case Tok::Percent: case Tok::Caret:
         case Tok::Amp: case Tok::Pipe: case Tok::Tilde: case Tok::Exclaim: case Tok::Equal: case Tok::Less:
         case Tok::Greater: case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual:
@@ -891,14 +900,7 @@ int binary_precedence(Tok kind) {
     }
 }
 
-bool is_assignment_operator(Tok kind) {
-    switch (kind) {
-        case Tok::Equal: case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual:
-        case Tok::PercentEqual: case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: case Tok::AmpEqual:
-        case Tok::CaretEqual: case Tok::PipeEqual: return true;
-        default: return false;
-    }
-}
+bool is_assignment_operator(Tok kind) { return kind == Tok::Equal || compound_operator(kind) != Tok::Eof; }
 
 // Whether the expression `node` is an operator between operands, not in parentheses.
 static bool operator_unparenthesized(const Parser* p, u32 node) {
@@ -1213,7 +1215,7 @@ static u32 literal_digit(char c) {
 
 // What is wrong inside the quotes of a character or string literal of `bits` to the unit, or nullptr. `*units` counts what it holds,
 // and `*wide` is set if one of them takes more than a unit of a narrow literal.
-static const char* quoted_error(const char* text, u64 length, u32 bits, u64* units, bool* wide, bool* astral, bool cpp) {
+static const char* quoted_error(const char* text, u64 length, u32 bits, u64* units, bool* wide, bool* astral, bool cpp, u32* odd) {
     const u64 limit = bits >= 32 ? 0xffffffffull : (1ull << bits) - 1;
     u64 n = 0;
     u64 i = 0;
@@ -1231,6 +1233,25 @@ static const char* quoted_error(const char* text, u64 length, u32 bits, u64* uni
         }
         const char e = text[i + 1];
         i += 2;
+        if (e == 'N') {
+            if (i >= length || text[i] != '{') return "'\\N' is followed by a character's name in braces";
+            u64 brace = i;
+            u64 close = i + 1;
+            for (; close < length && text[close] != '}'; ++close) {
+                const char in = text[close];
+                const bool of_names = (in >= 'A' && in <= 'Z') || (in >= '0' && in <= '9') || in == ' ' || in == '-' || in == '(' || in == ')';
+                if (!of_names) return "no character has this name";
+            }
+            if (close >= length || close == i + 1) return "an escape written with braces is empty, or has no '}'";
+            u32 point = 0;
+            // (A name that is not known here is refused where its value is wanted.)
+            if (read_braced_escape(e, text, length, &brace, &point)) {
+                if (point > 0x7f) *wide = true;
+                if (point > 0xffff) *astral = true;
+            }
+            i = close + 1;
+            continue;
+        }
         u32 radix = e == 'x' || e == 'u' || e == 'U' ? 16 : 8;
         const bool braced = i < length && text[i] == '{' && (e == 'x' || e == 'u' || e == 'o');
         u64 digits = e == 'u' ? 4 : e == 'U' ? 8 : e == 'x' ? length : 3;
@@ -1241,6 +1262,8 @@ static const char* quoted_error(const char* text, u64 length, u32 bits, u64* uni
         } else if (e >= '0' && e <= '7') {
             --i;
         } else if (e != 'x' && e != 'u' && e != 'U') {
+            // (Clang takes "\(", "\{", "\[" and "\%" too, and says so only under -pedantic.)
+            if (strchr("'\"?\\abfnrtveE({[%N\r\n", e) == nullptr) *odd |= kOddEscape;
             continue;
         }
         u64 value = 0;
@@ -1271,7 +1294,7 @@ static const char* quoted_error(const char* text, u64 length, u32 bits, u64* uni
 }
 
 // What is wrong with a character or string literal of `kind`, or nullptr. Its suffix is not looked at.
-static const char* literal_error(Str text, Tok kind, bool cpp) {
+static const char* literal_error(Str text, Tok kind, bool cpp, u32* odd) {
     u64 first = 0;
     while (first < text.len && text.data[first] != '"' && text.data[first] != '\'') ++first;
     if (first >= text.len) return nullptr;
@@ -1287,8 +1310,10 @@ static const char* literal_error(Str text, Tok kind, bool cpp) {
     u64 units = 0;
     bool wide = false;
     bool astral = false;  // a character past the first 65536, which takes two units of 16 bits
-    const char* wrong = quoted_error(text.data + first + 1, end - first - 2, bits, &units, &wide, &astral, cpp);
+    const char* wrong = quoted_error(text.data + first + 1, end - first - 2, bits, &units, &wide, &astral, cpp, odd);
     if (wrong != nullptr || !character) return wrong;
+    // (Four characters are a code such as 'RIFF', which clang warns of only when asked.)
+    if (kind == Tok::CharConstant && units > 1 && units != 4) *odd |= kOddMultiCharacter;
     if (cpp && units > 1 && (kind != Tok::CharConstant)) return "a character literal with a prefix holds one character";
     if (wide && units == 1 && bits == 8 && cpp) return "the character does not fit in a narrow character literal";
     if (astral && units == 1 && bits == 16 && cpp) return "the character takes two units and does not fit in one character literal";
@@ -1330,7 +1355,9 @@ static bool check_literal(Parser* p, Tok kind) {
     if (p->tentative != 0) return true;
     const PpToken& t = cur(p);
     const Str text = pp_spelling(p->pp, &p->arena, t);
-    const char* wrong = literal_error(text, kind, !p->lang_c);  // (numbers: wrong_number)
+    u32 odd = 0;
+    const char* wrong = literal_error(text, kind, !p->lang_c, &odd);  // (numbers: wrong_number)
+    if (odd & 3) p->odd_literals.push(p->pos * 4 + (odd & 3));
     // (Clang refuses a literal with a prefix whose bytes are no characters, and only warns of one without. Read on.)
     if (wrong == nullptr && kind != Tok::StringLiteral && kind != Tok::CharConstant && !is_utf8(text)) fail(p, "a literal with a prefix holds bytes that are not UTF-8");
     return wrong == nullptr || fail(p, wrong);
@@ -1647,6 +1674,8 @@ bool parse_primary(Parser* p) {
                     ok = parse_type_id(p, DeclCtx::TypeOnly);
                     if (ok) node_add(p, made, node_type(p, type_first));
                 } else {
+                    // ("__is_constructible(K, 0)": these ask about types alone.)
+                    if (!of_expression && tk(p) == Tok::Number && name != p->keywords->words[kWord_array_extent]) return fail(p, "expected a type");
                     ok = of_expression ? parse_expression(p) : parse_assignment_expression(p);
                     if (ok) node_add(p, made, p->node);
                 }
@@ -2288,7 +2317,8 @@ bool parse_lambda(Parser* p) {
     }
     ok = ok && expect(p, Tok::RSquare, "expected ']' after the lambda's captures");
 
-    if (ok && at(p, Tok::Less)) {
+    const bool templated = ok && at(p, Tok::Less);
+    if (templated) {
         TemplateHead head = {};
         ok = parse_template_parameter_list(p, &head);
         if (ok && head.empty) fail(p, "a lambda's template parameter list cannot be empty");
@@ -2300,7 +2330,11 @@ bool parse_lambda(Parser* p) {
     }
     if (ok) skip_attributes(p);
     Declarator d = {};
-    if (ok && at(p, Tok::LParen)) {
+    const bool passed_over = ok && templated && p->tentative != 0 && at(p, Tok::LParen);
+    if (passed_over) {
+        // (A look ahead declares no template parameter: it would take the T of "(T(&)[3])" for the name of what is declared.)
+        ok = skip_balanced(p);
+    } else if (ok && at(p, Tok::LParen)) {
         ok = parse_parameter_clause(p, &d, true);
         if (ok) refuse_star_bound(p, &d);
         if (ok) {
@@ -2322,7 +2356,7 @@ bool parse_lambda(Parser* p) {
         }
     }
     // What may follow the parameters, in any order we find it.
-    const bool parenthesized = d.proto_scope != 0 || (made != 0 && p->nodes.data[made].ref != 0);
+    const bool parenthesized = passed_over || d.proto_scope != 0 || (made != 0 && p->nodes.data[made].ref != 0);
     u32 written = 0;  // bit 0 "mutable", 1 "constexpr" or "consteval", 2 "static"
     while (ok) {
         if (skip_attributes(p)) continue;
@@ -2353,6 +2387,13 @@ bool parse_lambda(Parser* p) {
         } else if (at_kw(p, Kw::throw_)) {
             bump(p);
             if (at(p, Tok::LParen)) ok = skip_balanced(p);
+        } else if (passed_over && at(p, Tok::Arrow)) {
+            while (ok && !at(p, Tok::LBrace) && !at(p, Tok::Eof) && !at_kw(p, Kw::requires_)) {
+                if (at(p, Tok::LParen) || at(p, Tok::LSquare))
+                    ok = skip_balanced(p);
+                else
+                    bump(p);
+            }
         } else if (at(p, Tok::Arrow)) {
             bump(p);
             u32 saved_scope = p->scope;

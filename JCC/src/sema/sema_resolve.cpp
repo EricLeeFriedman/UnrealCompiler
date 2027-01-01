@@ -417,7 +417,7 @@ static u32 gnu_attribute_in(Sema* s, u32 first, u32 end, Str word) {
 }
 
 // The words sema_writes_gnu_attribute answers for by looking, a bit each in Sema::gnu_words.
-static constexpr Str kGnuWords[] = {str_lit("weak"), str_lit("internal_linkage"), str_lit("section"), str_lit("sysv_abi"), str_lit("naked"), str_lit("mode"), str_lit("noinline"), str_lit("always_inline"), str_lit("optnone")};
+static constexpr Str kGnuWords[] = {str_lit("weak"), str_lit("internal_linkage"), str_lit("section"), str_lit("sysv_abi"), str_lit("naked"), str_lit("mode"), str_lit("noinline"), str_lit("always_inline"), str_lit("optnone"), str_lit("used")};
 constexpr u32 kGnuWordCount = sizeof(kGnuWords) / sizeof(kGnuWords[0]);
 
 u32 gnu_words_written(Sema* s) {
@@ -1082,7 +1082,10 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                         // object of a specialization: "deque(const deque&, const _Alloc&)".)
                         u32 tmpl = template_of_class(s, cls);
                         u32 params[16];  // plain-data-ok: template_params fills `count`
-                        u32 count = tmpl != 0 ? template_params(s, tmpl, params, 16) : 0;
+                        // (The parameters of its definition, which the guide deduces: those of a friend declaration in another template, where
+                        // that is the first of it, are a level deeper.)
+                        const u32 head = tmpl != 0 ? template_definition(s, tmpl) : 0;
+                        u32 count = head != 0 ? template_params(s, head, params, 16) : 0;
                         TArg own[16] = {};
                         bool plain = count != 0 && count <= 16;
                         for (u32 i = 0; i < count && plain; ++i) {
@@ -1324,6 +1327,13 @@ static bool parameters_tell(Sema* s, u32 tmpl) {
     return false;
 }
 
+// Whether the name at token `first` is an elaborated one, "class T::X".
+static bool follows_class_key(Sema* s, u32 first) {
+    if (first == 0) return false;
+    const Kw k = kw_at(s, first - 1);
+    return k == Kw::class_ || k == Kw::struct_ || k == Kw::union_;
+}
+
 // Whether `member`, found in class `cls` by its name in the declaration of function `of`, is that class's own name in itself.
 static bool names_own_constructor(Sema* s, u32 member, u32 cls, u32 of) {
     const Decl& d = s->p->decls.data[member];
@@ -1527,6 +1537,7 @@ Named read_name(Reader* r, bool* single_param) {
                         u32 found = 0;
                         u32 found_inst = 0;
                         Why why = Why::None;
+                        if (cls_inst != 0) names_member_of(s, cls, cls_inst);
                         switch (lookup_in_class(s, cls, cls_inst, ident, &found, &found_inst, &why, 0)) {
                             case Found::Yes:
                                 member = resolve_decl(s, found, found_inst, name_tok, less != 0);
@@ -1539,8 +1550,8 @@ Named read_name(Reader* r, bool* single_param) {
                                 // "typename Traits::comparison_category" tried by a template that is not the class's own.)
                                 else if (member_type_hidden(s, r->env.of, found, Entity{cls, cls_inst})) member = named_none(s, Why::Substitution, first);
                                 // ("typename T::X" of a class X itself names its constructor, [class.qual]/2: no type for a function template
-                                // tried with it. Elsewhere clang takes it for the class, with a warning.)
-                                else if (s->deducing != 0 && less == 0 && !tok_is(s, t, Tok::ColonColon) && names_own_constructor(s, found, cls, r->env.of)) member = named_none(s, Why::Substitution, first);
+                                // tried with it. Elsewhere clang takes it for the class, with a warning; "class T::X" names the class.)
+                                else if (s->deducing != 0 && less == 0 && !tok_is(s, t, Tok::ColonColon) && !follows_class_key(s, first) && names_own_constructor(s, found, cls, r->env.of)) member = named_none(s, Why::Substitution, first);
                                 // (Nor one that two bases declare, each another type.)
                                 else if (member.kind == NamedKind::Type && s->incomplete_count == 0 && member_in_unrelated_bases(s, cls, cls_inst, ident)) member = named_none(s, Why::Substitution, first);
                                 break;
@@ -1989,6 +2000,7 @@ QualType read_specifiers(Reader* r) {
                             // Printed as it is written, with the operand's type in it.
                             named = under != 0 ? type_written(s, canonical(s, under), t, close, r->env.inst) : type_unresolved(s, Why::Incomplete, t);
                         } else {
+                            if (r->env.inst == 0) sema_report(s, t, DiagSeverity::Error, DiagCode::UnderlyingTypeOfNoEnum);
                             named = type_unresolved(s, Why::Substitution, t);
                         }
                     }
@@ -2644,6 +2656,49 @@ static bool no_element(const Sema* s, QualType type, bool element) {
     return t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef || (t.kind == TypeKind::Builtin && t.builtin == Builtin::Void) || (element && t.kind == TypeKind::Function);
 }
 
+// Whether the bound in the brackets at `open` is the first of a new-expression's type, "new T[n]", which may be 0.
+static bool bound_of_new(Sema* s, u32 open) {
+    u32 inside = 0;
+    for (u32 at = open; at-- > s->requirement;) {
+        const Tok k = tok_at(s, at).kind;
+        if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) {
+            if (k == Tok::RSquare && at + 1 == open) return false;
+            ++inside;
+        } else if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) {
+            if (inside == 0) return false;
+            --inside;
+        } else if (inside == 0 && (k == Tok::Comma || kw_at(s, at) == Kw::new_)) {
+            return k != Tok::Comma;
+        }
+    }
+    return false;
+}
+
+// Whether the bound in the brackets at `open` stands where a type that cannot be formed is an answer and no error: in the requirement being
+// judged, or, naming a parameter of its template, in the declaration of the function template that is weighed for a call, outside its body.
+static bool in_immediate_context(Sema* s, u32 open, u32 close, Env env) {
+    const Parser* p = s->p;
+    if (s->requirement != 0 && open > s->requirement) {
+        u32 at = s->requirement;
+        while (at < open && !tok_is(s, at, Tok::Semi)) ++at;
+        if (at == open) return !bound_of_new(s, open);
+    }
+    if (s->deducing == 0 || env.inst == 0 || env.of == 0) return false;
+    const Decl& d = p->decls.data[env.of];
+    const u32 tmpl = d.kind == DeclKind::FunctionTemplate ? env.of : d.parent;
+    if (tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::FunctionTemplate) return false;
+    if (d.kind == DeclKind::Function && d.init != 0 && open >= p->nodes.data[d.init].tok) return false;
+    u32 params[32];  // plain-data-ok: template_params fills `count`
+    const u32 count = template_params(s, tmpl, params, 32);
+    for (u32 at = open; at < close; ++at) {
+        if (!tok_is(s, at, Tok::Identifier)) continue;
+        for (u32 i = 0; i < count && i < 32; ++i) {
+            if (p->decls.data[params[i]].name == tok_at(s, at).ident) return true;
+        }
+    }
+    return false;
+}
+
 QualType read_declarator(Reader* r, QualType base, bool* has_name) {
     Sema* s = r->s;
     // Pointer operators, applied in order.
@@ -2924,6 +2979,11 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 base = type_unresolved(s, Why::Substitution, one.open);
                 continue;
             }
+            // (None of no elements either where a template's arguments are tried: MSVC's extension is no answer there.)
+            if (v.bits == 0 && !s->p->lang_c && !number_expression(s, *node) && in_immediate_context(s, one.open, one.close, r->env)) {
+                base = type_unresolved(s, Why::Substitution, one.open);
+                continue;
+            }
             base = type_array(s, base, v.bits, false);
         } else {
             QualType ret = one.trailing != 0 ? one.trailing : base;
@@ -2939,7 +2999,7 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 Value v = {};
                 Why why = Why::None;
                 if (kept != nullptr && *kept != 0 && !unevaluated_too_deep(s)) {
-                    if (eval_truth_node(s, *kept, r->env, &v, &why)) {
+                    if (eval_noexcept(s, *kept, r->env, &v, &why)) {
                         if (v.bits != 0) function_flags |= kTypeNoexcept;
                     } else if (s->p->nodes.data[*kept].kind == NodeKind::Name && s->p->nodes.data[*kept].ref != 0 &&
                                s->p->decls.data[s->p->nodes.data[*kept].ref].kind == DeclKind::TemplateValueParam) {

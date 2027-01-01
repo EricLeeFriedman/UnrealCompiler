@@ -1,0 +1,18 @@
+// "T{s}" of a variable whose conversion function gives a number that the constructor's parameter is too narrow for.
+struct Tag {}; struct T { int id; constexpr T(Tag, int i) : id(i) {} constexpr T(double d) : id(1000 + (int)d) {} constexpr T(int i, int j) : id(4000 + i + j) {} constexpr T(const T&) = default; };
+template <class T> concept Whole = __is_integral(T);
+struct A { int t; constexpr A(Tag, int i) : t(i) {} constexpr operator char() const { return t + 6; } template <class U> requires Whole<U> constexpr operator U() const { return U(7); } };
+struct B { int t; constexpr B(Tag, int i) : t(i) {} constexpr operator char() const { return t + 6; } };
+struct C { int t; constexpr C(Tag, int i) : t(i) {} constexpr operator long long() const { return t + 12; } };
+struct D { int t; constexpr D(Tag, int i) : t(i) {} explicit constexpr operator double() { return t + 5; } constexpr operator char() const { return t + 6; } };
+struct F { int t; constexpr F(Tag, int i) : t(i) {} constexpr operator int() { return t + 5; } };
+struct G { int t; constexpr G(Tag, int i) : t(i) {} template <class U> requires (sizeof(U) >= 8) constexpr operator U() { return U(9); } constexpr operator long long() const { return t + 12; } };
+struct H { int t; constexpr H(Tag, int i) : t(i) {} constexpr operator double() const { return t + 12; } };
+#define V(X, n) template <class S> int f##n() { if constexpr (requires { X; }) return X; else return -1; }
+V(T{S(Tag{}, 3)}.id, 1) V((T{S(Tag{}, 3), 4}.id), 2) V(T(S(Tag{}, 3)).id, 3) V(int{S(Tag{}, 3)}, 4) V(double{S(Tag{}, 3)}, 5) V(char{S(Tag{}, 3)}, 6)  V(float{S(Tag{}, 3)}, 7)
+#define W(S) int u_##S##1() { return f1<S>(); } int u_##S##2() { return f2<S>(); } int u_##S##3() { return f3<S>(); } int u_##S##4() { return f4<S>(); } int u_##S##5() { return f5<S>(); } int u_##S##6() { return f6<S>(); } int u_##S##7() { return f7<S>(); }
+W(A) W(B) W(C) W(D) W(F) W(G) W(H)
+int run() {
+    unsigned h = 0;
+    return static_cast<int>(h & 0x7fffffff);
+}

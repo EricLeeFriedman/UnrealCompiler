@@ -650,33 +650,31 @@ L0:
 define dso_local i32 @"?run@n24@@YAHXZ"() {
 L0:
   %v329 = alloca i32, align 4
-  %t0 = call i32 @"lambda.5"(ptr @"?c@n24@@3U?$C@V<lambda_1>@c@?A0x74C3D617@n24@@@1@B", i32 1)
-  store i32 %t0, ptr %v329, align 4
-  %t1 = load i32, ptr @"?c@n24@@3U?$C@V<lambda_1>@c@?A0x74C3D617@n24@@@1@B", align 4
-  %t2 = load i32, ptr @"?d@n24@@3U?$C@V<lambda_1>@d@?A0x74C3D617@n24@@@1@A", align 4
-  %t3 = mul nsw i32 %t2, 10
-  %t4 = add nsw i32 %t1, %t3
-  %t5 = sext i32 %t4 to i64
-  %t6 = add i64 %t5, 4
-  %t7 = load i32, ptr %v329, align 4
-  %t8 = sext i32 %t7 to i64
-  %t9 = add i64 %t6, %t8
-  %t10 = trunc i64 %t9 to i32
-  ret i32 %t10
+  store i32 2, ptr %v329, align 4
+  %t0 = load i32, ptr @"?c@n24@@3U?$C@V<lambda_1>@c@?A0x74C3D617@n24@@@1@B", align 4
+  %t1 = load i32, ptr @"?d@n24@@3U?$C@V<lambda_1>@d@?A0x74C3D617@n24@@@1@A", align 4
+  %t2 = mul nsw i32 %t1, 10
+  %t3 = add nsw i32 %t0, %t2
+  %t4 = sext i32 %t3 to i64
+  %t5 = add i64 %t4, 4
+  %t6 = load i32, ptr %v329, align 4
+  %t7 = sext i32 %t6 to i64
+  %t8 = add i64 %t5, %t7
+  %t9 = trunc i64 %t8 to i32
+  ret i32 %t9
 }
 
 define dso_local i32 @"?run@n25@@YAHXZ"() {
 L0:
   %v352 = alloca i32, align 4
-  %t0 = call i32 @"??R?$C@U?$C@V<lambda_1>@c@?A0x74C3D617@n25@@V<lambda_2>@2?A0x74C3D617@3@@n25@@U12@@n25@@QEBAHH@Z"(ptr @"?e@n25@@3U?$C@U?$C@V<lambda_1>@c@?A0x74C3D617@n25@@V<lambda_2>@2?A0x74C3D617@3@@n25@@U12@@1@B", i32 1)
-  store i32 %t0, ptr %v352, align 4
-  %t1 = load i32, ptr %v352, align 4
-  %t2 = call i32 @"??R?$C@V<lambda_1>@c@?A0x74C3D617@n25@@V<lambda_2>@2?A0x74C3D617@3@@n25@@QEBAHH@Z"(ptr @"?d@n25@@3U?$C@V<lambda_1>@c@?A0x74C3D617@n25@@V<lambda_2>@2?A0x74C3D617@3@@1@A", i32 4)
-  %t3 = add nsw i32 %t1, %t2
-  %t4 = sext i32 %t3 to i64
-  %t5 = add i64 %t4, 4
-  %t6 = trunc i64 %t5 to i32
-  ret i32 %t6
+  store i32 21, ptr %v352, align 4
+  %t0 = load i32, ptr %v352, align 4
+  %t1 = call i32 @"??R?$C@V<lambda_1>@c@?A0x74C3D617@n25@@V<lambda_2>@2?A0x74C3D617@3@@n25@@QEBAHH@Z"(ptr @"?d@n25@@3U?$C@V<lambda_1>@c@?A0x74C3D617@n25@@V<lambda_2>@2?A0x74C3D617@3@@1@A", i32 4)
+  %t2 = add nsw i32 %t0, %t1
+  %t3 = sext i32 %t2 to i64
+  %t4 = add i64 %t3, 4
+  %t5 = trunc i64 %t4 to i32
+  ret i32 %t5
 }
 
 define dso_local i32 @"?run@n26@@YAHXZ"() {
@@ -961,23 +959,6 @@ L0:
 }
 
 $"??$g@J@n13@@YAHJ@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??R?$C@U?$C@V<lambda_1>@c@?A0x74C3D617@n25@@V<lambda_2>@2?A0x74C3D617@3@@n25@@U12@@n25@@QEBAHH@Z"(ptr %this, i32 %a0) comdat {
-L0:
-  %this.addr = alloca ptr, align 8
-  %v338 = alloca i32, align 4
-  store ptr %this, ptr %this.addr, align 8
-  store i32 %a0, ptr %v338, align 4
-  %t0 = load ptr, ptr %this.addr, align 8
-  %t1 = getelementptr inbounds i8, ptr %t0, i64 2
-  %t2 = load ptr, ptr %this.addr, align 8
-  %t3 = load i32, ptr %v338, align 4
-  %t4 = call i32 @"??R?$C@V<lambda_1>@c@?A0x74C3D617@n25@@V<lambda_2>@2?A0x74C3D617@3@@n25@@QEBAHH@Z"(ptr %t2, i32 %t3)
-  %t5 = call i32 @"??R?$C@V<lambda_1>@c@?A0x74C3D617@n25@@V<lambda_2>@2?A0x74C3D617@3@@n25@@QEBAHH@Z"(ptr %t1, i32 %t4)
-  ret i32 %t5
-}
-
-$"??R?$C@U?$C@V<lambda_1>@c@?A0x74C3D617@n25@@V<lambda_2>@2?A0x74C3D617@3@@n25@@U12@@n25@@QEBAHH@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??R?$C@V<lambda_1>@c@?A0x74C3D617@n25@@V<lambda_2>@2?A0x74C3D617@3@@n25@@QEBAHH@Z"(ptr %this, i32 %a0) comdat {
 L0:

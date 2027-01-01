@@ -24,23 +24,23 @@ int divided(int v, bool on) {
     v /= 0;  // error
     return v / 1;
 }
-int no_default(int v) {  // error
+int no_default(int v) {
     switch (v) {
         case 1: return 0;
     }
-}
+}  // error
 int with_default(int v) {
     switch (v) {
         case 1: return 0;
         default: return 1;
     }
 }
-int default_breaks(int v) {  // error
+int default_breaks(int v) {
     switch (v) {
         case 1: return 0;
         default: break;
     }
-}
+}  // error
 enum E { X, Y };
 int all_listed(E v) {
     switch (v) {
@@ -79,11 +79,11 @@ int default_under_an_if(int v) {
             return 2;
     }
 }
-int default_of_another_switch(int v) {  // error
+int default_of_another_switch(int v) {
     switch (v) {
         case 1:
             switch (v + 1) {
                 default: return 1;
             }
     }
-}
+}  // error

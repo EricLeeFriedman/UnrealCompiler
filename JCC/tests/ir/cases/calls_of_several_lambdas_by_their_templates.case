@@ -1,0 +1,97 @@
+// Lambdas with "auto" parameters or template parameters of their own beside each other, as the bases of one class: the more specialized, then the more constrained.
+template<class... T> struct Ov : T... { using T::operator()...; };
+template<class... T> Ov(T...) -> Ov<T...>;
+template<class T> concept S4 = sizeof(T) == 4; template<class T> concept S4b = S4<T> && __is_integral(T);
+template<class T, class U> concept Same = __is_same(T, U);
+template<class T, int N> struct Arr {}; template<class T> struct W {};
+template<class F, class... A> concept Inv = requires(F f, A... a) { f(static_cast<A&&>(a)...); };
+struct Conv { operator int() const { return 1; } }; struct FromInt { FromInt(int) {} };
+int c_a() { auto o = Ov{[]<class T>(W<T>){return 1;}, [](auto){return 2;}, []<class T>(W<T*>){return 3;}}; return o(W<int>()) * 100 + o(W<int*>()) * 10 + o(1); }
+int c_b() { auto o = Ov{[]<class T, int N>(Arr<T, N>){return N;}, []<class T>(Arr<T, 3>){return 30;}, []<int N>(Arr<int, N>){return 40 + N;}}; return o(Arr<char, 2>()) * 100 + o(Arr<char, 3>()) * 1000 + o(Arr<int, 5>()); }
+int c_c() { auto o = Ov{[]<class T, int N>(Arr<T, N>){return N;}, []<class T>(Arr<T, 3>){return 30;}, []<int N>(Arr<int, N>){return 40 + N;}}; return Inv<decltype(o), Arr<int, 3>>; }
+int c_d() { auto o = Ov{[](Same<int> auto){return 1;}, [](auto){return 2;}}; return o(1) * 10 + o(1.); }
+int c_e() { auto o = Ov{[]<S4 T>(T){return 1;}, []<S4b T>(T){return 2;}}; return o(1) * 10 + o(1.f); }
+int c_f() { auto o = Ov{[]<S4 T>(T){return 1;}, [](S4b auto){return 2;}}; return o(1) * 10 + o(1.f); }
+int c_g() { auto o = Ov{[]<class T>(T) requires S4<T> {return 1;}, []<class T> requires S4b<T> (T) {return 2;}}; return o(1) * 10 + o(1.f); }
+int c_h() { auto o = Ov{[]<class T>(T, auto) requires S4<T> {return 1;}, [](auto, S4b auto) {return 2;}}; return Inv<decltype(o), int, int>; }
+int c_i() { auto o = Ov{[](auto, auto...){return 1;}, [](auto, auto){return 2;}, [](auto...){return 3;}}; return o(1) * 1000 + o(1, 2) * 100 + o(1, 2, 3) * 10 + o(); }
+int c_j() { auto o = Ov{[](auto*){return 1;}, [](const auto*){return 2;}, [](auto**){return 3;}}; int x = 0; const int y = 0; int* p = &x; return o(&x) * 100 + o(&y) * 10 + o(&p); }
+int c_k() { auto o = Ov{[](auto&&, int){return 1;}, [](auto&, int){return 2;}, [](const auto&, auto){return 3;}}; int x = 0; const int y = 0; return o(x, 1) * 100 + o(1, 1) * 10 + Inv<decltype(o)&, const int&, int>; }
+int c_l() { auto o = Ov{[](FromInt){return 1;}, [](double){return 2;}}; return o(3) * 10 + o(Conv()); }
+int c_m() { auto o = Ov{[](int) {return 1;}, [](const FromInt&){return 2;}}; return o(Conv()); }
+int c_o() { auto o = Ov{[](auto f) requires requires { f(1); } {return f(1);}, [](auto){return 2;}}; return o([](int x) { return x + 4; }) * 10 + o(3); }
+template<class T> int in(T v) { auto o = Ov{[](T a) {return 1;}, [](auto a) {return 2;}, [&](const T* a) {return 3;}}; return o(v) * 100 + o(&v) * 10 + o('c'); }
+int c_p() { return in(1) * 1000 + in(2.5); }
+template<class T> int in2(T v) { auto o = Ov{[](auto a) {return 1;}, []<class U>(U a) requires S4<U> && S4<T> {return 2;}}; return o(v); }
+int c_q() { return in2(1) * 10 + in2(2.5); }
+int c_r() { auto g = [](auto z) { auto o = Ov{[](decltype(z) a) {return 1;}, [](auto a) {return 2;}, [](decltype(z)* a) {return 3;}}; return o(z) * 100 + o(&z) * 10 + o(1.5f); }; return g(1) * 1000 + g('c'); }
+int c_s2() { auto f = [](...) { return 2; }; return f(1, 2); }
+int c_s3() { auto f = [](int, ...) { return 2; }; return f(1, 2); }
+int c_s4() { auto l1 = [](int) { return 1; }; struct X : decltype(l1) { using decltype(l1)::operator(); int operator()(const char*) const { return 3; } X(decltype(l1) a) : decltype(l1)(a) {} }; X x(l1); return x(1) * 10 + x(""); }
+template<class... F> struct Ov2; template<class F> struct Ov2<F> : F { Ov2(F f) : F(f) {} using F::operator(); }; template<class F, class... R> struct Ov2<F, R...> : F, Ov2<R...> { Ov2(F f, R... r) : F(f), Ov2<R...>(r...) {} using F::operator(); using Ov2<R...>::operator(); };
+int c_t() { auto a = [](int&) { return 1; }; auto b = [](const int&) { return 2; }; auto c = [](auto&&) { return 3; }; Ov2<decltype(a), decltype(b), decltype(c)> o(a, b, c); int x = 0; const int y = 0; return o(x) * 1000 + o(y) * 100 + o(1) * 10 + o('c'); }
+int c_u() { auto o = Ov{[](auto x) -> decltype(x.foo()) { return 1; }, [](...) { return 2; }}; return o(1); }
+int c_v() { auto o = Ov{[](int, auto) { return 1; }, [](auto, int) { return 2; }}; return Inv<decltype(o), int, int> * 100 + o(1, 2.) * 10 + o(1., 1); }
+int c_w() { auto o = Ov{[](int (*f)(int)) { return f(1); }, [](auto f) { return 7; }}; return o(+[](int x) { return x + 1; }) * 10 + o([](int x) { return x + 2; }); }
+int c_x() { auto o = Ov{[]<class R, class... A>(R (*)(A...)) { return sizeof...(A); }, []<class R>(R (*)(int)) { return 50; }, [](auto) { return 60; }}; return o(+[](int x) { return x; }) * 10 + o(+[](int x, int y) { return x; }); }
+int c_y() { auto o = Ov{[](decltype(nullptr)) { return 1; }, [](int*) { return 2; }, [](auto*) { return 3; }}; double d; return o(nullptr) * 100 + o((int*)0) * 10 + o(&d); }
+enum class C : char { a }; int c_z() { auto o = Ov{[](C) { return 1; }, [](auto) { return 2; }, [](char) { return 3; }}; return o(C::a) * 100 + o('c') * 10 + o(1); }
+int c_A() { auto o = Ov{[](auto& x) { return 1; }, [](auto&& x) { return 2; }}; const auto& co = o; int i = 0; return co(i) * 10 + co(5); }
+int c_B() { int n = 0; auto o = Ov{[&n](auto& x) mutable { n += 1; return 1; }, [&n](auto& x) { n += 10; return 2; }}; const auto& co = o; int i = 0; return co(i) * 10 + o(i) + n * 100; }
+int c_C() { auto l1 = [](int) { return 1; }; using L1 = decltype(l1); struct X : L1 { using L1::operator(); int operator()(int, int = 3) const { return 3; } int operator()(const char*, ...) const { return 4; } int operator()(L1, int a, int b = 2) const { return 5; } X(L1 a) : L1(a) {} }; X x(l1); return x(1, 2) * 1000 + x("a") * 100 + x("a", 1, 2, 3) * 10 + x(l1, 2); }
+int c_D() { auto o = Ov{[](int, ...) { return 1; }, [](auto, auto) { return 2; }, [](...) { return 3; }}; return o(1, 2) * 1000 + o(1) * 100 + o("a") * 10 + o(); }
+int c_E() { auto o = Ov{[](int, int = 5) { return 1; }, [](auto) { return 2; }}; return o(1) * 10 + o(1.); }int u_s() { auto l1 = [](int) { return 1; }; auto l2 = [](long) { return 2; }; using L1 = decltype(l1); using L2 = decltype(l2); struct X : L1, L2 { using L1::operator(); using L2::operator(); int operator()(const char*) const { return 3; } int operator()(char) const { return 5; } X(L1 a, L2 b) : L1(a), L2(b) {} }; X x(l1, l2); const X cx(l1, l2); return x(1) * 1000 + cx(2l) * 100 + cx("a") * 10 + cx('c'); }
+int d_a() { auto o = [](auto**){return 3;}; int x = 0; int* p = &x; return o(&p); }
+template<class F, class T> concept Takes = requires(F f, T t) { f(t); };
+int d_b() { auto o = [](auto**){return 3;}; return Takes<decltype(o), int*> * 10 + Takes<decltype(o), int**>; }
+int d_c() { auto o = [](const auto*){return sizeof(int);}; return Takes<decltype(o), int*> * 10 + Takes<decltype(o), int**>; }
+int d_d() { auto o = Ov{[](auto (*)(int)) { return 1; }, [](auto) { return 3; }, [](auto (&)[3]) { return 4; }}; int a[3] = {}; long (*f)(int) = nullptr; return o(f) * 1000 + o(1.) * 100 + o(1) * 10 + Takes<decltype(o), int(&)[3]>; }
+struct S { int a; long f(char) { return 0; } };
+int d_e() { auto o = Ov{[](auto S::*) { return 1; }, [](auto (S::*)(char)) { return 2; }, [](auto) { return 3; }}; return o(&S::a) * 100 + o(&S::f) * 10 + o(1); }
+int d_f() { auto o = Ov{[](auto&) { return 1; }, [](auto*&) { return 2; }}; int* p = nullptr; int i = 0; return o(p) * 10 + o(i); }
+int d_g() { auto o = Ov{[](auto* const&) { return 1; }, [](auto&&) { return 2; }}; int* const p = nullptr; int* q = nullptr; int i = 0; return o(p) * 100 + o(q) * 10 + o(i); }
+int d_h() { auto o = Ov{[](const auto* const*) { return 1; }, [](auto*) { return 2; }}; const int* p = nullptr; int* q = nullptr; return o(&p) * 10 + o(&q); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_g());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    h = h * 31 + static_cast<unsigned>(c_i());
+    h = h * 31 + static_cast<unsigned>(c_j());
+    h = h * 31 + static_cast<unsigned>(c_k());
+    h = h * 31 + static_cast<unsigned>(c_l());
+    h = h * 31 + static_cast<unsigned>(c_m());
+    h = h * 31 + static_cast<unsigned>(c_o());
+    h = h * 31 + static_cast<unsigned>(c_p());
+    h = h * 31 + static_cast<unsigned>(c_q());
+    h = h * 31 + static_cast<unsigned>(c_r());
+    h = h * 31 + static_cast<unsigned>(c_s2());
+    h = h * 31 + static_cast<unsigned>(c_s3());
+    h = h * 31 + static_cast<unsigned>(c_s4());
+    h = h * 31 + static_cast<unsigned>(c_t());
+    h = h * 31 + static_cast<unsigned>(c_u());
+    h = h * 31 + static_cast<unsigned>(c_v());
+    h = h * 31 + static_cast<unsigned>(c_w());
+    h = h * 31 + static_cast<unsigned>(c_x());
+    h = h * 31 + static_cast<unsigned>(c_y());
+    h = h * 31 + static_cast<unsigned>(c_z());
+    h = h * 31 + static_cast<unsigned>(c_A());
+    h = h * 31 + static_cast<unsigned>(c_B());
+    h = h * 31 + static_cast<unsigned>(c_C());
+    h = h * 31 + static_cast<unsigned>(c_D());
+    h = h * 31 + static_cast<unsigned>(c_E());
+    h = h * 31 + static_cast<unsigned>(d_a());
+    h = h * 31 + static_cast<unsigned>(d_b());
+    h = h * 31 + static_cast<unsigned>(d_c());
+    h = h * 31 + static_cast<unsigned>(d_d());
+    h = h * 31 + static_cast<unsigned>(d_e());
+    h = h * 31 + static_cast<unsigned>(d_f());
+    h = h * 31 + static_cast<unsigned>(d_g());
+    h = h * 31 + static_cast<unsigned>(d_h());
+    return static_cast<int>(h & 0x7fffffff);
+}

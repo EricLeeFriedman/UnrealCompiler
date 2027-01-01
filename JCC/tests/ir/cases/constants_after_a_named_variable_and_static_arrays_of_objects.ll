@@ -103,45 +103,38 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v57, ptr align 8 @.const.4, i64 8, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v58, ptr align 8 @.const.5, i64 8, i1 false)
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %v59, ptr align 8 @.const.6, i64 16, i1 false)
-  %t58 = insertvalue { ptr, i32 } zeroinitializer, ptr @"?one@S@@QEBAHXZ", 0
-  %t59 = extractvalue { ptr, i32 } %t58, 0
-  %t60 = extractvalue { ptr, i32 } %t58, 1
-  %t61 = add i32 %t60, 4
-  %t62 = insertvalue { ptr, i32 } %t58, i32 %t61, 1
-  %t63 = icmp eq ptr %t59, null
-  %t64 = select i1 %t63, { ptr, i32 } zeroinitializer, { ptr, i32 } %t62
-  store { ptr, i32 } %t64, ptr %v60, align 8
+  store { ptr, i32 } { ptr @"?one@S@@QEBAHXZ", i32 4 }, ptr %v60, align 8
   call void @llvm.memset.p0.i64(ptr align 4 %v61, i8 0, i64 4, i1 false)
   store i32 4, ptr %v61, align 4
-  %t65 = getelementptr inbounds i8, ptr %v62, i64 4
-  %t66 = getelementptr inbounds i8, ptr %v62, i64 4
-  store i32 5, ptr %t66, align 4
+  %t58 = getelementptr inbounds i8, ptr %v62, i64 4
+  %t59 = getelementptr inbounds i8, ptr %v62, i64 4
+  store i32 5, ptr %t59, align 4
   store ptr null, ptr @"?elsewhere@@3PEAVElsewhere@@EA", align 8
-  %t67 = load i32, ptr %v45, align 4
-  %t68 = mul nsw i32 %t67, 3
-  %t69 = load ptr, ptr %v57, align 8
-  %t70 = call i32 %t69(ptr %v61)
-  %t71 = add nsw i32 %t68, %t70
-  %t72 = load ptr, ptr %v58, align 8
-  %t73 = icmp eq ptr %t72, null
-  %t74 = zext i1 %t73 to i32
-  %t75 = add nsw i32 %t71, %t74
-  %t76 = getelementptr inbounds i8, ptr %v59, i64 8
-  %t77 = load ptr, ptr %t76, align 8
-  %t78 = call i32 %t77(ptr %v61)
-  %t79 = add nsw i32 %t75, %t78
-  %t80 = load { ptr, i32 }, ptr %v60, align 8
-  %t81 = extractvalue { ptr, i32 } %t80, 0
-  %t82 = extractvalue { ptr, i32 } %t80, 1
-  %t83 = sext i32 %t82 to i64
-  %t84 = getelementptr inbounds i8, ptr %v62, i64 %t83
-  %t85 = call i32 %t81(ptr %t84)
-  %t86 = add nsw i32 %t79, %t85
-  %t87 = load ptr, ptr @"?elsewhere@@3PEAVElsewhere@@EA", align 8
-  %t88 = icmp eq ptr %t87, null
-  %t89 = zext i1 %t88 to i32
-  %t90 = add nsw i32 %t86, %t89
-  ret i32 %t90
+  %t60 = load i32, ptr %v45, align 4
+  %t61 = mul nsw i32 %t60, 3
+  %t62 = load ptr, ptr %v57, align 8
+  %t63 = call i32 %t62(ptr %v61)
+  %t64 = add nsw i32 %t61, %t63
+  %t65 = load ptr, ptr %v58, align 8
+  %t66 = icmp eq ptr %t65, null
+  %t67 = zext i1 %t66 to i32
+  %t68 = add nsw i32 %t64, %t67
+  %t69 = getelementptr inbounds i8, ptr %v59, i64 8
+  %t70 = load ptr, ptr %t69, align 8
+  %t71 = call i32 %t70(ptr %v61)
+  %t72 = add nsw i32 %t68, %t71
+  %t73 = load { ptr, i32 }, ptr %v60, align 8
+  %t74 = extractvalue { ptr, i32 } %t73, 0
+  %t75 = extractvalue { ptr, i32 } %t73, 1
+  %t76 = sext i32 %t75 to i64
+  %t77 = getelementptr inbounds i8, ptr %v62, i64 %t76
+  %t78 = call i32 %t74(ptr %t77)
+  %t79 = add nsw i32 %t72, %t78
+  %t80 = load ptr, ptr @"?elsewhere@@3PEAVElsewhere@@EA", align 8
+  %t81 = icmp eq ptr %t80, null
+  %t82 = zext i1 %t81 to i32
+  %t83 = add nsw i32 %t79, %t82
+  ret i32 %t83
 }
 
 define linkonce_odr dso_local i32 @"?f@@YAHH@Z"(i32 %a0) comdat {

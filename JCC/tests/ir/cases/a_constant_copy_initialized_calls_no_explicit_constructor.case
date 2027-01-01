@@ -1,0 +1,11 @@
+// In a constant too: "S s = a", an argument, a default argument, a value returned and an aggregate's element take no explicit constructor,
+// and a parameter whose default argument names an object is a copy of it.
+struct S { int k; constexpr explicit S(int) : k(1) {} constexpr S(long) : k(2) {} };
+struct T { int k; constexpr explicit T(const char*) : k(3) {} constexpr T(const void*) : k(4) {} constexpr T(const T& o) : k(o.k + 10) {} };
+constexpr int given(S s) { return s.k; }
+constexpr int defaulted(S s = 3, T t = "a") { return s.k * 100 + t.k; }
+constexpr T named("b");
+constexpr int copied(T t = named) { return t.k; }
+constexpr S returned(int i) { return i; }
+constexpr int made(int i) { S a(i); S b = i; S c{i}; S d[2] = {i, S(i)}; return a.k * 10000 + b.k * 1000 + c.k * 100 + d[0].k * 10 + d[1].k; }
+int run() { constexpr int a = given(3), b = defaulted(), c = copied(), d = returned(1).k, e = made(5); return a + b * 10 + c * 10000 + d * 7 + e * 3; }

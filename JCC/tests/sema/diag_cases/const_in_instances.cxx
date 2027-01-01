@@ -8,7 +8,7 @@ template<class T> struct C {
     void Call() const { t.N(); } // error
     void Reference() const { int& r = v; } // error
     void Fine() const { m = 1; ++m; *p = 1; p[0] = 2; q->N(); t.M(); const int& r = v; }
-    void NotCalled() const { v = 1; }
+    void NotCalled() const { v = 1; } // error (as clang-cl 20 has it: it depends on no parameter)
 };
 void Use(C<S>& c) { c.Assign(); c.Step(); c.Element(); c.Call(); c.Reference(); c.Fine(); }
 template<class T> void Set(const T& x) { x.x = 1; } // error

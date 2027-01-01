@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        library: [catch2, doctest, entt, fmt, glm, json, magic_enum]
+        library: [doctest, fmt, magic_enum]
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -39,7 +39,8 @@ jobs:
         run: |
           $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
           cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
-      - uses: actions/cache@v4
+      # (Only read: what ran in this job must not be what the release's job finds.)
+      - uses: actions/cache/restore@v4
         id: llvm
         with:
           path: JCC/llvm

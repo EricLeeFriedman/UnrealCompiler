@@ -6798,13 +6798,16 @@ bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
     Why why = Why::None;
     bool ok = read_body_template_args(t, less, &args, &why) &&
               variable_template_instance(s, template_key(s, decl), inst, args.data, args.count, pattern, inst_out, &why);
+    // (An argument that was not worked out, "decltype(S({1, 2, 3}, 2))" yet, says nothing of the arguments written.)
+    bool unread = false;
+    for (u32 i = 0; i < args.count; ++i) unread = unread || (args.data[i].type != 0 && is_unresolved(s, args.data[i].type));
     temp_end(temp);
     // (Arguments it cannot take, "static_query_v<E>" whose default argument is no type for E:
     // no variable, as substitution fails.)
     if (!ok && why == Why::Substitution) {
         t->invalid = true;
         // (Where no template is around, nothing was to be substituted: the arguments are wrong.)
-        if (!t->in_template && t->body_inst == 0 && t->env.inst == 0 && s->unevaluated == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::TemplateArguments);
+        if (!unread && !t->in_template && t->body_inst == 0 && t->env.inst == 0 && s->unevaluated == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::TemplateArguments);
     }
     return ok;
 }

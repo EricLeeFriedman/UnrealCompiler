@@ -5706,7 +5706,9 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
             cuts[cut_count++] = i;
         }
     }
-    if (cut_count != 0 && !disjunction) {
+    // (A fold, "(C<T> && ...)", is one constraint, as a fold by "||" is.)
+    const bool folded = cut_count == 1 && ((cuts[0] == n - 2 && tok_is(s, seq[n - 1], Tok::Ellipsis)) || (cuts[0] == 1 && tok_is(s, seq[0], Tok::Ellipsis)));
+    if (cut_count != 0 && !disjunction && !folded) {
         u32 from = 0;
         for (u32 c = 0; c <= cut_count; ++c) {
             u32 to = c < cut_count ? cuts[c] : n;
@@ -5937,33 +5939,37 @@ static Normalized normalized_begin(Sema* s) {
     return out;
 }
 
-// Whether atom `at` of `from` is "(P || ...)" or "(... || P)": where the tokens of P are among its own. (One of "&&" is taken apart
-// as a conjunction is.)
-static bool repeated_by_fold(Sema* s, const Normalized* from, u32 at, u32* begin, u32* end) {
+// Whether atom `at` of `from` is "(P op ...)" or "(... op P)" of `op`, "&&" or "||": where the tokens of P are among its own.
+static bool repeated_by_fold(Sema* s, const Normalized* from, u32 at, Tok op, u32* begin, u32* end) {
     const u32* toks = from->toks + from->starts[at];
     const u32 n = from->counts[at];
     if (n < 3) return false;
-    const bool right = tok_is(s, toks[n - 1], Tok::Ellipsis) && tok_is(s, toks[n - 2], Tok::PipePipe);
-    const bool left = tok_is(s, toks[0], Tok::Ellipsis) && tok_is(s, toks[1], Tok::PipePipe);
+    const bool right = tok_is(s, toks[n - 1], Tok::Ellipsis) && tok_is(s, toks[n - 2], op);
+    const bool left = tok_is(s, toks[0], Tok::Ellipsis) && tok_is(s, toks[1], op);
     *begin = left ? 2 : 0;
     *end = right ? n - 2 : n;
     if (right == left) return false;
     Temp temp = temp_begin(&s->scratch);
     const u32* levels = bracket_levels(s, toks, n);
     bool alone = levels != nullptr;
-    for (u32 i = *begin; i < *end && alone; ++i) alone = levels[i] != 0 || !tok_is(s, toks[i], Tok::PipePipe);
+    for (u32 i = *begin; i < *end && alone; ++i) alone = levels[i] != 0 || !tok_is(s, toks[i], op);
     temp_end(temp);
     return alone;
 }
 
 static int subsumes(Sema* s, const Normalized* a, const Normalized* b, u32* steps);
 
-// Whether atom `j` of `a` and atom `i` of `b` are folds by "||" and what the first repeats subsumes what the second does, as it is from
+// Whether atom `j` of `a` and atom `i` of `b` are folds by the same operator and what the first repeats subsumes what the second does, as it is from
 // C++26 on. -1 if that is not told.
 static int fold_subsumes(Sema* s, const Normalized* a, u32 j, const Normalized* b, u32 i, u32* steps) {
     u32 begins[2] = {};
     u32 ends[2] = {};
-    if (!repeated_by_fold(s, a, j, &begins[0], &ends[0]) || !repeated_by_fold(s, b, i, &begins[1], &ends[1])) return 0;
+    bool found = false;
+    for (u32 k = 0; k < 2 && !found; ++k) {
+        const Tok op = k == 0 ? Tok::AmpAmp : Tok::PipePipe;
+        found = repeated_by_fold(s, a, j, op, &begins[0], &ends[0]) && repeated_by_fold(s, b, i, op, &begins[1], &ends[1]);
+    }
+    if (!found) return 0;
     Temp temp = temp_begin(&s->scratch);
     Normalized x = normalized_begin(s);
     Normalized y = normalized_begin(s);

@@ -1256,6 +1256,7 @@ struct Sema {
     HashMap<u64, u32> members_outside;
     bool members_outside_gathered;
     HashMap<u64, u32> static_definitions_typed;  // (definition and instance) whose initialization has been judged
+    u32 in_default;                     // not 0 while a default argument or member initializer is typed: what it converts through is read where it is used
     u32 returns_asked;                  // not 0 while a body is typed only to know what its function returns (deduced_return): what it calls is
                                         //   not used by that, as debug information asks of functions that nothing calls
     u32 in_pattern;                     // not 0 while a template's own body, or a generic lambda's, is read: it uses only what must be instantiated to

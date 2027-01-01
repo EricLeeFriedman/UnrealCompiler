@@ -14253,6 +14253,15 @@ static bool report_given_base(Typer* t, u32 tok, const Expr& value, QualType to,
     return report_base_not_told(t, tok, type_record(s, from.decl, from.inst), type_record(s, base.decl, base.inst), false, true, false);
 }
 
+// A value converted to the class `to` as it is written, "g(1)" and "return x;": the body of the constructor that takes it is read
+// in the instance, whose errors are this program's, or that of the conversion function that gives it.
+static void want_converting_constructor(Sema* s, const Expr& value, QualType to) {
+    if (value.is_list || s->in_default != 0) return;
+    const OverloadResult r = resolve_constructor(s, canonical(s, to) & ~kQualMask, &value, 1, true, false);
+    if (r.converter != 0) want_body(s, r.converter, r.converter_inst);
+    else if (r.kind == Overload::Chosen && r.implicit == kImplicitNone) want_body(s, r.decl, r.inst);
+}
+
 // Where an object of a class is converted to `to` by two conversion functions that are equally good: an error, in code as it
 // is written.
 static bool report_ambiguous_conversion(Typer* t, u32 tok, const Expr& object, QualType to, bool direct) {
@@ -14263,6 +14272,15 @@ static bool report_ambiguous_conversion(Typer* t, u32 tok, const Expr& object, Q
     const bool refers = wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef;
     const bool of_class = (refers ? canonical_type(s, wanted.a) : wanted).kind == TypeKind::Record;
     const bool tied = of_class ? (refers || !direct) && class_made_two_ways(s, object, to) : class_conversion_tied(s, object, to, direct);
+    if (!tied && of_class && !is_unresolved(s, to)) {
+        const QualType made = refers ? wanted.a : to;
+        const Type source = canonical_type(s, object.type);
+        const Type target = canonical_type(s, made);
+        bool base = false;
+        Why why = Why::None;
+        if (source.kind != TypeKind::Record || !((source.a == target.a && source.d == target.d) || (is_base_of(s, Entity{target.a, target.d}, Entity{source.a, source.d}, &base, &why, 0) && base)))
+            want_converting_constructor(s, object, made);
+    }
     if (!tied) {
         if (is_unresolved(s, to) || canonical_type(s, object.type).kind != TypeKind::Record) return false;
         if (!of_class && (!refers || !direct)) {
@@ -14286,6 +14304,7 @@ static bool report_ambiguous_conversion(Typer* t, u32 tok, const Expr& object, Q
         u32 inst = 0;
         // (Bound to a reference, "const T&", the function gives the class the reference is to.)
         const u32 fn = class_conversion_to(s, canonical(s, object.type), canonical(s, refers && of_class ? wanted.a : to) & ~kQualMask, &inst, direct);
+        if (fn != 0) want_body(s, fn, inst);
         return fn != 0 && report_function_access(t, tok, fn, object.type, inst);
     }
     sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
@@ -34837,7 +34856,7 @@ static bool copy_listed(Sema* s, u32 tok) {
            tok_is(s, tok - 1, Tok::LBrace);
 }
 
-OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth) {
+static OverloadResult constructor_chosen_for(Typer* t, QualType type, u32 init, bool direct, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
     OverloadResult unknown_result = {};
@@ -35412,6 +35431,13 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
     return made;
 }
 
+OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth) {
+    const OverloadResult r = constructor_chosen_for(t, type, init, direct, depth);
+    // (By a conversion function of the value's class, whose body is then used.)
+    if (r.converter != 0 && !t->judging && typed_for_code(t)) want_body(t->s, r.converter, r.converter_inst);
+    return r;
+}
+
 // Writes "(" and the parameter types of a chosen constructor, ";" between them, ")".
 static void put_constructor(Sema* s, QualType cls, const OverloadResult& r, Arena* out) {
     put_text(out, str_lit("("));
@@ -35752,6 +35778,8 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         } else if (r.kind == Overload::Chosen) {
             // (Nothing makes the variable of a range-based for from no arguments.)
             if (r.implicit == kImplicitNone && (d.init != 0 || defined_with_nothing(s, decl))) want_body(s, r.decl, r.inst);
+            // ("T x = s;" and "return s;" by a conversion function of s's class.)
+            want_body(s, r.converter, r.converter_inst);
             if (quiet) continue;
             u64 at = scratch->pos;
             put_constructor(s, type, r, scratch);
@@ -35835,6 +35863,7 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         return Str{text, 7 + length};
     }
     if (r.implicit == kImplicitNone) want_body(s, r.decl, r.inst);
+    want_body(s, r.converter, r.converter_inst);
     if (quiet) return Str{};
     u64 start = scratch->pos;
     put_text(scratch, str_lit(" Make@"));
@@ -50826,7 +50855,12 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) {
         if (p->decls.data[decl].name == kNameConstructor && !(p->decls.data[decl].flags & kDeclTemplated) && !decl_is_dependent(s, decl)) check_parts_made(s, decl, 0);
     }
-    for (u32 decl : checked.decls) check_global_initializer(s, decl);
+    for (u32 decl : checked.decls) {
+        const DeclKind kind = s->p->decls.data[decl].kind;
+        s->in_default = kind == DeclKind::Param || kind == DeclKind::Field;
+        check_global_initializer(s, decl);
+    }
+    s->in_default = 0;
     for (u32 decl : checked.decls) check_floating_template_parameter(s, decl);
     for (u32 decl : checked.decls) check_value_parameter_type(s, decl);
     for (u32 decl : checked.decls) check_template_base_names(s, decl);

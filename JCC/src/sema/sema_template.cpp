@@ -1722,9 +1722,9 @@ bool bind_slot(Deduction* d, int slot, const TArg& arg) {
     }
     // (A type written for the parameter, "f<C>(x)", may be as written, not its canonical form:
     // the same type all the same.)
-    if (have->kind == ArgKind::Type && arg.kind == ArgKind::Type && ((d->from_bound >> (slot & 63)) & 1) != 0 && canonical(d->s, have->type) != canonical(d->s, arg.type)) {
+    if (have->kind == ArgKind::Type && arg.kind == ArgKind::Type && slot < 64 && ((d->from_bound >> slot) & 1) != 0 && canonical(d->s, have->type) != canonical(d->s, arg.type)) {
         *have = arg;
-        d->from_bound &= ~(u64{1} << (slot & 63));
+        d->from_bound &= ~(u64{1} << slot);
         return true;
     }
     if (have->kind == ArgKind::Type && arg.kind == ArgKind::Type && have->type != arg.type) return canonical(d->s, have->type) == canonical(d->s, arg.type);
@@ -2098,7 +2098,7 @@ static bool deduce_bound(Deduction* d, u32 bound_param, u64 count) {
         } else {
             type = type_builtin(s, Builtin::ULongLong);
             if (type_slot >= 0 && !bind_slot(d, type_slot, type_arg(type))) return false;
-            if (type_slot >= 0) d->from_bound |= u64{1} << (type_slot & 63);
+            if (type_slot >= 0 && type_slot < 64) d->from_bound |= u64{1} << type_slot;
         }
     }
     if (!convert_value(s, type, bound, &converted)) converted = bound;
@@ -3262,7 +3262,7 @@ bool deduce_from_argument(Deduction* d, QualType param, const Expr& arg) {
         std::memcpy(static_cast<void*>(before), d->slots, sizeof(before));
         TArg alone[kMaxParams] = {};
         for (u32 i = 0; i < d->count && i < 64; ++i) {
-            if ((d->written >> i) & 1) alone[i] = before[i];
+            if (i < 64 && ((d->written >> i) & 1)) alone[i] = before[i];
         }
         const u64 written_packs = d->written_packs;
         const u32 list = arg.address_count != 0 ? static_cast<u32>(s->targs.data[arg.address_args - 1].value) : arg.address_inst;

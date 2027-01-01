@@ -1,0 +1,16 @@
+// "O{fs...}" in a function template, where the bases are the lambdas given: each element of the pack makes its base, as an
+// empty one, one that holds something, and one that ends.
+struct Ends { int v; Ends(int x) : v(x) {} Ends(const Ends& o) : v(o.v) {} ~Ends() {} };
+template <class... F> struct Calls : F... { using F::operator()...; };
+template <class... F> Calls(F...) -> Calls<F...>;
+template <class... F> int by_name(F... f) { Calls<F...> o{f...}; return o(1) + o('c'); }
+template <class... F> int deduced(F... f) { auto o = Calls{f..., [](const char*) { return 5; }}; return o(1) + o(""); }
+template <class... F> int local(F... f) { struct O : F... { using F::operator()...; int more; } o{f..., 7}; return o(1) + o.more; }
+template <class... F> int none(F... f) { struct O : F... { int more; } o{f..., 4}; return o.more; }
+int run() {
+    int a = 3;
+    Ends e(a);
+    auto adds = [&a](int x) { return x + a; };
+    auto holds = [e, a](char) { return e.v + a; };
+    return by_name(adds, holds) + by_name([](int x) { return x; }, holds) + deduced(adds) + local(adds, [](char) { return 1; }) + none() + none(holds);
+}

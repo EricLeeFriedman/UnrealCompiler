@@ -1,0 +1,52 @@
+// noexcept of a lambda: whether what it captures may throw as it is copied or made, "[x]", "[x = f()]", "[&x = y]", "[*this]".
+struct Co { Co() noexcept {} Co(const Co&) {} Co(Co&&) noexcept {} Co(Co&) noexcept {} };
+struct Cc { Cc() noexcept : v(0) {} Cc(const Cc& c) : v(c.v) {} int v; };
+struct Cq { Cq() noexcept {} Cq(const Cq&) noexcept {} };
+int loud() { return 1; }
+Co make() { return Co(); }
+Co make_quiet() noexcept { return Co(); }
+int copies(Co a, const Co b, Cc c, Cq q, int n) {
+    Cc ar[2] = {c, c}; Cq aq[2] = {q, q}; auto inner = [c] {}; auto in2 = [q] {};
+    const int told[] = {noexcept([a] {}), noexcept([b] {}), noexcept([=] { (void)&a; }), noexcept([=] { (void)&b; }), noexcept([c, n = 1] {}), noexcept([q, n = 1] {}), noexcept([&c, n = 1] {}), noexcept([=, x = 2] { return &c; }), noexcept([=, x = 2] { return &q; }), noexcept([ar] {}), noexcept([aq] {}), noexcept([inner] {}), noexcept([in2] {}), noexcept([in2, k = inner] {}), noexcept([k = in2] {}), noexcept([k = ar] {}), noexcept([&k = ar] {}), noexcept([k = [c] {}] {}), noexcept([k = [q] {}] {}), noexcept([x = a, y = loud()] {}), noexcept([x = loud] {}), noexcept([q, l = [z = loud()] {}] {}), noexcept([&] { (void)&c; }), noexcept([&, x = b] { (void)&c; }), noexcept([&, x = &b] { (void)&c; })};
+    int r = 0;
+    for (int i = 0; i < 25; ++i) r = r * 2 + told[i];
+    return r;
+}
+int initialized(Co& c) {
+    const int told[] = {noexcept([s = static_cast<Co&&>(c)] {}), noexcept([s = c] {}), noexcept([s = static_cast<const Co&>(c)] {}), noexcept([s{static_cast<const Co&>(c)}] {}),
+                        noexcept([s(c)] {}), noexcept([s = make()] {}), noexcept([s = make_quiet()] {}), noexcept([s = loud()]() noexcept { return s; }()), noexcept([s = 1]() noexcept { return s; }()),
+                        noexcept([s = static_cast<Co&&>(c)] {}())};
+    int r = 0;
+    for (int i = 0; i < 10; ++i) r = r * 2 + told[i];
+    return r;
+}
+template <class F>
+auto wrap(F&& f) noexcept(noexcept([g = static_cast<F&&>(f)] {})) {
+    return [g = static_cast<F&&>(f)] { return 1; };
+}
+struct N {
+    N() noexcept : k(1) {}
+    N(N& n) noexcept : k(n.k) {}
+    N(const N& n) : k(n.k) {}
+    int k;
+    int a() { return noexcept([*this] {}) + 2 * noexcept([*this, x = k] {}) + 4 * noexcept([=, *this] { return k; }) + 8 * noexcept([x = this->k] {}); }
+    int b() const { return noexcept([*this] {}) + 2 * noexcept([this] {}) + 4 * noexcept([=] { return k; }); }
+};
+template <class T>
+struct Q {
+    T v;
+    Q() noexcept {}
+    Q(const Q& q) noexcept(noexcept(T(q.v))) : v(q.v) {}
+    int d() { return noexcept([*this, z = 1] {}); }
+};
+int run() {
+    Co c;
+    Cc cc;
+    N n;
+    int r = copies(c, c, cc, Cq(), 1) == 21845845 ? 0 : 1;
+    if (initialized(c) != 0b1100101010) r |= 2;
+    if (!noexcept(wrap(static_cast<Co&&>(c))) || noexcept(wrap(static_cast<const Co&>(c)))) r |= 4;
+    if (n.a() != 15 || n.b() != 6) r |= 8;
+    if (Q<Cc>().d() != 0 || Q<Cq>().d() != 1) r |= 16;
+    return r + wrap(static_cast<Co&&>(c))() - 1;
+}

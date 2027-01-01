@@ -976,6 +976,8 @@ bool is_true(const Sema* s, Value v) {
     return is_floating(s, v) ? as_double(v) != 0 : v.bits != 0;
 }
 
+}  // namespace
+
 // An integer literal: its value and type (int, long long or their unsigned forms; long is
 // 32 bits here, as int is).
 bool eval_number(Sema* s, u32 tok, Value* out) {
@@ -1076,6 +1078,8 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
     return true;
 }
 
+namespace {
+
 // One character of a character literal's text at text[i], escapes read: its value, with i at its
 // last byte. False where it cannot be read.
 static bool char_at(Str text, u64& i, bool narrow, u64* out) {
@@ -1139,6 +1143,10 @@ static bool char_at(Str text, u64& i, bool narrow, u64* out) {
             case 'b': value = 8; break;
             case 'f': value = 12; break;
             case 'v': value = 11; break;
+            case 'e':
+            case 'E':
+                value = 27;
+                break;  // (GNU's)
             default: value = static_cast<u8>(c); break;
         }
         if (narrow && value >= 0x80 && value < 0x100) value = static_cast<u64>(static_cast<i64>(static_cast<i8>(value)));
@@ -1161,8 +1169,8 @@ bool eval_char(Sema* s, u32 tok, Value* out) {
         ++i;
         ok = char_at(text, i, narrow, &value);
         // (A plain one of several characters, 'EFCI': an int, each character a byte of it, the
-        // first the highest, as clang and MSVC have it.)
-        for (; ok && t.kind == Tok::CharConstant && several < 3 && i + 1 < text.len && text.data[i + 1] != '\''; ++several) {
+        // first the highest, as clang and MSVC have it. Of more than four, the last four.)
+        for (; ok && t.kind == Tok::CharConstant && i + 1 < text.len && text.data[i + 1] != '\''; ++several) {
             ++i;
             u64 next = 0;
             ok = char_at(text, i, narrow, &next);
@@ -9723,17 +9731,23 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
         }
         if (places == nullptr && i < argc && writes_a_number(s, param)) filled = false;
         u8 category = i < argc ? category_of(typed[i]) : u8{kPrvalue};
-        if (filled && i < argc && e->cells != nullptr && !is_unresolved(s, param) && !is_unresolved(s, typed[i].type) &&
-            !is_record_value(s, frame.values[i]) && frame.values[i].object != 0) {
-            // (A string or a pointer for a parameter of a class, "H(W w)" given "tag": the object its converting constructor
-            // makes of it.)
+        // ("P c("{}")" of a parameter that is a class: made by its constructor, as for a function's call.)
+        if (filled && i < argc && param != 0 && !is_unresolved(s, param) && !is_record_value(s, frame.values[i]) && !is_closure_value(s, frame.values[i]) && typed[i].type != 0 && !typed[i].is_list &&
+            !is_unresolved(s, typed[i].type)) {
             Type pc = canonical_type(s, param);
-            if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) pc = canonical_type(s, pc.a);
-            const Type given = canonical_type(s, typed[i].type);
-            if (pc.kind == TypeKind::Record && (given.kind == TypeKind::Pointer || given.kind == TypeKind::Array)) {
-                const Value from = frame.values[i];
-                filled = construct(e, type_record(s, pc.a, pc.d), &from, &typed[i], 1, &frame.values[i], depth + 1);
-                category = kPrvalue;
+            QualType held = param;
+            if (pc.kind == TypeKind::RValueRef || (pc.kind == TypeKind::LValueRef && !is_unresolved(s, pc.a) && (canonical(s, pc.a) & kQualConst))) {
+                held = pc.a;
+                pc = canonical_type(s, held);
+            }
+            const TypeKind from = canonical_type(s, typed[i].type).kind;
+            if (pc.kind == TypeKind::Record && (from == TypeKind::Pointer || from == TypeKind::Array)) {
+                Eval convert = *e;
+                Value made = {};
+                if (construct(&convert, canonical(s, held) & ~kQualMask, &args[i], &typed[i], 1, &made, depth + 1)) {
+                    frame.values[i] = made;
+                    category = kPrvalue;
+                }
             }
         }
         filled = filled && own_parameter(&inner, param, &frame.values[i], category, depth + 1);
@@ -16106,6 +16120,10 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
                 case 'b': value = 8; break;
                 case 'f': value = 12; break;
                 case 'v': value = 11; break;
+                case 'e':
+                case 'E':
+                    value = 27;
+                    break;
                 case '\\': case '\'': case '"': case '?': value = static_cast<u8>(escape); break;
                 case 'x':
                     for (; at + 1 < text.len; ++at) {
@@ -16149,11 +16167,12 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
                         value = static_cast<u64>(escape - '0');
                         for (u32 k = 1; k < 3 && at + 1 < text.len && text.data[at] >= '0' && text.data[at] <= '7'; ++k) value = value * 8 + static_cast<u64>(text.data[at++] - '0');
                     } else {
-                        ok = false;  // a universal character name, or an escape not read here
+                        value = static_cast<u8>(escape);  // (one that means nothing, "\d": the character)
+                        ok = value < 0x80;
                     }
                     break;
             }
-            ok = ok && value <= (whole_points ? 0x10FFFFu : wide ? 0xFFFFu : 255u) && push(value);
+            ok = ok && value <= (whole_points ? (escape == 'x' || escape == 'o' ? 0xFFFFFFFFu : 0x10FFFFu) : wide ? 0xFFFFu : 255u) && push(value);
         }
         temp_end(temp);
     }
@@ -23153,5 +23172,24 @@ Value value_convert(const Sema* s, Value v, QualType to) {
 bool is_function_address(const Sema* s, const Value& v) { return function_address_value(s, v); }
 
 bool floating_type(const Sema* s, QualType t) { return is_floating_type(s, t); }
+
+// The concept that type parameter `param` is written with and given no arguments, "template <C T>": 0 for any other.
+u32 param_concept(const Sema* s, u32 param) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[param];
+    if (d.kind != DeclKind::TemplateTypeParam) return 0;
+    const u32 end = d.name != 0 || kw_at(s, d.tok) == Kw::auto_ ? d.tok : d.tok + 1;
+    u32 last = end > 1 ? end - 1 : 0;
+    if (last > 1 && tok_is(s, last, Tok::Ellipsis)) --last;
+    return last != 0 && last < p->tok_ref.count ? named_concept(p, p->tok_ref.data[last]) : 0;
+}
+
+// Whether the requirement at `node` of a requires-expression is certainly not met in `env`.
+bool requirement_fails(Sema* s, u32 node, Env env) {
+    Eval e = {};
+    e.s = s;
+    e.env = env;
+    return requirement_holds(&e, s->p->nodes.data[node]) == 0;
+}
 
 }  // namespace uc

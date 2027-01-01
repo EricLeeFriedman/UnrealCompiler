@@ -1,0 +1,69 @@
+// "noexcept" of a call through a class's own operator->, of a literal operator, of a fold and of an assignment a using-declaration brings in.
+template <class T> T&& made() noexcept;
+struct S {
+    char* p;
+    int f() noexcept;
+    int g();
+};
+template <bool Quiet> struct Ptr {
+    S* operator->() const noexcept(Quiet);
+};
+template <bool Quiet> struct Twice {
+    Ptr<Quiet> operator->() const noexcept;
+};
+struct Ending {
+    ~Ending() noexcept(false);
+    S* operator->() const noexcept;
+};
+struct Gives {
+    Ending operator->() const noexcept;
+};
+template <class T> struct Holds {
+    T t;
+    int go() noexcept(noexcept(t->f()));
+};
+int operator""_loud(unsigned long long);
+int operator""_quiet(unsigned long long) noexcept;
+struct Plain {
+    char c;
+};
+struct Brought : Plain {
+    using Plain::operator=;
+};
+struct Loud {
+    Loud& operator=(const Loud&);
+};
+struct LoudToo : Loud {
+    using Loud::operator=;
+    LoudToo& operator=(const LoudToo&) noexcept;
+};
+struct Calls {
+    int q() noexcept;
+};
+struct CallsLoud {
+    int q();
+};
+template <class... T> constexpr bool all_quiet = noexcept((made<T&>().q(), ...));
+int run() {
+    int n = 0;
+    auto add = [&](bool b) { n = n * 2 + b; };
+    add(noexcept(made<Ptr<true>>()->f()));
+    add(noexcept(made<Ptr<false>>()->f()));
+    add(noexcept(made<Ptr<true>>()->g()));
+    add(noexcept(made<Ptr<true>>()->p));
+    add(noexcept(made<Ptr<false>>()->p));
+    add(noexcept(made<Twice<true>>()->f()));
+    add(noexcept(made<Twice<false>>()->f()));
+    add(noexcept(made<Gives>()->f()));
+    add(noexcept(made<Holds<Ptr<false>>>().go()));
+    add(noexcept(1_loud));
+    add(noexcept(1_quiet));
+    add(noexcept(made<Brought&>() = Plain()));
+    add(noexcept(made<LoudToo&>() = Loud()));
+    add(noexcept(made<LoudToo&>() = made<LoudToo>()));
+    add(noexcept(made<Plain&>() = Brought()));
+    add(all_quiet<Calls, Calls>);
+    add(all_quiet<Calls, CallsLoud>);
+    add(all_quiet<>);
+    return n;
+}

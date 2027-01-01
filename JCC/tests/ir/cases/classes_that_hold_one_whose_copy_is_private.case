@@ -1,0 +1,48 @@
+// A class that holds, or is derived from, one whose copy constructor is private and trivial has a deleted copy: it is passed by address, unless
+// it is a friend of that class or nested in it.
+struct Key { int a; explicit Key(int n) : a(n) {} private: Key(const Key&) = default; friend struct Friend; public: struct Nested; };
+struct Member { Key key; };
+struct Constant { const Key key; };
+struct Derived : Key { using Key::Key; };
+struct Array { Key keys[1]; };
+struct Defaulted { Key key; Defaulted(int n) : key(n) {} Defaulted(const Defaulted&) = default; };
+struct Friend { Key key; };
+struct Key::Nested { Key key; };
+struct MoveHidden { int a; MoveHidden(int n) : a(n) {} MoveHidden(const MoveHidden&) = default; private: MoveHidden(MoveHidden&&); };
+struct HoldsMoveHidden { MoveHidden m; };
+struct Protected { int a; Protected(int n) : a(n) {} protected: Protected(const Protected&) = default; };
+struct OfProtected : Protected { using Protected::Protected; };
+struct HoldsProtected { Protected p; };
+template<class T> class Handle { T value; Handle(const Handle&) = default; public: Handle(T v) : value(v) {} T get() const { return value; } };
+struct Owner { Handle<short> h; };
+union Either { Key key; int n; Either(int v) : n(v) {} };
+int take(Member m) { return m.key.a; }
+int take(Constant c) { return c.key.a; }
+int take(Derived d) { return d.a; }
+int take(Array a) { return a.keys[0].a; }
+int take(Defaulted d) { return d.key.a; }
+int take(Friend f) { return f.key.a; }
+int take(Key::Nested n) { return n.key.a; }
+int take(MoveHidden m) { return m.a; }
+int take(HoldsMoveHidden h) { return h.m.a; }
+int take(OfProtected p) { return p.a; }
+int take(HoldsProtected p) { return p.p.a; }
+int take(Owner o) { return o.h.get(); }
+int take(Either e) { return e.n; }
+int of_traits() {
+    int bits = 0;
+    bits = bits * 2 + __is_trivially_relocatable(Member);
+    bits = bits * 2 + __is_trivially_relocatable(Friend);
+    bits = bits * 2 + __is_trivially_relocatable(Owner);
+    bits = bits * 2 + __is_trivially_relocatable(OfProtected);
+    bits = bits * 2 + __is_constructible(Member, const Member&);
+    bits = bits * 2 + __is_constructible(Friend, const Friend&);
+    bits = bits * 2 + __is_trivially_copyable(Member);
+    return bits;
+}
+int run() {
+    return take(Member{Key(1)}) + take(Constant{Key(2)}) * 2 + take(Derived(3)) * 3 + take(Array{{Key(4)}}) * 4 + take(Defaulted(5)) * 5 +
+           take(Friend{Key(6)}) * 6 + take(Key::Nested{Key(7)}) * 7 + take(MoveHidden(8)) * 8 + take(HoldsMoveHidden{MoveHidden(9)}) * 9 +
+           take(OfProtected(10)) * 10 + take(HoldsProtected{Protected(11)}) * 11 + take(Owner{Handle<short>(12)}) * 12 + take(Either(13)) * 13 +
+           of_traits() * 1000;
+}

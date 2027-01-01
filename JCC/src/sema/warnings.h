@@ -223,8 +223,14 @@ enum : u64 {
     kThirdShadowField = u64{1} << 10,          // a member named as an inherited one
     kThirdArrayCompare = u64{1} << 11,         // "a == b" of two arrays
     kThirdArrayParameter = u64{1} << 12,       // "f(int a[2])" declared as "f(int a[])"
+    kThirdInvalidSpecialization = u64{1} << 13,  // named only so that "#pragma clang diagnostic ignored" can turn the error off
+    kThirdInvalidSpecializationOff = u64{1} << 14,  // -Wno-invalid-specialization: that is no error in the whole file
+    kThirdInvalidPaste = u64{1} << 15,     // "a ## b" that makes no token: an error in clang, named only so that it can be turned off
+    kThirdInvalidPasteOff = u64{1} << 16,  // -Wno-invalid-token-paste
+    kThirdSignConversion = u64{1} << 17,       // "unsigned u = i;"
+    kThirdOldStyleCast = u64{1} << 18,         // "(int)x" in C++
     kThirdClangDefault = kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdArrayCompare,
-    kThirdConversions = kThirdFloatToInt | kThirdFloatPrecision | kThirdIntPrecision | kThirdShorten | kThirdIntToFloat,  // what the walk of a body is asked for
+    kThirdConversions = kThirdFloatToInt | kThirdFloatPrecision | kThirdIntPrecision | kThirdShorten | kThirdIntToFloat | kThirdSignConversion,  // what the walk of a body is asked for
     kThirdWalked = kThirdConversions | (u64{1} << 8) | (u64{1} << 11),  // what a walk of the statements finds (bits 8 and 11: kThirdStringPlusChar, kThirdArrayCompare)
 };
 
@@ -235,19 +241,23 @@ inline u64 sema_apply_third_warning_flag(u64 third, Str flag) {
         u64 bits;
     };
     static const Named kNamed[] = {
-        {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdComment | kThirdArrayParameter}, {"most", kThirdComment | kThirdArrayParameter}, {"everything", kThirdComment | kThirdConversions | kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdMissingPrototypes | kThirdShadowField | kThirdArrayCompare | kThirdArrayParameter},
-        {"float-conversion", kThirdFloatToInt}, {"implicit-float-conversion", kThirdFloatPrecision | kThirdIntToFloat}, {"implicit-int-float-conversion", kThirdIntToFloat}, {"conversion", kThirdConversions}, {"implicit-int-conversion", kThirdIntPrecision | kThirdShorten}, {"shorten-64-to-32", kThirdShorten},
+        {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdComment | kThirdArrayParameter}, {"most", kThirdComment | kThirdArrayParameter}, {"everything", kThirdComment | kThirdOldStyleCast | kThirdConversions | kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdMissingPrototypes | kThirdShadowField | kThirdArrayCompare | kThirdArrayParameter},
+        {"float-conversion", kThirdFloatToInt}, {"implicit-float-conversion", kThirdFloatPrecision | kThirdIntToFloat}, {"implicit-int-float-conversion", kThirdIntToFloat}, {"conversion", kThirdConversions}, {"sign-conversion", kThirdSignConversion}, {"old-style-cast", kThirdOldStyleCast}, {"implicit-int-conversion", kThirdIntPrecision | kThirdShorten}, {"shorten-64-to-32", kThirdShorten},
         {"incompatible-library-redeclaration", kThirdLibraryRedeclaration},
         {"string-plus-char", kThirdStringPlusChar}, {"array-compare", kThirdArrayCompare}, {"array-parameter", kThirdArrayParameter},
         {"missing-prototypes", kThirdMissingPrototypes}, {"shadow-field", kThirdShadowField}, {"shadow-all", kThirdShadowField},
-        {"vla-cxx-extension", kThirdVlaExtension}, {"vla-extension", kThirdVlaExtension}, {"vla", kThirdVlaExtension},
+        {"invalid-specialization", kThirdInvalidSpecialization}, {"invalid-token-paste", kThirdInvalidPaste}, {"vla-cxx-extension", kThirdVlaExtension}, {"vla-extension", kThirdVlaExtension}, {"vla", kThirdVlaExtension},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return third;
     Str name = {flag.data + 2, flag.len - 2};
     const bool off = name.len > 3 && name.data[0] == 'n' && name.data[1] == 'o' && name.data[2] == '-';
     if (off) name = Str{name.data + 3, name.len - 3};
     for (const Named& n : kNamed) {
-        if (str_eq(name, str_from_cstr(n.name))) return off ? (third & ~n.bits) : (third | n.bits);
+        if (!str_eq(name, str_from_cstr(n.name))) continue;
+        third = off ? (third & ~n.bits) : (third | n.bits);
+        if (n.bits == kThirdInvalidSpecialization) third = off ? (third | kThirdInvalidSpecializationOff) : (third & ~kThirdInvalidSpecializationOff);
+        if (n.bits == kThirdInvalidPaste) third = off ? (third | kThirdInvalidPasteOff) : (third & ~kThirdInvalidPasteOff);
+        return third;
     }
     return third;
 }
@@ -266,7 +276,7 @@ inline Str sema_msvc_warning(Str number) {
 inline u32 sema_pp_warnings(const WarningSet& set) {
     const u64 warnings = set.words[0];
     const u64 more = set.words[1];
-    return ((more & kMoreWarningDirective) ? kPpWarnDirective : 0u) | ((more & kMorePragmaMessage) ? kPpWarnPragmaMessage : 0u) | ((set.words[2] & kThirdComment) ? kPpWarnComment : 0u) | ((warnings & kWarnUndef) ? kPpWarnUndef : 0u) | ((warnings & kWarnMacroRedefined) ? kPpWarnMacroRedefined : 0u) | ((warnings & kWarnExtraTokens) ? kPpWarnExtraTokens : 0u);
+    return ((more & kMoreWarningDirective) ? kPpWarnDirective : 0u) | ((more & kMorePragmaMessage) ? kPpWarnPragmaMessage : 0u) | ((set.words[2] & kThirdComment) ? kPpWarnComment : 0u) | ((set.words[2] & kThirdInvalidPasteOff) ? kPpNoPasteError : 0u) | ((warnings & kWarnUndef) ? kPpWarnUndef : 0u) | ((warnings & kWarnMacroRedefined) ? kPpWarnMacroRedefined : 0u) | ((warnings & kWarnExtraTokens) ? kPpWarnExtraTokens : 0u);
 }
 
 // The same of the second word: returns `more` with the flag applied.

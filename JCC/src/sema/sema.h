@@ -565,6 +565,29 @@ struct IncompleteClass {
 UC_ASSERT_PLAIN_DATA(IncompleteClass);
 constexpr u32 kMaxIncomplete = 16;
 
+// A template's constraint that was not met, kept for the notes of the error that follows: which template, with which
+// arguments, and the constraint's expression (or, of "template <C T>", the parameter).
+struct Unmet {
+    u32 tmpl;    // 0: none
+    u32 parent;
+    u32 of;      // the declaration the clause is read for
+    u32 node;    // the clause's expression, 0 for a parameter's concept
+    u32 param;   // then: which parameter
+    u32 count;
+    TArg args[6];
+};
+UC_ASSERT_PLAIN_DATA(Unmet);
+constexpr u32 kUnmetKept = 8;
+
+// The part of a constraint that is false, to be quoted: the tokens [first, end), and what is wrong with them.
+enum class UnmetPart : u8 { None, False, NoType, Invalid, NotMet };
+struct UnmetText {
+    u32 first;
+    u32 end;
+    UnmetPart how;
+};
+UC_ASSERT_PLAIN_DATA(UnmetText);
+
 // A diagnostic sema is certain of: the token it is about, how severe, and which one (its text is
 // sema_diag_text's). Reported only where the program is surely wrong; where sema cannot tell it
 // says nothing, as for everything else it does not follow.
@@ -587,6 +610,7 @@ enum class DiagCode : u16 {
     MemberBoundToTemporary,
     NewReference,
     SpecializedElsewhere,
+    CannotBeSpecialized,
     MemberTemplateHeaders,
     NoTemplateToSpecialize,
     SpecializedAfterUse,
@@ -724,7 +748,7 @@ enum class DiagCode : u16 {
     HandlerOfBaseFirst,
     ThrowFromNoexcept, UnqualifiedStdCast, SwitchMissesValue, MissingOverride, BufferOverflow, EnumCompare, AnonEnumConversion, EnumEnumConversion, EnumCompareConditional, EnumFloatConversion, OutOfRangeCompare, NullToNonnull, NullReturned, UnusedFunction, PointerIntegerCompare, SwitchValueNotListed, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
     ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
-    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, FloatPrecision, FloatToInteger, IntegerPrecision, Shorten64, IntToFloat, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString, VariableArrayExtension, LibraryRedeclared, StringPlusChar, MissingPrototype, ShadowedField, ArrayCompare, ArrayParameter, ClassOnlyAttribute,
+    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, FloatPrecision, FloatToInteger, IntegerPrecision, Shorten64, IntToFloat, SignConversion, OldStyleCast, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString, VariableArrayExtension, LibraryRedeclared, StringPlusChar, MissingPrototype, ShadowedField, ArrayCompare, ArrayParameter, ClassOnlyAttribute,
     SelfAssignOverloaded,
     ShadowedFieldChanged,
     UninitializedSelf,
@@ -803,6 +827,8 @@ enum class DiagCode : u16 {
     TemplateDefaultMissing,
     TemplateDefaultRepeated,
     TemplateParamsDiffer,
+    FloatingTemplateParameter,
+    InterfaceBase,
     TemplateKindRedeclared,
     TemplateArgumentsNeeded,
     PartialDefaultArgument,
@@ -903,6 +929,14 @@ enum class DiagCode : u16 {
     ReturnInCoroutine,
     SehInCoroutine,
     AwaitNotAllowed,
+    CoroutineMember,
+    ParameterNotStructural,
+    CoroutineBothReturns,
+    CoroutineCall,
+    NotAwaitable,
+    AwaiterMember,
+    AwaiterResult,
+    FinalSuspendThrows,
     TypedefTakesClassName,
     MemberWithTemplateArguments,
     EnumDefinedInType,
@@ -977,9 +1011,23 @@ struct SemaDiag {
     u32 note;     // the token of a second place it is about ("declared here"); 0 for none
     Str detail;   // what the text ends in, after ": "; empty for none
     u32 among;    // NoMember: the class the name was looked for in; 0 if not known
+    u32 asked[3]; // an error in a template's instance or a generic lambda's body: the tokens of what asked for it, innermost first; 0 where no more
+    u32 considered[4];     // NoMatchingFunction: the names of the functions that were considered, 0 where no more
+    u32 considered_why[4]; // and why each was refused: CandidateRefused | the number in it << 4 | the number given << 16
+    UnmetText unmet[4];    // and of a template whose constraint was not met, the part that is false (of a class template: the first)
 };
 UC_ASSERT_PLAIN_DATA(SemaDiag);
 constexpr u32 kMaxDiags = 256;  // errors, and as many warnings
+
+enum class CandidateRefused : u8 { Count, TooFew, Argument, Template, Other };
+constexpr u32 kRefusedArgs = 6;  // how many arguments Sema::refused_args keeps
+
+// What asked for a body to be read: the token, and what asked for the body that token is in (1 + its place in Sema::asks; 0 for the file's own code).
+struct Ask {
+    u32 tok;
+    u32 from;
+};
+UC_ASSERT_PLAIN_DATA(Ask);
 
 // Sema::class_words: what going over a class definition's tokens found, and what they were gone over for.
 constexpr u32 kClassWordsPackedAsked = 1;
@@ -1168,11 +1216,13 @@ struct Sema {
     u32 reporting_lambda_count;
     u64 typing_auto[64];          // the variables whose type "auto" stands for is being worked out, each with its instance (high half)
     u32 typing_auto_count;
+    u32 typing_variables;         // initializers of constants of instances being typed, one inside another
     u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
     u32 warnings_only;  // the walk for the warnings of an instance, whose errors the reading of its body has said
     // The static data members also declared outside their class (scope and name), gathered when first asked for.
     HashMap<u64, u32> members_outside;
     bool members_outside_gathered;
+    HashMap<u64, u32> static_definitions_typed;  // (definition and instance) whose initialization has been judged
     u32 returns_asked;                  // not 0 while a body is typed only to know what its function returns (deduced_return): what it calls is
                                         //   not used by that, as debug information asks of functions that nothing calls
     u32 in_pattern;                     // not 0 while a template's own body, or a generic lambda's, is read: it uses only what must be instantiated to
@@ -1189,8 +1239,22 @@ struct Sema {
     u32 looked_into_last[kLookedInto];  // the instance added last, by its number
     u32 deducing;                 // not 0 while a function template is weighed for a call: what its declaration names may not be instantiated
                                   //   at all, as substitution stops at the first thing the arguments do not fit
-    Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body
-                                  //   here: the bodies to instantiate, in the order they were asked for
+    Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body: the bodies to
+                                  //   instantiate, in the order they were asked for
+    Array<u64> generic_calls;     // the calls of generic lambdas whose bodies are still to be checked: the closure's type, then the type of the call
+    Array<Ask> asks;              // what asked for bodies (for the notes of errors in them)
+    Array<u32> body_inst_asked;   // for each of body_insts, 1 + its place in asks
+    Array<u32> generic_call_asked; // the same for each of generic_calls
+    u32 asking_tok;               // the token of the expression the checks are typing
+    u32 current_ask;              // 1 + the place in asks of the body being checked, 0 in the file's own
+    HashMap<u64, u32> generic_call_index;  // those in generic_calls
+    u32 closures_weighed;          // above 0: closures are asked what a call of them gives, one of which is chosen ("using Fs::operator()...;")
+    QualType refused_cls;          // the class resolve_constructor last found no constructor of, 0 if it found one
+    u32 refused_argc;              // how many arguments it was given
+    Expr refused_args[kRefusedArgs];  // and the first of them
+    Unmet unmet[kUnmetKept];          // the constraints last found not met, a ring
+    u32 unmet_next;
+    u32 lambdas_of_call;          // while one of those bodies is checked: how many of the lambdas around it have their types
     HashMap<u32, u64> decltype_lambdas; // a Lambda node written in "decltype(...)" to that decltype's place in
                                         //   decltype_roots << 32 | how many lambdas are written in it up to this one
     Array<Entity> decltype_roots;       // each decltype with lambdas: its token in `decl`, how many in `inst`
@@ -1397,7 +1461,7 @@ struct Sema {
     u32 depth;                    // instantiations in progress, to stop a runaway
     // Expressions, by Node, once asked about (sema_expr.cpp).
     Array<QualType> expr_types;   // the type; 1 if it is not known, 0 if not asked yet
-    Array<u8> expr_info;          // the value category, and 4 for a null pointer constant
+    Array<u8> expr_info;          // the value category, and 4 for a null pointer constant, 16 for one typed only to ask what a body returns
     Array<u8> expr_bits;          // a bit-field's width + 1
     SemaStats stats;
     Array<SemaDiag> diags;        // what sema_report was given: empty unless the program is wrong

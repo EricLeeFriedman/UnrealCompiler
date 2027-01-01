@@ -6,6 +6,8 @@ struct P { P(int); };  // plain-data-ok: what is tested
 struct Q { explicit Q(int); };  // plain-data-ok: what is tested
 struct R { R(int); };  // plain-data-ok: what is tested
 struct D { D(int) = delete; D(double, int); };  // plain-data-ok: what is tested
+struct N { N(int); N(const N&) = delete; N& operator=(const N&); };  // plain-data-ok: what is tested
+struct I : N { I(); };  // plain-data-ok: what is tested
 template <class T> T&& val() noexcept;
 template <class T, class U> concept a = requires { val<T>() = {val<U>()}; };
 static_assert(!a<C1&, const char&>);
@@ -17,4 +19,7 @@ static_assert(!a<D&, int>);
 static_assert(a<R&&, short>);
 static_assert(!a<R&&, long long>);
 static_assert(a<C2&, const char*>);
+static_assert(a<N&, N&>);
+static_assert(a<N&, const I&>);
+static_assert(a<N&, N>);
 static_assert(1 == 2);  // error

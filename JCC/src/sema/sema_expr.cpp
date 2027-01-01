@@ -28510,7 +28510,8 @@ static bool assigned_list_refused(Typer* t, u32 node, u32 value, u32 depth) {
         // (The class's own assignment, of a class made from the list's one value: by a constructor template that is deleted, for one.)
         const QualType self = QualType{static_cast<u32>(*chosen) << 4};
         const Expr element = type_expr(t, list.first, depth + 1);
-        if (element.type == 0 || is_unresolved(s, element.type) || element.is_list) return false;
+        // (Of an object of the class the assignment's parameter is that object, and nothing is made.)
+        if (element.type == 0 || is_unresolved(s, element.type) || element.is_list || list_binds(t, type_reference(s, self | kQualConst, false), value)) return false;
         const OverloadResult made = constructors_for(s, self, &element, 1, false, true, false);
         return made.kind == Overload::Chosen && constructor_usable(s, made) == 0;
     }

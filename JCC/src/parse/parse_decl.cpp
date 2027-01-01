@@ -1962,6 +1962,7 @@ bool parse_pointer_operators(Parser* p, bool* any) {
         if (k == Tok::Star || k == Tok::Amp || k == Tok::AmpAmp || k == Tok::Caret) {
             bump(p);
             *any = true;
+            if ((k == Tok::Amp || k == Tok::AmpAmp) && p->lang_c && p->tentative == 0) fail(p, "C has no references");
             // "int& const r": only a reference's type, through a typedef or a template's argument, may be qualified.
             if ((k == Tok::Amp || k == Tok::AmpAmp) && p->tentative == 0 && (at_kw(p, Kw::const_) || at_kw(p, Kw::volatile_))) {
                 fail(p, "a reference cannot be const or volatile");

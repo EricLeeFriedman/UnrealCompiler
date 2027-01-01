@@ -1385,8 +1385,10 @@ int lambda_generic(Sema* s, u32 lambda, u32 env) {
         const DeclSyntax* sx = syntax_or_null(s, param);
         bool generic = false;
         for (u32 tok = sx != nullptr ? sx->spec_first : 0; sx != nullptr && tok < sx->spec_end && !generic; ++tok) generic = kw_at(s, tok) == Kw::auto_;
-        if (!generic) return -1;
-        return 1;
+        if (generic) return 1;
+        // (A pack of the template around it, "[](int, Args...)" in an instance: as many parameters as that has arguments, which
+        // has no one type to read.)
+        if (env == 0 || !(p->decls.data[param].flags & kDeclPack)) return -1;
     }
     return 0;
 }

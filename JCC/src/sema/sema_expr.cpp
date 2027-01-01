@@ -18,6 +18,8 @@
 
 namespace uc {
 
+static bool lambda_pack_types(Sema* s, u32 param, Env env, QualType* out, u32 cap, u32* count);
+
 Str lambda_function_name(Typer* t, const Node& n, Arena* arena);
 Str function_name_of(Typer* t, const Node& n, Arena* arena);
 static bool at_top_level(const Typer* t, u32 tok);
@@ -17314,8 +17316,17 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
             if (t->judging) t->invalid = true;
             return unknown();
         }
+        // (A pack of the template around it, "[](Args...)": as many parameters as it has arguments here.)
+        u32 takes = ln.op;
+        if (const u32 pack = lambda_pack_param(s, c.a); pack != 0 && c.d != 0) {
+            QualType expanded[kMaxCallArgs] = {};
+            u32 expanded_count = 0;
+            if (lambda_pack_types(s, pack, Env{c.d, t->env.of}, expanded, kMaxCallArgs, &expanded_count) && expanded_count + ln.op - 1 <= kMaxCallArgs) {
+                takes = expanded_count + ln.op - 1;
+            }
+        }
         Expr none[kMaxCallArgs] = {};
-        QualType function = body_closure_function(t, e.type, none, ln.op);
+        QualType function = body_closure_function(t, e.type, none, takes);
         if (function == 0) return unknown();
         if (const Type made = canonical_type(s, function); made.kind == TypeKind::Function && !(made.flags & kTypeNoexcept) && closure_noexcept(s, e.type) == 1) {
             function = type_function(s, made.a, s->type_lists.data + made.b, made.c, static_cast<u16>(made.flags | kTypeNoexcept));

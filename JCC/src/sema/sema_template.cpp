@@ -1299,7 +1299,9 @@ static bool placeholder_not_deduced(Sema* s, u32 param, QualType type, const TAr
 static bool declared_by_template_name(Sema* s, u32 param) {
     const Parser* p = s->p;
     const DeclSyntax* sx = syntax_or_null(s, param);
-    if (sx == nullptr || sx->spec_end <= sx->spec_first || (sx->decl_first < sx->decl_end && tok_at(s, sx->decl_first).kind != Tok::Identifier)) return false;
+    if (sx == nullptr || sx->spec_end <= sx->spec_first) return false;
+    // (Nothing but "..." and a name after it: "Wr* P" and "Wr& R" deduce nothing this way.)
+    if (sx->decl_first < sx->decl_end && (tok_is(s, sx->decl_first, Tok::Star) || tok_is(s, sx->decl_first, Tok::Amp) || tok_is(s, sx->decl_first, Tok::AmpAmp))) return false;
     const u32 name_tok = sx->spec_end - 1;
     const u32 named = name_tok < p->tok_ref.count && tok_at(s, name_tok).kind == Tok::Identifier ? p->tok_ref.data[name_tok] : 0;
     return named != 0 && p->decls.data[named].kind == DeclKind::ClassTemplate;
@@ -1319,7 +1321,6 @@ static void keep_auto_type(Sema* s, u32 param, TArg* arg) {
     }
 }
 
-// How one argument fills one parameter. False with *why if it cannot.
 // The address of a variable or of part of one given to "template <S V>" of a class template S: the object made of it, of the S whose
 // arguments are deduced from it. Any other argument is left as it is. False where no arguments of S are deduced.
 static bool object_of_address(Sema* s, u32 param, QualType type, u32 parent, TArg* arg) {
@@ -1331,6 +1332,7 @@ static bool object_of_address(Sema* s, u32 param, QualType type, u32 parent, TAr
     return true;
 }
 
+// How one argument fills one parameter. False with *why if it cannot.
 bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, const TArg& in, TArg* out, Why* why) {
     *out = in;
     if (in.kind == ArgKind::Dependent && in.reserved == kArgOverloads && s->p->decls.data[param].kind == DeclKind::TemplateValueParam) {
@@ -1526,10 +1528,11 @@ bool default_arg(Sema* s, const TemplateInfo* ti, u32 parent, u32 index, const T
             const TypeKind value_kind = value_type != 0 && !is_unresolved(s, value_type) ? canonical_type(s, value_type).kind : TypeKind::None;
             const bool of_auto = declared_auto(s, param);
             // ("Pt V = {}", and "Str V = "y"" of a class template Str: the object made of what is written, as of an argument.)
-            if (!of_auto && (value_kind == TypeKind::None || value_kind == TypeKind::Record)) {
+            if (!of_auto && value_kind != TypeKind::LValueRef) {
                 TArg written = {};
+                // ("X V = {}" of any type; with no type yet, "Wr V = 7" and "decltype(auto) V = &v" too.)
                 if (default_as_written(s, pd.init, Env{temp, param}, &written) && written.kind == ArgKind::Value &&
-                    (written.reserved == kArgBraced || (value_kind == TypeKind::None && (written.reserved == 0 || written.reserved == kArgObject))))
+                    (written.reserved == kArgBraced || (value_kind == TypeKind::None && (written.reserved == 0 || written.reserved == kArgObject || address_arg(written)))))
                     return convert_arg(s, ti->key, parent, param, bound, count, written, out, why);
             }
             if (of_auto || value_kind == TypeKind::Pointer || value_kind == TypeKind::MemberPointer || value_kind == TypeKind::LValueRef) {

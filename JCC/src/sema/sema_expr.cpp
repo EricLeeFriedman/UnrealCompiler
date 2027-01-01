@@ -25216,6 +25216,14 @@ static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& fr
         // ("static_cast<int&>(c)" of a const int: the same object, its const dropped.)
         // (Nor one of "const int*" as an "int*&", or the other way round.)
         if (to_ref && glvalue && similar_types(s, tc.a, from.type) && casts_away_qualifiers(s, from.type, tc.a) >= CastsAway::Adds) return true;
+        // (Nor of a "const B" as a "D&" of a class derived from it, where no conversion function of B's makes one.)
+        const Type rt = to_ref ? canonical_type(s, tc.a) : Type{};
+        const Type rf = canonical_type(s, from.type);
+        if (to_ref && glvalue && rt.kind == TypeKind::Record && rf.kind == TypeKind::Record && casts_away_qualifiers(s, from.type, tc.a) == CastsAway::Yes) {
+            u32 down = 0;
+            bool hidden = false;
+            if (base_subobjects(s, Entity{rf.a, rf.d}, Entity{rt.a, rt.d}, &down, &hidden) && down != 0 && expr_converts(s, from, to) == 0) return true;
+        }
         if (tc.kind == TypeKind::Pointer) {
             if (from_null) return false;
             if (from_number) return true;

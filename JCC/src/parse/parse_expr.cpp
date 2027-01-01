@@ -82,15 +82,23 @@ bool parse_operator_id(Parser* p, NameInfo* out) {
             if (!expect(p, Tok::RSquare, "expected ']' in operator[]")) return false;
             out->name = kNameOperatorSubscript;
             return true;
-        case Tok::StringLiteral:
+        case Tok::StringLiteral: {
             // operator"" _x, or operator""_x where the suffix is part of the string token.
+            const Str written = pp_spelling(p->pp, &p->arena, cur(p));
+            bool suffixed = written.len != 0 && written.data[written.len - 1] != '"';
             bump(p);
             // (More empty strings join it, CWG 1473: operator"" "" _x.)
-            while (tk(p) == Tok::StringLiteral) bump(p);
+            while (tk(p) == Tok::StringLiteral) {
+                const Str more = pp_spelling(p->pp, &p->arena, cur(p));
+                suffixed = suffixed || (more.len != 0 && more.data[more.len - 1] != '"');
+                bump(p);
+            }
             // (The suffix may be a keyword's spelling: operator""if.)
             if (tk(p) == Tok::Identifier) bump(p);
+            else if (!suffixed && p->tentative == 0) fail(p, "expected the suffix's name after operator\"\"");  // (and read on)
             out->name = kNameLiteralOperator;
             return true;
+        }
         case Tok::Plus: case Tok::Minus: case Tok::Star: case Tok::Slash: case Tok::Percent: case Tok::Caret:
         case Tok::Amp: case Tok::Pipe: case Tok::Tilde: case Tok::Exclaim: case Tok::Equal: case Tok::Less:
         case Tok::Greater: case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual:

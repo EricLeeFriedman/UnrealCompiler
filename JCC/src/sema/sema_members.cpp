@@ -866,6 +866,48 @@ static void check_bases_defined(Sema* s, u32 cls) {
     }
 }
 
+// "struct B0 : A0 { };" inside "A0", and "struct B : B { };": the class named is not yet complete there, in a template too.
+static void check_base_is_complete_here(Sema* s, u32 cls, u32 at) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[cls];
+    const PpToken& word = tok_at(s, at);
+    if (word.kind != Tok::Identifier || word.reserved != 0 || !(tok_is(s, at + 1, Tok::Comma) || tok_is(s, at + 1, Tok::LBrace))) return;
+    // (One defined outside its class, "struct A::B : A", stands where "A" is complete.)
+    if (d.tok == 0 || tok_is(s, d.tok - 1, Tok::ColonColon)) return;
+    if (d.name == word.ident) return sema_report(s, at, DiagSeverity::Error, DiagCode::NoBaseClass);
+    for (u32 scope = d.scope, steps = 0; scope > 1 && steps < 64; scope = p->scopes.data[scope].parent, ++steps) {
+        const Scope& around = p->scopes.data[scope];
+        if (around.kind == ScopeKind::TemplateParams) continue;
+        if (around.kind != ScopeKind::Class || around.owner == 0) return;
+        const Decl& owner = p->decls.data[around.owner];
+        if (owner.name == word.ident) {
+            if (owner.tok != 0 && !tok_is(s, owner.tok - 1, Tok::ColonColon)) sema_report(s, at, DiagSeverity::Error, DiagCode::NoBaseClass);
+            return;
+        }
+        // (A member of the name in a class on the way out is what it means there.)
+        if (p->names.find((u64{scope} << 32) | word.ident) != nullptr) return;
+    }
+}
+
+static void check_bases_are_complete_here(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, cls);
+    const Decl d = p->decls.data[cls];
+    if (p->lang_c || sx == nullptr || (d.flags & kDeclUnion) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    bool list = false;
+    u32 depth = 0;
+    for (u32 t = sx->spec_first; t < sx->spec_end;) {
+        if (tok_is(s, t, Tok::Less) || tok_is(s, t, Tok::LParen)) ++depth;
+        if ((tok_is(s, t, Tok::Greater) || tok_is(s, t, Tok::RParen)) && depth != 0) --depth;
+        const bool starts = depth == 0 && (tok_is(s, t, Tok::Colon) || (list && tok_is(s, t, Tok::Comma)));
+        list = list || starts;
+        ++t;
+        if (!starts) continue;
+        while (t < sx->spec_end && (kw_at(s, t) == Kw::public_ || kw_at(s, t) == Kw::private_ || kw_at(s, t) == Kw::protected_ || kw_at(s, t) == Kw::virtual_)) ++t;
+        check_base_is_complete_here(s, cls, t);
+    }
+}
+
 // "struct A : decltype(f()) {}" and "struct B : Int {}" where that is no class. (What is not known here is left.)
 static void check_bases_are_classes(Sema* s, u32 cls) {
     const Parser* p = s->p;
@@ -934,6 +976,7 @@ static void check_bases_have_arguments(Sema* s, u32 cls) {
 void check_bases(Sema* s, u32 cls) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[cls];
+    if ((d.flags & kDeclDefinition) && !(d.flags & (kDeclSpecialization | kDeclHidden))) check_bases_are_complete_here(s, cls);
     if (!(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || decl_is_dependent(s, cls)) return;
     check_bases_have_arguments(s, cls);
     check_bases_are_classes(s, cls);

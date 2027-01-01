@@ -44328,7 +44328,8 @@ static void check_constructor_named(Sema* s) {
     u32 end = p->toks.count;
     for (u32 i = 0; i < p->diags.count; ++i) end = p->diags.data[i].tok < end ? p->diags.data[i].tok : end;
     for (u32 t = checks_begin_tokens(s) + 1; t + 4 < end; ++t) {
-        if (!tok_is(s, t + 1, Tok::ColonColon) || !tok_is(s, t + 3, Tok::LParen) || tok_at(s, t).kind != Tok::Identifier || tok_at(s, t + 2).kind != Tok::Identifier || tok_at(s, t).ident != tok_at(s, t + 2).ident) continue;
+        if (p->toks.data[t + 1].kind != Tok::ColonColon) continue;  // (every token of the file comes here)
+        if (!tok_is(s, t + 3, Tok::LParen) || tok_at(s, t).kind != Tok::Identifier || tok_at(s, t + 2).kind != Tok::Identifier || tok_at(s, t).ident != tok_at(s, t + 2).ident) continue;
         const u32 named = t < p->tok_ref.count ? p->tok_ref.data[t] : 0;
         if (named == 0 || (p->decls.data[named].kind != DeclKind::Class && p->decls.data[named].kind != DeclKind::ClassTemplate)) continue;
         u32 before = t - 1;

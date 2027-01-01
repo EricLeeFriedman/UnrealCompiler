@@ -10978,7 +10978,8 @@ static void report_bindings(Typer* t, u32 whole) {
             if (word.ident != p->decls.data[whole + 1 + i].name) continue;
             // ("auto [o] = o;" names what is being declared. "auto [a] = s.a;" does not.)
             if (tok_is(s, tok - 1, Tok::Period) || tok_is(s, tok - 1, Tok::Arrow) || tok_is(s, tok - 1, Tok::ColonColon)) continue;
-            if (tok < p->tok_ref.count && p->tok_ref.data[tok] == whole + 1 + i) {
+            // (Only "= o;" alone is told: a lambda or a loop's body further on may have names of its own.)
+            if (tok_is(s, tok - 1, Tok::Equal) && tok_is(s, tok + 1, Tok::Semi) && tok < p->tok_ref.count && p->tok_ref.data[tok] == whole + 1 + i) {
                 sema_report(s, tok, DiagSeverity::Error, DiagCode::BindingInOwnInitializer);
             }
             return;

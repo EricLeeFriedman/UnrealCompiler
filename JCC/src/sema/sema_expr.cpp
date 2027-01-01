@@ -30641,10 +30641,14 @@ static bool head_typer(Sema* s, u32 tok, u32 fn, Env env, Typer* out) {
     return true;
 }
 
+static u64 pack_variant(Sema* s, u64 variant);
+
 static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand, bool* invalid) {
     const Parser* p = s->p;
     Typer t = {};
     if (!head_typer(s, tok, fn, env, &t)) return 0;
+    // (Inside "pattern...", "-> list<decltype(get<I>(0))...>", each element's operand is its own.)
+    if (s->pack_subs.count != 0) t.variant = pack_variant(s, t.variant);
     ++s->unevaluated;
     QualType out = 0;
     int holds = alone_valid(&t, operand, 0);
@@ -32434,7 +32438,7 @@ static bool in_default_argument(Sema* s, u32 fn, u32 tok) {
     return at >= tok;
 }
 
-static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
+static bool unevaluated_typer_of(Sema* s, u32 node, Env env, Typer* t) {
     const Parser* p = s->p;
     if (node == 0 || env.of == 0 || unevaluated_too_deep(s)) return false;
     u32 around = env.of;
@@ -32522,6 +32526,13 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         // (And in a lambda written in it, whose own variables are that element's, "([&] { auto& [a] = t; return a; }() + ...)".)
         if (t->lambda_count == 0) t->lambda_count = lambdas_within(s, fn, tok, t->lambdas);
     }
+    return true;
+}
+
+static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
+    if (!unevaluated_typer_of(s, node, env, t)) return false;
+    // (In an expansion of a template's own packs, "values<sizeof(get<I>(0))...>", each element's expression has its own type.)
+    if (s->pack_subs.count != 0) t->variant = pack_variant(s, t->variant);
     return true;
 }
 
@@ -33506,6 +33517,8 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         typer_begin(s, &t, fn);
     }
     bind_call_types(&t, fn, tok);
+    // (A leading return type of a function template too: "list<decltype(get<I>(0))...> f(seq<I...>)", each element's operand its own.)
+    if (s->pack_subs.count != 0) t.variant = pack_variant(s, t.variant);
     if (t.lambda_count == 0 && in_a_lambda(s, tok) && is_of_its_lambda(s, *kept, 0)) {
         // Inside a lambda, of a variable its capture list declares, "decltype(Callback(T{}, 0))"
         // of "[Callback = Forward<Func>(InCallback)]": typed in that lambda, as its body is.

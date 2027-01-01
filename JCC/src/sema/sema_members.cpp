@@ -1195,6 +1195,24 @@ static void check_member_defined_as_declared(Sema* s, u32 decl) {
     }
 }
 
+// Whether the class `cls` has no base, and each member of its own is a number, an enumerator or a pointer, which "<=>" compares.
+static bool compares_numbers_alone(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (cls == 0 || (p->decls.data[cls].flags & kDeclUnion) || !class_bases(s, cls, 0, &bases, &count, &why) || count != 0) return false;
+    for (u32 c = p->decls.data[cls].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::Class && p->decls.data[c].name == 0) return false;  // (an unnamed struct's or union's)
+        if (p->decls.data[c].kind != DeclKind::Field) continue;
+        const QualType type = decl_type(s, c, 0);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        const TypeKind kind = canonical_type(s, type).kind;
+        if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return false;
+    }
+    return true;
+}
+
 static void check_defined_again(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -1209,7 +1227,7 @@ static void check_defined_again(Sema* s, u32 decl) {
         // (A template's is made, and says so, only when it is used. A deleted one, as of a class with a reference, returns none.)
         if (fx != nullptr && (fx->extra & kSyntaxDefaulted) && !(d.flags & kDeclTemplated) && !(home.flags & kScopeTemplated) &&
             fx->spec_first < s->p->toks.count && has_specifier(s, decl, Kw::auto_) && std_ordering(s, str_lit("strong_ordering")) == 0 &&
-            comparison_deleted(s, decl, 0, false) != Answer::Yes) {
+            compares_numbers_alone(s, class_around(s, decl))) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NeedsCompareHeader);
         }
         if (!(d.flags & kDeclFriend)) check_default_argument_again(s, decl);

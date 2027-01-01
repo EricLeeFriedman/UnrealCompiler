@@ -28269,7 +28269,8 @@ static int reference_cast(Typer* t, const Expr& from, QualType to, bool any) {
     const bool same = records && target.a == fc.a && target.d == fc.d;
     if (records && !same && up == 0 && down == 0 && (!to_lvalue || (object_qualifiers(s, tc.a) & (kQualConst | kQualVolatile)) == kQualConst)) {
         // (Made by a constructor that takes a base of the object's class: one that is not accessible, or in it twice.)
-        if (takes_barred_base(t, from, to, true)) return 0;
+        // (By one that is explicit nothing is made: a reinterpret_cast then, below.)
+        if (takes_barred_base(t, from, to, true) && (!any || expr_converts(s, from, to) != 0)) return 0;
     }
     if (from.category == kLvalue || (from.category == kXvalue && (any || !to_lvalue))) {
         // (What no static_cast does, a reinterpret_cast does: the object read as one of the type.

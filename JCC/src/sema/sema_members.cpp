@@ -861,7 +861,11 @@ static void check_bases_defined(Sema* s, u32 cls) {
         u32 end = t;
         const QualType base = end < sx->spec_end ? read_type_name_at(s, &end, sx->spec_end, Env{}) : 0;
         if (end == t || base == 0 || is_unresolved(s, base)) continue;
-        if (never_defined_class(s, base)) sema_report(s, t, DiagSeverity::Error, DiagCode::NoBaseClass);
+        const Type c = canonical_type(s, base);
+        const bool templated = (d.flags & kDeclTemplated) || decl_is_dependent(s, cls);
+        // (In a template only a class that depends on nothing: no instance can define it.)
+        if (never_defined_class(s, base) && (!templated || (c.kind == TypeKind::Record && c.d == 0 && c.a != 0 && !decl_is_dependent(s, c.a)))) sema_report(s, t, DiagSeverity::Error, DiagCode::NoBaseClass);
+        if (templated) continue;
         report_ambiguous_class(s, canonical_type(s, base), t);
     }
 }
@@ -977,6 +981,7 @@ void check_bases(Sema* s, u32 cls) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[cls];
     if ((d.flags & kDeclDefinition) && !(d.flags & (kDeclSpecialization | kDeclHidden))) check_bases_are_complete_here(s, cls);
+    if (!p->before_cxx20 && (d.flags & kDeclDefinition) && !(d.flags & (kDeclSpecialization | kDeclHidden)) && ((d.flags & kDeclTemplated) || decl_is_dependent(s, cls))) check_bases_defined(s, cls);
     if (!(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || decl_is_dependent(s, cls)) return;
     check_bases_have_arguments(s, cls);
     check_bases_are_classes(s, cls);

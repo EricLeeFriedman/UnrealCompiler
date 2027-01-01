@@ -18751,6 +18751,8 @@ bool never_defined_class(Sema* s, QualType type) {
     return tag_definition(s, c.a) == 0;
 }
 
+static bool never_defined_anywhere(Sema* s, QualType type);
+
 bool variable_with_bound_elsewhere(const Parser* p, u32 node) {
     while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
     const u32 decl = p->nodes.data[node].kind == NodeKind::Name ? p->nodes.data[node].ref : 0;
@@ -27014,7 +27016,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 QualType of = read_type_id(s, operand.tok, operand.extra, t->env);
                 if (pushed != 0) s->pack_subs.truncate(s->pack_subs.count - pushed);
                 // (sizeof or alignof of a class that is never defined, "sizeof(Opaque)": an error.)
-                if (of != 0 && !is_unresolved(s, of) && typed_for_code(t) &&
+                // (In a template, of a class that depends on nothing: no instance can define it.)
+                if (of != 0 && !is_unresolved(s, of) && (typed_for_code(t) || (t->in_template && !p->before_cxx20 && never_defined_anywhere(s, of))) &&
                     never_defined_class(s, of) && canonical_type(s, of).kind == TypeKind::Record) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
                 }
@@ -46476,6 +46479,11 @@ static void check_unknown_type(Sema* s, u32 decl) {
     sema_report(s, name, DiagSeverity::Error, DiagCode::UnknownTypeName);
 }
 
+static bool never_defined_anywhere(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    return c.kind == TypeKind::Record && c.d == 0 && c.a != 0 && !decl_is_dependent(s, c.a) && !(s->p->decls.data[c.a].flags & (kDeclTemplated | kDeclSpecialization)) && never_defined_class(s, type);
+}
+
 // "A a;" in a template, of a class that nothing in the file defines and that depends on nothing: no instance can make it one.
 static void check_undefined_class_in_template(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -46485,8 +46493,7 @@ static void check_undefined_class_in_template(Sema* s, u32 decl) {
     if (d.tok == 0 || has_specifier(s, decl, Kw::extern_) || (d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Class)) return;
     const QualType type = decl_type_written(s, decl);
     if (type == 0 || is_unresolved(s, type)) return;
-    const Type c = canonical_type(s, type);
-    if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0 || decl_is_dependent(s, c.a) || (p->decls.data[c.a].flags & (kDeclTemplated | kDeclSpecialization)) || !never_defined_class(s, type)) return;
+    if (!never_defined_anywhere(s, type)) return;
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteType);
 }
 

@@ -17,6 +17,7 @@ LIBRARIES = {
     "doctest": ("https://github.com/doctest/doctest.git", "d44d4f6e66232d716af82f00a063759e9d0e50d6"),
     "entt": ("https://github.com/skypjack/entt.git", "ace774301958a876175cf65e6987f8c9a922788a"),
     "fmt": ("https://github.com/fmtlib/fmt.git", "efef5fd6748410bb0accd5b9816e6a689d95af0b"),
+    "glm": ("https://github.com/g-truc/glm.git", "0af55ccecd98d4e5a8d1fad7de25ba429d60e863"),
     "json": ("https://github.com/nlohmann/json.git", "55f93686c01528224f448c19128836e7df245f72"),
     "magic_enum": ("https://github.com/Neargye/magic_enum.git", "2f0985aa0d8815847b5c934540df22f76ac179b7"),
 }
@@ -64,6 +65,13 @@ def programs(library, root):
                 sources = [f for f in sources if not f.endswith("test-main.cc")]
                 own = own + ["/DFMT_ENFORCE_COMPILE_STRING"]
             result.append((name, sources, includes, own, []))
+        return result
+    if library == "glm":
+        result = []
+        for folder in ("core", "gtc", "ext"):
+            with open(join("test", folder, "CMakeLists.txt"), encoding="utf-8") as f:
+                names = re.findall(r"^glmCreateTestGTC\((\w+)\)", f.read(), re.MULTILINE)
+            result += [(name, [join("test", folder, name + ".cpp")], [root], ["/std:c++17", "/D_CRT_SECURE_NO_WARNINGS"], []) for name in names]
         return result
     if library == "json":
         includes = [join("single_include"), join("tests", "thirdparty", "doctest"), join("tests", "src")]

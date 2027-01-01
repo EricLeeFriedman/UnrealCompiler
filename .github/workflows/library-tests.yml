@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        library: [doctest, entt, fmt, json, magic_enum]
+        library: [doctest, entt, fmt, glm, json, magic_enum]
     runs-on: windows-latest
     timeout-minutes: 90
     env:

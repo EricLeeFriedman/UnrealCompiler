@@ -9839,7 +9839,27 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
             as_evaluated(s, place, &frame.values[i]);
         }
         if (places == nullptr && i < argc && writes_a_number(s, param)) filled = false;
-        filled = filled && own_parameter(&inner, param, &frame.values[i], i < argc ? category_of(typed[i]) : u8{kPrvalue}, depth + 1);
+        u8 category = i < argc ? category_of(typed[i]) : u8{kPrvalue};
+        // ("P c("{}")" of a parameter that is a class: made by its constructor, as for a function's call.)
+        if (filled && i < argc && param != 0 && !is_unresolved(s, param) && !is_record_value(s, frame.values[i]) && !is_closure_value(s, frame.values[i]) && typed[i].type != 0 && !typed[i].is_list &&
+            !is_unresolved(s, typed[i].type)) {
+            Type pc = canonical_type(s, param);
+            QualType held = param;
+            if (pc.kind == TypeKind::RValueRef || (pc.kind == TypeKind::LValueRef && !is_unresolved(s, pc.a) && (canonical(s, pc.a) & kQualConst))) {
+                held = pc.a;
+                pc = canonical_type(s, held);
+            }
+            const TypeKind from = canonical_type(s, typed[i].type).kind;
+            if (pc.kind == TypeKind::Record && (from == TypeKind::Pointer || from == TypeKind::Array)) {
+                Eval convert = *e;
+                Value made = {};
+                if (construct(&convert, canonical(s, held) & ~kQualMask, &args[i], &typed[i], 1, &made, depth + 1)) {
+                    frame.values[i] = made;
+                    category = kPrvalue;
+                }
+            }
+        }
+        filled = filled && own_parameter(&inner, param, &frame.values[i], category, depth + 1);
     }
     frame.living = e->cells->living_count;
     Value result = {};
@@ -23332,5 +23352,24 @@ Value value_convert(const Sema* s, Value v, QualType to) {
 bool is_function_address(const Sema* s, const Value& v) { return function_address_value(s, v); }
 
 bool floating_type(const Sema* s, QualType t) { return is_floating_type(s, t); }
+
+// The concept that type parameter `param` is written with and given no arguments, "template <C T>": 0 for any other.
+u32 param_concept(const Sema* s, u32 param) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[param];
+    if (d.kind != DeclKind::TemplateTypeParam) return 0;
+    const u32 end = d.name != 0 || kw_at(s, d.tok) == Kw::auto_ ? d.tok : d.tok + 1;
+    u32 last = end > 1 ? end - 1 : 0;
+    if (last > 1 && tok_is(s, last, Tok::Ellipsis)) --last;
+    return last != 0 && last < p->tok_ref.count ? named_concept(p, p->tok_ref.data[last]) : 0;
+}
+
+// Whether the requirement at `node` of a requires-expression is certainly not met in `env`.
+bool requirement_fails(Sema* s, u32 node, Env env) {
+    Eval e = {};
+    e.s = s;
+    e.env = env;
+    return requirement_holds(&e, s->p->nodes.data[node]) == 0;
+}
 
 }  // namespace uc

@@ -1845,7 +1845,8 @@ bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth) {
     }
     if (reference) {
         const u32 moved = std_move_argument(w, node);
-        if (moved != 0) return temporary_object(w, moved, depth + 1);
+        // (A value of a type that is no class too, "std::move(int{})": the parameter is bound to a temporary made of it.)
+        if (moved != 0) return body_expr(w->t, moved).category == kPrvalue || temporary_object(w, moved, depth + 1);
     }
     // ("o << 1" and "a * b": what stands beside an operator that is a function goes into its parameters.)
     if ((n.kind == NodeKind::Binary || n.kind == NodeKind::Assign) && (reference || e.category != kPrvalue || type.kind == TypeKind::Pointer) && operator_argument_dangles(w, node, depth)) return true;
@@ -5553,6 +5554,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
                 if (v.kind != DeclKind::Var || v.init == 0) continue;
                 if (p->nodes.data[v.init].kind == NodeKind::InitList && w->t->body_inst != 0) check_listed(w, v.init, expr_decl_type(w->s, d, w->t->body_inst));
                 instance_walk(w, v.init, depth + 1);
+                if (p->nodes.data[v.init].kind == NodeKind::ParenInit && w->t->body_inst != 0) check_constructed_arguments(w, expr_decl_type(w->s, d, w->t->body_inst), v.init, p->nodes.data[v.init].first, true);
                 if (w->t->body_inst != 0 && w->lambda == 0 && p->nodes.data[v.init].kind != NodeKind::InitList) {
                     u32 value = v.init;
                     if (p->nodes.data[value].kind == NodeKind::ParenInit) value = p->nodes.data[value].first == p->nodes.data[value].last ? p->nodes.data[value].first : 0;
@@ -5579,7 +5581,22 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
             break;
         case NodeKind::Subscript: check_operator_arguments(w, node); break;
         case NodeKind::CStyleCast: case NodeKind::NamedCast: check_pointer_cast(w, node); break;
-        case NodeKind::Call: check_library_call(w, node); if (w->t->body_inst != 0) { check_listed_arguments(w, node); check_converted_arguments(w, node); } break;
+        case NodeKind::Call:
+            check_library_call(w, node);
+            if (w->t->body_inst == 0) break;
+            check_listed_arguments(w, node);
+            check_converted_arguments(w, node);
+            // ("C(x)": a constructor's arguments.)
+            if (n.first != 0 && (w->s->options.warnings.words[2] & kThirdConversions)) {
+                u32 decl = 0;
+                u32 inst = 0;
+                const Expr made = body_expr(w->t, node);
+                if (made.category == kPrvalue && !body_callee(w->t, node, &decl, &inst)) check_constructed_arguments(w, made.type, node, p->nodes.data[n.first].next, false);
+            }
+            break;
+        case NodeKind::Construct:
+            if (w->t->body_inst != 0 && n.first != 0 && (w->s->options.warnings.words[2] & kThirdConversions) && body_expr(w->t, node).category == kPrvalue) check_constructed_arguments(w, body_expr(w->t, node).type, node, p->nodes.data[n.first].next, false);
+            break;
         default: break;
     }
     const bool branches = has_branches(w->s, n);

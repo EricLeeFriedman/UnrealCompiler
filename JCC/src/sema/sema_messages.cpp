@@ -553,6 +553,25 @@ void write_parse_error(Writer* w, const ParseDiag& diag) {
     put_macro_note(w, diag.tok, place);
 }
 
+// "because 'sizeof(T) > 4' is false", with the tokens as they are written.
+static void put_unmet(Writer* w, const UnmetText& unmet) {
+    put(w, str_lit("because '"));
+    const Array<PpToken>& toks = w->p->toks;
+    const u32 end = unmet.end < unmet.first + 24 ? unmet.end : unmet.first + 24;
+    for (u32 i = unmet.first; i < end && i < toks.count; ++i) {
+        if (i != unmet.first && toks.data[i].loc != toks.data[i - 1].loc + toks.data[i - 1].length) put(w, str_lit(" "));
+        put(w, pp_spelling(w->p->pp, w->text.arena, toks.data[i]));
+    }
+    if (end < unmet.end) put(w, str_lit(" ..."));
+    switch (unmet.how) {
+        case UnmetPart::NoType: put(w, str_lit("' names no type")); break;
+        case UnmetPart::Invalid: put(w, str_lit("' is not valid")); break;
+        case UnmetPart::NotMet: put(w, str_lit("' does not give what is required of it")); break;
+        case UnmetPart::False:
+        case UnmetPart::None: put(w, str_lit("' is false")); break;
+    }
+}
+
 void write_sema_message(Writer* w, const SemaDiag& diag) {
     const DiagCode code = static_cast<DiagCode>(diag.code);
     const bool is_error = diag.severity == static_cast<u8>(DiagSeverity::Error);
@@ -567,6 +586,51 @@ void write_sema_message(Writer* w, const SemaDiag& diag) {
         put_head(w, second.loc, Kind::Note);
         put(w, str_from_cstr(note_text(code)));
         put_tail(w, second.loc, second.length, Str{}, false);
+    }
+    for (u32 k = 0; k < 3 && diag.asked[k] != 0; ++k) {
+        if (diag.asked[k] == diag.tok) continue;
+        const Place asked = place_of(w->p, diag.asked[k]);
+        put_head(w, asked.loc, Kind::Note);
+        put(w, str_lit("asked for here"));
+        put_tail(w, asked.loc, asked.length, Str{}, false);
+    }
+    if (diag.considered[0] == 0 && diag.unmet[0].how != UnmetPart::None) {
+        const Place atom = place_of(w->p, diag.unmet[0].first);
+        put_head(w, atom.loc, Kind::Note);
+        put_unmet(w, diag.unmet[0]);
+        put_tail(w, atom.loc, atom.length, Str{}, false);
+    }
+    for (u32 k = 0; k < 4 && diag.considered[k] != 0; ++k) {
+        const Place candidate = place_of(w->p, diag.considered[k]);
+        put_head(w, candidate.loc, Kind::Note);
+        const u32 number = (diag.considered_why[k] >> 4) & 0xFFF;
+        const u32 given = diag.considered_why[k] >> 16;
+        switch (static_cast<CandidateRefused>(diag.considered_why[k] & 0xF)) {
+            case CandidateRefused::Count:
+            case CandidateRefused::TooFew:
+                if (static_cast<CandidateRefused>(diag.considered_why[k] & 0xF) == CandidateRefused::TooFew) put(w, str_lit("not taken: it needs at least "));
+                else put(w, str_lit("not taken: it takes "));
+                put_number(w, number);
+                if (number == 1) put(w, str_lit(" argument, given "));
+                else put(w, str_lit(" arguments, given "));
+                put_number(w, given);
+                break;
+            case CandidateRefused::Argument:
+                put(w, str_lit("not taken: argument "));
+                put_number(w, number);
+                put(w, str_lit(" does not convert to its parameter"));
+                break;
+            case CandidateRefused::Template:
+                if (diag.unmet[k].how == UnmetPart::None) {
+                    put(w, str_lit("not taken: its template arguments cannot be deduced, or a requirement of it fails"));
+                } else {
+                    put(w, str_lit("not taken: "));
+                    put_unmet(w, diag.unmet[k]);
+                }
+                break;
+            case CandidateRefused::Other: put(w, str_lit("not taken with these arguments")); break;
+        }
+        put_tail(w, candidate.loc, candidate.length, Str{}, false);
     }
 }
 

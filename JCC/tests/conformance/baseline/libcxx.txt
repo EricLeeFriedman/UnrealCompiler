@@ -2713,7 +2713,6 @@ std/input.output/filesystems/class.path/path.nonmember/hash.tested_elswhere.comp
 std/input.output/filesystems/class.path/path.nonmember/hash_value.tested_elswhere.compile.pass.cpp
 std/input.output/filesystems/class.path/path.nonmember/path.factory.pass.cpp
 std/input.output/filesystems/class.path/path.nonmember/path.io.pass.cpp
-std/input.output/filesystems/class.path/path.nonmember/path.io.unicode_bug.pass.cpp
 std/input.output/filesystems/class.path/path.nonmember/swap.pass.cpp
 std/input.output/filesystems/class.path/range_concept_conformance.compile.pass.cpp
 std/input.output/filesystems/class.path/synop.pass.cpp

@@ -7744,7 +7744,9 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
 Assigns what_assigns(Sema* s, const Expr* operands) {
     AssignmentTold told = AssignmentTold::Nothing;
     const OverloadResult r = assignment_with_implicit(s, operands, false, &told);
-    if (told != AssignmentTold::Nothing || r.surely_none) {
+    // (Where only a refusal is told and none is chosen, what the class declares is asked below: one of them written "= delete" for
+    // other arguments, "requires"-ed away, does not make the rest untold.)
+    if (r.surely_none || (told != AssignmentTold::Nothing && !(told == AssignmentTold::Refusal && r.kind == Overload::None))) {
         if (!r.surely_none) return Assigns::Untold;
         // (The copy of a class that declares its move: chosen, and deleted whatever its members are.)
         const QualType self = canonical(s, operands[0].type) & ~kQualMask;
@@ -9066,7 +9068,15 @@ OverloadResult best_list_constructor(Sema* s, QualType cls, const Expr& list, bo
 int constructor_is_explicit(Sema* s, u32 fn, u32 inst) { return explicit_in(s, fn, inst); }
 
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces) {
-    return constructors_for(s, cls, args, argc, copy_init, braces, false);
+    const OverloadResult out = constructors_for(s, cls, args, argc, copy_init, braces, false);
+    // (Kept for the notes of the error, "why each was not taken".)
+    s->refused_cls = 0;
+    if (out.kind == Overload::None || (out.kind != Overload::Chosen && out.surely_none)) {
+        s->refused_cls = cls;
+        s->refused_argc = argc;
+        for (u32 i = 0; i < argc && i < kRefusedArgs; ++i) s->refused_args[i] = args[i];
+    }
+    return out;
 }
 
 // Whether constructor `cand` of class `self` is a copy or a move constructor: it takes a reference to one.

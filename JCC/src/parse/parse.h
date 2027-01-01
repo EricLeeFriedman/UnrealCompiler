@@ -763,6 +763,8 @@ Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate = nullpt
 // The same line for one function that has a body, whatever it is inside.
 Str parse_print_body(Parser* p, Arena* arena, u32 function, BodyAnnotation annotate, void* context, BodyBranch branch = nullptr);
 
+// The same for the expressions under `node`, a part of `function`'s body.
+void parse_visit_node(Parser* p, u32 function, u32 node, BodyAnnotation annotate, void* context, BodyBranch branch = nullptr);
 // Calls `annotate` for each expression in the initializer of `decl`, a variable, a member or a parameter, as parse_print_body does for those
 // of a body. Nothing is written.
 void parse_visit_initializer(Parser* p, u32 decl, BodyAnnotation annotate, void* context, BodyBranch branch = nullptr);

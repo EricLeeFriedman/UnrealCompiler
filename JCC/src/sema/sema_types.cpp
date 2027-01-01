@@ -906,7 +906,8 @@ void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u3
     for (u32 i = 0; i < s->diags.count; ++i) {
         if (s->diags.data[i].tok == tok && s->diags.data[i].code == static_cast<u16>(code)) return;
     }
-    SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code), note, detail.len != 0 ? push_str(&s->arena, detail) : Str{}, 0};
+    SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code), note, detail.len != 0 ? push_str(&s->arena, detail) : Str{}, 0, {}, {}, {}};
+    for (u32 a = severity == DiagSeverity::Error ? s->current_ask : 0, k = 0; a != 0 && k < 3; a = s->asks.data[a - 1].from, ++k) diag.asked[k] = s->asks.data[a - 1].tok;
     s->diags.push(diag);
     s->error_count += severity == DiagSeverity::Error;
 }
@@ -1644,6 +1645,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::SpecializedAfterUse: return "a template is specialized after it is used";
         case DiagCode::InstantiatedUndefined: return "a function template that is never defined is explicitly instantiated";
         case DiagCode::MemberTemplateHeaders: return "the template parameter lists do not match those of the member being defined";
+        case DiagCode::CannotBeSpecialized: return "the template cannot be specialized: its declaration says that a program may not";
         case DiagCode::SpecializedElsewhere: return "a template is specialized or instantiated in a namespace that is not its own";
         case DiagCode::NewReference: return "a reference cannot be made by 'new'";
         case DiagCode::NoFinalOverrider: return "two bases override a virtual function of a virtual base, and this class does not";
@@ -1789,6 +1791,11 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->looked_into.init(&s->arena, 64);
     s->never_values.init(&s->arena, 4);
     s->body_insts.init(&s->arena, 64);
+    s->generic_calls.init(&s->arena);
+    s->asks.init(&s->arena);
+    s->body_inst_asked.init(&s->arena, 64);
+    s->generic_call_asked.init(&s->arena);
+    s->generic_call_index.init(&s->arena, 1 << 4);
     s->body_inst_index.init(&s->arena, 1 << 8);
     s->body_inst_next.init(&s->arena, 64);
     s->outside_templates.init(&s->arena);

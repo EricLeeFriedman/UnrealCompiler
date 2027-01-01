@@ -8898,8 +8898,8 @@ static bool unusual_copies(Sema* s, Entity cls, u32 depth) {
     return false;
 }
 
-bool unusual_copies_asked(Sema* s) {
-    for (u32 i = 0; i < s->trivial_asked.count; ++i) {
+bool unusual_copies_asked(Sema* s, u32 first) {
+    for (u32 i = first; i < s->trivial_asked.count; ++i) {
         if (unusual_copies(s, s->trivial_asked.data[i], 0)) return true;
     }
     return false;

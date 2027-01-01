@@ -24549,11 +24549,26 @@ static void report_trait_of_incomplete(Typer* t, const Node& n) {
     const Str name = ident_text(s, tok_at(s, n.tok).ident);
     // (The first eleven take an array of no bound of such a class; the first three and last two of those, one with a bound too, as what
     // they ask of an array is known. The first three take a union that is only declared.)
-    const Str traits[] = {str_lit("__is_empty"), str_lit("__is_polymorphic"), str_lit("__is_abstract"), str_lit("__is_constructible"), str_lit("__is_trivially_constructible"),
-                          str_lit("__is_nothrow_constructible"), str_lit("__is_trivially_destructible"), str_lit("__is_destructible"), str_lit("__is_nothrow_destructible"),
-                          str_lit("__is_aggregate"), str_lit("__is_final"), str_lit("__is_trivially_copyable"), str_lit("__is_assignable"), str_lit("__is_pod"),
-                          str_lit("__is_trivial"), str_lit("__has_virtual_destructor"), str_lit("__is_standard_layout"), str_lit("__is_literal_type"),
-                          str_lit("__has_unique_object_representations"), str_lit("__is_trivially_relocatable"),
+    const Str traits[] = {str_lit("__is_empty"),
+                          str_lit("__is_polymorphic"),
+                          str_lit("__is_abstract"),
+                          str_lit("__is_constructible"),
+                          str_lit("__is_trivially_constructible"),
+                          str_lit("__is_nothrow_constructible"),
+                          str_lit("__is_trivially_destructible"),
+                          str_lit("__is_destructible"),
+                          str_lit("__is_nothrow_destructible"),
+                          str_lit("__is_aggregate"),
+                          str_lit("__is_final"),
+                          str_lit("__is_trivially_copyable"),
+                          str_lit("__is_assignable"),
+                          str_lit("__is_pod"),
+                          str_lit("__is_trivial"),
+                          str_lit("__has_virtual_destructor"),
+                          str_lit("__is_standard_layout"),
+                          str_lit("__is_literal_type"),
+                          str_lit("__has_unique_object_representations"),
+                          str_lit("__is_trivially_relocatable"),
                           str_lit("__builtin_is_implicit_lifetime")};
     u32 at = 0;
     while (at < sizeof(traits) / sizeof(traits[0]) && !str_eq(name, traits[at])) ++at;
@@ -45873,8 +45888,12 @@ static void keep_made_names(Sema* s, HashMap<u32, u32>* names, Array<MadeName>* 
     const Parser* p = s->p;
     for (tok = tok != 0 ? tok : 1; tok < end && tok + 1 < p->toks.count; ++tok) {
         if (kw_at(s, tok) == Kw::requires_) return;
-        if (!tok_is(s, tok + 1, Tok::ColonColon) && !(tok_is(s, tok + 1, Tok::Less) && kw_at(s, tok - 1) == Kw::typename_)) continue;
-        if (tok_at(s, tok).kind != Tok::Identifier || tok_at(s, tok).reserved != 0 || tok_is(s, tok - 1, Tok::ColonColon)) continue;
+        if ((!tok_is(s, tok + 1, Tok::ColonColon) && !tok_is(s, tok + 1, Tok::Less)) || tok_at(s, tok).kind != Tok::Identifier ||
+            tok_at(s, tok).reserved != 0)
+            continue;
+        // (Behind its namespaces too, "typename std::C<T>::x".)
+        const u32 start = tok_is(s, tok - 1, Tok::ColonColon) ? namespaces_before(s, tok) : tok;
+        if (start == 1 || (tok_is(s, tok + 1, Tok::Less) && kw_at(s, start - 1) != Kw::typename_)) continue;
         const u32 ref = tok < p->tok_ref.count ? p->tok_ref.data[tok] : 0;
         if (ref == 0) continue;
         const DeclKind kind = p->decls.data[ref].kind;
@@ -46339,7 +46358,9 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         u32 def = 0;
         u32 env = 0;
         Why why = Why::None;
-        if ((s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)) || !class_defined(s, cls.decl, cls.inst) || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) continue;
+        if ((s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)) || !class_defined(s, cls.decl, cls.inst) ||
+            !class_pattern(s, cls.decl, cls.inst, &def, &env, &why))
+            continue;
         const u32* head = first.find(def);
         for (u32 at = head != nullptr ? *head : 0; at != 0; at = next[at - 1]) check_instance_assert(s, at - 1, Env{env, def});
     }
@@ -47033,7 +47054,8 @@ static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool v
     const u32 start = whole != 1 ? whole : tok;
     const bool after_typename = kw_at(s, start - 1) == Kw::typename_;
     // ("C<T>::x" without "typename" is a value, which typing the expression looks for.)
-    if (kind == DeclKind::ClassTemplate && tok_is(s, at, Tok::Less) && (values || after_typename)) at = skip_template_args(s, at);
+    if (kind == DeclKind::ClassTemplate && tok_is(s, at, Tok::Less) && (values || after_typename))
+        at = skip_template_args(s, at);
     else if (kind != DeclKind::TemplateTypeParam && !((kind == DeclKind::Typedef || kind == DeclKind::Class) && decl_is_dependent(s, ref))) return tok;
     u32 looked_at = tok + 1;
     while (at != 0 && at < end && tok_is(s, at, Tok::ColonColon)) {
@@ -47052,9 +47074,9 @@ static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool v
         // ("typename T::type" of an "int" or a pointer, in a use of the template, "T::X<0>" and "T::template X", and "T::value" in what a function does. Not of a value
         // in a declaration, which may be in a template we make and clang never does. Nor where members can be left out of a
         // template's explicit instantiation.)
-        if (c.kind != TypeKind::Enum && certainly_no_class(s, type) && (in_body || after_typename || tok_is(s, name + 1, Tok::Less) || name == at + 2) &&
-            !may_leave_members_out(s) &&
-            env.inst != 0 && !(s->insts.data[env.inst].flags & (kInstDependent | kInstRaw)) && !in_pack_expansion(s, name)) {
+        if (c.kind != TypeKind::Enum && certainly_no_class(s, type) &&
+            (in_body || after_typename || tok_is(s, name + 1, Tok::Less) || name == at + 2) && !may_leave_members_out(s) && env.inst != 0 &&
+            !(s->insts.data[env.inst].flags & (kInstDependent | kInstRaw)) && !in_pack_expansion(s, name)) {
             sema_report(s, name, DiagSeverity::Error, DiagCode::QualifierHasNoMembers);
             break;
         }
@@ -47073,7 +47095,9 @@ static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool v
         at = name + 1;
         const DeclKind found_kind = p->decls.data[found].kind;
         // ("typename T::a" of what is no type.)
-        if (!no_types && after_typename && !tok_is(s, at, Tok::ColonColon) && (found_kind == DeclKind::Field || found_kind == DeclKind::Function || found_kind == DeclKind::Var || found_kind == DeclKind::Enumerator)) {
+        if (!no_types && after_typename && !tok_is(s, at, Tok::ColonColon) &&
+            (found_kind == DeclKind::Field || found_kind == DeclKind::Function || found_kind == DeclKind::Var ||
+             found_kind == DeclKind::Enumerator)) {
             sema_report(s, name, DiagSeverity::Error, DiagCode::UnknownTypeName);
         }
         if (tok_is(s, at, Tok::Less) && (found_kind == DeclKind::ClassTemplate || found_kind == DeclKind::AliasTemplate)) at = skip_template_args(s, at);
@@ -47099,7 +47123,10 @@ static void check_instance_names(Sema* s, Typer* t, u32 body) {
             if (kw == Kw::if_ && !tok_is(s, tok + 1, Tok::LParen)) tok = statement_after(s, tok, end) - 1;
             continue;
         }
-        if ((!tok_is(s, tok + 1, Tok::ColonColon) && !tok_is(s, tok + 1, Tok::Less)) || (tok_is(s, tok - 1, Tok::ColonColon) && namespaces_before(s, tok) == 1) || tok_is(s, tok - 1, Tok::Period) || tok_is(s, tok - 1, Tok::Arrow) || kw_at(s, tok - 1) == Kw::template_) continue;
+        if ((!tok_is(s, tok + 1, Tok::ColonColon) && !tok_is(s, tok + 1, Tok::Less)) ||
+            (tok_is(s, tok - 1, Tok::ColonColon) && namespaces_before(s, tok) == 1) || tok_is(s, tok - 1, Tok::Period) ||
+            tok_is(s, tok - 1, Tok::Arrow) || kw_at(s, tok - 1) == Kw::template_)
+            continue;
         tok = check_qualified_name(s, t->env, tok, false, false, true);
     }
 }

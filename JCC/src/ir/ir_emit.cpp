@@ -2317,6 +2317,8 @@ static Str widened(Emit* e, Scalar sc, Str text) {
     return made;
 }
 
+u32 address_align(Emit* e, Str address, u32 align);
+
 Val load(Emit* e, Val lvalue) {
     if (e->why != nullptr) return Val{};
     Val v = lvalue;
@@ -2388,7 +2390,7 @@ Val load(Emit* e, Val lvalue) {
         putf(e->out, "  %.*s = load %s %s, ptr %.*s%s, align %u\n", S(loaded), atomic ? "atomic volatile" : "volatile", mem_type(lvalue.scalar), S(lvalue.text),
              atomic ? " acquire" : "", scalar_align(lvalue.scalar));
     } else {
-        putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(loaded), mem_type(lvalue.scalar), S(lvalue.text), scalar_align(lvalue.scalar));
+        putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(loaded), mem_type(lvalue.scalar), S(lvalue.text), address_align(e, lvalue.text, scalar_align(lvalue.scalar)));
     }
     if (lvalue.scalar.kind == kBool) {
         Str bit = temp_name(e);
@@ -2411,7 +2413,7 @@ void store(Emit* e, Val v, Str address) {
         putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(text), S(v.text));
     }
     if (narrow_pointer(v.scalar)) text = narrowed(e, v.scalar, text);
-    putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", mem_type(v.scalar), S(text), S(address), scalar_align(v.scalar));
+    putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", mem_type(v.scalar), S(text), S(address), address_align(e, address, scalar_align(v.scalar)));
 }
 
 // Stores the value `v`, already of the object's type, in the object `to` is. In a bit-field:
@@ -4472,6 +4474,16 @@ void put_static_zero(Arena* out, Sema* s, QualType type, u64 size) {
 
 // An address of the function being generated, as Module::under_aligned keys it.
 static u64 address_key(Emit* e, Str address) { return hash_str(address, (u64{e->inst} << 32) | e->fn); }
+
+// What is made `step` bytes or a multiple of them from `from` is aligned no more than it.
+static void carry_alignment(Emit* e, Str from, Str to, u64 step) {
+    if (e->m->under_aligned.count == 0) return;
+    const u32* known = e->m->under_aligned.find(address_key(e, from));
+    if (known == nullptr) return;
+    u32 align = *known;
+    while (step != 0 && step % align != 0) align /= 2;
+    e->m->under_aligned.put(address_key(e, to), align);
+}
 
 // The alignment to claim for the object of alignment `align` at `address`: less where the address
 // came from a cast of one known to be aligned less (pointer_through_cast).
@@ -6630,6 +6642,16 @@ Val field_of(Emit* e, Str address, QualType cls, u32 field, QualType type, u8 bi
     if (declared == 0 || is_unresolved(s, declared)) return fail(e, "a member with no type");
     Val v = {};
     v.text = offset_address(e, address, offset);
+    // (A member that packing puts where its type's alignment is not kept, "#pragma pack(1)", is read and written as it lies there, as clang has
+    // it: nothing in its class, or of what is in it, claims more.)
+    if (bit_width == 0 && e->why == nullptr && !is_reference(s, declared)) {
+        u32 have = address_align(e, address, layout->align);
+        while (offset != 0 && have > 1 && offset % have != 0) have /= 2;
+        u64 size = 0;
+        u32 natural = 0;
+        Why size_why = Why::None;
+        if (sema_size_align(s, canonical(s, declared) & ~kQualMask, &size, &natural, &size_why) && have < natural) e->m->under_aligned.put(address_key(e, v.text), have);
+    }
     if (is_reference(s, declared) && e->why == nullptr) {
         // The member holds the address of what it refers to.
         ensure_block(e);
@@ -11623,6 +11645,7 @@ Str pointer_add(Emit* e, Val pointer, Val index, bool negate) {
     }
     Str made = temp_name(e);
     putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(made), S(pointer.text), S(offset));
+    carry_alignment(e, pointer.text, made, size);
     return made;
 }
 

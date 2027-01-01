@@ -18781,6 +18781,7 @@ static bool range_reference_is_told_of(Sema* s, u32 decl, const Type& reference,
 static void report_returned_copy(Typer* t, u32 tok, QualType type, u32 value_node);
 
 static void check_c_offsetof(Typer* t, u32 node);
+static void check_offsetof_member(Typer* t, u32 node);
 
 namespace {
 
@@ -27068,6 +27069,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Kw k = kw_at(s, n.tok);
             if (k == Kw::builtin_offsetof) {
                 if (s->p->lang_c && !t->judging && n.first != 0) check_c_offsetof(t, node);
+                else if (!s->p->lang_c && n.first != 0 && checked_here(t)) check_offsetof_member(t, node);
                 return prvalue(type_builtin(s, Builtin::ULongLong));
             }
             if (k == Kw::noop || k == Kw::builtin_types_compatible_p) return prvalue(type_builtin(s, Builtin::Int));
@@ -42884,6 +42886,33 @@ static void check_c_offsetof(Typer* t, u32 node) {
         type = decl_type(s, member, 0);
     }
     if (bit_field) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::OffsetOfBitField);
+}
+
+// "__builtin_offsetof(A, x)" in C++ of a member that has no place in an object: a static one, a member function or an
+// enumerator. Only the first name is looked at.
+static void check_offsetof_member(Typer* t, u32 node) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    u32 at = n.tok + 2;
+    for (u32 depth = 0, steps = 0; at < p->toks.count && steps < 4096; ++at, ++steps) {
+        if (tok_is(s, at, Tok::LParen) || tok_is(s, at, Tok::LBrace) || tok_is(s, at, Tok::LSquare) || tok_is(s, at, Tok::Less)) ++depth;
+        else if (tok_is(s, at, Tok::RParen) || tok_is(s, at, Tok::RBrace) || tok_is(s, at, Tok::RSquare) || tok_is(s, at, Tok::Greater)) --depth;
+        else if (depth == 0 && tok_is(s, at, Tok::Comma)) break;
+    }
+    ++at;
+    if (at + 1 >= p->toks.count || tok_at(s, at).kind != Tok::Identifier || !(tok_is(s, at + 1, Tok::RParen) || tok_is(s, at + 1, Tok::Period) || tok_is(s, at + 1, Tok::LSquare))) return;
+    const QualType type = node_type(t, n.first);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record || !class_defined(s, c.a, c.d)) return;
+    u32 found = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    if (lookup_in_class(s, c.a, c.d, tok_at(s, at).ident, &found, &inst, &why, 0) == Found::No || found == 0) return;
+    const DeclKind kind = p->decls.data[found].kind;
+    const bool static_member = kind == DeclKind::Var && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class;
+    if (static_member || kind == DeclKind::Enumerator || kind == DeclKind::Function) sema_report(s, at, DiagSeverity::Error, DiagCode::NoMember);
 }
 
 // The value `value` written for the member `member`. False where the braces do not tell which member the next value is for.

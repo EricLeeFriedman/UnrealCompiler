@@ -453,8 +453,8 @@ void take_tokens(Parser* p, u32 from) {
                     if (t.reserved == static_cast<u8>(Kw::char8_t_)) {
                         if (!has_char8_t) t.reserved = 0;
                     } else {
-                    const Tok next = i + 1 < pp->out.count ? pp->out.data[i + 1].kind : Tok::Eof;
-                    if (next != Tok::Identifier && next != Tok::LBrace && next != Tok::LParen) t.reserved = 0;
+                        const Tok next = i + 1 < pp->out.count ? pp->out.data[i + 1].kind : Tok::Eof;
+                        if (next != Tok::Identifier && next != Tok::LBrace && next != Tok::LParen) t.reserved = 0;
                     }
                 }
             }

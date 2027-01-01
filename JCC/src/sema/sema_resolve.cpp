@@ -2644,6 +2644,24 @@ static bool no_element(const Sema* s, QualType type, bool element) {
     return t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef || (t.kind == TypeKind::Builtin && t.builtin == Builtin::Void) || (element && t.kind == TypeKind::Function);
 }
 
+// Whether the bound in the brackets at `open` is the first of a new-expression's type, "new T[n]", which may be 0.
+static bool bound_of_new(Sema* s, u32 open) {
+    u32 inside = 0;
+    for (u32 at = open; at-- > s->requirement;) {
+        const Tok k = tok_at(s, at).kind;
+        if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) {
+            if (k == Tok::RSquare && at + 1 == open) return false;
+            ++inside;
+        } else if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) {
+            if (inside == 0) return false;
+            --inside;
+        } else if (inside == 0 && (k == Tok::Comma || kw_at(s, at) == Kw::new_)) {
+            return k != Tok::Comma;
+        }
+    }
+    return false;
+}
+
 // Whether the bound in the brackets at `open` stands where a type that cannot be formed is an answer and no error: in the requirement being
 // judged, or, naming a parameter of its template, in the declaration of the function template that is weighed for a call, outside its body.
 static bool in_immediate_context(Sema* s, u32 open, u32 close, Env env) {
@@ -2651,7 +2669,7 @@ static bool in_immediate_context(Sema* s, u32 open, u32 close, Env env) {
     if (s->requirement != 0 && open > s->requirement) {
         u32 at = s->requirement;
         while (at < open && !tok_is(s, at, Tok::Semi)) ++at;
-        if (at == open) return true;
+        if (at == open) return !bound_of_new(s, open);
     }
     if (s->deducing == 0 || env.inst == 0 || env.of == 0) return false;
     const Decl& d = p->decls.data[env.of];

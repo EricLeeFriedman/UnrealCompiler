@@ -1741,7 +1741,6 @@ bool bind_slot(Deduction* d, int slot, const TArg& arg) {
 bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg);
 bool deduce_list(Deduction* d, const TArg* pattern, u32 np, const TArg* args, u32 na);
 bool deduce_type(Deduction* d, QualType pattern, QualType arg, u32 depth);
-bool type_is_told(Sema* s, QualType type, u32 depth);
 
 // Whether template `tmpl`'s parameter `param`, its `index`th, has a default argument on any of the template's declarations.
 static bool param_has_default(Sema* s, u32 tmpl, u32 param, u32 index) {
@@ -2946,6 +2945,8 @@ static bool arg_is_told(Sema* s, TArg arg, u32 depth) {
     }
 }
 
+}  // namespace
+
 bool type_is_told(Sema* s, QualType type, u32 depth) {
     if (type == 0 || depth > 32) return false;
     if (!is_unresolved(s, type)) return true;
@@ -2970,6 +2971,8 @@ bool type_is_told(Sema* s, QualType type, u32 depth) {
         default: return false;
     }
 }
+
+namespace {
 
 // Whether a partial specialization's arguments are all told.
 static bool spec_is_told(Sema* s, const Match& m) {
@@ -3163,7 +3166,6 @@ QualType builtin_template(Sema* s, u32 tmpl, const TArg* args, u32 count, u32 to
 }
 
 }  // namespace
-
 
 // ---- deducing a function template's arguments from a call ------------------------------------
 
@@ -6750,6 +6752,52 @@ static bool certainly_other(Sema* s, QualType x, QualType y, const Deduction& da
     return !same_by_position(s, canonical(s, x), canonical(s, y), da, db, 0);
 }
 
+// Whether the results of the functions of two templates of one scope, both of types that depend on the templates, are written apart: "ToIter<C, O>"
+// beside "ToRange<C, O>", "enable_if_t<A<T>, int>" beside "enable_if_t<B<T>, int>". Two templates then, [temp.over.link]/4, though their
+// parameters are alike. (The names of namespaces before others are passed over, and "typename".)
+static bool results_written_apart(Sema* s, u32 a_fn, u32 b_fn, const Deduction& da, const Deduction& db) {
+    const Parser* p = s->p;
+    const DeclSyntax* x = syntax_or_null(s, a_fn);
+    const DeclSyntax* y = syntax_or_null(s, b_fn);
+    if (x == nullptr || y == nullptr || da.count != db.count || p->decls.data[a_fn].scope != p->decls.data[b_fn].scope) return false;
+    if (kw_at(s, x->spec_first) == Kw::friend_ || kw_at(s, y->spec_first) == Kw::friend_ || x->spec_end - x->spec_first > 1024 ||
+        y->spec_end - y->spec_first > 1024)
+        return false;
+    const auto next = [&](u32 tok, u32 end) {
+        bool after = false;  // a namespace's name was passed over, or nothing that a "::" could belong to
+        for (; tok < end; ++tok) {
+            const Kw k = kw_at(s, tok);
+            const u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+            if (k == Kw::inline_ || k == Kw::forceinline || k == Kw::static_ || k == Kw::constexpr_ || k == Kw::extern_ || k == Kw::typename_ ||
+                k == Kw::template_ ||
+                (named != 0 && (p->decls.data[named].kind == DeclKind::Namespace || p->decls.data[named].kind == DeclKind::NamespaceAlias))) {
+                after = true;
+            } else if (tok_is(s, tok, Tok::LSquare) && tok_is(s, tok + 1, Tok::LSquare)) {
+                tok = skip_attribute(s, tok, end) - 1;
+            } else if (tok_is(s, tok, Tok::ColonColon) &&
+                       (after || (tok_at(s, tok - 1).kind != Tok::Identifier && tok_at(s, tok - 1).kind != Tok::Greater))) {
+                after = false;
+            } else {
+                break;
+            }
+        }
+        return tok;
+    };
+    u32 i = next(x->spec_first, x->spec_end);
+    u32 j = next(y->spec_first, y->spec_end);
+    for (; i < x->spec_end && j < y->spec_end; i = next(i + 1, x->spec_end), j = next(j + 1, y->spec_end)) {
+        const PpToken& one = tok_at(s, i);
+        const PpToken& other = tok_at(s, j);
+        if (one.kind != other.kind) return true;
+        if (one.kind != Tok::Identifier || one.ident == other.ident) continue;
+        bool same = false;
+        for (u32 k = 0; k < da.count && !same; ++k)
+            same = p->decls.data[da.params[k]].name == one.ident && p->decls.data[db.params[k]].name == other.ident;
+        if (!same) return true;
+    }
+    return (i < x->spec_end) != (j < y->spec_end);
+}
+
 namespace {
 
 // Whether of two partial specializations alike in their arguments certainly neither is the more constrained, and they are not one declared twice.
@@ -6815,7 +6863,7 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
     if (a_trailing != 0 &&
         !clauses_alike(s, a_trailing, clause_expression_end(s, a_trailing), da, b_trailing, clause_expression_end(s, b_trailing), db))
         return false;
-    if (at.c == 0) return !certainly_other(s, at.a, bt.a, da, db);
+    if (at.c == 0) return !certainly_other(s, at.a, bt.a, da, db) && !results_written_apart(s, a_fn, b_fn, da, db);
     // (A parameter "T&" in one and "T&&" in the other: overloads, "Forward(RemoveRef<T>&)" and
     // "Forward(RemoveRef<T>&&)", each deducible from the other.)
     for (u32 i = 0; i < at.c; ++i) {
@@ -6829,7 +6877,7 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
         if (x != y && type_is_told(s, x, 0) && type_is_told(s, y, 0) && !same_by_position(s, x, y, da, db, 0)) return false;
     }
     // (Results that certainly differ, "template <int N> int f(int)" and "template <int N> long f(int)": overloads.)
-    if (certainly_other(s, at.a, bt.a, da, db)) return false;
+    if (certainly_other(s, at.a, bt.a, da, db) || results_written_apart(s, a_fn, b_fn, da, db)) return false;
     return deducible_from(s, a, b, at.c) && deducible_from(s, b, a, at.c) && reference_qualifier_order(s, a, b, at.c) == 0;
 }
 
@@ -7566,7 +7614,7 @@ struct LambdaTemplate {
 };
 
 // `type`, of a parameter of a lambda, with `named` for the "auto" in it.
-static QualType with_auto_named(Sema* s, QualType type, QualType named, u32 depth) {
+QualType with_auto_named(Sema* s, QualType type, QualType named, u32 depth) {
     type = canonical(s, type);
     const u32 quals = qt_quals(type) & kQualMask;
     const Type t = type_of(s, type);
@@ -7574,8 +7622,12 @@ static QualType with_auto_named(Sema* s, QualType type, QualType named, u32 dept
     if (t.kind == TypeKind::Unresolved && static_cast<Why>(t.a) == Why::Auto) return named | quals;
     if (!is_unresolved(s, type)) return type;
     const bool refers = t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef;
-    if (t.kind != TypeKind::Pointer && t.kind != TypeKind::PackExpansion && t.kind != TypeKind::MemberPointer && !refers) return type;
+    const bool inner = t.kind == TypeKind::Pointer || t.kind == TypeKind::PackExpansion || t.kind == TypeKind::MemberPointer ||
+                       t.kind == TypeKind::Array || t.kind == TypeKind::Function;
+    if (!inner && !refers) return type;
     const QualType to = with_auto_named(s, t.a, named, depth + 1);
+    if (t.kind == TypeKind::Array) return type_array(s, to, t.b, (t.flags & kTypeIncomplete) != 0);
+    if (t.kind == TypeKind::Function) return type_function(s, to, s->type_lists.data + t.b, t.c, static_cast<u16>(t.flags & ~kTypeUnresolvedPart));
     if (refers) return type_reference(s, to, t.kind == TypeKind::RValueRef);
     if (t.kind == TypeKind::PackExpansion) return type_pack_expansion(s, to);
     return (t.kind == TypeKind::Pointer ? type_pointer(s, to) : type_member_pointer(s, to, t.b)) | quals;

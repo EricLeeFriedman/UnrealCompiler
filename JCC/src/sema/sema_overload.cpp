@@ -8798,8 +8798,8 @@ int called_functions_order(Sema* s, const Expr& object, const Expr* args, u32 ar
         if (takes != 0) {
             c.conv[0] = convert_argument(s, object, s->type_lists.data[ft.b]);
         } else {
-            c.conv[0] = conv_of(Rank::Exact);
-            c.conv[0].is_ref = true;
+            c.conv[0] = conv_of(of[i]->by_pointer ? Rank::User : Rank::Exact);
+            c.conv[0].is_ref = !of[i]->by_pointer;
             c.conv[0].implicit_object = true;
             c.conv[0].ref_quals = static_cast<u8>(of[i]->object_quals);
         }

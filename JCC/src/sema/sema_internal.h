@@ -265,6 +265,8 @@ int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u3
 // The same of the call operators of two generic lambdas, their closures `a` and `b`; of two alike, the more constrained.
 int lambda_template_order(Sema* s, QualType a, QualType b, u32 argc);
 void lambda_clauses(Sema* s, u32 lambda, u32* out);
+// `type`, of a parameter of a lambda, with `named` for the "auto" in it.
+QualType with_auto_named(Sema* s, QualType type, QualType named, u32 depth);
 // Which of the function templates `a` and `b` is the more specialized where a function's address is taken: by the whole types of their
 // functions, what they return too, [temp.deduct.partial]/3, and then by their constraints. -1 for `a`, 1 for `b`, 0 where neither is.
 int function_address_order(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
@@ -1318,6 +1320,7 @@ bool class_arguments_not_deducible_from_nothing(Sema* s, u32 tmpl);
 // of type `given`), as a function template's are: into `slots`, which keep what other
 // parameters told. False if they do not fit.
 bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr* arg, QualType given, TArg* slots);
+bool type_is_told(Sema* s, QualType type, u32 depth);
 // Whether a list in braces given to a parameter of type `param` that names what is to be deduced certainly deduces nothing.
 bool list_refused(Sema* s, QualType param, const Expr& list);
 
@@ -1993,6 +1996,7 @@ struct CalledFunction {
     u32 index;          // its place among those looked at
     u32 object_quals;   // those of the object it takes
     bool takes_object;  // as its first parameter, "[](this auto&& self)"
+    bool by_pointer;    // called through the pointer to a function its lambda converts to
     bool generic;
 };
 UC_ASSERT_PLAIN_DATA(CalledFunction);

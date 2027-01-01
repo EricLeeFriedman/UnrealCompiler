@@ -45371,7 +45371,8 @@ static void check_names_declared(Sema* s) {
         const bool after_template = kw_at(s, t - 1) == Kw::template_;
         const u32 before = after_template ? t - 2 : t - 1;
         if (tok_is(s, before, Tok::Period) || tok_is(s, before, Tok::Arrow) || is_label(s, t) || kw_at(s, before) == Kw::goto_) continue;
-        const bool call = tok_is(s, t + 1, Tok::LParen) || tok_is(s, t + 1, Tok::Less);
+        // ("InA < IntB ? -1 : 1" is no template-id where no ">" closes it: no function is looked for by such a name.)
+        const bool call = tok_is(s, t + 1, Tok::LParen) || (tok_is(s, t + 1, Tok::Less) && skip_template_args(s, t + 1) != 0);
         if (p->lang_c && call) continue;  // (declared by the call, or reported as a call)
         DiagCode code = DiagCode::UndeclaredIdentifier;
         if (tok_is(s, before, Tok::ColonColon)) {

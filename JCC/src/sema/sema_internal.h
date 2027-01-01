@@ -93,6 +93,9 @@ bool says_packed(Sema* s, u32 def);
 bool says_trivial_abi(const Sema* s, u32 def);
 const RecordLayout* vbptr_maker(Sema* s, const RecordLayout* layout);
 bool vbptr_maker_place(Sema* s, QualType cls, u32* at);
+enum : u32 { kMaxVbases = 128 };  // the virtual bases of one class that are followed
+bool collect_vbases(Sema* s, const RecordLayout* layout, const RecordLayout** out, u32* count, u32 cap, u32 depth);
+bool vbtable_index(Sema* s, const RecordLayout* layout, const RecordLayout* vbase, u32* index, u32 depth);
 QualType member_class_type(Sema* s, u32 cls, u32 inst);
 // Class `decl` of instance `inst` as types name it: its first declaration, "template <class T>
 // struct TVector2;" before the definition a member is in, and a class template's own class

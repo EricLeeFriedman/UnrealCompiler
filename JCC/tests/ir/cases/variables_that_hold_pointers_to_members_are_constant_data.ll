@@ -15,20 +15,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?tp@@3QBUMP@@B" = internal constant <{ [8 x i8], ptr, [24 x i8], ptr }> <{ [8 x i8] c"\08\00\00\00\00\00\00\00", ptr @"?get@M@@QEBAHXZ", [24 x i8] c"\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\00\0C\00\00\00\00\00\00\00", ptr @"??_9M@@$BA@AA" }>, align 16
 
-define internal void @"global.init.0"() {
-L0:
-  %t0 = insertvalue { ptr, i32 } zeroinitializer, ptr @"?fb@B1@@QEBAHXZ", 0
-  %t1 = extractvalue { ptr, i32 } %t0, 0
-  %t2 = extractvalue { ptr, i32 } %t0, 1
-  %t3 = add i32 %t2, 4
-  %t4 = insertvalue { ptr, i32 } %t0, i32 %t3, 1
-  %t5 = icmp eq ptr %t1, null
-  %t6 = select i1 %t5, { ptr, i32 } zeroinitializer, { ptr, i32 } %t4
-  store { ptr, i32 } %t6, ptr @"?gmi@@3P8MI@@EBAHXZEQ1@", align 8
-  ret void
-}
-
-@"?gmi@@3P8MI@@EBAHXZEQ1@" = internal global [16 x i8] zeroinitializer, align 8
+@"?gmi@@3P8MI@@EBAHXZEQ1@" = internal global <{ ptr, [8 x i8] }> <{ ptr @"?fb@B1@@QEBAHXZ", [8 x i8] c"\04\00\00\00\00\00\00\00" }>, align 8
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
@@ -265,14 +252,6 @@ L0:
 }
 
 $"?v@D@@UEBAHXZ" = comdat any
-
-define internal void @"global.init.ordered"() {
-L0:
-  call void @"global.init.0"()
-  ret void
-}
-
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
 $"??_9M@@$BA@AA" = comdat any
 

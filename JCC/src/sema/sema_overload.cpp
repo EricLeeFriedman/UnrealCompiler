@@ -4397,6 +4397,7 @@ struct Set {
     u32 using_depth;   // how many using-declarations deep the declarations being added are
     Entity using_class;  // while using_depth is not 0: the class the outermost one is in, if in a class
     u32 before;        // a token: what is declared from it on is not found by unqualified lookup; 0 for no limit
+    u32 until;         // with `before`: up to where the names of namespaces are found, parse_names_until of it
     u32 directives_at; // an operator's token, where `before` is 0: the using-directives of blocks open there count
     bool shifted;      // the explicit object function being added is given its object as its first argument
     u8 phase;          // which declarations are added now: 0 all, 1 those before `before`, 2 those from it on
@@ -5383,7 +5384,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
         // (A friend declared further down the class whose member function the call is in: the
         // class is complete there, "GetTypeHash(*this)" before "friend uint32 GetTypeHash(const
         // FMassArchetypeSharedFragmentValues&)", so it counts as declared before.)
-        bool declared_before = d.tok < set->before || (is_friend && set->before != 0 && friend_class_encloses(s, x, set->before));
+        bool declared_before = d.tok < set->until || (is_friend && set->before != 0 && friend_class_encloses(s, x, set->before));
         if (set->phase == 1 && !declared_before) continue;
         if (set->phase == 2 && declared_before) continue;
         // (Nor, there, is one declared further down: the class is not complete in a declarator.)
@@ -6084,12 +6085,12 @@ void add_nonmember_candidates(Set* set, u32 from, u32 name, const Expr* args, u3
     // Unqualified lookup: of what is declared before the call, where that is known.
     set->phase = set->before != 0 ? 1 : 0;
     // (For an instance's calls too: only their arguments' namespaces are looked in where it is made, [temp.dep.candidate].)
-    const u32 limit = set->before;
+    const u32 limit = set->until;
     NamespaceLevels levels = {};
     // A using-declaration of the operator in the function's body: unqualified lookup finds what it
     // names in the block and goes no further, so the namespaces' own declarations are hidden.
     u32 named[8] = {};
-    u32 named_count = block_operator_usings(s, from, set->before != 0 ? set->before : set->directives_at, set->before, name, set->suffix, named, 8);
+    u32 named_count = block_operator_usings(s, from, set->before != 0 ? set->before : set->directives_at, limit, name, set->suffix, named, 8);
     // (Or of a function called by its name: all those of that block.)
     if (named_count == 0 && set->block_using != 0) {
         add_scope_candidates(set, set->block_using, 0, nullptr, args, argc, reversed, false, assoc.defs, assoc.class_count);
@@ -7466,7 +7467,7 @@ static OverloadResult operator_result(Sema* s, u32 function, u32 name, const Exp
     u32 local_count = block_directives(s, function, operator_at, local, 16);
     for (u32 i = 0; i < local_count; ++i) key = hash_u64(key ^ (u64{local[i]} << 24) ^ 0xD6E8FEB86659FD93ull);
     u32 using_named[8] = {};
-    u32 using_count = block_operator_usings(s, function, operator_at, before, name, Str{}, using_named, 8);
+    u32 using_count = block_operator_usings(s, function, operator_at, parse_names_until(p, before), name, Str{}, using_named, 8);
     for (u32 i = 0; i < using_count; ++i) key = hash_u64(key ^ (u64{using_named[i]} << 20) ^ 0x7C0F3A5B91D2E864ull);
     for (u32 i = 0; i < count; ++i) {
         u64 operand = (u64{canonical(s, operands[i].type)} << 16) | (u64{operands[i].bit_width} << 4) | (u64{operands[i].category} << 1) | u64{operands[i].is_null};
@@ -7489,6 +7490,7 @@ static OverloadResult operator_result(Sema* s, u32 function, u32 name, const Exp
     set.list.init(&s->scratch, 32);
     set.directives_at = local_count != 0 || using_count != 0 ? operator_at : 0;
     set.before = before;
+    set.until = parse_names_until(p, before);
     set.adl_all = adl_all;
     bool members_only = name == kNameOperatorCall || name == kNameOperatorSubscript || name == kNameOperatorTok + static_cast<u32>(Tok::Equal) ||
                         name == kNameOperatorTok + static_cast<u32>(Tok::Arrow);
@@ -8494,7 +8496,7 @@ u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out) {
     u32 visited[kMostNamespaces] = {};
     u32 visited_count = 0;
     u32 count = 0;
-    lookup_in_namespace(s->p, qualifier, name, name_tok, visited, &visited_count, out, &count);
+    lookup_in_namespace(s->p, qualifier, name, parse_names_until(s->p, name_tok), visited, &visited_count, out, &count);
     // (Where what the parser found is none of them, or what a using-declaration among them names: nothing known here.)
     for (u32 i = 0; i < count; ++i) {
         u32 named = out[i];
@@ -8535,7 +8537,7 @@ u32 function_chains(Sema* s, u32 decl, u32 place, u32* heads) {
         if (latest != nullptr && *latest != 0) heads[count++] = *latest;
     }
     if (place != 0 && kind != ScopeKind::Class) {
-        const u32 before = place & ~kPlaceUnqualified;
+        const u32 before = in_block ? place & ~kPlaceUnqualified : parse_names_until(p, place & ~kPlaceUnqualified);
         u32 kept = 0;
         for (u32 i = 0; i < count; ++i) {
             const u32 scope = p->decls.data[heads[i]].scope;
@@ -8672,6 +8674,7 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     set.written = written;
     set.written_count = written_count;
     set.before = s->lookup_before;
+    set.until = parse_names_until(p, set.before);
     set.adl_all = s->lookup_adl_all;
     set.contrived = contrived;
     set.block_using = s->lookup_block_using;
@@ -8747,7 +8750,7 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     if (unqualified && out.kind != Overload::Chosen && out.why == kWhyAmbiguous && set.adl_all && set.before != 0) {
         for (const Candidate& c : set.list) {
             const u32 of = c.tmpl != 0 ? c.tmpl : c.decl;
-            if ((c.state == kViable || c.state == kMaybe) && (of == 0 || s->p->decls.data[of].tok >= set.before)) s->unsure = true;
+            if ((c.state == kViable || c.state == kMaybe) && (of == 0 || s->p->decls.data[of].tok >= set.until)) s->unsure = true;
         }
     }
     if (s->unevaluated != 0 && !has_explicit_object_param(s->p, out.decl)) find_makers(s, &out, args, argc, 0);
@@ -8888,6 +8891,7 @@ OverloadResult resolve_literal_operator(Sema* s, u32 function, u32 at, Str suffi
     set.directives_at = at;
     // (A literal names what is declared before it, in a template too: nothing in it is dependent.)
     if (of_literal) set.before = at;
+    if (of_literal) set.until = parse_names_until(s->p, at);
     set.list.init(&s->scratch, 16);
     add_nonmember_candidates(&set, function, kNameLiteralOperator, args, argc, false);
     out = choose(&set);

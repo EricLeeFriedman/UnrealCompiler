@@ -3586,7 +3586,7 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
     }
     // (As written outside a template, only the guides declared before it are there.)
     const bool as_written = !p->lang_c && !t->in_template && t->body_inst == 0 && t->env.inst == 0;
-    const u32 guides_before = as_written ? name_tok : 0;
+    const u32 guides_before = as_written ? parse_names_until(p, name_tok) : 0;
     const bool copies = d.init != 0 && in.kind != NodeKind::ParenInit && in.kind != NodeKind::InitList;
     s->deducing_copy = copies;
     QualType made = deduce_class_arguments(s, template_key(s, named), owner, args, argc, name_tok, guides_before);
@@ -6321,7 +6321,10 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                     DeclKind k = p->decls.data[x].kind;
                     if (x == decl || p->decls.data[x].scope != d.scope || (k != DeclKind::Function && k != DeclKind::FunctionTemplate)) continue;
                     // (Those of a block or a namespace are seen from where they are declared on.)
-                    if (t->use_tok != 0 && p->decls.data[x].tok > t->use_tok && ((d.flags & kDeclLocal) || p->scopes.data[d.scope].kind == ScopeKind::Namespace)) continue;
+                    if (t->use_tok != 0 && p->decls.data[x].tok > t->use_tok &&
+                        ((d.flags & kDeclLocal) ||
+                         (p->scopes.data[d.scope].kind == ScopeKind::Namespace && p->decls.data[x].tok > parse_names_until(p, t->use_tok))))
+                        continue;
                     if (k == DeclKind::FunctionTemplate) return unknown();
                     QualType other = expr_decl_type(s, x, inst);
                     if (other == 0 || is_unresolved(s, other) || type_without_noexcept(s, other) != type_without_noexcept(s, type)) return unknown();
@@ -8265,10 +8268,12 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     if (named.type != 0 && named_kind == DeclKind::Function && t->s->name_from != 0) {
         u32 heads[8] = {};
         const u32 count = namespace_overload_heads(t->s, fd.scope, fd.name, heads, 8);
+        const u32 until = parse_names_until(p, n.tok);
         for (u32 i = 0; i < count && count > 1; ++i) {
             const u32 scope = p->decls.data[heads[i]].scope;
             if (scope == fd.scope) continue;
-            while (heads[i] != 0 && (p->decls.data[heads[i]].tok > n.tok || p->decls.data[heads[i]].scope != scope)) heads[i] = p->decls.data[heads[i]].prev_named;
+            while (heads[i] != 0 && (p->decls.data[heads[i]].tok > until || p->decls.data[heads[i]].scope != scope))
+                heads[i] = p->decls.data[heads[i]].prev_named;
             if (heads[i] == 0) continue;
             const Decl& other = p->decls.data[heads[i]];
             if (other.kind == DeclKind::FunctionTemplate) return unknown();
@@ -21456,7 +21461,7 @@ static bool names_no_one_function(Sema* s, u32 init) {
         return kind == DeclKind::FunctionTemplate || (kind == DeclKind::Function && !using_member_function(s, &one, &inst));
     }
     if (f.kind != DeclKind::UsingDecl && (f.kind != DeclKind::Function || (f.flags & (kDeclTemplated | kDeclLocal)))) return false;
-    if (f.kind == DeclKind::Function && several_functions(s, named.ref, named.tok)) return true;
+    if (f.kind == DeclKind::Function && several_functions(s, named.ref, parse_names_until(s->p, named.tok))) return true;
     if (home == ScopeKind::Class) return brought_functions_differ(s, named.ref, 0);
     // (And those a using-directive or a using-declaration brings.)
     u32 fns[8] = {};
@@ -44764,7 +44769,7 @@ static void check_decltype_of_overloads(Sema* s, u32 decl) {
     while (first > x->spec_first + 2 && tok_is(s, first - 1, Tok::ColonColon) && tok_at(s, first - 2).kind == Tok::Identifier) first -= 2;
     if (first < x->spec_first + 2 || !tok_is(s, first - 1, Tok::LParen) || kw_at(s, first - 2) != Kw::decltype_ || name >= p->tok_ref.count) return;
     const u32 ref = p->tok_ref.data[name];
-    if (ref == 0 || p->decls.data[ref].kind != DeclKind::Function || !several_functions(s, ref, name)) return;
+    if (ref == 0 || p->decls.data[ref].kind != DeclKind::Function || !several_functions(s, ref, parse_names_until(s->p, name))) return;
     // (An "enable_if" may leave one of them.)
     for (u32 other = ref, steps = 0; other != 0 && steps < 256; other = p->decls.data[other].prev_named, ++steps) {
         if (limited_by_enable_if(s, other)) return;

@@ -384,7 +384,7 @@ struct DeferredParse {
     u32 scope;   // the scope to parse it in
     u32 parent;  // the declaration its declarations are written inside
     u32 kind;    // one of the above
-    u32 end;     // of a kDeferredInit or kDeferredLambda: the token past it
+    u32 end;     // of a kDeferredInit or kDeferredLambda, and of a body in Parser::at_end: the token past it
 };
 UC_ASSERT_PLAIN_DATA(DeferredParse);
 
@@ -589,6 +589,7 @@ struct Parser {
     Array<NameScopes> name_scopes;  // by name: the scopes it is declared in (lookup_local's quick no)
     HashMap<u32, u32> template_names;  // identifiers declared as a template anywhere
     Array<DeferredParse> deferred;
+    Array<DeferredParse> at_end;    // with templates_at_end, the bodies read once the file is: of kind kDeferredBody
     Array<TemplateHead> heads;      // template heads of the declarations being parsed
     u32 head_first;                 // the ones not yet claimed by a declaration:
     u32 head_count;                 //   heads[head_first .. head_first + head_count)
@@ -614,6 +615,7 @@ struct Parser {
     Array<UnfoundName> unfound_names;  // (not one that a base which depends on a template's parameters may have; may hold one twice)
     Array<UnfoundName> late_defaults;  // names that nothing declared yet in the default of a template's type parameter, "template <class T = B>":
                                        //   Microsoft's extension, a type declared further on (parse_translation_unit_tokens finds it)
+    u32 at_end_from;                   // those of `at_end` before it were read already, with the prefix they are in
     u32 late_from;                     // those before it were looked for already, with the prefix they are in
     bool in_type_default;              // such a default is being parsed
     u32 auto_declaring;  // 0, or the 'auto' variable whose initializer is being read
@@ -709,6 +711,7 @@ struct Parser {
     bool lang_c;        // the translation unit is C (PpOptions::lang_c)
     bool c23;           // C, and __STDC_VERSION__ is C23's or later: its keywords are on
     bool before_cxx20;  // C++17 or earlier: no operator is rewritten to another, [over.match.oper]/3
+    bool templates_at_end;  // the bodies of templates are read at the end of the file, and find what is declared after them: clang-cl before C++20
     bool cxx23;         // C++23 or later: what a range-based for's range is made from lives as long as the loop, [class.temporary]/7
     bool cxx26;         // C++26: fold expressions over constraints are ordered by what they repeat, [temp.constr.order]/2
     u32 class_depth;    // classes being defined around the current token
@@ -804,6 +807,9 @@ u32 parse_token_error_loc(const Parser* p, u32 tok);  // (the same, as a locatio
 // Where token `tok` is written; for one of a macro's expansion where the use of the macro ends, which is where __LINE__ and
 // __builtin_LINE() have it.
 u32 parse_token_use_end(const Parser* p, u32 tok);
+// Up to which token a namespace's names are found by what is written at `tok`: `tok`, or the end of the file in the body of a template
+// that is read there (Parser::templates_at_end).
+u32 parse_names_until(const Parser* p, u32 tok);
 // Whether the name `at`, looked up again when the whole file is read, is declared nowhere it is looked for, or only further on in a
 // namespace; and is not maybe in a base that is not known.
 bool parse_name_still_unfound(Parser* p, const UnfoundName& at);

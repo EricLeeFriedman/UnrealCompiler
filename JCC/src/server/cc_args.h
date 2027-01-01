@@ -44,6 +44,7 @@ struct CcCompile {
     bool no_optimize;  // the last /O flag is /Od
     bool function_sections;  // /Gy, which /O1 and /O2 turn on
     bool data_sections;      // /Gw
+    u8 templates;            // PpOptions::templates
     bool lang_c;  // a C compile: a .c file (not /TP), or /TC
     bool show_includes;  // /showIncludes: what was read is listed on standard output too
 };

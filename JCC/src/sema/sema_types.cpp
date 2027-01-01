@@ -1256,6 +1256,7 @@ bool sema_name_out_of_reach(Sema* s, u32 ident, u32 from) {
 
 bool sema_name_declared_only_after(Sema* s, u32 ident, u32 tok) {
     if (s->p->module_unit != 0) return false;
+    tok = parse_names_until(s->p, tok);
     bool before = false;
     if (!s->declared_names_built && declared_at_sight(s->p, ident, tok, &before) != 0 && before) return false;
     name_tables_begin(s);

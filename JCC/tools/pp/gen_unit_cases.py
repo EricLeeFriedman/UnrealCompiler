@@ -17,6 +17,8 @@ import subprocess
 import sys
 import tempfile
 
+from unit_cases import c_string, write_text
+
 HERE = os.path.dirname(os.path.abspath(__file__))
 SOURCE_DATE_EPOCH = "1767225600"  # must agree with the date and time test_pp.cpp passes
 
@@ -48,26 +50,6 @@ def parse_cases(text):
     return cases
 
 
-def c_string(text):
-    out = []
-    for ch in text:
-        if ch == "\\":
-            out.append("\\\\")
-        elif ch == '"':
-            out.append('\\"')
-        elif ch == "\n":
-            out.append("\\" + "n")
-        elif ch == "\t":
-            out.append("\\" + "t")
-        elif ch == "?":
-            out.append("\\" + "?")  # never a trigraph
-        elif 32 <= ord(ch) < 127:
-            out.append(ch)
-        else:
-            sys.exit(f"cases.txt holds a character outside printable ASCII: {ch!r}")
-    return '"' + "".join(out) + '"'
-
-
 def main():
     parser = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     parser.add_argument("--jcc-preprocess", "--pp-dump", required=True)
@@ -88,8 +70,7 @@ def main():
             for path, text in case["files"]:
                 full = os.path.join(folder, *path.split("/"))
                 os.makedirs(os.path.dirname(full), exist_ok=True)
-                with open(full, "w", encoding="utf-8", newline="\n") as f:
-                    f.write(text)
+                write_text(full, text)
             command = [args.clang, "-std:c++20", "-I", "inc", "-imsvc", "sys", "-E", "-EP", "-w", "-Wno-invalid-token-paste", "main.cpp"]
             if case["forced"]:
                 command += ["-FI" + case["forced"]]

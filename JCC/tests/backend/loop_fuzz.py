@@ -8,13 +8,12 @@ counter or an address that goes up or down to a limit. Each is called with array
 bytes, and for every number of rounds from none to more than two of the vectors' loop. All memory is added up after
 each call. What LLVM makes of it without optimizing is what is right; ours is compared as it is, and with one pass less.
 """
-import argparse
-import concurrent.futures
 import os
 import random
 import subprocess
 import sys
-import time
+
+import seeds
 
 TARGET = "--target=x86_64-pc-windows-msvc"
 PASSES = "ipfrlbudtjhwsacmkvqne"  # (docs/backend/optimizer.md)
@@ -194,27 +193,11 @@ def check(args, seed):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("backend")
-    p.add_argument("objrun")
-    p.add_argument("--seeds", type=int, nargs=2, default=(1, 301), metavar=("A", "B"))
-    p.add_argument("--seconds", type=float, default=0, help="go on past B for so long")
-    p.add_argument("-j", type=int, default=os.cpu_count())
-    p.add_argument("--clang", default="clang")
-    p.add_argument("--work", default="loop-fuzz-work")
+    p = seeds.options(__doc__, 301, "loop-fuzz-work")
     p.add_argument("--keep", action="store_true", help="keep the programs that were the same too")
     args = p.parse_args()
     os.makedirs(args.work, exist_ok=True)
-    counts, seed, end, deadline = {}, args.seeds[0], args.seeds[1], time.monotonic() + args.seconds
-    with concurrent.futures.ThreadPoolExecutor(args.j) as pool:
-        while seed < end or time.monotonic() < deadline:
-            some = range(seed, seed + 8 * args.j if args.seconds else min(end, seed + 8 * args.j))
-            for s, (verdict, why) in zip(some, pool.map(lambda s: check(args, s), some)):
-                counts[verdict] = counts.get(verdict, 0) + 1
-                if verdict != "same":
-                    print(f"seed {s}: {verdict}: {why}".rstrip(), flush=True)
-            seed = some.stop
-    print(f"seeds {args.seeds[0]} to {seed - 1}: " + ", ".join(f"{n} {v}" for v, n in sorted(counts.items())))
+    counts = seeds.run(args, check)
     return 1 if set(counts) - {"same"} else 0
 
 

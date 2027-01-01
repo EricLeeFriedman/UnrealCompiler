@@ -1,0 +1,41 @@
+// "co_await [&](auto* frame) {...}" whose await_transform keeps the closure in the awaiter it returns.
+namespace std {
+template <class R, class... A> struct coroutine_traits { using promise_type = typename R::promise_type; };
+template <class P = void> struct coroutine_handle { void* p; static coroutine_handle from_address(void* a) noexcept { return {a}; } static coroutine_handle from_promise(P& pr) noexcept { return {__builtin_coro_promise(&pr, alignof(P), true)}; } P& promise() const { return *static_cast<P*>(__builtin_coro_promise(p, alignof(P), false)); } void destroy() { __builtin_coro_destroy(p); } constexpr operator coroutine_handle<void>() const noexcept; };
+template <> struct coroutine_handle<void> { void* p; static coroutine_handle from_address(void* a) noexcept { return {a}; } };
+template <class P> constexpr coroutine_handle<P>::operator coroutine_handle<void>() const noexcept { return {p}; }
+struct suspend_never { bool await_ready() const noexcept { return true; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+struct suspend_always { bool await_ready() const noexcept { return false; } void await_suspend(coroutine_handle<>) const noexcept {} void await_resume() const noexcept {} };
+}
+struct Exec { int v; Exec(int v) : v(v) {} Exec(const Exec& o) : v(o.v) {} };
+template <class T> T&& dv();
+template <class Sig> struct result_of; template <class F, class A> struct result_of<F(A)> { using type = decltype(dv<F>()(dv<A>())); };
+template <bool B, class T = void> struct en {}; template <class T> struct en<true, T> { using type = T; };
+struct Thread {};
+struct Frame { int n = 0; };
+struct Task {
+    struct promise_type {
+        Task get_return_object() { return {std::coroutine_handle<promise_type>::from_promise(*this)}; }
+        std::suspend_never initial_suspend() noexcept { return {}; }
+        std::suspend_always final_suspend() noexcept { return {}; }
+        void return_void() {}
+        void unhandled_exception() {}
+        Frame fr;
+        template <class Function> auto await_transform(Function f, typename en<__is_convertible_to(typename result_of<Function(Frame*)>::type, Thread*)>::type* = nullptr) {
+            struct result {
+                Function function_; Frame* this_;
+                bool await_ready() const noexcept { return false; }
+                void await_suspend(std::coroutine_handle<void>) noexcept { function_(this_); }
+                void await_resume() const noexcept {}
+            };
+            return result{static_cast<Function&&>(f), &fr};
+        }
+    };
+    std::coroutine_handle<promise_type> h;
+};
+template <class Init, class... Args> Thread* do_init(Frame* f, Init& i, int u, Args&... a) { i(f, a...); return nullptr; }
+template <class Initiation, class... InitArgs> Task initiate(Initiation initiation, int u, InitArgs... args) {
+    co_await [&](auto* frame) { return do_init(frame, initiation, u, args...); };
+}
+int total = 0;
+int run() { auto t = initiate([](Frame* f, int x) { total += x; }, 0, 42); t.h.destroy(); return total; }

@@ -1,0 +1,21 @@
+// As many arguments, calls in calls and bases of bases as clang takes: more than 16 arguments, a recursion 511 deep, a tuple of 20 elements.
+template<int N> inline constexpr int constant = N;
+template<class... T> constexpr int sum(const T&... t) { int r = 7; ((r = (r * 3 + static_cast<int>(t)) & 0xffff), ...); return r; }
+constexpr int down(int n) { return n == 0 ? 0 : 1 + down(n - 1); }
+template<class... T> struct Tuple { constexpr int total() const { return 0; } };
+template<class H, class... T> struct Tuple<H, T...> : Tuple<T...> {
+    H head;
+    constexpr Tuple(H h, T... t) : Tuple<T...>(t...), head(h) {}
+    constexpr int total() const { return head + 2 * static_cast<const Tuple<T...>&>(*this).total(); }
+};
+struct Root { int v = 3; };
+template<int I> struct Deep : Deep<I - 1> {};
+template<> struct Deep<0> : Root {};
+constexpr int deep() { Deep<17> d; return static_cast<const Root&>(d).v; }
+enum class Color { red, green, blue };
+constexpr int named(Color c) { using enum Color; return c == green ? 1 : c == blue ? 2 : 0; }
+int run() {
+    return constant<sum(1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19, 20)> + constant<down(511)> +
+           constant<(Tuple<int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int, int>(0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15, 16, 17, 18, 19).total() & 0xffff)> +
+           constant<deep()> * 100 + constant<named(Color::blue)> * 1000;
+}

@@ -1111,6 +1111,12 @@ static void check_qualifier_enclosed(Parser* p, u32 qualifier) {
     for (u32 steps = 0; around != 0 && steps < 64; ++steps, around = p->scopes.data[around].parent) {
         if (around == scope) return;
     }
+    // ("namespace N { inline namespace v { template <> int N::f<char>(char) { ... } } }" of v's f: N's names are those of v too.)
+    for (u32 inner = scope; inner != 0 && p->scopes.data[inner].kind == ScopeKind::Namespace; inner = p->scopes.data[inner].parent) {
+        if (inner == qualifier) return;
+        const u32 owner = p->scopes.data[inner].owner;
+        if (owner == 0 || !(p->decls.data[owner].flags & kDeclInline)) break;
+    }
     fail(p, "a member is defined in a namespace that does not enclose it");  // (and read on)
 }
 
@@ -3629,6 +3635,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
         }
         if (!named) break;
         const PpToken& after = p->toks.data[end];
+        // ("Clock::time_point const before": only a declaration goes on so, whatever the qualified name is found to be.)
+        const bool east = (n.flags & kNameQualified) && (kw_of(after) == Kw::const_ || kw_of(after) == Kw::volatile_);
         bool is_type = false;
         bool guessed = false;
         // A constructor's name is its declarator, not a type.
@@ -3664,7 +3672,7 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     is_type = true;
                     // A dependent name that is called is a constructor-like declarator only
                     // in a class; elsewhere what follows decides nothing more.
-                } else if (is_ident(after) || (after_specifier && (after.kind == Tok::Amp || after.kind == Tok::AmpAmp || after.kind == Tok::Star)) ||
+                } else if (is_ident(after) || east || (after_specifier && (after.kind == Tok::Amp || after.kind == Tok::AmpAmp || after.kind == Tok::Star)) ||
                            (ctx == DeclCtx::Block && !(n.flags & kNameQualified) && undeclared_type_of_pointer(p, n.name_tok))) {
                     // (A name from a base that is a template's specialization: "const P& c"
                     // with P a member of the base's own base, and "P* c = x;".)
@@ -3675,7 +3683,7 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
             case NameKind::Unknown:
                 // (C89's implicit int: after "register" or "const" an unknown name is the declarator, "f(register m)".)
                 if (p->lang_c && ctx == DeclCtx::Param && !ds->has_type && p->pos > ds->first_tok && (after.kind == Tok::Comma || after.kind == Tok::RParen)) break;
-                if (is_ident(after) || kw_of(after) == Kw::operator_) {
+                if (is_ident(after) || east || kw_of(after) == Kw::operator_) {
                     is_type = true;
                     guessed = true;
                 } else if (ctx == DeclCtx::Param && (after.kind == Tok::Star || after.kind == Tok::Amp || after.kind == Tok::AmpAmp ||

@@ -9380,6 +9380,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     u32 list_any_alone = 0;       // the same, of any element type, known or not
     QualType any_element = 0;     // the element type every constructor from a list takes, or kAnyElements if they differ
     const QualType kAnyElements = ~QualType{0};
+    bool own_template = false;  // the class's own constructor template
     bool default_ctor = false;  // one that takes no arguments, or a template that may
     bool default_told = false;  // one that certainly does
     bool template_lists = false;  // a constructor template from "std::initializer_list<E>", E deduced
@@ -9392,6 +9393,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         if (d.scope != scope) continue;
         if (++steps > 256) return out;
         any_declared = true;
+        own_template = own_template || d.kind == DeclKind::FunctionTemplate;
         if (d.kind != DeclKind::Function) {
             u32 taken = 0;
             bool rest = false;
@@ -9450,6 +9452,14 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     // A using-declaration that inherits a base's constructors: they are candidates too, and the
     // ones that base inherits in the same way.
     bool inherits = inherits_constructors(s, def);
+    // (A lambda's closure has only the copy and move it was given: beside a constructor template of
+    // the class's own they are not looked at, folly's "inheritable_inherit_<F>".)
+    if (inherits && own_template) {
+        const BaseSpec* own = nullptr;
+        u32 own_count = 0;
+        Why told = Why::None;
+        if (class_bases(s, def, env, &own, &own_count, &told) && own_count == 1 && own[0].decl == 0) inherits = false;
+    }
     InheritedBase bases[kMaxInheritedBases];  // plain-data-ok: inherited_bases fills `levels`
     u32 levels = 0;
     if (inherits) {

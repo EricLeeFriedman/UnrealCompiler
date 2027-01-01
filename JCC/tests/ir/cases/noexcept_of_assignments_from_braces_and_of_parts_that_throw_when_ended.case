@@ -1,0 +1,66 @@
+// "noexcept" of assignments of what is made on the way, of classes whose parts may throw when they are ended, and of "b ? c : d" copied.
+template <class T> T&& made() noexcept;
+struct Loud {
+    int v;
+    Loud(int) noexcept;
+    Loud() noexcept;
+    Loud(const Loud&) noexcept;
+    Loud& operator=(const Loud&) noexcept;
+    ~Loud() noexcept(false);
+};
+struct Holds {
+    Loud part;
+    Holds() = default;
+    Holds(const Holds&) = default;
+    ~Holds() noexcept;
+};
+struct Given {
+    int v;
+    Given() noexcept;
+    Given(int) noexcept;
+    Given(long long);
+    Given(const Given&) = default;
+    Given& operator=(const Given&) = default;
+    Given& operator=(Given&&) = default;
+};
+struct Assigns {
+    Assigns& operator=(const Assigns&);
+};
+struct HoldsAssigns {
+    Assigns part;
+    HoldsAssigns(int) noexcept;
+    HoldsAssigns(const HoldsAssigns&) = default;
+    HoldsAssigns& operator=(const HoldsAssigns&) = default;
+};
+struct Moves {
+    Moves(const Moves&) noexcept;
+    Moves(Moves&&);
+};
+// (Asked of the part first and of the whole first: neither answer stands for the other.)
+struct PartFirst { ~PartFirst() noexcept(false); PartFirst() noexcept; };
+struct WholeSecond { PartFirst part; ~WholeSecond() noexcept; WholeSecond() = default; };
+struct PartSecond { ~PartSecond() noexcept(false); PartSecond() noexcept; };
+struct WholeFirst { PartSecond part; ~WholeFirst() noexcept; WholeFirst() = default; };
+int asked() {
+    return __is_nothrow_constructible(PartFirst) * 8 + __is_nothrow_constructible(WholeSecond) * 4 + __is_nothrow_constructible(WholeFirst) * 2 +
+           __is_nothrow_constructible(PartSecond);
+}
+int run() {
+    int n = 0;
+    auto add = [&](bool b) { n = n * 2 + b; };
+    add(noexcept(made<Loud&>() = {1}));
+    add(noexcept(made<Loud&>() = made<Loud&>()));
+    add(noexcept(Holds()));
+    add(noexcept(Holds{}));
+    add(noexcept(Holds(made<const Holds&>())));
+    add(noexcept(Loud()));
+    add(noexcept(made<Given&>() = 1));
+    add(noexcept(made<Given&>() = 1LL));
+    add(noexcept(made<Given&>() = {1}));
+    add(noexcept(made<Given&>() = {}));
+    add(noexcept(made<HoldsAssigns&>() = 1));
+    add(noexcept(made<HoldsAssigns&>() = {1}));
+    add(noexcept(made<bool&>() ? made<const Moves&>() : made<Moves>()));
+    add(noexcept(Moves(made<bool&>() ? made<Moves>() : made<Moves>())));
+    return n * 16 + asked();
+}

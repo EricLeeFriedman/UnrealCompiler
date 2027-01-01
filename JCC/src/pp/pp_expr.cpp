@@ -135,7 +135,10 @@ u64 read_char(const char* text, u32 length, u32* at) {
             case 'b': value = 8; break;
             case 'f': value = 12; break;
             case 'v': value = 11; break;
-            case 'e': value = 27; break;
+            case 'e':
+            case 'E':
+                value = 27;
+                break;
             case 'x': {
                 value = 0;
                 while (i < length && digit_value(text[i]) < 16) value = value * 16 + static_cast<u64>(digit_value(text[i++]));

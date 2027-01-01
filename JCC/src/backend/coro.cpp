@@ -1016,7 +1016,7 @@ void put_begin(Coro* c) {
 }
 
 // A call of await_suspend, through the function the frontend wrote for it.
-Operand put_await(Coro* c, u32 i, u8 call, bool* ended) {
+void put_await(Coro* c, u32 i, u8 call, bool* ended) {
     const CallArg* args = call_args(c, i);
     const CallWords* words = call_words(c, i);
     bool invoke = c->insts[i].op == OP_INVOKE;
@@ -1045,7 +1045,7 @@ Operand put_await(Coro* c, u32 i, u8 call, bool* ended) {
         if (call != CC_AWAIT_HANDLE && !spilled) {
             c->patches.push(Patch{&copy->normal, words->normal, true});
             *ended = true;
-            return made;
+            return;
         }
         copy->normal = cur_block(c) + 1;
         open_block(c);
@@ -1059,7 +1059,7 @@ Operand put_await(Coro* c, u32 i, u8 call, bool* ended) {
         if (tail) {
             put_return(c);
             *ended = true;
-            return made;
+            return;
         }
     }
     if (invoke) {
@@ -1067,7 +1067,6 @@ Operand put_await(Coro* c, u32 i, u8 call, bool* ended) {
         put_branch(c, words->normal);
         *ended = true;
     }
-    return made;
 }
 
 // Lowers an llvm.coro.* call. `ended` is set when that ended the block.

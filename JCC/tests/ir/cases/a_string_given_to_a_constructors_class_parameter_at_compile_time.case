@@ -1,0 +1,12 @@
+// A string or a pointer given to a constructor's parameter of class type, evaluated at compile time: the object that class's
+// converting constructor makes of it (entt::hashed_string's const_wrapper). A false static_assert of it was passed over.
+struct Wrapper { constexpr Wrapper(const char* s) : repr(s) {} const char* repr; };
+struct Hashed {
+    unsigned hash;
+    explicit constexpr Hashed(Wrapper w) : hash(2166136261u) { for (; *w.repr; ++w.repr) hash = (hash ^ *w.repr) * 16777619u; }
+    constexpr operator unsigned() const { return hash; }
+};
+struct Referred { int first; constexpr Referred(const Wrapper& w) : first(w.repr[0]) {} };
+template <unsigned V> unsigned constant() { return V; }
+static_assert(Referred{"a"}.first == 'a');
+int run() { constexpr const char* p = "zz"; static_assert(Referred(p).first == 'z'); return constant<Hashed{"tag"}>() % 1000 + constant<Hashed(p)>() % 7 + Referred{"q"}.first; }

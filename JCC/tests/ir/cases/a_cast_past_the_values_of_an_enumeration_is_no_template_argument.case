@@ -1,0 +1,24 @@
+// "static_cast<E>(v)" of a value past the values of an enumeration with no type written is no constant, so the template
+// argument fails to substitute (magic_enum finds an enumeration's range so). One with a type written takes any value of it.
+template <class T, T V> struct constant {};
+template <class...> using void_t = void;
+template <class E, int V, class = void> constexpr bool fits = false;
+template <class E, int V> constexpr bool fits<E, V, void_t<constant<E, static_cast<E>(V)>>> = true;
+enum two { a0, a1 };
+enum five { f0, f5 = 5 };
+enum below { n3 = -3, p2 = 2 };
+enum none {};
+enum typed : int { t0 };
+enum class scoped { s0 };
+template <class E> constexpr int mask() {
+    return fits<E, -5> * 1 + fits<E, -4> * 2 + fits<E, -1> * 4 + fits<E, 0> * 8 + fits<E, 1> * 16 + fits<E, 2> * 32 + fits<E, 3> * 64 + fits<E, 4> * 128 + fits<E, 7> * 256 + fits<E, 8> * 512;
+}
+int run() { return mask<two>() + mask<five>() * 3 + mask<below>() * 7 + mask<none>() * 11 + mask<typed>() * 13 + mask<scoped>() * 17; }
+// The names of many values in one list, in __PRETTY_FUNCTION__.
+namespace { enum class an_enumeration_with_a_long_name { first }; }
+template <an_enumeration_with_a_long_name... V> constexpr int length() { return sizeof(__PRETTY_FUNCTION__); }
+template <int N> constexpr an_enumeration_with_a_long_name value = static_cast<an_enumeration_with_a_long_name>(N);
+#define V4(n) value<n>, value<n + 1>, value<n + 2>, value<n + 3>
+#define V16(n) V4(n), V4(n + 4), V4(n + 8), V4(n + 12)
+#define V64(n) V16(n), V16(n + 16), V16(n + 32), V16(n + 48)
+int names() { return length<V64(0), V64(64), V64(128), V64(192)>(); }

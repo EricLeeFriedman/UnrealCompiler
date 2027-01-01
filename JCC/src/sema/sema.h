@@ -1087,7 +1087,6 @@ struct Expr {
     u16 list_strings;   // bit i set: the i-th initializer, of the first 16, is a string literal, or a list with one in it (see is_string)
     u64 list_nulls;     // bit i set: the i-th initializer of `list_elems` is the literal 0 or nullptr, whose type there is int or nullptr_t
     bool list_zero;     // its only initializer is the literal 0 of a number's type: it fits any number, so it never narrows
-    bool list_literal;  // its only initializer is an integer literal, "{1}": it fits any integer type, so it never narrows to one
     u8 list_nested;     // its only initializer is itself a list in braces: how many that one has,
                         // + 1 (255 for more); 0 if it is not that
     u8 list_lists;      // every initializer is itself a list in braces: how many the shortest has,
@@ -1200,7 +1199,7 @@ struct Sema {
     Array<u32> key_of;            // by declaration: a template's key declaration, once asked for
     Array<u32> link;              // by declaration: the next declaration, or specialization, of the same template
     Array<u32> param_pos;         // by template parameter: its index in its list + 1, | (depth + 1) << 16 once known
-    u8 comma_operators;           // whether the program declares an operator, at all: 0 not looked yet, 1 no, 2 yes
+    u8 declared_operators;        // which operators the program declares, at all: 1 once looked, 2 "operator,", 4 "operator&&" or "operator||"
     u8 address_operators;         // the same of operator&
     HashMap<u64, u64> range_vars; // the variable a range-based for declares, to the statement's node: filled
     bool range_vars_filled;       //   from every such statement, the first time one is asked for
@@ -1214,6 +1213,7 @@ struct Sema {
                                         //   and its type as its `inst`
     HashMap<u64, u64> closure_told;     // the same key to size | alignment << 32 as told from the captures before the generator
                                         // laid the closure out (closure_told_size), 0 while being told and for one not told
+    HashMap<u64, u32> closure_ends_empty;  // the closures, by the same key, whose last capture of class type ends with an object of no size
     HashMap<u64, u64> closure_sizes;    // a Lambda node | instance << 32 to its closure's size | alignment << 32,
                                         //   as the generator lays the closure out (| kClosureHasObjects, | kClosureEndsObjects, | kClosureHoldsNothing)
     HashMap<u64, u32> plain_classes;    // a class definition | instance << 32 the generator has found plain
@@ -1245,7 +1245,7 @@ struct Sema {
     u32 returns_deducing_count;
     u32 reporting_lambdas[16];    // the lambdas whose "return"s are being looked at, so that none is entered again
     u32 reporting_lambda_count;
-    u32 typing_auto[16];          // the variables whose type "auto" stands for is being worked out
+    u64 typing_auto[64];          // the variables whose type "auto" stands for is being worked out, each with its instance (high half)
     u32 typing_auto_count;
     u32 typing_variables;         // initializers of constants of instances being typed, one inside another
     u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
@@ -1318,7 +1318,7 @@ struct Sema {
     Array<Entity> instantiated_here;    // the instances of class and function templates (`inst`) this translation
     bool instantiated_here_built;       //   unit explicitly instantiates, "template struct X<int>;" (`decl` that
                                         //   declaration), not extern. Filled the first time one is asked about.
-    Array<u32> extern_instances;        // the instances of class templates an "extern template struct X<int>;"
+    Array<Entity> extern_instances;     // the instances of class templates an "extern template struct X<int>;"
     bool extern_instances_built;        //   declares. Filled the first time one is asked about.
     Array<Entity> imported_members;     // the members of class template instances (`decl` the definition, `inst`)
     bool imported_members_built;        //   an explicit instantiation of the member, extern or not, declares

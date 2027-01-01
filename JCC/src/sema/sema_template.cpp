@@ -9000,7 +9000,12 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
             for (u32 k = i; k < written_count && fits == 1; ++k) {
                 TArg& element = elements[k - i];
                 element = written[k];
-                if (pack_kind == DeclKind::TemplateValueParam && written[k].reserved == kArgBraced) {
+                const TypeKind scalar = pack_type != 0 && !is_unresolved(s, pack_type) ? canonical_type(s, pack_type).kind : TypeKind::None;
+                if (pack_kind == DeclKind::TemplateValueParam && written[k].reserved == kArgBraced && (scalar == TypeKind::Builtin || scalar == TypeKind::Enum || scalar == TypeKind::Pointer)) {
+                    Why why = Why::None;
+                    fits = convert_arg(s, tmpl, parent, d.params[i], d.slots, i, written[k], &element, &why) ? 1 : 0;
+                    if (fits == 1 && element.kind == ArgKind::Dependent) fits = -1;
+                } else if (pack_kind == DeclKind::TemplateValueParam && written[k].reserved == kArgBraced) {
                     // ("f<{1}, {2}>()": each list the object of the pack's class that its constructor makes of it.)
                     const QualType record =
                         pack_type == 0 || is_unresolved(s, pack_type) ? class_param_type(s, d.params[i], pack_type, written[k], parent) : pack_type;
@@ -9014,6 +9019,7 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
                                 : variable_arg(s, tmpl, parent, d.params[i], d.slots, i, pack_type, written[k], &element, &why))
                                ? 1
                                : 0;
+                    if (fits == 1 && !object_of_address(s, d.params[i], pack_type, parent, &element)) fits = 0;
                     if (fits == 1 && element.kind == ArgKind::Dependent) fits = -1;
                 } else if (pack_kind == DeclKind::TemplateValueParam && written[k].kind == ArgKind::Value &&
                            (written[k].reserved == kArgLambda || written[k].reserved == kArgMember || written[k].reserved == kArgFunction ||
@@ -9072,6 +9078,14 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
         if (written[i].reserved == kArgBraced) {
             // A list in braces, "f<{10, 20}>()": the object of the parameter's class its constructor makes of it.
             QualType record = param_kind == DeclKind::TemplateValueParam ? value_param_type(s, tmpl, parent, d.params[i], d.slots, i) : 0;
+            const TypeKind scalar = record != 0 && !is_unresolved(s, record) ? canonical_type(s, record).kind : TypeKind::None;
+            if (scalar == TypeKind::Builtin || scalar == TypeKind::Enum || scalar == TypeKind::Pointer) {
+                // ("f<{}>()" and "f<{7}>()" for a number: 0 and that value.)
+                Why why_not = Why::None;
+                if (!convert_arg(s, tmpl, parent, d.params[i], d.slots, i, written[i], &d.slots[i], &why_not)) return 0;
+                if (d.slots[i].kind == ArgKind::Dependent) return -1;
+                continue;
+            }
             if (param_kind == DeclKind::TemplateValueParam && (record == 0 || is_unresolved(s, record))) record = class_param_type(s, d.params[i], record, written[i], parent);
             TArg made = {};
             if (!braced_object_arg(s, record, written[i], &made)) return -1;

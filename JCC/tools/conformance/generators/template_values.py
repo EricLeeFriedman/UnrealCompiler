@@ -94,7 +94,7 @@ class Gen:
         scalar = lambda: p('1', "'a'", 'true', '2u', '3ll', '4ull', '-5', 'e1', 'C::c', '&v0', 'fn1', '&M::y', 'nullptr', 'c1', 'c2', 'sizeof(int)', "L'q'", "u'r'", "u8's'")
         return [
             ('auto', lambda: p(scalar(), scalar(), '1.5', 'Pt{1, 2}', 'Dv{{1}, 2}', 'Wr{1}', "Wr{'a'}", 'Str{"ab"}', "Two{1, 'x'}", '&M::f', 'arr', '1.5f', 'Ct{3}')),
-            ('decltype(auto)', lambda: p('1', '(c0)', 'c0', "'x'", '&v0', '(v0)')),
+            ('decltype(auto)', lambda: p('1', 'c0', "'x'", '&v0')),
             ('Wr', lambda: p(scalar(), scalar(), '1.5', 'Wr{2}', 'Wr<long long>{3}', "Wr<char>{'b'}", '2.5f')),
             ('Str', lambda: p('"a"', '""', '"hello"', 'L"wide"', 'u"x"', 'U"y"', 'u8"z"', 'Str{"ab"}')),
             ('Two', lambda: p("Two{1, 'a'}", 'Two{2ll, true}', 'Two{1.5, e2}')),

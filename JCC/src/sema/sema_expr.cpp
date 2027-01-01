@@ -7209,15 +7209,15 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
     Sema* s = t->s;
     if (n.ref != 0 || (n.extra != 0 && n.extra != n.tok) || t->in_template || t->judging || s->unevaluated != 0) return false;
     if (t->body_inst != 0) {
-        // (In an instance, only a name that no declaration anywhere has, in a member of a class with a base that depends
-        // on the parameters: until the instance that base might have had it.)
+        // (In an instance, only a name that no declaration has but in some function's blocks, in a member of a class with a
+        // base that depends on the parameters: until the instance that base might have had it.)
         const PpToken& named = tok_at(s, n.tok);
         if ((s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) || s->p->lang_c || named.kind != Tok::Identifier || named.reserved != 0 ||
             tok_is(s, n.tok + 1, Tok::LParen) || tok_is(s, n.tok + 1, Tok::Less) || tok_is(s, n.tok + 1, Tok::ColonColon)) {
             return false;
         }
         const Str written = ident_text(s, named.ident);
-        return written.len != 0 && written.data[0] != '_' && !sema_name_is_declared(s, named.ident) && name_place(s, n.tok).dependent_base;
+        return written.len != 0 && written.data[0] != '_' && !sema_name_is_declared_outside_blocks(s, named.ident) && name_place(s, n.tok).dependent_base;
     }
     const PpToken& word = tok_at(s, n.tok);
     if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, n.tok + 1, Tok::Less) || tok_is(s, n.tok + 1, Tok::ColonColon)) return false;

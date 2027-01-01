@@ -8658,6 +8658,12 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
                 // int32 Lag is -10 in all 64 bits.)
                 if (sc.kind == kInt) v = value_convert(s, v, type);
                 u64 bits = sc.bits >= 64 ? v.bits : v.bits & ((1ull << sc.bits) - 1);
+                // (A null pointer to a data member is what its class makes of one, 0 or -1, and not
+                // the evaluator's: "static int A::* p = nullptr;".)
+                if (sc.kind == kInt && c.kind == TypeKind::MemberPointer) {
+                    const bool null = init == 0 || p->nodes.data[init].kind == NodeKind::Nullptr || v.bits == kNullDataMember;
+                    if (null) bits = data_member_null(s, type);
+                }
                 std::snprintf(value, 32, "%llu", static_cast<unsigned long long>(sc.kind == kBool ? (v.bits != 0 ? 1 : 0) : bits));
             }
         } else if (sc.kind == kPointer) {

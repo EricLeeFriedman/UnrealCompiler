@@ -32,6 +32,17 @@ static void refuse_using_declaration(Parser* p) {
         fail(p, "expected '=': only a declaration of an alias can stand here");
 }
 
+// "while (T(a)(b))": a condition's variable takes no value in parentheses, so what ends the condition after two groups is a call of
+// the cast, not a declaration of "a".
+static bool starts_call_of_cast(Parser* p, bool before_semi = false) {
+    if (p->lang_c) return false;
+    Mark mark = look_begin(p);
+    DeclSpec ds = {};
+    const bool result = parse_decl_specifiers(p, &ds, DeclCtx::Block) && at(p, Tok::LParen) && skip_balanced(p) && at(p, Tok::LParen) && skip_balanced(p) && (at(p, Tok::RParen) || (before_semi && at(p, Tok::Semi)));
+    look_end(p, mark);
+    return result;
+}
+
 bool parse_condition(Parser* p, bool allow_init, u32 parent, bool* has_init) {
     for (u32 part = 0; part < 2; ++part) {
         if (allow_init && part == 0 && at(p, Tok::Semi)) {
@@ -50,7 +61,7 @@ bool parse_condition(Parser* p, bool allow_init, u32 parent, bool* has_init) {
             *has_init = true;
             continue;
         }
-        if (starts_declaration(p)) {
+        if (starts_declaration(p) && !starts_call_of_cast(p)) {
             u32 tok = p->pos;
             u64 first = p->decls.count;
             ok = parse_condition_declaration(p);
@@ -122,7 +133,7 @@ bool parse_for(Parser* p) {
             refuse_using_declaration(p);
             ok = parse_declaration_statement(p);
             parts[part] = p->node;
-        } else if (starts_declaration(p) && !(part == 1 && starts_cast_before_semi(p))) {
+        } else if (starts_declaration(p) && !(part == 1 && (starts_cast_before_semi(p) || starts_call_of_cast(p, true)))) {
             u32 tok = p->pos;
             u64 first = p->decls.count;
             ok = parse_simple_declaration(p, DeclCtx::Block, kEndFor, &range);

@@ -1,0 +1,8 @@
+// decltype of a pack that a capture list makes, in a fold that is run at compile time: each element's own type.
+template<class T> inline constexpr int kind = 1; template<class T> inline constexpr int kind<T&> = 100 + kind<T>; template<class T> inline constexpr int kind<const T> = 10 + kind<T>;
+template<> inline constexpr int kind<double> = 6; template<> inline constexpr int kind<char> = 4;
+#define K(x) (kind<decltype(x)> * 1000 + kind<decltype((x))>)
+template<class... T> constexpr int g(T... p5) { return [...c12 = p5] { int r = 0; ((r = r * 3 + K(c12) + static_cast<int>(sizeof(c12)) + static_cast<int>(sizeof(decltype((c12))))), ...); return r; }(); }
+template<class... T> constexpr int h(T... p5) { return [&, ...c12 = p5]() mutable { return (K(c12) + ... + 0) * 7 + [&] { return (static_cast<int>(sizeof(decltype((c12)))) + ... + 0); }(); }(); }
+template<class T> constexpr int f(T a) { return g(a, 2.5, 'c') + h(a, 2.5, 'c', 1LL) * 13; }
+int run() { constexpr int c = f(78); return c; }

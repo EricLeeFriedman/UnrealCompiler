@@ -338,7 +338,11 @@ int explicit_in(Sema* s, u32 fn, u32 inst) {
         Value v = {};
         Why why = Why::None;
         if (condition == nullptr || *condition == 0) return -1;
-        if (!eval_truth_node(s, *condition, Env{inst, fn}, &v, &why)) return why == Why::Substitution || never_constant_node(s, *condition, Env{inst, fn}) == kNeverConstant ? -2 : -1;
+        // (Of a template, what is ill-formed with its arguments in it is a failure to substitute them: "explicit(noexcept(T()))".)
+        if (inst != 0) ++s->judged_operands;
+        const bool told = eval_truth_node(s, *condition, Env{inst, fn}, &v, &why);
+        if (inst != 0) --s->judged_operands;
+        if (!told) return why == Why::Substitution || never_constant_node(s, *condition, Env{inst, fn}) == kNeverConstant ? -2 : -1;
         return v.bits != 0 ? 1 : 0;
     }
 }
@@ -3517,6 +3521,26 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                     if (target_kind == TypeKind::Record && listed == 0) c.list_class = class_is_aggregate(s, target) && !takes_constructors_of_base(s, target) ? kListAggregate : target & ~kQualMask;
                     c.list_told = c.list_class != 0;
                     if (c.list_told) c.ref_quals = static_cast<u8>(is_ref ? target_quals : 0);
+                    return c;
+                }
+            }
+        }
+        // ("B (&&)[1]" given "{make_a()}": objects of one class, each converted to the element's as a parameter of that class is.)
+        if (arg.list_items == 0 && arg.list_count != 0 && arg.list_nested == 0 && arg.list_lists == 0 && arg.designated == 0 && target_kind == TypeKind::Array &&
+            !(type_of(s, target).flags & kTypeIncomplete) && arg.list_count <= type_of(s, target).b && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record) {
+            const QualType element = canonical(s, type_of(s, target).a) & ~kQualMask;
+            if (!is_unresolved(s, element) && canonical_type(s, element).kind == TypeKind::Record) {
+                const Conv one = convert_argument(s, list_element(s, arg), element);
+                if (one.rank == Rank::None) return one;
+                if (one.rank != Rank::Unknown && !one.list_not_judged && arg.list_count == type_of(s, target).b) {
+                    Conv c = one;
+                    c.perfect = false;
+                    c.is_ref = is_ref;
+                    c.rref = tc.kind == TypeKind::RValueRef;
+                    c.list_array_count = static_cast<u8>(min_of<u64>(type_of(s, target).b, 255));
+                    c.ref_quals = static_cast<u8>(is_ref ? target_quals : 0);
+                    c.list_element = element;
+                    c.to_initializer_list = false;
                     return c;
                 }
             }
@@ -9270,15 +9294,24 @@ static bool no_element_takes(Sema* s, Entity cls, const Expr& x) {
     return first.kind != TypeKind::None && first.kind != TypeKind::Array && expr_converts(s, x, element) == 0;
 }
 
-// Whether, of the constructors that take one list in braces, "T a({1});", each is given an object of a class that the list makes,
-// and two are given objects of different classes: no such conversion is better than another.
-static bool lists_made_two_ways(const Array<Candidate>& list) {
+// Whether, of the constructors that take one list in braces, "T a({1});", each is given an object of a class that the list makes, or what an object
+// in it is converted to, and two are given objects of different classes: no such conversion is better than another.
+static bool lists_made_two_ways(Sema* s, const Array<Candidate>& list) {
     const Candidate* one = nullptr;
     bool two = false;
     for (const Candidate& c : list) {
         const bool copies = c.implicit == kImplicitCopy || c.implicit == kImplicitMove;
-        if (c.state != kViable || c.conv_count != 1 || c.conv[0].rank != Rank::User || c.conv[0].list_class == 0 || c.conv[0].list_not_judged) return false;
+        if (c.state != kViable || c.conv_count != 1 || c.conv[0].rank != Rank::User || c.conv[0].list_not_judged) return false;
         if (!copies && (c.is_template || c.tmpl != 0 || c.implicit != kImplicitNone || c.maybe_hidden || c.decl == 0)) return false;
+        if (c.conv[0].list_class == 0) {
+            // ("T(int)" given "{x}" of an x that converts to a number.)
+            const QualType type = copies ? 0 : decl_type(s, c.decl, c.inst);
+            const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+            if (ft.kind != TypeKind::Function || ft.c == 0) return false;
+            Type param = canonical_type(s, s->type_lists.data[ft.b]);
+            if (param.kind == TypeKind::LValueRef || param.kind == TypeKind::RValueRef) param = canonical_type(s, param.a);
+            if (param.kind != TypeKind::Builtin && param.kind != TypeKind::Enum && param.kind != TypeKind::Pointer) return false;
+        }
         if (one == nullptr) one = &c;
         two = two || c.conv[0].list_class != one->conv[0].list_class;
     }
@@ -9887,7 +9920,8 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         }
     }
     out = choose(&set);
-    if (argc == 1 && args[0].is_list && out.kind != Overload::Chosen && out.why == kWhyAmbiguous && !out.surely_ambiguous) out.surely_ambiguous = lists_made_two_ways(set.list);
+    if (argc == 1 && args[0].is_list && out.kind != Overload::Chosen && out.why == kWhyAmbiguous && !out.surely_ambiguous)
+        out.surely_ambiguous = lists_made_two_ways(s, set.list);
     if (!copy_init) find_makers(s, &out, args, argc, 0);
     if (!copy_init && argc == 1 && out.kind == Overload::Chosen && out.worst == 3 && (out.implicit == kImplicitCopy || out.implicit == kImplicitMove)) {
         // (The same of the copy or the move constructor that the class does not declare.)

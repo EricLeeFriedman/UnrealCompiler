@@ -1,0 +1,32 @@
+// Whether a call of an operator delete by its name may throw, and an operator found in two bases.
+typedef decltype(sizeof 0) size_t; 
+struct G { static void operator delete(void*, size_t) noexcept; static void operator delete(void*) noexcept(false);  static void g(void*, size_t) noexcept; static void g(void*); };
+struct H { static void operator delete(void*, size_t); template<class X> static void operator delete(void*, X) noexcept; };
+int c_a() { return noexcept(G::operator delete(nullptr, size_t(8))); }
+int c_a1() { return noexcept(G::operator delete(nullptr)); }
+int c_a4() { return noexcept(G::g(nullptr, 8)); }
+int c_h() { return noexcept(H::operator delete(nullptr, size_t(8))); }
+int c_h1() { return noexcept(H::operator delete(nullptr, 1)); }
+template <class T> int k() { return noexcept(T::operator delete(nullptr, size_t(8))); }
+template <class T> int k1() { return noexcept(T::operator delete(nullptr)); }
+int c_ka() { return k<G>(); }
+int c_ka1() { return k1<G>(); }
+int c_kh() { return k<H>(); }
+struct O1 { O1& operator=(int); int operator+(int); int operator()(); }; struct O2 { O2& operator=(int);  int operator+(int); int operator()(); }; struct O3 : O1, O2 {}; struct O4 : O1 {};
+template <class T> constexpr int o() { return requires (T t) { t.T::operator=(t); } * 100 + requires (T t) { t.T::operator+(1); } * 10 + requires (T t) { t.T::operator()(); }; }
+int c_o3() { return o<O3>(); }
+int c_o4() { return o<O4>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_a1());
+    h = h * 31 + static_cast<unsigned>(c_a4());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    h = h * 31 + static_cast<unsigned>(c_h1());
+    h = h * 31 + static_cast<unsigned>(c_ka());
+    h = h * 31 + static_cast<unsigned>(c_ka1());
+    h = h * 31 + static_cast<unsigned>(c_kh());
+    h = h * 31 + static_cast<unsigned>(c_o3());
+    h = h * 31 + static_cast<unsigned>(c_o4());
+    return static_cast<int>(h & 0x7fffffff);
+}

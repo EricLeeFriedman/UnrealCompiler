@@ -19206,61 +19206,6 @@ bool own_allocation(Sema* s, QualType type, u32 name) {
     return lookup_in_class(s, c.a, c.d, name, &found, &inst, &why, 0) != Found::No;
 }
 
-// The class's own "operator delete[]" an array of its objects is freed by: for a type aligned more
-// than the allocator aligns, one that is told the alignment (std::align_val_t) if the class has
-// one; else one that is not. Of those, the one that takes the memory's size too where the class
-// has that, else the one that takes the pointer alone. False if it has none of those.
-struct OwnDeleter {
-    u32 fn;
-    u32 inst;
-    bool sized;
-    QualType align_type;  // the type of the alignment it is told, 0 if it is not
-};
-bool own_array_deleter(Sema* s, QualType type, bool over_aligned, OwnDeleter* out) {
-    const Parser* p = s->p;
-    const Type c = canonical_type(s, type);
-    if (c.kind != TypeKind::Record) return false;
-    u32 found = 0;
-    u32 inst = 0;
-    Why why = Why::None;
-    if (lookup_in_class(s, c.a, c.d, kNameOperatorDeleteArray, &found, &inst, &why, 0) != Found::Yes) return false;
-    const Decl& fd = p->decls.data[found];
-    const u32* latest = p->names.find((u64{fd.scope} << 32) | fd.name);
-    OwnDeleter best[2][2] = {};  // [told the alignment][takes the size]
-    for (u32 x = latest != nullptr ? *latest : found, steps = 0; x != 0 && steps < 32; x = p->decls.data[x].prev_named, ++steps) {
-        if (p->decls.data[x].scope != fd.scope || p->decls.data[x].kind != DeclKind::Function) continue;
-        QualType xt = decl_type(s, x, inst);
-        const Type xf = xt != 0 && !is_unresolved(s, xt) ? canonical_type(s, xt) : Type{};
-        if (xf.kind != TypeKind::Function || xf.c == 0 || xf.c > 3 || canonical_type(s, s->type_lists.data[xf.b]).kind != TypeKind::Pointer) continue;
-        bool sized = false;
-        QualType align_type = 0;
-        bool shape = true;
-        for (u32 k = 1; k < xf.c && shape; ++k) {
-            QualType pt = s->type_lists.data[xf.b + k];
-            const Type param = canonical_type(s, pt);
-            if (param.kind == TypeKind::Builtin && builtin_is_integer(param.builtin) && k == 1 && !sized) {
-                sized = true;
-            } else if (k == xf.c - 1 && align_type == 0 && is_alignment_type(s, pt)) {
-                align_type = pt;
-            } else {
-                shape = false;
-            }
-        }
-        if (!shape) continue;
-        OwnDeleter& slot = best[align_type != 0][sized];
-        slot = OwnDeleter{x, inst, sized, align_type};
-    }
-    // (The forms told an alignment only for a type aligned more than the allocator aligns.)
-    for (int told = over_aligned ? 1 : 0; told >= 0; --told) {
-        for (int sized = 1; sized >= 0; --sized) {
-            if (best[told][sized].fn == 0) continue;
-            *out = best[told][sized];
-            return true;
-        }
-    }
-    return false;
-}
-
 // One element of an array that is made: what its constructor's default arguments make ends with
 // it, before the next is made ([class.temporary]).
 static void construct_element(Emit* e, QualType element, u32 init, Str at) {
@@ -19373,107 +19318,27 @@ static void new_check_begin(Emit* e, u32 allocator, u32 inst, Str memory, NewChe
     ++e->conditional;
 }
 
-// The form of the program's operator delete that gives back the memory of a "new" whose constructor throws, [expr.new]/28: for
-// one with no placement arguments (`allocator` 0), of the class's own ones the one told the alignment for a type aligned more than
-// the allocator aligns, and one not told the size before one that is. For one with them, the one with the same parameters after the
-// first. 1 if found, 0 if it is the global one that is called, -1 for none.
-// How many templates "operator delete" in `scope` (a class's instance `inst`, or 0) have a specialization of the parameters
-// a placement allocation function of type `like` calls for, [expr.new]: its own, the first a "void*". The one found in *out.
-static int deduced_delete(Sema* s, u32 scope, u32 name, u32 inst, const Type& like, Entity* out) {
-    const Parser* p = s->p;
-    if (like.kind != TypeKind::Function || like.c == 0 || like.c > 16) return 0;
-    QualType params[16] = {};
-    params[0] = type_pointer(s, type_builtin(s, Builtin::Void));
-    for (u32 k = 1; k < like.c; ++k) params[k] = s->type_lists.data[like.b + k];
-    Expr wanted = {};
-    wanted.type = type_function(s, type_builtin(s, Builtin::Void), params, like.c, like.flags & kTypeVariadic);
-    const u32* latest = p->names.find((u64{scope} << 32) | name);
-    int count = 0;
-    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
-        const Decl& d = p->decls.data[x];
-        if (d.scope != scope || d.kind != DeclKind::FunctionTemplate || d.target == 0) continue;
-        u32 made = 0;
-        if (deduce_call(s, x, inst, nullptr, 0, &wanted, kDeduceAddress, &made) != 1 || made == 0) continue;
-        const QualType type = decl_type(s, d.target, made);
-        if (type == 0 || is_unresolved(s, type)) continue;
-        const Type ft = canonical_type(s, type);
-        bool same = ft.kind == TypeKind::Function && ft.c == like.c;
-        for (u32 k = 0; k < like.c && same; ++k) same = canonical(s, s->type_lists.data[ft.b + k]) == canonical(s, params[k]);
-        if (!same) continue;
-        *out = Entity{d.target, made};
-        ++count;
-    }
-    return count;
-}
-
-static int matching_delete(Sema* s, QualType made, bool is_array, bool global, bool over_aligned, u32 allocator, u32 allocator_inst, Entity* out) {
-    const Parser* p = s->p;
-    const u32 name = is_array ? kNameOperatorDeleteArray : kNameOperatorDelete;
-    const Type c = canonical_type(s, made);
-    u32 scope = 0;
-    u32 inst = 0;
-    u32 found = 0;
-    if (!global && c.kind == TypeKind::Record) {
-        Why why = Why::None;
-        const Found in_class = lookup_in_class(s, c.a, c.d, name, &found, &inst, &why, 0);
-        if (in_class == Found::Yes) scope = p->decls.data[found].scope;
-        else if (in_class != Found::No) return -1;
-    }
-    if (found == 0) {
-        if (allocator == 0) return 0;
-        if (home_scope(p, allocator).kind == ScopeKind::Class) return -1;  // (its class has none: the global ones take no such arguments)
-        scope = p->decls.data[allocator].scope;
-        while (p->scopes.data[scope].kind == ScopeKind::TemplateParams) scope = p->scopes.data[scope].parent;
-        inst = 0;
-    }
-    const u32* latest = p->names.find((u64{scope} << 32) | name);
-    Type like = {};
-    if (allocator != 0) {
-        const QualType at = decl_type(s, allocator, allocator_inst);
-        if (at == 0 || is_unresolved(s, at)) return -1;
-        like = canonical_type(s, at);
-    }
-    int best = 0;
-    for (u32 x = latest != nullptr ? *latest : found, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
-        if (p->decls.data[x].scope != scope || p->decls.data[x].kind != DeclKind::Function) continue;
-        const QualType xt = decl_type(s, x, inst);
-        const Type xf = xt != 0 && !is_unresolved(s, xt) ? canonical_type(s, xt) : Type{};
-        if (xf.kind != TypeKind::Function || xf.c == 0 || is_destroying_delete(s, xf)) continue;  // (no object was made to destroy)
-        int fits = 0;
-        if (allocator != 0) {
-            bool same = xf.c == like.c;
-            for (u32 k = 1; k < xf.c && same; ++k) same = canonical(s, s->type_lists.data[xf.b + k]) == canonical(s, s->type_lists.data[like.b + k]);
-            fits = same ? 1 : 0;
-        } else if (xf.c == 1) {
-            fits = 3;
-        } else if (xf.c <= 3) {
-            const Type second = canonical_type(s, s->type_lists.data[xf.b + 1]);
-            const bool told = is_alignment_type(s, s->type_lists.data[xf.b + xf.c - 1]);
-            const bool sized = second.kind == TypeKind::Builtin && builtin_is_integer(second.builtin);
-            if ((xf.c == 2 && (told || sized)) || (xf.c == 3 && told && sized)) fits = (sized ? 2 : 3) + (told ? (over_aligned ? 2 : -2) : 0);
-        }
-        if (fits <= best) continue;
-        best = fits;
-        *out = Entity{x, inst};
-    }
-    if (allocator != 0) {
-        const int templates = deduced_delete(s, scope, name, inst, like, out);
-        // (A function and a template's that both match: neither is called, as clang has it.)
-        if (templates != 0) return templates == 1 && best == 0 ? 1 : -1;
-    }
-    return best > 0 ? 1 : -1;
-}
-
 // `memory` was allocated for `made` (an array's elements): an exception until it is whole gives it back. `allocator` is the program's
-// operator new that was called with placement arguments, just now, or 0; `bytes` how many were asked for.
-static void give_back_if_thrown(Emit* e, QualType made, bool is_array, bool global, u32 align, u32 allocator, u32 allocator_inst, Str memory, Str bytes) {
+// operator new that was called just now, or 0 for the implicit one, `placed` with placement arguments; `by_global_new`: an array's memory from the
+// global "operator new(size_t)"; `bytes` how many were asked for.
+static void give_back_if_thrown(Emit* e, QualType made, bool is_array, bool global, u32 align, u32 allocator, u32 allocator_inst, bool placed,
+                                bool by_global_new, Str memory, Str bytes) {
     Sema* s = e->s;
     if (!e->m->unwind || e->eh_region_count == 0 || e->why != nullptr) return;
     Entity by = {};
-    const int found = matching_delete(s, made, is_array, global, align > 16, allocator, allocator_inst, &by);
+    const int found = matching_delete(s, made, is_array, global, allocator, allocator_inst, placed, &by);
     if (found < 0) return;
+    if (allocator != 0) is_array = s->p->decls.data[allocator].name == kNameOperatorNewArray;
+    const bool as_called = allocator != 0 && !allocation_takes_size_alone(s, allocator, allocator_inst, placed);
     if (found == 0) {
-        if (align > 16) {
+        if (align > 16 && (by_global_new || (allocator != 0 && !as_called))) {
+            // (The memory of one that was not told the alignment: the usual one, which is told all.)
+            call_if_thrown(e, kCallWritten,
+                           kept_text(e, "@\"%s@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %.*s, i64 %.*s, i64 %u)", is_array ? "??_V" : "??3", S(memory),
+                                     S(bytes), align));
+            e->m->uses_delete_aligned = e->m->uses_delete_aligned || !is_array;
+            e->m->uses_delete_array_sized_aligned = e->m->uses_delete_array_sized_aligned || is_array;
+        } else if (align > 16) {
             call_if_thrown(e, is_array ? kCallDeleteArrayAligned : kCallDeleteAligned,
                            kept_text(e, "@\"%s@YAXPEAXW4align_val_t@std@@@Z\"(ptr %.*s, i64 %u)", is_array ? "??_V" : "??3", S(memory), align));
         } else {
@@ -19486,7 +19351,7 @@ static void give_back_if_thrown(Emit* e, QualType made, bool is_array, bool glob
     }
     Str args = {};
     const Type ft = canonical_type(s, decl_type(s, by.decl, by.inst));
-    if (allocator != 0) {
+    if (as_called) {
         // (The arguments the allocation function was called with after the size, as they are in that call: an object passed by value is
         // the same one, though the allocation function has ended it, as clang has it.)
         const char* text = reinterpret_cast<const char*>(e->out->base);
@@ -19653,13 +19518,15 @@ static Val new_array(Emit* e, u32 node, const NewParts& parts, NewCheck* check) 
     u32 allocator_inst = 0;
     const u32 where = parts.placement != 0 ? p->nodes.data[parts.placement].first : 0;
     const bool own = parts.placement == 0 && is_class && !parts.global && own_allocation(s, element, kNameOperatorNewArray);
+    const bool by_global_new = own && body_by_global_new(&e->typer, node);
     bool memory_given = false;
     if (parts.placement != 0 && !body_callee(&e->typer, node, &allocator, &allocator_inst)) {
         const Expr typed = where != 0 && p->nodes.data[where].next == 0 ? body_expr(&e->typer, where) : Expr{};
         const TypeKind kind = typed.type != 0 ? canonical_type(s, typed.type).kind : TypeKind::None;
         memory_given = kind == TypeKind::Pointer || kind == TypeKind::Array;
         if (!memory_given) return fail(e, "new with these placement arguments");
-    } else if (own && (!body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class)) {
+    } else if (own && !by_global_new &&
+               (!body_callee(&e->typer, node, &allocator, &allocator_inst) || home_scope(p, allocator).kind != ScopeKind::Class)) {
         return fail(e, "new of an array of a class with its own operator new[]");
     }
     // (No count where nothing is allocated, [expr.new]/16.)
@@ -19734,7 +19601,10 @@ static Val new_array(Emit* e, u32 node, const NewParts& parts, NewCheck* check) 
         v.text = memory.text;
     } else {
         v.text = temp_name(e);
-        if (align > 16) {
+        if (by_global_new) {
+            putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %.*s)\n", S(v.text), S(asked));
+            e->m->uses_new = true;
+        } else if (align > 16) {
             putf(e->out, "  %.*s = call noundef nonnull ptr @\"??_U@YAPEAX_KW4align_val_t@std@@@Z\"(i64 %.*s, i64 %u)\n", S(v.text), S(asked), align);
             e->m->uses_new_array_aligned = true;
         } else {
@@ -19743,7 +19613,9 @@ static Val new_array(Emit* e, u32 node, const NewParts& parts, NewCheck* check) 
         }
     }
     if (allocator != 0 && (counted || made_each || valued)) new_check_begin(e, allocator, allocator_inst, v.text, check);
-    if (!memory_given) give_back_if_thrown(e, element, true, parts.global, align, parts.placement != 0 ? allocator : 0, allocator_inst, v.text, asked);
+    if (!memory_given)
+        give_back_if_thrown(e, element, !by_global_new, parts.global, counted && align < 8 ? 8 : align, allocator, allocator_inst,
+                            parts.placement != 0, by_global_new, v.text, asked);
     ensure_block(e);
     if (counted) {
         const Str memory = v.text;
@@ -19851,7 +19723,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                 putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %u)\n", S(memory.text), bytes);
                 e->m->uses_new = true;
             }
-            give_back_if_thrown(e, made, false, global, closure_align, 0, 0, memory.text, number_text(e, bytes));
+            give_back_if_thrown(e, made, false, global, closure_align, 0, 0, false, false, memory.text, number_text(e, bytes));
         }
         if (e->why != nullptr) return Val{};
         closure_into(e, init, memory.text, made);
@@ -19905,7 +19777,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             if (memory.scalar.kind != kPointer) return fail(e, "new with these placement arguments");
             v.text = memory.text;
             if (is_class || has_init) new_check_begin(e, allocator, allocator_inst, v.text, check);
-            give_back_if_thrown(e, made, false, global, align, allocator, allocator_inst, v.text, Str{});
+            give_back_if_thrown(e, made, false, global, align, allocator, allocator_inst, true, false, v.text, number_text(e, size));
         } else {
             return fail(e, "new with these placement arguments");
         }
@@ -19925,7 +19797,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             if (memory.scalar.kind != kPointer) return fail(e, "new of a class with its own operator new");
             v.text = memory.text;
             new_check_begin(e, allocator, allocator_inst, v.text, check);
-            give_back_if_thrown(e, made, false, global, align, 0, 0, v.text, number_text(e, size));
+            give_back_if_thrown(e, made, false, global, align, allocator, allocator_inst, false, false, v.text, number_text(e, size));
         } else {
             // The global operator new. (Not after a class's own: its memory is the object's.)
             ensure_block(e);
@@ -19938,7 +19810,7 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
                 putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_K@Z\"(i64 %llu)\n", S(v.text), static_cast<unsigned long long>(size));
                 e->m->uses_new = true;
             }
-            give_back_if_thrown(e, made, false, global, align, 0, 0, v.text, number_text(e, size));
+            give_back_if_thrown(e, made, false, global, align, 0, 0, false, false, v.text, number_text(e, size));
         }
     }
     if (is_class) {
@@ -20005,7 +19877,7 @@ Str deleter_name(Module* m, QualType type) {
 }
 
 // The call of a class's own "operator delete[]" `d` on `memory`, given the size `bytes` and the alignment where it takes them.
-void call_own_array_delete(Emit* e, u32 node, const OwnDeleter& d, Str memory, Str bytes, u32 align) {
+void call_own_array_delete(Emit* e, u32 node, const ClassDelete& d, Str memory, Str bytes, u32 align) {
     Sema* s = e->s;
     Val given[3] = {};
     u32 count = 0;
@@ -20101,7 +19973,8 @@ Val delete_expr(Emit* e, u32 node) {
     if (is_array && canonical_type(s, held).kind == TypeKind::Array) {
         u64 count = 0;
         QualType element = innermost_element(s, held, &count);
-        if ((canonical_type(s, element).kind == TypeKind::Record || canonical_type(s, element).kind == TypeKind::Closure) && is_array_of_objects(s, held)) {
+        if ((canonical_type(s, element).kind == TypeKind::Record || canonical_type(s, element).kind == TypeKind::Closure) &&
+            (is_array_of_objects(s, held) || own_allocation(s, element, kNameOperatorDeleteArray))) {
             held = element;
             is_class = canonical_type(s, element).kind == TypeKind::Record;
         }
@@ -20162,9 +20035,10 @@ Val delete_expr(Emit* e, u32 node) {
         }
     }
     // (An array of a class with its own operator delete[]: freed by that.)
-    OwnDeleter own_deleter = {};
+    ClassDelete own_deleter = {};
     bool own_array = is_array && is_class && !global && own_allocation(s, held, kNameOperatorDeleteArray);
-    if (own_array && !own_array_deleter(s, held, align > 16, &own_deleter)) return fail(e, "delete of an array of a class with its own operator delete");
+    if (own_array && class_delete(s, held, true, false, &own_deleter) != ClassDeletes::One)
+        return fail(e, "delete of an array of a class with its own operator delete");
     Val pointer = through ? converted : rvalue(e, n.first);
     if (e->why != nullptr) return Val{};
     ensure_block(e);
@@ -20251,6 +20125,16 @@ Val delete_expr(Emit* e, u32 node) {
     } else if (is_array && own_array) {
         call_own_array_delete(e, node, own_deleter, pointer.text, number_text(e, size), align);
         if (e->why != nullptr) return Val{};
+    } else if (is_array && is_class && global && class_delete(s, held, true, false, &own_deleter) == ClassDeletes::One && own_deleter.sized) {
+        // ("::delete[] p" of a class whose own one is told the size: so is the global one, that of one object, as clang has it.)
+        if (align > 16) {
+            putf(e->out, "  call void @\"??_V@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %.*s, i64 %llu, i64 %u)\n", S(pointer.text),
+                 static_cast<unsigned long long>(size), align);
+            e->m->uses_delete_array_sized_aligned = true;
+        } else {
+            putf(e->out, "  call void @\"??_V@YAXPEAX_K@Z\"(ptr %.*s, i64 %llu)\n", S(pointer.text), static_cast<unsigned long long>(size));
+            e->m->uses_delete_array_sized = true;
+        }
     } else if (is_array) {
         if (align > 16) {
             putf(e->out, "  call void @\"??_V@YAXPEAXW4align_val_t@std@@@Z\"(ptr %.*s, i64 %u)\n", S(pointer.text), align);
@@ -20273,9 +20157,15 @@ Val delete_expr(Emit* e, u32 node) {
         if (global) {
             // (Its class ends it and says where the whole object is, whose memory is freed here.)
             ensure_block(e);
-            // (With no size: it may be of a class derived from this one.)
-            putf(e->out, "  call void @\"??3@YAXPEAX@Z\"(ptr %.*s)\n", S(ignored));
-            e->m->uses_delete_plain = true;
+            // (With the size of the class named, as clang has it.)
+            if (align > 16) {
+                putf(e->out, "  call void @\"??3@YAXPEAX_KW4align_val_t@std@@@Z\"(ptr %.*s, i64 %llu, i64 %u)\n", S(ignored),
+                     static_cast<unsigned long long>(size), align);
+                e->m->uses_delete_aligned = true;
+            } else {
+                putf(e->out, "  call void @\"??3@YAXPEAX_K@Z\"(ptr %.*s, i64 %llu)\n", S(ignored), static_cast<unsigned long long>(size));
+                e->m->uses_delete = true;
+            }
         }
     } else {
         // (Its memory is freed though its destructor throws.)
@@ -34511,7 +34401,9 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     }
     if (n.kind == NodeKind::Sizeof && n.first != 0 && p->nodes.data[n.first].kind != NodeKind::Type) {
         const u32 outside = typed_inside_begin(e, lambda);
+        ++s->unevaluated;
         const QualType of = body_expr(&e->typer, n.first).type;
+        --s->unevaluated;
         e->typer.lambda_count = outside;
         capture_bounds(e, lambda, of != 0 && !is_unresolved(s, of) && is_reference(s, of) ? canonical_type(s, of).a : of, first, depth);
     }
@@ -42361,58 +42253,29 @@ static void emit_deleter(Module* m, QualType type) {
     u32 size = found->size;
     u32 align = found->align;
     u32 cls = found->decl;
-    u32 inst = found->inst;
-    // A class that frees its own objects (an operator delete of its own, or a base's): the
-    // one that takes the object's address alone, or else the one that takes its size too.
-    u32 own_delete = 0;
+    // (A class that frees its own objects: by an operator delete of its own, or a base's.)
     u32 delete_inst = 0;
     u32 frees = 0;       // the operator delete called, 0 for the global one
     bool frees_sized = false;
     bool frees_aligned = false;
-    // A destroying one, if there is any, is the one called: of those the form told the alignment
-    // where the type needs it, and then the one not told the size.
+    // (A destroying one, if there is any, is the one called.)
     u32 destroying = 0;
-    int destroying_fits = 0;
     bool destroying_sized = false;
     bool destroying_aligned = false;
-    Found has_own = lookup_in_class(s, cls, inst, kNameOperatorDelete, &own_delete, &delete_inst, &why, 0);
-    if (has_own == Found::Yes) {
-        const Parser* p = s->p;
-        u32 scope = p->decls.data[own_delete].scope;
-        const u32* latest = p->names.find((u64{scope} << 32) | kNameOperatorDelete);
-        for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
-            const Decl& d = p->decls.data[x];
-            if (d.scope != scope || d.kind != DeclKind::Function || (d.flags & kDeclTemplated)) continue;
-            QualType dt = decl_type(s, x, delete_inst);
-            const Type ft = dt != 0 && !is_unresolved(s, dt) ? canonical_type(s, dt) : Type{};
-            if (ft.kind != TypeKind::Function || ft.c == 0 || (ft.flags & kTypeVariadic)) continue;
-            if (is_destroying_delete(s, ft) && ft.c <= 4) {
-                const bool aligned = ft.c > 2 && is_alignment_type(s, s->type_lists.data[ft.b + ft.c - 1]);
-                const bool told = ft.c - (aligned ? 1 : 0) == 3;
-                const int fits = 1 + (aligned == (align > 16) ? 2 : 0) + (told ? 0 : 1);
-                if (fits > destroying_fits) {
-                    destroying = x;
-                    destroying_fits = fits;
-                    destroying_sized = told;
-                    destroying_aligned = aligned;
-                }
-                continue;
-            }
-        }
-        // (Else the form "delete" calls: the one told the alignment where the type needs it.)
-        Entity by = {};
-        if (destroying != 0) {
-            frees = destroying;
-        } else if (matching_delete(s, type, false, false, align > 16, 0, 0, &by) == 1) {
-            frees = by.decl;
-            const QualType bt = decl_type(s, by.decl, by.inst);
-            const Type ft = canonical_type(s, bt);
-            const bool aligned = ft.c > 1 && is_alignment_type(s, s->type_lists.data[ft.b + ft.c - 1]);
-            frees_sized = ft.c - (aligned ? 1 : 0) == 2;
-            frees_aligned = aligned;
+    ClassDelete by = {};
+    const ClassDeletes has_own = class_delete(s, type, false, true, &by);
+    if (has_own == ClassDeletes::One) {
+        frees = by.fn;
+        delete_inst = by.inst;
+        frees_sized = by.sized;
+        frees_aligned = by.align_type != 0;
+        if (by.destroying) {
+            destroying = by.fn;
+            destroying_sized = by.sized;
+            destroying_aligned = frees_aligned;
         }
     }
-    if (has_own != Found::No && frees == 0) {
+    if (has_own != ClassDeletes::None && frees == 0) {
         // (The table still names it: declared, so that the module is whole.)
         putf(m->out, "; not generated: %.*s: a class with an operator delete of its own\n\ndeclare dso_local ptr @\"%.*s\"(ptr, i32)\n\n", S(name), S(name));
         return;
@@ -42513,6 +42376,9 @@ static void emit_deleter(Module* m, QualType type) {
             if (declared_in != cls && base_place(s, found, declared_in, &offset, 0, nullptr) && offset != 0) {
                 putf(m->out, "  %%base = getelementptr inbounds i8, ptr %s, i64 %llu\n", self, static_cast<unsigned long long>(offset));
                 given = "%base";
+            } else if (declared_in != cls) {
+                const Str part = virtual_base_part(e, str_from_cstr(self), type, type_record(s, tag_key(s, declared_in), delete_inst));
+                if (part.len != 0) given = reinterpret_cast<const char*>(kept_text(e, "%.*s%c", S(part), 0).data);
             }
             putf(m->out, "  call void @\"%.*s\"(ptr %s, i8 undef", S(free_name), given);
             if (destroying_sized) putf(m->out, ", i64 %u", size);

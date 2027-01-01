@@ -1,0 +1,18 @@
+template<int N> struct idx {};
+
+// A list in braces deduces no element of a pack, so the template is not one of the choices:
+// a parameter that names a value parameter, "idx<N>", expands no pack.
+template<int N, class... A> int f(idx<N>, A&&...) { return 1; }
+int f(idx<0>, int (&&r)[2]) { return 2 + r[0] + r[1]; }
+
+struct V {
+    int k;
+    template<int N, class... A> V(idx<N>, A&&...) : k(1) {}
+    V(idx<0>, int (&&r)[2]) : k(3 + r[0] + r[1]) {}
+};
+
+int run() {
+    V v{idx<0>{}, {10, 20}};
+    V w{idx<1>{}, 5};
+    return f(idx<0>{}, {1, 2}) + 10 * v.k + 1000 * w.k + 10000 * f(idx<1>{}, 7);
+}

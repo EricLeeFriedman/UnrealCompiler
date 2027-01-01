@@ -19989,13 +19989,18 @@ static bool report_list_for_scalar(Sema* s, Typer* t, QualType type, u32 list) {
 // "int x(1, 2);", "new int(1, 2)": one value is all a number, a pointer or an enumeration takes.
 static void report_several_values(Sema* s, Typer* t, QualType type, u32 first) {
     const Parser* p = s->p;
-    if (p->lang_c || t->in_template || t->judging || s->unevaluated != 0 || p->nodes.data[first].next == 0) return;
+    if (p->lang_c || t->in_template || t->judging || s->unevaluated != 0 || (p->nodes.data[first].next == 0 && p->nodes.data[first].kind != NodeKind::Pack)) return;
     const TypeKind kind = canonical_type(s, type).kind;
     if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum && kind != TypeKind::MemberPointer) return;
+    // ("new T(a...)" in an instance: as many as the pack has there.)
+    u32 values = 0;
     for (u32 item = first; item != 0; item = p->nodes.data[item].next) {
-        if (p->nodes.data[item].kind == NodeKind::Pack) return;
+        PackUse use = {};
+        if (p->nodes.data[item].kind != NodeKind::Pack) ++values;
+        else if (t->body_inst != 0 && body_pack_use(t, item, &use)) values += use.count;
+        else return;
     }
-    sema_report(s, p->nodes.data[p->nodes.data[first].next].tok, DiagSeverity::Error, DiagCode::TooManyInitializers);
+    if (values > 1) sema_report(s, p->nodes.data[p->nodes.data[first].next != 0 ? p->nodes.data[first].next : first].tok, DiagSeverity::Error, DiagCode::TooManyInitializers);
 }
 
 // "C c{1};" of a class that a private or protected data member keeps from being an aggregate, and

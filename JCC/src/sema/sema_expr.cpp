@@ -27918,6 +27918,11 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
     bool is_static = d.kind != DeclKind::Field && sx != nullptr && (sx->extra & kSyntaxStatic) != 0;
     // (Or a variable of a namespace, whose initializer has no object either: "int x = this;".)
     t->free_function = (d.kind == DeclKind::Function || (d.kind == DeclKind::Var && !(d.flags & kDeclLocal))) && scope.kind == ScopeKind::Namespace && !(d.flags & kDeclFriend);
+    if (d.kind == DeclKind::Param && scope.kind == ScopeKind::Function && !p->lang_c) {
+        // (A default argument written in a class, where the class is complete: its members declared further down are found too.)
+        const Scope& around = p->scopes.data[scope.parent];
+        if (around.kind == ScopeKind::Class) t->cls = around.owner;
+    }
     if (scope.kind == ScopeKind::Class && scope.owner != 0 && !(d.flags & kDeclFriend)) {
         // A definition outside the class does not repeat "static": the declaration inside says.
         // (One written in the class says for itself: "static int f(int)" beside "int f() const".)

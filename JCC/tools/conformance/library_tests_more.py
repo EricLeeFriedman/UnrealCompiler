@@ -24,7 +24,7 @@ MINE = {library if count == 1 else f"{library}-{i + 1}of{count}": (library, i, c
 
 
 def sources_in(root, folder, except_for=()):
-    return [os.path.join(folder, f) for f in sorted(os.listdir(os.path.join(root, folder)))
+    return [os.path.join(root, folder, f) for f in sorted(os.listdir(os.path.join(root, folder)))
             if f.endswith(".cpp") and f not in except_for]
 
 
@@ -38,7 +38,7 @@ def every_program(library, root):
             sources += sources_in(root, os.path.join(tests, sub))
         includes = [join("asio", "include"), join("asio", "src", "tests")]
         flags = ["/std:c++20", "/D_WIN32_WINNT=0x0A00", "/DASIO_STANDALONE"]
-        return [(stem(os.path.relpath(s, tests)), [s], includes, flags, []) for s in sources]
+        return [(stem(os.path.relpath(s, join(tests))), [s], includes, flags, []) for s in sources]
     if library == "cereal":
         sources = sources_in(root, "unittests", ("portability_test.cpp",))
         flags = ["/std:c++17"]
@@ -47,10 +47,10 @@ def every_program(library, root):
     if library == "range-v3":
         sources = []
         for folder, _, files in os.walk(join("test")):
-            sources += [os.path.relpath(os.path.join(folder, f), root) for f in files if f.endswith(".cpp")]
+            sources += [os.path.join(folder, f) for f in files if f.endswith(".cpp")]
         includes = [join("include"), join("test")]
         flags = ["/std:c++20", "/permissive-"]
-        return [(stem(os.path.relpath(s, "test")), [s], includes, flags, []) for s in sorted(sources)]
+        return [(stem(os.path.relpath(s, join("test"))), [s], includes, flags, []) for s in sorted(sources)]
     if library == "taskflow":
         sources = sources_in(root, "unittests")
         includes = [root, join("3rd-party"), join("3rd-party", "doctest")]

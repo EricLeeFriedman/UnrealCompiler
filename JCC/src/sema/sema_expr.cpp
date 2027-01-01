@@ -7655,7 +7655,7 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
     }
     if (captured_by_all || in_unevaluated_words(s, n.tok)) return;
     // (A parameter is in no constant expression, whatever its type: a reference and a const one are captured too.)
-    if (d.kind == DeclKind::Param) return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured);
+    if (d.kind == DeclKind::Param) return sema_report_more(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured, p->decls.data[decl].tok, Str{});
     if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_) ||
                                     has_specifier(s, decl, Kw::constexpr_))) return;
     const QualType type = t->in_template ? decl_type_written(s, decl) : decl_type(s, decl, 0);
@@ -7668,7 +7668,7 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
     if (!of_range && d.kind == DeclKind::Var && has_specifier(s, decl, Kw::const_) && (is_unresolved(s, type) || (canonical(s, type) & kQualConst))) {
         const Type c = is_unresolved(s, type) ? Type{} : canonical_type(s, type);
         const bool no_number = c.kind == TypeKind::Record || c.kind == TypeKind::Pointer || (c.kind == TypeKind::Builtin && is_floating(c.builtin));
-        if (no_number || (reads_what_runs(t, decl) && !known_when_compiled(s, decl))) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured);
+        if (no_number || (reads_what_runs(t, decl) && !known_when_compiled(s, decl))) sema_report_more(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured, p->decls.data[decl].tok, Str{});
         return;
     }
     // ("auto x = 1;" is no constant: only "const" before it would make one, seen above.)
@@ -7684,7 +7684,7 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
                (unresolved_why(s, type) != Why::Auto || has_specifier(s, decl, Kw::decltype_) || tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp))) {
         return;
     }
-    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured);
+    sema_report_more(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured, p->decls.data[decl].tok, Str{});
 }
 
 // A non-static member of the class around a lambda, named in it with no object, where the lambda
@@ -7786,7 +7786,7 @@ static void report_this_uncaptured(Typer* t, const Node& n, u32 decl, bool chose
         bool captured = capture_mode(s, lambda, 0) != 0;
         for (u32 tok = open + 1, end = skip_group(s, open, p->toks.count); tok < end && !captured; ++tok) captured = kw_at(s, tok) == Kw::this_;
         if (captured) continue;
-        if (!in_unevaluated_words(s, n.tok)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured);
+        if (!in_unevaluated_words(s, n.tok)) sema_report_more(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured, p->decls.data[decl].tok, Str{});
         return;
     }
 }
@@ -9788,7 +9788,7 @@ static void check_virtual_destructor_frees(Sema* s, u32 decl) {
     if (is == ClassDeletes::NoneFits) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
     if (is != ClassDeletes::One) return;
     const DeclSyntax* x = syntax_or_null(s, by.fn);
-    if (x != nullptr && (x->extra & kSyntaxDeleted)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    if (x != nullptr && (x->extra & kSyntaxDeleted)) return sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::DeletedFunction, p->decls.data[by.fn].tok, Str{});
     // (A base's that the class may not use, and that no using-declaration here brings in, is not the destructor's to call.)
     AccessContext from = {};
     from.whole = true;
@@ -9796,7 +9796,7 @@ static void check_virtual_destructor_frees(Sema* s, u32 decl) {
     add_around(p, &from);
     const Entity cls = {home.owner, 0};
     if (p->decls.data[by.fn].scope != d.scope && p->names.find((u64{d.scope} << 32) | kNameOperatorDelete) == nullptr && member_hidden(s, by.fn, cls, &cls, from)) {
-        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+        sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible, p->decls.data[by.fn].tok, Str{});
     }
 }
 
@@ -9925,7 +9925,7 @@ static void report_deleted_allocation(Typer* t, u32 tok, u32 function, QualType 
     Why why = Why::None;
     if (!sema_size_align(t->s, made, &size, &align, &why) || align > 16) return;
     const DeclSyntax* x = as_written(t) && function != 0 ? syntax_or_null(t->s, function) : nullptr;
-    if (x != nullptr && (x->extra & kSyntaxDeleted)) sema_report(t->s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    if (x != nullptr && (x->extra & kSyntaxDeleted)) sema_report_more(t->s, tok, DiagSeverity::Error, DiagCode::DeletedFunction, t->s->p->decls.data[function].tok, Str{});
 }
 
 // A table of virtual functions of the instance is made, which uses each that is not pure: their bodies are instantiated.
@@ -12444,7 +12444,7 @@ static void report_deleted_callee(Typer* t, u32 tok, u32 fn, u32 inst) {
     Sema* s = t->s;
     const DeclSyntax* x = syntax_or_null(s, fn);
     if (x != nullptr && (x->extra & kSyntaxDeleted) && inst != 0) x = syntax_or_null(s, function_definition(s, fn, inst));
-    if (x != nullptr && (x->extra & kSyntaxDeleted)) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    if (x != nullptr && (x->extra & kSyntaxDeleted)) sema_report_more(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction, s->p->decls.data[fn].tok, Str{});
 }
 
 Expr call_object(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object_node = 0) {
@@ -14776,7 +14776,7 @@ static void report_deleted_copy(Typer* t, u32 tok, QualType to, const Expr& valu
     const OverloadResult r = resolve_constructor(s, canonical(s, to) & ~kQualMask, &value, 1, true, false);
     if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0 || r.decl >= p->decls.count) return;
     const DeclSyntax* x = syntax_or_null(s, r.decl);
-    if (x != nullptr && (x->extra & kSyntaxDeleted)) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    if (x != nullptr && (x->extra & kSyntaxDeleted)) sema_report_more(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction, p->decls.data[r.decl].tok, Str{});
 }
 
 // The same where an object of another class, or one a reference `to` is bound to, is made of `value` by a constructor that takes a
@@ -45234,7 +45234,7 @@ static void check_offsetof_member(Typer* t, u32 node) {
     if (static_member || kind == DeclKind::Enumerator || kind == DeclKind::Function) return sema_report(s, at, DiagSeverity::Error, DiagCode::NoMember);
     const Entity named = {c.a, c.d};
     // (No object is named: "__builtin_offsetof(C, m)" of a protected member is taken in a class derived from C.)
-    if (member_hidden(s, found, named, nullptr, access_context(s, t))) sema_report(s, at, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+    if (member_hidden(s, found, named, nullptr, access_context(s, t))) sema_report_more(s, at, DiagSeverity::Error, DiagCode::MemberNotAccessible, p->decls.data[found].tok, Str{});
 }
 
 // The value `value` written for the member `member`. False where the braces do not tell which member the next value is for.
@@ -45767,7 +45767,7 @@ static void check_template_default_access(Sema* s, u32 decl) {
         Typer t = {};
         t.s = s;
         t.function = decl;
-        if (member_hidden(s, member, Entity{cls, 0}, nullptr, access_context(s, &t))) sema_report(s, name + 2, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+        if (member_hidden(s, member, Entity{cls, 0}, nullptr, access_context(s, &t))) sema_report_more(s, name + 2, DiagSeverity::Error, DiagCode::MemberNotAccessible, p->decls.data[member].tok, Str{});
     }
 }
 
@@ -45862,7 +45862,7 @@ static void check_types_accessible(Sema* s, u32 decl) {
                 const Entity made = instance_before(s, decl, ranges[r][0], at - 1);
                 Typer t = {};
                 t.function = decl;
-                if (made.decl != 0 && member_hidden(s, ref, made, nullptr, access_context(s, &t))) sema_report(s, at, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+                if (made.decl != 0 && member_hidden(s, ref, made, nullptr, access_context(s, &t))) sema_report_more(s, at, DiagSeverity::Error, DiagCode::MemberNotAccessible, p->decls.data[ref].tok, Str{});
                 continue;
             }
             const u32 cls = !qualified ? p->scopes.data[named.scope].owner : tok_at(s, at - 2).kind == Tok::Identifier ? p->tok_ref.data[at - 2] : 0;
@@ -45877,7 +45877,7 @@ static void check_types_accessible(Sema* s, u32 decl) {
             if (inside) continue;
             Typer t = {};
             t.function = decl;
-            if (member_hidden(s, ref, Entity{cls, 0}, nullptr, access_context(s, &t))) sema_report(s, at, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+            if (member_hidden(s, ref, Entity{cls, 0}, nullptr, access_context(s, &t))) sema_report_more(s, at, DiagSeverity::Error, DiagCode::MemberNotAccessible, p->decls.data[ref].tok, Str{});
         }
     }
 }
@@ -52167,7 +52167,7 @@ static void check_parts_destroyed(Sema* s, u32 decl) {
         const u32 destructor = only_own_function(s, type_record(s, base.decl, base.inst), kNameDestructor);
         const DeclSyntax* x = destructor != 0 ? syntax_or_null(s, destructor) : nullptr;
         if (x != nullptr && (x->extra & kSyntaxDeleted)) sema_report(s, p->decls.data[cls].tok, DiagSeverity::Error, DiagCode::DeletedFunction);
-        else if (destructor != 0 && member_hidden(s, destructor, base, &self, c)) sema_report(s, p->decls.data[cls].tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+        else if (destructor != 0 && member_hidden(s, destructor, base, &self, c)) sema_report_more(s, p->decls.data[cls].tok, DiagSeverity::Error, DiagCode::MemberNotAccessible, p->decls.data[destructor].tok, Str{});
     }
     for (u32 m = p->decls.data[cls].first_child; m != 0; m = p->decls.data[m].next) {
         const Decl field = p->decls.data[m];
@@ -52242,7 +52242,7 @@ static void check_parts_made(Sema* s, u32 decl) {
             // ("B() : A(1)" of a constructor A keeps to itself: a protected one is for this. One inherited with "using" is
             // reached as the class it is inherited into says.)
             const Entity base = {canonical_type(s, made).a, canonical_type(s, made).d};
-            if (member_hidden(s, r.decl, base, &self, c)) sema_report(s, init.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+            if (member_hidden(s, r.decl, base, &self, c)) sema_report_more(s, init.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible, p->decls.data[r.decl].tok, Str{});
         }
     }
     const BaseSpec* bases = nullptr;

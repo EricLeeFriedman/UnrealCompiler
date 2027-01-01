@@ -472,7 +472,13 @@ void put_text(Writer* w, const SemaDiag& diag) {
     const PpToken& tok = w->p->toks.data[diag.tok];
     const char* named = tok.kind == Tok::Identifier ? text_with_name(code) : nullptr;
     const u8 access = code == DiagCode::MemberNotAccessible && named != nullptr ? access_of_member_at(w->p, diag.note) : 0;
-    if (access != 0) named = access == kDeclPrivate ? "'%' is a private member and not accessible here" : "'%' is a protected member and not accessible here";
+    // (The name at the token is not the member's where that is a constructor or destructor of what is made there.)
+    const bool other_name = access != 0 && (w->p->toks.data[diag.note].kind != Tok::Identifier || w->p->toks.data[diag.note].ident != tok.ident);
+    if (access != 0 && !other_name) named = access == kDeclPrivate ? "'%' is a private member and not accessible here" : "'%' is a protected member and not accessible here";
+    if (other_name) named = access == kDeclPrivate ? "a private member is needed here, where it is not accessible" : "a protected member is needed here, where it is not accessible";
+    // (A deleted function named where it is called: it is the one that is deleted.)
+    if (code == DiagCode::DeletedFunction && named != nullptr && diag.note != 0 && w->p->toks.data[diag.note].kind == Tok::Identifier &&
+        w->p->toks.data[diag.note].ident == tok.ident) named = "'%' is deleted";
     for (const char* c = named != nullptr ? named : sema_diag_text(code); *c != 0; ++c) {
         if (named != nullptr && *c == '%') put(w, strtab_get(&w->p->pp->session->idents, StrId{tok.ident}));
         else w->text.push(*c);

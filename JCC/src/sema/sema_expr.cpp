@@ -39149,6 +39149,34 @@ static bool closure_copy_of(ClosureCopies* found, u32 decl) {
     return true;
 }
 
+static bool closure_copies_under(ClosureCopies* found, u32 node, u32 depth);
+
+// What a lambda inside captures by name, "[&c]" or "[=, &c]", and what its initializers name: the lambda outside captures it too,
+// by its own default. False where the list says more, `this` or a pack.
+static bool closure_copies_listed(ClosureCopies* found, u32 open, u32 depth) {
+    Sema* s = found->there.s;
+    const u32 end = skip_group(s, open, s->p->toks.count);
+    for (u32 tok = open + 1; tok + 1 < end; ++tok) {
+        if ((tok_is(s, tok, Tok::Equal) || tok_is(s, tok, Tok::Amp)) && (tok_is(s, tok + 1, Tok::Comma) || tok + 2 == end)) {
+            ++tok;
+            continue;
+        }
+        if (tok_is(s, tok, Tok::Amp)) ++tok;
+        const u32 var = tok_at(s, tok).kind == Tok::Identifier ? s->p->tok_ref.data[tok] : 0;
+        if (var == 0) return false;
+        if (s->p->decls.data[var].tok == tok && is_init_capture(s, var)) {  // ("n = x + 1": what its initializer names)
+            if ((s->p->decls.data[var].flags & kDeclPack) || !closure_copies_under(found, s->p->decls.data[var].init, depth + 1)) return false;
+            while (tok + 1 < end && !tok_is(s, tok, Tok::Comma)) {
+                tok = tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::LBrace) || tok_is(s, tok, Tok::LSquare) ? skip_group(s, tok, end) : tok + 1;
+            }
+            continue;
+        }
+        if ((tok + 2 != end && !tok_is(s, tok + 1, Tok::Comma)) || !closure_copy_of(found, var)) return false;
+        ++tok;
+    }
+    return true;
+}
+
 // The variables copied into the closure for being named under `node`, in the lambda's body.
 static bool closure_copies_under(ClosureCopies* found, u32 node, u32 depth) {
     const Parser* p = found->there.s->p;
@@ -39157,8 +39185,7 @@ static bool closure_copies_under(ClosureCopies* found, u32 node, u32 depth) {
     const Node& n = p->nodes.data[node];
     // (An operand that is not evaluated captures nothing, "sizeof(t)".)
     if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof || n.kind == NodeKind::Noexcept) return true;
-    // (A lambda inside with a capture list that names something: what that captures from here is not looked into.)
-    if (n.kind == NodeKind::Lambda && !tok_is(found->there.s, n.tok + 1, Tok::RSquare) && !tok_is(found->there.s, n.tok + 2, Tok::RSquare)) return false;
+    if (n.kind == NodeKind::Lambda && !closure_copies_listed(found, n.tok, depth)) return false;
     if (n.kind == NodeKind::Name && n.ref != 0 && !closure_copy_of(found, n.ref)) return false;
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 decl = n.ref; decl < n.extra; ++decl) {

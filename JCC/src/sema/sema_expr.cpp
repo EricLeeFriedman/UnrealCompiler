@@ -1700,6 +1700,8 @@ Expr number_type(Sema* s, u32 tok) {
     return result;
 }
 
+static bool hex_digit(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
+
 // (A suffix of the program's own is not looked at: the type is the character's.)
 Expr char_type(Sema* s, u32 tok) {
     const PpToken& t = tok_at(s, tok);
@@ -1725,8 +1727,11 @@ Expr char_type(Sema* s, u32 tok) {
             u32 braced = 0;
             if (brace < text.len && text.data[brace] == '{' && read_braced_escape(text.data[i], text.data, text.len, &brace, &braced)) {
                 i = brace - 1;
-            } else if (i + 1 < text.len && (text.data[i] == 'x' || (text.data[i] >= '0' && text.data[i] <= '7'))) {
-                while (i + 2 < text.len && text.data[i + 1] != '\\' && text.data[i + 1] != '\'') ++i;
+            } else if (text.data[i] >= '0' && text.data[i] <= '7') {
+                for (u32 k = 1; k < 3 && text.data[i + 1] >= '0' && text.data[i + 1] <= '7'; ++k) ++i;
+            } else if (text.data[i] == 'x' || text.data[i] == 'u' || text.data[i] == 'U') {
+                const u32 most = text.data[i] == 'x' ? ~0u : text.data[i] == 'u' ? 4u : 8u;
+                for (u32 k = 0; k < most && hex_digit(text.data[i + 1]); ++k) ++i;
             }
         }
         ++chars;
@@ -2756,8 +2761,11 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
     const Type element = canonical_type(s, c.a);
     bool chars = element.kind == TypeKind::Builtin && builtin_is_integer(element.builtin) && builtin_size(element.builtin) <= 4 &&
                  element.builtin != Builtin::Bool;
-    if (n.kind == NodeKind::InitList && chars && n.first != 0 && n.first == n.last && p->nodes.data[n.first].kind == NodeKind::String) {
-        n = p->nodes.data[n.first];  // char a[] = {"abc"}
+    if (chars && n.first != 0) {
+        // (char a[] = {"abc"}, ("abc") and {("abc")}.)
+        u32 only = n.kind == NodeKind::InitList && n.first == n.last ? n.first : n.kind == NodeKind::Paren ? init : 0;
+        while (only != 0 && p->nodes.data[only].kind == NodeKind::Paren) only = p->nodes.data[only].first;
+        if (only != 0 && p->nodes.data[only].kind == NodeKind::String) n = p->nodes.data[only];
     }
     if (p->lang_c && (n.kind == NodeKind::CompoundLiteral || n.kind == NodeKind::Paren)) {
         // (GNU C's "int a[] = (int[]){1, 2};": as many as the literal has.)

@@ -1,0 +1,29 @@
+// '\e' and escapes that mean nothing, several characters that begin with an octal escape, and arrays made from a string in parentheses.
+template <class T, unsigned long long N>
+constexpr int second(const T (&s)[N]) { return static_cast<int>(N) * 1000 + static_cast<int>(s[1] & 0xffffff); }
+template <class T>
+constexpr int size_of(T) { return sizeof(T); }
+char plain[] = ("ab");
+char listed[] = {("abc")};
+char longer[5] = ("ab");
+const wchar_t wide[] = ((L"a" "b"));
+struct S {
+    int k;
+    char d[4];
+    const char* p;
+} s[] = {{1, ("ab"), ("cd")}, {2, {("c")}, "e"}};
+constexpr int known = second("a\e") + '\e';
+int run() {
+    int r = 0;
+    if ('\e' != 27 || '\E' != 27 || '\d' != 'd' || L'\w' != L'w') r |= 1;
+    if (second("a\eb") != 4027 || second("a\db") != 4100 || second(L"a\.b") != 4046 || known != 3054) r |= 2;
+    if (size_of('\0a') != 4 || '\0a' != 'a' || '\01a' != 0x161 || size_of('\101') != 1 || '\1011' != 'A1' || size_of('\x{41}') != 1) r |= 4;
+    if ('\377\377' != 0xffff || 'abcde' != 'bcde' || '\377' != -1) r |= 8;
+    if (sizeof(plain) != 3 || sizeof(listed) != 4 || plain[1] != 'b' || listed[2] != 'c' || longer[1] != 'b' || longer[3] != 0) r |= 16;
+    if (sizeof(wide) != 6 || wide[1] != L'b' || s[0].d[1] != 'b' || s[0].p[1] != 'd' || s[1].d[0] != 'c') r |= 32;
+    if (second(U"a\xffffffffg") != 4000 + 0xffffff) r |= 64;
+#if '\E' != 27 || 'abcde' != 'bcde' || '\01a' != 0x161
+    r |= 128;
+#endif
+    return r;
+}

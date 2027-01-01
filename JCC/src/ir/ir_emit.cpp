@@ -7466,6 +7466,10 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
                     case 'b': value = 8; break;
                     case 'f': value = 12; break;
                     case 'v': value = 11; break;
+                    case 'e':
+                    case 'E':
+                        value = 27;
+                        break;  // (GNU's)
                     case '\\': case '\'': case '"': case '?': value = static_cast<u8>(escape); break;
                     case 'x': case 'u': case 'U': {
                         u32 most = escape == 'x' ? 99u : escape == 'u' ? 4u : 8u;
@@ -7490,7 +7494,8 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
                                 value = value * 8 + static_cast<u32>(text.data[at++] - '0');
                             }
                         } else {
-                            ok = false;  // an escape not known here
+                            value = static_cast<u8>(escape);  // (one that means nothing, "\d": the character)
+                            if (value >= 0x80 && unit != 1) ok = false;
                         }
                         break;
                 }
@@ -40705,7 +40710,7 @@ static bool image_record_items(Emit* e, ConstImage* image, QualType type, u32 no
         }
         // (Or of characters, a string literal: "{ "baseline", 0, nullptr, ... }" of Vulkan's
         // profiles for "char blockName[N]".)
-        if (fc.kind == TypeKind::Array && kind != NodeKind::InitList && kind != NodeKind::String) return false;
+        if (fc.kind == TypeKind::Array && kind != NodeKind::InitList && literal_for_array(e, value_node, field_type) == 0) return false;
         if (!image_value(e, image, field_type, value_node, offset + bits / 8, depth + 1)) return false;
         item = p->nodes.data[item].next;
     }
@@ -41181,7 +41186,7 @@ static bool constant_value_text_as_asked(Emit* e, QualType type, u32 var, u32 in
     // (A list of initializers, or one value of a number or a pointer: = L"0000".)
     Scalar held = scalar_of(s, type);
     // (Or a string literal, for an array of characters: = TEXT("TArray<").)
-    bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::String ||
+    bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || literal_for_array(e, init, type) != 0 ||
                                 (held.kind != kNone && held.kind != kVoid && held.kind != kVector) ||
                                 (held.kind == kVector && p->nodes.data[init].kind == NodeKind::CompoundLiteral));
     // (Or none, for an object, or an array of them, of a class with virtual functions that its

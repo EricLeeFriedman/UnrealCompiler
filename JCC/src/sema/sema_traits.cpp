@@ -728,7 +728,8 @@ static bool repeated_base(Sema* s, const BaseSpec* bases, u32 base_count, Entity
 }
 
 // Whether the first member of class `at`, or that member's own first one, or for a union any, is of a class that `cls` is derived from:
-// `cls` is then of no standard layout, [class.prop]/3.7. (What `at` inherits is not looked at, as clang has it.)
+// `cls` is then of no standard layout, [class.prop]/3.7. So too a later member of no size, a [[msvc::no_unique_address]] one of an empty class
+// that has no class for a member, as clang has it under Microsoft's rules. (What `at` inherits is not looked at, as clang has it.)
 static bool begins_with_base(Sema* s, Entity cls, Entity at, u32 depth) {
     const Parser* p = s->p;
     u32 def = 0;
@@ -736,18 +737,28 @@ static bool begins_with_base(Sema* s, Entity cls, Entity at, u32 depth) {
     Why why = Why::None;
     if (depth > 16 || !class_pattern(s, at.decl, at.inst, &def, &env, &why)) return false;
     const bool is_union = (p->decls.data[def].flags & kDeclUnion) != 0;
+    bool past_first = false;
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& member = p->decls.data[c];
         const bool unnamed = member.kind == DeclKind::Class && (member.reserved & kClassAnonymousMember) != 0;
         if (!unnamed && (member.kind != DeclKind::Field || member.name == 0)) continue;
+        if (past_first) {
+            const DeclSyntax* sx = unnamed ? nullptr : syntax_or_null(s, c);
+            if (sx == nullptr || sx->spec_first == 0 || !tok_is(s, sx->spec_first, Tok::LSquare)) continue;  // (no attribute)
+        }
         const QualType type = unnamed ? type_record(s, tag_key(s, c), env) : decl_type(s, c, env);
         Entity held = {};
+        if (past_first && (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record ||
+                           !(info_of(s, c, env)->facts & kFactNoUniqueAddress)))
+            continue;
         if (type != 0 && !is_unresolved(s, type) && member_class(s, type, &held)) {
+            const RecordLayout* layout = past_first ? layout_of(s, held.decl, held.inst, &why) : nullptr;
+            if (past_first && (layout == nullptr || (layout->flags & (kLayoutEmpty | kLayoutRecordField)) != kLayoutEmpty)) continue;
             bool derived = false;
             if (is_base_of(s, held, cls, &derived, &why, 0) && derived) return true;
             if (begins_with_base(s, cls, held, depth + 1)) return true;
         }
-        if (!is_union) return false;
+        past_first = !is_union;
     }
     return false;
 }

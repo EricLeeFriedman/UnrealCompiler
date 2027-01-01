@@ -1,0 +1,13 @@
+// Members of empty classes at the addresses of others: [[msvc::no_unique_address]] and standard layout, and a member after an empty class of two bases.
+struct E {}; struct F {}; struct G : E {}; struct H { [[msvc::no_unique_address]] E e; }; struct Two : E, F {}; struct alignas(8) Wide {};
+struct S1 : E { int i; [[msvc::no_unique_address]] E e; }; struct S2 : E { int i; [[msvc::no_unique_address]] F f; }; struct S3 : G { int i; [[msvc::no_unique_address]] G g; };
+struct S4 : E { int i; E e; }; struct S5 : E { int i; [[msvc::no_unique_address]] G g; }; struct S6 : E { int i; [[msvc::no_unique_address]] const E e; };
+struct M1 : Wide { Two m; F f; }; struct M2 { Two m; F f; }; struct M3 : Wide { Two m[2]; F f; }; template <class T> struct M4 : Wide { T m; F f; }; struct M5 : Wide { E m; F f; };
+int run() {
+    const int told[] = {__is_standard_layout(S1), __is_standard_layout(S2), __is_standard_layout(S3), __is_standard_layout(S4), __is_standard_layout(S5), __is_standard_layout(S6), __is_standard_layout(H)};
+    const int at[] = {__builtin_offsetof(M1, f), __builtin_offsetof(M2, f), __builtin_offsetof(M3, f), __builtin_offsetof(M4<Two>, f), __builtin_offsetof(M5, f), __builtin_offsetof(S1, e), sizeof(M1), sizeof(M3), sizeof(S1)};
+    int r = 0;
+    for (int i = 0; i < 7; ++i) r = r * 2 + told[i];
+    for (int i = 0; i < 9; ++i) r = r * 5 + at[i];
+    return r;
+}

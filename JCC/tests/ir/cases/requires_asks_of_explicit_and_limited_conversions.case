@@ -1,0 +1,28 @@
+// Whether a cast, an operator, a condition or a list is valid, asked by "requires": explicit constructors and conversion functions, by themselves and by
+// "explicit(condition)", and conversion templates that take only some types.
+enum class Kind { a, b };
+template <class T> constexpr bool small = sizeof(T) < 4;
+struct One { int v; constexpr One(int) : v(1) {} }; struct Any { template <class T> Any(T) {} }; struct None { constexpr operator int() const { return 5; } };
+struct Dbl { int v; explicit operator double() const { return v; } }; struct Half { int v; template <class T> requires (sizeof(T) == 2) operator T() const { return T(v); } };
+struct Both { int v; operator double() const { return v; } template <class T> requires (sizeof(T) == 2) explicit(small<T>) operator T() const { return T(v); } };
+struct Num { int v; constexpr operator int() const { return v; } }; struct Truth { int v; constexpr operator bool() const { return v > 3; } };
+template <class X, int N> struct Pick { int v; template <class T, class U> explicit(N > 2) constexpr Pick(T, U) : v(1) {} constexpr Pick(long long, Kind) : v(2) {} };
+struct Plain { int v; explicit constexpr Plain(int, Kind) : v(1) {} constexpr Plain(long long, Kind) : v(2) {} };
+template <class C, class... A> int made(A... a) { if constexpr (requires { C(a...); }) return C(a...).v; else return 0; }
+template <class C, class... A> int listed(A... a) { if constexpr (requires(void (*f)(C)) { f({a...}); }) { C c = {a...}; return c.v; } else return 9; }
+template <class C> int asked(const C& c) {
+    const bool told[] = {requires { !c; }, requires { c && true; }, requires { c ? 1 : 2; }, requires { c == c; }, requires { c + 1; }, requires { -c; }, requires { static_cast<short>(c); }, requires { double{c}; },
+                         requires { float{c}; }, requires(void (*f)(double)) { f({c}); }, requires(int k) { k ? k : c; }, requires(Kind k) { true ? c : k; }, requires { true ? nullptr : c; }};
+    int r = 0;
+    for (bool one : told) r = r * 2 + one;
+    return r;
+}
+template <class T, class C> int from_void() { return requires { static_cast<T>(static_cast<C>(0)); }; }
+int run() {
+    int r = made<One>() + 2 * made<One>(1, 2) + 4 * made<One>(1) + 8 * made<One>(&r);
+    r = r * 3 + listed<Pick<int, 3>>(1, Kind::a) + listed<Pick<int, 1>>(1, Kind::a) + listed<Plain>(1, Kind::a) + listed<Plain>(1ll, Kind::a);
+    r = r * 3 + from_void<Any, void>() + 2 * from_void<void, void>() + 4 * from_void<Any, int>();
+    const int told[] = {asked(Dbl{1}), asked(Half{1}), asked(Both{1}), asked(Num{1}), asked(Truth{1}), asked(None{})};
+    for (int one : told) r = r * 7 + one;
+    return r;
+}

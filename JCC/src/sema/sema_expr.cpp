@@ -24032,6 +24032,14 @@ static bool gives_vector(Sema* s, const Expr& e) { return canonical_type(s, e.ty
 // types that each class converts to; of type 0 where there is none, which *invalid tells, or which is not told.
 static Expr conditional_through(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
     const Expr operands[2] = {a, b};
+    for (u32 i = 0; i < 2; ++i) {
+        // (A number beside a class that converts to none of the types a number is taken as, "template <Small T> operator T()".)
+        if (canonical_type(s, operands[i].type).kind != TypeKind::Record || canonical_type(s, operands[1 - i].type).kind == TypeKind::Record)
+            continue;
+        if (gives_vector(s, operands[i]) || !class_shares_no_scalar(s, operands[i], operands[1 - i])) continue;
+        *invalid = true;
+        return unknown();
+    }
     const BuiltInChoice chosen = built_in_choice(s, Tok::Question, operands, 2);
     if (chosen.tied) {
         *invalid = !gives_vector(s, a) && !gives_vector(s, b);
@@ -24475,7 +24483,8 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
                 // (Neither made from the other, and no common scalar they convert to: ill-formed,
                 // "std::common_type_t<A, B>" of two unrelated classes is no type. Not told of
                 // one with "template <class T> operator T*()": to what the other converts to.)
-                if (!may_convert_by_template(s, ta) && !may_convert_by_template(s, tb) && !gives_vector(s, a) && !gives_vector(s, b)) *invalid = true;
+                if (!may_convert_by_template(s, ta, false) && !may_convert_by_template(s, tb, false) && !gives_vector(s, a) && !gives_vector(s, b))
+                    *invalid = true;
             }
         }
         return unknown();
@@ -27601,6 +27610,13 @@ static int scalar_from(Typer* t, const Expr& from, u32 node, QualType to, bool b
         bool ambiguous = false;
         const u32 fn = conversion_maker(s, from, canonical(s, to) & ~kQualMask, direct, &deleted, &ambiguous);
         if (fn == 0 || ambiguous || !function_is_constexpr(s, fn)) return 0;
+        // (Nor is anything read through a parameter that is a reference a constant.)
+        const u32 named = node != 0 && s->p->nodes.data[node].kind == NodeKind::Name ? s->p->nodes.data[node].ref : 0;
+        if (named != 0 && s->p->decls.data[named].kind == DeclKind::Param) {
+            const QualType declared = expr_decl_type(s, named, t->body_inst != 0 ? t->env.inst : 0);
+            const TypeKind kind = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared).kind : TypeKind::None;
+            if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return 0;
+        }
         const QualType number = canonical(s, value.type) & ~kQualMask;
         Value held = {};
         Why why = Why::None;
@@ -29581,6 +29597,10 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                     (is_arithmetic(taken) || taken.kind == TypeKind::Enum || taken.kind == TypeKind::Pointer ||
                      taken.kind == TypeKind::MemberPointer))
                     return kw_at(s, n.tok) == Kw::static_cast_ ? expr_converts(s, from, named) : 0;
+                // (Nothing but void is made of a void, which a constructor template would be given no parameter of.)
+                if (taken.kind != TypeKind::None && is_void_value(s, from.type) &&
+                    !(taken.kind == TypeKind::Builtin && taken.builtin == Builtin::Void))
+                    return 0;
                 if (named != 0 && kw_at(s, n.tok) == Kw::static_cast_ && cast_by_unusable(t, from, named)) return 0;
                 const int judged = named != 0 && !is_unresolved(s, named) ? named_cast_judged(s, kw_at(s, n.tok), named, from) : -1;
                 if (judged >= 0) return judged;
@@ -29874,7 +29894,10 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                         return made == 0 ? 0 : 1;
                     }
                     const int usable = constructor_usable(s, chosen);
-                    if (usable >= 0 || chosen.why != kWhyNoCandidate) return usable;
+                    if (usable >= 0) return usable;
+                    // (Nor where its arguments are of a pack, "T(as...)", which the list of them is made of.)
+                    if (object_made(t, target, Form::Parens, operand, depth) == 0) return 0;
+                    if (chosen.why != kWhyNoCandidate) return -1;
                     // (None found: whether none surely takes them, "-> decltype(T(a, b))" of two overloads, one for each constructor T may have.)
                     Typer there = *t;
                     there.judging = true;

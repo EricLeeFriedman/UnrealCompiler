@@ -1850,8 +1850,9 @@ struct BestOperator {
     bool built_in;
 };
 UC_ASSERT_PLAIN_DATA(BestOperator);
-// Whether a class has a conversion function template that is not explicit, or that is not told.
-bool may_convert_by_template(Sema* s, QualType type);
+// Whether a class has a conversion function template that is not explicit, or that is not told: with `some_too` also one that takes only
+// some types, which a caller that asks it for each type has no need of.
+bool may_convert_by_template(Sema* s, QualType type, bool some_too);
 // Whether operator `op` (its function's name `name`) takes the operands, one of which is of a class or an enumeration: 1, and then
 // `*chosen` says by which; 0 where none does or several do alike; -1 where that is not known. `chosen` may be null.
 int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands, u32 count, BestOperator* chosen);
@@ -2169,6 +2170,9 @@ bool class_has_no_conversions(Sema* s, const Type& c);  // certainly no conversi
 bool class_conversion_several_integers(Sema* s, const Expr& object);
 // Whether the class of `object` has certainly no conversion function to the enumeration `to`.
 bool class_gives_no(Sema* s, const Expr& object, QualType to);
+// Whether surely no built-in "c ? object : other" takes it with `other`, a number, an enumeration or a std::nullptr_t: no function or template of
+// its class converts it to what one is taken as.
+bool class_shares_no_scalar(Sema* s, const Expr& object, const Expr& other);
 // Whether no implicit conversion function of its class gives `object` as what has a type in common with `other`, a number, an enumeration
 // or a pointer, for "c ? a : b", and all of them are known.
 bool class_shares_no_type(Sema* s, const Expr& object, const Type& other);

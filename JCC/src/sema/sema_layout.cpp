@@ -1290,21 +1290,25 @@ bool build(Sema* s, u32 def, u32 inst, u32 name_decl, RecordLayout* out, Why* wh
     }
 
     // layoutFields
-    if (!any_no_unique_address) {
+    u64 largest_empty = 0;
+    for (u32 i = 0; i < facts->base_count; ++i) {
+        if (base_layouts[i]->flags & kLayoutEmpty) largest_empty = max_of<u64>(largest_empty, base_layouts[i]->size);
+    }
+    for (u32 i = 0; i < fields.count; ++i) {
+        const RecordLayout* record = fields.data[i].record;
+        if (record != nullptr && (record->flags & kLayoutEmpty)) largest_empty = max_of<u64>(largest_empty, record->size);
+    }
+    if (!any_no_unique_address && largest_empty <= 1) {
         for (u32 i = 0; i < fields.count; ++i) layout_field(&b, fields.data[i], i);
     } else {
         // With [[msvc::no_unique_address]] fields can share an offset, and clang keeps a map of
-        // where empty classes sit so that two of one type never do (EmptySubobjectMap).
+        // where empty classes sit so that two of one type never do (EmptySubobjectMap). Without it too one
+        // can be past the end of its class, the second base of "struct E : A, B {}" of one byte, which matters beside
+        // an empty class of more than a byte: the map ends where the largest does.
         EmptyMap map = {};
         map.s = s;
         map.entries.init(&s->scratch);
-        for (u32 i = 0; i < facts->base_count; ++i) {
-            if (base_layouts[i]->flags & kLayoutEmpty) map.largest = max_of<u64>(map.largest, base_layouts[i]->size);
-        }
-        for (u32 i = 0; i < fields.count; ++i) {
-            const RecordLayout* record = fields.data[i].record;
-            if (record != nullptr && (record->flags & kLayoutEmpty)) map.largest = max_of<u64>(map.largest, record->size);
-        }
+        map.largest = largest_empty;
         for (u32 i = 0; i < fields.count; ++i) {
             const FieldInfo& f = fields.data[i];
             if (f.is_bitfield || b.is_union || f.record == nullptr) {

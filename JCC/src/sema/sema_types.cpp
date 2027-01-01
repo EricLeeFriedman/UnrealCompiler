@@ -1442,7 +1442,6 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::SehInCoroutine: return "\"__try\" cannot be in a coroutine while C++ exceptions are enabled";
         case DiagCode::ReturnInCoroutine: return "a coroutine cannot use 'return'; use 'co_return'";
         case DiagCode::AwaitNotAllowed: return "'co_await' and 'co_yield' cannot be used here";
-        case DiagCode::ParameterNotStructural: return "a class given as a template argument needs only public members and bases, none of them mutable";
         case DiagCode::CoroutineMember: return "the coroutine's promise type lacks a member";
         case DiagCode::CoroutineBothReturns: return "a promise type cannot declare both 'return_value' and 'return_void'";
         case DiagCode::CoroutineCall: return "the coroutine's promise type cannot take this";

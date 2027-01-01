@@ -25104,6 +25104,9 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         const bool drops = drops_qualifiers(s, from.type, tc.a);
         // (An array of unknown bound is not made one of a known bound.)
         if (target.kind == TypeKind::Array && fc.kind == TypeKind::Array && (fc.flags & kTypeIncomplete) && !(target.flags & kTypeIncomplete)) return 0;
+        // (A class rvalue or const reference from what is no class: a temporary, if a constructor makes one.)
+        if (is_static && taken && target.kind == TypeKind::Record && (fc.kind == TypeKind::Builtin || fc.kind == TypeKind::Enum || fc.kind == TypeKind::Pointer) &&
+            class_constructible_from(s, canonical(s, tc.a) & ~kQualMask, from) == 0) return 0;
         if (target.kind != TypeKind::Record || fc.kind != TypeKind::Record) return similar_types(s, tc.a, from.type) ? (taken && casts_away_qualifiers(s, from.type, tc.a) == CastsAway::No ? 1 : 0) : -1;
         // (To the class itself or a base of it, or from a class down to one derived from it.)
         const Entity given = {fc.a, fc.d};
@@ -25393,6 +25396,10 @@ Expr cast_expr(Typer* t, const Node& n) {
         const bool same = given.type != 0 && given.category == kPrvalue && ((canonical(s, given.type) ^ canonical(s, type)) & ~kQualMask) == 0;
         if (given.type != 0 && !is_unresolved(s, given.type) && !same && !(to_made && canonical_type(s, given.type).kind == TypeKind::Record)) {
             const OverloadResult r = resolve_constructor(s, canonical(s, to_made ? c.a : type) & ~kQualMask, &given, 1, to_made, false);
+            // (The reference's is made from the value: an error where it is certain that no constructor takes it.)
+            if (to_made && r.kind != Overload::Chosen && !t->in_template && class_constructible_from(s, canonical(s, c.a) & ~kQualMask, given) == 0) {
+                sema_report_types(s, n.tok, DiagCode::CastNotAllowed, given.type, type);
+            }
             report_no_constructor(s, t, n.tok, r);
             report_deleted_constructor(s, t, n.tok, r);
             report_constructor_base(s, t, n.tok, r);
@@ -42433,7 +42440,10 @@ static void check_attribute_places(Sema* s, u32 decl) {
     // ("template <Money M>" of a class with a private member.)
     if (d.kind == DeclKind::TemplateValueParam && !p->lang_c) {
         const QualType type = decl_type_written(s, decl);
-        if (type != 0 && certainly_not_structural(s, type, 0)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TemplateParamNotStructural);
+        // (An array of them is a pointer there.)
+        if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record && certainly_not_structural(s, type, 0)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TemplateParamNotStructural);
+        }
     }
     // ("int = ({ 1; })" as a parameter's or a template parameter's default: there is no block to run it in.)
     if ((d.kind == DeclKind::Param || d.kind == DeclKind::TemplateValueParam) && d.init != 0) {

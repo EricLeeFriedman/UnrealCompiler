@@ -75,3 +75,6 @@ void g() {
     any<Open{}>();
     any<Hidden{}>();  // error
 }
+// An array of them is a pointer as a parameter.
+struct HiddenPart { int x; private: int y; };
+template <HiddenPart parts[2]> struct TakesPointer {};

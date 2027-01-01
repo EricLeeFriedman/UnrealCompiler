@@ -932,7 +932,6 @@ enum class DiagCode : u16 {
     SehInCoroutine,
     AwaitNotAllowed,
     CoroutineMember,
-    ParameterNotStructural,
     CoroutineBothReturns,
     CoroutineCall,
     NotAwaitable,

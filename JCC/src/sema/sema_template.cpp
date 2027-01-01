@@ -12341,7 +12341,11 @@ bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name) {
                 // (Several functions: all of that name in a base, or with others that the class itself has or brings from another base.)
                 u32 brought = 0;
                 u32 brought_inst = 0;
-                if (used_base_member(s, a.decl, a.decl_inst, &brought, &brought_inst) != Found::Yes ||
+                Found found = used_base_member(s, a.decl, a.decl_inst, &brought, &brought_inst);
+                // (What that brings may be brought from a base of it in turn.)
+                for (u32 steps = 0; steps < 8 && found == Found::Yes && p->decls.data[brought].kind == DeclKind::UsingDecl; ++steps)
+                    found = used_base_member(s, brought, brought_inst, &brought, &brought_inst);
+                if (found != Found::Yes ||
                     (p->decls.data[brought].kind != DeclKind::Function && p->decls.data[brought].kind != DeclKind::FunctionTemplate))
                     return false;
                 const bool more = before != 0 && p->decls.data[before].scope == p->decls.data[a.decl].scope;

@@ -1997,6 +1997,15 @@ static bool parse_postfix_after(Parser* p, u32 left) {
             }
             case Tok::Period:
             case Tok::Arrow: {
+                // ("T.value", "S.f()" with S a class, "V<T>.x": a type is no object.)
+                if (!p->lang_c && p->tentative == 0 && left != 0 && (p->nodes.data[left].kind == NodeKind::Name || p->nodes.data[left].kind == NodeKind::Type)) {
+                    const Node& n = p->nodes.data[left];
+                    const u32 named = n.kind == NodeKind::Name ? n.ref : n.tok < p->tok_ref.count ? p->tok_ref.data[n.tok] : 0;
+                    const DeclKind kind = named != 0 ? p->decls.data[named].kind : DeclKind::None;
+                    // (Outside templates the checks of types say it.)
+                    if (p->template_depth != 0 && (kind == DeclKind::TemplateTypeParam || kind == DeclKind::Class || kind == DeclKind::ClassTemplate))
+                        fail(p, "a type cannot be used as an expression");  // (and read on)
+                }
                 u32 made = node_wrap(p, NodeKind::Member, p->pos, left);
                 if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
                 bump(p);

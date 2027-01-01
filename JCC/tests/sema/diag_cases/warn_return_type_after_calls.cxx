@@ -32,6 +32,9 @@ int stops_in_a_template() { none(1); }
 int stops_in_either(int a) { a ? stop() : stop(); }
 int stops_when_ended() { Fatal() << 1; }
 int stops_at_the_end() { Fatal f; }
+struct Stopping { [[noreturn]] Stopping(); };
+int stops_at_the_start() { Stopping s; go(); }
+int stops_when_made() { Stopping(); }
 int exits() { exit(1); }
 int ends_by_its_type() { over(); }
 int through_a_pointer(void (*p)()) { p(); }

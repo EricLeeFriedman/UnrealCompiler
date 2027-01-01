@@ -1117,6 +1117,9 @@ def run_verify_test(args, relative):
                 warn_flags.remove("-Wdeprecated-volatile")
             if re.search(r"\s-f(freestanding|no-builtin)", run):  # (the library's functions are the program's own then)
                 warn_flags.remove("-Wincompatible-library-redeclaration")
+            # (Clang says nothing of a constant no one uses in a file that is itself compiled as a header, which we never do.)
+            if re.search(r"\s-x\s*c(\+\+)?-header", run):
+                warn_flags = [f for f in warn_flags if f != "-Wunused-const-variable"]
             # (A test run without -fms-compatibility wants the standard's errors.)
             if "-fms-compatibility" not in run:
                 warn_flags.append("--strict")

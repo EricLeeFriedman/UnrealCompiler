@@ -595,14 +595,15 @@ static bool holds_default(const Parser* p, u32 node, u32 depth) {
     return false;
 }
 
-// Whether ending an object of `type` is a call that does not return, "[[noreturn]] ~Fatal()".
-static bool ends_noreturn(Sema* s, QualType type) {
+// Whether making or ending an object of `type` may be a call that does not return, "[[noreturn]] ~Fatal()".
+static bool lives_noreturn(Sema* s, QualType type) {
     const Parser* p = s->p;
     if (type == 0 || is_unresolved(s, type)) return false;
     const Type c = canonical_type(s, type);
     if (c.kind != TypeKind::Record || c.a == 0 || c.a >= p->decls.count) return false;
     for (u32 member = p->decls.data[c.a].first_child; member != 0; member = p->decls.data[member].next) {
-        if (p->decls.data[member].kind == DeclKind::Function && p->decls.data[member].name == kNameDestructor && expr_says_noreturn(s, member)) return true;
+        const Decl& m = p->decls.data[member];
+        if (m.kind == DeclKind::Function && (m.name == kNameDestructor || m.name == kNameConstructor) && expr_says_noreturn(s, member)) return true;
     }
     return false;
 }
@@ -630,7 +631,7 @@ static bool surely_returns(Typer* t, u32 node, u32 depth) {
             if (str_eq(ident_text(s, callee.name), ending)) return false;
         }
     }
-    if ((n.kind == NodeKind::Call || n.kind == NodeKind::Construct) && s->warnings_only == 0 && ends_noreturn(s, body_expr(t, node).type)) return false;
+    if ((n.kind == NodeKind::Call || n.kind == NodeKind::Construct) && s->warnings_only == 0 && lives_noreturn(s, body_expr(t, node).type)) return false;
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
         if (!surely_returns(t, child, depth + 1)) return false;
         if (child == n.last) break;
@@ -646,7 +647,7 @@ bool surely_completes(Typer* t, u32 node, u32 depth, bool calls_return) {
         case NodeKind::DeclStmt:
             for (u32 x = n.ref; x < n.extra && x < p->decls.count && n.op == 0; ++x) {
                 const Decl& v = p->decls.data[x];
-                if (v.kind == DeclKind::Var && v.parent == n.last && ends_noreturn(t->s, decl_type(t->s, x, t->env.inst))) return false;
+                if (v.kind == DeclKind::Var && v.parent == n.last && lives_noreturn(t->s, decl_type(t->s, x, t->env.inst))) return false;
             }
             return !calls_noreturn(t, node, 0);
         case NodeKind::Null: case NodeKind::Assign: case NodeKind::Postfix: case NodeKind::RangeFor: return !calls_noreturn(t, node, 0);

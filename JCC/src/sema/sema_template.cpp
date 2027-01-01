@@ -9323,7 +9323,7 @@ bool find_whole_binding(Sema* s, u32 inst, u32 param, TArg* out) {
     // (Not the element that a class in a lambda of an expansion is made for.)
     if (s->call_params.count != 0 && find_call_binding(s, inst, param, out) && (out->kind == ArgKind::Pack || !(s->p->decls.data[param].flags & kDeclPack))) return true;
     u32 pos = s->param_pos.data[param];
-    if (pos == 0) return false;
+    if (pos == 0) return lambda_whole_binding(s, param, out);  // (a lambda's own "auto... a")
     u32 index = (pos & 0xFFFF) - 1;
     u32 depth = param_depth(s, param);
     for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {

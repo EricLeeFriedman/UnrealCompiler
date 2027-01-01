@@ -9234,12 +9234,17 @@ static int empty_list_member_inits(Sema* s, QualType member, u32 depth) {
     // (Nothing makes a reference, or a lambda that captures, from "{}".)
     if (mc.kind == TypeKind::LValueRef || mc.kind == TypeKind::RValueRef) return 0;
     if (mc.kind == TypeKind::Closure) return lambda_captures_nothing(s, mc.a) ? 1 : 0;
+    if (mc.kind == TypeKind::Array && mc.b != 0 && depth <= 8) return empty_list_member_inits(s, mc.a, depth + 1);  // (each element from "{}" too)
     if (mc.kind != TypeKind::Record || depth > 8) return 1;
     // (A class with "explicit S() = default;" declares a constructor, though plain_aggregate, which
     // asks for a user-provided one, takes it.)
     OverloadResult r = resolve_constructor(s, canonical(s, member) & ~kQualMask, nullptr, 0, false, false);
     if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && constructor_is_explicit(s, r.decl, r.inst) == 1) return 0;
-    if (!plain_aggregate(s, member)) return r.kind == Overload::Chosen ? 1 : -1;
+    if (!plain_aggregate(s, member)) {
+        if (r.kind == Overload::Chosen) return 1;
+        // (Two that are as good, "S(); S(int = 0);".)
+        return constructors_for(s, canonical(s, member) & ~kQualMask, nullptr, 0, false, false, true).surely_ambiguous ? 0 : -1;
+    }
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, mc.a, mc.d, &why);
     if (layout == nullptr) return -1;

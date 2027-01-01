@@ -2402,8 +2402,11 @@ int requirement_holds(Eval* e, const Node& r) {
         QualType of_expression = 0;
         int holds = requirement_expr(s, r.first, e->env, &of_expression);
         if (holds == 0) return 0;
-        // ("{ e } noexcept": false where e certainly may throw. Where that is not told, as before.)
-        if (holds == 1 && (r.reserved & kRequirementNoexcept) && noexcept_operand(s, r.first, e->env) > 0) return 0;
+        if (holds == 1 && (r.reserved & kRequirementNoexcept)) {
+            const int throws = noexcept_operand(s, r.first, e->env);
+            if (throws > 0) return 0;
+            if (throws < 0) holds = -1;
+        }
         if (holds == 1 && (r.op != 2 || r.ref == 0)) return 1;
         if (holds == 1 && of_expression != 0) return type_constraint_holds(e, r, of_expression);
         fail(e, Why::Constraint);

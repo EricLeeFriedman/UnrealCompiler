@@ -6,7 +6,7 @@ import random, sys
 PRE = '''extern "C" int printf(const char*, ...);
 template <class T> T&& dv() noexcept; template <class T, class U> constexpr bool same = false; template <class T> constexpr bool same<T, T> = true; template <class T, class U> concept Same = same<T, U>;
 template <class...> using V = void; template <class T> struct Id { using type = T; }; template <class T> T&& fwd(typename Id<T>::type& t) { return static_cast<T&&>(t); } template <class T, class... R> concept In = (same<T, R> || ...);
-template <class... T> struct Tup { static constexpr int n = sizeof...(T); }; template <class A, class B> struct Two { using type = A; }; template <class A, int N = 3> struct Arr { A a[N]; }; template <class T> struct Only; template <> struct Only<int> { using type = int; };
+template <class... T> struct Tup { static constexpr int n = sizeof...(T); }; template <class A, class B> struct Two { using type = A; }; template <class A, int N = 3> requires requires { (A(*)[2])0; } struct Arr { A a[N]; }; template <class T> struct Only; template <> struct Only<int> { using type = int; };
 template <class T> requires (sizeof(T) <= 4) struct Little {}; template <class T, class... R> struct First { using type = T; };
 enum E { e1, e2 }; enum class K { a, b }; struct Empty {}; struct Base { int b; }; struct Der : Base { int d; }; struct ToInt { operator int() const { return 7; } }; struct ExInt { explicit operator int() const { return 8; } };
 struct FromInt { FromInt(int) {} }; struct MoveOnly { MoveOnly() = default; MoveOnly(MoveOnly&&) = default; }; struct NoDef { NoDef(int, int) {} }; struct Abstract { virtual void f() = 0; }; struct NoDtor { ~NoDtor() = delete; };
@@ -58,13 +58,17 @@ def program(seed):
           'dv<C&>()(a...)', 'dv<const C&>()(a...)', 'dv<C>()(fwd<A>(a)...)', 'dv<C&>().m(a...)', 'dv<const C&>().m(a...)', 'dv<C>().m(a...)', 'C::s(a...)', 'dv<C&>().s(a...)', 'dv<C&>().m2(a...)', 'dv<C&>()[(a, ...)]', 'dv<C&>().m(one(a)...)', 'dv<C&>().hidden', 'dv<C&>().data + (a + ... + 0)', 'C::sd', 'dv<C&>().p(a...)', 'any(dv<C&>().m(a)...)', 'any(dv<C&>()[a]...)', 'any(C::s(a, 1)...)',
           '(a + ...)', '(a + ... + 1)', '(... && a)', '(a == ...)', '(a = ...)', '(... , a)', '((a < 3) || ...)', '(fn(a) , ...)', '(C(a) , ...)', '(!a && ...)', '(-a + ...)', '(1 + ... + a)', '(dv<C&>().m(a), ...)', '(a += ...)', '((a ? 1 : 2) + ...)',
           '[](A...) {}(a...)', '[](int, auto...) {}(a...)', '[](auto x) { return 1; }(a...)', '[](auto... x) requires (sizeof...(x) < 2) { return 1; }(a...)', '[](C) {}(a...)', '[](const C&) {}({a...})', 'dv<void (*)(A...)>()(1, 2)', 'dv<int (*)(C, A...)>()(C(1), a...)', 'dv<int (&)(int, A&...)>()(1, a...)',
-          'Tup<A...>{}', 'Two<A...>{}', 'Two<C, A...>{}', 'Arr<A...>{a...}', 'Arr<C>{a...}', 'Arr<C, sizeof...(a)>{a...}', 'Arr<A...>{}', 'sizeof(C(a...))', 'noexcept(C(a...))', 'decltype(C(a...))(a...)', 'delete new C(a...)', 'throw C(a...)', 'typeid(C)' if False else 'sizeof(C)', 'true ? C(a...) : C(a...)', 'C(a...), 1', 'C(a...) = C(a...)', '&C::m', 'alignof(C)']
+          'Tup<A...>{}', 'Two<A...>{}', 'Two<C, A...>{}', 'Arr<A...>{a...}', 'Arr<C>{a...}', 'Arr<C, sizeof...(a)>{a...}', 'Arr<A...>{}', 'sizeof(C(a...))', 'noexcept(C(a...))', 'decltype(C(a...))(a...)', '(delete new C(a...), 1)', 'throw C(a...)', 'typeid(C)' if False else 'sizeof(C)', 'true ? C(a...) : C(a...)', 'C(a...), 1', 'C(a...) = C(a...)', '&C::m', 'alignof(C)']
     ty = ['typename Two<A...>::type', 'typename Two<C, A...>::type', 'typename Only<A...>::type', 'typename First<A...>::type', 'typename C::type', 'typename C::template pack<A...>', 'typename Tup<typename A::type...>', 'typename Tup<typename Only<A>::type...>', 'typename Little<A...>', 'typename Tup<Little<A>...>', 'typename Id<C(A...)>::type', 'typename Id<C[sizeof...(A)]>::type', 'typename Tup<A&...>', 'typename Id<A...>::type', 'typename Tup<Arr<A>...>', 'typename Id<decltype(C(dv<A>()...))>::type']
     forms = []
     for j, e in enumerate(r.sample(ex, 26) + [None] * 4):
         q = e if e else r.choice(ty)
         cx = r.randrange(10)
-        if e and r.random() < .25: q = r.choice([f'{{ {q} }} noexcept', f'{{ {q} }} -> Same<{r.choice(["C", "C&", "C*", "int", "void", "char"])}>', f'requires sizeof({q}) < 9', f'{q}; typename Two<A...>::type', f'requires requires {{ {q}; }}'])
+        # (clang 20 cannot mangle these in a template's head, gives a lambda's call 0 inside two generic lambdas, and reads a member of C once for no argument there.)
+        if e and (e.startswith('[](int, auto') or e.startswith('[](auto...') or 'C::s(a, 1)' in e): cx = 9
+        if cx in (3, 5) and e and (e.startswith('[](') or 'C&>().m(a)' in e or 'C&>()[a]' in e or 'new C(' in e): cx = 9
+        if e and not e.startswith(('[](auto...', 'throw')) and r.random() < .25: q = r.choice([f'{{ {q} }} noexcept', f'{{ {q} }} -> Same<{r.choice(["C", "C&", "C*", "int", "void", "char"])}>', f'requires sizeof({q}) < 9', f'{q}; typename Two<A...>::type', f'requires requires {{ {q}; }}'])
+        if cx == 5 and q.startswith('requires sizeof'): q = e
         bound = '(A... a)'
         plain = e and q == e and e not in ('C(a...), 1',) and not e.startswith('[') and '[](' not in e and not e.startswith('throw') and not e.startswith('delete')
         v = ''.join(c for c in q) if not plain else None

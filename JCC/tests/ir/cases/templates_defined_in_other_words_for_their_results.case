@@ -1,0 +1,41 @@
+// A function template declared and defined with its result written in other words (an alias, a qualified name, "const" behind) is one template.
+template<bool B, class T = void> struct enable_if {}; template<class T> struct enable_if<true, T> { using type = T; };
+template<class Q> struct Foo { using value_type = Q; template<class U> using Two = Foo<U>; template<class T> using A = T;
+ template<class U> value_type f(U); template<class U> Two<U> g(U) ; template<class U> A<U> h(const U&) const; template<class U> Foo<U> k(U); template<class U> static A<U> s(U);
+ struct In { template<class U> A<U> i(U); }; template<class U> typename enable_if<(sizeof(U) > 1), U>::type e(U); template<class U> typename enable_if<(sizeof(U) == 1), U>::type e(U); int v = 3; };
+template<class Q> template<class U> typename Foo<Q>::value_type Foo<Q>::f(U) { return 1; }
+template<class Q> template<class U> typename Foo<Q>::template Two<U> Foo<Q>::g(U) { return {}; }
+template<class Q> template<class U> typename Foo<Q>::template A<U> Foo<Q>::h(const U& u) const { return u; }
+template<class Q> template<class U> Foo<U> Foo<Q>::k(U) { return {}; }
+template<class Q> template<class U> typename Foo<Q>::template A<U> Foo<Q>::s(U u) { return u; }
+template<class Q> template<class U> typename Foo<Q>::template A<U> Foo<Q>::In::i(U u) { return u; }
+template<class Q> template<class U> typename enable_if<(sizeof(U) > 1), U>::type Foo<Q>::e(U) { return 5; }
+template<class Q> template<class U> typename enable_if<(sizeof(U) == 1), U>::type Foo<Q>::e(U) { return 6; }
+struct P { template<class T> using A = T; template<class U> A<U> h(const U&); template<class U> A<U*> j(U*); };
+template<class U> P::A<U> P::h(const U& u) { return u; } template<class U> P::A<U*> P::j(U* u) { return u; }
+namespace n { template<class T> struct W { T t; }; template<class T> W<T> w(T); template<class T> n::W<T> x(T) ; template<class T> W<T> operator+(W<T>, T); } template<class T> n::W<T> n::w(T t) { return {t}; }  template<class T> n::W<T> n::operator+(W<T> a, T t) { return {a.t + t}; }
+int c_a() { Foo<int> f; return f.f('c') + f.g(1).v * 10 + f.h(7) * 100 + f.k('c').v * 1000 + Foo<char>::s(2) * 10000; }
+int c_b() { Foo<int>::In i; Foo<int> f; return i.i(4) + f.e(1) * 10 + f.e('c') * 100; }
+int c_c() { P p; int x = 2; return p.h(3) + *p.j(&x) * 10; }
+int c_d() { return (n::w(3) + 4).t; }
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type; using u32 = unsigned; template<class T, class U> struct Two { int v = 7; };
+template<class Q> struct Bar { Q q{}; template<class U> Bar m(U); template<class U> const Two<U, u32> c(U); template<class U> enable_if_t<(sizeof(U) > 1), U> e(U); };
+template<class Q> template<class U> Bar<Q> Bar<Q>::m(U u) { return {Q(u)}; } template<class Q> template<class U> Two<U, unsigned> const Bar<Q>::c(U) { return {}; } template<class Q> template<class U> typename enable_if<(sizeof(U) > 1), U>::type Bar<Q>::e(U u) { return u; }
+template<class T> enable_if_t<(sizeof(T) > 1), T> z(T); template<class T> typename enable_if<(sizeof(T) > 1), T>::type z(T t) { return t; }
+template<class T> Two<T, u32> y(T); template<class T> Two<T, unsigned int> y(T) { return {}; }
+template<class T> const Two<T, int> v(T); template<class T> Two<T, int> const v(T) { return {}; }
+template<class T> inline Two<T, int> w(T); template<class T> Two<T, int> w(T) { return {}; } template<class T> struct Two<T, int> w2(T); template<class T> Two<T, int> w2(T) { return {}; }
+int c_e() { Bar<int> b; return b.m('c').q + b.c(1).v * 1000 + b.e(4) * 10000; }
+int c_f() { return z(4) + y(1).v * 10; }
+int c_g() { return v(1).v * 100 + w(1).v * 10 + w2(1).v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_g());
+    return static_cast<int>(h & 0x7fffffff);
+}

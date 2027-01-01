@@ -32985,6 +32985,21 @@ static int instantiation_exports(Sema* s, u32 decl, u32 inst) {
     return member_declared_exported(s, decl, inst) ? 1 : 0;
 }
 
+// Whether another declaration of function template or variable template `tmpl` says "__declspec(dllexport)".
+static bool template_declared_exported(Sema* s, u32 tmpl) {
+    const Parser* p = s->p;
+    if (tmpl == 0 || (p->decls.data[tmpl].kind != DeclKind::FunctionTemplate && p->decls.data[tmpl].kind != DeclKind::VarTemplate)) return false;
+    const Decl& td = p->decls.data[tmpl];
+    const u32* latest = p->names.find((u64{td.scope} << 32) | td.name);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& xd = p->decls.data[x];
+        if (x == tmpl || xd.kind != td.kind || xd.target == 0 || (xd.flags & kDeclSpecialization)) continue;
+        if (sema_declspec_own(s, xd.target, str_lit("dllexport")) && (td.kind == DeclKind::VarTemplate || function_template_again(s, tmpl, x)))
+            return true;
+    }
+    return false;
+}
+
 // Whether member `decl` of class template instance `inst` is declared dllexport: itself, its
 // class template, or (defined outside it) its declaration in the class, "CORE_API TRotator
 // GetInverse() const;".
@@ -32994,7 +33009,7 @@ static bool member_declared_exported(Sema* s, u32 decl, u32 inst) {
     // (Not a member template's instance, "template <class U> U as() const": an exported class
     // exports its own members, as clang-cl has it.)
     bool member_template = (d.flags & kDeclTemplated) || (d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate);
-    if (member_template) return sema_declspec_own(s, decl, str_lit("dllexport"));
+    if (member_template) return sema_declspec_own(s, decl, str_lit("dllexport")) || template_declared_exported(s, d.parent);
     if (sema_declspec(s, decl, str_lit("dllexport"))) return true;
     u32 owner = p->scopes.data[d.scope].owner;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class || owner == 0) return false;
@@ -41503,6 +41518,12 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     if (!specialized && !explicit_member && inst != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && member_declared_exported(s, var, inst)) {
         shared_linkage = "weak_odr dso_local dllexport ";
     }
+    // (An instance of a variable template that says it is exported.)
+    if (!specialized && !specialized_template && inst != 0 && p->scopes.data[d.scope].kind != ScopeKind::Class && d.parent != 0 &&
+        p->decls.data[d.parent].kind == DeclKind::VarTemplate &&
+        (sema_declspec_own(s, var, str_lit("dllexport")) || template_declared_exported(s, d.parent))) {
+        shared_linkage = "weak_odr dso_local dllexport ";
+    }
     // (An inline one that says it is exported, or is a member of an exported class, is exported likewise.)
     if (!specialized && is_inline && inst == 0 && sema_declspec(s, var, str_lit("dllexport"))) shared_linkage = "weak_odr dso_local dllexport ";
     // (A thread_local one is made for each thread, by __tls_init, and ended by __tlregdtor.)
@@ -45703,16 +45724,7 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
             // attributes of those before: "template <typename T> ENGINE_API T Convert(const
             // FData& In);" in the header, then its definition and "template int Convert<int>(const
             // FData&);" in the .cpp.)
-            u32 tmpl = p->decls.data[fn].parent;
-            if (!exported && tmpl != 0 && p->decls.data[tmpl].kind == DeclKind::FunctionTemplate) {
-                const Decl& td = p->decls.data[tmpl];
-                const u32* latest = p->names.find((u64{td.scope} << 32) | td.name);
-                for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 256 && !exported; x = p->decls.data[x].prev_named, ++steps) {
-                    const Decl& xd = p->decls.data[x];
-                    if (x == tmpl || xd.kind != DeclKind::FunctionTemplate || xd.target == 0) continue;
-                    exported = sema_declspec_own(s, xd.target, str_lit("dllexport")) && function_template_again(s, tmpl, x);
-                }
-            }
+            exported = exported || template_declared_exported(s, p->decls.data[fn].parent);
             // (Or the "extern template" before it says so: "extern template ENGINE_API bool
             // FTraceFilter::IsObjectTraceable<true>(const UObject*);" in the header, "template
             // bool FTraceFilter::IsObjectTraceable<true>(const UObject*);" in the .cpp.)

@@ -1,0 +1,14 @@
+// The instances of a function or variable template that an earlier declaration says "__declspec(dllexport)" of are exported, those of others are not.
+#define API __declspec(dllexport)
+template<class T, class U> struct Two { int v = 7; };
+template<class T> API Two<T, int> w(T); template<class T> Two<T, int> w(T) { return {}; }
+template<class T> API int w1(T); template<class T> int w1(T) { return 1; }
+template<class T> API T w2(T); template<class T> T w2(T) { return 1; }
+template<class T> API T w3(T) { return 1; } template<class T> T w3(T, int) { return 1; } template<class T> T w4(T) { return 1; } 
+struct S { template<class T> API T m(T); template<class T> API static T n(T) { return 2; } template<class T> T o(T); int z; API int q(int); };
+template<class T> T S::m(T t) { return t; } template<class T> T S::o(T t) { return t; } inline int S::q(int a) { return a; }
+template<class Q> struct R { template<class T> API T m(T); API Q n(Q); Q o(Q); template<class T> T r(T); }; template<class Q> template<class T> T R<Q>::m(T t) { return t; } template<class Q> Q R<Q>::n(Q t) { return t; }
+template<class Q> Q R<Q>::o(Q t) { return t; } template<class Q> template<class T> T R<Q>::r(T t) { return t; }
+template<class T> API inline T vb = 3; 
+template<class T> API T a = 3; template<class T> API extern T b; template<class T> T b = 2; template<class T> T c = 4; template<class T> API T f = 3; template<> int f<int> = 4; template<class T> API T g = 3; template<> API int g<int> = 5;
+int run() { S s{}; R<int> r; return w(1).v * 10 + w1(1) + w2(1) + w3(1) + w3(1, 2) + w4(1) + s.m(1) + s.n(1) + s.o(1) + s.q(3) + r.m(2) + r.n(3) + r.o(3) + r.r(3) + vb<int> + a<int> + b<int> + c<int> + f<int> + g<int>; }

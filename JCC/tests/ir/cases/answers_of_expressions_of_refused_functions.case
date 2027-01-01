@@ -1,0 +1,50 @@
+// Whether expressions are valid whose operators, constructors and destructors are deleted, explicit, protected or take other types.
+template <class T> T val(); struct S0 { int v; }; struct Sl { long long v; };
+#define D(N, E) template <class T, class U> auto t##N(int) -> decltype(E, char()); template <class T, class U> long long t##N(...); template <class T, class U> int q##N() { return sizeof(t##N<T, U>(0)) == 1; }
+D(1, val<T>() = {val<U>()}) D(2, ::new (nullptr) T(val<U>())) D(3, val<T>() < val<U>()) D(4, (val<T>().m)) D(5, static_cast<T>(val<U>())) D(6, T{1}) D(7, val<T>() <=> val<U>()) D(8, T()) D(9, T{val<U>()}) D(10, val<void(*)(T)>()({val<U>()})) D(11, val<void(*)(T)>()(val<U>())) D(12, new T(val<U>())) D(13, T(val<U>())) D(14, val<T>() + val<U>()) D(15, &val<T>().m) D(16, val<T>().m)
+void* operator new(decltype(sizeof 0), void*);
+struct A1 { A1(); A1& operator=(S0); A1(int, int); }; struct A2 { void operator=(const S0&); }; struct A3 { A3& operator=(Sl); }; struct A4 { A4& operator=(short); };
+int c_a1() { return q1<A1, long long&&>(); } int c_a2() { return q1<A2, long long&&>(); } int c_a3() { return q1<A3, long long&&>(); } int c_a4() { return q1<A4, int>(); } int c_a5() { return q10<S0, long long>(); } int c_a6() { return q1<A1, int>(); } int c_a7() { return q1<A4, short>(); } int c_a8() { return q1<A4, double>(); } int c_a9() { return q10<short, int>(); }
+struct B1 { ~B1() = delete; }; struct B2 : virtual B1 { B2() = delete; }; struct B3 : B1 {}; struct B4 { ~B4(); }; struct B5 : virtual B4 {}; 
+int c_b1() { return q2<B1, B2>(); } int c_b2() { return q2<B1, B3>(); } int c_b3() { return q2<B1, B1>(); } int c_b4() { return q2<B1, B1&>(); } int c_b5() { return q2<B1, B2&>(); } int c_b6() { return q2<B4, B5>(); } int c_b7() { return q12<B1, B2>(); } int c_b8() { return q2<B3, B3&>(); }
+struct C1 { template <class V> C1(V) = delete; void operator=(const S0&); }; struct C2 { template <class V> C2(V) = delete; int operator=(const char*); }; struct C3 { C3(int) = delete; C3(); }; struct C4 { C4(int) = delete; C4& operator=(int); }; struct C5 { explicit C5(int); C5(); };
+int c_c1() { return q1<C1&, const char&>(); } int c_c2() { return q1<C2, const void*>(); } int c_c3() { return q1<C3, int>(); } int c_c4() { return q1<C4, int>(); } int c_c5() { return q1<C1&, int>(); } int c_c6() { return q1<C2, const char*>(); } int c_c7() { return q1<C5, int>(); } int c_c8() { return q10<C1, int>(); } int c_c9() { return q1<C2, int>(); }
+struct E0 { int operator=(void*) const&; }; struct E1 : protected E0 { int operator<(E0) const; }; struct E2 { int operator<(E0) const; }; struct E3 : private E0 { int operator+(E0) const; void f(E0); }; struct E4 : E0 { int operator+(E0) const; };
+int c_e1() { return q3<E1, E0>(); } int c_e2() { return q3<E2, E0>(); } int c_e3() { return q14<E3, E0>(); } int c_e4() { return q14<E4, E0>(); } int c_e5() { return q3<E1, const E0&>(); } int c_e6() { return q3<E1, E1>(); } int c_e7() { return q3<E1&, E0&>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a1());
+    h = h * 31 + static_cast<unsigned>(c_a2());
+    h = h * 31 + static_cast<unsigned>(c_a3());
+    h = h * 31 + static_cast<unsigned>(c_a4());
+    h = h * 31 + static_cast<unsigned>(c_a5());
+    h = h * 31 + static_cast<unsigned>(c_a6());
+    h = h * 31 + static_cast<unsigned>(c_a7());
+    h = h * 31 + static_cast<unsigned>(c_a8());
+    h = h * 31 + static_cast<unsigned>(c_a9());
+    h = h * 31 + static_cast<unsigned>(c_b1());
+    h = h * 31 + static_cast<unsigned>(c_b2());
+    h = h * 31 + static_cast<unsigned>(c_b3());
+    h = h * 31 + static_cast<unsigned>(c_b4());
+    h = h * 31 + static_cast<unsigned>(c_b5());
+    h = h * 31 + static_cast<unsigned>(c_b6());
+    h = h * 31 + static_cast<unsigned>(c_b7());
+    h = h * 31 + static_cast<unsigned>(c_b8());
+    h = h * 31 + static_cast<unsigned>(c_c1());
+    h = h * 31 + static_cast<unsigned>(c_c2());
+    h = h * 31 + static_cast<unsigned>(c_c3());
+    h = h * 31 + static_cast<unsigned>(c_c4());
+    h = h * 31 + static_cast<unsigned>(c_c5());
+    h = h * 31 + static_cast<unsigned>(c_c6());
+    h = h * 31 + static_cast<unsigned>(c_c7());
+    h = h * 31 + static_cast<unsigned>(c_c8());
+    h = h * 31 + static_cast<unsigned>(c_c9());
+    h = h * 31 + static_cast<unsigned>(c_e1());
+    h = h * 31 + static_cast<unsigned>(c_e2());
+    h = h * 31 + static_cast<unsigned>(c_e3());
+    h = h * 31 + static_cast<unsigned>(c_e4());
+    h = h * 31 + static_cast<unsigned>(c_e5());
+    h = h * 31 + static_cast<unsigned>(c_e6());
+    h = h * 31 + static_cast<unsigned>(c_e7());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -4363,6 +4363,7 @@ struct Candidate {
     bool has_object;   // the first conversion is the object's a member is called on, not an argument's
     bool clause_untold;  // a template, its arguments deduced, whose constraints are not told
     bool static_object;  // and the member is static: that conversion is neither better nor worse than any
+    QualType called;     // the function's type, for a lambda's, where `decl` is 0
     u32 conv_count;
     Conv conv[kMaxArgs + 1];  // last, and read only below conv_count: add_candidate leaves it unzeroed
 };
@@ -6758,9 +6759,9 @@ static QualType converted_to(Sema* s, const Candidate& c, u32 i) {
     if (c.has_object && i == 1 && c.decl == 0 && (c.implicit == kImplicitCopy || c.implicit == kImplicitMove)) {
         return canonical(s, canonical_type(s, c.result).a) & ~kQualMask;  // (an assignment the class is given)
     }
-    if (c.decl == 0 || (c.has_object && i == 0)) return 0;
+    if ((c.decl == 0 && c.called == 0) || (c.has_object && i == 0)) return 0;
     if (c.has_object) --i;
-    const QualType type = decl_type(s, c.decl, c.inst);
+    const QualType type = c.called != 0 ? c.called : decl_type(s, c.decl, c.inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     if (ft.kind != TypeKind::Function || i >= ft.c) return 0;
     const Type param = canonical_type(s, s->type_lists.data[ft.b + i]);
@@ -8800,6 +8801,44 @@ int expr_converts(Sema* s, const Expr& value, QualType to) {
         if (from.kind == TypeKind::Record && copy_never_made(s, value, from.a, from.d, canonical(s, to) & ~kQualMask)) return 0;
     }
     return c.rank == Rank::None ? 0 : c.rank == Rank::Unknown ? -1 : 1;
+}
+
+int called_functions_order(Sema* s, const Expr& object, const Expr* args, u32 argc, const CalledFunction& a, const CalledFunction& b, bool* crossed) {
+    Temp temp = temp_begin(&s->scratch);
+    Candidate* two = push_array<Candidate>(&s->scratch, 2);
+    const CalledFunction* of[2] = {&a, &b};
+    for (u32 i = 0; i < 2; ++i) {
+        Candidate& c = two[i];
+        c = Candidate{};
+        c.called = of[i]->type;
+        c.has_object = true;
+        c.conv_count = argc + 1;
+        const Type ft = canonical_type(s, of[i]->type);
+        const u32 takes = of[i]->takes_object ? 1 : 0;
+        if (takes != 0) {
+            c.conv[0] = convert_argument(s, object, s->type_lists.data[ft.b]);
+        } else {
+            c.conv[0] = conv_of(of[i]->by_pointer ? Rank::User : Rank::Exact);
+            c.conv[0].is_ref = !of[i]->by_pointer;
+            c.conv[0].implicit_object = true;
+            c.conv[0].ref_quals = static_cast<u8>(of[i]->object_quals);
+        }
+        for (u32 k = 0; k < argc; ++k) {
+            c.conv[k + 1] = takes + k >= ft.c   ? conv_of(Rank::Ellipsis)
+                            : args[k].type != 0 ? convert_argument(s, args[k], s->type_lists.data[ft.b + takes + k])
+                                                : conv_of(Rank::Exact);
+        }
+        // (The object is no parameter of the type `converted_to` reads.)
+        if (takes != 0) c.called = type_function(s, ft.a, s->type_lists.data + ft.b + 1, ft.c - 1, 0);
+    }
+    bool better[2] = {};
+    for (u32 k = 0; k <= argc; ++k) {
+        const int order = compare_conversions(s, two[0], k, two[1], k);
+        if (order != 0) better[order < 0 ? 0 : 1] = true;
+    }
+    temp_end(temp);
+    *crossed = better[0] && better[1];
+    return better[0] == better[1] ? 0 : better[0] ? -1 : 1;
 }
 
 int expr_conversion_order(Sema* s, const Expr& value, QualType a, QualType b) {

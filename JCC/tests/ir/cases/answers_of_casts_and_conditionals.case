@@ -1,0 +1,94 @@
+// Whether casts, conditionals, braces and comparisons of classes are valid, with deleted and inherited functions in them.
+template <class T> T val(); struct S0 { int v; }; struct Any { template <class V> Any(V); };
+#define D(N, E) template <class T, class U> auto t##N(int) -> decltype(E, char()); template <class T, class U> long long t##N(...); template <class T, class U> int q##N() { return sizeof(t##N<T, U>(0)) == 1; }
+#define R(N, E) template <class T, class U> int q##N() { return requires { E; }; }
+D(1, T(val<U>())) D(2, ::new (nullptr) T(val<U>())) R(3, throw val<T>()) D(4, (val<T>().m)) D(5, static_cast<T>(val<U>())) D(6, T{1}) D(7, val<T>() <=> val<U>()) D(8, T()) D(9, val<T>().m) D(10, (T)val<U>()) D(11, true ? val<T>() : val<U>()) D(12, new T(val<U>())) D(13, val<void(*)(T)>()(val<U>())) D(14, &(val<T>().m)) D(15, val<void(*)(T)>()({val<U>()}))
+template <class T, class U> int n10() { return requires { requires noexcept((T)val<U>()); }; }
+void* operator new(decltype(sizeof 0), void*);
+struct B1 { ~B1() = delete; }; struct B2 : virtual B1 { B2() = delete; }; struct B3 : B1 {}; 
+int c_b1() { return q1<B1, B2>(); } int c_b2() { return q1<B1, B1>(); } int c_b3() { return q5<B1, B3>(); } int c_b4() { return q8<B1, int>(); } int c_b5() { return q8<const B1, int>(); } int c_b6() { return q6<const S0&&, int>(); } struct B4 { ~B4() = delete; short x; }; int c_b7() { return q6<const B4&&, int>(); } int c_b8() { return q6<B4, int>(); } int c_b9() { return q5<const B4&, B4>(); } int c_ba() { return q8<B4, int>(); } struct B5 { ~B5() = delete; B5(); B5(int); }; int c_bb() { return q8<B5, int>(); } int c_bc() { return q8<const B5, int>(); } int c_bd() { return q1<B5, int>(); } int c_be() { return q6<const B5&, int>(); } struct B6 { ~B6() = delete; void operator delete(void*); }; int c_bf() { return q8<B6, int>(); } int c_bg() { return q8<const B6, int>(); }
+struct C1 { virtual ~C1(); int& x; }; struct C0 {}; struct C3 : virtual C1, C0 { int operator=(C0) = delete; C3(); C3(C0&); virtual ~C3(); }; struct C2 : C1 {}; struct C4 : virtual C3, C2 { C4(C4&&) = default; using C3::C3; }; struct C5 { C5(C5&&) = default; }; struct C6 : virtual C5 {}; struct C7 : virtual C3 { C7(C7&&) = default; using C3::C3; }; struct C8 : C3, C2 { C8(C8&&) = default; };
+int c_c1() { return q3<C4, int>(); } int c_c2() { return q3<C3, int>(); } int c_c3() { return q3<C5, int>(); } int c_c4() { return q3<C6, int>(); } int c_c5() { return q3<C2, int>(); } int c_c6() { return q3<C7, int>(); } int c_c7() { return q3<C8, int>(); }
+struct D0 { static void m(int) = delete; }; struct D1 { static void m(int); }; struct D2 { void m(int); }; struct D3 { static void m(int) = delete; static void m(short); }; struct D4 { static void m(int) = delete; static void m(char) = delete; };
+int c_d1() { return q4<D0, int>(); } int c_d2() { return q4<D1, int>(); } int c_d3() { return q4<D2, int>(); } int c_d4() { return q4<D3, int>(); } int c_d5() { return q9<D0, int>(); } int c_d6() { return q4<D4, int>(); } int c_d7() { return q14<D0, int>(); } int c_d8() { return q14<D1, int>(); }
+struct E1 { virtual int v() = 0; }; struct E2 { virtual int v() = 0; template <class V> E2(V); }; struct E3 { E3(const E3&) = delete; template <class V> explicit E3(V); }; struct E4 { template <class V> E4(V&&); };
+int c_e1() { return q5<Any, E1>(); } int c_e2() { return q5<E3, const E2&>(); } int c_e3() { return q5<Any, E1&>(); } int c_e4() { return q5<E4, E1&>(); } int c_e5() { return q1<Any, E1&>(); } int c_e6() { return __is_constructible(Any, E1&); } int c_e7() { return __is_constructible(Any, E1); } int c_e8() { return q13<Any, E1&>(); } int c_e9() { return __is_convertible_to(E1&, Any); } int c_ea() { return q2<Any, E1&>(); } int c_eb() { return q5<Any, int(&)()>(); } int c_ec() { return q15<Any, E1&>(); }
+struct F0 { template <class V> explicit F0(V); }; struct F1 : F0 { using F0::F0; }; struct F2 { explicit F2(int); }; struct F3 : F2 { using F2::F2; }; struct F4 { F4(int) noexcept; };
+int c_f1() { return q10<F1&&, bool>(); } int c_f2() { return q10<F1&&, int()>(); } int c_f3() { return q10<F3&&, bool>(); } int c_f4() { return q5<F1&&, bool>(); } int c_f5() { return q10<const F1&, bool>(); } int c_f6() { return n10<F1&&, bool>(); } int c_f7() { return n10<F3&&, bool>(); } int c_f8() { return n10<F4&&, bool>(); } int c_f9() { return q10<F0&&, int>(); } int c_fa() { return n10<F0&&, int>(); } int c_fb() { return n10<F2&&, int>(); } int c_fc() { return n10<F2, int>(); }
+struct G0 { operator long long(); G0(const G0&); }; struct G1 : G0 { G1(); }; struct G2 { G2(G2&); }; struct G3 : G2 {};
+int c_g1() { return q11<G0&, const G1&&>(); } int c_g2() { return q11<G0&, G1&&>(); } int c_g3() { return q11<G0&, G1&>(); } int c_g4() { return q11<G0, const G1>(); } int c_g5() { return q11<const G0, const G1>(); } int c_g6() { return q11<const G0&, const G1&&>(); } int c_g7() { return q11<G0&&, const G1&&>(); }
+struct H0 { template <class V> H0(V); S0 operator&(); }; struct H1 { bool operator==(const H1&) const = default; int operator<=>(const H1&) const; protected: H1(H0); };
+int c_h1() { return q5<H0&&, const H1&&>(); } int c_h2() { return q5<H0&&, H1&>(); } int c_h3() { return q5<const H0&, const H1&>(); } int c_h4() { return q5<H0, const H1&&>(); } int c_h5() { return q7<bool&, H0>(); } int c_h6() { return q7<H1, H1>(); } struct H2 { template <class V> H2(V); int operator<=>(const H2&) const; }; int c_h8() { return q7<H2, bool>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_b1());
+    h = h * 31 + static_cast<unsigned>(c_b2());
+    h = h * 31 + static_cast<unsigned>(c_b3());
+    h = h * 31 + static_cast<unsigned>(c_b4());
+    h = h * 31 + static_cast<unsigned>(c_b5());
+    h = h * 31 + static_cast<unsigned>(c_b6());
+    h = h * 31 + static_cast<unsigned>(c_b7());
+    h = h * 31 + static_cast<unsigned>(c_b8());
+    h = h * 31 + static_cast<unsigned>(c_b9());
+    h = h * 31 + static_cast<unsigned>(c_ba());
+    h = h * 31 + static_cast<unsigned>(c_bb());
+    h = h * 31 + static_cast<unsigned>(c_bc());
+    h = h * 31 + static_cast<unsigned>(c_bd());
+    h = h * 31 + static_cast<unsigned>(c_be());
+    h = h * 31 + static_cast<unsigned>(c_bf());
+    h = h * 31 + static_cast<unsigned>(c_bg());
+    h = h * 31 + static_cast<unsigned>(c_c1());
+    h = h * 31 + static_cast<unsigned>(c_c2());
+    h = h * 31 + static_cast<unsigned>(c_c3());
+    h = h * 31 + static_cast<unsigned>(c_c4());
+    h = h * 31 + static_cast<unsigned>(c_c5());
+    h = h * 31 + static_cast<unsigned>(c_c6());
+    h = h * 31 + static_cast<unsigned>(c_c7());
+    h = h * 31 + static_cast<unsigned>(c_d1());
+    h = h * 31 + static_cast<unsigned>(c_d2());
+    h = h * 31 + static_cast<unsigned>(c_d3());
+    h = h * 31 + static_cast<unsigned>(c_d4());
+    h = h * 31 + static_cast<unsigned>(c_d5());
+    h = h * 31 + static_cast<unsigned>(c_d6());
+    h = h * 31 + static_cast<unsigned>(c_d7());
+    h = h * 31 + static_cast<unsigned>(c_d8());
+    h = h * 31 + static_cast<unsigned>(c_e1());
+    h = h * 31 + static_cast<unsigned>(c_e2());
+    h = h * 31 + static_cast<unsigned>(c_e3());
+    h = h * 31 + static_cast<unsigned>(c_e4());
+    h = h * 31 + static_cast<unsigned>(c_e5());
+    h = h * 31 + static_cast<unsigned>(c_e6());
+    h = h * 31 + static_cast<unsigned>(c_e7());
+    h = h * 31 + static_cast<unsigned>(c_e8());
+    h = h * 31 + static_cast<unsigned>(c_e9());
+    h = h * 31 + static_cast<unsigned>(c_ea());
+    h = h * 31 + static_cast<unsigned>(c_eb());
+    h = h * 31 + static_cast<unsigned>(c_ec());
+    h = h * 31 + static_cast<unsigned>(c_f1());
+    h = h * 31 + static_cast<unsigned>(c_f2());
+    h = h * 31 + static_cast<unsigned>(c_f3());
+    h = h * 31 + static_cast<unsigned>(c_f4());
+    h = h * 31 + static_cast<unsigned>(c_f5());
+    h = h * 31 + static_cast<unsigned>(c_f6());
+    h = h * 31 + static_cast<unsigned>(c_f7());
+    h = h * 31 + static_cast<unsigned>(c_f8());
+    h = h * 31 + static_cast<unsigned>(c_f9());
+    h = h * 31 + static_cast<unsigned>(c_fa());
+    h = h * 31 + static_cast<unsigned>(c_fb());
+    h = h * 31 + static_cast<unsigned>(c_fc());
+    h = h * 31 + static_cast<unsigned>(c_g1());
+    h = h * 31 + static_cast<unsigned>(c_g2());
+    h = h * 31 + static_cast<unsigned>(c_g3());
+    h = h * 31 + static_cast<unsigned>(c_g4());
+    h = h * 31 + static_cast<unsigned>(c_g5());
+    h = h * 31 + static_cast<unsigned>(c_g6());
+    h = h * 31 + static_cast<unsigned>(c_g7());
+    h = h * 31 + static_cast<unsigned>(c_h1());
+    h = h * 31 + static_cast<unsigned>(c_h2());
+    h = h * 31 + static_cast<unsigned>(c_h3());
+    h = h * 31 + static_cast<unsigned>(c_h4());
+    h = h * 31 + static_cast<unsigned>(c_h5());
+    h = h * 31 + static_cast<unsigned>(c_h6());
+    h = h * 31 + static_cast<unsigned>(c_h8());
+    return static_cast<int>(h & 0x7fffffff);
+}

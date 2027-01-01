@@ -2888,7 +2888,8 @@ bool parse_using(Parser* p) {
         ChildList late = {};
         ChildList* saved_orphans = p->orphans;
         if (p->tentative == 0) p->orphans = &late;
-        bool name_ok = parse_name(p, &n, kNameNoGuess);
+        // ("using decltype(f)::operator();")
+        bool name_ok = parse_name(p, &n, at_kw(p, Kw::decltype_) ? kNameNoGuess | kNameWantType : kNameNoGuess);
         if ((n.flags & kNameIsDestructor) && !p->lang_c && p->tentative == 0) fail(p, "a using-declaration cannot name a destructor");  // (and read on)
         p->orphans = saved_orphans;
         if (!name_ok) return false;

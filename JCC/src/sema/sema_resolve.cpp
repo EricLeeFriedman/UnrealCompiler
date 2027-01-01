@@ -1527,6 +1527,7 @@ Named read_name(Reader* r, bool* single_param) {
                         u32 found = 0;
                         u32 found_inst = 0;
                         Why why = Why::None;
+                        if (cls_inst != 0) names_member_of(s, cls, cls_inst);
                         switch (lookup_in_class(s, cls, cls_inst, ident, &found, &found_inst, &why, 0)) {
                             case Found::Yes:
                                 member = resolve_decl(s, found, found_inst, name_tok, less != 0);
@@ -1989,6 +1990,7 @@ QualType read_specifiers(Reader* r) {
                             // Printed as it is written, with the operand's type in it.
                             named = under != 0 ? type_written(s, canonical(s, under), t, close, r->env.inst) : type_unresolved(s, Why::Incomplete, t);
                         } else {
+                            if (r->env.inst == 0) sema_report(s, t, DiagSeverity::Error, DiagCode::UnderlyingTypeOfNoEnum);
                             named = type_unresolved(s, Why::Substitution, t);
                         }
                     }

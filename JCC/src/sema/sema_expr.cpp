@@ -31946,7 +31946,7 @@ static bool in_default_argument(Sema* s, u32 fn, u32 tok) {
     return at >= tok;
 }
 
-static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
+static bool unevaluated_typer_of(Sema* s, u32 node, Env env, Typer* t) {
     const Parser* p = s->p;
     if (node == 0 || env.of == 0 || unevaluated_too_deep(s)) return false;
     u32 around = env.of;
@@ -32034,6 +32034,13 @@ static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
         // (And in a lambda written in it, whose own variables are that element's, "([&] { auto& [a] = t; return a; }() + ...)".)
         if (t->lambda_count == 0) t->lambda_count = lambdas_within(s, fn, tok, t->lambdas);
     }
+    return true;
+}
+
+static bool unevaluated_typer(Sema* s, u32 node, Env env, Typer* t) {
+    if (!unevaluated_typer_of(s, node, env, t)) return false;
+    // (In an expansion of a template's own packs, "values<sizeof(get<I>(0))...>", each element's expression has its own type.)
+    if (s->pack_subs.count != 0) t->variant = pack_variant(s, t->variant);
     return true;
 }
 

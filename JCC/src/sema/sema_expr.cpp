@@ -30609,6 +30609,33 @@ static bool assigned_what_it_makes(Sema* s, const Expr& to, const Expr& from) {
     return given.kind != TypeKind::Record || !class_reaches_base(s, given.a, given.d, c.a, c.d, false, 0);
 }
 
+// Whether "object->" at `node`, the object, throws: each operator-> it goes through, down to a pointer, and the ending of an object that one of
+// those returns. The object itself is not asked.
+static int arrows_throw(Typer* t, u32 node, u32 depth) {
+    Sema* s = t->s;
+    const Expr object = node != 0 ? type_expr(t, node, 0) : Expr{};
+    QualType type = object.type;
+    u8 category = object.category;
+    int result = 0;
+    for (u32 steps = 0; steps < 8; ++steps) {
+        if (type == 0 || is_unresolved(s, type)) return -1;
+        const Type c = canonical_type(s, type);
+        if (c.kind == TypeKind::Pointer || c.kind == TypeKind::Array) return result;
+        if (c.kind != TypeKind::Record) return -1;
+        u32 inst = 0;
+        const u32 fn = body_arrow_function(s, type_reference(s, canonical(s, type), category != kLvalue), &inst);
+        if (fn == 0) return -1;
+        const Expr next = call_result(s, fn, inst);
+        int throws = function_throws(s, fn, inst, depth);
+        if (throws == 0 && next.type != 0 && next.category == kPrvalue) throws = ending_throws(s, next.type);
+        if (throws == 1) return 1;
+        if (throws < 0) result = -1;
+        type = next.type;
+        category = next.category;
+    }
+    return -1;
+}
+
 static int expression_throws(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -30647,7 +30674,37 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
     switch (n.kind) {
         case NodeKind::Number:
         case NodeKind::Char:
-        case NodeKind::String:
+        case NodeKind::String: {
+            // ("1_x": a call of its literal operator.)
+            u32 fn = 0;
+            u32 inst = 0;
+            LiteralForm form = {};
+            QualType array = 0;
+            const bool called = body_number_literal_operator(t, node, &fn, &inst, &form) ||
+                                body_literal_operator(t, node, &fn, &inst, &form, &array) ||
+                                ((tok_at(s, n.tok).flags & kTokHasUdSuffix) && body_character_literal_operator(t, node, &fn, &inst));
+            if (called) take(function_throws(s, fn, inst, depth));
+            return result;
+        }
+        case NodeKind::Fold: {
+            // (Each element, and the operator between them: a built-in one throws nothing, one of a class is not followed.)
+            FoldUse f = {};
+            if (!body_fold_use(t, node, &f)) return -1;
+            if (f.first != 0) child(f.first);
+            const u32 operands = f.use.count + (f.first != 0 ? 1 : 0);
+            auto built_in = [&](const Expr& e) {
+                const TypeKind kind = e.type != 0 && !is_unresolved(s, e.type) ? canonical_type(s, e.type).kind : TypeKind::Record;
+                return kind != TypeKind::Record && kind != TypeKind::Enum && kind != TypeKind::Closure;
+            };
+            bool plain = operands < 2 || f.first == 0 || built_in(type_expr(t, f.first, 0));
+            for (u32 k = 0; k < f.use.count && result != 1; ++k) {
+                const u32 before = body_pack_begin(t, f.use, k);
+                plain = plain && (operands < 2 || built_in(type_expr(t, f.pattern, 0)));
+                child(f.pattern);
+                body_pack_end(t, f.use, before);
+            }
+            return result == 0 && !plain ? -1 : result;
+        }
         case NodeKind::Bool:
         case NodeKind::Nullptr:
         case NodeKind::This:
@@ -30704,12 +30761,8 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             child(n.first);
             return result;
         case NodeKind::Member:
-            // (The object; the member's name itself is nothing evaluated. Through an object's
-            // operator->, a call: not followed.)
-            if (n.op == static_cast<u16>(Tok::Arrow)) {
-                Expr object = n.first != 0 ? type_expr(t, n.first, 0) : Expr{};
-                if (object.type == 0 || canonical_type(s, object.type).kind != TypeKind::Pointer) return -1;
-            }
+            // (The object; the member's name itself is nothing evaluated.)
+            if (n.op == static_cast<u16>(Tok::Arrow)) take(arrows_throw(t, n.first, depth));
             child(n.first);
             return result;
         case NodeKind::Unary:
@@ -31435,7 +31488,10 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             }
             // The callee: an object or a pointer, evaluated too.
             const Node& callee = p->nodes.data[n.first];
-            if (callee.kind == NodeKind::Member) child(callee.first);
+            if (callee.kind == NodeKind::Member) {
+                if (callee.op == static_cast<u16>(Tok::Arrow)) take(arrows_throw(t, callee.first, depth));
+                child(callee.first);
+            }
             if (callee.kind != NodeKind::Name && callee.kind != NodeKind::Member) {
                 // (A member function "o.*m" gives has a type only where it is called: said here as call_expr says it.)
                 u32 written = n.first;

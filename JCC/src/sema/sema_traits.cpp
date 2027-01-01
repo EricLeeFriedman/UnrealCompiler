@@ -6397,7 +6397,13 @@ int closure_copy_throws(Sema* s, QualType closure, bool move) {
 
 int assigning_throws(Sema* s, const Expr& to, const Expr& from) {
     if (to.type == 0 || from.type == 0 || is_unresolved(s, to.type) || is_unresolved(s, from.type) || to.is_list || from.is_list) return -1;
-    if (canonical_type(s, to.type).kind != TypeKind::Record || (canonical(s, to.type) & ~kQualMask) != (canonical(s, from.type) & ~kQualMask)) return -1;
+    const Type into = canonical_type(s, to.type);
+    const Type given = canonical_type(s, from.type);
+    if (into.kind != TypeKind::Record) return -1;
+    if (into.a != given.a || into.d != given.d || given.kind != TypeKind::Record) {
+        // (From one of a class derived from it, or, with "using Base::operator=;", of its base.)
+        if (given.kind != TypeKind::Record || (!derived_from(s, into, given) && !derived_from(s, given, into))) return -1;
+    }
     const QualType types[2] = {type_reference(s, canonical(s, to.type), to.category != kLvalue), type_reference(s, canonical(s, from.type), from.category != kLvalue)};
     Value quiet = {};
     Why why = Why::None;

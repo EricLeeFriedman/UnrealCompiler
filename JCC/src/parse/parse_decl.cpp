@@ -2790,6 +2790,8 @@ bool parse_using(Parser* p) {
         fail(p, "'template' cannot follow 'using'");  // (and read on)
         bump(p);
     }
+    // ("using operator()...;" of no class: the name is written with one. And read on.)
+    if (at_kw(p, Kw::operator_) && p->tentative == 0 && !p->lang_c) fail(p, "a using-declaration names a member of a class or namespace: 'using X::name'");
     if (eat_kw(p, Kw::namespace_)) {
         skip_attributes(p);
         NameInfo n = {};
@@ -3576,6 +3578,9 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                         break;
                     }
                     bump(p);
+                    // ("typename X" of a name alone: one is written before a qualified name only. And read on.)
+                    if (p->tentative == 0 && !p->lang_c && at_ident(p) && peek(p).kind != Tok::ColonColon && peek(p).kind != Tok::Less && peek(p).kind != Tok::Ellipsis)
+                        fail(p, "expected a qualified name after 'typename'");
                     NameInfo n = {};
                     ok = parse_name(p, &n, kNameWantType);
                     if (!ok) break;

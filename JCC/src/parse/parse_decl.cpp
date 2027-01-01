@@ -1264,6 +1264,10 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         ds->type_decl = found != 0 ? found : n.decl;
         if (model_bits != 0 && found != 0 && p->tentative == 0) syntax_of(p, found)->extra |= model_bits;
         if (n.kind == NameKind::Dependent || n.dependent_scope) ds->is_dependent = true;
+        // ("friend class N::C;" of a template C.)
+        if (ds->is_friend && qualified && !has_args && n.kind == NameKind::ClassTemplate && ds->first_tok > 0 && p->toks.data[ds->first_tok - 1].kind != Tok::Greater && !p->lang_c && p->tentative == 0) {
+            fail(p, "a class template cannot be named as a class");  // (and read on)
+        }
         bool declares = false;
         bool elaborated = false;
         u32 scope = scope_for_declaration(p, p->scope);
@@ -1366,6 +1370,8 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
 
     // A definition.
     ds->defines_tag = true;
+    // ("struct A::C {};" where C is a typedef.)
+    if (qualified && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef && !p->lang_c && p->tentative == 0) fail(p, "a type alias cannot be defined as a class");  // (and read on)
     if (ds->is_friend) fail(p, "cannot define a type in a friend declaration");
     if (p->tentative != 0) {
         while (!at(p, Tok::LBrace) && !at(p, Tok::Eof) && !at(p, Tok::Semi)) bump(p);
@@ -1642,6 +1648,8 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
             fail(p, "an enumeration cannot be declared ahead by a qualified name");  // (and read on)
         }
         ds->type_decl = found != 0 ? found : n.decl;
+        // ("enum ::T {};" where T is a typedef.)
+        if (qualified && at(p, Tok::LBrace) && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef && !p->lang_c && p->tentative == 0) fail(p, "a type alias cannot be defined as an enumeration");  // (and read on)
         // ("typedef int E; enum E a;": "enum" names an enumeration by its own name only.)
         const u32 named_by = found != 0 ? found : n.decl;
         if (!at(p, Tok::Semi) && !qualified && !p->lang_c && p->tentative == 0 && named_by != 0 && p->decls.data[named_by].kind == DeclKind::Typedef && tag_behind(p, n.name, true) == 0) {
@@ -2388,6 +2396,11 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (kind == DeclKind::Function && (d->flags & kNameIsConversion) && !p->lang_c && p->tentative == 0 && !ds->is_friend && d->redirect_scope == 0 && d->name_tok > 0 &&
         p->toks.data[d->name_tok - 1].kind != Tok::ColonColon && p->scopes.data[declaring_scope(p, d)].kind == ScopeKind::Namespace) {
         fail(p, "a conversion function is a member of a class");  // (and read on)
+    }
+    // ("extern ~B();", "template<int> friend A::~A();": a destructor is a plain member of its class.)
+    if (kind == DeclKind::Function && (d->flags & kNameIsDestructor) && !p->lang_c && p->tentative == 0) {
+        if (ds->is_extern) fail(p, "a destructor is a member of a class");  // (and read on)
+        if (ds->is_friend && ds->first_tok > 0 && p->toks.data[ds->first_tok - 1].kind == Tok::Greater) fail(p, "a destructor cannot be declared as a template");  // (and read on)
     }
     // (A data member may have its class's name, in a class that declares no constructor:
     // "struct List { Item List[4]; };". That is not a constructor. Nor is a function with a type

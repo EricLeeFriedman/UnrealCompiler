@@ -27214,7 +27214,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     if (p->nodes.data[at].first != 0 && top < 64) stack[top++] = p->nodes.data[at].first;
                 }
             }
-            if (t->free_function && written_here && t->cls == 0 && t->body_inst == 0 && s->unevaluated == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ThisOutsideMember);
+            if (t->free_function && written_here && t->cls == 0 && t->body_inst == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ThisOutsideMember);
             if (written_here) report_this_word_uncaptured(t, n);
             if (t->cls == 0 || !t->this_known) return unknown();
             QualType cls = t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0);
@@ -45203,12 +45203,18 @@ static void check_offsetof_member(Typer* t, u32 node) {
     const QualType type = node_type(t, n.first);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::Array) return sema_report(s, at, DiagSeverity::Error, DiagCode::NoMember);  // ("offsetof(int, a)")
     if (c.kind != TypeKind::Record || !class_defined(s, c.a, c.d)) return;
     u32 found = 0;
     u32 inst = 0;
     Why why = Why::None;
     if (lookup_in_class(s, c.a, c.d, tok_at(s, at).ident, &found, &inst, &why, 0) == Found::No || found == 0) return;
     const DeclKind kind = p->decls.data[found].kind;
+    // ("offsetof(B, a[0])" of a member that is no array.)
+    if (kind == DeclKind::Field && tok_is(s, at + 1, Tok::LSquare)) {
+        const QualType member = decl_type(s, found, 0);
+        if (member != 0 && !is_unresolved(s, member) && canonical_type(s, member).kind != TypeKind::Array) return sema_report(s, at, DiagSeverity::Error, DiagCode::NoMember);
+    }
     const bool static_member = kind == DeclKind::Var && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class;
     if (static_member || kind == DeclKind::Enumerator || kind == DeclKind::Function) return sema_report(s, at, DiagSeverity::Error, DiagCode::NoMember);
     const Entity named = {c.a, c.d};

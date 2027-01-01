@@ -33126,6 +33126,21 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
 
 // A typer for the expression at `node` in `env`, as unevaluated_type types it. False if there
 // is none: in the function's own declaration, which the typer cannot begin in.
+// Whether token `at` is after the "->" of the lambda whose "[" is at `tok`: in its return type, not in its parameters or
+// exception specification, where a captured variable is not the closure's.
+static bool after_lambda_arrow(const Sema* s, u32 tok, u32 at) {
+    const u32 end = s->p->toks.count;
+    u32 k = skip_group(s, tok, end);
+    if (tok_is(s, k, Tok::Less)) k = skip_template_args(s, k);
+    for (u32 steps = 0; k != 0 && k < at && steps < 256; ++k, ++steps) {
+        const Tok kind = tok_at(s, k).kind;
+        if (kind == Tok::Arrow) return true;
+        if (kind == Tok::LBrace) return false;
+        if (kind == Tok::LParen || kind == Tok::LSquare) k = skip_group(s, k, end) - 1;
+    }
+    return false;
+}
+
 static bool typed_in_its_lambda(Sema* s, u32 node, u32 depth);
 static bool emitted_lambda_typer(Sema* s, u32 node, Env env, Typer* t);
 static bool is_of_its_lambda(Sema* s, u32 node, u32 depth);
@@ -34289,7 +34304,7 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
     if (t.lambda_count == 0) {
         lambda_spans_fill(s);
         for (const LambdaSpan& span : s->lambda_spans) {
-            if (span.tok < tok && tok < span.open && is_of_its_lambda(s, *kept, 0)) {
+            if (span.tok < tok && tok < span.open && after_lambda_arrow(s, span.tok, tok) && is_of_its_lambda(s, *kept, 0)) {
                 t.lambda_count = lambdas_around(s, span.open + 1, t.lambdas);
                 break;
             }

@@ -6,14 +6,14 @@ struct B {
     return p(10) + q(20);
   }
 };
-auto at_file_scope = [](int x) static { return x + 1; };
 template <class T> T twice(T v) {
   auto n = [](T x) static { return x + x; };
   auto p = &decltype(n)::operator();
   return p(v);
 }
 int run() {
+  auto local = [](int x) static { return x + 1; };
   B b;
-  auto r = &decltype(at_file_scope)::operator();
+  auto r = &decltype(local)::operator();
   return b.f() + r(4) + twice(21) + static_cast<int>(twice(1.5));
 }

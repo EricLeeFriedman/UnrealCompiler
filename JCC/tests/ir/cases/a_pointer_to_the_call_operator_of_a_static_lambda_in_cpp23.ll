@@ -1,21 +1,22 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-@"?at_file_scope@@3V<lambda_1>@0?A0xE3BAE8A9@@A" = internal global [1 x i8] zeroinitializer, align 1
-
 define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
 L0:
-  %v21 = alloca i32, align 4
-  store i32 %a0, ptr %v21, align 4
-  %t0 = load i32, ptr %v21, align 4
+  %v29 = alloca i32, align 4
+  store i32 %a0, ptr %v29, align 4
+  %t0 = load i32, ptr %v29, align 4
   %t1 = add nsw i32 %t0, 1
   ret i32 %t1
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
+  %m0 = alloca [1 x i8], align 1
+  %v28 = alloca [1 x i8], align 1
   %v30 = alloca [1 x i8], align 1
   %v31 = alloca ptr, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v28, ptr align 1 %m0, i64 1, i1 false)
   store ptr @"lambda.0.invoke", ptr %v31, align 8
   %t0 = call i32 @"?f@B@@QEAAHXZ"(ptr %v30)
   %t1 = load ptr, ptr %v31, align 8
@@ -61,10 +62,10 @@ $"?f@B@@QEAAHXZ" = comdat any
 
 define internal i32 @"lambda.2"(ptr %closure, i32 %a0) {
 L0:
-  %v27 = alloca i32, align 4
-  store i32 %a0, ptr %v27, align 4
-  %t0 = load i32, ptr %v27, align 4
-  %t1 = load i32, ptr %v27, align 4
+  %v25 = alloca i32, align 4
+  store i32 %a0, ptr %v25, align 4
+  %t0 = load i32, ptr %v25, align 4
+  %t1 = load i32, ptr %v25, align 4
   %t2 = add nsw i32 %t0, %t1
   ret i32 %t2
 }
@@ -72,14 +73,14 @@ L0:
 define linkonce_odr dso_local i32 @"??$twice@H@@YAHH@Z"(i32 %a0) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %v23 = alloca i32, align 4
-  %v26 = alloca [1 x i8], align 1
-  %v28 = alloca ptr, align 8
-  store i32 %a0, ptr %v23, align 4
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v26, ptr align 1 %m0, i64 1, i1 false)
-  store ptr @"lambda.2.invoke", ptr %v28, align 8
-  %t0 = load ptr, ptr %v28, align 8
-  %t1 = load i32, ptr %v23, align 4
+  %v21 = alloca i32, align 4
+  %v24 = alloca [1 x i8], align 1
+  %v26 = alloca ptr, align 8
+  store i32 %a0, ptr %v21, align 4
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v24, ptr align 1 %m0, i64 1, i1 false)
+  store ptr @"lambda.2.invoke", ptr %v26, align 8
+  %t0 = load ptr, ptr %v26, align 8
+  %t1 = load i32, ptr %v21, align 4
   %t2 = call i32 %t0(i32 %t1)
   ret i32 %t2
 }
@@ -88,10 +89,10 @@ $"??$twice@H@@YAHH@Z" = comdat any
 
 define internal double @"lambda.3"(ptr %closure, double %a0) {
 L0:
-  %v27 = alloca double, align 8
-  store double %a0, ptr %v27, align 8
-  %t0 = load double, ptr %v27, align 8
-  %t1 = load double, ptr %v27, align 8
+  %v25 = alloca double, align 8
+  store double %a0, ptr %v25, align 8
+  %t0 = load double, ptr %v25, align 8
+  %t1 = load double, ptr %v25, align 8
   %t2 = fadd double %t0, %t1
   ret double %t2
 }
@@ -99,14 +100,14 @@ L0:
 define linkonce_odr dso_local double @"??$twice@N@@YANN@Z"(double %a0) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %v23 = alloca double, align 8
-  %v26 = alloca [1 x i8], align 1
-  %v28 = alloca ptr, align 8
-  store double %a0, ptr %v23, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v26, ptr align 1 %m0, i64 1, i1 false)
-  store ptr @"lambda.3.invoke", ptr %v28, align 8
-  %t0 = load ptr, ptr %v28, align 8
-  %t1 = load double, ptr %v23, align 8
+  %v21 = alloca double, align 8
+  %v24 = alloca [1 x i8], align 1
+  %v26 = alloca ptr, align 8
+  store double %a0, ptr %v21, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v24, ptr align 1 %m0, i64 1, i1 false)
+  store ptr @"lambda.3.invoke", ptr %v26, align 8
+  %t0 = load ptr, ptr %v26, align 8
+  %t1 = load double, ptr %v21, align 8
   %t2 = call double %t0(double %t1)
   ret double %t2
 }

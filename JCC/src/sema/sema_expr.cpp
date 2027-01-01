@@ -28000,7 +28000,7 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         // (In braces one that converts to it is an initializer of the first member instead, [dcl.init.list]/3.2 and 3.4.)
         if (gc.kind == TypeKind::Record && (!braces || class_reaches_base(s, gc.a, gc.d, c.a, c.d, false, 0))) {
             if (base_hidden(t, gc, c)) return 0;
-            const int converts = braces ? expr_converts(s, given.values[0], self) : class_constructible_from(s, self, given.values[0]);
+            const int converts = braces ? expr_converts(s, given.values[0], self) : class_constructible_from(s, self, given.values[0], true);
             if (converts != 0) return converts > 0 && !made_by_unusable(t, given.values[0], self) ? 1 : -1;
         }
         const int all = aggregate_from(t, self, &in, 0);
@@ -28309,6 +28309,7 @@ static int list_assignment_valid(Typer* t, const Expr& left, u32 list, u32 depth
     if (declares || templates || class_uses_base_assignment(s, self)) {
         const Expr pair[2] = {left, list_argument(t, list, depth + 1)};
         if (!pair[1].is_list) return -1;
+        const bool alone = first != 0 && s->p->nodes.data[first].next == 0 && s->p->nodes.data[first].kind != NodeKind::InitList && s->p->nodes.data[first].kind != NodeKind::Pack;
         OverloadResult weighed = {};
         if (!declares || class_uses_base_assignment(s, self)) {
             // (Those a base brings in, beside those the class is given or declares: weighed together, as weighed_list_assignment does.)
@@ -28317,11 +28318,10 @@ static int list_assignment_valid(Typer* t, const Expr& left, u32 list, u32 depth
             if (told == AssignmentTold::Refusal && all.kind == Overload::None && all.implicit == kImplicitCopy) return 0;  // (a copy, deleted)
             if (told == AssignmentTold::All) {
                 if (all.kind == Overload::Chosen && all.implicit != kImplicitNone && !all.deleted_arg) {
-                    // (Of what an empty list makes, where the default constructor is not deleted.)
-                    return first != 0 || all.value.type == 0 ||
-                                   object_made(t, canonical(s, all.value.type) & ~kQualMask, Form::CopyBraces, 0, depth) != 0
-                               ? 1
-                               : 0;
+                    // (Of what the list makes, by a constructor that is not deleted. An object of a class alone in it is taken as it is.)
+                    const Expr one = alone ? type_expr(t, first, 0) : Expr{};
+                    const bool as_it_is = one.type != 0 && !is_unresolved(s, one.type) && canonical_type(s, one.type).kind == TypeKind::Record;
+                    return as_it_is || all.value.type == 0 || object_made(t, canonical(s, all.value.type) & ~kQualMask, Form::CopyBraces, first, depth) != 0 ? 1 : 0;
                 }
                 if (all.kind != Overload::Chosen && (all.surely_ambiguous || all.surely_none)) return 0;
                 if (all.kind == Overload::Chosen) weighed = all;
@@ -28346,13 +28346,17 @@ static int list_assignment_valid(Typer* t, const Expr& left, u32 list, u32 depth
             param &= ~kQualMask;
             if (param == self) {
                 // (An object of the class alone in the list is taken as it is, no copy made of it.)
-                const bool alone = first != 0 && s->p->nodes.data[first].next == 0 && s->p->nodes.data[first].kind != NodeKind::InitList && s->p->nodes.data[first].kind != NodeKind::Pack;
                 const Expr one = alone && pc.kind != TypeKind::Record ? type_expr(t, first, 0) : Expr{};
                 if (one.type != 0 && !is_unresolved(s, one.type) && canonical_type(s, one.type).kind == TypeKind::Record) return 1;
                 return object_made(t, self, Form::CopyBraces, first, depth) == 0 ? 0 : 1;
             }
             // (A number the list narrows to; or a class beside the copy or move it is given, which an object the list makes is as good for.)
             if (canonical_type(s, param).kind != TypeKind::Record) return object_made(t, param, Form::CopyBraces, first, depth) == 0 ? 0 : 1;
+            // (Another class, made of the list for it, "{1.5}" for a "struct { int v; }" that it narrows to.)
+            const Expr only = alone ? type_expr(t, first, 0) : Expr{};
+            if (!(only.type != 0 && !is_unresolved(s, only.type) && canonical_type(s, only.type).kind == TypeKind::Record) &&
+                object_made(t, param, Form::CopyBraces, first, depth) == 0)
+                return 0;
             // (Weighed beside those already.)
             const int as_itself = declares || weighed.kind == Overload::Chosen ? 0 : object_made(t, self, Form::CopyBraces, first, depth);
             return as_itself == 0 ? 1 : as_itself < 0 ? -1 : 0;
@@ -29170,8 +29174,8 @@ int alone_valid(Typer* t, u32 node, u32 depth) {
     return names_several(t, node) ? 0 : valid;
 }
 
-// Whether "x.f", the access `n` with no call, names the one static member function f, which the code has no access to.
-static bool static_function_hidden(Typer* t, const Node& n) {
+// Whether "x.f", the access `n` with no call, names the one static member function f, which is deleted or which the code has no access to.
+static bool static_function_refused(Typer* t, const Node& n) {
     Sema* s = t->s;
     Entity cls = {};
     u32 quals = 0;
@@ -29185,7 +29189,10 @@ static bool static_function_hidden(Typer* t, const Node& n) {
         s->p->decls.data[found].kind != DeclKind::Function)
         return false;
     // (A protected one may be named through any object of its class from a class derived from it.)
-    return s->p->decls.data[found].prev_named == 0 && is_static_member(s, found) && !plainly_accessible(s, t, found, cls) &&
+    if (s->p->decls.data[found].prev_named != 0 || !is_static_member(s, found)) return false;
+    const DeclSyntax* sx = syntax_or_null(s, found);
+    if (sx != nullptr && (sx->extra & kSyntaxDeleted)) return true;
+    return !plainly_accessible(s, t, found, cls) &&
            member_hidden(s, found, cls, nullptr, access_context(s, t));
 }
 
@@ -29298,7 +29305,8 @@ static bool compared_unlike(Typer* t, Expr left, Expr right) {
     if (address(right)) right = prvalue(decayed(s, right));
     const Type lc = canonical_type(s, left.type);
     const Type rc = canonical_type(s, right.type);
-    if (pointers_across_hidden(t, left.type, right.type)) return true;
+    // (Two objects are compared by a function, which is another matter.)
+    if (lc.kind != TypeKind::Record && pointers_across_hidden(t, left.type, right.type)) return true;
     if (lc.kind == TypeKind::Pointer && rc.kind == TypeKind::Pointer) {
         QualType la = canonical(s, lc.a) & ~kQualMask;
         QualType ra = canonical(s, rc.a) & ~kQualMask;
@@ -29586,7 +29594,7 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
             if (t->invalid) return 0;
             if (e.type != 0) {
                 const Expr object = n.op == static_cast<u16>(Tok::Arrow) ? type_expr(t, n.first, 0) : Expr{};
-                if (static_function_hidden(t, n)) return 0;
+                if (static_function_refused(t, n)) return 0;
                 return object.type != 0 && !is_unresolved(s, object.type) && canonical_type(s, object.type).kind == TypeKind::Record && arrow_refused(s, object) ? 0 : 1;
             }
             Expr object = type_expr(t, n.first, 0);
@@ -30017,6 +30025,8 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                 if (made == Overload::Chosen && made_result.implicit == kImplicitAggregate) return value_barred(t, target) ? 0 : object_made(t, target, Form::Parens, operand, depth);
                 if (given_copy_deleted(t, made_result, target, from)) return 0;
                 if (made == Overload::Chosen && inherited_constructor_deleted(s, target, made_result.decl, made_result.inst)) return 0;
+                // (Nor by one that takes by value an object that cannot be copied, of an abstract class.)
+                if (by_value_copy_impossible(s, made_result, &from, 1, t->function != 0 ? t->function : t->cls)) return 0;
                 if (made == Overload::Chosen) return made_result.deleted_arg ? 0 : 1;
                 if (made == Overload::Unknown && made_result.why == kWhyAmbiguous && made_result.surely_ambiguous) return 0;
                 // (Or by a conversion function of the value's class to it, an explicit one
@@ -30145,7 +30155,7 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                             const bool derived = made.kind == TypeKind::Record && fc.kind == TypeKind::Record &&
                                                  class_reaches_base(s, fc.a, fc.d, made.a, made.d, false, 0);
                             if (!similar && !derived)
-                                return !temporary ? 0 : object_made(t, canonical(s, c.a) & ~kQualMask, Form::Braces, held, depth);
+                                return !temporary || braced_value_barred(t, canonical(s, c.a) & ~kQualMask) ? 0 : object_made(t, canonical(s, c.a) & ~kQualMask, Form::Braces, held, depth);
                             if (derived && base_hidden(t, fc, made)) return 0;
                             if (converts >= 0) return converts;
                         }
@@ -30720,6 +30730,17 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
             auto number = [](const Type& c) {
                 return c.kind == TypeKind::Builtin && c.builtin > Builtin::Void && c.builtin < Builtin::NullPtr;
             };
+            if (ca.kind == TypeKind::Record && cb.kind == TypeKind::Record) {
+                // (An object of a base and a const one of a class derived from it: neither is converted to the other, and nothing else is tried but
+                // what both convert to.)
+                const bool down = class_reaches_base(s, ca.a, ca.d, cb.a, cb.d, false, 0);
+                const u32 from = qt_quals(canonical(s, down ? a.type : b.type)) & kQualMask;
+                const u32 to = qt_quals(canonical(s, down ? b.type : a.type)) & kQualMask;
+                Expr converted = {};
+                if ((down || class_reaches_base(s, cb.a, cb.d, ca.a, ca.d, false, 0)) && (from & ~to) != 0 &&
+                    (class_scalar_conversion(s, a, false, &converted) == 0 || class_scalar_conversion(s, b, false, &converted) == 0))
+                    return 0;
+            }
             if (ca.kind == TypeKind::Pointer && number(cb) && !b.is_null) return 0;
             if (cb.kind == TypeKind::Pointer && number(ca) && !a.is_null) return 0;
             if (!p->lang_c && ca.kind != TypeKind::Record && cb.kind != TypeKind::Record) {

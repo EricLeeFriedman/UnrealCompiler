@@ -31735,7 +31735,9 @@ static int cast_throws(Typer* t, const Node& n, const Expr& typed, u32 operand, 
             if (told != 1) fn = told == 0 && to_reference ? 0 : class_conversion_to(s, from.type, typed.type, &inst, true);
             if (fn == 0 && !to_reference) fn = class_scalar_function(s, from.type, true, &inst);
             const bool none = fn == 0 && may_reinterpret &&
-                              (to.kind != TypeKind::Record || class_constructible_from(s, canonical(s, typed.type) & ~kQualMask, from) == 0);
+                              (to.kind != TypeKind::Record || class_constructible_from(s, canonical(s, typed.type) & ~kQualMask, from) == 0 ||
+                               // (Nor by a constructor that is explicit, and no object is made for a plain "&".)
+                               expr_converts(s, from, type_reference(s, canonical(s, typed.type), typed.category != kLvalue)) == 0);
             if (fn == 0 && !none) {
                 if (!to_reference || to.kind != TypeKind::Record) return -1;
                 // (To a reference to a class made of an object of another one, by a constructor of it: "static_cast<C&&>(d)".)

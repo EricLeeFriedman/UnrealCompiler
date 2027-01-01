@@ -8196,7 +8196,13 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
                 t->invalid = true;  // (without its arguments it is no expression)
             return unknown();
         }
-        if (var_inst != 0) check_variable_instance(t, pattern, var_inst, depth);
+        if (var_inst != 0) {
+            // (What is wrong in its initializer was asked for here.)
+            const u32 around = t->s->current_ask;
+            t->s->current_ask = new_ask(t->s, n.tok);
+            check_variable_instance(t, pattern, var_inst, depth);
+            t->s->current_ask = around;
+        }
         QualType type = expr_decl_type(t->s, pattern, var_inst);
         if (var_inst != 0 && type != 0 && is_unresolved(t->s, type) && unresolved_why(t->s, type) == Why::Auto) {
             // "template <...> constexpr auto v = init;": as its initializer is typed in the instance.
@@ -47571,8 +47577,9 @@ static void check_field_inits(Sema* s, u32 var, u32 cls, u32 inst) {
     for (u32 d = p->decls.data[cls].first_child; d != 0; d = p->decls.data[d].next) {
         constructors += p->decls.data[d].name == kNameConstructor && (p->decls.data[d].kind == DeclKind::Function || p->decls.data[d].kind == DeclKind::FunctionTemplate);
     }
-    // (A class without one may be given its members' values in braces.)
-    if (constructors == 0 && p->decls.data[var].init != 0) return;
+    // (A class without one may be given its members' values in braces: of empty ones, every member keeps its own.)
+    const u32 init = p->decls.data[var].init;
+    if (constructors == 0 && init != 0 && !((p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::ParenInit) && p->nodes.data[init].first == 0)) return;
     for (u32 d = p->decls.data[cls].first_child; d != 0; d = p->decls.data[d].next) {
         const Decl& field = p->decls.data[d];
         if (field.kind != DeclKind::Field || field.init == 0) continue;
@@ -47595,6 +47602,24 @@ static void check_field_inits(Sema* s, u32 var, u32 cls, u32 inst) {
 
 // The static_asserts among the members of the class template instances the program needs whole, and their members that say "override": those laid out. (Not every one
 // whose definition was chosen: a class named as an argument is asked about too.)
+// The instance `type` is of, and those of its members' types, are asked for at `tok`, unless something asked for them before.
+static void note_class_asked(Sema* s, HashMap<u32, u32>* asked_at, QualType type, u32 tok, u32 depth) {
+    const Parser* p = s->p;
+    if (type == 0 || is_unresolved(s, type)) return;
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || (s->insts.data[c.d].flags & (kInstDependent | kInstRaw))) return;
+    bool added = false;
+    if (c.d != 0) asked_at->find_or_add(c.d, tok, &added);
+    if (!added || depth >= 8 || !class_defined(s, c.a, c.d) || !class_pattern(s, c.a, c.d, &def, &env, &why)) return;
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        if (p->decls.data[child].kind == DeclKind::Field) note_class_asked(s, asked_at, decl_type(s, child, env), tok, depth + 1);
+    }
+}
+
 static void check_class_asserts(Sema* s, Slice<u32> checked) {
     const Parser* p = s->p;
     if (p->lang_c) return;
@@ -47636,7 +47661,21 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
     HashMap<u32, u32> constant_depth = {};
     constant_depth.init(&s->arena);
     bool too_deep = false;
+    // The first variable of the file that has an object of each instance: what is wrong in the template was asked for there.
+    HashMap<u32, u32> asked_at = {};
+    asked_at.init(&s->arena);
+    for (u32 decl : checked) {
+        if (p->decls.data[decl].kind != DeclKind::Var || decl_is_dependent(s, decl) || only_declares_variable(s, decl)) continue;
+        note_class_asked(s, &asked_at, decl_type(s, decl, 0), p->decls.data[decl].tok, 0);
+    }
+    // (1 + the place in Sema::asks of what asked for `inst`, or `otherwise`.)
+    auto ask_of = [&](u32 inst, u32 otherwise) {
+        const u32* tok = asked_at.find(inst);
+        return tok != nullptr ? new_ask(s, *tok) : otherwise;
+    };
     auto made_once = [&](u32 cls, u32 inst) {
+        const u32 around = s->current_ask;
+        s->current_ask = ask_of(inst, around);
         check_made_names_once(s, &names, &kept, &made, &friends, cls, inst);
         const u32* above = constant_depth.find(inst);
         const u32 depth = above != nullptr ? *above : 0;
@@ -47649,8 +47688,10 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
             sema_report(s, p->decls.data[cls].tok, DiagSeverity::Error, DiagCode::TemplateTooDeep);
         }
         const u32* head = first.find(cls);
-        if (head == nullptr || !has_void_field(s, cls, inst)) return;
-        for (u32 at = head != nullptr ? *head : 0; at != 0; at = next[at - 1]) check_instance_assert(s, at - 1, Env{inst, cls});
+        if (head != nullptr && has_void_field(s, cls, inst)) {
+            for (u32 at = *head; at != 0; at = next[at - 1]) check_instance_assert(s, at - 1, Env{inst, cls});
+        }
+        s->current_ask = around;
     };
     const bool any = first.count != 0 || asked.count != 0;
     // (Where no code was generated, nothing is laid out yet: the classes of variables and of the members that are called.)
@@ -47690,6 +47731,8 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         const u32* member = asked.find(laid.decl);
         for (u32 at = member != nullptr ? *member : 0; at != 0; at = next_asked[at - 1]) check_instance_override(s, s->virtual_asked.data[at - 1], laid.inst);
         const u32* head = first.find(laid.decl);
+        const u32 around = s->current_ask;
+        s->current_ask = ask_of(laid.inst, around);
         for (u32 at = head != nullptr ? *head : 0; at != 0; at = next[at - 1]) {
             check_instance_assert(s, at - 1, Env{laid.inst, laid.decl});
             // (A condition naming what the class has not: nothing was evaluated, and nothing said.)
@@ -47698,6 +47741,7 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
             while (open > 0 && !tok_is(s, open, Tok::LParen)) --open;
             if (tok_is(s, open, Tok::LParen)) check_qualified_names(s, Env{laid.inst, laid.decl}, start, skip_group(s, open, p->toks.count));
         }
+        s->current_ask = around;
         made_once(laid.decl, laid.inst);
     }
     // (And the classes of variables: one that could not be laid out for such a name is not among those.)
@@ -47713,7 +47757,12 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         if (c.kind != TypeKind::Record || c.d == 0 || (s->insts.data[c.d].flags & (kInstDependent | kInstRaw)) || !class_defined(s, c.a, c.d) || !class_pattern(s, c.a, c.d, &def, &env, &why)) continue;
         made_once(def, env);
         // ("W<S> w;" and "W<S> w(1);", not "= make()", which may construct nothing here.)
-        if (canonical_type(s, type).kind == TypeKind::Record && !tok_is(s, p->decls.data[decl].tok + 1, Tok::Equal)) check_field_inits(s, decl, def, env);
+        if (canonical_type(s, type).kind == TypeKind::Record && !tok_is(s, p->decls.data[decl].tok + 1, Tok::Equal)) {
+            const u32 around = s->current_ask;
+            s->current_ask = new_ask(s, p->decls.data[decl].tok);
+            check_field_inits(s, decl, def, env);
+            s->current_ask = around;
+        }
     }
     // ("typename C<T>::type": what C<T> asserts is told although nothing else is made of it.)
     for (u32 i = 0; first.count != 0 && i < s->named_from.count; ++i) {

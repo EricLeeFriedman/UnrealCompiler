@@ -1674,7 +1674,7 @@ enum : u32 { kAskUniqueBits = 1u << 16, kAskDefaultByMembers = kAskUniqueBits + 
              kAskComparison = kAskUniqueBits + 5, kAskGivenEquality = kAskUniqueBits + 6 };
 
 static u64 class_answer_key(Sema* s, u32 question, QualType a, QualType b) {
-    const u32 parts[4] = {question, a, b, (s->access_inside != 0 ? 1u : 0u) | (s->end_let != 0 && a == s->end_let ? 2u : 0u)};
+    const u32 parts[4] = {question, a, b, (s->access_inside != 0 ? 1u : 0u) | (s->end_let != 0 && a == s->end_let ? 2u : 0u) | (s->ending_ignored != 0 ? 4u : 0u)};
     return hash_bytes(parts, sizeof(parts));
 }
 
@@ -4953,7 +4953,9 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, Q
             Why inner = Why::None;
             if (i < base_count) {
                 // (A base is made as a part of the class, abstract or with constructors only a derived class may call.)
+                ++s->ending_ignored;  // (what ends it is no part of that)
                 Answer part = defaulted_may_throw(s, whole, 0, kNameConstructor) ? Answer::No : class_value_init(s, whole, t, Trait::IsNothrowConstructible, &inner, false);
+                --s->ending_ignored;
                 if (part == Answer::Unknown) {
                     // (By a protected one, as that says.)
                     const OverloadResult r = constructors_for(s, whole, nullptr, 0, false, false, true);

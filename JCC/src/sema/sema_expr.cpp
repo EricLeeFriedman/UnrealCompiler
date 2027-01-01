@@ -10147,7 +10147,7 @@ static bool stated_type_is_concrete(Sema* s, QualType type, u32 depth) {
 static bool stated_concrete(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (node == 0 || depth > 8 || !t->in_template || t->judging || s->unevaluated != 0 || p->lang_c || pp_before_cxx20(p->pp->options)) return false;
+    if (node == 0 || depth > 8 || !t->in_template || t->judging || s->unevaluated != 0 || p->lang_c || p->before_cxx20) return false;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Paren) return stated_concrete(t, n.first, depth + 1);
     if (n.kind == NodeKind::Member) {
@@ -14544,7 +14544,7 @@ static bool only_one_of_its_name(Sema* s, u32 decl) {
 static bool stated_call(Typer* t, u32 callee, const Node& target, u32 found) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (!t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0 || p->lang_c || pp_before_cxx20(p->pp->options)) return false;
+    if (!t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0 || p->lang_c || p->before_cxx20) return false;
     for (u32 arg = p->nodes.data[callee].next; arg != 0; arg = p->nodes.data[arg].next) {
         if (!settled_value(t, arg, 0) && !stated_concrete(t, arg, 0)) return false;
     }

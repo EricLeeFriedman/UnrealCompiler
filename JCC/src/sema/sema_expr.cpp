@@ -49952,12 +49952,20 @@ static void check_parts_made(Sema* s, u32 decl) {
         if (init.kind != NodeKind::MemInit || (init.ref != 0 && p->decls.data[init.ref].kind == DeclKind::Field)) continue;
         // (Not one that leaves it to another constructor. Which base an initializer is of is not looked at.)
         u32 named = p->tok_ref.data[init.tok];
-        // (A base named through an alias, "typedef B Super; ... : Super(x)".)
+        // (A base named through an alias, "typedef B Super; ... : Super(x)". Of a template: "B<int>(x)", or an alias of one. One with the class's own name may be the class.)
+        u32 end = init.tok + 1;
+        bool of_template = false;
         if (named != 0 && p->decls.data[named].kind == DeclKind::Typedef) {
             const QualType aliased = decl_type(s, named, 0);
-            if (aliased != 0 && !is_unresolved(s, aliased) && canonical_type(s, aliased).kind == TypeKind::Record && canonical_type(s, aliased).d == 0) named = canonical_type(s, aliased).a;
+            if (aliased != 0 && !is_unresolved(s, aliased) && canonical_type(s, aliased).kind == TypeKind::Record) {
+                of_template = canonical_type(s, aliased).d != 0;
+                named = canonical_type(s, aliased).a;
+            }
+        } else if (named != 0 && (p->decls.data[named].kind == DeclKind::Class || p->decls.data[named].kind == DeclKind::ClassTemplate) && tok_is(s, init.tok + 1, Tok::Less)) {
+            of_template = true;
+            end = init.extra;
         }
-        if (named == 0 || p->decls.data[named].kind != DeclKind::Class || p->decls.data[named].name == p->decls.data[cls].name || !(tok_is(s, init.tok + 1, Tok::LParen) || tok_is(s, init.tok + 1, Tok::LBrace))) return;
+        if (named == 0 || (!of_template && p->decls.data[named].kind != DeclKind::Class) || p->decls.data[named].name == p->decls.data[cls].name || !(tok_is(s, end, Tok::LParen) || tok_is(s, end, Tok::LBrace))) return;
         bases_given = true;
     }
     Typer t = {};

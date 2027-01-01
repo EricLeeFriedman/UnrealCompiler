@@ -1,0 +1,13 @@
+struct F { int operator()(int x) const { return x + 1; } };
+inline int twice(int x) { return x * 2; }
+struct T { F f; int (*p)(int) = twice; int v = 3; };
+template <class B> struct G : B {
+  using B::f;
+  using B::p;
+  using B::v;
+  int go() { auto& r = f; return f(5) * 100 + p(5) * 10 + v + r(1) + f.operator()(2); }
+};
+int run() {
+  G<T> g;
+  return g.go();
+}

@@ -1244,6 +1244,12 @@ DRIVER_OTHER_TARGET = re.compile(r"\s-(?:-target=|target\s+)(?!x86_64|i[3-6]86|%
 VALID_SKIP_TEXT = re.compile(r"REQUIRES:\s*(?!x86-registered-target|asserts|clang-target-64-bits|linux|x86|system-linux|!system-windows)[^\n]*(arm|aarch64|riscv|ppc|powerpc|spirv|nvptx|amdgpu|wasm|mips|sparc|systemz|hexagon|loongarch|bpf|msp430|avr|xcore|lanai|webassembly|s390|objc|cuda|hip|opencl|hlsl|openmp)|UNSUPPORTED:\s*x86|XFAIL:\s*\*|REQUIRES:.*(aarch64|arm-registered|riscv|powerpc|systemz|nvptx|amdgpu|wasm|spirv|hexagon|mips)")
 
 
+# Tests whose runs as C++ name no standard and are not valid C++20, which such a run gets here: as clang's own default, C++17.
+VALID_IN_CXX17 = {
+    "CodeGen/string-literal.c",  # const char* g = u8"def";
+}
+
+
 def valid_tests(cache):
     root = os.path.join(cache, CLANG_TEST)
     found = []
@@ -1290,6 +1296,8 @@ def run_valid_test(args, relative):
             cxx = compiles_as_cxx(run, path)
             extra = run_defines(run)
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
+            if cxx and relative in VALID_IN_CXX17 and "-std=" not in run:
+                run += " -std=c++17"
             extra = std_defines(run, cxx) + optimize_defines(run) + extra
             # (A coroutine of a -cc1 run without exceptions needs no "unhandled_exception": the predefines are those of /EHsc.)
             if "%clang_cc1" in run and not re.search(r"\s-f(?:cxx-)?exceptions", run) and re.search(r"\bco_(?:await|return|yield)\b", text):

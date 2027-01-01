@@ -6239,6 +6239,13 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                     u32 first = 0;
                     u32 count = 0;
                     u32 types = 0;
+                    // (Inside a type's "pattern...", "L<decltype(b + 1)...>", the expansion has bound the parameter to its element.)
+                    if (t->pack_at == 0) {
+                        for (u32 i = s->pack_subs.count; i-- > 0;) {
+                            const PackSub& sub = s->pack_subs.data[i];
+                            if (sub.param == decl && sub.arg.kind == ArgKind::Type && sub.arg.type != 0) return captured(t, decl, of_declared(s, sub.arg.type, true), 0);
+                        }
+                    }
                     if (t->pack_at != 0 && t->judging && !param_pack_range(s, decl, inst, &first, &count, &types)) {
                         // In the function's own declaration ("-> decltype(f(args...))"), where
                         // its type is not made yet: the element's type is what the parameter
@@ -9603,9 +9610,22 @@ static void check_virtual_destructor_frees(Sema* s, u32 decl) {
     const Scope& home = p->scopes.data[d.scope];
     if (home.kind != ScopeKind::Class || home.owner == 0 || (home.flags & kScopeTemplated) || !member_is_virtual(s, decl, 0)) return;
     ClassDelete by = {};
-    const bool own = class_delete(s, type_record(s, tag_key(s, home.owner), 0), false, true, &by) == ClassDeletes::One;
-    const DeclSyntax* x = own ? syntax_or_null(s, by.fn) : nullptr;
-    if (x != nullptr && (x->extra & kSyntaxDeleted)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    const ClassDeletes is = class_delete(s, type_record(s, tag_key(s, home.owner), 0), false, true, &by);
+    // (Where the class has operators delete, there must be one to call, and one alone.)
+    if (is == ClassDeletes::Several) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AmbiguousReference);
+    if (is == ClassDeletes::NoneFits) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+    if (is != ClassDeletes::One) return;
+    const DeclSyntax* x = syntax_or_null(s, by.fn);
+    if (x != nullptr && (x->extra & kSyntaxDeleted)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    // (A base's that the class may not use, and that no using-declaration here brings in, is not the destructor's to call.)
+    AccessContext from = {};
+    from.whole = true;
+    add_to_context(&from, decl);
+    add_around(p, &from);
+    const Entity cls = {home.owner, 0};
+    if (p->decls.data[by.fn].scope != d.scope && p->names.find((u64{d.scope} << 32) | kNameOperatorDelete) == nullptr && member_hidden(s, by.fn, cls, &cls, from)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+    }
 }
 
 // What the allocator aligns, __STDCPP_DEFAULT_NEW_ALIGNMENT__: objects aligned more are of "new-extended alignment".
@@ -14310,8 +14330,10 @@ static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType
     if (from == 0 || is_unresolved(s, from) || is_unresolved(s, c.a)) return false;
     // (clang asks neither whether the base may be used nor which one it is of "static_cast<Base&&>(object)": the first one is taken.)
     const bool moved = cast && !dynamic && c.kind == TypeKind::RValueRef && value.category != kPrvalue;
+    // ("(const D&)x" of an xvalue x: no cast down to a D& is of one, so x is read as a D, and which of its bases x is does not matter.)
+    const bool read_as = cast && any_access && c.kind == TypeKind::LValueRef && value.category == kXvalue;
     return (!moved && report_base_not_told(t, tok, from, c.a, false, true, any_access)) ||
-           (cast && !dynamic && report_base_not_told(t, tok, from, c.a, true, false, any_access));
+           (cast && !dynamic && !read_as && report_base_not_told(t, tok, from, c.a, true, false, any_access));
 }
 
 // A value converted to `to`, a class or a reference to one, by a constructor that takes a base of its class: see report_base_not_told.
@@ -15228,6 +15250,16 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 u32 named = found;
                 for (u32 steps = 0; steps < 8 && named != 0 && p->decls.data[named].kind == DeclKind::UsingDecl; ++steps) named = p->decls.data[named].target;
                 if (named != 0 && (p->decls.data[named].kind == DeclKind::Field || p->decls.data[named].kind == DeclKind::Var)) by_using = false;
+                // (One that names a member of a dependent base, "using T::object;": what the instance's base has of the name.)
+                if (named == 0) {
+                    u32 heads[kMostNamespaces] = {};
+                    u32 insts[kMostNamespaces] = {};
+                    const u32 count = member_chains(s, found, inst, heads, insts);
+                    for (u32 h = 0; h < count; ++h) {
+                        const Decl& member = p->decls.data[heads[h]];
+                        if (member.kind == DeclKind::Field || member.kind == DeclKind::Var) by_using = false;
+                    }
+                }
             }
             // (A private using-declaration, "private: using Base::f;", names its functions as private members of this class: not from
             // outside it.)
@@ -19620,14 +19652,14 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
             return;
         }
     }
-    // (A u8 string is char8_t from C++20 and char before it; the standard is not known here, so
-    // "const char* p = u8\"x\";" is not called an error. Not a concatenation with another prefix's.)
+    // (A u8 string is char8_t, which "const char* p = u8\"x\";" cannot take. Not said where the predefines do not name char8_t,
+    // "/Zc:char8_t-" or a job of a test with few of them. Not of a concatenation with another prefix's.)
     if (from.kind == TypeKind::Pointer || from.kind == TypeKind::Array) {
         const Type element = canonical_type(s, from.a);
         const Node& literal = p->nodes.data[value_node];
         bool only_u8 = literal.kind == NodeKind::String && literal.extra > literal.tok;
         for (u32 k = literal.tok; only_u8 && k < literal.extra; ++k) only_u8 = tok_at(s, k).kind == Tok::Utf8StringLiteral;
-        if (only_u8 && element.kind == TypeKind::Builtin && element.builtin == Builtin::Char8) return;
+        if (only_u8 && element.kind == TypeKind::Builtin && element.builtin == Builtin::Char8 && !(p->pp != nullptr && pp_has_char8_t(p->pp->options))) return;
     }
     // ("void (*p)() noexcept = &f;" of overloads "f() noexcept" and "f()": [over.over]/4 takes the function whose type is
     // the target's, noexcept as part of it. The type of "&f" here is one of the overloads' and does not look at the target,
@@ -26103,6 +26135,16 @@ static OverloadResult resolve_allocation(Typer* t, QualType type, u32 own, u32 n
     return resolve_call(s, t->function, own, name, own_inst, nullptr, args, argc, own == 0, nullptr, 0);
 }
 
+// What is wrong with the allocation function of a class of objects of `type` that a "new" finds: it is declared in two bases
+// that have nothing to do with each other, or none it declares takes the arguments.
+static void report_allocation_found(Typer* t, u32 tok, QualType type, u32 name, bool none_fits) {
+    Sema* s = t->s;
+    const Type made = canonical_type(s, type);
+    if (t->judging || !checked_here(t) || made.kind != TypeKind::Record) return;
+    if (member_in_unrelated_bases(s, made.a, made.d, name)) sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousReference);
+    else if (none_fits) sema_report(s, tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+}
+
 Expr new_expr(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Node n = s->p->nodes.data[node];
@@ -26367,6 +26409,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             }
             anywhere = array && r.kind == Overload::None;
             if (t->judging && ((r.kind == Overload::None && !array) || member_in_unrelated_bases(s, made.a, made.d, allocation))) t->invalid = true;
+            report_allocation_found(t, n.tok, own_type, allocation, r.kind == Overload::None && !array);
         }
         if (typed && (in_class == Found::No || anywhere)) {
             OverloadResult r = {};
@@ -26374,6 +26417,13 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             // (MSVC's: where no operator new[] takes the arguments, the class's own or not, a global operator new that does.)
             if (anywhere || (array && r.kind == Overload::None)) r = resolve_call(s, t->function, 0, kNameOperatorNew, 0, nullptr, args, argc, true, nullptr, 0);
             if (r.kind == Overload::None && t->judging) t->invalid = true;
+            if (r.kind == Overload::None && checked_here(t) && !t->judging) {
+                // (Every program has "operator new(size_t, std::align_val_t)", declared or not.)
+                const Type given = argc == 2 && !is_unresolved(s, args[1].type) ? canonical_type(s, args[1].type) : Type{};
+                if (given.kind != TypeKind::Enum || given.a != tag_key(s, std_member(s, str_lit("align_val_t"), DeclKind::Enum))) {
+                    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+                }
+            }
             // (Of one pointer alone, "operator new(size_t, void*)" is <new>'s, which gives the memory it is given: not noted.
             // Another that takes the pointer better is the one called, "operator new(size_t, FArena*)".)
             bool noted = r.kind == Overload::Chosen;
@@ -26405,6 +26455,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             }
             // (MSVC's: an array's memory is from the global operator new where no operator new[] of the class takes the size alone.)
             if (t->judging && (member_in_unrelated_bases(s, made.a, made.d, allocation) || (!array && r.kind == Overload::None))) t->invalid = true;
+            report_allocation_found(t, n.tok, own_type, allocation, !array && r.kind == Overload::None);
             if (array && r.kind == Overload::None) s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);
         }
     }
@@ -26819,6 +26870,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (kind == TypeKind::Pointer || kind == TypeKind::Array) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::SubscriptEmpty);
             }
             Expr comma_index = {};
+            if (index_node != 0 && p->nodes.data[index_node].kind == NodeKind::Comma && !p->lang_c &&
+                (s->options.warnings.words[2] & kThirdCommaSubscript) && !p->before_cxx20 && !p->cxx23 && !t->judging && t->body_inst == 0) {
+                sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::CommaSubscript);
+            }
             if (index_node != 0 && p->nodes.data[index_node].next != 0 && !p->lang_c) {
                 // "a[b, c]" of a pointer or an array: the comma operator, so the last index, as
                 // before C++23 ([expr.sub]; GCC and MSVC go on reading it so). The others are evaluated.
@@ -27529,7 +27584,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     }
                     if (!report_destructor_access(t, n.tok, pc.a) && !allocation_is_global(s, node)) {
                         ClassDelete by = {};
-                        const u32 frees = class_delete(s, pc.a, array, true, &by) == ClassDeletes::One ? by.fn : 0;
+                        const ClassDeletes is = class_delete(s, pc.a, array, true, &by);
+                        // (It has operators delete: one must be there to call, and one alone.)
+                        if (checked_here(t) && is == ClassDeletes::Several) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AmbiguousReference);
+                        if (checked_here(t) && is == ClassDeletes::NoneFits) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+                        const u32 frees = is == ClassDeletes::One ? by.fn : 0;
                         report_function_access(t, n.tok, frees, pc.a);
                         const DeclSyntax* fx = frees != 0 ? syntax_or_null(s, frees) : nullptr;
                         if (fx != nullptr && (fx->extra & kSyntaxDeleted)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
@@ -28835,6 +28894,8 @@ static int reference_cast(Typer* t, const Expr& from, QualType to, bool any) {
         // An xvalue is made a "T&" too, as clang and cl have it.)
         const bool temporary = !any && records && !same && up == 0 && down == 0 && (!to_lvalue || (object_qualifiers(s, tc.a) & (kQualConst | kQualVolatile)) == kQualConst);
         if (!any && !temporary) return -1;
+        // (From an xvalue no static_cast goes down to a D&: the object is read as a D, whichever of its bases it is.)
+        if (any && to_lvalue && from.category == kXvalue && down != 0) return 1;
         if (down > 1 || (down != 0 && is_virtual)) return 0;
         // (To a base that is there twice: "(Base&&)object" is the first one, and no reference to an lvalue is told which.)
         if (up > 1 && to_lvalue && !is_direct_base(s, Entity{fc.a, fc.d}, Entity{target.a, target.d})) return from.category == kLvalue ? 0 : -1;
@@ -50540,10 +50601,15 @@ static void check_using_conflict(Sema* s, u32 decl) {
 static void check_using_declaration(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::UsingDecl || d.target != 0 || d.name == 0 || d.name >= kNameSpecial || p->lang_c) return;
+    // ("using B::operator delete;" too, but not of an "operator=", which every class has.)
+    const bool of_operator = d.name >= kNameOperatorNew && d.name != kNameOperatorTok + static_cast<u32>(Tok::Equal);
+    if (d.kind != DeclKind::UsingDecl || d.target != 0 || d.name == 0 || (d.name >= kNameSpecial && !of_operator) || p->lang_c) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclInheriting)) || (p->scopes.data[d.scope].flags & kScopeTemplated) || p->scopes.data[d.scope].kind == ScopeKind::TemplateParams) return;
     const PpToken& word = tok_at(s, d.tok);
-    if (word.kind != Tok::Identifier || word.reserved != 0 || d.tok < 2 || !tok_is(s, d.tok - 1, Tok::ColonColon) || tok_is(s, d.tok + 1, Tok::Less)) return;
+    if (of_operator) {
+        // ("using ::operator new;" names the one every program has.)
+        if (d.tok < 2 || kw_at(s, d.tok) != Kw::operator_ || !tok_is(s, d.tok - 1, Tok::ColonColon) || kw_at(s, d.tok - 2) == Kw::using_) return;
+    } else if (word.kind != Tok::Identifier || word.reserved != 0 || d.tok < 2 || !tok_is(s, d.tok - 1, Tok::ColonColon) || tok_is(s, d.tok + 1, Tok::Less)) return;
     // ("using Base::Base;" inherits constructors, whatever Base is an alias of.)
     if (tok_at(s, d.tok - 2).kind == Tok::Identifier && tok_at(s, d.tok - 2).ident == word.ident) return;
     // "using ::gets;" where nothing is called that.
@@ -50562,7 +50628,12 @@ static void check_using_declaration(Sema* s, u32 decl) {
     bool is_namespace = false;
     Why why = Why::None;
     if (!read_qualifier(s, first, d.tok - 1, Env{}, &type, &is_namespace, &why)) return;
-    if (!is_namespace) {
+    if (of_operator) {
+        const Type c = !is_namespace && type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        u32 found = 0;
+        u32 found_inst = 0;
+        if (c.kind != TypeKind::Record || !class_defined(s, c.a, c.d) || lookup_in_class(s, c.a, c.d, d.name, &found, &found_inst, &why, 0) != Found::No) return;
+    } else if (!is_namespace) {
         // (A class: not found in it or its bases, either; or found and private there.)
         if (!class_has_no_member(s, type, word.ident)) return;
     }

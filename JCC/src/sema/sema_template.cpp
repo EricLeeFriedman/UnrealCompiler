@@ -11263,8 +11263,7 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
             u32 length = 0;
             function_pack = param_pack_range(s, decl, env.inst, &at, &length, &types);
             // (Or where the function's type is being made, its trailing result's: the packs its declared type names.)
-            bool bare = t >= 2 && kw_at(s, t - 2) == Kw::decltype_ && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t + 1, Tok::RParen);
-            if (!function_pack && (bare || sized)) function_pack = param_pack_count(s, decl, env.inst, &length);
+            if (!function_pack) function_pack = param_pack_count(s, decl, env.inst, &length);
             if (!function_pack) continue;
         }
         if ((!is_template_param(d.kind) && !bound_pack && !function_pack) || !(d.flags & kDeclPack)) continue;

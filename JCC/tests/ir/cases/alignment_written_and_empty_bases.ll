@@ -39,7 +39,7 @@ L0:
   %t18 = load i32, ptr %t17, align 4
   %t19 = sext i32 %t18 to i64
   %t20 = getelementptr inbounds i8, ptr %v63, i64 %t19
-  store i32 7, ptr %t20, align 4
+  store i32 7, ptr %t20, align 2
   %t21 = load ptr, ptr %v63, align 8
   %t22 = getelementptr inbounds i8, ptr %t21, i64 4
   %t23 = load i32, ptr %t22, align 4
@@ -58,7 +58,7 @@ L0:
   %t35 = sext i32 0 to i64
   %t36 = mul i64 %t35, 40
   %t37 = getelementptr inbounds i8, ptr %t34, i64 %t36
-  store i32 11, ptr %t37, align 4
+  store i32 11, ptr %t37, align 1
   %t38 = getelementptr inbounds i8, ptr %v63, i64 10
   %t39 = sext i32 0 to i64
   %t40 = mul i64 %t39, 40
@@ -76,7 +76,7 @@ L0:
   %t51 = sext i32 1 to i64
   %t52 = mul i64 %t51, 40
   %t53 = getelementptr inbounds i8, ptr %t50, i64 %t52
-  store i32 17, ptr %t53, align 4
+  store i32 17, ptr %t53, align 1
   %t54 = getelementptr inbounds i8, ptr %v63, i64 10
   %t55 = sext i32 1 to i64
   %t56 = mul i64 %t55, 40
@@ -140,7 +140,7 @@ L0:
   %t110 = load i32, ptr %t109, align 4
   %t111 = sext i32 %t110 to i64
   %t112 = getelementptr inbounds i8, ptr %v65, i64 %t111
-  %t113 = load i32, ptr %t112, align 4
+  %t113 = load i32, ptr %t112, align 2
   %t114 = add nsw i32 %t107, %t113
   %t115 = load ptr, ptr %v65, align 8
   %t116 = getelementptr inbounds i8, ptr %t115, i64 4
@@ -157,7 +157,7 @@ L0:
   %t127 = sext i32 0 to i64
   %t128 = mul i64 %t127, 40
   %t129 = getelementptr inbounds i8, ptr %t126, i64 %t128
-  %t130 = load i32, ptr %t129, align 4
+  %t130 = load i32, ptr %t129, align 1
   %t131 = add nsw i32 %t125, %t130
   %t132 = getelementptr inbounds i8, ptr %v65, i64 10
   %t133 = sext i32 0 to i64
@@ -173,7 +173,7 @@ L0:
   %t143 = sext i32 1 to i64
   %t144 = mul i64 %t143, 40
   %t145 = getelementptr inbounds i8, ptr %t142, i64 %t144
-  %t146 = load i32, ptr %t145, align 4
+  %t146 = load i32, ptr %t145, align 1
   %t147 = add nsw i32 %t141, %t146
   %t148 = getelementptr inbounds i8, ptr %v65, i64 10
   %t149 = sext i32 1 to i64
@@ -251,9 +251,9 @@ L0:
   %t12 = sext i32 1 to i64
   %t13 = mul i64 %t12, 40
   %t14 = getelementptr inbounds i8, ptr %t11, i64 %t13
-  %t15 = load i32, ptr %t14, align 4
+  %t15 = load i32, ptr %t14, align 1
   %t16 = add nsw i32 %t15, %t9
-  store i32 %t16, ptr %t14, align 4
+  store i32 %t16, ptr %t14, align 1
   %t17 = load ptr, ptr %v57, align 8
   %t18 = call ptr @"??0T5@@QEAA@$$QEAU0@@Z"(ptr %ret, ptr %t17, i32 1)
   ret void

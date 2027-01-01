@@ -20,6 +20,9 @@ struct Brings : Brought { using Brought::operator delete[]; int a; Brings(int k)
 struct Two { static void* operator new(size_t n, Tag) { return got(13, n); } static void operator delete(void*, Tag) { gone(14); } template <class X> static void operator delete(void*, X) { gone(15); } int a; Two(int k) : a(k) { if (k < 0) throw 1; } };
 // (Told the alignment alone, by an array with a count before it.)
 struct Told { static void* operator new[](size_t n) { return got(16, n); } static void operator delete[](void*, std::align_val_t a) { gone(17, 0, static_cast<size_t>(a)); } int a; Told(int k) : a(k) { if (k < 0) throw 1; } ~Told() { gone(18); } };
+// (From the global operator new that is told the alignment: what is not told just that does not match.)
+struct alignas(32) NotTold { static void operator delete(void*, size_t n) { gone(19, n); } int a; NotTold(int k) : a(k) { if (k < 0) throw 1; } };
+struct alignas(32) IsTold { static void operator delete(void*, std::align_val_t a) { gone(20, 0, static_cast<size_t>(a)); } int a; IsTold(int k) : a(k) { if (k < 0) throw 1; } };
 template <class F> void run_one(F f) { try { f(); } catch (int) { seen = seen * 31 + 77; } }
 int run() {
     run_one([] { new Aligned(-1); });
@@ -28,5 +31,7 @@ int run() {
     run_one([] { new (Tag{2}) Brings[2]{1, -1}; });
     run_one([] { new (Tag{2}) Two(-1); });
     run_one([] { new Told[2]{1, -1}; });
+    run_one([] { new NotTold(-1); });
+    run_one([] { new IsTold(-1); });
     return static_cast<int>(seen & 0x7fffffff);
 }

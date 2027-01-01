@@ -2317,6 +2317,8 @@ static Str widened(Emit* e, Scalar sc, Str text) {
     return made;
 }
 
+u32 address_align(Emit* e, Str address, u32 align);
+
 Val load(Emit* e, Val lvalue) {
     if (e->why != nullptr) return Val{};
     Val v = lvalue;
@@ -2388,7 +2390,7 @@ Val load(Emit* e, Val lvalue) {
         putf(e->out, "  %.*s = load %s %s, ptr %.*s%s, align %u\n", S(loaded), atomic ? "atomic volatile" : "volatile", mem_type(lvalue.scalar), S(lvalue.text),
              atomic ? " acquire" : "", scalar_align(lvalue.scalar));
     } else {
-        putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(loaded), mem_type(lvalue.scalar), S(lvalue.text), scalar_align(lvalue.scalar));
+        putf(e->out, "  %.*s = load %s, ptr %.*s, align %u\n", S(loaded), mem_type(lvalue.scalar), S(lvalue.text), address_align(e, lvalue.text, scalar_align(lvalue.scalar)));
     }
     if (lvalue.scalar.kind == kBool) {
         Str bit = temp_name(e);
@@ -2411,7 +2413,7 @@ void store(Emit* e, Val v, Str address) {
         putf(e->out, "  %.*s = zext i1 %.*s to i8\n", S(text), S(v.text));
     }
     if (narrow_pointer(v.scalar)) text = narrowed(e, v.scalar, text);
-    putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", mem_type(v.scalar), S(text), S(address), scalar_align(v.scalar));
+    putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", mem_type(v.scalar), S(text), S(address), address_align(e, address, scalar_align(v.scalar)));
 }
 
 // Stores the value `v`, already of the object's type, in the object `to` is. In a bit-field:
@@ -4056,7 +4058,11 @@ Str offset_address(Emit* e, Str address, u64 offset) {
     ensure_block(e);
     bool write = false;
     const Str made = constant_address(e, address, offset, false, &write);
-    if (write) putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %llu\n", S(made), S(address), static_cast<unsigned long long>(offset));
+    // (Nothing is "inbounds" of a null pointer: LLVM makes poison of it, and "__builtin_offsetof" and "&((T*)0)->m" are that offset.)
+    if (write) {
+        const char* within = str_eq(address, str_lit("null")) ? "" : "inbounds ";
+        putf(e->out, "  %.*s = getelementptr %si8, ptr %.*s, i64 %llu\n", S(made), within, S(address), static_cast<unsigned long long>(offset));
+    }
     return made;
 }
 
@@ -4479,6 +4485,16 @@ void put_static_zero(Arena* out, Sema* s, QualType type, u64 size) {
 
 // An address of the function being generated, as Module::under_aligned keys it.
 static u64 address_key(Emit* e, Str address) { return hash_str(address, (u64{e->inst} << 32) | e->fn); }
+
+// What is made `step` bytes or a multiple of them from `from` is aligned no more than it.
+static void carry_alignment(Emit* e, Str from, Str to, u64 step) {
+    if (e->m->under_aligned.count == 0) return;
+    const u32* known = e->m->under_aligned.find(address_key(e, from));
+    if (known == nullptr) return;
+    u32 align = *known;
+    while (step != 0 && step % align != 0) align /= 2;
+    e->m->under_aligned.put(address_key(e, to), align);
+}
 
 // The alignment to claim for the object of alignment `align` at `address`: less where the address
 // came from a cast of one known to be aligned less (pointer_through_cast).
@@ -6637,6 +6653,16 @@ Val field_of(Emit* e, Str address, QualType cls, u32 field, QualType type, u8 bi
     if (declared == 0 || is_unresolved(s, declared)) return fail(e, "a member with no type");
     Val v = {};
     v.text = offset_address(e, address, offset);
+    // (A member that packing puts where its type's alignment is not kept, "#pragma pack(1)", is read and written as it lies there, as clang has
+    // it: nothing in its class, or of what is in it, claims more.)
+    if (bit_width == 0 && e->why == nullptr && !is_reference(s, declared)) {
+        u32 have = address_align(e, address, layout->align);
+        while (offset != 0 && have > 1 && offset % have != 0) have /= 2;
+        u64 size = 0;
+        u32 natural = 0;
+        Why size_why = Why::None;
+        if (sema_size_align(s, canonical(s, declared) & ~kQualMask, &size, &natural, &size_why) && have < natural) e->m->under_aligned.put(address_key(e, v.text), have);
+    }
     if (is_reference(s, declared) && e->why == nullptr) {
         // The member holds the address of what it refers to.
         ensure_block(e);
@@ -8668,6 +8694,12 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
                 // int32 Lag is -10 in all 64 bits.)
                 if (sc.kind == kInt) v = value_convert(s, v, type);
                 u64 bits = sc.bits >= 64 ? v.bits : v.bits & ((1ull << sc.bits) - 1);
+                // (A null pointer to a data member is what its class makes of one, 0 or -1, and not
+                // the evaluator's: "static int A::* p = nullptr;".)
+                if (sc.kind == kInt && c.kind == TypeKind::MemberPointer) {
+                    const bool null = init == 0 || p->nodes.data[init].kind == NodeKind::Nullptr || v.bits == kNullDataMember;
+                    if (null) bits = data_member_null(s, type);
+                }
                 std::snprintf(value, 32, "%llu", static_cast<unsigned long long>(sc.kind == kBool ? (v.bits != 0 ? 1 : 0) : bits));
             }
         } else if (sc.kind == kPointer) {
@@ -11629,6 +11661,7 @@ Str pointer_add(Emit* e, Val pointer, Val index, bool negate) {
     }
     Str made = temp_name(e);
     putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %.*s\n", S(made), S(pointer.text), S(offset));
+    carry_alignment(e, pointer.text, made, size);
     return made;
 }
 
@@ -19374,6 +19407,8 @@ static void give_back_if_thrown(Emit* e, QualType made, bool is_array, bool glob
     }
     Str args = {};
     const Type ft = canonical_type(s, decl_type(s, by.decl, by.inst));
+    // (The global operator new that was told the alignment: of the class's own ones, only the one told just that matches.)
+    if (allocator == 0 && align > 16 && !by_global_new && (ft.c != 2 || !is_alignment_type(s, s->type_lists.data[ft.b + 1]))) return;
     if (as_called) {
         // (The arguments the allocation function was called with after the size, as they are in that call: an object passed by value is
         // the same one, though the allocation function has ended it, as clang has it.)
@@ -24909,14 +24944,23 @@ Val cast_expr(Emit* e, u32 node) {
                 u64 offset = 0;
                 bool named = n.kind == NodeKind::NamedCast;
                 bool down = false;
+                // ("(const D&)x" of an xvalue x of a base of D: no static_cast goes down from one to a D&, so the cast is a
+                // reinterpret_cast, [expr.cast]/4, and x's own address is taken.)
+                bool read_as = named && kw_at(s, n.tok) == Kw::reinterpret_cast_;
+                if (!named && typed.category == kLvalue && body_expr(&e->typer, operand_node).category == kXvalue) {
+                    const Type fr = canonical_type(s, from);
+                    const Type tr = canonical_type(s, to);
+                    bool derived = false;
+                    read_as = is_base_of(s, Entity{fr.a, fr.d}, Entity{tr.a, tr.d}, &derived, &why, 0) && derived;
+                }
                 // (A virtual base is where the object's vbtable says.)
                 QualType derived_made = 0;
-                const Str part = !(named && kw_at(s, n.tok) == Kw::reinterpret_cast_) ? virtual_base_part(e, object.text, from, to) : Str{};
+                const Str part = !read_as ? virtual_base_part(e, object.text, from, to) : Str{};
                 if (part.len != 0) {
                     v.text = part;
                 } else if (layout != nullptr && base != nullptr && (base_layout_place(s, layout, base, &offset, 0) || base_place(s, layout, base->decl, &offset, 0, base))) {
                     v.text = offset_address(e, object.text, offset);
-                } else if (class_offset(s, from, to, &offset, &down) && down && !(named && kw_at(s, n.tok) == Kw::reinterpret_cast_)) {
+                } else if (class_offset(s, from, to, &offset, &down) && down && !read_as) {
                     // To a class derived from the object's: the object the base is part of.
                     ensure_block(e);
                     v.text = temp_name(e);
@@ -32735,6 +32779,10 @@ static bool own_file_type(Sema* s, QualType type, u32 depth) {
         case TypeKind::Enum:
             if (declared_in_one_file(s, c.a, c.d)) return true;
             if (s->p->decls.data[c.a].name != 0 || (s->p->decls.data[c.a].flags & kDeclTypedefName)) return false;
+            // (One declared in the body of a function every file has, "inline void f() { enum { A } e; g(e); }", is that function's:
+            // "g<that>" is one for the program, with one of each of its static variables.)
+            if (s->p->scopes.data[s->p->decls.data[c.a].scope].kind == ScopeKind::Block) return false;
+            if (s->p->scopes.data[s->p->decls.data[c.a].scope].kind == ScopeKind::Function) return false;
             // (An enum with no name, which another object file names alike for another:
             // clang's too. One that is a class's member is the class's, "Traits<T>::Flag".)
             return s->p->scopes.data[s->p->decls.data[c.a].scope].kind != ScopeKind::Class || (c.d != 0 && names_static_closure(s, c.d));
@@ -36568,7 +36616,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         e->body = ln.last;
         // (The types its "auto" parameters have, and its template parameters of values, "[]<uint32... I>(TIntegerSequence<uint32,
         // I...>)", are what this call makes them all through the body: "zc<decltype(Bound)>::value" of a variable made with them.)
-        const u32 call_bound = e->typer.pack_at == 0 ? bind_auto_subs(&e->typer) : 0;
+        // (Inside "pattern..." the element is bound already; values of its own are not: "sum([&] { return []<int... I>(Num<I>...) { return (0 + ... + I); }(Num<2>{}) + a; }()...)".)
+        const u32 call_bound = e->typer.pack_at == 0 || e->typer.own_value_count != 0 ? bind_auto_subs(&e->typer) : 0;
         find_named_returns(e, ln.last);
         put_local_slots(e, ln.last, 0);
         e->escape_at = arena_pos(e->out);
@@ -37004,8 +37053,16 @@ static void order_members(Emit* e, const RecordLayout& layout, Str self, Str oth
                     const auto decide = [&](Tok op, Str x, Str y, u32 to) {
                         QualType by_parts = 0;
                         Str holds = class_compares(e, op, field_type, x, y, &by_parts, op);
-                        if (by_parts != 0) fail(e, "a defaulted operator<=> of a member with no operator<=> chosen");
                         if (e->why != nullptr) return;
+                        if (by_parts != 0) {
+                            // (The "==" a base's defaulted "<=>" gives, which that base's own "<=>" does not hide: by that base's members.)
+                            const u32 differ = e->labels++;
+                            compare_given(e, field_type, by_parts, x, y, differ);
+                            if (e->why != nullptr) return;
+                            branch(e, to);
+                            begin_block(e, differ);
+                            return;
+                        }
                         const u32 next = e->labels++;
                         branch_if(e, holds, to, next);
                         begin_block(e, next);

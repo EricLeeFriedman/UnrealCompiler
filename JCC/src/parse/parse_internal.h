@@ -293,6 +293,7 @@ struct Declarator {
     bool qualifier_dependent;
     bool has_trailing_return;
     bool auto_params;     // a parameter's type is a placeholder: an abbreviated function template
+    bool bound_seen;      // a "[" of an array bound was read, with a bound or not
     u32 first_bound;      // the Node of the first array bound that has one
     u32 star_bound;       // a parameter's "*" of "[*]", or 0
     u32 param_star;       // of the function's parameters' "[*]", the last one's "*", or 0: no function with a body has one

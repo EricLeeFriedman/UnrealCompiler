@@ -2213,7 +2213,9 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             bool ok = at(p, Tok::RSquare) || (((flags & kDeclaratorNew) && d->first_bound == 0) ? parse_expression(p) : parse_assignment_expression(p));
             nest_end(p, saved);
             if (!ok || !expect(p, Tok::RSquare, "expected ']' after the array bound")) return false;
-            if (d->first_bound == 0) d->first_bound = p->node;
+            // (Of "new int[][2]" the first bound is left out: the 2 is no bound of the new.)
+            if (d->first_bound == 0 && !((flags & kDeclaratorNew) && d->bound_seen)) d->first_bound = p->node;
+            d->bound_seen = true;
             if (p->node != 0) p->bounds.put(open_tok, p->node);
             if (*first == 0) *first = 2;
             after_bound = true;

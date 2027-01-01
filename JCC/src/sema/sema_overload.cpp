@@ -6647,8 +6647,8 @@ static int compare_conversions(Sema* s, const Candidate& a, u32 i, const Candida
         if (one != 0 && other != 0 && one != other) return 0;
     }
     if (order != 0 && x.rank == Rank::User && y.rank == Rank::User && x.list_class == kListAggregate && y.list_class == kListAggregate && x.is_ref &&
-        y.is_ref && x.rref == y.rref) {
-        // (Two aggregates one list makes, "const A&&" and "B&&" of "{1}".)
+        y.is_ref && x.rref == y.rref && !(x.list_array_count != 0 && y.list_array_count != 0 && x.list_element == y.list_element)) {
+        // (Two aggregates one list makes, "const A&&" and "B&&" of "{1}". Two arrays of one element are told apart by their sizes.)
         const QualType one = converted_to(s, a, i);
         const QualType other = converted_to(s, b, j);
         if (one != 0 && other != 0 && without_quals(s, one, kQualMask) != without_quals(s, other, kQualMask)) return 0;

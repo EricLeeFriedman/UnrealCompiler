@@ -1006,6 +1006,7 @@ bool parse_new(Parser* p) {
     u32 saved = nest_begin(p);
     bool ok = true;
     bool typed = false;
+    bool left_out = false;  // the array's first bound, "new int[]{...}", "new int[][2]{...}": the initializer gives it
     if (at(p, Tok::LParen)) {
         if (paren_holds_type(p)) {
             bump(p);
@@ -1049,9 +1050,10 @@ bool parse_new(Parser* p) {
         if (ok) {
             node_add(p, made, node_type(p, first));
             node_add(p, made, d.first_bound);
+            left_out = d.bound_seen && d.first_bound == 0;
         }
     }
-    if (ok && !typed && p->tentative == 0 && p->pos >= 2 && p->toks.data[p->pos - 1].kind == Tok::RSquare && p->toks.data[p->pos - 2].kind == Tok::LSquare && !at(p, Tok::LParen) && !at(p, Tok::LBrace))
+    if (ok && left_out && p->tentative == 0 && !at(p, Tok::LParen) && !at(p, Tok::LBrace))
         fail(p, "an array made by 'new' needs a size or an initializer");  // (and read on)
     if (ok) {
         if (at(p, Tok::LParen)) {
@@ -1962,8 +1964,14 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 p->node = 0;
                 // ("s[]" gives no argument to an "operator[]" before C++23, which first lets it take none.)
                 if (at(p, Tok::RSquare) && !p->cxx23 && !p->lang_c && p->tentative == 0) fail(p, "expected an expression between '[' and ']'");  // (and read on)
-                bool ok = at(p, Tok::RSquare) || parse_expression_list(p, Tok::RSquare);
-                if (ok && p->toks.data[p->pos - 1].kind != Tok::RSquare) ok = expect(p, Tok::RSquare, "expected ']'");
+                // (Before C++23 a comma there is the operator, "c[1, 2]": one argument.)
+                bool ok = true;
+                if (p->cxx23 || at(p, Tok::RSquare) || at(p, Tok::LBrace)) {
+                    ok = at(p, Tok::RSquare) || parse_expression_list(p, Tok::RSquare);
+                    if (ok && p->toks.data[p->pos - 1].kind != Tok::RSquare) ok = expect(p, Tok::RSquare, "expected ']'");
+                } else {
+                    ok = parse_expression(p) && expect(p, Tok::RSquare, "expected ']'");
+                }
                 nest_end(p, saved);
                 if (!ok) return false;
                 node_add(p, made, p->node);

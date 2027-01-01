@@ -1,0 +1,11 @@
+// "sum([&] { return []<int... I>(Num<I>...) { return (0 + ... + I); }(Num<2>{}) + a; }()...)": the lambda with
+// values of its own, I, is in one read once for each "a". Its fold and its expansions are over the call's values.
+template <int N> struct Num {};
+constexpr int sum() { return 0; }
+template <class A, class... B> constexpr int sum(A a, B... b) { return a + sum(b...); }
+template <class... As> int folds(As... a) { return sum([&] { return []<int... I>(Num<I>...) { return (0 + ... + I); }(Num<2>{}, Num<3>{}) + a; }()...); }
+template <class... As> int calls(As... a) { return sum([&] { return a + ([]<int... I>(Num<I>...) { return sum(I...); }(Num<2>{}, Num<3>{})); }()...); }
+template <class... As> int lists(As... a) { return sum([&] { return a + ([&]<int... I>(Num<I>...) { int x[] = {I..., 7}; return x[0] + x[1] * 10 + a; }(Num<2>{}, Num<3>{})); }()...); }
+int run() {
+  return folds(6, 1) == 17 && calls(6, 1) == 17 && lists(6, 1) == 78 ? 0 : 1;
+}

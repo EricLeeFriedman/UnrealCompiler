@@ -13113,8 +13113,6 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
             list.list_bits = one.bit_width;
             list.list_quals = type != 0 ? static_cast<u8>(qt_quals(canonical(s, one.type))) : u8{0};
             list.list_zero = one.is_null && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin;
-            list.list_literal = p->nodes.data[item].kind == NodeKind::Number && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin &&
-                                builtin_is_integer(canonical_type(s, type).builtin) && canonical_type(s, type).builtin != Builtin::Bool;
         } else if (type == 0 || type != list.type) {
             uniform = false;
         }
@@ -13135,7 +13133,6 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     if (items != 1) {
         list.list_zero = false;
         list.list_bits = 0;
-        list.list_literal = false;
     }
     u32 first = p->nodes.data[node].first;
     if (first != 0 && p->nodes.data[first].kind == NodeKind::Designator && tok_at(s, p->nodes.data[first].tok).kind == Tok::Identifier) {

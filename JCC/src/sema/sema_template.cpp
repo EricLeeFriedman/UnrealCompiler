@@ -10280,13 +10280,12 @@ static bool is_function_template_pack(Sema* s, u32 decl) {
     return owner != 0 && (p->decls.data[owner].flags & kDeclTemplated) && !(p->decls.data[owner].flags & (kDeclLambda | kDeclLocal));
 }
 
-// Whether token `t` of [.., end) is written inside a decltype's parentheses ("decltype(ts)...").
-static bool expanded_by_decltype(Sema* s, u32 t, u32 end) {
+// Whether token `t` is written inside a decltype's parentheses ("decltype(ts)...").
+static bool expanded_by_decltype(Sema* s, u32 t) {
     for (u32 x = t; x > 0 && t - x < 8; --x) {
         if (kw_at(s, x) == Kw::decltype_) return true;
         if (tok_is(s, x, Tok::Semi) || tok_is(s, x, Tok::LBrace)) break;
     }
-    (void)end;
     return false;
 }
 
@@ -10320,7 +10319,7 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         bool function_pack = false;
         // (And "sizeof(ts)", whose element's type is all that is read.)
         const bool sized = t >= 2 && kw_at(s, t - 2) == Kw::sizeof_ && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t + 1, Tok::RParen);
-        if (!bound_pack && env.inst != 0 && is_function_template_pack(s, decl) && (sized || values || expanded_by_decltype(s, t, end))) {
+        if (!bound_pack && env.inst != 0 && is_function_template_pack(s, decl) && (sized || values || expanded_by_decltype(s, t))) {
             u32 at = 0;
             u32 types = 0;
             u32 length = 0;

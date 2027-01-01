@@ -19607,7 +19607,8 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
                            (from.kind == TypeKind::Builtin && (from.builtin != Builtin::Void || plainly_void_call(s, value_node)));
         if (to_enum && !number && from.kind != TypeKind::Enum && !other) return;
         if (to_reference) {
-            if (!number && from.kind != TypeKind::Enum && from.kind != TypeKind::Record && !other) return;
+            // ("return Initialize;" where a class is returned by reference: no function is an object of one.)
+            if (!number && from.kind != TypeKind::Enum && from.kind != TypeKind::Record && from.kind != TypeKind::Function && !other) return;
             const Type bound = canonical_type(s, to.a);
             if (bound.kind == TypeKind::Function || bound.kind == TypeKind::Array || (from.kind == TypeKind::Record && bound.kind != TypeKind::Record)) return;
         }

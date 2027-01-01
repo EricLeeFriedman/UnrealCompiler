@@ -35381,11 +35381,13 @@ static QualType body_auto_type_of(Typer* t, u32 decl);
 // ("auto [j] = A{j};": an initializer that names what it declares, directly or through its bindings, asks for its own type.)
 QualType body_auto_type(Typer* t, u32 decl) {
     Sema* s = t->s;
+    // (The same variable of another instance is another one: "constexpr auto t = f<P + 1>();" of a recursive "auto f()".)
+    const u64 asked = u64{t->body_inst} << 32 | decl;
     for (u32 i = 0; i < s->typing_auto_count; ++i) {
-        if (s->typing_auto[i] == decl) return 0;
+        if (s->typing_auto[i] == asked) return 0;
     }
-    if (s->typing_auto_count == 16) return 0;
-    s->typing_auto[s->typing_auto_count++] = decl;
+    if (s->typing_auto_count == 64) return 0;
+    s->typing_auto[s->typing_auto_count++] = asked;
     const QualType made = body_auto_type_of(t, decl);
     --s->typing_auto_count;
     return made;

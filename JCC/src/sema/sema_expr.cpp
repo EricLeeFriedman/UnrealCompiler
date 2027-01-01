@@ -48670,7 +48670,7 @@ static void check_instance_constants(Sema* s, u32 cls, u32 inst) {
 // "using Base<T>::x;" in a class template, where the instance's base has only private members of that name.
 static bool using_of_private_member(Sema* s, QualType type, u32 name, u32 from);
 
-static void check_instance_usings(Sema* s, u32 cls, u32 inst) {
+static void check_instance_using_access(Sema* s, u32 cls, u32 inst) {
     const Parser* p = s->p;
     if (p->lang_c || (s->insts.data[inst].flags & (kInstDependent | kInstRaw))) return;
     for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
@@ -48698,8 +48698,8 @@ static void check_made_names_once(Sema* s, HashMap<u32, u32>* names, Array<MadeN
     if (!added) return;
     check_instance_bases(s, cls, inst);
     check_instance_usings(s, cls, inst);
+    check_instance_using_access(s, cls, inst);
     check_instance_members(s, cls, inst);
-    check_instance_usings(s, cls, inst);
     check_friends_defined_twice(s, friends, cls, inst);
     if (names->find(cls) == nullptr) gather_made_names(s, names, kept, cls);
     const u32* head = names->find(cls);

@@ -11309,6 +11309,19 @@ static void note_candidates(Sema* s, u32 tok, u32 found, u32 inst, const Expr* a
         u32 why = 0;
         if (d.kind == DeclKind::FunctionTemplate) {
             why = static_cast<u32>(CandidateRefused::Template);
+            // (Too few arguments or too many for its parameters is why, whatever its template arguments would be.)
+            const u32 fn = d.target;
+            if (fn != 0 && fn < p->decls.count && p->decls.data[fn].kind == DeclKind::Function && !has_explicit_object_param(p, fn)) {
+                u32 count = 0;
+                bool pack = false;
+                const u32 needed = params_needed(s, fn, &count, &pack);
+                const QualType written = decl_type_written(s, fn);
+                const bool variadic = written != 0 && (canonical_type(s, written).flags & kTypeVariadic) != 0;
+                if (written != 0 && (argc < needed || (argc > count && !variadic && !pack))) {
+                    const bool range = needed != count || variadic || pack;
+                    why = static_cast<u32>(range && argc < needed ? CandidateRefused::TooFew : CandidateRefused::Count) | ((argc < needed ? needed : count) << 4) | (argc << 16);
+                }
+            }
         } else if (d.kind == DeclKind::Function && written_deduced(s, x)) {
             // (What it returns is not asked: that reads its body, which may be wrong for these arguments.)
             why = static_cast<u32>(CandidateRefused::Other);
@@ -11343,7 +11356,7 @@ static void note_candidates(Sema* s, u32 tok, u32 found, u32 inst, const Expr* a
         } else {
             continue;
         }
-        const UnmetText unmet = d.kind == DeclKind::FunctionTemplate ? unmet_of(s, x) : UnmetText{};
+        const UnmetText unmet = d.kind == DeclKind::FunctionTemplate && why == static_cast<u32>(CandidateRefused::Template) ? unmet_of(s, x) : UnmetText{};
         diag = &s->diags.data[s->diags.count - 1];
         diag->unmet[n] = unmet;
         diag->considered[n] = d.tok;

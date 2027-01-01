@@ -18527,7 +18527,8 @@ static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 dept
             if (canonical_type(s, *type).kind == TypeKind::Record) out->type = *type;
             return true;
         }
-        if (n.ref == 0 || !resolve_name(e, n, &decl, &inst)) return false;
+        // ("P<S>::kP" of a P not defined above has no declaration of its own: which member it is only the arguments say.)
+        if ((n.ref == 0 && n.extra == 0) || !resolve_name(e, n, &decl, &inst)) return false;
         decl = value_decl(s, decl);
         if (decl != 0 && p->decls.data[decl].kind == DeclKind::VarTemplate && !variable_of_template(e, n, &decl, &inst)) return false;
         const bool own = own_static(e, decl);

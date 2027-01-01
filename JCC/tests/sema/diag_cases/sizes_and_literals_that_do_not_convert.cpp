@@ -16,3 +16,9 @@ A<nullptr> a2;
 template <auto V> struct D {};
 D<1> d1;
 D<1.5> d2;
+constexpr float operator""_half(unsigned long long v) { return v / 2.0f; }
+constexpr char letter = 'a';
+constexpr const char* operator""_at(char) { return &letter; }
+C<3_half> c4;
+template <const char* P> struct F {};
+F<'x'_at> f1;

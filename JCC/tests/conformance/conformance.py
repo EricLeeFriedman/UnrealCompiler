@@ -822,7 +822,7 @@ def run_lines(text):
     return lines
 
 
-DIRECTIVE = re.compile(r"\b([\w-]+?)-(error|warning|note|remark)(-re)?(?:@([+-]?\d+|\*|[\w./-]+:\d+|[\w./-]+:\*))?\s*(\d+\+?|\+)?\s*\{\{")
+DIRECTIVE = re.compile(r"\b([\w-]+?)-(error|warning|note|remark)(-re)?(?:@([+-]?\d+|\*|[\w./-]+:\d+|[\w./-]+:\*))?\s*([1-9]\d*-\d+|\d+\+?|\+)?\s*\{\{")  # ("10-11": given, at least ten times)
 
 
 CHECKED = ("error", "warning")  # notes and wording are not compared yet
@@ -886,17 +886,9 @@ CONDITIONAL = re.compile(r"\s*(?:#|%:)\s*(if|ifdef|ifndef|elif|elifdef|elifndef|
 PP_DIRECTIVE = re.compile(r"\s*(?:#|%:)\s*(?!error\b|warning\b|pragma\b|embed\b)")
 
 
-def skipped_lines(args, folder, path, text, run, cxx, extra, includes):
-    """The numbers of the lines in #if blocks that the job in `folder` does not compile, by the host's clang and by our
-    frontend both. Each is given a copy of the file with its directives alone and a mark in each block, and says which
-    marks it reads. Where the two differ it is not known (None) which are skipped, and the difference is printed: it may be an
-    error of our preprocessor, which must not hide what the block expects. Without a clang it is not known either."""
-    lines = text.splitlines()
-    # (A run that includes the file ahead of itself reads it twice, each time with other blocks; one for 32-bit x86 reads
-    # blocks that the target we compile for does not.)
-    if not (args.clang and shutil.which(args.clang)) or "-include" in run or re.search(r"-triple[\s=]+i\d86", run) or \
-            not any(CONDITIONAL.match(line) for line in lines):
-        return None
+def marked_blocks(lines):
+    """The file's directives alone, twice, with a mark at the start of each conditional block: "#error" for our frontend and
+    "uc_block_N" for clang -E; and {mark's line: the block's lines}."""
     ours, clangs, blocks, block, depth, continued = [], [], {}, None, 0, False
     for number, line in enumerate(lines, 1):
         m = CONDITIONAL.match(line)
@@ -913,6 +905,21 @@ def skipped_lines(args, folder, path, text, run, cxx, extra, includes):
         if block is not None:
             blocks[block].append(number)
         continued = directive and line.endswith("\\")
+    return ours, clangs, blocks
+
+
+def skipped_lines(args, folder, path, text, run, cxx, extra, includes):
+    """The numbers of the lines in #if blocks that the job in `folder` does not compile, by the host's clang and by our
+    frontend both. Each is given a copy of the file with its directives alone and a mark in each block, and says which
+    marks it reads. Where the two differ it is not known (None) which are skipped, and the difference is printed: it may be an
+    error of our preprocessor, which must not hide what the block expects. Without a clang it is not known either."""
+    lines = text.splitlines()
+    # (A run that includes the file ahead of itself reads it twice, each time with other blocks; one for 32-bit x86 reads
+    # blocks that the target we compile for does not.)
+    if not (args.clang and shutil.which(args.clang)) or "-include" in run or re.search(r"-triple[\s=]+i\d86", run) or \
+            not any(CONDITIONAL.match(line) for line in lines):
+        return None
+    ours, clangs, blocks = marked_blocks(lines)
     if not blocks:
         return frozenset()
     end = len(lines) + 1
@@ -2015,6 +2022,7 @@ LIBCXX_NOT_COUNTED = (
     ("time/time.zone/time.zone.db/rules.pass.cpp", "includes a private header (tzdb/*) the harness does not put on the path"),
     ("time/time.zone/time.zone.db/zones.pass.cpp", "includes a private header (tzdb/*) the harness does not put on the path"),
     ("vector/exception_safety_exceptions_disabled.pass.cpp", "needs -fno-exceptions, which the harness does not model"),
+    ("path.nonmember/path.io.unicode_bug.pass.cpp", "is an error in clang too (XFAIL: *): std::quoted of char16_t asks for a facet with no id"),
     ("coroutine.handle.noop/noop_coroutine.pass.cpp", "needs a coroutine runtime the harness does not model"),
     ("pairs.pair/assign_pair_cxx03.pass.cpp", "tests the C++03 emulation mode, which the harness does not model"),
     ("charconv.msvc/test.pass.cpp", "bit_cast<double>(uint64_t) needs sizeof(uint64_t) == 8, but the machine's C library says unsigned long for uint64_t and the data model here is Windows's (long is 4 bytes); clang rejects that mix too"),
@@ -2178,12 +2186,13 @@ def write_libcxx_job(args, folder, path, std, flags):
 
 # A diagnostic that a .verify.cpp expects in a header, "expected-error@array:* {{...}}", or in no file in particular,
 # "expected-error@*:* {{...}}": the severity, the file, the line or "*", and a count ("2", "0-1", "1+").
-ELSEWHERE = re.compile(r"expected-(error|warning)(?:-re)?@(?!#)(\S+?):(\d+|\*)(?:\s+(\d+)(?:[-+]\d*)?)?(?=\s*\{\{)")
+# ("@file:line", and "@*" alone: any line of any file.)
+ELSEWHERE = re.compile(r"expected-(error|warning)(?:-re)?@(?!#)(?:\*(?=[\s{])|(\S+?):(\d+|\*))(?:\s+(\d+)(?:[-+]\d*)?)?(?=\s*\{\{)")
 
 
 def expected_elsewhere(text):
     """[(severity, file, line or "*", whether it need not be given)]."""
-    return [(m.group(1), m.group(2), m.group(3), m.group(4) == "0" or m.group(2) == "optional") for m in ELSEWHERE.finditer(text)]
+    return [(m.group(1), m.group(2) or "*", m.group(3) or "*", m.group(4) == "0" or m.group(2) == "optional") for m in ELSEWHERE.finditer(text)]
 
 
 def in_file(expected, path, line):
@@ -2192,6 +2201,26 @@ def in_file(expected, path, line):
     if name in ("*", "any", "optional"):
         return at == "*" or int(at) == line
     return ("/" + path.replace("\\", "/")).endswith("/" + name) and (at == "*" or int(at) == line)
+
+
+def libcxx_skipped(args, folder, path, text, std, flags, includes):
+    """The lines of the #if blocks that the test's standard does not compile, as the host's clang reads them; empty without one."""
+    lines = text.splitlines()
+    if not (args.clang and shutil.which(args.clang)) or not any(CONDITIONAL.match(line) for line in lines):
+        return frozenset()
+    _, clangs, blocks = marked_blocks(lines)
+    copied = os.path.join(folder, "marks.cpp")
+    end = len(lines) + 1
+    with open(copied, "w", encoding="utf-8") as f:
+        # (An older host's clang does not know a warning that clang has since 20.)
+        f.write("\n".join(clangs).replace('__has_warning("-Winvalid-specialization")', "1") + f"\nuc_block_{end}\n")
+    command = [args.clang, "-E", "-P", "-w", "-x", "c++", f"-std=c++{std}", "-nostdinc++", "-D_LIBCPP_HAS_NO_PRAGMA_SYSTEM_HEADER"]
+    command += [f"-I{i}" for i in includes] + [f for f in flags if f.startswith(("-D", "-f"))]
+    _, out = sh([*command, copied], folder)
+    marks = {int(n) for n in re.findall(r"\buc_block_(\d+)\b", out)}
+    if end not in marks:  # (it did not read to the end)
+        return frozenset()
+    return frozenset(line for mark, of in blocks.items() if mark not in marks for line in of)
 
 
 def run_libcxx_verify_test(args, relative):
@@ -2212,8 +2241,10 @@ def run_libcxx_verify_test(args, relative):
         return "not-counted", "a language, target or mode we do not compile"
     folder = tempfile.mkdtemp(prefix="uc-conf-")
     try:
-        write_libcxx_job(args, folder, path, std, flags)
-        warn_flags = ["--strict", "-Wdeprecated-declarations", "-Wunused-result", "-Wunused-value", "-Wunused-comparison"]
+        # (libc++'s runner compiles with its warnings on, and so that headers give theirs too.)
+        # (glibc's headers say a 64-bit type is "long", which is 32 bits for our target: not a mistake of the test.)
+        write_libcxx_job(args, folder, path, std, [*flags, "-D_LIBCPP_HAS_NO_PRAGMA_SYSTEM_HEADER"])
+        warn_flags = ["--strict", "-Wall", "-Wextra", "-Wno-c++11-narrowing", "-Wdeprecated-declarations", "-Wunused-result", "-Wunused-value", "-Wunused-comparison"]
         warn_flags += CLANG_DEFAULT_WARNINGS + [f for f in flags if f.startswith("-W")]
         rc, out = run_frontend(args.jcc_frontend, folder, ir=False, check=True, warn_flags=warn_flags)
         if rc is None:
@@ -2224,10 +2255,13 @@ def run_libcxx_verify_test(args, relative):
                 got[(m.group(1), int(m.group(3)))] += 1
             else:
                 headers.append((m.group(1), m.group(2), int(m.group(3))))
-        expected, _ = expected_diagnostics(text, {"expected"})
-        labelled = labelled_diagnostics(text, {"expected"})
+        root = os.path.join(args.cache, LIBCXX)
+        skipped = libcxx_skipped(args, folder, path, text, std, flags, [os.path.join(HERE, "libcxx"), os.path.join(root, "include"), os.path.join(root, "test", "support"), os.path.dirname(path)])
+        kept = "\n".join("" if number in skipped else line for number, line in enumerate(text.splitlines(), 1))
+        expected, _ = expected_diagnostics(kept, {"expected"})
+        labelled = labelled_diagnostics(kept, {"expected"})
         missed = sorted(set(expected) - set(got))
-        elsewhere = expected_elsewhere(text)
+        elsewhere = expected_elsewhere(kept)
         # (What a header or "anywhere" is expected to say may also be said at a line of the test that expects nothing.)
         loose = headers + [(s, path, line) for s, line in got if (s, line) not in expected]
         for e in elsewhere:

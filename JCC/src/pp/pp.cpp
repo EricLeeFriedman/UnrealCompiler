@@ -421,6 +421,10 @@ struct MacroArgs {
     bool varargs_elided;   // the variadic argument was left out, comma and all
 };
 
+// Where to report what is wrong at `loc`, inside a call of the macro `name`: there, as clang does, unless the tokens come from
+// somewhere else (a macro's body, or ##), where the macro's name is the place to show.
+static u32 written_near(const PpToken& name, u32 loc) { return loc > name.loc && loc - name.loc < 8192 && loc < kPpScratchBase ? loc : name.loc; }
+
 // Reads "( arguments )" of a call of the macro `d`. Returns false after an error; the call's
 // tokens are consumed either way.
 bool collect_args(Pp* pp, const PpToken& name, const Directive& d, MacroArgs* args, PpToken* rparen) {
@@ -439,6 +443,7 @@ bool collect_args(Pp* pp, const PpToken& name, const Directive& d, MacroArgs* ar
     u32 fixed_left = params;
     bool elided_comma = false;
     bool too_many = false;
+    u32 extra = 0;  // where the first argument too many starts
     for (;;) {
         u32 start = tokens.count;
         u32 depth = 0;
@@ -473,8 +478,9 @@ bool collect_args(Pp* pp, const PpToken& name, const Directive& d, MacroArgs* ar
         }
         if (actuals < params) {
             args->starts[actuals] = start;
-        } else {
+        } else if (!too_many) {
             too_many = true;
+            extra = tokens.count > start ? tokens[start].loc : t.loc;
         }
         tokens.push(marker_token(Tok::ArgEnd, t.loc));
         ++actuals;
@@ -483,7 +489,7 @@ bool collect_args(Pp* pp, const PpToken& name, const Directive& d, MacroArgs* ar
     }
 
     if (too_many) {
-        pp_error(pp, name.loc, "too many arguments provided to function-like macro invocation");
+        pp_error(pp, written_near(name, extra), "too many arguments provided to function-like macro invocation");
         return false;
     }
     if (actuals < params) {
@@ -494,7 +500,7 @@ bool collect_args(Pp* pp, const PpToken& name, const Directive& d, MacroArgs* ar
         } else if ((elided_comma || variadic) && (actuals + 1 == params || (actuals == 0 && params == 2))) {
             args->varargs_elided = true;
         } else {
-            pp_error(pp, name.loc, "too few arguments provided to function-like macro invocation");
+            pp_error(pp, written_near(name, t.loc), "too few arguments provided to function-like macro invocation");
             return false;
         }
         while (actuals < params) {

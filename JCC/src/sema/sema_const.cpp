@@ -4599,10 +4599,14 @@ static u32 pointed_stride(Eval* e, u32 node, QualType* element, TypeKind* as, bo
             u32 place = p->nodes.data[node].first;
             while (place != 0 && p->nodes.data[place].kind == NodeKind::Paren) place = p->nodes.data[place].first;
             const Node& of = p->nodes.data[place];
-            const bool pointed = (of.kind == NodeKind::Unary && static_cast<Tok>(of.op) == Tok::Star) || of.kind == NodeKind::Subscript;
-            const u32 stride = pointed ? pointed_stride(e, of.first, element, as, rows, depth + 1) : 0;
-            if (stride != 0 && as != nullptr) *as = TypeKind::Pointer;
-            return stride;
+            if ((of.kind == NodeKind::Unary && static_cast<Tok>(of.op) == Tok::Star) || of.kind == NodeKind::Subscript) {
+                const u32 stride = pointed_stride(e, of.first, element, as, rows, depth + 1);
+                if (stride != 0 && as != nullptr) *as = TypeKind::Pointer;
+                return stride;
+            }
+            // ("(&(a = b))->n", "*&(c ? a : b) = d", "(&x.self())->n": the type that the expression has.)
+            bool invalid = false;
+            if (place != 0) named = unevaluated_expr(s, place, e->env, &invalid).type;
         }
         if (named == 0 || is_unresolved(s, named)) return 0;
         Type nc = canonical_type(s, named);
@@ -19173,6 +19177,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 if (!read) not_read(e, arm);
                 if (!eval(e, arm, out, depth + 1)) return false;
             }
+            QualType made = 0;  // (the class of the whole)
             if (is_record_value(s, *out) && !stands_for_pointer(e, no == 0 ? n.first : truth ? yes : no, *out, depth)) {
                 // ("b ? n : 7" of an object n: the number its conversion function gives.)
                 bool invalid = false;
@@ -19183,6 +19188,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     const Value object = *out;
                     return scalar_value(e, object, no == 0 ? n.first : truth ? yes : no, whole, false, out, depth + 1) || fail(e, Why::Constant);
                 }
+                if (kind == TypeKind::Record) made = canonical(s, whole) & ~kQualMask;
                 bool converted = false;
                 if (kind == TypeKind::Record && !as_class(e, whole, no == 0 ? n.first : truth ? yes : no, out, &converted, depth)) return false;
                 if (converted) return true;
@@ -19196,7 +19202,12 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     const Expr operand = unevaluated_expr(s, taken, e->env, &invalid);
                     if (conditional_operand_becomes_const(s, operand, unevaluated_expr(s, left_out, e->env, &invalid)) && !invalid) category |= kNamedConst;
                 }
-                return copy_constructed(e, out->type, *out, category, out, depth) || fail(e, Why::Call);
+                if (made != 0 && made != (canonical(s, out->type) & ~kQualMask)) {
+                    // ("b ? static_cast<A&&>(d) : A()" of a d of a class derived from A, "b ? d : A()": an A made of d's.)
+                    *out = named_part(e, taken, *out);
+                    if (category == kPrvalue) category = kXvalue;
+                }
+                return copy_constructed(e, made != 0 ? made : out->type, *out, category, out, depth) || fail(e, Why::Call);
             }
             if (out->object == 0 && (out->type == 0 || canonical_type(s, out->type).kind != TypeKind::Record)) {
                 bool invalid = false;

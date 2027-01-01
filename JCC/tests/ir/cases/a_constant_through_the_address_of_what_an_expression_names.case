@@ -1,0 +1,27 @@
+// In a constant: the object named by "&" of an assignment, a comma, a call or "? :", and the base's part that "? :" makes a copy of.
+struct Q {
+    int n;
+    constexpr Q(int n) : n(n) {}
+    constexpr Q(const Q& o) : n(o.n * 3) {}
+    constexpr Q(Q&& o) : n(o.n * 5) { o.n = 77; }
+    constexpr Q& operator=(const Q& o) { n = o.n * 7; return *this; }
+    constexpr Q& same() { return *this; }
+};
+struct D : Q { int e; constexpr D(int n) : Q(n), e(1) {} };
+constexpr int assigned() { Q z(3), y(4); *&(z = y) = y; return z.n + (&(z = y))->n; }
+constexpr int comma(int b) { Q z(3); return (&(b, z))->n * 10 + (*&(b, z)).n; }
+constexpr int called() { Q z(3); (&z.same())->n = 6; return (*&(z.same())).n; }
+constexpr int chosen(bool b) { Q z(3), y(4); *&(b ? z : y) = y; return z.n; }
+constexpr int moved(bool b) { D d(2); Q v = b ? static_cast<Q&&>(d) : Q(1); return v.n * 1000 + d.n; }
+constexpr int copied(bool b) { D d(2); Q v = b ? static_cast<Q&>(d) : Q(1); return v.n * 1000 + d.n; }
+constexpr int written(bool b) { D d(2); Q q(9); (b ? static_cast<Q&>(d) : q).n = 5; return d.n + static_cast<D&>(b ? static_cast<Q&>(d) : q).e; }
+template <int N> struct Constant { static constexpr int value = N; };
+int run() {
+    int all = Constant<assigned()>::value;
+    all = all * 7 + Constant<comma(1)>::value;
+    all = all * 7 + Constant<called()>::value;
+    all = all * 7 + Constant<chosen(true)>::value;
+    all = all * 7 + Constant<moved(true)>::value;
+    all = all * 7 + Constant<copied(true)>::value;
+    return all * 7 + Constant<written(true)>::value;
+}

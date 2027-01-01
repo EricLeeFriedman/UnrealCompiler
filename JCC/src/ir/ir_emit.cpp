@@ -1684,8 +1684,11 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth, u32 hold
     bool move_declared = false;
     u32 parts = 0;  // `how` of its bases and members
     bool copy_takes_plain = false;
-    bool copy_hidden = false;  // no copy constructor of it is one that what holds it may see
-    bool copy_open = false;
+    // (Whether one of each kind is, or is not, one that what holds the class may see: of a const object, and of one that is not.)
+    bool const_hidden = false;
+    bool const_open = false;
+    bool plain_hidden = false;
+    bool plain_open = false;
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::Field) {
@@ -1732,17 +1735,14 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth, u32 hold
         // (One whose requires-clause does not hold, or that a stricter one beats, is not eligible: the class is not given one either.)
         const int holds = has_trailing_requires(s, child) ? trailing_clause_holds(s, child, copy.inst) : 1;
         if (holds == 0 || constructor_beaten(s, child, canonical_type(s, ft), copy.inst)) continue;
-        // (What holds one copies it as a const object, by one that takes that where there is any.)
         const u32 access = d.reserved & kDeclAccessMask;
         const bool hidden = access == kDeclPrivate || (access == kDeclProtected && !as_base);
         const bool takes_const = (qt_quals(canonical(s, taken.a)) & kQualConst) != 0;
-        if (takes_const) {
-            if (!copy_takes_const) copy_hidden = copy_open = false;
-            copy_takes_const = true;
-            (hidden ? copy_hidden : copy_open) = true;
-        } else if (!copy_takes_const) {
-            (hidden ? copy_hidden : copy_open) = true;
-        }
+        copy_takes_const = copy_takes_const || takes_const;
+        if (takes_const)
+            (hidden ? const_hidden : const_open) = true;
+        else
+            (hidden ? plain_hidden : plain_open) = true;
         const DeclSyntax* sx = syntax_or_null(s, child);
         const bool defaulted = sx != nullptr && (sx->extra & kSyntaxDefaulted) && !(sx->extra & kSyntaxDeleted);
         copy_takes_plain = copy_takes_plain || !takes_const;
@@ -1750,7 +1750,10 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth, u32 hold
     }
     if (copy_declared ? !const_defaulted && !plain_defaulted : move_declared) return false;
     // (Nor one that is private, unless the class that holds it, `holder`, is a friend: "class R { R(const R&) = default; };".)
-    if (holder != 0 && copy_hidden && !copy_open && !class_may_use(s, Entity{tag_key(s, copy.decl), copy.inst}, holder)) return false;
+    // (What holds it copies it by "C(C&)" where it is copied from an object that is not const itself, and by "C(const C&)" otherwise.)
+    const_hidden = holder != 0 && const_hidden && !const_open;
+    plain_hidden = holder != 0 && plain_hidden && !plain_open;
+    if ((const_hidden || plain_hidden) && class_may_use(s, Entity{tag_key(s, copy.decl), copy.inst}, holder)) const_hidden = plain_hidden = false;
     for (u32 i = 0; i < copy.field_count; ++i) {
         // An unnamed struct or union that is a member: its own members.
         u32 field = s->field_decls.data[copy.first_field + i];
@@ -1773,8 +1776,8 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth, u32 hold
         copy_takes_plain = plain_defaulted = (parts & kCopyOfPlainOnly) != 0;
         copy_takes_const = const_defaulted = !copy_takes_plain;
     }
-    const bool const_trivial = const_defaulted && !(parts & (kCopyOfPlainOnly | kCopyOfConstWritten));
-    const bool plain_trivial = plain_defaulted && !(parts & kCopyOfPlainWritten);
+    const bool const_trivial = const_defaulted && !const_hidden && !(parts & (kCopyOfPlainOnly | kCopyOfConstWritten));
+    const bool plain_trivial = plain_defaulted && !plain_hidden && !(parts & kCopyOfPlainWritten);
     if (!const_trivial && !plain_trivial) return false;
     if (how == nullptr) return true;
     if (!copy_takes_const) *how |= kCopyOfPlainOnly;

@@ -2050,7 +2050,7 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 }
                 if (f.kind == TypeKind::Pointer || f.kind == TypeKind::MemberPointer || (contextual && from_null)) {
                     Conv c = conv_of(Rank::Conversion);
-                    c.to_bool = true;
+                    c.to_bool = f.kind != TypeKind::Builtin;  // (a null pointer's to bool is no worse than another, to clang)
                     return c;
                 }
                 return conv_of(Rank::None);

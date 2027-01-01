@@ -1,0 +1,58 @@
+// A built-in || beside an operator, a constructor template given an object of a class with a hidden base, and the address of a template two classes have.
+template <class T> T&& made() noexcept;
+enum class Kind { z };
+struct Number { operator Kind() const { return {}; } explicit operator bool() const { return false; } };
+struct OnlyKind { operator Kind() const { return {}; } };
+int operator||(const char*&&, const Kind) { return 20; }
+int operator&&(const char*&&, const Kind) { return 21; }
+template <class X, class Y> int either(X&& x, Y&& y) {
+    if constexpr (requires { static_cast<X&&>(x) || static_cast<Y&&>(y); }) return static_cast<X&&>(x) || static_cast<Y&&>(y);
+    else return -100;
+}
+template <class X, class Y> int both(X&& x, Y&& y) {
+    if constexpr (requires { static_cast<X&&>(x) && static_cast<Y&&>(y); }) return static_cast<X&&>(x) && static_cast<Y&&>(y);
+    else return -100;
+}
+int c_tied_with_the_built_in() { return either(nullptr, Number{}) * 1000 + both(nullptr, Number{}); }
+int c_no_bool() { return either(nullptr, OnlyKind{}) * 1000 + both(nullptr, OnlyKind{}); }
+
+struct Any { int k; template <class V> Any(V) : k(sizeof(V) + 100) {} };
+struct FromAny : private Any { int j; FromAny() : Any(1) {} };
+struct Copied { int k; Copied() : k(3) {} };
+struct FromCopied : private Copied {};
+int takes(Any c, int = 0) { return c.k; }
+int takes_copied(Copied c, int = 0) { return c.k; }
+template <class T> int valid() {
+    int r = 0;
+    if constexpr (requires { takes(made<T>(), 1); }) r |= 1;
+    if constexpr (requires { takes_copied(made<T>(), 1); }) r |= 2;
+    return r;
+}
+int c_template_takes_a_hidden_base() { return valid<const FromAny>() * 100 + valid<FromAny&>() * 10 + valid<FromCopied>(); }
+int c_taken() { FromAny a; return takes(a); }
+
+struct Returns { template <class R, class T> static R m(T) { return R(1); } template <class T> static int n(T) { return 2; } template <class T> static int o(T) { return 3; } };
+struct Using : Returns {
+    template <class... T> static int m(T...) { return 12; }
+    using Returns::m;
+    template <class T> static int n(T*) { return 13; }
+    using Returns::n;
+    template <class T> static int o(T) { return 14; }
+    using Returns::o;
+};
+int two(int (*f)(int)) { return f(1) + 100; }
+int two(int (*f)(int, int)) { return f(1, 2) + 200; }
+int c_neither_is_before_the_other() { return two(&Using::m); }
+int c_more_specialized() { int (*p)(int*) = &Using::n; int (*q)(int) = &Using::n; return p(nullptr) * 100 + q(1); }
+int c_hidden_by_its_own() { int (*p)(int) = &Using::o; return p(1); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_tied_with_the_built_in());
+    h = h * 31 + static_cast<unsigned>(c_no_bool());
+    h = h * 31 + static_cast<unsigned>(c_template_takes_a_hidden_base());
+    h = h * 31 + static_cast<unsigned>(c_taken());
+    h = h * 31 + static_cast<unsigned>(c_neither_is_before_the_other());
+    h = h * 31 + static_cast<unsigned>(c_more_specialized());
+    h = h * 31 + static_cast<unsigned>(c_hidden_by_its_own());
+    return static_cast<int>(h & 0x7fffffff);
+}

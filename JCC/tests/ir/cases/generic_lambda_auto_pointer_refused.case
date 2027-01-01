@@ -1,0 +1,15 @@
+// A generic lambda's "auto*" parameter given what is no pointer: no call, as a requirement asks.
+template <class T> T&& made();
+template <class...> using drop = void;
+struct Probe {};
+template <class Sig, class = void> struct callable { static constexpr int value = 0; };
+template <class F, class A> struct callable<F(A), drop<decltype(made<F>()(made<A>()))>> { static constexpr int value = 1; };
+template <class F> int asks() { return callable<F(Probe)>::value; }
+int run() {
+    int k = 3;
+    auto pointer = [&](auto* f) { return k + *f; };
+    auto any = [](auto x) { return 1; };
+    static_assert(callable<decltype(pointer)(Probe)>::value == 0);
+    static_assert(callable<decltype(pointer)(int*)>::value == 1);
+    return asks<decltype(pointer)>() * 100 + asks<decltype(any)>() * 10 + pointer(&k);
+}

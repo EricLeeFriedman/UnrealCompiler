@@ -37543,6 +37543,16 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
                         if (!deduce_own_params(s, own, own_count, before_type, &args[j], 0, own_slots)) continue;
                     }
                 }
+                // ("auto* p" given what is no pointer, nor becomes one: no call.)
+                if (own_count == 0 && count < argc && t->judging && args[count].type != 0 && !args[count].is_list && !is_unresolved(s, args[count].type)) {
+                    const DeclSyntax* sx = syntax_or_null(s, param);
+                    u32 at = sx != nullptr ? sx->spec_first : 0;
+                    while (at != 0 && at < sx->spec_end && kw_at(s, at) != Kw::auto_) ++at;
+                    const bool starred = at != 0 && at < sx->spec_end && (tok_is(s, at + 1, Tok::Star) || (kw_at(s, at + 1) == Kw::const_ && tok_is(s, at + 2, Tok::Star)));
+                    Type given = canonical_type(s, args[count].type);
+                    if (given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef) given = canonical_type(s, given.a);
+                    if (starred && given.kind != TypeKind::Pointer && given.kind != TypeKind::Array && given.kind != TypeKind::Function) t->invalid = true;
+                }
                 if (own_count == 0 || declared == 0) return 0;
                 // (An argument with no type, "{}", deduces nothing: its parameter is read with
                 // what the others and the written arguments say.)

@@ -745,6 +745,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
 
         bool more = at(p, Tok::ColonColon);
         if (more && (mode & kNameDeclarator) && peek(p).kind == Tok::Star) more = false;
+        if (more && p->lang_c && p->tentative == 0) return fail(p, "'::' is not part of C");  // ("s::member" for "s->member")
         if (more) {
             // What the component names decides where the next one is looked up.
             bool dep = false;

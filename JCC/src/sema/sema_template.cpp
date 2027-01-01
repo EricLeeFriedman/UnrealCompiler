@@ -13980,6 +13980,27 @@ static void check_partial_defined_again(Sema* s, u32 decl) {
     }
 }
 
+// Whether a function template that explicit instantiation `decl` may name writes a parameter with "decltype", "throw" or
+// "noexcept", whose types are not compared with what is written there, "template<class... T> void g(int() throw(T...));".
+static bool instantiated_by_what_it_says(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    u32 steps = 0;
+    for (u32 x = latest != nullptr ? *latest : 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (o.kind != DeclKind::FunctionTemplate || o.target == 0) continue;
+        u32 tok = p->decls.data[o.target].tok;
+        while (tok < p->toks.count && !tok_is(s, tok, Tok::LParen)) ++tok;
+        const u32 end = tok < p->toks.count ? skip_group(s, tok, p->toks.count) : tok;
+        for (; tok < end; ++tok) {
+            const Kw kw = kw_at(s, tok);
+            if (kw == Kw::decltype_ || kw == Kw::throw_ || kw == Kw::noexcept_) return true;
+        }
+    }
+    return false;
+}
+
 // "template<> void A<int>::f() {}" where "A<int>" is a class the program wrote out, whose members are no specializations;
 // "template<class T> template<> void A<T>::f()", nothing specialized inside what is not; and a member of a partial
 // specialization defined under another number of parameters than it has.
@@ -14425,6 +14446,14 @@ void check_template_declaration(Sema* s, u32 decl) {
     check_defined_member_class(s, decl);
     check_instantiated_undefined(s, decl);
     const Scope& home = p->scopes.data[d.scope];
+    // ("template void g<int>(int&);" of "template <class T> void g(const T&);", a function no template here makes. Of a
+    // namespace's or an ordinary class's templates.)
+    if (d.kind == DeclKind::Function && (d.reserved & kFunctionInstantiation) && d.name != 0 && d.name < kNameSpecial && d.tok != 0 && tok_is(s, d.tok + 1, Tok::Less) &&
+        !(home.flags & kScopeTemplated) && (home.kind == ScopeKind::Namespace || (home.kind == ScopeKind::Class && home.owner != 0 && !(p->decls.data[home.owner].flags & (kDeclTemplated | kDeclSpecialization)))) &&
+        p->module_unit == 0 && !p->module_imported && specializes_no_template(s, decl) && !instantiated_by_what_it_says(s, decl)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoTemplateToSpecialize);
+        return;
+    }
     if (d.kind == DeclKind::Function && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && !(d.reserved & kFunctionInstantiation) && home.kind == ScopeKind::Namespace &&
         !(home.flags & kScopeTemplated) && d.name != 0 && (d.name < kNameSpecial || d.name >= kNameOperatorTok) && d.tok != 0 && specializes_no_template(s, decl)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoTemplateToSpecialize);

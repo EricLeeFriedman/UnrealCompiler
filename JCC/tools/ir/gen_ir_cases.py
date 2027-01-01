@@ -323,7 +323,10 @@ def clang_ir(clang, folder, main):
     return open(os.path.join(folder, "theirs.ll"), encoding="utf-8").read()
 
 
-KNOWN = {}  # set in main(): what this host and clang cannot match
+# What this host and clang cannot match, and why: main() adds to it. Here what clang does wrong on every host.
+KNOWN = {
+    "virtual_functions_returning_member_pointers_called_through_one": "clang takes the result's address for \"this\" in the function such a pointer holds, which crashes",
+}
 
 
 def counted(case):

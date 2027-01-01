@@ -644,7 +644,7 @@ L4:
   ret i32 %t43
 }
 
-define internal void @"lambda.0"(ptr %closure, ptr sret([12 x i8]) align 4 %ret, i1 zeroext %a0) {
+define internal void @"lambda.0"(ptr sret([12 x i8]) align 4 %ret, ptr %closure, i1 zeroext %a0) {
 L0:
   %v97 = alloca ptr, align 8
   %v99 = alloca i8, align 1
@@ -685,7 +685,7 @@ L0:
   %t3 = load { i32, i32, i32 }, ptr %v97, align 4
   store { i32, i32, i32 } %t3, ptr %m0, align 4
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v98, ptr align 4 %m0, i64 12, i1 false)
-  call void @"lambda.0"(ptr %v98, ptr sret([12 x i8]) align 4 %m1, i1 zeroext true)
+  call void @"lambda.0"(ptr sret([12 x i8]) align 4 %m1, ptr %v98, i1 zeroext true)
   %t4 = load { i32, i32, i32 }, ptr %m1, align 4
   %t5 = extractvalue { i32, i32, i32 } %t4, 2
   %t6 = extractvalue { i32, i32, i32 } %t4, 1
@@ -705,7 +705,7 @@ L2:
   %t16 = getelementptr inbounds i8, ptr %t14, i32 %t15
   %t17 = load i32, ptr %t16, align 4
   %t18 = mul nsw i32 %t17, 10
-  call void @"lambda.0"(ptr %v98, ptr sret([12 x i8]) align 4 %m2, i1 zeroext false)
+  call void @"lambda.0"(ptr sret([12 x i8]) align 4 %m2, ptr %v98, i1 zeroext false)
   %t19 = load { i32, i32, i32 }, ptr %m2, align 4
   %t20 = extractvalue { i32, i32, i32 } %t19, 2
   %t21 = extractvalue { i32, i32, i32 } %t19, 1

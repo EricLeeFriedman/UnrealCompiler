@@ -3876,7 +3876,7 @@ namespace {
 bool copies_writable(const Typer* t, u32 lambda) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (lambda_is_mutable(s, lambda)) return true;
+    if (lambda == t->result_lambda || lambda_is_mutable(s, lambda)) return true;
     const Node& n = p->nodes.data[lambda];
     const u32 first = n.ref;
     if (first == 0 || n.op == 0 || !(p->decls.data[first].reserved & kParamExplicitObject)) return false;
@@ -33763,6 +33763,18 @@ static bool names_local_variable(Sema* s, u32 node, u32 depth) {
     return false;
 }
 
+// Whether the expression names something that is declared between tokens `first` and `end`, in a lambda's capture list.
+static bool names_declared_in(Sema* s, u32 node, u32 first, u32 end, u32 depth) {
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Name && n.ref != 0 && p->decls.data[n.ref].tok > first && p->decls.data[n.ref].tok < end) return true;
+    for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) {
+        if (names_declared_in(s, c, first, end, depth + 1)) return true;
+    }
+    return false;
+}
+
 // Whether what the expression is may depend on the lambda it is written in: on what that declares, or on what it captures, a local variable,
 // a part of one, "auto& [i, j] = w;", or "this", which a member's name alone stands for.
 static bool is_of_its_lambda(Sema* s, u32 node, u32 depth) {
@@ -34318,8 +34330,9 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
     if (t.lambda_count == 0) {
         lambda_spans_fill(s);
         for (const LambdaSpan& span : s->lambda_spans) {
-            if (span.tok < tok && tok < span.open && after_lambda_arrow(s, span.tok, tok) && is_of_its_lambda(s, *kept, 0)) {
+            if (span.tok < tok && tok < span.open && names_declared_in(s, *kept, span.tok, skip_group(s, span.tok, p->toks.count), 0) && after_lambda_arrow(s, span.tok, tok)) {
                 t.lambda_count = lambdas_around(s, span.open + 1, t.lambdas);
+                if (t.lambda_count != 0) t.result_lambda = t.lambdas[t.lambda_count - 1];
                 break;
             }
         }

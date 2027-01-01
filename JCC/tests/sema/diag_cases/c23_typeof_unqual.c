@@ -7,4 +7,7 @@ void f(void) {
   e++;
   typeof(c) g = 1;
   g = 2;  // error
+  const int h[2] = {1, 2};
+  typeof_unqual(h) i = {3};
+  i[1] = 4;
 }

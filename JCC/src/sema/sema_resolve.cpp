@@ -2027,7 +2027,7 @@ QualType read_specifiers(Reader* r) {
                                 const Type& ct = type_of(s, operand);
                                 if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) operand = ct.a;
                             }
-                            if (operand != 0 && !invalid && !is_unresolved(s, operand) && str_eq(ident_text(s, tok_at(s, t).ident), str_lit("typeof_unqual"))) operand = canonical(s, operand) & ~(kQualMask | kQualAtomic);
+                            if (operand != 0 && !invalid && !is_unresolved(s, operand) && str_eq(ident_text(s, tok_at(s, t).ident), str_lit("typeof_unqual"))) operand = without_quals(s, canonical(s, operand), kQualMask | kQualAtomic);
                             r->pos = *operand_end;
                             named = operand != 0 && !invalid ? operand : type_unresolved(s, invalid ? Why::Substitution : Why::Decltype, t);
                             continue;
@@ -2050,7 +2050,7 @@ QualType read_specifiers(Reader* r) {
                         }
                         // ("typeof_unqual": without its "const", "volatile" and "_Atomic".)
                         if (k == Kw::typeof_ && operand != 0 && !invalid && !is_unresolved(s, operand) && str_eq(ident_text(s, tok_at(s, t).ident), str_lit("typeof_unqual")))
-                            operand = canonical(s, operand) & ~(kQualMask | kQualAtomic);
+                            operand = without_quals(s, canonical(s, operand), kQualMask | kQualAtomic);
                         named = operand != 0 && !invalid ? operand : type_unresolved(s, invalid ? Why::Substitution : Why::Decltype, t);
                         // ("_Atomic(T)": T, atomic.)
                         if (k == Kw::atomic_) quals |= kQualAtomic;

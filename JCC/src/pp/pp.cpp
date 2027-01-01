@@ -1872,7 +1872,8 @@ bool run_directive(Pp* pp, PpContext* c, PpToken* out) {
         case Dir::Elifdef:
         case Dir::Elifndef:
         case Dir::Else:
-            if (d.flags & kDirBad) {
+            // ("#elifdef" with no name after a group that was taken is not looked at.)
+            if ((d.flags & kDirBad) && (d.next_branch == 0 || (d.kind != Dir::Elifdef && d.kind != Dir::Elifndef))) {
                 pp_error(pp, loc, "#else or #elif without #if");
             } else {
                 check_extra_tokens(pp, c, d);

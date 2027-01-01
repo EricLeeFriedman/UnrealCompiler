@@ -962,6 +962,7 @@ struct Typer {
     bool is_restrict;   // one declared __restrict
     u32 lambdas[kMaxLambdaDepth];  // the Lambda nodes the expression is in the body of, outermost first
     u32 lambda_count;
+    u32 result_lambda;  // the last of them where the expression is written in its result type instead: what it holds is not const there
     u32 body_inst;      // typing a template's body in this instance; 0 for a body as it is written
     bool clang_names;   // "__FUNCTION__" as clang-cl has it, for lambda_function_name
     bool in_template;   // inside a template with no arguments: what depends on its parameters has no type

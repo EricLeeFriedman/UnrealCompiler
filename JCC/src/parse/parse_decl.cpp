@@ -345,6 +345,14 @@ static bool head_of(Parser* p, const Decl& spec, u32 length, u32* open) {
     return false;
 }
 
+// "template <class T> struct A<T>::B;": every head takes parameters, so that it is no explicit specialization, which may be
+// declared so by a qualified name.
+static bool heads_all_take_parameters(const Parser* p) {
+    bool all = p->head_count != 0;
+    for (u32 i = 0; all && i < p->head_count; ++i) all = p->heads.data[p->head_first + i].empty == 0;
+    return all;
+}
+
 // Whether partial specialization `spec` is written with the arguments [first, close) and,
 // `*sure`, with the head, "template <class T> requires (C<T>)", that the last of the
 // `template_qualifiers` qualifiers of the definition being parsed has: specializations may be
@@ -1213,7 +1221,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
             found = tag_behind(p, n.name, false);
         }
         // ("struct N::A;" declares nothing: a class is first declared by its own name.)
-        if (qualified && at(p, Tok::Semi) && !has_args && !ds->is_friend && !ds->is_alias_target && n.template_qualifiers == 0 && p->head_count == 0 && p->explicit_instantiation == 0 && !p->lang_c && p->tentative == 0) {
+        if (qualified && at(p, Tok::Semi) && !has_args && !ds->is_friend && !ds->is_alias_target && ((n.template_qualifiers == 0 && p->head_count == 0) || heads_all_take_parameters(p)) && p->explicit_instantiation == 0 && !p->lang_c && p->tentative == 0) {
             fail(p, "a class cannot be declared ahead by a qualified name");  // (and read on)
         }
         // ("friend class Alias;": an elaborated name is a class's own.)
@@ -1589,7 +1597,7 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
             found = tag_behind(p, n.name, true);
         }
         // ("enum class N::E : int;": an enumeration is declared ahead by its own name, too.)
-        if (qualified && at(p, Tok::Semi) && (scoped || under_first != 0) && !ds->is_friend && n.template_qualifiers == 0 && p->head_count == 0 && p->explicit_instantiation == 0 && !p->lang_c && p->tentative == 0) {
+        if (qualified && at(p, Tok::Semi) && (scoped || under_first != 0) && !ds->is_friend && ((n.template_qualifiers == 0 && p->head_count == 0) || heads_all_take_parameters(p)) && p->explicit_instantiation == 0 && !p->lang_c && p->tentative == 0) {
             fail(p, "an enumeration cannot be declared ahead by a qualified name");  // (and read on)
         }
         ds->type_decl = found != 0 ? found : n.decl;

@@ -4491,9 +4491,9 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                 u32 saved = nest_begin(p);
                 bool ok = parse_expression_list(p, Tok::RParen);
                 nest_end(p, saved);
-                // ("static_assert(sizeof(A) == 4);" among A's own members: A is not complete there.)
+                // ("static_assert(sizeof(A) == 4);" among A's own members: A is not complete there. Of a template only where it is made.)
                 const Scope& home = p->scopes.data[p->scope];
-                if (ctx == DeclCtx::Class && !p->lang_c && p->tentative == 0 && home.kind == ScopeKind::Class && home.owner != 0) {
+                if (ctx == DeclCtx::Class && !p->lang_c && p->tentative == 0 && home.kind == ScopeKind::Class && home.owner != 0 && !(home.flags & kScopeTemplated)) {
                     const u32 own = p->decls.data[home.owner].name;
                     for (u32 at_tok = condition; own != 0 && at_tok + 3 < p->pos; ++at_tok) {
                         const Kw word = kw_of(p->toks.data[at_tok]);

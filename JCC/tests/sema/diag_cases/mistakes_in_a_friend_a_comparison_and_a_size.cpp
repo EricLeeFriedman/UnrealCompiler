@@ -21,3 +21,6 @@ struct D {
     static_assert(sizeof(D*) > 0);
     void g() { static_assert(sizeof(D) > 0); }
 };
+template <class T> struct NeverMade {
+    static_assert(sizeof(NeverMade) > 0);
+};

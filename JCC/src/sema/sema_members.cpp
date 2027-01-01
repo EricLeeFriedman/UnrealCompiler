@@ -525,8 +525,10 @@ bool functions_clash(Sema* s, u32 a, u32 b) {
     if (is_version_for_target(s, a) || is_version_for_target(s, b)) return false;
     if (is_static_member(s, a) || is_static_member(s, b)) return true;
     const u32 refs = kTypeRefLValue | kTypeRefRValue;
+    // ("void i(); void i() const &;": with a ref-qualifier on one of them only, they clash whatever "const" says.)
+    if (!(ta.flags & refs) != !(tb.flags & refs)) return true;
     if ((ta.flags ^ tb.flags) & (kTypeConst | kTypeVolatile)) return false;
-    return (ta.flags & refs) == (tb.flags & refs) || !(ta.flags & refs) || !(tb.flags & refs);
+    return (ta.flags & refs) == (tb.flags & refs);
 }
 
 bool is_data_or_type(DeclKind kind) { return kind == DeclKind::Field || kind == DeclKind::Var || kind == DeclKind::Typedef || kind == DeclKind::Enumerator; }

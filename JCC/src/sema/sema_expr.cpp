@@ -27044,6 +27044,17 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             return unknown();
         }
         case NodeKind::Noexcept:
+            // ("noexcept(A::v)": named, though not read.)
+            if (n.first != 0 && !t->in_template && !t->judging && t->body_inst == 0 && !s->p->lang_c) {
+                const Node named = s->p->nodes.data[n.first];
+                if (named.kind == NodeKind::Name && named.extra != 0 && named.extra < named.tok && named.ref != 0 &&
+                    (s->p->decls.data[named.ref].kind == DeclKind::Var || s->p->decls.data[named.ref].kind == DeclKind::Field)) {
+                    ++s->unevaluated;
+                    report_member_access(t, named, named.ref, depth);
+                    --s->unevaluated;
+                }
+            }
+            return prvalue(type_builtin(s, Builtin::Bool));
         case NodeKind::Requires:  // (a requires-expression, "requires(T& t) { t.fetch_add(p); }")
             return prvalue(type_builtin(s, Builtin::Bool));
         case NodeKind::Type:
@@ -47961,6 +47972,13 @@ static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool v
         if (has != Found::Yes) break;
         at = name + 1;
         const DeclKind found_kind = p->decls.data[found].kind;
+        // (One that the code of this instance may not use. Of several functions of the name, which is chosen says.)
+        if (env.inst != 0 && !(s->insts.data[env.inst].flags & (kInstDependent | kInstRaw)) &&
+            (found_kind == DeclKind::Typedef || found_kind == DeclKind::Class || found_kind == DeclKind::Enum || found_kind == DeclKind::Var || found_kind == DeclKind::Field) &&
+            !in_pack_expansion(s, name) && member_type_hidden(s, env.of, found, Entity{c.a, c.d})) {
+            sema_report(s, name, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+            break;
+        }
         // ("typename T::a" of what is no type.)
         if (!no_types && after_typename && !tok_is(s, at, Tok::ColonColon) &&
             (found_kind == DeclKind::Field || found_kind == DeclKind::Function || found_kind == DeclKind::Var ||
@@ -47987,7 +48005,11 @@ static void check_instance_names(Sema* s, Typer* t, u32 body) {
         if (word.reserved != 0) {
             const Kw kw = kw_at(s, tok);
             if (kw == Kw::requires_ || kw == Kw::if_exists || kw == Kw::if_not_exists) return;
-            if (kw == Kw::if_ && !tok_is(s, tok + 1, Tok::LParen)) tok = statement_after(s, tok, end) - 1;
+            if (kw == Kw::if_ && !tok_is(s, tok + 1, Tok::LParen)) {
+                // ("if constexpr (T::n)": the condition is read whatever is left out.)
+                if (kw_at(s, tok + 1) == Kw::constexpr_ && tok_is(s, tok + 2, Tok::LParen)) check_qualified_names(s, t->env, tok + 2, skip_group(s, tok + 2, end), true);
+                tok = statement_after(s, tok, end) - 1;
+            }
             continue;
         }
         if ((!tok_is(s, tok + 1, Tok::ColonColon) && !tok_is(s, tok + 1, Tok::Less)) ||

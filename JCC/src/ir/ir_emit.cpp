@@ -36607,7 +36607,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         e->body = ln.last;
         // (The types its "auto" parameters have, and its template parameters of values, "[]<uint32... I>(TIntegerSequence<uint32,
         // I...>)", are what this call makes them all through the body: "zc<decltype(Bound)>::value" of a variable made with them.)
-        const u32 call_bound = e->typer.pack_at == 0 ? bind_auto_subs(&e->typer) : 0;
+        // (Inside "pattern..." the element is bound already; values of its own are not: "sum([&] { return []<int... I>(Num<I>...) { return (0 + ... + I); }(Num<2>{}) + a; }()...)".)
+        const u32 call_bound = e->typer.pack_at == 0 || e->typer.own_value_count != 0 ? bind_auto_subs(&e->typer) : 0;
         find_named_returns(e, ln.last);
         put_local_slots(e, ln.last, 0);
         e->escape_at = arena_pos(e->out);

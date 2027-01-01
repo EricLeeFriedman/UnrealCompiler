@@ -904,10 +904,20 @@ void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u3
     // (Counted apart: an error is not lost for the warnings before it.)
     if ((severity == DiagSeverity::Error ? s->error_count : s->diags.count - s->error_count) >= kMaxDiags) return;
     for (u32 i = 0; i < s->diags.count; ++i) {
-        if (s->diags.data[i].tok == tok && s->diags.data[i].code == static_cast<u16>(code)) return;
+        SemaDiag& told = s->diags.data[i];
+        if (told.tok != tok) continue;
+        if (told.code == static_cast<u16>(code)) return;
+        // (One mistake: that nothing converts to the class says more than that the value cannot be converted.)
+        if (code == DiagCode::InvalidConversion && told.code == static_cast<u16>(DiagCode::ClassNotMade)) return;
+        if (code == DiagCode::ClassNotMade && told.code == static_cast<u16>(DiagCode::InvalidConversion) && severity == DiagSeverity::Error) {
+            told.code = static_cast<u16>(code);
+            told.detail = detail.len != 0 ? push_str(&s->arena, detail) : Str{};
+            return;
+        }
     }
     SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code), note, detail.len != 0 ? push_str(&s->arena, detail) : Str{}, 0, {}, {}, {}};
-    for (u32 a = severity == DiagSeverity::Error ? s->current_ask : 0, k = 0; a != 0 && k < 3; a = s->asks.data[a - 1].from, ++k) diag.asked[k] = s->asks.data[a - 1].tok;
+    // (Of a long chain of asks, the two nearest and the first of all, which is in the code the reader wrote.)
+    for (u32 a = severity == DiagSeverity::Error ? s->current_ask : 0, k = 0; a != 0; a = s->asks.data[a - 1].from, ++k) diag.asked[k < 2 ? k : 2] = s->asks.data[a - 1].tok;
     s->diags.push(diag);
     s->error_count += severity == DiagSeverity::Error;
 }

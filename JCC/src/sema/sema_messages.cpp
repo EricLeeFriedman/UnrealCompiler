@@ -241,6 +241,9 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::OrderedFunctionPointers: return "functions have no order: compare their pointers only with == and !=";
         case DiagCode::NoreturnReturns: return "a function declared never to return, returns";
         case DiagCode::ClassReturnedToC: return "extern \"C\" function returns a class that C code cannot take";
+        case DiagCode::DllAttributeDropped: return "'%' is declared again without 'dllimport', so it is no longer only imported";
+        case DiagCode::DllAttributeAdded: return "'%' was first declared with no 'dllimport' or 'dllexport', which a later declaration should not add";
+        case DiagCode::ConversionNeverUsed: return "this conversion function is never used: the class itself or its base needs none";
         case DiagCode::GlobalConstructor: return "declaration requires a global constructor";
         case DiagCode::GlobalDestructor: return "declaration requires a global destructor";
         case DiagCode::ExitTimeDestructor: return "declaration requires an exit-time destructor";
@@ -741,6 +744,9 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::OrderedFunctionPointers: return str_lit("ordered-compare-function-pointers");
         case DiagCode::NoreturnReturns: return str_lit("invalid-noreturn");
         case DiagCode::ClassReturnedToC: return str_lit("return-type-c-linkage");
+        case DiagCode::DllAttributeDropped: return str_lit("inconsistent-dllimport");
+        case DiagCode::DllAttributeAdded: return str_lit("dll-attribute-on-redeclaration");
+        case DiagCode::ConversionNeverUsed: return str_lit("class-conversion");
         case DiagCode::UnusedButSetVariable: return str_lit("unused-but-set-variable");
         case DiagCode::UnusedButSetParameter: return str_lit("unused-but-set-parameter");
         case DiagCode::UnusedParameter: return str_lit("unused-parameter");

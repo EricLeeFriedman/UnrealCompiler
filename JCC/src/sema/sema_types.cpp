@@ -834,6 +834,9 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::OrderedFunctionPointers: return kThirdOrderedFunctions;
         case DiagCode::NoreturnReturns: return kThirdInvalidNoreturn;
         case DiagCode::ClassReturnedToC: return kThirdReturnCLinkage;
+        case DiagCode::DllAttributeDropped: return kThirdDllRedeclared;
+        case DiagCode::DllAttributeAdded: return kThirdDllRedeclared;
+        case DiagCode::ConversionNeverUsed: return kThirdClassConversion;
         case DiagCode::SwitchEnum: return kThirdSwitchEnum;
         case DiagCode::SwitchDefault: return kThirdSwitchDefault;
         case DiagCode::CoveredSwitchDefault: return kThirdCoveredSwitchDefault;
@@ -1572,6 +1575,9 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::OrderedFunctionPointers: return "functions have no order: compare their pointers only with == and !=";
         case DiagCode::NoreturnReturns: return "a function declared never to return, returns";
         case DiagCode::ClassReturnedToC: return "extern \"C\" function returns a class that C code cannot take";
+        case DiagCode::DllAttributeDropped: return "'%' is declared again without 'dllimport', so it is no longer only imported";
+        case DiagCode::DllAttributeAdded: return "'%' was first declared with no 'dllimport' or 'dllexport', which a later declaration should not add";
+        case DiagCode::ConversionNeverUsed: return "this conversion function is never used: the class itself or its base needs none";
         case DiagCode::GlobalConstructor: return "declaration requires a global constructor";
         case DiagCode::GlobalDestructor: return "declaration requires a global destructor";
         case DiagCode::ExitTimeDestructor: return "declaration requires an exit-time destructor";

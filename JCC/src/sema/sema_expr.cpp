@@ -45538,6 +45538,58 @@ static void check_c_return(Sema* s, u32 decl) {
     if (f.kind == TypeKind::Function && class_c_cannot_take(s, f.a)) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::ClassReturnedToC);
 }
 
+// -Winconsistent-dllimport and -Wdll-attribute-on-redeclaration: what a declaration says of the DLL beside the one before it.
+static void check_dll_redeclaration(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Function) || d.prev_named == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclDependent)) || d.name == 0 || d.name >= kNameSpecial || d.tok >= p->toks.count) return;
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    // The first declaration of the same thing.
+    u32 first = 0;
+    for (u32 it = d.prev_named, steps = 0; it != 0 && steps < 64; it = p->decls.data[it].prev_named, ++steps) {
+        const Decl& other = p->decls.data[it];
+        if (other.kind != d.kind || other.scope != d.scope) continue;
+        const QualType theirs = decl_type(s, it, 0);
+        if (theirs == 0 || is_unresolved(s, theirs) || (d.kind != DeclKind::Var && canonical(s, theirs) != canonical(s, type))) continue;
+        if (d.kind == DeclKind::Function && other.init != 0) return;  // (What follows the definition changes nothing.)
+        first = it;
+    }
+    if (first == 0 || (p->decls.data[first].parent != 0 && p->decls.data[p->decls.data[first].parent].kind == DeclKind::Class && (d.scope <= 1))) return;
+    const u32 before = p->decls.data[first].tok;
+    const bool imported = written_before(s, before, str_lit("dllimport"), false);
+    const bool exported = written_before(s, before, str_lit("dllexport"), false);
+    const bool imports = written_before(s, d.tok, str_lit("dllimport"), false);
+    const bool exports = written_before(s, d.tok, str_lit("dllexport"), false);
+    if (imported && !imports && !exports) {
+        // (MSVC lets an inline definition leave it out.)
+        if (!(d.kind == DeclKind::Function && d.init != 0 && (has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::forceinline) || has_specifier(s, decl, Kw::constexpr_)))) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::DllAttributeDropped);
+    } else if (!imported && !exported && (imports || exports) && !(imports && d.init != 0)) {
+        sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::DllAttributeAdded);
+    }
+}
+
+// -Wclass-conversion: "operator T()" of a T that the class is, or derives from.
+static void check_class_conversion(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.name != kNameConversion || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclDependent)) || d.scope <= 1) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if (home.kind != ScopeKind::Class || home.owner == 0 || (home.flags & kScopeTemplated)) return;
+    QualType target = conversion_target(s, decl, 0);
+    if (target == 0 || is_unresolved(s, target)) return;
+    Type to = canonical_type(s, target);
+    if (to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef) to = canonical_type(s, to.a);
+    if (to.kind != TypeKind::Record) return;
+    const Entity mine = {home.owner, 0};
+    const Entity theirs = {to.a, to.d};
+    bool base = mine.decl == theirs.decl && theirs.inst == 0;
+    Why why = Why::None;
+    // (A virtual one overrides or is overridden: it may be called through a base's.)
+    if (has_specifier(s, decl, Kw::virtual_)) return;
+    if (base || (is_base_of(s, theirs, mine, &base, &why, 0) && base)) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::ConversionNeverUsed);
+}
+
 static void check_missing_prototype(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -49754,6 +49806,12 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     }
     if ((s->options.warnings.words[2] & kThirdReturnCLinkage) && !p->lang_c) {
         for (u32 decl : checked.decls) check_c_return(s, decl);
+    }
+    if (s->options.warnings.words[2] & kThirdDllRedeclared) {
+        for (u32 decl : checked.decls) check_dll_redeclaration(s, decl);
+    }
+    if ((s->options.warnings.words[2] & kThirdClassConversion) && !p->lang_c) {
+        for (u32 decl : checked.decls) check_class_conversion(s, decl);
     }
     for (u32 decl : checked.decls) check_constexpr_signature(s, decl);
     for (u32 decl : checked.decls) check_constexpr_import(s, decl);

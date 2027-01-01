@@ -22274,7 +22274,7 @@ static void check_declaration_forms(Sema* s, u32 decl) {
         const DeclSyntax* sx = syntax_or_null(s, decl);
         if (p->scopes.data[d.scope].kind == ScopeKind::Class && ((sx != nullptr && (sx->extra & kSyntaxVirtual)) || member_is_virtual(s, decl, 0))) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::RequiresClauseVirtual);
-        } else if ((d.flags & kDeclFriend) ? d.parent != 0 && p->decls.data[d.parent].kind != DeclKind::FunctionTemplate && (d.init == 0 || !(p->decls.data[d.parent].flags & (kDeclTemplated | kDeclSpecialization))) : !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
+        } else if ((d.flags & kDeclFriend) ? d.parent != 0 && p->decls.data[d.parent].kind != DeclKind::FunctionTemplate && ((d.init == 0 && !(sx != nullptr && (sx->extra & kSyntaxDefaulted))) || !((p->decls.data[d.parent].flags & kDeclTemplated) || decl_is_dependent(s, d.parent))) : !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::RequiresClauseNotTemplated);
         }
     }
@@ -27214,7 +27214,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     if (p->nodes.data[at].first != 0 && top < 64) stack[top++] = p->nodes.data[at].first;
                 }
             }
-            if (t->free_function && written_here && t->cls == 0 && t->body_inst == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ThisOutsideMember);
+            if (t->free_function && written_here && t->cls == 0 && t->body_inst == 0 && (s->unevaluated == 0 || t->lambda_count == 0)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ThisOutsideMember);
             if (written_here) report_this_word_uncaptured(t, n);
             if (t->cls == 0 || !t->this_known) return unknown();
             QualType cls = t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0);
@@ -51444,7 +51444,8 @@ static void check_member_without_object(Sema* s, u32 decl) {
     }
     if (!declared_static(s, decl)) return;
     // ("static auto f() -> decltype(this->a);": there is no "this" in what is written after the parameters either.)
-    if (tok_is(s, d.tok + 1, Tok::LParen)) {
+    // (The "()" of "operator()" is its name, and "(this const S& self)" names its object.)
+    if (tok_is(s, d.tok + 1, Tok::LParen) && kw_at(s, d.tok) != Kw::operator_) {
         const u32 params_end = skip_group(s, d.tok + 1, p->toks.count);
         const DeclSyntax* x = syntax_or_null(s, decl);
         const u32 stop = d.init != 0 ? p->nodes.data[d.init].tok : x != nullptr ? x->decl_end : params_end;

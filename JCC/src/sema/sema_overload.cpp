@@ -9374,6 +9374,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     QualType any_element = 0;     // the element type every constructor from a list takes, or kAnyElements if they differ
     const QualType kAnyElements = ~QualType{0};
     bool default_ctor = false;  // one that takes no arguments, or a template that may
+    bool default_plain = false;  // ... that is no template
     bool default_told = false;  // one that certainly does
     bool template_lists = false;  // a constructor template from "std::initializer_list<E>", E deduced
     bool list_untold = false;     // and whether it takes the braces is not told
@@ -9388,18 +9389,19 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         if (d.kind != DeclKind::Function) {
             u32 taken = 0;
             bool rest = false;
-            default_ctor = default_ctor || d.kind != DeclKind::FunctionTemplate || d.target == 0 || required_params(s, d.target, &taken, &rest) == 0;
+            default_plain = default_plain || d.kind != DeclKind::FunctionTemplate || d.target == 0;
+            default_ctor = default_ctor || default_plain || required_params(s, d.target, &taken, &rest) == 0;
             template_lists = template_lists || (d.kind == DeclKind::FunctionTemplate && template_takes_list(s, x));
             continue;
         }
         QualType type = decl_type(s, x, env);
         if (type == 0 || is_unresolved(s, type)) {
-            default_ctor = true;
+            default_ctor = default_plain = true;
             continue;
         }
         const Type ft = canonical_type(s, type);
         if (ft.kind == TypeKind::Function && ft.c == 0) {
-            default_ctor = true;
+            default_ctor = default_plain = true;
             default_told = default_told || !has_trailing_requires(s, x);
         }
         if (ft.kind != TypeKind::Function || ft.c == 0) continue;
@@ -9407,7 +9409,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         u32 count = 0;
         bool pack = false;
         u32 needed = required_params(s, x, &count, &pack);
-        if (needed == 0) default_ctor = true;
+        if (needed == 0) default_ctor = default_plain = true;
         if ((first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == self && needed <= 1) {
             declares_copy = declares_copy || first.kind == TypeKind::LValueRef;
             declares_move = declares_move || first.kind == TypeKind::RValueRef;
@@ -9666,7 +9668,8 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         if (!again) add_candidate(&set, x, env, nullptr, args, argc, false);
     }
     // (A base that declares no constructor has its default one inherited too, which makes the object as an implicit one would.)
-    if (argc == 0 && any_declared && !default_ctor && levels == 1) {
+    // (Beside a template of the class's own that may take nothing too, and is preferred to it by nothing. Not beside its own default constructor.)
+    if (argc == 0 && any_declared && !default_plain && (levels == 1 || (levels > 1 && bases[1].through != 0))) {
         const u32 base_scope = p->decls.data[bases[0].def].own_scope;
         if (base_scope == 0 || p->names.find((u64{base_scope} << 32) | kNameConstructor) == nullptr) {
             Candidate made = {};

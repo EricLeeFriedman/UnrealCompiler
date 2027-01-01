@@ -11469,6 +11469,13 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
             // substitution asks about, "can TUniqueFunction<void(A, B)> hold []() {}".)
             return no_such_call(t, callee);
         }
+        // (An "auto" parameter that is left out, default or not, has nothing to be deduced from, [temp.deduct.partial].)
+        u32 left = s->p->nodes.data[c.a].ref;
+        for (u32 i = 0; left != 0 && i < s->p->nodes.data[c.a].op && !any_more; left = s->p->decls.data[left].next, ++i) {
+            if (i < argc || (s->p->decls.data[left].flags & kDeclPack)) continue;
+            const QualType declared = expr_decl_type(s, left, c.d);
+            if (declared != 0 && is_unresolved(s, declared) && unresolved_why(s, declared) == Why::Auto) return no_such_call(t, callee);
+        }
         // (The call operator is const unless the lambda is mutable, and never volatile.)
         const u32 object_quals = qt_quals(canonical(s, object.type));
         // (A const "mutable" one that captures nothing is called all the same, through its conversion to a pointer to a function, which

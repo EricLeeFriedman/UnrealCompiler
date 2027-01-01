@@ -1,0 +1,21 @@
+// The stricter of two constrained functions, where the concepts are "||"s of "||"s: each part of one that the other says as it stands is
+// told at once, without weighing every combination of the alternatives.
+template<class T> struct Box { using type = T; T t; };
+template<class T> using Id = typename Box<T>::type;
+template<class T> concept Any = true;
+template<class T> concept C1 = Any<Id<T>> && (Any<T> || Any<Id<T>>) && (Any<T> && Any<Box<T>>);
+template<class T> concept C2 = ((sizeof(T) >= 1) || Any<Id<T>>) && C1<Id<T>>;
+template<class T> concept C3 = C2<Box<T>> || (C2<T> || true);
+template<class T> concept C4 = C1<T> && (C3<T> && C3<Box<T>> && C3<Id<T>>);
+template<class T> concept C5 = C4<T>;
+template<class T, class U> concept C6 = (true && C1<U> && C1<Box<U>>) && C3<Box<T>>;
+template<class T> constexpr int f(T) { return 1; }
+constexpr int f(C5 auto) { return 2; }
+template<C1 T> requires ((C6<Id<T>, Id<T>> || requires(T v) { v + 1; }) && C3<Id<T>> && C4<T>) constexpr int f(T) { return 3; }
+template<class T> concept Small = sizeof(T) == 1 || sizeof(T) == 2;
+template<class T> concept Number = Small<T> || sizeof(T) == 4 || sizeof(T) == 8;
+template<class T> int g(T) requires Number<T> { return 10; }
+template<class T> int g(T) requires Small<T> { return 20; }
+template<class T> int h(T) requires (Small<T> || Any<T>) { return 30; }
+template<class T> int h(T) requires ((Small<T> || Any<T>) && Number<T>) { return 40; }
+int run() { return f('a') + g(1) + g('a') * 100 + h(1) * 1000; }

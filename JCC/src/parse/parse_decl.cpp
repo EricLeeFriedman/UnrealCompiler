@@ -1111,6 +1111,12 @@ static void check_qualifier_enclosed(Parser* p, u32 qualifier) {
     for (u32 steps = 0; around != 0 && steps < 64; ++steps, around = p->scopes.data[around].parent) {
         if (around == scope) return;
     }
+    // ("namespace N::v1 { template <> int N::f<int>(int) {} }" of an inline v1, whose member f is, [namespace.qual]/1.)
+    for (u32 inner = scope; inner != 0 && p->scopes.data[inner].kind == ScopeKind::Namespace && p->scopes.data[inner].owner != 0 &&
+                            (p->decls.data[p->scopes.data[inner].owner].flags & kDeclInline);) {
+        inner = p->scopes.data[inner].parent;
+        if (inner == qualifier) return;
+    }
     fail(p, "a member is defined in a namespace that does not enclose it");  // (and read on)
 }
 

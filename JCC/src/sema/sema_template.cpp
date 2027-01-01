@@ -5781,6 +5781,23 @@ static int subsumes(Sema* s, const Normalized* a, const Normalized* b, u32* step
     constexpr u32 kMostOperands = 16;
     u32 begins[kMostOperands] = {};
     u32 ends[kMostOperands] = {};
+    // (What of `b` a concept of `a` says as it stands, a whole disjunction too, needs no operand looked at: each disjunction of `a` taken
+    // apart for the sake of those would double the steps.)
+    bool splits = false;
+    for (u32 j = 0; j < a->count && !splits; ++j) splits = disjunction_operands(s, a, j, begins, ends, kMostOperands) != 0;
+    if (splits) {
+        Temp temp = temp_begin(&s->scratch);
+        Normalized rest = normalized_begin(s);
+        for (u32 i = 0; i < b->count; ++i) {
+            bool said = false;
+            for (u32 j = 0; j < a->count && !said && !b->written[i]; ++j) said = !a->written[j] && same_atom(s, a, j, b, i);
+            if (!said) append_normalized(s, b, i, 0, b->counts[i], &rest);
+        }
+        const bool fewer = !rest.failed && rest.count < b->count;
+        const int told = fewer && rest.count != 0 ? subsumes(s, a, &rest, steps) : 1;
+        temp_end(temp);
+        if (fewer) return told;
+    }
     for (u32 j = 0; j < a->count; ++j) {
         const u32 operands = disjunction_operands(s, a, j, begins, ends, kMostOperands);
         if (operands == 0) continue;

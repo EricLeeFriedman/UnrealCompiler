@@ -1582,7 +1582,7 @@ bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth) {
     return true;
 }
 
-bool copy_trivial(Sema* s, QualType type, u32 depth);
+bool copy_trivial(Sema* s, QualType type, u32 depth, u32 holder = 0);
 
 // The name of "operator=".
 static constexpr u32 kAssigns = kNameOperatorTok + static_cast<u32>(Tok::Equal);
@@ -1666,7 +1666,8 @@ static bool holds_what_templates_copy(Sema* s, QualType type) {
 // "= default" in the class, or the implicit one, which a move constructor or move assignment
 // of its own deletes; with no virtual function or base, and the same of each base and member.
 // (A destructor does not count: a class of 8 bytes or less with one goes in a register too.)
-bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
+// `holder`: the class of which it is a member, or a base with `as_base`, 0 for none.
+bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth, u32 holder = 0, bool as_base = false) {
     const Parser* p = s->p;
     if (depth > kClassDepth || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || layout->vbase_count != 0) return false;
     const RecordLayout copy = *layout;
@@ -1675,11 +1676,13 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
     bool copy_defaulted = false;
     bool copy_takes_const = false;
     bool move_declared = false;
+    bool copy_hidden = false;  // no copy constructor of it is one that what holds it may see
+    bool copy_open = false;
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::Field) {
             QualType member = decl_type(s, child, copy.inst);
-            if (!copy_trivial(s, member, depth + 1)) return false;
+            if (!copy_trivial(s, member, depth + 1, copy.decl)) return false;
             // (A mutable member is copied from an object that is not const: by a constructor template
             // that takes it as it is, not by the copy constructor.)
             if (member != 0 && !is_unresolved(s, member) && has_specifier(s, child, Kw::mutable_)) {
@@ -1705,6 +1708,11 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
         }
         if (!constructor) continue;
         copy_declared = true;
+        const u32 access = d.reserved & kDeclAccessMask;
+        if (access == kDeclPrivate || (access == kDeclProtected && !as_base))
+            copy_hidden = true;
+        else
+            copy_open = true;
         if (qt_quals(canonical(s, taken.a)) & kQualConst) copy_takes_const = true;
         const DeclSyntax* sx = syntax_or_null(s, child);
         if (sx != nullptr && (sx->extra & kSyntaxDefaulted) && !(sx->extra & kSyntaxDeleted)) copy_defaulted = true;
@@ -1713,38 +1721,40 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
     // (Of a base or a member, copied from a const object: the copy constructors that are declared all take a
     // non-const reference, so there is none to use, and the copy of what holds it is deleted.)
     if (depth > 0 && copy_declared && !copy_takes_const) return false;
+    // (Nor one that is private, unless the class that holds it, `holder`, is a friend: "class R { R(const R&) = default; };".)
+    if (holder != 0 && copy_hidden && !copy_open && !class_may_use(s, Entity{tag_key(s, copy.decl), copy.inst}, holder)) return false;
     for (u32 i = 0; i < copy.field_count; ++i) {
         // An unnamed struct or union that is a member: its own members.
         u32 field = s->field_decls.data[copy.first_field + i];
         if (p->decls.data[field].kind != DeclKind::Class) continue;
         Why why = Why::None;
         const RecordLayout* inner = layout_of(s, field, copy.inst, &why);
-        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1)) return false;
+        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1, 0, false)) return false;
     }
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         if (base.decl == 0) {
-            if (!copy_trivial(s, base.inst, depth + 1)) return false;
+            if (!copy_trivial(s, base.inst, depth + 1, copy.decl)) return false;
             continue;
         }
         const RecordLayout* inner = layout_of_base(s, base);
-        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1)) return false;
+        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1, copy.decl, true)) return false;
     }
     return true;
 }
 
 // The same of a member's type: a number, a pointer or a reference to an object is copied
 // trivially; a reference to something about to end deletes the copy.
-bool copy_trivial(Sema* s, QualType type, u32 depth) {
+bool copy_trivial(Sema* s, QualType type, u32 depth, u32 holder) {
     if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
     const Type c = canonical_type(s, type);
-    if (c.kind == TypeKind::Array) return copy_trivial(s, c.a, depth + 1);
+    if (c.kind == TypeKind::Array) return copy_trivial(s, c.a, depth + 1, holder);
     if (c.kind == TypeKind::RValueRef) return false;
     if (c.kind == TypeKind::Closure) return bytes_type(s, type, depth + 1);
     if (c.kind != TypeKind::Record) return true;
     Why why = Why::None;
     const RecordLayout* layout = sema_type_layout(s, type, &why);
-    return layout != nullptr && copy_trivial_class(s, layout, depth + 1);
+    return layout != nullptr && copy_trivial_class(s, layout, depth + 1, holder, false);
 }
 
 static bool class_ends_with_destructor(Sema* s, const RecordLayout copy, u32 depth, bool* sure);

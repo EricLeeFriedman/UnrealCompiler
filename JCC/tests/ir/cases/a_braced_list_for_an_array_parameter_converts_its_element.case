@@ -1,0 +1,10 @@
+// "f({make()})" of "f(B (&&)[1])": the element is converted by B's constructor, and a template with an explicit argument is chosen over "...".
+struct A { int v; };
+struct B { int v; B(A&& a) : v(a.v) {} };
+struct C { int v; C(A a) : v(a.v + 100) {} };
+static A make(int v) { return A{v}; }
+static int one(B (&&list)[1]) { return list[0].v; }
+static int two(const C (&list)[2]) { return list[0].v + list[1].v; }
+template <class T> static int pick(T (&&list)[1]) { return list[0].v; }
+template <class T> static int pick(...) { return -1; }
+int run() { return one({make(3)}) + two({make(1), make(2)}) * 10 + pick<B>({make(5)}) * 10000; }

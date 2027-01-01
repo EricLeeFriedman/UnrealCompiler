@@ -3521,6 +3521,26 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 }
             }
         }
+        // ("B (&&)[1]" given "{make_a()}": objects of one class, each converted to the element's as a parameter of that class is.)
+        if (arg.list_items == 0 && arg.list_count != 0 && arg.list_nested == 0 && arg.list_lists == 0 && arg.designated == 0 && target_kind == TypeKind::Array &&
+            !(type_of(s, target).flags & kTypeIncomplete) && arg.list_count <= type_of(s, target).b && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record) {
+            const QualType element = canonical(s, type_of(s, target).a) & ~kQualMask;
+            if (!is_unresolved(s, element) && canonical_type(s, element).kind == TypeKind::Record) {
+                const Conv one = convert_argument(s, list_element(s, arg), element);
+                if (one.rank == Rank::None) return one;
+                if (one.rank != Rank::Unknown && !one.list_not_judged && arg.list_count == type_of(s, target).b) {
+                    Conv c = one;
+                    c.perfect = false;
+                    c.is_ref = is_ref;
+                    c.rref = tc.kind == TypeKind::RValueRef;
+                    c.list_array_count = static_cast<u8>(min_of<u64>(type_of(s, target).b, 255));
+                    c.ref_quals = static_cast<u8>(is_ref ? target_quals : 0);
+                    c.list_element = element;
+                    c.to_initializer_list = false;
+                    return c;
+                }
+            }
+        }
         if (arg.list_count == 0 && (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer || target_kind == TypeKind::Enum)) {
             Conv c = conv_of(Rank::Exact);
             c.is_ref = is_ref;

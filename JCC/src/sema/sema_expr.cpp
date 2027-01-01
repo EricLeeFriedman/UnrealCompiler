@@ -9351,7 +9351,12 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
             if (cls == 0 || (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls) ||
                 !read_qualifier(s, n.extra, n.tok - 3, t->env, &of, &is_namespace, &why) || is_namespace || of == 0) return;
             const Type c = canonical_type(s, of);
-            if (c.kind == TypeKind::Record && member_hidden(s, member, Entity{c.a, c.d}, nullptr, access_context(s, t))) {
+            // (Another name for it, "using K = Other::K;", is a member with an access of its own.)
+            u32 found = 0;
+            u32 found_inst = 0;
+            if (c.kind != TypeKind::Record || lookup_in_class(s, c.a, c.d, m->name, &found, &found_inst, &why, 0) != Found::Yes ||
+                p->decls.data[found].kind == DeclKind::Typedef) return;
+            if (member_hidden(s, member, Entity{c.a, c.d}, nullptr, access_context(s, t))) {
                 if (judged) t->invalid = true;
                 else sema_report(s, n.tok - 2, DiagSeverity::Error, DiagCode::MemberNotAccessible);
             }

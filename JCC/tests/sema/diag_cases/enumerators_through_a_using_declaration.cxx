@@ -15,6 +15,11 @@ int shown() { return static_cast<int>(Shown::Kind::one) + Shown::Old::old_one + 
 int made() { return static_cast<int>(Made<int>::Kind::one); }
 template <class T> int read() { return static_cast<int>(T::Kind::one); }
 int instances() { return read<Shown>() + read<Through>() + read<Made<int>>(); }
+struct Owner { enum class Kind { one }; private: enum class Own { one }; friend struct Friend; };
+struct Friend { using Own = Owner::Own; };
+struct Alias { using Kind = Owner::Kind; Kind first() { return Kind::one; } };
+struct Renamed : Base { using Kind = Base::Kind; };
+int aliases() { return static_cast<int>(Alias::Kind::one) + static_cast<int>(Friend::Own::one) + static_cast<int>(Renamed::Kind::one); }
 int base() { return static_cast<int>(Base::Kind::one); }      // error
 int plain() { return static_cast<int>(Plain::Kind::one); }    // error
 int closed() { return static_cast<int>(Closed::Kind::one); }  // error

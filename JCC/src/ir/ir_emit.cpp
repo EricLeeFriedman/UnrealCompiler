@@ -12474,22 +12474,6 @@ Val binary_expr(Emit* e, u32 node) {
 
 static Val changed_place(Emit* e, u32 node, Tok op, u32 other);
 
-Tok compound_operator(Tok op) {
-    switch (op) {
-        case Tok::PlusEqual: return Tok::Plus;
-        case Tok::MinusEqual: return Tok::Minus;
-        case Tok::StarEqual: return Tok::Star;
-        case Tok::SlashEqual: return Tok::Slash;
-        case Tok::PercentEqual: return Tok::Percent;
-        case Tok::AmpEqual: return Tok::Amp;
-        case Tok::PipeEqual: return Tok::Pipe;
-        case Tok::CaretEqual: return Tok::Caret;
-        case Tok::LessLessEqual: return Tok::LessLess;
-        case Tok::GreaterGreaterEqual: return Tok::GreaterGreater;
-        default: return Tok::Eof;
-    }
-}
-
 // Whether `op` is "=", "+=" or another assignment.
 static bool is_assignment(Tok op) { return op == Tok::Equal || compound_operator(op) != Tok::Eof; }
 

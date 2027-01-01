@@ -16814,13 +16814,7 @@ static void require_complete(Typer* t, QualType type, u32 tok, DiagCode code) {
 
 
 // Whether `op` assigns to its operand: "+=" and the like, "++" and "--", but not "=".
-static bool assigns_result(Tok op) {
-    switch (op) {
-        case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual: case Tok::PercentEqual: case Tok::AmpEqual: case Tok::PipeEqual:
-        case Tok::CaretEqual: case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: case Tok::PlusPlus: case Tok::MinusMinus: return true;
-        default: return false;
-    }
-}
+static bool assigns_result(Tok op) { return compound_operator(op) != Tok::Eof || op == Tok::PlusPlus || op == Tok::MinusMinus; }
 
 // Whether the function `r` chose takes a class operand by a standard conversion and each other class operand by a user conversion to
 // its parameter's class, or by a conversion function to exactly its parameter's type: the built-in operator needs a conversion function for every class operand, so it is nowhere better

@@ -66,6 +66,8 @@ jobs:
         shell: pwsh
         run: |
           $env:JCC_REAL_COMPILER = "$PWD\llvm\bin\clang-cl.exe"; $env:JCC_CLANG = "$PWD\llvm\bin\clang.exe"; $env:JCC_BACKEND = "llvm"; $env:JCC_CACHE_DIR = "$PWD\probe-cache"
+          python -c "import sys; sys.path.insert(0, 'tools/conformance'); import library_tests; library_tests.fetch('fmt', 'library-cache')"
+          Set-Content build\bin\jcc.cfg "real_compiler = $PWD\llvm\bin\clang-cl.exe`nfrontend = 1"
           $r = "library-cache\fmt"
           $t = Get-Content "$r\test\chrono-test.cc" -Raw
           $old = 'EXPECT_THAT(saturdays, Contains(fmt::format(loc, "{:L}", sat)));'

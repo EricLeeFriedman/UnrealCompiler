@@ -1,0 +1,31 @@
+struct S0 { int m0 = 1; };
+struct S1 : S0 { int m1 = 11; };
+struct S2 : S1 { int m2 = 21; };
+struct S4 : S0, S1 { int m4 = 41; };
+struct S5 : S2, S4 { int m5 = 51; };
+
+constexpr S5 made() {
+    S5 o;
+    o.S2::m0 = 7;
+    static_cast<S4&>(o).S0::m0 = 4;
+    static_cast<S4&>(o).S1::m0 = 5;
+    return o;
+}
+constexpr int by_pointer(const S1* p) { return p->m0; }
+constexpr int by_reference(const S1& p) { return p.m0; }
+constexpr const S1& upward(const S4& p) { return p; }
+
+constexpr int work() {
+    S5 o = made();
+    const S4* q = &o;
+    const S1* from_pointer = q;
+    const S4& r = o;
+    const S1& from_reference = r;
+    return from_pointer->m0 * 100000 + by_pointer(q) * 10000 + from_reference.m0 * 1000 + by_reference(r) * 100 + upward(r).m0 * 10 +
+           static_cast<const S4&>(o).S1::m0;
+}
+
+int run() {
+    static constexpr int x = work();
+    return x;
+}

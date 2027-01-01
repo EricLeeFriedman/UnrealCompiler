@@ -1,0 +1,12 @@
+// Class template arguments by a written guide, of a template that is declared (twice, as a forward header and then the header
+// do) and never defined, only partially specialized (entt::delegate).
+template <class> struct D;
+template <class> struct D;
+template <class R, class A> struct D<R(A)> {
+    R (*fn)(A);
+    D(R (*f)(A)) : fn(f) {}
+    R operator()(A a) const { return fn(a); }
+};
+template <class R, class A> D(R (*)(A)) -> D<R(A)>;
+int twice(int v) { return v * 2; }
+int run() { const D d{twice}; auto e = D{twice}; return d(3) * 100 + e(4); }

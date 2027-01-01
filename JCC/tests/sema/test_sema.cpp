@@ -996,16 +996,17 @@ TEST(sema_warns_of_unused_locals_in_members_lambdas_and_local_classes) {
     CHECK_EQ(told(text, kWarnUnusedButSetParameter, DiagCode::UnusedButSetParameter), 1u);
 }
 
-TEST(sema_warns_of_locals_in_templates_but_not_of_a_condition_variable) {
+TEST(sema_warns_of_locals_in_templates_and_of_a_condition_variable) {
     const char* text =
         "int* g();\n"
         "template <class T> struct B { void f() { int x; auto l = [] { int y; }; } };\n"
         "template <class T> void t() { auto l = [] { int y; int z; z = 1; }; struct Z { void m() { int w; } }; }\n"
         "struct M { void m() { int z; int y; y = 1;\n#pragma unused(z, y)\n} };\n"
         "struct S { void f() { if (int* p = g()) {} else if (int* q = g()) {} while (int* r = g()) {} } };\n";
-    // (As clang: a template's local whose type no parameter is in, x, w and the two lambdas' y. The pragma below is another function's.)
+    // (As clang: a template's local whose type no parameter is in, x, w and the two lambdas' y. The pragma below is another function's.
+    // Each condition's variable that nothing names is "set but not used" to clang 20, though clang 18 says nothing: p, q and r.)
     CHECK_EQ(told(text, kWarnUnusedVariable, DiagCode::UnusedVariable), 4u);
-    CHECK_EQ(told(text, kWarnUnusedButSetVariable, DiagCode::UnusedButSetVariable), 0u);
+    CHECK_EQ(told(text, kWarnUnusedButSetVariable, DiagCode::UnusedButSetVariable), 3u);
 }
 
 TEST(sema_says_nothing_of_a_handler_a_captured_or_an_if_exists_variable) {
@@ -1058,7 +1059,8 @@ TEST(sema_says_nothing_of_what_clang_does_not_call_hidden) {
         "template <class T> void t(T g) {}\n";
     CHECK_EQ(told(text, kWarnShadow, DiagCode::ShadowedMember), 0u);
     CHECK_EQ(told(text, kWarnShadow, DiagCode::ShadowedLocal), 0u);
-    CHECK_EQ(told(text, kWarnShadow, DiagCode::ShadowedGlobal), 0u);
+    // (The parameter "g" of the template is said to hide the global one, as clang 20 says with nothing instantiated.)
+    CHECK_EQ(told(text, kWarnShadow, DiagCode::ShadowedGlobal), 1u);
 }
 
 TEST(sema_warns_of_a_comparison_whose_result_is_thrown_away) {

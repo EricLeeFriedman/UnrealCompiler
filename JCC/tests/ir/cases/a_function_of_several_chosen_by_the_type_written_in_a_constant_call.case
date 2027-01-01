@@ -1,0 +1,13 @@
+// "overload<int(int)>(name)" of several functions of that name, as a template's argument (entt::overload).
+template <class F> constexpr F* overload(F* f) noexcept { return f; }
+struct C {
+    int i;
+    static C factory(int v) { return {v}; }
+    static C factory(char, int v) { return {v * 2}; }
+};
+int one(int v) { return v + 1; }
+int one(char) { return 0; }
+template <auto Candidate> int made() { return Candidate(3).i; }
+template <auto Candidate> int called() { return Candidate(5); }
+constexpr auto p = overload<int(int)>(one);
+int run() { return made<overload<C(int)>(C::factory)>() * 100 + called<p>() * 10 + called<overload<int(int)>(&one)>(); }

@@ -147,6 +147,7 @@ static bool implicit_copy_deleted(Sema* s, u32 decl, u32 inst);
 
 // Whether class `cls` has a base or a member whose only constructors from its own class take a
 // non-const reference: a move constructor it defaults is then deleted.
+static bool base_lets_derived(Sema* s, QualType base, QualType source, bool assign);
 static bool holds_what_never_moves(Sema* s, Entity cls);
 
 // What a class declares that bears on how an object of its own is moved.
@@ -419,12 +420,15 @@ static bool throws_when_ended(const Sema* s, u32 facts) { return !s->ending_igno
 // DeclInfo::reserved of a class that declares a copy constructor for an object that is const beside one for an object that is not, "B(const
 // B&) = default; B(B&) {}": what its facts say of its copies is of the second alone. What holds a B copies it as a const one.
 enum : u8 {
-    kConstCopyTrivial = 1,  // the first is trivial
-    kConstCopyQuiet = 2,    // ... is not declared to be one that may throw
-    kConstCopyDeleted = 4,  // ... is deleted, as a base's or member's is
-    kConstAssignTrivial = 8,  // the same of its copy assignments, "B& operator=(const B&) = default; B& operator=(B&) {}": the first is trivial
+    kConstCopyTrivial = 1,     // the first is trivial
+    kConstCopyQuiet = 2,       // ... is not declared to be one that may throw
+    kConstCopyDeleted = 4,     // ... is deleted, as a base's or member's is
+    kConstAssignTrivial = 8,   // the same of its copy assignments, "B& operator=(const B&) = default; B& operator=(B&) {}": the first is trivial
     kConstAssignDeleted = 16,  // ... is deleted, as a base's or member's is
-    kObjectMade = 128,      // (of any class: what an object of it uses was asked for, first_object)
+    // (Of any class: no one else may call its copy constructor, "class A { A(const A&) = default; };", or only a class derived from it.)
+    kCopyPrivate = 32,
+    kCopyProtected = 64,
+    kObjectMade = 128,  // (of any class: what an object of it uses was asked for, first_object)
 };
 
 const u32 kClassInherited = kClassUnknown | kClassNonTrivialDefault | kClassNonTrivialCopy | kClassNonTrivialMove |
@@ -505,6 +509,17 @@ static u32 facts_from_const(Sema* s, Entity cls, u32 facts, bool const_part = fa
     return facts;
 }
 
+// Whether class `user`, which holds one of class `cls` or is derived from it (`as_base`), may not call the copy constructor of that one, so
+// that the copy it is given is deleted, [class.copy.ctor]/10. (class_facts of `cls` has been asked for.)
+static bool copy_hidden(Sema* s, Entity cls, u32 user, bool as_base) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    const u32 hidden = info_of(s, def, env)->reserved & (as_base ? kCopyPrivate : kCopyPrivate | kCopyProtected);
+    return hidden != 0 && !class_may_use(s, cls, user);
+}
+
 Type element_type(Sema* s, QualType t, u32* quals);
 
 // Whether an object of type `type`, a member's, is const, or an array whose elements are.
@@ -525,9 +540,11 @@ struct AssignSeen {
 UC_ASSERT_PLAIN_DATA(AssignSeen);
 const u32 kAssignsKept = 8;
 
+}  // namespace
+
 // Whether constructor `x` of instance `inst`, of type `type`, is not eligible, [class.prop]/1, [special]/6: another of the class with the same
 // parameters has a requires-clause that holds and is more constrained ("O(const O&) {}" beside "O(const O&) requires C<T> = default;").
-static bool constructor_beaten(Sema* s, u32 x, const Type& type, u32 inst) {
+bool constructor_beaten(Sema* s, u32 x, const Type& type, u32 inst) {
     const Parser* p = s->p;
     const bool constrained = has_trailing_requires(s, x);
     const u32 scope = p->decls.data[x].scope;
@@ -545,6 +562,8 @@ static bool constructor_beaten(Sema* s, u32 x, const Type& type, u32 inst) {
     }
     return false;
 }
+
+namespace {
 
 // The access of each field of `def` in order: 0 public, 1 protected, 2 private. Returns whether
 // they all have the same.
@@ -817,6 +836,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
         if (base & kClassMoveNoCopyAssign) facts |= kClassDeletedCopyAssign;
         // A base that declares a move and no copy has its copy deleted, and so has the class's.
         if (base & kClassMoveNoCopy) facts |= kClassDeletedCopy;
+        if ((base & kClassUserCtor) && copy_hidden(s, Entity{bases[i].decl, bases[i].inst}, def, true)) facts |= kClassDeletedCopy;
         // (One that cannot be ended is not made either, whatever destructor the class itself has. One with a reference or a const
         // member may not be made from nothing.)
         if (base & kClassDeletedDtor) facts |= kClassDeletedDefault | kClassDeletedCopy;
@@ -866,6 +886,10 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     bool copy_non_const = false;
     bool copy_const = false;
     bool copy_usable = false;         // a copy constructor that is not deleted, whose requires-clause holds
+    bool private_copy = false;        // a copy constructor that holds is private, protected, or neither
+    bool protected_copy = false;
+    bool public_copy = false;
+    bool const_copy_seen = false;     // ... and takes a const object
     bool copy_eligible = false;       // ... or is
     bool move_eligible = false;       // a move constructor whose requires-clause holds
     bool constrained_copy = false;    // one of those with a requires-clause
@@ -952,6 +976,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                              kClassDeletedCopy | kClassDeletedCopyAssign;
                 }
                 if (inner & kClassMoveNoCopy) facts |= kClassDeletedCopy;
+                if ((inner & kClassUserCtor) && copy_hidden(s, cls, def, false)) facts |= kClassDeletedCopy;
                 // (Copied only from a non-const object: so is what holds it.)
                 facts |= inner & kClassCopyNonConst;
                 if (inner & kClassMoveNoCopyAssign) facts |= kClassDeletedCopyAssign;
@@ -1112,6 +1137,13 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                     if (move) move_eligible = true;
                     if (!move) {
                         copy_eligible = true;
+                        // (What holds one copies it as a const object, by one that takes that where there is any.)
+                        if (takes_const && !const_copy_seen) private_copy = protected_copy = public_copy = false;
+                        const_copy_seen = const_copy_seen || takes_const;
+                        if (takes_const || !const_copy_seen) {
+                            const u32 access = member.reserved & kDeclAccessMask;
+                            (access == kDeclPrivate ? private_copy : access == kDeclProtected ? protected_copy : public_copy) = true;
+                        }
                         // (A deleted one with no requires-clause loses to one whose clause holds,
                         // the more constrained, [over.match.best]: std::expected's three copies.)
                         if (!(extra & kSyntaxDeleted)) copy_usable = true;
@@ -1246,9 +1278,10 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     }
     const bool two_copies = copy_const && non_const_copy != 0;
     const bool two_assigns = const_assign_given && other_assign;
+    if (!public_copy && private_copy != protected_copy) info_of(s, def, inst)->reserved |= private_copy ? kCopyPrivate : kCopyProtected;
     if (two_copies || two_assigns) {
         u8& kept = info_of(s, def, inst)->reserved;
-        kept &= kObjectMade;
+        kept &= kObjectMade | kCopyPrivate | kCopyProtected;
         if (two_copies) {
             kept = static_cast<u8>(kept | ((facts & kClassNonTrivialCopy) ? 0 : kConstCopyTrivial) | ((facts & kClassThrowingCopy) ? 0 : kConstCopyQuiet) | (const_copy_deleted ? kConstCopyDeleted : 0));
         }
@@ -1458,12 +1491,13 @@ static bool has_volatile_member_function(Sema* s, const Type& c) {
 bool trait_value(Sema* s, Trait trait, const QualType* types, u32 count, Value* out, Why* why);
 namespace {
 
-// Whether the class defined at `def` declares a default constructor "= default" in itself.
+// Whether the class defined at `def` declares a default constructor "= default" in itself. (As clang has it, one whose requires-clause does
+// not hold counts for what makes the class a literal type.)
 static bool defaulted_default(Sema* s, u32 def) {
     const Parser* p = s->p;
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& member = p->decls.data[c];
-        if (member.kind != DeclKind::Function || member.name != kNameConstructor || (member.flags & kDeclFriend) || has_trailing_requires(s, c)) continue;
+        if (member.kind != DeclKind::Function || member.name != kNameConstructor || (member.flags & kDeclFriend)) continue;
         const DeclSyntax* sx = syntax_or_null(s, c);
         bool takes = false;
         for (u32 param = member.first_child; param != 0 && !takes; param = p->decls.data[param].next) takes = p->decls.data[param].kind == DeclKind::Param;
@@ -1629,7 +1663,8 @@ enum : u32 { kAskUniqueBits = 1u << 16, kAskDefaultByMembers = kAskUniqueBits + 
              kAskComparison = kAskUniqueBits + 5, kAskGivenEquality = kAskUniqueBits + 6 };
 
 static u64 class_answer_key(Sema* s, u32 question, QualType a, QualType b) {
-    const u32 parts[4] = {question, a, b, (s->access_inside != 0 ? 1u : 0u) | (s->end_let != 0 && a == s->end_let ? 2u : 0u)};
+    const u32 parts[4] = {question, a, b, (s->access_inside != 0 ? 1u : 0u) | (s->end_let != 0 && a == s->end_let ? 2u : 0u) |
+                          (s->ending_ignored != 0 ? 4u : 0u)};  // (whether making it throws is another question with its ending left out)
     return hash_bytes(parts, sizeof(parts));
 }
 
@@ -3338,7 +3373,9 @@ static Answer members_assignable_walk(Sema* s, u32 def, u32 env, bool rvalue, bo
         if (facts & (rvalue ? kClassNonTrivialMoveAssign : kClassNonTrivialCopyAssign | kClassDeletedCopyAssign)) return no;
         if (facts & kClassReferenceOrConst) return no;
         // (From an rvalue where the copy is deleted, or would be: each member says whether it has a move, bit for bit.)
-        if (!(rvalue && (facts & (kClassDeletedCopyAssign | kClassNonTrivialCopyAssign)))) return facts & (kClassNonTrivialCopyAssign | kClassDeletedCopy) ? Answer::Unknown : Answer::Yes;
+        // (Where it cannot be copied too, by a copy constructor whose requires-clause does not hold or a member's, its members say as well.)
+        if (!(rvalue && (facts & (kClassDeletedCopyAssign | kClassNonTrivialCopyAssign))) && !(facts & kClassDeletedCopy))
+            return facts & kClassNonTrivialCopyAssign ? Answer::Unknown : Answer::Yes;
     }
     Answer result = Answer::Yes;
     const BaseSpec* bases = nullptr;
@@ -4154,16 +4191,16 @@ static Answer implicit_default_by_members_walk(Sema* s, u32 decl, u32 inst, Why*
         Type ct = canonical_type(s, type);
         if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) return Answer::No;
         u32 quals = 0;
-        if (ct.kind == TypeKind::Array && element_type(s, type, &quals).kind == TypeKind::Record) ct = element_type(s, type, &quals);
+        if (ct.kind == TypeKind::Array) ct = element_type(s, type, &quals);
         if (ct.kind == TypeKind::Record) {
             Answer made = class_value_init(s, type_record(s, ct.a, ct.d) | quals, ct, Trait::IsConstructible, why,
                                            default_barred(s, Entity{ct.a, ct.d}, def, false));
             if (made == Answer::No) return Answer::No;
             if (made != Answer::Yes) result = Answer::Unknown;
-        } else if (is_union && (qt_quals(canonical(s, type)) & kQualConst)) {
+        } else if (is_union && ((quals | qt_quals(canonical(s, type))) & kQualConst)) {
             continue;
-        } else if ((qt_quals(canonical(s, type)) & kQualConst) ||
-                   (ct.kind != TypeKind::Builtin && ct.kind != TypeKind::Pointer && ct.kind != TypeKind::MemberPointer && ct.kind != TypeKind::Enum)) {
+        } else if (((quals | qt_quals(canonical(s, type))) & kQualConst) || (ct.kind != TypeKind::Builtin && ct.kind != TypeKind::Pointer &&
+                                                                             ct.kind != TypeKind::MemberPointer && ct.kind != TypeKind::Enum)) {
             result = Answer::Unknown;
         }
     }
@@ -4307,7 +4344,8 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
         }
         if (made == Answer::Unknown && r.kind == Overload::Chosen && r.decl == 0 && inherits_given_default(s, element.a, element.d)) {
             // (The one a base is given, "struct B : A { using A::A; B(int); };": each base and member is made as by the class's own.)
-            const Answer by_members = implicit_default_by_members(s, element.a, element.d, why);
+            const Answer by_members =
+                member_blocks_default(s, element.a, element.d) ? Answer::No : implicit_default_by_members(s, element.a, element.d, why);
             if (by_members == Answer::No || trait == Trait::IsConstructible) {
                 result = by_members;
             } else if (trait == Trait::IsNothrowConstructible) {
@@ -4518,7 +4556,7 @@ static Answer assigned_from_another(Sema* s, Trait trait, const QualType* types,
     if (operands[0].type == 0 || operands[1].type == 0) return Answer::Unknown;
     QualType derived = 0;
     bool rvalue = false;
-    const bool of_base = assigned_from(s, cls, types[1], &derived, &rvalue);
+    bool of_base = assigned_from(s, cls, types[1], &derived, &rvalue);
     AssignmentTold told = AssignmentTold::Nothing;
     OverloadResult r = assignment_with_implicit(s, operands, true, &told);
     bool declares = false;
@@ -4538,6 +4576,16 @@ static Answer assigned_from_another(Sema* s, Trait trait, const QualType* types,
         }
     }
     if (r.kind != Overload::Chosen) return Answer::Unknown;
+    // (One that a base is given, which "using Base::operator=;" brings in: it is the base that is assigned.)
+    QualType object = types[0];
+    if (told == AssignmentTold::All && r.implicit != kImplicitNone && r.value.type != 0) {
+        const QualType of = canonical(s, r.value.type) & ~kQualMask;
+        if (of != cls && type_of(s, of).kind == TypeKind::Record) {
+            cls = of;
+            object = type_reference(s, cls, false);
+            of_base = assigned_from(s, cls, types[1], &derived, &rvalue);
+        }
+    }
     bool moves = rvalue || !of_base;
     if (r.implicit == kImplicitNone) {
         if (r.decl == 0) return Answer::Unknown;
@@ -4561,7 +4609,7 @@ static Answer assigned_from_another(Sema* s, Trait trait, const QualType* types,
         const int made = taken_without_throwing(s, cls, types[1]);
         if (made != 1) return made == 0 ? Answer::No : Answer::Unknown;
     }
-    const QualType itself[2] = {types[0], type_reference(s, moves ? cls : cls | kQualConst, moves)};
+    const QualType itself[2] = {object, type_reference(s, moves ? cls : cls | kQualConst, moves)};
     if (!trait_value(s, trait, itself, 2, &one, &why)) return Answer::Unknown;
     return answer(one.bits != 0);
 }
@@ -4620,7 +4668,7 @@ static Answer given_assignment_nothrow(Sema* s, const Type& tt, QualType target,
         Value one = {};
         if (own_assignment_quiet(s, types2)) continue;
         // (What a base has protected the class may use.)
-        const bool inside = i < layout->base_count && !has_hidden_special(s, plain_part, 2, true);
+        const bool inside = i < layout->base_count && base_lets_derived(s, plain_part, types2[1], true);
         s->access_inside += inside ? 1 : 0;
         const bool told = trait_value(s, Trait::IsNothrowAssignable, types2, 2, &one, why);
         s->access_inside -= inside ? 1 : 0;
@@ -4679,7 +4727,8 @@ static Answer parts_taken(Sema* s, Trait trait, u32 def, u32 env, bool rvalue, b
         QualType types[2] = {assign ? type_reference(s, part, false) : part, rvalue ? type_reference(s, part, true) : type_reference(s, from_non_const ? part : part | kQualConst, false)};
         Value one = {};
         if (trait == Trait::IsNothrowAssignable && own_assignment_quiet(s, types)) continue;
-        const bool inside = (is_base && assign && !has_hidden_special(s, part, 2, true)) || class_may_use(s, Entity{type_of(s, canonical(s, part)).a, type_of(s, canonical(s, part)).d}, def);
+        const bool inside = (is_base && assign && base_lets_derived(s, part, types[1], true)) ||
+                            class_may_use(s, Entity{type_of(s, canonical(s, part)).a, type_of(s, canonical(s, part)).d}, def);
         s->access_inside += inside ? 1 : 0;
         const bool told = trait_value(s, trait, types, 2, &one, &why);
         s->access_inside -= inside ? 1 : 0;
@@ -4752,6 +4801,14 @@ enum : u32 { kPartsMoved, kPartsCopied, kPartsCopiedNonConst };
 
 static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, u32 copy = kPartsMoved);
 
+// trait_value of a base or member of a class whose constructor is asked: what ends the part is no part of what that constructor is said to throw.
+static bool part_told(Sema* s, Trait trait, const QualType* types, u32 count, Value* out, Why* why) {
+    ++s->ending_ignored;
+    const bool told = trait_value(s, trait, types, count, out, why);
+    --s->ending_ignored;
+    return told;
+}
+
 // ... where a constructor that is defaulted takes `param`.
 static u32 parts_made_by(Sema* s, const Type& param) {
     return param.kind == TypeKind::RValueRef ? kPartsMoved : (qt_quals(canonical(s, param.a)) & kQualConst) ? kPartsCopied : kPartsCopiedNonConst;
@@ -4819,7 +4876,7 @@ static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, u32 
             }
             Value v = {};
             Why inner = Why::None;
-            const bool known = trait_value(s, Trait::IsNothrowConstructible, operands, 2, &v, &inner);
+            const bool known = part_told(s, Trait::IsNothrowConstructible, operands, 2, &v, &inner);
             if (i < base_count && !closure && !(known && v.bits != 0)) {
                 // (No, or not told: its constructor may be one that only a class derived from it may call.)
                 const Answer part = base_nothrow(s, t, whole, operands[1], depth, copy);
@@ -4915,7 +4972,7 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, Q
                 break;
             }
             Value v = {};
-            if (!trait_value(s, Trait::IsNothrowConstructible, &whole, 1, &v, &inner)) {
+            if (!part_told(s, Trait::IsNothrowConstructible, &whole, 1, &v, &inner)) {
                 result = Answer::Unknown;
             } else if (v.bits == 0) {
                 return Answer::No;
@@ -5028,6 +5085,10 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
             if (!mutable_field && (part_quals & kQualConst) && class_facts(s, t.a, t.d, &part_facts, &part_why, 0) &&
                 (part_facts & kClassMoveNoCopy) && !(part_facts & kClassUnknown))
                 return Answer::No;
+            // (Nor by a private one, "class A { A(const A&) = default; };", unless the class is a friend of its class.)
+            if (!mutable_field && class_facts(s, t.a, t.d, &part_facts, &part_why, 0) &&
+                ((part_quals & kQualConst) || (part_facts & kClassCopyNonConst)) && copy_hidden(s, Entity{t.a, t.d}, def, i < base_count))
+                return Answer::No;
             // (One copied only from an object that is not const: "C(const C&) = default;" is deleted, whatever template would copy it.)
             if (given != 0 && class_facts(s, t.a, t.d, &part_facts, &part_why, 0) && (part_facts & (kClassCopyNonConst | kClassUnknown)) == kClassCopyNonConst) return Answer::No;
             // (A base that cannot be ended leaves it none either, [class.copy.ctor]/10.)
@@ -5064,6 +5125,8 @@ static Answer implicit_copy_members(Sema* s, u32 decl, u32 inst) {
                     }
                 }
                 if (made == Answer::Yes || access == kDeclProtected) break;
+                // (A private one is its friends' alone.)
+                if (access == kDeclPrivate && !class_may_use(s, Entity{t.a, t.d}, def)) return Answer::No;
             }
             // (A mutable member is copied from one that is not const: see moved_by_members.)
             QualType held = canonical(s, type);
@@ -5589,7 +5652,7 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls, bool from_
             if (!trait_value(s, variant ? plain : assign ? Trait::IsAssignable : Trait::IsConstructible, types, 2, &one, &why)) return Answer::Unknown;
             all = one.bits != 0;
             // (What a base has protected its derived class may use.)
-            const bool inside = class_may_use(s, held, def) || (base && !has_hidden_special(s, whole, assign ? 2 : 0, true));
+            const bool inside = class_may_use(s, held, def) || (base && base_lets_derived(s, whole, types[1], assign));
             if (!all && inside) {
                 // (Asked from outside: the class itself may use what is not public.)
                 ++s->access_inside;
@@ -6195,6 +6258,33 @@ static bool variant_not_trivially_moved(Sema* s, QualType type, bool assign) {
     return known && v.bits == 0;
 }
 
+// The access of what copies or moves (assigns, with `assign`) an object of class type `element` from one of type `source`, an rvalue with
+// `rvalue`: kDeclPrivate, kDeclProtected or another, which is also the answer where none of those that are declared is chosen.
+static u32 chosen_special_access(Sema* s, QualType element, QualType source, bool rvalue, bool assign) {
+    Expr given[2] = {};
+    given[0].type = element;
+    given[0].category = kLvalue;
+    given[1].type = source;
+    given[1].category = rvalue ? kXvalue : kLvalue;
+    const OverloadResult r = assign ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), given, 2, false)
+                                    : resolve_constructor(s, element & ~kQualMask, given + 1, 1, false, false);
+    if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0) return 0;
+    // (Of a template, what it is declared with.)
+    const Decl& d = s->p->decls.data[r.decl];
+    const u32 of = d.parent != 0 && s->p->decls.data[d.parent].kind == DeclKind::FunctionTemplate ? d.parent : r.decl;
+    return s->p->decls.data[of].reserved & kDeclAccessMask;
+}
+
+// Whether a class made of a base of class type `base` may use what copies or moves (assigns, with `assign`) that from `source`, a reference:
+// all but a private one. Of several, "B(B&&)" protected beside a private "B(const B&)", the one that is chosen counts.
+static bool base_lets_derived(Sema* s, QualType base, QualType source, bool assign) {
+    if (!has_hidden_special(s, base, assign ? 2 : 0, true)) return true;
+    const Type from = canonical_type(s, source);
+    const bool reference = from.kind == TypeKind::LValueRef || from.kind == TypeKind::RValueRef;
+    const u32 access = chosen_special_access(s, base, reference ? from.a : source, from.kind != TypeKind::LValueRef, assign);
+    return access == kDeclProtected;
+}
+
 // Whether what moves (assigns, with `assign`) a base or, without `as_base`, a member of class type `type` is private or protected and not to
 // be used by the class defined at `user`, which holds it.
 static bool part_move_hidden(Sema* s, QualType type, bool assign, bool as_base, u32 user) {
@@ -6203,17 +6293,7 @@ static bool part_move_hidden(Sema* s, QualType type, bool assign, bool as_base, 
     while (canonical_type(s, element).kind == TypeKind::Array) element = canonical(s, canonical_type(s, element).a);
     const Type c = canonical_type(s, element);
     if (c.kind != TypeKind::Record || !has_hidden_special(s, element, assign ? 3 : 1)) return false;
-    Expr given[2] = {};
-    given[0].type = element;
-    given[0].category = kLvalue;
-    given[1].type = element;
-    given[1].category = kXvalue;
-    const OverloadResult r = assign ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), given, 2, false) : resolve_constructor(s, element & ~kQualMask, given + 1, 1, false, false);
-    if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0) return false;
-    // (Of a template, what it is declared with.)
-    const Decl& d = s->p->decls.data[r.decl];
-    const u32 of = d.parent != 0 && s->p->decls.data[d.parent].kind == DeclKind::FunctionTemplate ? d.parent : r.decl;
-    const u32 access = s->p->decls.data[of].reserved & kDeclAccessMask;
+    const u32 access = chosen_special_access(s, element, element, true, assign);
     return (access == kDeclPrivate || (access == kDeclProtected && !as_base)) && !class_may_use(s, Entity{c.a, c.d}, user);
 }
 
@@ -6332,7 +6412,13 @@ int closure_copy_throws(Sema* s, QualType closure, bool move) {
 
 int assigning_throws(Sema* s, const Expr& to, const Expr& from) {
     if (to.type == 0 || from.type == 0 || is_unresolved(s, to.type) || is_unresolved(s, from.type) || to.is_list || from.is_list) return -1;
-    if (canonical_type(s, to.type).kind != TypeKind::Record || (canonical(s, to.type) & ~kQualMask) != (canonical(s, from.type) & ~kQualMask)) return -1;
+    const Type into = canonical_type(s, to.type);
+    const Type given = canonical_type(s, from.type);
+    if (into.kind != TypeKind::Record) return -1;
+    if (into.a != given.a || into.d != given.d || given.kind != TypeKind::Record) {
+        // (From one of a class derived from it, or, with "using Base::operator=;", of its base.)
+        if (given.kind != TypeKind::Record || (!derived_from(s, into, given) && !derived_from(s, given, into))) return -1;
+    }
     const QualType types[2] = {type_reference(s, canonical(s, to.type), to.category != kLvalue), type_reference(s, canonical(s, from.type), from.category != kLvalue)};
     Value quiet = {};
     Why why = Why::None;
@@ -6832,8 +6918,19 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
         const bool rvalue = source.kind != TypeKind::LValueRef;
         const Type plain = source.kind == TypeKind::RValueRef ? canonical_type(s, source.a) : source;
         const u32 source_quals = qt_quals(source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1]));
-        if (rvalue && !(source_quals & kQualMask) && (assign == (c0.kind == TypeKind::LValueRef)) && target.kind == TypeKind::Record &&
-            plain.kind == TypeKind::Record && target.a == plain.a && target.d == plain.d && !(assign && (qt_quals(canonical(s, c0.a)) & kQualMask))) {
+        // (Assigned to an object about to end, "__is_trivially_assignable(T, T&&)", as to another: where the class declares no operator=, one
+        // for lvalues alone among them.)
+        bool takes = assign == (c0.kind == TypeKind::LValueRef);
+        if (!takes && assign && rvalue && c0.kind == TypeKind::Record && plain.kind == TypeKind::Record && target.a == plain.a &&
+            target.d == plain.d) {
+            bool declares = true;
+            bool can_move = false;
+            bool others = false;
+            takes = assignment_members(s, t0 & ~kQualMask, &declares, &can_move, &others) && !declares && !others;
+        }
+        const u32 target_quals = assign ? qt_quals(c0.kind == TypeKind::LValueRef ? canonical(s, c0.a) : t0) : 0;
+        if (rvalue && !(source_quals & kQualMask) && takes && target.kind == TypeKind::Record && plain.kind == TypeKind::Record &&
+            target.a == plain.a && target.d == plain.d && !(target_quals & kQualMask)) {
             result = moved_by_members(s, trait, Entity{target.a, target.d}, false, false);
         }
         // (Nor from an lvalue of itself, where a base or member cannot be copied: "class Base { Base(const Base&); };".)
@@ -7547,6 +7644,8 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                     // (A const rvalue likewise: the move takes no const, so the copy is chosen.)
                     bool copied = source.kind == TypeKind::LValueRef || (qt_quals(source.kind == TypeKind::RValueRef ? canonical(s, source.a) : canonical(s, types[1])) & kQualConst) != 0;
                     if (copied) against = (against & ~kClassNonTrivialMove) | kClassMoveNoCopy;
+                    // (Nor one that is const or about to end by "C(C&)" alone.)
+                    if (source.kind != TypeKind::LValueRef || (qt_quals(canonical(s, source.a)) & kQualConst)) against |= kClassCopyNonConst;
                     // (But a constructor that takes a const rvalue, "T(const T&&) = delete;", which takes one that is not const too.)
                     if (!(facts & against) && !(!copied && declares_deleted_move(s, Entity{c0.a, c0.d}, false)) &&
                         (source.kind == TypeKind::LValueRef || !tells_const_rvalue(s, Entity{c0.a, c0.d}, kNameConstructor))) {

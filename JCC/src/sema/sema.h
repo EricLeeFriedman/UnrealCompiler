@@ -748,7 +748,7 @@ enum class DiagCode : u16 {
     HandlerOfBaseFirst,
     ThrowFromNoexcept, UnqualifiedStdCast, SwitchMissesValue, MissingOverride, BufferOverflow, EnumCompare, AnonEnumConversion, EnumEnumConversion, EnumCompareConditional, EnumFloatConversion, OutOfRangeCompare, NullToNonnull, NullReturned, UnusedFunction, PointerIntegerCompare, SwitchValueNotListed, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
     ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
-    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, FloatPrecision, FloatToInteger, IntegerPrecision, Shorten64, IntToFloat, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString, VariableArrayExtension, LibraryRedeclared, StringPlusChar, MissingPrototype, ShadowedField, ArrayCompare, ArrayParameter, ClassOnlyAttribute,
+    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, FloatPrecision, FloatToInteger, IntegerPrecision, Shorten64, IntToFloat, SignConversion, OldStyleCast, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString, VariableArrayExtension, LibraryRedeclared, StringPlusChar, MissingPrototype, ShadowedField, ArrayCompare, ArrayParameter, ClassOnlyAttribute,
     SelfAssignOverloaded,
     ShadowedFieldChanged,
     UninitializedSelf,
@@ -827,6 +827,8 @@ enum class DiagCode : u16 {
     TemplateDefaultMissing,
     TemplateDefaultRepeated,
     TemplateParamsDiffer,
+    FloatingTemplateParameter,
+    InterfaceBase,
     TemplateKindRedeclared,
     TemplateArgumentsNeeded,
     PartialDefaultArgument,
@@ -927,6 +929,14 @@ enum class DiagCode : u16 {
     ReturnInCoroutine,
     SehInCoroutine,
     AwaitNotAllowed,
+    CoroutineMember,
+    ParameterNotStructural,
+    CoroutineBothReturns,
+    CoroutineCall,
+    NotAwaitable,
+    AwaiterMember,
+    AwaiterResult,
+    FinalSuspendThrows,
     TypedefTakesClassName,
     MemberWithTemplateArguments,
     EnumDefinedInType,
@@ -1046,7 +1056,6 @@ struct Expr {
     u16 list_strings;   // bit i set: the i-th initializer, of the first 16, is a string literal, or a list with one in it (see is_string)
     u64 list_nulls;     // bit i set: the i-th initializer of `list_elems` is the literal 0 or nullptr, whose type there is int or nullptr_t
     bool list_zero;     // its only initializer is the literal 0 of a number's type: it fits any number, so it never narrows
-    bool list_literal;  // its only initializer is an integer literal, "{1}": it fits any integer type, so it never narrows to one
     u8 list_nested;     // its only initializer is itself a list in braces: how many that one has,
                         // + 1 (255 for more); 0 if it is not that
     u8 list_lists;      // every initializer is itself a list in braces: how many the shortest has,
@@ -1213,6 +1222,7 @@ struct Sema {
     // The static data members also declared outside their class (scope and name), gathered when first asked for.
     HashMap<u64, u32> members_outside;
     bool members_outside_gathered;
+    HashMap<u64, u32> static_definitions_typed;  // (definition and instance) whose initialization has been judged
     u32 returns_asked;                  // not 0 while a body is typed only to know what its function returns (deduced_return): what it calls is
                                         //   not used by that, as debug information asks of functions that nothing calls
     u32 in_pattern;                     // not 0 while a template's own body, or a generic lambda's, is read: it uses only what must be instantiated to

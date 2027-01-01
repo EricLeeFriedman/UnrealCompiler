@@ -491,12 +491,12 @@ bool may_be_same(const SameBlocks* s, u32 k) {
     return true;
 }
 
-bool join_equal(Jumps* j) {
+void join_equal(Jumps* j) {
     constexpr u32 MOST = 8;  // that one is compared with
     Opt* o = j->o;
     Body* b = j->b;
     const u32 n = b->blocks.count;
-    if (n < 4) return false;
+    if (n < 4) return;
     // (Mostly no two do as much as the same operations.)
     u32* hashes = push_array<u32>(o->scratch, n);
     const u32 mask = std::bit_ceil(2 * n) - 1;
@@ -515,10 +515,10 @@ bool join_equal(Jumps* j) {
         some |= alike[at] != 0;
         alike[at] = k;
     }
-    if (!some) return false;
+    if (!some) return;
     for (u32 k = 0; k < n; k++) {
         const u8 end = end_of(b, k)->op;
-        if (end == OP_INVOKE || end == OP_CLEANUPRET || end == OP_CATCHSWITCH || end == OP_INDIRECTBR) return false;
+        if (end == OP_INVOKE || end == OP_CLEANUPRET || end == OP_CATCHSWITCH || end == OP_INDIRECTBR) return;
     }
     SameBlocks same = {};
     SameBlocks* s = &same;
@@ -593,7 +593,6 @@ bool join_equal(Jumps* j) {
         inst_successor_slots(b->extra.data, end_of(b, k), &o->block_slots);
         for (u32* slot : o->block_slots) *slot = s->now[*slot];
     }
-    return any;
 }
 
 // A block that only goes on to one with phis goes, where a branch in one other block leads to it and that block does not

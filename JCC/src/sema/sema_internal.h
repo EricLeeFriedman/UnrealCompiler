@@ -552,10 +552,8 @@ bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size);
 // the order its bases, members and elements come, and how many there are. Null if `object`
 // is not one kept there.
 const Value* constant_object_slots(const Sema* s, u32 object, u32* length);
-// The variable whose start `pointer`, a slot of such an object, is the address of ("P{&n}"): 0 for any other pointer.
 // Whether `v` is the address of a function that is not null: its `bits` are the function and its instance << 32.
 bool constant_function_address(const Sema* s, const Value& v);
-u32 constant_address_of_variable(const Sema* s, const Value& pointer);
 // What the address `v` in a constant object is of: a function or a variable (or a part of it), `decl` in `inst`, or the function a lambda
 // converts to, by its `closure`. False if `v` is no such address.
 bool constant_address_named(const Sema* s, const Value& v, u32* decl, u32* inst, QualType* closure);
@@ -635,6 +633,8 @@ bool floating_type(const Sema* s, QualType t);
 // overflow or a shift too far, which Microsoft's mode folds in an unscoped enumeration.
 constexpr u8 kNeverConstant = 1;
 constexpr u8 kNeverArithmetic = 2;
+// (A number cast past an enumeration's values: folded, as clang folds it, and refused where a constant expression is required.)
+constexpr u8 kNeverEnum = 3;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
 bool value_refused(Sema* s, u32 node, Env env, QualType want, u32 depth);  // whether an expression a template asks the value of certainly has none
@@ -1302,10 +1302,9 @@ QualType copied_specialization(Sema* s, u32 tmpl, QualType type);
 // written for it: "X x;" gives it no argument to deduce that parameter from.
 bool class_arguments_not_deducible_from_nothing(Sema* s, u32 tmpl);
 // The template parameters `params` of a lambda's own ("[]<typename C>(Base<C>& Line)"),
-// deduced from a parameter of type `pattern` given `arg` (or, with arg null, given a parameter
-// of type `given`), as a function template's are: into `slots`, which keep what other
-// parameters told. False if they do not fit.
-bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr* arg, QualType given, TArg* slots);
+// deduced from a parameter of type `pattern` given `arg`, as a function template's are: into `slots`,
+// which keep what other parameters told. False if they do not fit.
+bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr& arg, TArg* slots);
 // Whether a list in braces given to a parameter of type `param` that names what is to be deduced certainly deduces nothing.
 bool list_refused(Sema* s, QualType param, const Expr& list);
 
@@ -1338,6 +1337,7 @@ bool same_trailing_clause(Sema* s, u32 a_fn, u32 b_fn);
 enum class ClauseMatch : u8 { Differ, Unsure, Same };
 ClauseMatch compare_clauses(Sema* s, u32 a_fn, u32 b_fn);
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
+bool constructor_beaten(Sema* s, u32 x, const Type& type, u32 inst);
 bool defined_later(Sema* s, QualType type, u32 depth);  // after the static_assert at Sema::assert_at
 // Of two functions' trailing requires-clauses, which subsumes the other, written as a conjunction
 // of parts token for token the same in each: -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither is seen

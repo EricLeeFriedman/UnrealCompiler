@@ -4018,7 +4018,7 @@ bool list_refused(Sema* s, QualType param, const Expr& list) {
     return type_of(s, canonical(s, element)).kind == TypeKind::Param && element_of_list(s, list) == 0 && list_elements_typed(s, list);
 }
 
-bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr* arg, QualType given, TArg* slots) {
+bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr& arg, TArg* slots) {
     if (count == 0 || count > kMaxParams) return false;
     Deduction d = {};
     d.s = s;
@@ -4029,17 +4029,17 @@ bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, 
         d.slots[i] = slots[i];
     }
     bool ok = false;
-    if (arg != nullptr && arg->is_list) {
+    if (arg.is_list) {
         // (A list in braces: given to a reference to an array, "[]<int N>(int (&&row)[N]) {...}({1, 2})", or to a std::initializer_list.)
         QualType to = canonical(s, pattern);
         const Type reference = type_of(s, to);
         const bool refers = reference.kind == TypeKind::LValueRef || reference.kind == TypeKind::RValueRef;
         if (refers) to = canonical(s, reference.a);
-        const QualType listed = refers ? array_of_list(s, to, *arg) : 0;
+        const QualType listed = refers ? array_of_list(s, to, arg) : 0;
         const QualType element = initializer_list_element(s, to & ~kQualMask);
-        ok = listed != 0 ? deduce_type(&d, to, listed, 0) : element != 0 && arg->list_count != 0 && deduce_list_elements(&d, element, *arg) > 0;
+        ok = listed != 0 ? deduce_type(&d, to, listed, 0) : element != 0 && arg.list_count != 0 && deduce_list_elements(&d, element, arg) > 0;
     } else {
-        ok = arg != nullptr ? deduce_from_argument(&d, pattern, *arg) : deduce_type(&d, pattern, given, 0);
+        ok = deduce_from_argument(&d, pattern, arg);
     }
     if (!ok) return false;
     for (u32 i = 0; i < count; ++i) slots[i] = d.slots[i];
@@ -4839,8 +4839,9 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     u32 guide_params = defined != 0 && p->decls.data[defined].kind == DeclKind::ClassTemplate ? defined : tmpl;
     if (defined != 0 && p->decls.data[defined].kind == DeclKind::ClassTemplate) defined = p->decls.data[defined].target;
     u32 scope = p->decls.data[defined != 0 ? defined : cls].own_scope;
-    if (scope == 0) return 0;
-    const u32* constructors = p->names.find((u64{scope} << 32) | kNameConstructor);
+    // (A template declared and never defined, "template <class> class delegate;" with specializations, has the written guides alone.)
+    if (scope == 0 && (names != nullptr || !has_written_guide(s, tmpl, guides_before))) return 0;
+    const u32* constructors = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
     if (names != nullptr && constructors != nullptr && *constructors != 0) return 0;
     // (A member template's guides are beside it in its class, read with the arguments of the instance it is taken from.)
     u32 steps = 0;
@@ -4857,9 +4858,9 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         if (known) {
             // (Where a constructor's guide is not known, the written ones that take the arguments decide.)
             const u32 written = guides.count;
-            known = constructor_guides(s, tmpl, parent, cls, scope, guide_params, args, argc, tok, preset, preset_count, converting_only, &guides, &steps);
+            known = scope == 0 || constructor_guides(s, tmpl, parent, cls, scope, guide_params, args, argc, tok, preset, preset_count, converting_only, &guides, &steps);
             // ("S s = x;" where only an explicit constructor takes x, which is then said of it.)
-            if (known && guides.count == 0 && converting_only && taken_by == nullptr) known = constructor_guides(s, tmpl, parent, cls, scope, guide_params, args, argc, tok, preset, preset_count, false, &guides, &steps);
+            if (known && scope != 0 && guides.count == 0 && converting_only && taken_by == nullptr) known = constructor_guides(s, tmpl, parent, cls, scope, guide_params, args, argc, tok, preset, preset_count, false, &guides, &steps);
             if (!known && written != 0) {
                 guides.truncate(written);
                 known = true;
@@ -5945,6 +5946,23 @@ static int subsumes(Sema* s, const Normalized* a, const Normalized* b, u32* step
     constexpr u32 kMostOperands = 16;
     u32 begins[kMostOperands] = {};
     u32 ends[kMostOperands] = {};
+    // (What of `b` a concept of `a` says as it stands, a whole disjunction too, needs no operand looked at: each disjunction of `a` taken
+    // apart for the sake of those would double the steps.)
+    bool splits = false;
+    for (u32 j = 0; j < a->count && !splits; ++j) splits = disjunction_operands(s, a, j, begins, ends, kMostOperands) != 0;
+    if (splits) {
+        Temp temp = temp_begin(&s->scratch);
+        Normalized rest = normalized_begin(s);
+        for (u32 i = 0; i < b->count; ++i) {
+            bool said = false;
+            for (u32 j = 0; j < a->count && !said && !b->written[i]; ++j) said = !a->written[j] && same_atom(s, a, j, b, i);
+            if (!said) append_normalized(s, b, i, 0, b->counts[i], &rest);
+        }
+        const bool fewer = !rest.failed && rest.count < b->count;
+        const int told = fewer && rest.count != 0 ? subsumes(s, a, &rest, steps) : 1;
+        temp_end(temp);
+        if (fewer) return told;
+    }
     for (u32 j = 0; j < a->count; ++j) {
         const u32 operands = disjunction_operands(s, a, j, begins, ends, kMostOperands);
         if (operands == 0) continue;
@@ -10280,13 +10298,12 @@ static bool is_function_template_pack(Sema* s, u32 decl) {
     return owner != 0 && (p->decls.data[owner].flags & kDeclTemplated) && !(p->decls.data[owner].flags & (kDeclLambda | kDeclLocal));
 }
 
-// Whether token `t` of [.., end) is written inside a decltype's parentheses ("decltype(ts)...").
-static bool expanded_by_decltype(Sema* s, u32 t, u32 end) {
+// Whether token `t` is written inside a decltype's parentheses ("decltype(ts)...").
+static bool expanded_by_decltype(Sema* s, u32 t) {
     for (u32 x = t; x > 0 && t - x < 8; --x) {
         if (kw_at(s, x) == Kw::decltype_) return true;
         if (tok_is(s, x, Tok::Semi) || tok_is(s, x, Tok::LBrace)) break;
     }
-    (void)end;
     return false;
 }
 
@@ -10320,7 +10337,7 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         bool function_pack = false;
         // (And "sizeof(ts)", whose element's type is all that is read.)
         const bool sized = t >= 2 && kw_at(s, t - 2) == Kw::sizeof_ && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t + 1, Tok::RParen);
-        if (!bound_pack && env.inst != 0 && is_function_template_pack(s, decl) && (sized || values || expanded_by_decltype(s, t, end))) {
+        if (!bound_pack && env.inst != 0 && is_function_template_pack(s, decl) && (sized || values || expanded_by_decltype(s, t))) {
             u32 at = 0;
             u32 types = 0;
             u32 length = 0;
@@ -10516,6 +10533,9 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type) {
     if (d.kind == DeclKind::VarTemplate) {
         // A variable template's instance, "vt<int>": the declaration that defines it.
         if (!tok_is(s, n.tok + 1, Tok::Less)) return false;
+        // (A member of a class template, "at<index_of<T>>()": the instance below would be of no class. Its value is read as any
+        // expression's.)
+        if (!address && p->scopes.data[d.scope].kind == ScopeKind::Class && (p->scopes.data[d.scope].flags & kScopeTemplated)) return false;
         Temp temp = temp_begin(&s->scratch);
         Array<TArg> written = {};
         written.init(&s->scratch, 8);
@@ -12528,6 +12548,33 @@ bool named_in_angles(const Sema* s, u32 open, u32 name) {
     return false;
 }
 
+// Whether class `type` is certainly not structural, [temp.param]/7: a member or a base that is not public, or a member that
+// is mutable, in it or in a member or base of it.
+static bool certainly_not_structural(Sema* s, QualType type, u32 depth) {
+    const Parser* p = s->p;
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || depth > 16 || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& member = p->decls.data[child];
+        if (member.kind != DeclKind::Field) continue;
+        const u32 access = member.reserved & kDeclAccessMask;
+        if (access == kDeclPrivate || access == kDeclProtected || has_specifier(s, child, Kw::mutable_)) return true;
+        const QualType of = decl_type(s, child, env);
+        if (of != 0 && !is_unresolved(s, of) && certainly_not_structural(s, of, depth + 1)) return true;
+    }
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].access != kBaseSpecPublic || certainly_not_structural(s, type_record(s, bases[i].decl, bases[i].inst), depth + 1)) return true;
+    }
+    return false;
+}
+
 // A primary class, alias or variable template: its parameters, and beside its earlier declarations'.
 void check_template_parameters(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -12572,6 +12619,11 @@ void check_template_parameters(Sema* s, u32 decl) {
             return;
         }
         after_default = after_default || here || before;
+        // ("template <std::string_view S>": of a class written out, not one the template's own parameters make; an array is a pointer.)
+        if (param.kind == DeclKind::TemplateValueParam) {
+            const QualType of = decl_type_written(s, params[i]);
+            if (of != 0 && !is_unresolved(s, of) && canonical_type(s, of).kind == TypeKind::Record && certainly_not_structural(s, of, 0)) sema_report(s, param.tok, DiagSeverity::Error, DiagCode::ParameterNotStructural);
+        }
     }
 }
 
@@ -13449,7 +13501,7 @@ void check_template_declaration(Sema* s, u32 decl) {
     check_instantiated_undefined(s, decl);
     const Scope& home = p->scopes.data[d.scope];
     if (d.kind == DeclKind::Function && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && !(d.reserved & kFunctionInstantiation) && home.kind == ScopeKind::Namespace &&
-        !(home.flags & kScopeTemplated) && d.name != 0 && d.name < kNameSpecial && d.tok != 0 && specializes_no_template(s, decl)) {
+        !(home.flags & kScopeTemplated) && d.name != 0 && (d.name < kNameSpecial || d.name >= kNameOperatorTok) && d.tok != 0 && specializes_no_template(s, decl)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoTemplateToSpecialize);
         return;
     }

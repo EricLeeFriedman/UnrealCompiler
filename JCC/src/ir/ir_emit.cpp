@@ -21660,7 +21660,8 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
                 zero.scalar = scalar_of(s, element);
                 zero.text = zero_text(s, element, zero.scalar);
                 store(e, zero, address);
-            } else if (list.first == list.last && p->nodes.data[list.first].kind != NodeKind::InitList) {
+            } else if ((list.first == list.last || inner != item) && p->nodes.data[list.first].kind != NodeKind::InitList) {
+                // (In braces within braces clang takes the first value and drops the rest, which are not evaluated.)
                 store(e, convert(e, rvalue_for(e, list.first, element), element, false), address);
             } else {
                 fail(e, "a list of initializers for a number");
@@ -22149,7 +22150,11 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                 // A number or a pointer in braces, ".FirstArraySlice = {}" (zero) or "{v}".
                 u32 inner = p->nodes.data[from].first;
                 // (Also in more braces than one, "{{v}}".)
-                while (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0) inner = p->nodes.data[inner].first;
+                bool braced = false;
+                while (inner != 0 && p->nodes.data[inner].kind == NodeKind::InitList && p->nodes.data[inner].next == 0) {
+                    braced = true;
+                    inner = p->nodes.data[inner].first;
+                }
                 if (inner == 0 && is_bit_field) {
                     store_member(e, constant(e, field_type & ~kQualMask, 0), address, layout, field, bits);
                     return true;
@@ -22160,7 +22165,8 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
                     store_member_nulls(e, address, field_type);  // (a null pointer to a data member is -1)
                     return true;
                 }
-                if (p->nodes.data[inner].next == 0 && p->nodes.data[inner].kind != NodeKind::InitList && p->nodes.data[inner].kind != NodeKind::Designator) from = inner;
+                // (In braces within braces clang takes the first value and drops the rest.)
+                if ((p->nodes.data[inner].next == 0 || braced) && p->nodes.data[inner].kind != NodeKind::InitList && p->nodes.data[inner].kind != NodeKind::Designator) from = inner;
             }
             if (sc.kind == kNone || sc.kind == kVoid || p->nodes.data[from].kind == NodeKind::InitList) {
                 fail(e, "a list of initializers for a member that is not a number, a pointer or an object");

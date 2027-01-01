@@ -17156,7 +17156,9 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     }
     // (Judged: whether one of all the candidates is the best. Not asked where a function takes each operand as it is, which no built-in operator
     // does for a class; but one of "==" may do so with its operands swapped as well.)
-    const bool surely_best = any_class && r.kind == Overload::Chosen && r.worst == 1 && op != Tok::EqualEqual && op != Tok::ExclaimEqual;
+    // (A built-in "p += s" takes a left operand that is no class better than a function whose parameter adds a qualifier to it does.)
+    const bool surely_best = any_class && r.kind == Overload::Chosen && r.worst == 1 && op != Tok::EqualEqual && op != Tok::ExclaimEqual &&
+                             !(assigns_result(op) && operands[0].type != 0 && !is_unresolved(s, operands[0].type) && canonical_type(s, operands[0].type).kind != TypeKind::Record);
     if (t->judging && !surely_best) {
         BestOperator best = {};
         const int fits = operator_fits(s, t->function, op, name, operands, count, &best);
@@ -24295,7 +24297,11 @@ static Expr conditional_through(Sema* s, const Expr& a, const Expr& b, bool* inv
         if (canonical_type(s, operands[i].type).kind == TypeKind::Record) {
             OperandWanted wanted = {};
             wanted.by = chosen.by[i];
-            if (class_operand_conversion(s, operands[i], false, &values[i], wanted) != 1 || values[i].type == 0 || is_unresolved(s, values[i].type)) return unknown();
+            const int converted = class_operand_conversion(s, operands[i], false, &values[i], wanted);
+            // (One that no conversion function can be called of, a const object of a class whose operators are not: no operand.)
+            Expr any = {};
+            if (converted == 0 && class_scalar_conversion(s, operands[i], false, &any) == 0) *invalid = true;
+            if (converted != 1 || values[i].type == 0 || is_unresolved(s, values[i].type)) return unknown();
         }
         const bool null = values[i].is_null;
         const bool given = canonical_type(s, operands[i].type).kind == TypeKind::Record;
@@ -28285,7 +28291,8 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         // (In braces one that converts to it is an initializer of the first member instead, [dcl.init.list]/3.2 and 3.4.)
         if (gc.kind == TypeKind::Record && (!braces || class_reaches_base(s, gc.a, gc.d, c.a, c.d, false, 0))) {
             if (base_hidden(t, gc, c)) return 0;
-            const int converts = braces ? expr_converts(s, given.values[0], self) : class_constructible_from(s, self, given.values[0]);
+            // (What ends the object is another matter here too: "new B(d)" of an aggregate whose destructor is deleted.)
+            const int converts = braces ? expr_converts(s, given.values[0], self) : class_constructible_from(s, self, given.values[0], true);
             if (converts != 0) return converts > 0 && !made_by_unusable(t, given.values[0], self) ? 1 : -1;
         }
         const int all = aggregate_from(t, self, &in, 0);
@@ -28477,7 +28484,8 @@ static int reference_cast(Typer* t, const Expr& from, QualType to, bool any) {
     const bool same = records && target.a == fc.a && target.d == fc.d;
     if (records && !same && up == 0 && down == 0 && (!to_lvalue || (object_qualifiers(s, tc.a) & (kQualConst | kQualVolatile)) == kQualConst)) {
         // (Made by a constructor that takes a base of the object's class: one that is not accessible, or in it twice.)
-        if (takes_barred_base(t, from, to, true)) return 0;
+        // (By one that is explicit nothing is made: a reinterpret_cast then, below.)
+        if (takes_barred_base(t, from, to, true) && (!any || expr_converts(s, from, to) != 0)) return 0;
     }
     if (from.category == kLvalue || (from.category == kXvalue && (any || !to_lvalue))) {
         // (What no static_cast does, a reinterpret_cast does: the object read as one of the type.
@@ -28572,8 +28580,14 @@ static int throw_valid(Typer* t, const Expr& value, u32 operand) {
     const Node& n = s->p->nodes.data[operand];
     const DeclKind named = n.kind == NodeKind::Name && n.ref != 0 ? s->p->decls.data[n.ref].kind : DeclKind::None;
     const QualType declared = named == DeclKind::Param || named == DeclKind::Var ? expr_decl_type(s, n.ref, t->body_inst != 0 ? t->env.inst : 0) : 0;
-    if (declared != 0 && value.category == kLvalue && canonical_type(s, declared).kind == TypeKind::Record && s->p->scopes.data[s->p->decls.data[n.ref].scope].kind != ScopeKind::Namespace) moved.category = kXvalue;
-    return class_constructible_from(s, canonical(s, value.type) & ~kQualMask, moved);
+    // (Or one that is an rvalue reference to an object that is not volatile, C++20.)
+    const Type dt = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
+    const bool object = dt.kind == TypeKind::Record || (dt.kind == TypeKind::RValueRef && (object_qualifiers(s, dt.a) & kQualVolatile) == 0);
+    if (object && value.category == kLvalue && s->p->scopes.data[s->p->decls.data[n.ref].scope].kind != ScopeKind::Namespace) moved.category = kXvalue;
+    const int made = class_constructible_from(s, canonical(s, value.type) & ~kQualMask, moved);
+    // (Before C++23 it is copied from as the lvalue it is where that finds nothing.)
+    if (made == 0 && !s->p->cxx23 && moved.category != value.category) return class_constructible_from(s, canonical(s, value.type) & ~kQualMask, value);
+    return made;
 }
 
 // Whether "x = {a, b}" is valid, whose operands are, x being `left`: 1, 0, or -1 where that is not told.
@@ -29632,7 +29646,8 @@ static bool compared_unlike(Typer* t, Expr left, Expr right) {
     if (address(right)) right = prvalue(decayed(s, right));
     const Type lc = canonical_type(s, left.type);
     const Type rc = canonical_type(s, right.type);
-    if (pointers_across_hidden(t, left.type, right.type)) return true;
+    // (Of two pointers: two objects are the operands of an operator of their classes.)
+    if (lc.kind != TypeKind::Record && pointers_across_hidden(t, left.type, right.type)) return true;
     if (lc.kind == TypeKind::Pointer && rc.kind == TypeKind::Pointer) {
         QualType la = canonical(s, lc.a) & ~kQualMask;
         QualType ra = canonical(s, rc.a) & ~kQualMask;
@@ -31895,7 +31910,9 @@ static int cast_throws(Typer* t, const Node& n, const Expr& typed, u32 operand, 
     if (to_reference && to.kind == TypeKind::Record && !of_object) {
         // (No object is made for a plain "&".)
         const bool changes = typed.category == kLvalue && (object_qualifiers(s, typed.type) & (kQualConst | kQualVolatile)) != kQualConst;
-        if (may_reinterpret && (changes || class_constructible_from(s, canonical(s, typed.type) & ~kQualMask, from) == 0)) {
+        // (Nor by a constructor that is explicit, which no such reference is initialized by.)
+        if (may_reinterpret && (changes || class_constructible_from(s, canonical(s, typed.type) & ~kQualMask, from) == 0 ||
+                                expr_converts(s, from, type_reference(s, canonical(s, typed.type), typed.category != kLvalue)) == 0)) {
             child(operand);
             return result;
         }
@@ -31933,8 +31950,20 @@ static int cast_throws(Typer* t, const Node& n, const Expr& typed, u32 operand, 
             if (told != 1) fn = told == 0 && to_reference ? 0 : class_conversion_to(s, from.type, typed.type, &inst, true);
             if (fn == 0 && !to_reference) fn = class_scalar_function(s, from.type, true, &inst);
             const bool none = fn == 0 && may_reinterpret &&
-                              (to.kind != TypeKind::Record || class_constructible_from(s, canonical(s, typed.type) & ~kQualMask, from) == 0);
-            if (fn == 0 && !none) return -1;
+                              (to.kind != TypeKind::Record || class_constructible_from(s, canonical(s, typed.type) & ~kQualMask, from) == 0 ||
+                               // (Nor by a constructor that is explicit, and no object is made for a plain "&".)
+                               expr_converts(s, from, type_reference(s, canonical(s, typed.type), typed.category != kLvalue)) == 0);
+            if (fn == 0 && !none) {
+                if (!to_reference || to.kind != TypeKind::Record) return -1;
+                // (To a reference to a class made of an object of another one, by a constructor of it: "static_cast<C&&>(d)".)
+                const QualType bound = type_reference(s, canonical(s, typed.type), typed.category != kLvalue);
+                const int made = making_throws(s, from, bound);
+                const int ends = made != 1 ? parameter_ending_throws(s, bound, from) : 0;
+                if (made == 1 || ends == 1) return 1;
+                if (made < 0 || ends < 0) return -1;
+                child(operand);
+                return result;
+            }
             const int r = fn != 0 ? function_throws(s, fn, inst, depth) : 0;
             if (r == 1) return 1;
             if (r < 0) result = -1;

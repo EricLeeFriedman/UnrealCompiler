@@ -43002,6 +43002,88 @@ static Entity instance_before(Sema* s, u32 decl, u32 first, u32 end) {
     return c.kind == TypeKind::Record ? Entity{c.a, c.d} : Entity{};
 }
 
+// "template <class U = A::T>" and "template <int N = A::v>" before `decl`, of a member that the template may not use: the default
+// is checked where it is written. (One that is a member of a class named alone; any other is left.)
+static void check_template_default_access(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || (d.flags & (kDeclSpecialization | kDeclHidden))) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr || x->spec_first < 4 || !(tok_is(s, x->spec_first - 1, Tok::Greater) || tok_is(s, x->spec_first - 1, Tok::GreaterGreater))) return;
+    u32 depth = 0;
+    for (u32 at = x->spec_first - 1; at > 1; --at) {
+        if (tok_is(s, at, Tok::Greater)) ++depth;
+        else if (tok_is(s, at, Tok::GreaterGreater)) depth += 2;
+        else if (tok_is(s, at, Tok::Semi) || tok_is(s, at, Tok::LBrace) || tok_is(s, at, Tok::RBrace)) return;
+        else if (tok_is(s, at, Tok::Less) && --depth == 0) return;
+        if (depth != 1 || !tok_is(s, at, Tok::Equal)) continue;
+        u32 name = at + 1;
+        if (kw_at(s, name) == Kw::typename_) ++name;
+        if (name + 3 >= p->toks.count || tok_at(s, name).kind != Tok::Identifier || !tok_is(s, name + 1, Tok::ColonColon) || tok_at(s, name + 2).kind != Tok::Identifier) continue;
+        if (!tok_is(s, name + 3, Tok::Comma) && !tok_is(s, name + 3, Tok::Greater) && !tok_is(s, name + 3, Tok::GreaterGreater)) continue;
+        const u32 cls = p->tok_ref.data[name];
+        if (cls == 0 || p->decls.data[cls].kind != DeclKind::Class || (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls)) continue;
+        u32 member = 0;
+        u32 member_inst = 0;
+        Why why = Why::None;
+        if (lookup_in_class(s, cls, 0, tok_at(s, name + 2).ident, &member, &member_inst, &why, 0) != Found::Yes) continue;
+        const MemberAccess access = declared_access(p->decls.data[member]);
+        if (access != MemberAccess::Private && access != MemberAccess::Protected) continue;
+        Typer t = {};
+        t.s = s;
+        t.function = decl;
+        if (member_hidden(s, member, Entity{cls, 0}, nullptr, access_context(s, &t))) sema_report(s, name + 2, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+    }
+}
+
+// "decltype(b->c)" or "decltype(B::x)" in the declaration `decl`, of a member that the code there may not use. No value of it is
+// read, but it is named. (Not in a template.)
+static void check_decltype_access(Sema* s, u32 decl, u32 tok) {
+    const Parser* p = s->p;
+    const u32* kept = p->decltypes.find(tok);
+    if (kept == nullptr || *kept == 0) return;
+    const Node& n = p->nodes.data[*kept];
+    if (n.kind != NodeKind::Member && (n.kind != NodeKind::Name || n.extra == 0 || n.extra >= n.tok)) return;
+    if (tok_at(s, n.tok).kind != Tok::Identifier) return;
+    u32 function = decl;
+    while (function != 0 && p->decls.data[function].kind != DeclKind::Function) function = p->decls.data[function].parent;
+    if (function == 0) function = decl;
+    if ((p->decls.data[function].flags & kDeclTemplated) || decl_is_dependent(s, function)) return;
+    Typer t = {};
+    t.s = s;
+    t.env = Env{0, function};
+    t.function = function;
+    t.judging = true;
+    QualType object = 0;
+    if (n.kind == NodeKind::Member) {
+        ++s->unevaluated;
+        const Expr base = type_expr(&t, n.first, 0);
+        --s->unevaluated;
+        if (t.invalid || base.type == 0 || is_unresolved(s, base.type)) return;
+        object = base.type;
+        Type c = canonical_type(s, object);
+        if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || c.kind == TypeKind::Pointer) {
+            if ((c.kind == TypeKind::Pointer) != (n.op == static_cast<u16>(Tok::Arrow))) return;
+            object = c.a;
+        }
+    } else {
+        bool is_namespace = false;
+        Why why = Why::None;
+        if (!tok_is(s, n.tok - 1, Tok::ColonColon) || !read_qualifier(s, n.extra, n.tok - 1, t.env, &object, &is_namespace, &why) || is_namespace) return;
+    }
+    if (object == 0 || is_unresolved(s, object)) return;
+    const Type q = canonical_type(s, object);
+    if (q.kind != TypeKind::Record || decl_is_dependent(s, q.a)) return;
+    u32 member = 0;
+    u32 member_inst = 0;
+    Why why = Why::None;
+    if (lookup_in_class(s, q.a, q.d, tok_at(s, n.tok).ident, &member, &member_inst, &why, 0) != Found::Yes) return;
+    const DeclKind kind = p->decls.data[member].kind;
+    if (kind != DeclKind::Field && kind != DeclKind::Var) return;
+    const Entity named = Entity{q.a, q.d};
+    if (member_hidden(s, member, named, n.kind == NodeKind::Member ? &named : nullptr, access_context(s, &t))) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+}
+
 // A type, a class or an enumeration that is a private or protected member of a class, named in a declaration where the class's
 // members may not be used, "Class::Type x;".
 static void check_types_accessible(Sema* s, u32 decl) {
@@ -43020,6 +43102,7 @@ static void check_types_accessible(Sema* s, u32 decl) {
                 at = closing_bracket(s, at, ranges[r][1]);
                 continue;
             }
+            if (p->toks.data[at].kind == Tok::Identifier && kw_at(s, at) == Kw::decltype_) check_decltype_access(s, decl, at);
             const u32 ref = p->tok_ref.data[at];
             if (ref == 0 || at < 2) continue;
             const Decl& named = p->decls.data[ref];
@@ -49043,6 +49126,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_decltype_alias(s, decl);
     for (u32 decl : checked.decls) check_decltype_of_overloads(s, decl);
     for (u32 decl : checked.decls) check_types_accessible(s, decl);
+    for (u32 decl : checked.decls) check_template_default_access(s, decl);
     for (u32 decl : checked.decls) check_virtual_destructor_frees(s, decl);
     if (s->options.warnings.words[0] & (kWarnUnusedVariable | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedParameter | kWarnShadow)) {
         const u64 mark = arena->pos;

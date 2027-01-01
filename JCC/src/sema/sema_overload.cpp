@@ -3524,11 +3524,11 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         if (const Type closure = type_of(s, target); closure.kind == TypeKind::Closure) {
             // (A lambda's object is made of no list but "{}", where it captures nothing, and "{f}" of another such object.)
             bool copied = arg.list_count == 1 && arg.designated == 0;
-            Expr inner = {};
             if (copied && arg.list_nested != 0) {
-                // ("{{f}}" too.)
-                copied = !list_item(s, arg, 0, &inner) ||
-                         (inner.is_list && inner.list_count != 0 && convert_argument(s, inner, target).rank != Rank::None);
+                // ("{{f}}" too, and no other list in one.)
+                Type of = arg.list_inner != 0 ? canonical_type(s, arg.list_inner) : Type{};
+                if (of.kind == TypeKind::LValueRef || of.kind == TypeKind::RValueRef) of = canonical_type(s, of.a);
+                copied = arg.list_nested == 2 && of.kind == TypeKind::Closure;
             } else if (copied && arg.type != 0) {
                 const Type from = canonical_type(s, arg.type);
                 copied = from.kind == TypeKind::Closure || (from.kind == TypeKind::Record && may_convert_by_template(s, arg.type, true));

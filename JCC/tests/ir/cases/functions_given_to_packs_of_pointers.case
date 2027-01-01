@@ -23,5 +23,39 @@ R(25, Q::template a<F>(Xp<F>{}, gs)) R(26, Q::template a<F>(Xp<F, F>{}, gs, gs))
 R(30, Q::template b<int>(gs, gs)) R(31, Q::template b<int>(g1, 1)) R(32, Q::template b<int>(gs, 1, gs)) R(33, Q::template c<int>(Xp<int, F>{}, 1, gs)) R(34, Q::template c<int>(Xp<int, F>{}, gs, gs)) R(35, Q::template c<F>(Xp<F, F>{}, gs, gs)) R(36, Q::template c<int>(Xp<F>{}, gs)) R(37, Q::template c<int>(Xp<int>{}, gs, 2)) R(38, Q::a(Xp<F, int>{}, gs, 2)) R(39, Q::a(Xp<F>{}, gs, 2))
 int run() {
     unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(u_0());
+    h = h * 31 + static_cast<unsigned>(u_1());
+    h = h * 31 + static_cast<unsigned>(u_2());
+    h = h * 31 + static_cast<unsigned>(u_3());
+    h = h * 31 + static_cast<unsigned>(u_4());
+    h = h * 31 + static_cast<unsigned>(u_5());
+    h = h * 31 + static_cast<unsigned>(u_6());
+    h = h * 31 + static_cast<unsigned>(u_7());
+    h = h * 31 + static_cast<unsigned>(u_8());
+    h = h * 31 + static_cast<unsigned>(u_9());
+    h = h * 31 + static_cast<unsigned>(u_10());
+    h = h * 31 + static_cast<unsigned>(u_11());
+    h = h * 31 + static_cast<unsigned>(u_12());
+    h = h * 31 + static_cast<unsigned>(u_13());
+    h = h * 31 + static_cast<unsigned>(u_20());
+    h = h * 31 + static_cast<unsigned>(u_21());
+    h = h * 31 + static_cast<unsigned>(u_22());
+    h = h * 31 + static_cast<unsigned>(u_23());
+    h = h * 31 + static_cast<unsigned>(u_24());
+    h = h * 31 + static_cast<unsigned>(u_25());
+    h = h * 31 + static_cast<unsigned>(u_26());
+    h = h * 31 + static_cast<unsigned>(u_27());
+    h = h * 31 + static_cast<unsigned>(u_28());
+    h = h * 31 + static_cast<unsigned>(u_29());
+    h = h * 31 + static_cast<unsigned>(u_30());
+    h = h * 31 + static_cast<unsigned>(u_31());
+    h = h * 31 + static_cast<unsigned>(u_32());
+    h = h * 31 + static_cast<unsigned>(u_33());
+    h = h * 31 + static_cast<unsigned>(u_34());
+    h = h * 31 + static_cast<unsigned>(u_35());
+    h = h * 31 + static_cast<unsigned>(u_36());
+    h = h * 31 + static_cast<unsigned>(u_37());
+    h = h * 31 + static_cast<unsigned>(u_38());
+    h = h * 31 + static_cast<unsigned>(u_39());
     return static_cast<int>(h & 0x7fffffff);
 }

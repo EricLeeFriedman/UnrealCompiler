@@ -22,5 +22,31 @@ template <class Q> struct F {
 A(0, a('a')) A(1, a()) A(2, b('a')) A(3, b()) A(4, c('a')) A(5, c()) A(6, d('a')) A(7, d()) A(8, e('a')) A(9, e()) A(10, f('a')) A(11, g('a', 'a')) A(12, h('a', 'a')) A(13, i('a', 'a')) A(14, j('a', 'a')) A(15, k('a')) A(16, l('a')) A(17, m('a')) A(18, n('a')) A(19, o('a')) A(20, g('a')) A(21, h('a')) A(22, i('a')) A(23, j('a')) A(24, k('a', 'b')) A(25, l('a', 'b'))
 int run() {
     unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(u_0());
+    h = h * 31 + static_cast<unsigned>(u_1());
+    h = h * 31 + static_cast<unsigned>(u_2());
+    h = h * 31 + static_cast<unsigned>(u_3());
+    h = h * 31 + static_cast<unsigned>(u_4());
+    h = h * 31 + static_cast<unsigned>(u_5());
+    h = h * 31 + static_cast<unsigned>(u_6());
+    h = h * 31 + static_cast<unsigned>(u_7());
+    h = h * 31 + static_cast<unsigned>(u_8());
+    h = h * 31 + static_cast<unsigned>(u_9());
+    h = h * 31 + static_cast<unsigned>(u_10());
+    h = h * 31 + static_cast<unsigned>(u_11());
+    h = h * 31 + static_cast<unsigned>(u_12());
+    h = h * 31 + static_cast<unsigned>(u_13());
+    h = h * 31 + static_cast<unsigned>(u_14());
+    h = h * 31 + static_cast<unsigned>(u_15());
+    h = h * 31 + static_cast<unsigned>(u_16());
+    h = h * 31 + static_cast<unsigned>(u_17());
+    h = h * 31 + static_cast<unsigned>(u_18());
+    h = h * 31 + static_cast<unsigned>(u_19());
+    h = h * 31 + static_cast<unsigned>(u_20());
+    h = h * 31 + static_cast<unsigned>(u_21());
+    h = h * 31 + static_cast<unsigned>(u_22());
+    h = h * 31 + static_cast<unsigned>(u_23());
+    h = h * 31 + static_cast<unsigned>(u_24());
+    h = h * 31 + static_cast<unsigned>(u_25());
     return static_cast<int>(h & 0x7fffffff);
 }

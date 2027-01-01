@@ -19,5 +19,19 @@ template <Int... P> Z1 f0(P...); template <IntS... P> Z2 f0(P...); template <cla
 R(0, F<Z>::a0(1, 2)) R(1, F<Z>::a0(1)) R(2, F<Z>::a1(1, 2)) R(3, F<Z>::a1(1)) R(4, F<Z>::a2(1, 2)) R(5, F<Z>::a3(1, 2)) R(6, F<Z>::a4(1, 2)) R(7, F<Z>::a5(1, 2)) R(8, F<Z>::a6(1, 2)) R(9, F<Z>::a7(1, 2)) R(10, F<Z>::a8(1, 2)) R(11, f0(Z::i)) R(12, f1(Z::i, 1)) R(13, f2(Z::i))
 int run() {
     unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(u_0());
+    h = h * 31 + static_cast<unsigned>(u_1());
+    h = h * 31 + static_cast<unsigned>(u_2());
+    h = h * 31 + static_cast<unsigned>(u_3());
+    h = h * 31 + static_cast<unsigned>(u_4());
+    h = h * 31 + static_cast<unsigned>(u_5());
+    h = h * 31 + static_cast<unsigned>(u_6());
+    h = h * 31 + static_cast<unsigned>(u_7());
+    h = h * 31 + static_cast<unsigned>(u_8());
+    h = h * 31 + static_cast<unsigned>(u_9());
+    h = h * 31 + static_cast<unsigned>(u_10());
+    h = h * 31 + static_cast<unsigned>(u_11());
+    h = h * 31 + static_cast<unsigned>(u_12());
+    h = h * 31 + static_cast<unsigned>(u_13());
     return static_cast<int>(h & 0x7fffffff);
 }

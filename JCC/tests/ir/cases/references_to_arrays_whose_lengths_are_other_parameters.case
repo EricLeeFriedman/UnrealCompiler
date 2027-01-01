@@ -13,5 +13,15 @@ template <class T, int N, class... P> static constexpr int f(const T (&p0)[N], P
 A(0, a(Q::aci, Q::pmf)) A(1, a(Q::ai, Q::pmf)) A(2, b(Q::aci, Q::pmf)) A(3, c(Q::aci, Q::pmf)) A(4, d(Q::aci, &Q::pmf)) A(5, e(Q::aci, Q::pmf)) A(6, e(Q::ai, Q::pmf)) A(7, a(Q::aci, &Mem::m)) A(8, c(Q::aci, &Mem::m)) A(9, f(Q::aci, Q::pmf))
 int run() {
     unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(u_0());
+    h = h * 31 + static_cast<unsigned>(u_1());
+    h = h * 31 + static_cast<unsigned>(u_2());
+    h = h * 31 + static_cast<unsigned>(u_3());
+    h = h * 31 + static_cast<unsigned>(u_4());
+    h = h * 31 + static_cast<unsigned>(u_5());
+    h = h * 31 + static_cast<unsigned>(u_6());
+    h = h * 31 + static_cast<unsigned>(u_7());
+    h = h * 31 + static_cast<unsigned>(u_8());
+    h = h * 31 + static_cast<unsigned>(u_9());
     return static_cast<int>(h & 0x7fffffff);
 }

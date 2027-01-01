@@ -1,0 +1,9 @@
+// "{{1, f()}}" for a number that is an element: clang takes the first value and does not evaluate the rest.
+static int calls;
+static int f() { ++calls; return 5; }
+struct S { int v; int w; };
+int run() {
+    int a[3] = {{{1, f()}}, 3, {{4, f(), f()}}};
+    S s = {{{7, f()}}, 9};
+    return a[0] * 10000 + a[1] * 1000 + a[2] * 100 + s.v * 10 + s.w + 100000 * calls;
+}

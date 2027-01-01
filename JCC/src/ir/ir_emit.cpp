@@ -36558,6 +36558,20 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         find_named_returns(e, ln.last);
         put_local_slots(e, ln.last, 0);
         e->escape_at = arena_pos(e->out);
+        // (The closure taken by value, "[n](this auto self) { n += 1; }": what it holds is the parameter's copy, not the object
+        // the call is made on.)
+        char* own_closure = static_cast<char*>(arena_push(e->scratch, 16, 1));
+        std::snprintf(own_closure, 16, "%%closure");
+        if (count != 0 && p->decls.data[params[0] < p->decls.count ? params[0] : 0].reserved & kParamExplicitObject &&
+            canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::Closure && passed[0].how != kPassScalar) {
+            if (passed[0].how == kPassAddress) std::snprintf(own_closure, 16, "%%a0");
+            else {
+                std::snprintf(own_closure, 16, "%%v%u", params[0]);
+                // (Stored now: "this" is read from it before the other parameters are stored.)
+                putf(e->out, "  store %s %%a0, ptr %%v%u, align %u\n", reg_type(passed[0].scalar), params[0], passed[0].align);
+            }
+        }
+        const Str closure_at = str_from_cstr(own_closure);
         // What it captures: each slot is given the address of the variable, which the closure
         // holds or holds a copy at.
         for (u32 i = 0; i < info.capture_count && e->why == nullptr; ++i) {
@@ -36566,8 +36580,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             for (u32 h = 0; c.element != 0 && h < e->held_packs; ++h) {
                 if (e->held[h].param == c.decl) slot = e->held[h].first_slot + c.element - 1;
             }
-            putf(e->out, "  %%c%u = getelementptr inbounds i8, ptr %%closure, i64 %u\n", i, c.offset);
-            note_address(e, 'c', i, str_lit("%closure"), c.offset);
+            putf(e->out, "  %%c%u = getelementptr inbounds i8, ptr %s, i64 %u\n", i, own_closure, c.offset);
+            note_address(e, 'c', i, closure_at, c.offset);
             if (c.bound != 0) {
                 char* held = static_cast<char*>(arena_push(e->scratch, 16, 1));
                 const int length = std::snprintf(held, 16, "%%b%u", i);
@@ -36589,10 +36603,10 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         if (e->this_class != 0 && e->why == nullptr) {
             if (info.copy_this) {
                 // (The copy in the closure is the object "this" points to.)
-                putf(e->out, "  %%this = getelementptr inbounds i8, ptr %%closure, i64 %u\n", info.this_offset);
-                note_address(e, 0, 0, str_lit("%closure"), info.this_offset);
+                putf(e->out, "  %%this = getelementptr inbounds i8, ptr %s, i64 %u\n", own_closure, info.this_offset);
+                note_address(e, 0, 0, closure_at, info.this_offset);
             } else {
-                putf(e->out, "  %%this.at = getelementptr inbounds i8, ptr %%closure, i64 %u\n  %%this = load ptr, ptr %%this.at, align 8\n", info.this_offset);
+                putf(e->out, "  %%this.at = getelementptr inbounds i8, ptr %s, i64 %u\n  %%this = load ptr, ptr %%this.at, align 8\n", own_closure, info.this_offset);
                 note_address(e, 0, 0, Str{}, 0);
             }
             put(e->out, str_lit("  store ptr %this, ptr %this.addr, align 8\n"));

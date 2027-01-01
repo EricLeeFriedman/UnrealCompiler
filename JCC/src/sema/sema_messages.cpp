@@ -871,6 +871,18 @@ bool unused_beside_error(Sema* s, const SemaDiag& diag) {
     return false;
 }
 
+// Of two errors at one place, the one of the greater is written: these say only that something does not fit.
+static u32 says_much(DiagCode code) {
+    switch (code) {
+        case DiagCode::InvalidConversion:
+        case DiagCode::NoMatchingConstructor:
+        case DiagCode::NoMatchingFunction:
+        case DiagCode::NotACondition:
+        case DiagCode::IncompleteType: return 0;
+        default: return 1;
+    }
+}
+
 // What `s` found, in the order of the code, whichever check found it: the warnings, and with `errors` the errors.
 void write_sema_messages(Writer* w, Sema* s, bool errors) {
     u32* order = push_array<u32>(&s->scratch, s->diags.count);
@@ -883,7 +895,21 @@ void write_sema_messages(Writer* w, Sema* s, bool errors) {
         for (; at != 0 && s->diags.data[order[at - 1]].tok > diag.tok; --at) order[at] = order[at - 1];
         order[at] = i;
     }
+    // (One mistake, one error: of two at one place only one is written, the one that says more.)
+    u32* told_at = push_array<u32>(&s->scratch, count);
     for (u32 i = 0; i < count; ++i) {
+        const SemaDiag& diag = s->diags.data[order[i]];
+        told_at[i] = diag.severity == static_cast<u8>(DiagSeverity::Error) ? told_token(w->p, static_cast<DiagCode>(diag.code), diag.tok) : 0;
+    }
+    for (u32 i = 0; i < count; ++i) {
+        bool said = false;
+        for (u32 j = 0; j < count && told_at[i] != 0 && !said; ++j) {
+            if (j == i || told_at[j] != told_at[i]) continue;
+            const u32 mine = says_much(static_cast<DiagCode>(s->diags.data[order[i]].code));
+            const u32 other = says_much(static_cast<DiagCode>(s->diags.data[order[j]].code));
+            said = other > mine || (other == mine && j < i);
+        }
+        if (said) continue;
         SemaDiag told = s->diags.data[order[i]];
         // ("The first one is here" of a third of a name is not the second, which is itself refused: the one the second names.)
         for (u32 j = i; j-- > 0 && told.note != 0;) {

@@ -9585,27 +9585,73 @@ static void check_virtual_destructor_frees(Sema* s, u32 decl) {
     if (p->lang_c || d.kind != DeclKind::Function || d.name != kNameDestructor || !(d.flags & kDeclDefinition) || (d.flags & kDeclTemplated) || d.scope == 0) return;
     const Scope& home = p->scopes.data[d.scope];
     if (home.kind != ScopeKind::Class || home.owner == 0 || (home.flags & kScopeTemplated) || !member_is_virtual(s, decl, 0)) return;
-    const u32 frees = only_own_function(s, type_record(s, tag_key(s, home.owner), 0), kNameOperatorDelete);
-    const DeclSyntax* x = frees != 0 ? syntax_or_null(s, frees) : nullptr;
+    ClassDelete by = {};
+    const bool own = class_delete(s, type_record(s, tag_key(s, home.owner), 0), false, true, &by) == ClassDeletes::One;
+    const DeclSyntax* x = own ? syntax_or_null(s, by.fn) : nullptr;
     if (x != nullptr && (x->extra & kSyntaxDeleted)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
 }
 
-// Whether each operator new or delete, `name`, that class `object` or a base of it declares is deleted or the code has no access to it.
-static bool allocation_barred(Typer* t, QualType object, u32 name) {
+// What the allocator aligns, __STDCPP_DEFAULT_NEW_ALIGNMENT__: objects aligned more are of "new-extended alignment".
+constexpr u32 kNewAlignment = 16;
+
+// Whether the allocation function `fn` that is found in class `object` is deleted or the code has no access to it.
+static bool allocation_unusable(Typer* t, QualType object, u32 fn) {
     Sema* s = t->s;
+    const Decl& d = s->p->decls.data[fn];
+    if (fn == 0 || d.scope == 0) return false;
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    if (sx != nullptr && (sx->extra & kSyntaxDeleted)) return true;
     const Type c = canonical_type(s, object);
-    u32 found = 0;
-    u32 inst = 0;
-    Why why = Why::None;
-    if (c.kind != TypeKind::Record || lookup_in_class(s, c.a, c.d, name, &found, &inst, &why, 0) != Found::Yes) return false;
-    const u32 scope = s->p->decls.data[found].scope;
-    const AccessContext here = access_context(s, t);
-    for (u32 x = found; x != 0; x = s->p->decls.data[x].prev_named) {
-        if (s->p->decls.data[x].scope != scope) continue;
-        const DeclSyntax* sx = s->p->decls.data[x].kind == DeclKind::Function ? syntax_or_null(s, x) : nullptr;
-        if (sx == nullptr || (!(sx->extra & kSyntaxDeleted) && !member_hidden(s, x, Entity{c.a, c.d}, nullptr, here))) return false;
+    if (c.kind != TypeKind::Record || s->p->scopes.data[d.scope].kind != ScopeKind::Class) return false;
+    // (One that the class brings in has the access of its using-declaration.)
+    const u32 scope = s->p->decls.data[definition_of(s, Entity{c.a, c.d})].own_scope;
+    const u32* found = d.scope != scope ? s->p->names.find((u64{scope} << 32) | d.name) : nullptr;
+    for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0 && steps < 256; x = s->p->decls.data[x].prev_named, ++steps) {
+        if (s->p->decls.data[x].scope == scope && s->p->decls.data[x].kind == DeclKind::UsingDecl) fn = x;
     }
-    return true;
+    return member_hidden(s, fn, Entity{c.a, c.d}, nullptr, access_context(s, t));
+}
+
+// Whether "delete p" of a `p` to an `object` is barred by the class's own operator delete: that is deleted, the code has no access to it, or there is
+// none to choose.
+static bool delete_barred(Typer* t, QualType object, bool array) {
+    ClassDelete one = {};
+    const ClassDeletes is = class_delete(t->s, object, array, true, &one);
+    if (is == ClassDeletes::One) return allocation_unusable(t, object, one.fn);
+    return is == ClassDeletes::Several || is == ClassDeletes::NoneFits;
+}
+
+// Whether the "new" at `node` of an `object` is barred by the operator delete that would give its memory back: that is deleted, the code has no
+// access to it, or it is the usual one told the size where that stands for a placement argument, [expr.new]/28. (Where none is found, nothing is
+// given back.)
+static bool new_barred_by_delete(Typer* t, u32 node, QualType object, bool array, bool global, bool placed) {
+    Sema* s = t->s;
+    if (type_expr(t, node, 0).type == 0) return false;
+    const u64* chosen = s->callees.find(node_key(t, node));
+    const u32 inst = chosen != nullptr ? static_cast<u32>(*chosen >> 32) : 0;
+    const bool by_global = inst == 0xFFFFFFFEu;
+    if (placed && chosen == nullptr) return false;  // (the memory given is no one's to give back)
+    if (inst >= 0xFFFFFFF0u && !by_global) return false;
+    const u32 allocator = chosen != nullptr && !by_global ? static_cast<u32>(*chosen) : 0;
+    Entity by = {};
+    const bool is_array = array && !by_global;
+    if (!global) {
+        const bool frees_array = allocator != 0 ? s->p->decls.data[allocator].name == kNameOperatorNewArray : is_array;
+        const Type c = canonical_type(s, object);
+        if (c.kind == TypeKind::Record && member_in_unrelated_bases(s, c.a, c.d, frees_array ? kNameOperatorDeleteArray : kNameOperatorDelete))
+            return true;
+    }
+    if (matching_delete(s, object, is_array, global, allocator, inst, placed, &by) != 1) return false;
+    if (allocation_unusable(t, object, by.decl)) return true;
+    if (allocator == 0 || allocation_takes_size_alone(s, allocator, inst, placed) || s->p->decls.data[by.decl].kind != DeclKind::Function)
+        return false;
+    const Type ft = canonical_type(s, decl_type(s, by.decl, by.inst));
+    if (ft.c != 2 || canonical(s, s->type_lists.data[ft.b + 1]) != type_builtin(s, Builtin::ULongLong)) return false;
+    // (Of a class that has "operator delete(void*)" too, that is the usual one.)
+    ClassDelete usual = {};
+    const ClassDeletes is =
+        global ? ClassDeletes::None : class_delete(s, object, s->p->decls.data[allocator].name == kNameOperatorNewArray, false, &usual);
+    return is != ClassDeletes::One || usual.sized || usual.align_type != 0;
 }
 
 // The type of the objects in an array of type `type`, or that itself if it is none; 0 where the array has no element, "T a[0];".
@@ -14881,6 +14927,12 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 const Type qc = canonical_type(s, qualifier);
                 Found has = lookup_in_class(s, qc.a, qc.d, named, &found, &inst, &why, 0);
                 if (has == Found::Yes) own_operator = true;
+                // (Found in two of its bases: of an operator=, the class has one that hides theirs.)
+                if (has == Found::Yes && t->judging && named != kNameOperatorTok + static_cast<u32>(Tok::Equal) &&
+                    member_in_unrelated_bases(s, qc.a, qc.d, named)) {
+                    t->invalid = true;
+                    return unknown();
+                }
                 Expr assigned = {};
                 if (has != Found::Unknown && !t->in_template && named == kNameOperatorTok + static_cast<u32>(Tok::Equal) &&
                     implicit_assignment_call(t, node, callee, qc, depth, &assigned)) {
@@ -25851,9 +25903,6 @@ Expr cast_expr(Typer* t, const Node& n) {
 
 u32 std_member(Sema* s, Str name, DeclKind kind);
 
-// What the allocator aligns, __STDCPP_DEFAULT_NEW_ALIGNMENT__: objects aligned more are of "new-extended alignment".
-constexpr u32 kNewAlignment = 16;
-
 // The allocation function that a "new" of objects of `type` calls with `args`, the size and what is placed, of the class member `own` or the
 // global ones: for a type of new-extended alignment one that takes that as a std::align_val_t after the size, where any does (`told`),
 // [expr.new]/19.
@@ -26027,9 +26076,6 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             if (made.kind == Overload::Chosen && made.implicit != kImplicitNone && implicit_default_deleted(s, type)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
         }
     }
-    if (!global && as_written(t) && canonical_type(s, type).kind == TypeKind::Record) {
-        report_function_access(t, n.tok, only_own_function(s, type, array ? kNameOperatorNewArray : kNameOperatorNew), type);
-    }
     // (The elements made are destroyed if a later one throws, [expr.new]/24.)
     if (array && canonical_type(s, type).kind == TypeKind::Record) report_destructor_access(t, n.tok, type);
     if (t->judging && !array) {
@@ -26138,9 +26184,11 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             if (r.kind == Overload::Chosen) {
                 note_callee(s, node_key(t, node), r.decl, r.inst);
                 report_deleted_allocation(t, n.tok, r.decl, own_type);
+                if (as_written(t)) report_function_access(t, n.tok, r.decl, own_type);
+                if (t->judging && allocation_unusable(t, own_type, r.decl)) t->invalid = true;
             }
             anywhere = array && r.kind == Overload::None;
-            if (r.kind == Overload::None && !array && t->judging) t->invalid = true;
+            if (t->judging && ((r.kind == Overload::None && !array) || member_in_unrelated_bases(s, made.a, made.d, allocation))) t->invalid = true;
         }
         if (typed && (in_class == Found::No || anywhere)) {
             OverloadResult r = {};
@@ -26174,7 +26222,12 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             if (r.kind == Overload::Chosen) {
                 note_callee(s, node_key(t, node), r.decl, r.inst);
                 report_deleted_allocation(t, n.tok, r.decl, own_type);
+                if (as_written(t)) report_function_access(t, n.tok, r.decl, own_type);
+                if (t->judging && allocation_unusable(t, own_type, r.decl)) t->invalid = true;
             }
+            // (MSVC's: an array's memory is from the global operator new where no operator new[] of the class takes the size alone.)
+            if (t->judging && (member_in_unrelated_bases(s, made.a, made.d, allocation) || (!array && r.kind == Overload::None))) t->invalid = true;
+            if (array && r.kind == Overload::None) s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);
         }
     }
     if (told) s->callees.put(node_key(t, type_node), 1);  // (for body_allocation_told_alignment: the node of a type calls nothing)
@@ -27297,7 +27350,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                         }
                     }
                     if (!report_destructor_access(t, n.tok, pc.a) && !allocation_is_global(s, node)) {
-                        const u32 frees = only_own_function(s, pc.a, array ? kNameOperatorDeleteArray : kNameOperatorDelete);
+                        ClassDelete by = {};
+                        const u32 frees = class_delete(s, pc.a, array, true, &by) == ClassDeletes::One ? by.fn : 0;
                         report_function_access(t, n.tok, frees, pc.a);
                         const DeclSyntax* fx = frees != 0 ? syntax_or_null(s, frees) : nullptr;
                         if (fx != nullptr && (fx->extra & kSyntaxDeleted)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
@@ -28462,6 +28516,13 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     if (copies_refused(t, ft, given.values, given.count)) return 0;
     for (u32 i = 0; i < given.count && i < ft.c; ++i) {
         const QualType param = s->type_lists.data[ft.b + i];
+        // (What the conversion function chosen returns is the object itself, a "const T" too, which the "T&&" of a move does not bind to.)
+        const bool in_place = given.count == 1 && i == 0 && r.converter != 0 && (canonical(s, conversion_target(s, r.converter, r.converter_inst)) & ~kQualMask) == self;
+        if (in_place) {
+            const DeclSyntax* syntax = syntax_or_null(s, r.converter);
+            if ((syntax != nullptr && (syntax->extra & kSyntaxDeleted)) || maker_hidden(t, r.converter, given.values[0].type)) return 0;
+            continue;
+        }
         if (given.values[i].type != 0 && !given.values[i].is_list && !is_unresolved(s, param) && made_by_unusable(t, given.values[i], param))
             return 0;
     }
@@ -28642,7 +28703,7 @@ static int delete_valid(Typer* t, const Expr& value, bool array, bool global) {
     const Type pointee = canonical_type(s, c.a);
     if (pointee.kind == TypeKind::Function || (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void)) return 0;
     if (end_barred(t, c.a)) return 0;
-    return !global && allocation_barred(t, c.a, array ? kNameOperatorDeleteArray : kNameOperatorDelete) ? 0 : 1;
+    return !global && delete_barred(t, objects_in(s, c.a), array || pointee.kind == TypeKind::Array) ? 0 : 1;
 }
 
 // Whether "throw x" is valid of `value`, which is: 1, 0, or -1 where that is not told.
@@ -29102,7 +29163,10 @@ static bool qualified_name_refused(Typer* t, const Node& n, bool address, bool a
     Entity named = {};
     const u32 member = qualified_member(t, n, &named);
     // (Nor is one that two bases declare.)
-    if (named.decl != 0 && member_in_unrelated_bases(t->s, named.decl, named.inst, tok_at(t->s, n.tok).ident)) return true;
+    // (An operator= of the class's own hides theirs, also the one that it is given.)
+    const u32 op = operator_name_at(t->s, n.tok);
+    const u32 wanted = op == kNameOperatorTok + static_cast<u32>(Tok::Equal) ? 0 : op != 0 ? op : tok_at(t->s, n.tok).ident;
+    if (named.decl != 0 && wanted != 0 && member_in_unrelated_bases(t->s, named.decl, named.inst, wanted)) return true;
     if (member == 0) return names_no_member_of_a_lambda(t, n);
     const Decl& d = p->decls.data[member];
     if (is_type_member(t->s, member, t->env.inst)) return true;
@@ -31055,13 +31119,13 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                     else if (kind != NodeKind::NewPlacement) array = true;
                 }
                 const QualType given = written != 0 ? new_type(t, node, written) : 0;
-                if (given != 0 && !is_unresolved(s, given) && !allocation_is_global(s, node) &&
-                    p->nodes.data[n.first].kind != NodeKind::NewPlacement) {
-                    // (By an operator new of the class's that is deleted or that the code has no access to; nor may its operator delete be so.)
+                if (given != 0 && !is_unresolved(s, given)) {
+                    // (Nor may the operator delete that gives the memory back be deleted or hidden.)
                     const bool elements = array || canonical_type(s, given).kind == TypeKind::Array;
-                    const QualType object = elements ? objects_in(s, given) : given;
-                    if (allocation_barred(t, object, elements ? kNameOperatorNewArray : kNameOperatorNew) ||
-                        allocation_barred(t, object, elements ? kNameOperatorDeleteArray : kNameOperatorDelete))
+                    QualType object = given;
+                    while (canonical_type(s, object).kind == TypeKind::Array) object = canonical_type(s, object).a;
+                    if (new_barred_by_delete(t, node, object, elements, allocation_is_global(s, node),
+                                             p->nodes.data[n.first].kind == NodeKind::NewPlacement))
                         return 0;
                 }
                 if (t->invalid || (given != 0 && is_unresolved(s, given) && unresolved_why(s, given) == Why::Substitution)) return 0;  // ("new T[3]" of a reference)
@@ -31648,9 +31712,13 @@ static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
     if (d.kind != DeclKind::Function) return -1;
-    // (Destructors, deallocation functions and special members declared "= default" are
-    // noexcept without saying so, or as their members' are: not followed.)
-    if (d.name == kNameDestructor || d.name == kNameOperatorDelete || d.name == kNameOperatorDeleteArray) return -1;
+    // (Destructors and special members declared "= default" are noexcept without saying so, or as their members' are: not
+    // followed. Deallocation functions are, whoever calls them.)
+    if (d.name == kNameDestructor) return -1;
+    if (d.name == kNameOperatorDelete || d.name == kNameOperatorDeleteArray) {
+        if (declared_may_throw(s, fn)) return 1;
+        if (declared_noexcept(s, fn) >= 0) return 0;
+    }
     const DeclSyntax* sx = syntax_or_null(s, fn);
     if (sx == nullptr) return -1;
     // (A comparison declared "= default" that does not say itself: as its parts' are.)
@@ -31851,6 +31919,158 @@ bool is_destroying_delete(Sema* s, const Type& ft) {
     return name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("destroying_delete_t"));
 }
 
+ClassDeletes class_delete(Sema* s, QualType type, bool array, bool destroying, ClassDelete* out) {
+    const Parser* p = s->p;
+    *out = ClassDelete{};
+    const Type c = canonical_type(s, type);
+    const u32 name = array ? kNameOperatorDeleteArray : kNameOperatorDelete;
+    u32 found = 0;
+    u32 found_inst = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record) return ClassDeletes::None;
+    const Found in_class = lookup_in_class(s, c.a, c.d, name, &found, &found_inst, &why, 0);
+    if (in_class != Found::Yes) return in_class == Found::No ? ClassDeletes::None : ClassDeletes::Untold;
+    if (member_in_unrelated_bases(s, c.a, c.d, name)) return ClassDeletes::Several;
+    u64 size = 0;
+    u32 align = 0;
+    const bool over_aligned = sema_size_align(s, type, &size, &align, &why) && align > kNewAlignment;
+    // (The class's own first, then those that its using-declarations bring.)
+    u32 heads[kMostNamespaces] = {};
+    u32 insts[kMostNamespaces] = {};
+    const u32 head_count = member_chains(s, found, found_inst, heads, insts);
+    int best = 0;
+    u32 looked_at = 0;
+    bool several = false;
+    for (u32 h = 0; h < head_count; ++h) {
+        const u32 scope = p->decls.data[heads[h]].scope;
+        for (u32 x = heads[h], steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != scope) continue;
+            if (d.kind != DeclKind::Function) {  // (a template is never the one)
+                ++looked_at;
+                continue;
+            }
+            const QualType declared = decl_type(s, x, insts[h]);
+            if (declared == 0 || is_unresolved(s, declared)) return ClassDeletes::Untold;
+            const Type ft = canonical_type(s, declared);
+            if (ft.kind != TypeKind::Function || ft.c == 0) continue;
+            ClassDelete one = {x, insts[h], is_destroying_delete(s, ft), false, 0};
+            if (one.destroying && !destroying) continue;
+            ++looked_at;
+            u32 told = one.destroying ? 2 : 1;
+            if (told < ft.c && (canonical(s, s->type_lists.data[ft.b + told]) & ~kQualMask) == type_builtin(s, Builtin::ULongLong)) {
+                one.sized = true;
+                ++told;
+            }
+            if (told < ft.c && is_alignment_type(s, s->type_lists.data[ft.b + told])) one.align_type = s->type_lists.data[ft.b + told++];
+            if (told != ft.c || (h != 0 && chain_hides(s, heads, insts, h, x))) continue;
+            // (One told the alignment just where the type needs that, and then one that is not told the size.)
+            const int fits = 1 + (one.destroying ? 4 : 0) + ((one.align_type != 0) == over_aligned ? 2 : 0) + (one.sized ? 0 : 1);
+            if (fits < best) continue;
+            several = fits == best;
+            best = fits;
+            *out = one;
+        }
+    }
+    // (Destroying ones alone are none, for a "new".)
+    if (looked_at == 0) return ClassDeletes::None;
+    return best == 0 ? ClassDeletes::NoneFits : several ? ClassDeletes::Several : ClassDeletes::One;
+}
+
+bool allocation_takes_size_alone(Sema* s, u32 allocator, u32 allocator_inst, bool placed) {
+    const QualType at = decl_type(s, allocator, allocator_inst);
+    if (placed || at == 0 || is_unresolved(s, at)) return !placed;
+    const Type ft = canonical_type(s, at);
+    return ft.c == 1 && (ft.flags & kTypeVariadic) == 0;
+}
+
+// How many templates "operator delete" in `scope` (a class's instance `inst`, or 0) have a specialization of the parameters
+// a placement allocation function of type `like` calls for, [expr.new]: its own, the first a "void*". The one found in *out.
+static int deduced_delete(Sema* s, u32 scope, u32 name, u32 inst, const Type& like, Entity* out) {
+    const Parser* p = s->p;
+    if (like.kind != TypeKind::Function || like.c == 0 || like.c > 16) return 0;
+    QualType params[16] = {};
+    params[0] = type_pointer(s, type_builtin(s, Builtin::Void));
+    for (u32 k = 1; k < like.c; ++k) params[k] = s->type_lists.data[like.b + k];
+    Expr wanted = {};
+    wanted.type = type_function(s, type_builtin(s, Builtin::Void), params, like.c, like.flags & kTypeVariadic);
+    const u32* latest = p->names.find((u64{scope} << 32) | name);
+    int count = 0;
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.kind != DeclKind::FunctionTemplate || d.target == 0) continue;
+        u32 made = 0;
+        if (deduce_call(s, x, inst, nullptr, 0, &wanted, kDeduceAddress, &made) != 1 || made == 0) continue;
+        const QualType type = decl_type(s, d.target, made);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        const Type ft = canonical_type(s, type);
+        bool same = ft.kind == TypeKind::Function && ft.c == like.c;
+        for (u32 k = 0; k < like.c && same; ++k) same = canonical(s, s->type_lists.data[ft.b + k]) == canonical(s, params[k]);
+        if (!same) continue;
+        *out = Entity{d.target, made};
+        ++count;
+    }
+    return count;
+}
+
+int matching_delete(Sema* s, QualType made, bool is_array, bool global, u32 allocator, u32 allocator_inst, bool placed, Entity* out) {
+    const Parser* p = s->p;
+    // (By the function's name: an array's memory may be from the "operator new" that is no array's.)
+    if (allocator != 0) is_array = p->decls.data[allocator].name == kNameOperatorNewArray;
+    const u32 name = is_array ? kNameOperatorDeleteArray : kNameOperatorDelete;
+    const Type c = canonical_type(s, made);
+    ClassDelete one = {};
+    const ClassDeletes usual = global ? ClassDeletes::None : class_delete(s, made, is_array, false, &one);
+    if (usual == ClassDeletes::Untold) return -1;
+    if (allocator == 0 || allocation_takes_size_alone(s, allocator, allocator_inst, placed)) {
+        *out = Entity{one.fn, one.inst};
+        return usual == ClassDeletes::None ? 0 : usual == ClassDeletes::One ? 1 : -1;
+    }
+    const QualType at = decl_type(s, allocator, allocator_inst);
+    if (at == 0 || is_unresolved(s, at)) return -1;
+    const Type like = canonical_type(s, at);
+    u32 heads[kMostNamespaces] = {};
+    u32 insts[kMostNamespaces] = {};
+    u32 head_count = 0;
+    if (usual != ClassDeletes::None) {
+        u32 found = 0;
+        u32 inst = 0;
+        Why why = Why::None;
+        if (lookup_in_class(s, c.a, c.d, name, &found, &inst, &why, 0) != Found::Yes) return -1;
+        head_count = member_chains(s, found, inst, heads, insts);
+    } else {
+        // (The global ones, also where those of the class all destroy.)
+        u32 scope = p->decls.data[allocator].scope;
+        while (p->scopes.data[scope].parent != 0) scope = p->scopes.data[scope].parent;
+        const u32* latest = p->names.find((u64{scope} << 32) | name);
+        if (latest != nullptr) heads[head_count++] = *latest;
+    }
+    int count = 0;
+    for (u32 h = 0; h < head_count; ++h) {
+        const u32 scope = p->decls.data[heads[h]].scope;
+        QualType before = 0;
+        for (u32 x = heads[h], steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+            if (p->decls.data[x].scope != scope || p->decls.data[x].kind != DeclKind::Function) continue;
+            const QualType xt = decl_type(s, x, insts[h]);
+            const Type xf = xt != 0 && !is_unresolved(s, xt) ? canonical_type(s, xt) : Type{};
+            if (xf.kind != TypeKind::Function || xf.c == 0 || xf.c != like.c || is_destroying_delete(s, xf))
+                continue;  // (no object was made to destroy)
+            bool same = ((xf.flags ^ like.flags) & kTypeVariadic) == 0;
+            for (u32 k = 1; k < xf.c && same; ++k) same = canonical(s, s->type_lists.data[xf.b + k]) == canonical(s, s->type_lists.data[like.b + k]);
+            // (The same one declared again, outside a class.)
+            if (!same || before != 0 || (h != 0 && chain_hides(s, heads, insts, h, x))) continue;
+            before = xt;
+            ++count;
+            *out = Entity{x, insts[h]};
+        }
+        count += deduced_delete(s, scope, name, insts[h], like, out);
+    }
+    // (Two that match, a function and a template's: neither is called, as clang has it.)
+    if (count != 0) return count == 1 ? 1 : -1;
+    // ("operator delete(void*, std::align_val_t)" is there without a declaration.)
+    return usual == ClassDeletes::None && !placed && like.c == 2 && is_alignment_type(s, s->type_lists.data[like.b + 1]) ? 0 : -1;
+}
+
 // Whether "delete e" may throw past e itself: the destructor, and the class's own operator delete.
 static int delete_throws(Typer* t, u32 node, const Expr& value, bool array, u32 depth) {
     Sema* s = t->s;
@@ -31872,23 +32092,17 @@ static int delete_throws(Typer* t, u32 node, const Expr& value, bool array, u32 
     while (canonical_type(s, object).kind == TypeKind::Array) object = canonical_type(s, object).a;
     const Type oc = canonical_type(s, object);
     if (oc.kind != TypeKind::Record) return result;
-    const bool global = allocation_is_global(s, node);
-    u32 own = 0;
-    u32 inst = 0;
-    Why why = Why::None;
-    const Found found =
-        global ? Found::No : lookup_in_class(s, oc.a, oc.d, array ? kNameOperatorDeleteArray : kNameOperatorDelete, &own, &inst, &why, 0);
-    const QualType own_type = found == Found::Yes && !array && s->p->decls.data[own].kind == DeclKind::Function ? decl_type(s, own, inst) : 0;
+    ClassDelete own = {};
+    const ClassDeletes found = allocation_is_global(s, node) ? ClassDeletes::None : class_delete(s, object, array, true, &own);
     // (A destroying one calls the destructor itself, or does not.)
-    const bool destroys = own_type != 0 && !is_unresolved(s, own_type) && is_destroying_delete(s, canonical_type(s, own_type));
-    const int ends = destroys ? 0 : ending_throws(s, object);
+    const int ends = own.destroying ? 0 : ending_throws(s, object);
     if (ends == 1) return 1;
     if (ends < 0) result = -1;
-    if (found == Found::No) return result;
-    if (found != Found::Yes || s->p->decls.data[own].kind != DeclKind::Function || s->p->decls.data[own].prev_named != 0) return -1;
-    if (declared_may_throw(s, own)) return 1;
+    if (found == ClassDeletes::None) return result;
+    if (found != ClassDeletes::One) return -1;
+    if (declared_may_throw(s, own.fn)) return 1;
     // (One that says nothing throws nothing, as a destructor.)
-    return declared_noexcept(s, own) >= 0 ? result : -1;
+    return declared_noexcept(s, own.fn) >= 0 ? result : -1;
 }
 
 // Whether "a = b" of a class that only has the assignments it is given takes what it makes of `from`, a number or an object of
@@ -32573,15 +32787,13 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             }
             QualType object = made.a;
             if (array) {
-                // (By the global "operator new[](size_t)", which may throw.)
+                // (By the global "operator new[](size_t)", which may throw, or the one chosen: what else there is, is not told.)
                 while (canonical_type(s, object).kind == TypeKind::Array) object = canonical_type(s, object).a;
-                const Type of = canonical_type(s, object);
-                u32 own = 0;
-                u32 own_inst = 0;
-                Why own_why = Why::None;
-                const bool global = of.kind != TypeKind::Record || allocation_is_global(s, node) ||
-                                    lookup_in_class(s, of.a, of.d, kNameOperatorNewArray, &own, &own_inst, &own_why, 0) == Found::No;
-                return placement == 0 && global ? 1 : -1;
+                const u64* chosen = s->callees.find(node_key(t, node));
+                if (chosen != nullptr && (*chosen >> 32) < 0xFFFFFFF0u)
+                    return function_throws(s, static_cast<u32>(*chosen), static_cast<u32>(*chosen >> 32), depth) == 1 ? 1 : -1;
+                if (chosen != nullptr) return (*chosen >> 32) == 0xFFFFFFFEu ? 1 : -1;
+                return placement == 0 ? 1 : -1;
             }
             // The allocation function: the class's own or the program's one that was chosen; else the
             // global "operator new(size_t, void*)" a pointer is given to, which does not throw.
@@ -42174,6 +42386,11 @@ bool body_allocation_told_alignment(Typer* t, u32 node) {
         if (p->nodes.data[child].kind == NodeKind::Type) return t->s->callees.find(node_key(t, child)) != nullptr;
     }
     return false;
+}
+
+bool body_by_global_new(Typer* t, u32 node) {
+    const u64* chosen = type_expr(t, node, 0).type != 0 ? t->s->callees.find(node_key(t, node)) : nullptr;
+    return chosen != nullptr && (*chosen >> 32) == 0xFFFFFFFEu;
 }
 
 bool body_implicit_allocation(Typer* t, u32 node) {

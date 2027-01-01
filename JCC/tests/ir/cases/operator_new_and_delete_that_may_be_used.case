@@ -1,0 +1,36 @@
+// Whether "new" and "delete" are valid, by the operator new and the operator delete that they call, and whether those throw.
+typedef decltype(sizeof 0) size_t;
+namespace std { enum class align_val_t : size_t {}; struct destroying_delete_t {}; }
+struct Tag { int t; };
+struct Placed { static void operator delete(void*, Tag); Placed(int = 0); };
+struct Deleted { static void* operator new[](size_t, Tag); static void operator delete[](void*) = delete; static void operator delete(void*); Deleted(int = 0); };
+class Hidden { static void operator delete(void*, std::align_val_t); static void operator delete(void*, Tag); public: static void* operator new(size_t, Tag); static void operator delete(void*) noexcept(false); Hidden(int = 0); };
+struct One { static void operator delete(void*) noexcept(false); static void operator delete[](void*); }; struct Two { static void operator delete(void*); static void operator delete[](void*); };
+struct Both : One, Two { Both(int = 0); };
+class Takes { using S = One; protected: void operator delete[](void*); public: Takes(int = 0); };
+struct Sized { static void* operator new(size_t, size_t); static void operator delete(void*, size_t); Sized(int = 0); };
+template <class T> constexpr int asked() {
+    return requires { new T; } + requires { new T[2]; } * 2 + requires { new (Tag{1}) T; } * 4 + requires (T* p) { delete p; } * 8 + requires (T* p) { delete[] p; } * 16 +
+           requires (T (*p)[2]) { delete p; } * 32 + requires { ::delete ::new T; } * 64 + requires { new T[2]{1, 2}; } * 128 + requires { new (sizeof(T)) T; } * 256;
+}
+template <class T> constexpr int quiet() { return noexcept(delete static_cast<T*>(nullptr)) + noexcept(T::operator delete(nullptr)) * 2; }
+int c_placed() { return asked<Placed>(); }
+int c_deleted() { return asked<Deleted>() * 10 + quiet<Deleted>(); }
+int c_hidden() { return asked<Hidden>() * 10 + quiet<Hidden>(); }
+int c_both() { return asked<Both>() * 10; }
+int c_takes() { return asked<Takes>(); }
+int c_sized() { return asked<Sized>(); }
+int c_one() { return quiet<One>(); }
+int c_two() { return quiet<Two>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_placed());
+    h = h * 31 + static_cast<unsigned>(c_deleted());
+    h = h * 31 + static_cast<unsigned>(c_hidden());
+    h = h * 31 + static_cast<unsigned>(c_both());
+    h = h * 31 + static_cast<unsigned>(c_takes());
+    h = h * 31 + static_cast<unsigned>(c_sized());
+    h = h * 31 + static_cast<unsigned>(c_one());
+    h = h * 31 + static_cast<unsigned>(c_two());
+    return static_cast<int>(h & 0x7fffffff);
+}

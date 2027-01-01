@@ -108,6 +108,7 @@ HOST_DIFFERENCES = {
     "virtual_bases_are_ended_when_a_constructor_throws": "catching needs the Windows runtime",
     "new_and_delete_told_the_alignment": "catching needs the Windows runtime",
     "objects_by_value_given_to_a_placement_delete": "catching needs the Windows runtime",
+    "operator_delete_after_a_throw": "catching needs the Windows runtime",
     "arrays_and_calls_by_the_programs_own_operator_new": "catching needs the Windows runtime",
     "lambda_call_in_try_may_throw": "catching needs the Windows runtime",
     "a_throwing_arm_beside_a_class_object_or_in_parentheses": "catching needs the Windows runtime",

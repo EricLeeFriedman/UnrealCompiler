@@ -224,7 +224,7 @@ L3:
   %t14 = getelementptr inbounds ptr, ptr %t13, i64 0
   %t15 = load ptr, ptr %t14, align 8
   %t16 = call ptr %t15(ptr %t11, i32 0)
-  call void @"??3@YAXPEAX@Z"(ptr %t16)
+  call void @"??3@YAXPEAX_K@Z"(ptr %t16, i64 16)
   br label %L4
 L4:
   %t17 = call noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64 32)
@@ -758,8 +758,6 @@ L1:
 $"??1Virtual@@UEAA@XZ" = comdat any
 
 declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
-
-declare dso_local void @"??3@YAXPEAX@Z"(ptr)
 
 declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 

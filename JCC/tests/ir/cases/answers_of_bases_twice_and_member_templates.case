@@ -74,8 +74,53 @@ using A = int(int); using B = int(); using C = int(int) noexcept; using D = long
 W(u1,A,B) W(u2,A,A) W(u3,A,C) W(u4,A,D) W(u5,E3,E4) W(u6,E3,E3) W(u7,E3,long) W(u8,A,int) W(u9,A,void*) W(u10,int,long) W(u11,C,A) W(u12,const int,int) W(u13,E3,const E3)
 #undef W
 }
+namespace braces {
+struct E0 {}; struct C0 { }; struct C1 : protected C0 { }; struct C3 : C0 {}; struct C4 : private C0 { int x; }; struct M { int a; }; struct M1 : M {}; struct M2 : protected M {}; struct Mm { M m; }; struct Two : C0, C3 {}; struct D5 : C0 { int operator()(int); };
+template <class T> T&& val() noexcept;
+template <class T, class U> constexpr int a1 = [] { if constexpr (requires (U&& b) { requires noexcept(T{b}); }) return 2; else if constexpr (requires (U&& b) { T{b}; }) return 1; else return 0; }();
+template <class T, class U> constexpr int a2 = [] { if constexpr (requires { requires noexcept(T{val<U>()}); }) return 2; else if constexpr (requires { T{val<U>()}; }) return 1; else return 0; }();
+template <class T, class U> constexpr int a3 = requires (U&& b) { T(b); } | requires (U&& b) { static_cast<T>(b); } * 2 | requires (U&& b, void f(T)) { f({b}); } * 4 | requires (U&& b) { new T{b}; } * 8;
+template <class T, class U> constexpr int a4 = requires (U&& b) { T{b}; } ;
+#define W(N,T,U) int N() { return a1<T,U> + a2<T,U>*4 + a3<T,U>*16; }
+#define V(N,T,U) int N() { return a1<T,U> + a2<T,U>*4; }
+W(u1,C0,C3) W(u2,C0,C1) W(u3,C0,C4) W(u4,M,M1) W(u5,M,M2) W(u6,Mm,M1) W(u7,Mm,M2) W(u8,C0,Two) W(u9,C0,C0) W(u10,C0,const C3) W(u11,M,const M1&) W(u12,C0,D5)
+V(u21,C0&&,C3) V(u22,C0&&,C1) V(u23,C0&&,C4) V(u24,const C0&,C1) V(u25,C0&,C1&) V(u26,C0&,C3&) V(u27,M&&,M2) V(u28,M&&,M1) V(u29,const M&,M1) V(u30,const M&,M2) V(u31,C0&&,C3&) V(u32,C0&&,C1&) V(u33,Mm&&,M1) V(u34,C0&&,const C1&) V(u35,C0&&,C0&)
+#undef W
+#undef V
+}
+namespace conditions {
+template <class T> constexpr bool small = sizeof(T) < 4; struct N { int v; constexpr N(double) : v(1) {} constexpr operator bool() const { return 1; } }; struct Nn { int v; Nn(double); }; 
+struct C1 { int v; explicit constexpr C1(double) : v(20) {} template <class T> explicit(noexcept(T()) && small<T>) constexpr C1(T) : v(40) {} constexpr C1(unsigned) : v(50) {} };
+struct C2 { template <class T> explicit(noexcept(T())) C2(T); }; struct C3 { template <class T> explicit(sizeof(typename T::x) == 1) C3(T); C3(...); };
+template <class T, class U> constexpr int w = __is_constructible(T,U) | __is_constructible(T,const U&)*2 | __is_convertible_to(U,T)*4 | __is_nothrow_constructible(T,U)*8 | requires(U u) { T(u); } * 16 | requires(U u, void f(T)) { f(u); } * 32;
+#define W(N,T,U) int N() { return w<T,U>; }
+W(u1,C1,N) W(u2,C2,N) W(u3,C2,Nn) W(u4,C3,N) W(u5,C2,int) W(u6,C1,char)
+template <class T, class U> constexpr int q = requires(const U& u) { T(u); } | requires(const U& u, void (*f)(T)) { f(u); } * 2; int u7() { return q<C1,N> + 8 * q<C2,N> + 64 * q<C2,Nn>; }
+#undef W
+}
+namespace captures {
+int may(); int one() noexcept; template <class T> T& ref() noexcept; 
+struct L1 { L1(int) noexcept; L1(const L1&) noexcept(false); L1(L1&&) ; }; struct L2 { L2(int) noexcept; L2(const L2&) noexcept; }; struct L4 { L4(int) noexcept; L4(const L4&); L4(L4&&) noexcept;}; struct L5 { L5(int) noexcept; L5(const L5&) noexcept; L5(L5&&);};
+#define ALL(X) X(0,([x(L1(1))]() noexcept { return 1; }())) X(1,([x(L1(1))]{})) X(2,([x = L1(1)]{})) X(3,([x{L1(1)}]{})) X(4,([x(L4(1))]{})) X(5,([x(L5(1))]{})) X(6,([x = L5(1)]{})) X(7, ([x{L5(1)}]{})) X(8,([x(ref<L5>())]{})) X(9,([x(static_cast<L5&&>(ref<L5>()))]{})) X(10,([x(L1{1})]{})) X(11, ([x((L1(1)))]{})) X(12,([x = (L1(1))]{})) X(13,([x(ref<L4>())]{})) X(14,([x{ref<L5>()}]{}))  
+#define D(N,E) template <class C> constexpr bool l##N = noexcept E;
+#define D(N,E) template <class C> constexpr bool l##N = noexcept E;
+
+ALL(D)
+
+#define V(N,E) | l##N<int> << N
+#define P(N,E) | noexcept E << N
+#define T2(N,E) | noexcept E << N
+int u1() { return 0  ALL(V) ; }
+int u2() { return 0 ALL(P); }
+template <class T> int ft() { return 0 ALL(P); } int u3() { return ft<int>(); }
+#undef ALL
+#undef D
+#undef V
+#undef P
+#undef T2
+}
 int run() {
-    int (*const all[])() = {bases::u10, bases::u11, bases::u12, bases::u13, bases::u14, bases::u16, bases::u20, bases::u21, bases::u22, bases::u23, bases::u24, bases::u25, bases::u30, bases::u40, bases::u41, bases::u42, bases::u43, bases::u44, bases::u45, bases::u46, members::u1, members::u2, members::u3, members::u4, members::u5, members::u6, members::u7, members::u8, members::u9, members::u10, members::u40, members::u41, members::u42, members::u43, members::u44, members::u45, members::u46, members::u47, members::u48, members::u49, members::u50, members::u51, members::u52, members::u53, members::u54, members::u55, members::u56, members::u57, members::u58, members::u59, members::u60, members::u61, members::u62, members::u63, members::u64, members::u65, members::u66, members::u67, members::u68, members::u69, members::u70, members::u80, operands::u1, operands::u2, operands::u3, operands::u4, operands::u5, operands::u6, operands::u7, operands::u8, operands::u9, operands::u10, operands::u11, operands::u12, operands::u13};
+    int (*const all[])() = {bases::u10, bases::u11, bases::u12, bases::u13, bases::u14, bases::u16, bases::u20, bases::u21, bases::u22, bases::u23, bases::u24, bases::u25, bases::u30, bases::u40, bases::u41, bases::u42, bases::u43, bases::u44, bases::u45, bases::u46, members::u1, members::u2, members::u3, members::u4, members::u5, members::u6, members::u7, members::u8, members::u9, members::u10, members::u40, members::u41, members::u42, members::u43, members::u44, members::u45, members::u46, members::u47, members::u48, members::u49, members::u50, members::u51, members::u52, members::u53, members::u54, members::u55, members::u56, members::u57, members::u58, members::u59, members::u60, members::u61, members::u62, members::u63, members::u64, members::u65, members::u66, members::u67, members::u68, members::u69, members::u70, members::u80, operands::u1, operands::u2, operands::u3, operands::u4, operands::u5, operands::u6, operands::u7, operands::u8, operands::u9, operands::u10, operands::u11, operands::u12, operands::u13, braces::u1, braces::u2, braces::u3, braces::u4, braces::u5, braces::u6, braces::u7, braces::u8, braces::u9, braces::u10, braces::u11, braces::u12, braces::u21, braces::u22, braces::u23, braces::u24, braces::u25, braces::u26, braces::u27, braces::u28, braces::u29, braces::u30, braces::u31, braces::u32, braces::u33, braces::u34, braces::u35, conditions::u1, conditions::u2, conditions::u3, conditions::u4, conditions::u5, conditions::u6, conditions::u7, captures::u1, captures::u2, captures::u3};
     unsigned n = 0;
     for (int (*f)() : all) n = n * 31 + static_cast<unsigned>(f());
     return static_cast<int>(n & 0x7FFFFFFF);

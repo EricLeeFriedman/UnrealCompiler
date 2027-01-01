@@ -30142,6 +30142,7 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                                                  class_reaches_base(s, fc.a, fc.d, made.a, made.d, false, 0);
                             if (!similar && !derived)
                                 return !temporary ? 0 : object_made(t, canonical(s, c.a) & ~kQualMask, Form::Braces, held, depth);
+                            if (derived && base_hidden(t, fc, made)) return 0;
                             if (converts >= 0) return converts;
                         }
                     }
@@ -32771,7 +32772,11 @@ static int list_throws(Typer* t, QualType type, u32 list, u32 depth) {
         const PackUse* pack = items.pack[0] != 0 ? &items.packs[items.pack[0] - 1] : nullptr;
         const u32 before = pack != nullptr ? body_pack_begin(t, *pack, items.elements[0]) : 0;
         const Expr given = type_expr(t, items.nodes[0], 0);
-        const bool copied = !listed && given.type != 0 && (canonical(s, given.type) & ~kQualMask) == self;
+        const Type gc = given.type != 0 && !is_unresolved(s, given.type) ? canonical_type(s, given.type) : Type{};
+        // (An aggregate of an object of a class derived from it too, [dcl.init.list]/3.2.)
+        const bool copied = !listed && given.type != 0 &&
+                            ((canonical(s, given.type) & ~kQualMask) == self ||
+                             (gc.kind == TypeKind::Record && class_is_aggregate(s, self) && class_reaches_base(s, gc.a, gc.d, c.a, c.d, false, 0)));
         const int throws = copied ? one_throws(t, type, items.nodes[0], given) : 0;
         if (pack != nullptr) body_pack_end(t, *pack, before);
         if (copied) return throws;
@@ -38656,6 +38661,13 @@ static int capturing_throws(Typer* t, u32 node, QualType closure) {
         if (given.type == 0 || is_unresolved(s, given.type)) return -1;
         const bool object = !init_capture_by_reference(s, var) && canonical_type(s, given.type).kind != TypeKind::Array;
         const int one = object ? one_throws(t, canonical(s, given.type) & ~kQualMask, init, given) : expression_throws(t, init, 0);
+        // ("[x(f())]" in a template's instance: clang has the move from the value, which its code leaves out.)
+        if (object && in.kind == NodeKind::ParenInit && given.category == kPrvalue && canonical_type(s, given.type).kind == TypeKind::Record &&
+            t->env.inst != 0) {
+            Expr moved = given;
+            moved.category = kXvalue;
+            if (making_throws(s, moved, canonical(s, given.type) & ~kQualMask) == 1) return 1;
+        }
         if (one == 1) return 1;
         if (one < 0) result = -1;
     }

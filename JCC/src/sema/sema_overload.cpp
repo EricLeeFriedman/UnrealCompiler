@@ -338,7 +338,11 @@ int explicit_in(Sema* s, u32 fn, u32 inst) {
         Value v = {};
         Why why = Why::None;
         if (condition == nullptr || *condition == 0) return -1;
-        if (!eval_truth_node(s, *condition, Env{inst, fn}, &v, &why)) return why == Why::Substitution || never_constant_node(s, *condition, Env{inst, fn}) == kNeverConstant ? -2 : -1;
+        // (Of a template, what is ill-formed with its arguments in it is a failure to substitute them: "explicit(noexcept(T()))".)
+        if (inst != 0) ++s->judged_operands;
+        const bool told = eval_truth_node(s, *condition, Env{inst, fn}, &v, &why);
+        if (inst != 0) --s->judged_operands;
+        if (!told) return why == Why::Substitution || never_constant_node(s, *condition, Env{inst, fn}) == kNeverConstant ? -2 : -1;
         return v.bits != 0 ? 1 : 0;
     }
 }

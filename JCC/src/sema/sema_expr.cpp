@@ -44329,7 +44329,16 @@ static void check_constructor_named(Sema* s) {
     if (p->lang_c) return;
     u32 end = p->toks.count;
     for (u32 i = 0; i < p->diags.count; ++i) end = p->diags.data[i].tok < end ? p->diags.data[i].tok : end;
-    for (u32 t = checks_begin_tokens(s) + 1; t + 4 < end; ++t) {
+    for (u32 t = checks_begin_tokens(s) + 2; t + 4 < end; ++t) {
+        if (p->toks.data[t + 1].kind == Tok::RParen) {
+            // ("decltype(A) x;" of a class A: the operand is an expression, and A is none.)
+            if (p->toks.data[t - 1].kind != Tok::LParen || kw_at(s, t - 2) != Kw::decltype_ || tok_at(s, t).kind != Tok::Identifier) continue;
+            const u32 named = t < p->tok_ref.count ? p->tok_ref.data[t] : 0;
+            if (named == 0 || (p->decls.data[named].kind != DeclKind::Class && p->decls.data[named].kind != DeclKind::Enum && p->decls.data[named].kind != DeclKind::Typedef) ||
+                p->decls.data[named].name != tok_at(s, t).ident) continue;
+            sema_report(s, t, DiagSeverity::Error, DiagCode::TypeAsValue);
+            continue;
+        }
         if (p->toks.data[t + 1].kind != Tok::ColonColon) continue;  // (every token of the file comes here)
         if (!tok_is(s, t + 3, Tok::LParen) || tok_at(s, t).kind != Tok::Identifier || tok_at(s, t + 2).kind != Tok::Identifier || tok_at(s, t).ident != tok_at(s, t + 2).ident) continue;
         const u32 named = t < p->tok_ref.count ? p->tok_ref.data[t] : 0;

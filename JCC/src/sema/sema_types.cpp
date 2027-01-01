@@ -1792,6 +1792,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->moves_fine.init(&s->arena);
     s->virtual_asked.init(&s->arena, 16);
     s->looked_into.init(&s->arena, 64);
+    s->named_from.init(&s->arena, 64);
     s->never_values.init(&s->arena, 4);
     s->body_insts.init(&s->arena, 64);
     s->generic_calls.init(&s->arena);

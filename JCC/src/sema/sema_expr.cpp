@@ -17071,8 +17071,8 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             if (barred) t->invalid = invalid_before;
             judge_result(t, r, operands, count);
             judge_operands(t, t->op_tok, r, operands, count);
-            if (typed_for_code(t) && r.inst == 0 && !r.reversed && r.worst == 1 &&
-                s->p->decls.data[r.decl].kind == DeclKind::Function && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
+            if (typed_for_code(t) && !r.reversed && r.worst <= 2 && s->p->decls.data[r.decl].kind == DeclKind::Function &&
+                (r.inst != 0 || !(s->p->decls.data[r.decl].flags & kDeclTemplated))) {
                 const DeclSyntax* dx = syntax_or_null(s, r.decl);
                 if (dx != nullptr && (dx->extra & kSyntaxDeleted)) t->deleted_operator = true;
             }
@@ -43016,6 +43016,19 @@ static bool may_name_another_template(Sema* s, u32 tok) {
     return false;
 }
 
+// The first token of the name at `tok` with the namespaces that qualify it, "std::ranges::x" or "::x": 1 where something else does.
+static u32 namespaces_before(const Sema* s, u32 tok) {
+    const Parser* p = s->p;
+    while (tok > 2 && tok_is(s, tok - 1, Tok::ColonColon)) {
+        const u32 before = tok - 2;
+        if (tok_at(s, before).kind != Tok::Identifier || tok_at(s, before).reserved != 0) return tok - 1;
+        const u32 ref = p->tok_ref.data[before];
+        if (ref == 0 || p->decls.data[ref].kind != DeclKind::Namespace) return 1;
+        tok = before;
+    }
+    return tok;
+}
+
 static void check_template_argument_counts(Sema* s) {
     const Parser* p = s->p;
     if (p->lang_c) return;
@@ -43036,9 +43049,9 @@ static void check_template_argument_counts(Sema* s) {
         if (word.len > 1 && word.data[0] == '_' && word.data[1] == '_') continue;
         const u32 close = template_args_end(s, t + 1);
         // ("S<int>::v" of a class that has no v, which typing the expression does not say.)
-        // (Not where the name is qualified already, "B<A>::Inner<int>::foo": the qualifier is not read from here.)
+        // (Not where the name is qualified by a class, "B<A>::Inner<int>::foo": the qualifier is not read from here.)
         if (kind == DeclKind::ClassTemplate && close != 0 && close + 1 < end && tok_is(s, close + 1, Tok::ColonColon) && !error_reported_at(s, t) &&
-            !(t > 0 && (tok_is(s, t - 1, Tok::ColonColon) || kw_at(s, t - 1) == Kw::template_)) &&
+            !(t > 0 && ((tok_is(s, t - 1, Tok::ColonColon) && namespaces_before(s, t) == 1) || kw_at(s, t - 1) == Kw::template_)) &&
             !pp_in_system_header(p->pp, p->toks.data[t].loc)) {
             check_qualified_name(s, Env{}, t, false, true, false);
         }
@@ -46320,6 +46333,16 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         // ("W<S> w;" and "W<S> w(1);", not "= make()", which may construct nothing here.)
         if (canonical_type(s, type).kind == TypeKind::Record && !tok_is(s, p->decls.data[decl].tok + 1, Tok::Equal)) check_field_inits(s, decl, def, env);
     }
+    // ("typename C<T>::type": what C<T> asserts is told although nothing else is made of it.)
+    for (u32 i = 0; first.count != 0 && i < s->named_from.count; ++i) {
+        const Entity cls = s->named_from.data[i];
+        u32 def = 0;
+        u32 env = 0;
+        Why why = Why::None;
+        if ((s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)) || !class_defined(s, cls.decl, cls.inst) || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) continue;
+        const u32* head = first.find(def);
+        for (u32 at = head != nullptr ? *head : 0; at != 0; at = next[at - 1]) check_instance_assert(s, at - 1, Env{env, def});
+    }
     arena_reset_to(&s->scratch, mark);
 }
 
@@ -47005,8 +47028,12 @@ static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool v
     const u32 ref = p->tok_ref.data[tok];
     const DeclKind kind = ref != 0 ? p->decls.data[ref].kind : DeclKind::None;
     u32 at = tok + 1;
+    // ("typename std::C<T>::x" too.)
+    const u32 whole = tok_is(s, tok - 1, Tok::ColonColon) ? namespaces_before(s, tok) : tok;
+    const u32 start = whole != 1 ? whole : tok;
+    const bool after_typename = kw_at(s, start - 1) == Kw::typename_;
     // ("C<T>::x" without "typename" is a value, which typing the expression looks for.)
-    if (kind == DeclKind::ClassTemplate && tok_is(s, at, Tok::Less) && (values || kw_at(s, tok - 1) == Kw::typename_)) at = skip_template_args(s, at);
+    if (kind == DeclKind::ClassTemplate && tok_is(s, at, Tok::Less) && (values || after_typename)) at = skip_template_args(s, at);
     else if (kind != DeclKind::TemplateTypeParam && !((kind == DeclKind::Typedef || kind == DeclKind::Class) && decl_is_dependent(s, ref))) return tok;
     u32 looked_at = tok + 1;
     while (at != 0 && at < end && tok_is(s, at, Tok::ColonColon)) {
@@ -47020,12 +47047,12 @@ static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool v
         QualType type = 0;
         bool is_namespace = false;
         Why why = Why::None;
-        if (!read_qualifier(s, tok, at, env, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) break;
+        if (!read_qualifier(s, start, at, env, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) break;
         const Type c = canonical_type(s, type);
         // ("typename T::type" of an "int" or a pointer, in a use of the template, "T::X<0>" and "T::template X", and "T::value" in what a function does. Not of a value
         // in a declaration, which may be in a template we make and clang never does. Nor where members can be left out of a
         // template's explicit instantiation.)
-        if (c.kind != TypeKind::Enum && certainly_no_class(s, type) && (in_body || kw_at(s, tok - 1) == Kw::typename_ || tok_is(s, name + 1, Tok::Less) || name == at + 2) &&
+        if (c.kind != TypeKind::Enum && certainly_no_class(s, type) && (in_body || after_typename || tok_is(s, name + 1, Tok::Less) || name == at + 2) &&
             !may_leave_members_out(s) &&
             env.inst != 0 && !(s->insts.data[env.inst].flags & (kInstDependent | kInstRaw)) && !in_pack_expansion(s, name)) {
             sema_report(s, name, DiagSeverity::Error, DiagCode::QualifierHasNoMembers);
@@ -47037,6 +47064,7 @@ static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool v
             break;
         }
         if (!class_defined(s, c.a, c.d)) break;
+        if (c.d != 0) names_member_of(s, c.a, c.d);
         u32 found = 0;
         u32 found_inst = 0;
         const Found has = lookup_in_class(s, c.a, c.d, member.ident, &found, &found_inst, &why, 0);
@@ -47045,7 +47073,7 @@ static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool v
         at = name + 1;
         const DeclKind found_kind = p->decls.data[found].kind;
         // ("typename T::a" of what is no type.)
-        if (!no_types && kw_at(s, tok - 1) == Kw::typename_ && !tok_is(s, at, Tok::ColonColon) && (found_kind == DeclKind::Field || found_kind == DeclKind::Function || found_kind == DeclKind::Var || found_kind == DeclKind::Enumerator)) {
+        if (!no_types && after_typename && !tok_is(s, at, Tok::ColonColon) && (found_kind == DeclKind::Field || found_kind == DeclKind::Function || found_kind == DeclKind::Var || found_kind == DeclKind::Enumerator)) {
             sema_report(s, name, DiagSeverity::Error, DiagCode::UnknownTypeName);
         }
         if (tok_is(s, at, Tok::Less) && (found_kind == DeclKind::ClassTemplate || found_kind == DeclKind::AliasTemplate)) at = skip_template_args(s, at);
@@ -47071,7 +47099,7 @@ static void check_instance_names(Sema* s, Typer* t, u32 body) {
             if (kw == Kw::if_ && !tok_is(s, tok + 1, Tok::LParen)) tok = statement_after(s, tok, end) - 1;
             continue;
         }
-        if ((!tok_is(s, tok + 1, Tok::ColonColon) && !tok_is(s, tok + 1, Tok::Less)) || tok_is(s, tok - 1, Tok::ColonColon) || tok_is(s, tok - 1, Tok::Period) || tok_is(s, tok - 1, Tok::Arrow) || kw_at(s, tok - 1) == Kw::template_) continue;
+        if ((!tok_is(s, tok + 1, Tok::ColonColon) && !tok_is(s, tok + 1, Tok::Less)) || (tok_is(s, tok - 1, Tok::ColonColon) && namespaces_before(s, tok) == 1) || tok_is(s, tok - 1, Tok::Period) || tok_is(s, tok - 1, Tok::Arrow) || kw_at(s, tok - 1) == Kw::template_) continue;
         tok = check_qualified_name(s, t->env, tok, false, false, true);
     }
 }

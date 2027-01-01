@@ -1527,6 +1527,7 @@ Named read_name(Reader* r, bool* single_param) {
                         u32 found = 0;
                         u32 found_inst = 0;
                         Why why = Why::None;
+                        if (cls_inst != 0) names_member_of(s, cls, cls_inst);
                         switch (lookup_in_class(s, cls, cls_inst, ident, &found, &found_inst, &why, 0)) {
                             case Found::Yes:
                                 member = resolve_decl(s, found, found_inst, name_tok, less != 0);

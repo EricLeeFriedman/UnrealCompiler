@@ -15,9 +15,13 @@ import sys
 
 LIBRARIES = {
     "doctest": ("https://github.com/doctest/doctest.git", "d44d4f6e66232d716af82f00a063759e9d0e50d6"),
+    "entt": ("https://github.com/skypjack/entt.git", "ace774301958a876175cf65e6987f8c9a922788a"),
     "fmt": ("https://github.com/fmtlib/fmt.git", "efef5fd6748410bb0accd5b9816e6a689d95af0b"),
     "magic_enum": ("https://github.com/Neargye/magic_enum.git", "2f0985aa0d8815847b5c934540df22f76ac179b7"),
 }
+
+# What a library's tests are built with, fetched beside it.
+NEEDS = {"entt": ("googletest", "https://github.com/google/googletest.git", "52eb8108c5bdec04579160ae17225d66034bd723")}
 
 FLAGS = ["/nologo", "/EHsc", "/MD", "/bigobj", "/utf-8", "/w", "/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"]
 
@@ -32,6 +36,15 @@ def programs(library, root):
         flags = ["/std:c++20", "/DDOCTEST_CONFIG_COLORS_NONE", "/DDOCTEST_CONFIG_NO_POSIX_SIGNALS", "/DDOCTEST_CONFIG_NO_WINDOWS_SEH"]
         # (What threads print has no order.)
         return [("all_features", sources, [root, join("doctest", "parts")], flags, ["--no-version", "--no-skipped-summary", "-sfe=*concurrency.cpp"])]
+    if library == "entt":
+        gtest = os.path.join(os.path.dirname(root), "googletest")
+        main = [os.path.join(gtest, *part) for part in (("googletest", "src", "gtest-all.cc"), ("googlemock", "src", "gmock-all.cc"), ("googletest", "src", "gtest_main.cc"))]
+        includes = [join("src"), join("test")] + [os.path.join(gtest, *part) for part in (("googletest", "include"), ("googletest",), ("googlemock", "include"), ("googlemock",))]
+        # (Not registry, group and meta_type: functions of theirs are not generated yet.)
+        names = ["entity/view", "entity/storage", "entity/snapshot", "entity/organizer", "entity/sparse_set", "meta/meta_any", "meta/meta_container",
+                 "core/any", "core/hashed_string", "core/type_info", "core/tuple", "signal/dispatcher", "signal/sigh", "signal/delegate", "signal/emitter",
+                 "container/dense_map", "container/dense_set", "process/process", "resource/resource_cache", "locator/locator", "graph/flow"]
+        return [(name.replace("/", "-"), [join("test", "entt", *(name + ".cpp").split("/")), *main], includes, ["/std:c++20"], []) for name in names]
     if library == "fmt":
         main = [join("test", f) for f in ("test-main.cc", "gtest-extra.cc", "util.cc")]
         main += [join("test", "gtest", "gmock-gtest-all.cc"), join("src", "os.cc")]
@@ -66,8 +79,8 @@ def programs(library, root):
     raise ValueError(library)
 
 
-def fetch(library, cache):
-    url, commit = LIBRARIES[library]
+def fetch(library, cache, needed=None):
+    url, commit = needed or LIBRARIES[library]
     root = os.path.join(cache, library)
     if not os.path.isdir(os.path.join(root, ".git")):
         os.makedirs(root, exist_ok=True)
@@ -134,6 +147,8 @@ def main():
     details = []
     for library in [args.only] if args.only else sorted(LIBRARIES):
         root = fetch(library, cache)
+        if library in NEEDS:
+            fetch(NEEDS[library][0], cache, NEEDS[library][1:])
         for level in args.level or ["/Od", "/O2"]:
             out = os.path.join(cache, "out", library + level[1:])
             objects = {"ref": {}, "jcc": {}}

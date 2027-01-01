@@ -210,6 +210,8 @@ struct TArg {
     QualType type;
     u64 value;
 };
+// Whether the argument is the address of a function, a variable, a part of one or a data member: a pointer's value.
+inline bool address_arg(const TArg& in) { return in.reserved == kArgFunction || in.reserved == kArgMember || in.reserved == kArgVariable || in.reserved == kArgSubobject; }
 UC_ASSERT_PLAIN_DATA(TArg);
 
 const u16 kArgAutoType = 8;  // TArg::reserved2 of a number given to a parameter declared "auto": `type` is its type, and part of it

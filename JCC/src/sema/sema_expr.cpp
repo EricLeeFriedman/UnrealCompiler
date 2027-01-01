@@ -33196,8 +33196,9 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         }
         bool member_address = n.kind == NodeKind::Unary && n.op == static_cast<u16>(Tok::Amp) && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::Name;
         bool other = n.kind == NodeKind::Construct || n.kind == NodeKind::Binary || n.kind == NodeKind::Comma || n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast;
-        if (n.kind == NodeKind::Member && env.of != 0) {
-            // A member of an object, "decltype(std::declval<FV>().Value)": the member's declared type.
+        if (n.kind == NodeKind::Member) {
+            // A member of an object, "decltype(std::declval<FV>().Value)": the member's declared type, never a reference to it. (Also where
+            // what is around is not told, as by a check that reads the names of a file one after another.)
             Typer t = {};
             t.s = s;
             t.env = env;

@@ -12599,10 +12599,10 @@ void check_template_parameters(Sema* s, u32 decl) {
             return;
         }
         after_default = after_default || here || before;
-        // ("template <std::string_view S>": of a class written out, not one the template's own parameters make.)
+        // ("template <std::string_view S>": of a class written out, not one the template's own parameters make; an array is a pointer.)
         if (param.kind == DeclKind::TemplateValueParam) {
             const QualType of = decl_type_written(s, params[i]);
-            if (of != 0 && !is_unresolved(s, of) && certainly_not_structural(s, of, 0)) sema_report(s, param.tok, DiagSeverity::Error, DiagCode::ParameterNotStructural);
+            if (of != 0 && !is_unresolved(s, of) && canonical_type(s, of).kind == TypeKind::Record && certainly_not_structural(s, of, 0)) sema_report(s, param.tok, DiagSeverity::Error, DiagCode::ParameterNotStructural);
         }
     }
 }

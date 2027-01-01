@@ -16,3 +16,5 @@ struct N {};
 enum E { first = N{} };  // error
 struct Num { constexpr operator int() const { return 2; } };
 enum F { second = Num{} };
+template <P v[3]> struct Pointer {};
+template <P& v, const P* w> struct Names {};

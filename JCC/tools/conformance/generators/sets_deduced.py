@@ -133,6 +133,10 @@ class Maker:
                 if r.random() < .1:
                     args.append(r.choice(GIVEN))
                 given = r.choice([''] * 7 + ['<int>', '<void (*)(int)>', '<int, char>'])
+                # (Clang takes no "&f<char>" for the "void (*)(P...)" of a template whose pack P is told in part, though it takes "&f"
+                # and a function that is none of a template: no rule, and left out.)
+                if any('<' in a and not a.endswith('{}') for a in args):
+                    given = ''
                 calls.append(f'{name}{given}({", ".join(args)})')
         out.append('struct W { ' + '\n  '.join(takers) + ' };')
         lines = []

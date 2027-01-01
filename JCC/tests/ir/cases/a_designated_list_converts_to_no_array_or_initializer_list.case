@@ -1,0 +1,22 @@
+// A list that names members makes no array and no std::initializer_list.
+namespace std { template <class T> class initializer_list { const T* b; decltype(sizeof 0) n; public: constexpr decltype(sizeof 0) size() const { return n; } constexpr const T* begin() const { return b; } constexpr const T* end() const { return b + n; } }; }
+struct S { int v; }; struct Ag { int a; double b; }; struct ToInt { operator int() const; }; enum class C { c0 }; template <class T> struct W { T w; }; struct Mem { int m(int); int o(int); int o(char) const; int field; }; int fi(int); template <class T> T ft(T);
+struct All { static int i; static double d; static long l; static const int ci; static constexpr int zero = 0; static int (*pf)(int); static int ai[3]; static const S* p; static S s; static W<S> ws; };
+template <class T> const T& cst(T&);
+#define Q(n, ...) template <class Z> constexpr int k##n = requires { __VA_ARGS__; }; int u_##n() { return k##n<All>; }
+int a(std::initializer_list<int>); int b(ToInt); template <class T> int c(std::initializer_list<T>); int d(C); template <class T> int e(T Mem::*, const T&); int f(S* const&); template <class T> int g(W<T>); template <class T> int h(const W<T>&, int); int i(const Ag&, ...); 
+Q(0, a({.b = Z::d})) Q(1, b({.b = Z::d})) Q(2, c({.b = Z::d})) Q(3, d({.b = Z::d})) Q(4, f({.b = Z::d})) Q(5, g({.b = Z::d})) Q(6, i({.b = Z::d})) Q(7, i({.b = Z::d}, 1)) Q(8, e(&Mem::field, {.b = Z::d}))
+template <class T, int N> int j(int (*)(T), const T (&)[N]); template <class T, int N> int j1(T, const T (&)[N]); template <class T> int j2(T, std::initializer_list<T>); template <class T, int N, class... P> int j3(int (*)(T), const T (&)[N], P...); template <class T> int j4(T, const T (&)[2]);
+Q(9, j(fi, {'a', Z::l})) Q(10, j1(Z::i, {'a', 1L})) Q(11, j2(Z::i, {'a', 1L})) Q(12, j3(fi, {'a', Z::l}, 1)) Q(13, j1(Z::i, {1, 2})) Q(14, j1(Z::i, {1L, 2L})) Q(15, j4(Z::i, {1, 2L})) Q(16, j1(Z::i, {1L, 2}))
+int v(void*); int vc(const void*); int vb(void*); template <class T> int vt(void*, T); int vr(void* const&);
+Q(17, v(&ft<decltype(Z::i)>)) Q(18, vt(&ft<int>, Z::i)) Q(19, vt(&fi, Z::i)) Q(20, v(Z::pf)) Q(21, vt(ft<int>, Z::i)) Q(22, v(static_cast<int (*)(int)>(&ft<decltype(Z::i)>))) Q(23, vr(Z::pf)) int w(bool); int w1(...); Q(24, w(&ft<decltype(Z::i)>)) Q(25, w1(&ft<decltype(Z::i)>))
+template <class T> int x(T (Mem::*)(int), void* const&); template <class T> int x1(T (Mem::*)(int), void*); template <class T> int x2(T (Mem::*)(int), int); int x3(void* const&); template <class T> int x4(T (Mem::*)(int)); int y(S); template <class T> int x5(T, void* const&);
+Q(26, x(&Mem::o, Z::zero)) Q(27, x1(&Mem::o, Z::zero)) Q(28, x2(&Mem::o, Z::zero)) Q(29, x3(Z::zero)) Q(30, x4(&Mem::o), Z::i) Q(31, x(&Mem::m, Z::zero)) Q(32, x5(Z::i, Z::zero)) Q(33, x(&Mem::m, nullptr), Z::i) Q(34, x(&Mem::o, 0), Z::i)
+template <class T> int z(T (Mem::*)(int), T); template <class T, int N> char z(const S* const&, const T (&)[N]); Q(35, z({}, Z::ai)) template <class T> int z1(T*, T); template <class T, int N> char z1(const S*, const T (&)[N]); Q(36, z1({}, Z::ai)) 
+template <class T, class... P> int q(const W<T>&, P...); char q(auto&, auto*, auto*); Q(37, q(cst(Z::ws), Z::ai, Z::ai)) template <class T, class... P> int q1(const W<T>&, P...); template <class T, class U, class V> char q1(T&, U*, V*); Q(38, q1(cst(Z::ws), Z::ai, Z::ai)) template <class T, class U> int q2(const W<T>&, U); template <class T, class U> char q2(T&, U*); Q(39, q2(cst(Z::ws), Z::ai)) template <class T, class... P> int q3(const W<T>&, P...); template <class T, class U> char q3(T&, U*); Q(40, q3(cst(Z::ws), Z::ai)) 
+template <class T> concept Ptr = sizeof(T) == 4; template <class T, class... P> int q4(const W<T>&, P...); template <class T, Ptr U> char q4(T&, U*); Q(41, q4(cst(Z::ws), Z::ai)) template <class T, Ptr... P> int q5(const W<T>&, P*...); template <class T, class U> char q5(T&, U*); Q(42, q5(cst(Z::ws), Z::ai)) template <class T, Ptr... P> int q6(const W<T>&, P...); template <class T, class U> char q6(T&, U*); Q(43, q6(cst(Z::ws), Z::i)) 
+template <class U> int r(U (Mem::*)(int), const U&); template <class T> char r(T&&, T&&); Q(44, r({}, [](int) { return Z::i; })) template <class T> char r1(T&&, T&&); Q(45, r1({}, [](int) { return Z::i; })) template <class T> int r2(T*, const T&); template <class T> char r2(T&&, T&&); Q(46, r2({}, Z::move(1)))
+int run() {
+    unsigned h = 0;
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -1,0 +1,19 @@
+// Default arguments of parameters of a concept that come before a pack.
+template <class T, class U> concept Same = __is_same(T, U); template <class T> concept Int = __is_integral(T);
+template <class T, class U = T, class... V> concept A2 = Int<T> && Same<T, U>; template <class T, class U = T, class... V> concept B2 = A2<T, U> && sizeof(T) == 4;
+template <class T, class U = T, class... V> concept C2 = sizeof...(V) == 0 && Same<T, U>; 
+template <A2 T> int f(T) { return 1; } template <class T> requires A2<T> int g(T) { return 1; } template <C2 T> int h(T) { return 1; }
+int c_0() { return f(1); } int c_1() { return g(1); } int c_2() { return A2<int>; } int c_3() { return B2<int>; } int c_4() { return h(1); } int c_5() { return C2<int, int, int>; } int c_6() { return C2<int>; }
+template <class T, class U = T, class... V> struct X { static constexpr int n = sizeof...(V) + sizeof(U); }; int c_7() { return X<int>::n + X<int, char>::n + X<int, char, int>::n; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    return static_cast<int>(h & 0x7fffffff);
+}

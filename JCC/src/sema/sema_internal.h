@@ -2045,6 +2045,8 @@ bool similar_types(Sema* s, QualType a, QualType b);
 bool param_expands_pack(Sema* s, QualType t);  // type_expands_pack
 // Whether `value` converts implicitly to type `to`: 1, 0, or -1 if that is not judged.
 int expr_converts(Sema* s, const Expr& value, QualType to);
+// Whether a function template's parameter of type `param` surely does not take `arg`, without deducing.
+bool template_param_rejects(Sema* s, QualType param, const Expr& arg);
 // Which conversion of `value` is the better one, [over.ics.rank]: 1 to type `a`, -1 to type `b`, 0 neither or not judged.
 int expr_conversion_order(Sema* s, const Expr& value, QualType a, QualType b);
 // A function that a call of an object of a class derived from lambdas may mean, the arguments of one call converting to its parameters.

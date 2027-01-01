@@ -1,0 +1,19 @@
+// Lambdas, generic ones too, given to pointers to functions that do not throw; lists of lists for closures.
+template <int N> struct RR { char c[N]; }; struct S { int v; }; struct D : S { int d; }; enum En { e0 }; template <class T> struct W { T w; }; template <class T> struct Id { using type = T; }; typedef int Fn(int); typedef void Vn(int) noexcept; typedef void Vf(int); typedef int In(int) noexcept;
+struct All { static S s; static D d; static const D cd; static En e; static int i; }; inline constexpr auto lam = [](int x) { return x; }; inline constexpr auto gen = [](auto x) { return x; }; inline constexpr auto genv = [](auto x) { }; inline constexpr auto genn = [](auto x) noexcept { return x; }; inline constexpr auto lamn = [](int x) noexcept { return x; }; int fi(int); void fn(int) noexcept;
+using L = decltype(lam);
+template <class Q> struct F {
+ static RR<1> a(L&&); static RR<1> b(const L&); static RR<1> c(const W<const D&>&); static RR<1> d(W<D&>); static RR<1> e(Fn&&); static RR<1> f(Fn&); static RR<1> g(Fn* const&); static RR<1> h(Fn&&); static RR<2> h(...); static RR<1> k(W<const S&>); static RR<1> m(W<const int&>); static RR<1> n(W<D>);
+ template <class T> static RR<1> i(const T&&, T*); template <class T> static RR<1> j(T&&, T*); template <class T> static RR<1> l(T*, T&);  template <class T> static RR<1> o(T*, const T&);
+ static RR<1> p(Vn*); static RR<1> q(Vf*); static RR<1> r(In*); static RR<1> t(Fn*); template <class T> static RR<1> u(T, typename Id<T>::type); static RR<2> u(...); static RR<1> v(Vn*); static RR<2> v(...); static RR<1> w(In*); static RR<2> w(...); static RR<1> x(Vf*); static RR<2> x(...);
+ template <class T> static RR<1> y(T&&, S* const&, const W<T>&); template <class T> static RR<1> z(T&&, const W<T>&);
+};
+#define A(N, ...) template <class Z> constexpr int k##N() { if constexpr (requires { __VA_ARGS__; }) return sizeof(__VA_ARGS__); else return 0; } int u_##N() { return k##N<All>(); }
+A(0, F<Z>::a({{1, 2}})) A(1, F<Z>::a({{}})) A(2, F<Z>::a({{1}})) A(3, F<Z>::b({{{}}})) A(4, F<Z>::a({{lam}})) A(5, F<Z>::c({Z::e})) A(6, F<Z>::c({Z::s})) A(7, F<Z>::c({Z::d})) A(8, F<Z>::d({Z::d})) A(9, F<Z>::d({Z::cd})) A(10, F<Z>::k({Z::e})) A(11, F<Z>::k({Z::i})) A(12, F<Z>::k({Z::d})) A(13, F<Z>::m({1.5f})) A(14, F<Z>::m({Z::e})) A(15, F<Z>::m({Z::s})) A(16, F<Z>::n({Z::e})) A(17, F<Z>::n({Z::s}))
+A(20, F<Z>::e({})) A(21, F<Z>::f({})) A(22, F<Z>::g({})) A(23, F<Z>::h({})) A(24, F<Z>::i({}, fi)) A(25, F<Z>::j({}, fi)) A(26, F<Z>::l(fi, {})) A(27, F<Z>::o(fi, {})) A(28, F<Z>::e({1})) A(29, F<Z>::e({fi}))
+A(30, F<Z>::p(gen)) A(31, F<Z>::p(genv)) A(32, F<Z>::q(gen)) A(33, F<Z>::q(genv)) A(34, F<Z>::r(gen)) A(35, F<Z>::r(genn)) A(36, F<Z>::t(gen)) A(37, F<Z>::t(genn)) A(38, F<Z>::p(genn)) A(39, F<Z>::u(fn, gen)) A(40, F<Z>::v(gen)) A(41, F<Z>::v(genv)) A(42, F<Z>::w(gen)) A(43, F<Z>::w(genn)) A(44, F<Z>::x(gen)) A(45, F<Z>::x(genn)) A(46, F<Z>::v(lam)) A(47, F<Z>::w(lam)) A(48, F<Z>::w(lamn)) A(49, F<Z>::u(fi, gen)) A(50, F<Z>::u(fn, genv))
+A(60, F<Z>::y(Z::cd, {}, {Z::e})) A(61, F<Z>::z(Z::cd, {Z::e})) A(62, F<Z>::z(Z::cd, {Z::d})) A(63, F<Z>::z(Z::cd, {Z::s})) A(64, F<Z>::z(1, {Z::e})) A(65, F<Z>::z(Z::s, {Z::cd})) A(66, F<Z>::z(Z::s, {Z::d}))
+int run() {
+    unsigned h = 0;
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -1,0 +1,23 @@
+// Two templates that each have a constrained pack or a fold in their clause: never ordered.
+template <int N> struct Z_ { char c[N]; }; typedef Z_<1> Z1; typedef Z_<2> Z2;
+template <class T, class U> constexpr bool same = false; template <class T> constexpr bool same<T, T> = true;
+template <class T> concept IS = sizeof(T) <= 4; template <class T> concept Int = same<T, int>; template <class T> concept IntS = Int<T> && IS<T>; template <class T> concept IorS = Int<T> || IS<T>; template <class T, class U> concept Not = !same<T, U>;
+struct All { static int i; static int* pi; };
+#define R(n, ...) template <class Z> constexpr int k##n() { if constexpr (requires { __VA_ARGS__; }) return sizeof(__VA_ARGS__); else return 0; } int u_##n() { return k##n<All>(); }
+template <class Z> struct F {
+ template <class T, Int... P> static Z1 a0(T, P...); template <IS T, Int... P> static Z2 a0(T, P...);
+ template <class T, class... P> static Z1 a1(T, P...); template <IS T, Int... P> static Z2 a1(T, P...);
+ template <IS T, class... P> static Z1 a2(T, P...); template <class T, Int... P> static Z2 a2(T, P...);
+ template <IS T, class... P> static Z1 a3(T, P...); template <IS T, Int... P> static Z2 a3(T, P...);
+ template <IS T, class... P> static Z1 a4(T, P...); template <IntS T, Int... P> static Z2 a4(T, P...);
+ template <class... P> requires (Int<P> && ...) static Z1 a5(P...); template <class... P> requires (Int<P> && ...) && (sizeof...(P) < 9) static Z2 a5(P...);
+ template <class T, Int... P> static Z1 a6(T, P...); template <class T, Int... P> requires IS<T> static Z2 a6(T, P...);
+ template <class... P> requires (Int<P> && ...) static Z1 a7(P...); template <class... P> requires (IntS<P> && ...) static Z2 a7(P...);
+ template <Not<char>... P> static Z1 a8(P...); template <Not<char>... P> requires (sizeof...(P) < 9) static Z2 a8(P...);
+};
+template <Int... P> Z1 f0(P...); template <IntS... P> Z2 f0(P...); template <class T, Int... P> Z1 f1(T, P...); template <IS T, Int... P> Z2 f1(T, P...); Z1 f2(Int auto...); Z2 f2(IntS auto...);
+R(0, F<Z>::a0(1, 2)) R(1, F<Z>::a0(1)) R(2, F<Z>::a1(1, 2)) R(3, F<Z>::a1(1)) R(4, F<Z>::a2(1, 2)) R(5, F<Z>::a3(1, 2)) R(6, F<Z>::a4(1, 2)) R(7, F<Z>::a5(1, 2)) R(8, F<Z>::a6(1, 2)) R(9, F<Z>::a7(1, 2)) R(10, F<Z>::a8(1, 2)) R(11, f0(Z::i)) R(12, f1(Z::i, 1)) R(13, f2(Z::i))
+int run() {
+    unsigned h = 0;
+    return static_cast<int>(h & 0x7fffffff);
+}

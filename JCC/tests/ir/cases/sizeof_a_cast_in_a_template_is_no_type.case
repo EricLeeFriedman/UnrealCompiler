@@ -1,0 +1,20 @@
+// sizeof(int(Q::x)) is the size of a value where Q::x is no type.
+struct Z { static constexpr int zero = 0; using T = int; static int f(int); }; using I = int; template <class T> struct W { using t = T; static constexpr int n = 5; };
+template <class Q> int a() { return sizeof(I(Q::zero)) + sizeof(char(W<Q>::n)); } int c_0() { return a<Z>(); } 
+template <class Q> int c() { return sizeof(I(*)(typename Q::T)) + sizeof(int(*)(typename Q::T)); } int c_2() { return c<Z>(); } 
+template <class Q> int d() { return (int)(Q::zero) + (I(Q::zero)) + noexcept((I(Q::zero))); } int c_3() { return d<Z>(); } 
+template <class Q> int e() { return sizeof((char(Q::zero))) + sizeof(I(Q::zero) + 1ll) + alignof(W<int(typename Q::T)>) + W<W<int(typename Q::T)>>::n; } int c_4() { return e<Z>(); } 
+template <class Q> int f() { int k = (I(Q::zero)) + 3; return k + (I(Q::f(3)), 4); } int Z::f(int i) { return i; } int c_5() { return f<Z>(); }
+template <class Q> int g() { return sizeof(I(Q::f(Q::zero))) + sizeof(typename Q::T(Q::zero)) + sizeof(decltype(Q::zero)(Q::zero)); } int c_6() { return g<Z>(); }
+template <class Q> struct H { static constexpr int n = 3; int m() { return sizeof(char(H::n)) + sizeof(char(H<Q*>::n)) ; } int k(){ return  sizeof(char(H<Q>::n)) ; } }; int c_7() { return H<int>().m() + H<int>().k(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    return static_cast<int>(h & 0x7fffffff);
+}

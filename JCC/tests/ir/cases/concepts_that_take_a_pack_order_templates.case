@@ -1,0 +1,26 @@
+// Concepts with a parameter pack in the ordering of templates.
+template <class T> concept Int = __is_integral(T); template <class T> concept Sm = Int<T> && sizeof(T) == 1; template <class... T> concept AI = (Int<T> && ...); template <class... T> concept AS = AI<T...> && (Sm<T> && ...); template <class... T> concept One = sizeof...(T) == 1; template <class... T> concept AT = (__is_integral(T) && ...); template <class... T> concept AU = AT<T...> && One<T...>;
+template <int N> struct R { char c[N]; };
+template <class Q> struct F { 
+ template <class... P> requires AI<P...> static R<1> a(P...); template <class... P> requires AI<P...> && One<P...> static R<2> a(P...);
+ template <class... P> requires AI<P...> static R<1> b(P...); template <class... P> requires AS<P...> static R<2> b(P...);
+ template <class... P> requires AT<P...> static R<1> c(P...); template <class... P> requires AU<P...> static R<2> c(P...);
+ template <class... P> requires One<P...> static R<1> d(P...); template <class... P> requires One<P...> && (Int<P> && ...) static R<2> d(P...);
+ template <class... P> requires AI<P...> static R<1> e(P...); template <class... P> requires (Int<P> && ...) static R<2> e(P...);
+ template <class... P> requires ((sizeof(P) == 1) && ...) static R<1> f(P...); template <class... P> requires ((sizeof(P) == 1) && ...) && One<P...> static R<2> f(P...);
+ template <class T> requires Int<T> static R<1> g(T); template <class T> requires Int<T> && AI<T, T> static R<2> g(T);
+ template <class T> requires AI<T> static R<1> h(T); template <class T> requires AS<T> static R<2> h(T);
+ template <class T> requires AI<T> static R<1> i(T); template <class T> requires Int<T> static R<2> i(T);
+ template <class T> requires AT<T> static R<1> j(T); template <class T> requires AU<T> static R<2> j(T);
+ template <class... P> requires (bool(sizeof...(P)) && ... && Int<P>) static R<1> k(P...); template <class... P> static R<2> k(P...);
+ template <class... P> requires Int<decltype((P() + ...))> static R<1> l(P...); template <class... P> requires Sm<decltype((P() + ...))> static R<2> l(P...);
+ template <class... P> requires AI<Q, P...> static R<1> m(P...); template <class... P> requires AS<Q, P...> static R<2> m(P...);
+ template <class... P> requires AI<Q> static R<1> n(P...); template <class... P> requires AS<Q> static R<2> n(P...);
+ template <class T, class... P> requires AI<T> static R<1> o(T, P...); template <class T, class... P> requires AS<T> && AI<P...> static R<2> o(T, P...);
+};
+#define A(N, ...) template <class Q> constexpr int k##N() { if constexpr (requires { F<Q>::__VA_ARGS__; }) return sizeof(F<Q>::__VA_ARGS__); else return 0; } int u_##N() { return k##N<char>(); }
+A(0, a('a')) A(1, b('a')) A(2, c('a')) A(3, d('a')) A(4, e('a')) A(5, f('a')) A(6, g('a')) A(7, h('a')) A(8, i('a')) A(9, j('a')) A(10, k('a')) A(11, l('a')) A(12, m('a')) A(13, n('a')) A(14, o('a')) A(15, o('a', 'b')) A(16, b('a', 'b')) A(17, b())
+int run() {
+    unsigned h = 0;
+    return static_cast<int>(h & 0x7fffffff);
+}

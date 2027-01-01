@@ -2257,13 +2257,13 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
     u32 count = template_params(s, decl, params, 64);
     bool ends_in_pack = count != 0 && (p->decls.data[params[count - 1]].flags & kDeclPack);
     u32 fixed = ends_in_pack ? count - 1 : count;
-    if (ends_in_pack ? arg_count < fixed : count < arg_count) return fail(e, Why::Constraint);
+    if (!ends_in_pack && count < arg_count) return fail(e, Why::Constraint);
     TArg filled[64] = {};
-    if (!ends_in_pack && arg_count < count) {
+    if (arg_count < fixed) {
         // "C<T>" of "template <class T, class Cat = P> concept C": the defaults for the rest,
         // each read with the arguments before it.
         for (u32 i = 0; i < arg_count; ++i) filled[i] = args[i];
-        for (u32 i = arg_count; i < count; ++i) {
+        for (u32 i = arg_count; i < fixed; ++i) {
             u32 param = params[i];
             const Decl& pd = p->decls.data[param];
             Env env = {function_template_inst(s, decl, 0, filled, i), param};
@@ -2290,7 +2290,7 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
             }
         }
         args = filled;
-        arg_count = count;
+        arg_count = fixed;
     }
     for (u32 i = 0; i < fixed; ++i) {
         if (p->decls.data[params[i]].flags & kDeclPack) return fail(e, Why::Constraint);
@@ -19976,6 +19976,13 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 }
                 *out = make_value(of.width / 8, 64, true);
                 return true;
+            }
+            if (type != 0 && named.kind == NodeKind::Construct && e->env.inst != 0 && !s->p->lang_c && !is_unresolved(s, type) &&
+                canonical_type(s, type).kind != TypeKind::Builtin) {
+                // ("sizeof(T{})" where no T is made so, a reference or a class with no such constructor: the substitution fails.)
+                bool invalid = false;
+                unevaluated_type(s, child, e->env, &invalid);
+                if (invalid) return fail(e, Why::Substitution);
             }
             if (type == 0) return fail(e, Why::Constant);
             if (is_unresolved(s, type)) return fail(e, unresolved_why(s, type));

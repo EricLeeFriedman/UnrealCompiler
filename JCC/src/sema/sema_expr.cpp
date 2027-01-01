@@ -2273,7 +2273,8 @@ Expr function_name_type(Typer* t, const Node& n) {
         if (length == 0 && t->judging && t->lambda_count != 0) ++s->depth_cuts;
         return length != 0 ? lvalue(type_array(s, type_builtin(s, Builtin::Char) | kQualConst, length + 1, false)) : unknown();
     }
-    if (t->function == 0 || t->lambda_count != 0) return unknown();
+    // (In a template the name, and so the array's length, is not the pattern's: clang checks nothing of it there.)
+    if (t->function == 0 || t->lambda_count != 0 || (t->in_template && !p->lang_c)) return unknown();
     bool wide = str_eq(spelled, str_lit("L__FUNCTION__"));
     bool qualified = str_eq(spelled, str_lit("__FUNCTION__"));
     if (!wide && !qualified && !str_eq(spelled, str_lit("__func__"))) return unknown();

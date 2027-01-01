@@ -1331,8 +1331,8 @@ struct Sema {
                                         //   ResizeAllocation(...);" outside Core. Filled the first time one
                                         //   is asked about.
     HashMap<u64, u32> body_inst_index;  // a hash of a function and its instance's arguments to the latest of
-    HashMap<u64, u32> made_by_compiler;  // want_made: the classes whose constructor of the compiler's was asked about
                                         // body_insts with that hash, + 1
+    HashMap<u64, u32> made_by_compiler;  // want_made: the classes whose constructor of the compiler's was asked about
     Array<u32> body_inst_next;          // for each of body_insts, the one before it with the same hash, + 1
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
     HashMap<u64, u32> overload_index;   // a scope << 32 | a name to its functions in overload_list, + 1, for

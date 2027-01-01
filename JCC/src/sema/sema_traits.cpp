@@ -188,6 +188,7 @@ static bool class_mentions_volatile(Sema* s, u32 def);
 
 namespace {
 static bool chosen_deleted(Sema* s, u32 fn);
+static bool own_member_keeps_value(Sema* s, Entity cls);
 
 enum class Trait : u32 {
     None,
@@ -506,6 +507,11 @@ static u32 facts_from_const(Sema* s, Entity cls, u32 facts, bool const_part = fa
     if ((facts & kClassDeletedDtor) && (facts & kClassNonTrivialMove) && own_specials(s, cls, &own) && own.move[0] == Special::NotDeclared &&
         !own.odd[0])
         facts &= ~kClassNonTrivialMove;
+    // (So with a move assignment a base's template made non-trivial, in a class that is left with none to choose: what holds it has a
+    // deleted one, which is trivial, though clang says no of the class itself. "struct D : C0 { C0& m; };".)
+    if ((facts & kClassDeletedCopyAssign) && (facts & kClassNonTrivialMoveAssign) && own_specials(s, cls, &own) &&
+        own.move[1] == Special::NotDeclared && own.copy[1] == Special::NotDeclared && !own.odd[1] && own_member_keeps_value(s, cls))
+        facts &= ~kClassNonTrivialMoveAssign;
     if ((facts & (kClassUserCtor | kClassNonTrivialMove)) == kClassUserCtor && template_takes_ending(s, cls, false, const_part, false, as_base))
         facts |= kClassNonTrivialMove;
     if (!(facts & kClassNonTrivialMoveAssign) && template_takes_ending(s, cls, true, false, (facts & kClassReferenceOrConst) != 0, as_base))
@@ -533,12 +539,30 @@ static bool copy_hidden(Sema* s, Entity cls, u32 user, bool as_base) {
     return hidden != 0 && !class_may_use(s, cls, user);
 }
 
-Type element_type(Sema* s, QualType t, u32* quals);
-
 // Whether member `field` is a bit-field with no name, which is padding.
 static bool unnamed_bit_field(Sema* s, u32 field) {
     bool bits = false;
     return s->p->decls.data[field].kind == DeclKind::Field && s->p->decls.data[field].name == 0 && (field_bit_width(s, field, 0, &bits), bits);
+}
+
+Type element_type(Sema* s, QualType t, u32* quals);
+
+// Whether a member of the class's own is a reference, or const and no object of a class.
+static bool own_member_keeps_value(Sema* s, Entity cls) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    for (u32 c = s->p->decls.data[def].first_child; c != 0; c = s->p->decls.data[c].next) {
+        if (s->p->decls.data[c].kind != DeclKind::Field) continue;
+        const QualType type = decl_type(s, c, env);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        const TypeKind kind = canonical_type(s, type).kind;
+        if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return true;
+        u32 quals = 0;
+        if (element_type(s, type, &quals).kind != TypeKind::Record && (quals & kQualConst)) return true;
+    }
+    return false;
 }
 
 // Whether an object of type `type`, a member's, is const, or an array whose elements are.

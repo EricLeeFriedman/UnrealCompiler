@@ -530,8 +530,8 @@ struct PackChange {
 };
 UC_ASSERT_PLAIN_DATA(PackChange);
 // The sema warnings that are off from token `tok` on.
-enum : u32 { kOddEscape = 1, kOddMultiCharacter = 2 };  // Parser::odd_literals
 
+enum : u32 { kOddEscape = 1, kOddMultiCharacter = 2 };  // Parser::odd_literals
 // What a ";" that ends nothing stands in (Parser::extra_semis).
 inline constexpr u32 kExtraSemiOutside = 0;
 inline constexpr u32 kExtraSemiClass = 1;

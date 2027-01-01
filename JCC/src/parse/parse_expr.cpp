@@ -1242,7 +1242,7 @@ static const char* quoted_error(const char* text, u64 length, u32 bits, u64* uni
             --i;
         } else if (e != 'x' && e != 'u' && e != 'U') {
             // (Clang takes "\(", "\{", "\[" and "\%" too, and says so only under -pedantic.)
-            if (strchr("'\"?\\abfnrtveE({[%\r\n", e) == nullptr) *odd |= kOddEscape;
+            if (strchr("'\"?\\abfnrtveE({[%N\r\n", e) == nullptr) *odd |= kOddEscape;
             continue;
         }
         u64 value = 0;

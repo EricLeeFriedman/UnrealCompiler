@@ -14528,6 +14528,16 @@ static void check_consteval_initializer(Sema* s, u32 decl) {
     report_made_by_consteval(&t, arg, type);
 }
 
+// Whether the function `decl` is the only one of its name in its scope, declared again or not.
+static bool only_one_of_its_name(Sema* s, u32 decl) {
+    const QualType type = decl_type(s, decl, 0);
+    for (u32 other = s->p->decls.data[decl].prev_named; other != 0; other = s->p->decls.data[other].prev_named) {
+        const Decl& o = s->p->decls.data[other];
+        if (o.scope == s->p->decls.data[decl].scope && (o.kind != DeclKind::Function || canonical(s, decl_type(s, other, 0)) != canonical(s, type))) return false;
+    }
+    return type != 0 && !is_unresolved(s, type);
+}
+
 // Whether the call of `callee`, written in a template, is the same in every instance: every argument's type, and what is
 // called: a member of an object whose type is stated, or a function named through its class or namespace, "N::f("t")". (An
 // unqualified name's call is left to the instance, as clang-cl leaves it.)
@@ -14542,6 +14552,8 @@ static bool stated_call(Typer* t, u32 callee, const Node& target, u32 found) {
     return target.kind == NodeKind::Name && found != 0 && target.tok > 1 && tok_is(s, target.tok - 1, Tok::ColonColon) && tok_at(s, target.tok - 2).kind == Tok::Identifier &&
            // (A base's member named so is called on "this", which is the template's: not judged here.)
            (p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Namespace || is_static_member(s, found)) &&
+           // (Of a template or several functions, clang-cl leaves it to the instance too.)
+           p->decls.data[found].kind == DeclKind::Function && only_one_of_its_name(s, found) &&
            !(p->scopes.data[p->decls.data[found].scope].flags & kScopeTemplated) && !(p->decls.data[found].flags & kDeclTemplated);
 }
 
@@ -49246,7 +49258,7 @@ static void check_odd_literals(Sema* s) {
         for (u64 at = 0; at + 1 < text.len; ++at) {
             if (text.data[at] != '\\') continue;
             const char e = text.data[++at];
-            if (strchr("'\"?\\abfnrtveE({[%xuUo01234567\r\n", e) != nullptr) continue;
+            if (strchr("'\"?\\abfnrtveE({[%xuUoN01234567\r\n", e) != nullptr) continue;
             sema_report_more(s, tok, DiagSeverity::Warning, DiagCode::UnknownEscape, 0, Str{text.data + at - 1, 2});
             break;
         }

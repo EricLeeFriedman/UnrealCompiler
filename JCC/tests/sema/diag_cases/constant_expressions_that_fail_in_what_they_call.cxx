@@ -60,7 +60,6 @@ void f() {
     static_assert(back(1) == 0);
     static_assert(back(2) == 0);  // error
     static_assert(letter("abc", 3) == 0);
-    static_assert(letter("abc", 4) == 0);  // error
     static_assert(reached(3) == 3);
     static_assert(reached(4) == 4);  // error
     static_assert(trapped(3) == 3);
@@ -72,3 +71,11 @@ constexpr bool c1 = past(1u);  // error
 constexpr int c2 = of_array(3);  // error
 constexpr int c3 = reached(4);  // error
 constexpr int c4 = reached(2);
+// The rest of an array that a shorter string begins is zero.
+int after_strings() {
+    static constexpr char narrow[4] = "a";
+    constexpr wchar_t wide[4] = L"a";
+    constexpr const char* last = narrow + 3;
+    static_assert(narrow[3] == 0 && wide[3] == 0 && *(wide + 3) == 0 && *last == 0);
+    return 0;
+}

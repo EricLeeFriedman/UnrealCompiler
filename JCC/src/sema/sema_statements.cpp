@@ -2942,6 +2942,165 @@ bool find_unset_reads(BugWalk* w, u32 node, Unset unset, bool read, u32 depth) {
     }
 }
 
+// A local number or pointer declared with no value, and what is read of it before anything gives it one.
+struct UnsetLocal {
+    u32 decl;
+    u32 first;  // the token of the first place seen that reads it
+    bool named;  // it is named at all
+    bool other;  // and somewhere for more than its value: set, or where it is handed on
+};
+UC_ASSERT_PLAIN_DATA(UnsetLocal);
+
+// Whether a value of `type` is one number or pointer: not a class, whose operator may take it by reference.
+bool holds_number(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const TypeKind kind = canonical_type(s, type).kind;
+    return (kind == TypeKind::Builtin && canonical_type(s, type).builtin != Builtin::Void) || kind == TypeKind::Pointer || kind == TypeKind::Enum || kind == TypeKind::MemberPointer;
+}
+
+// Notes in `x` how `node` names the local; `read`: whether the node's own value is what is wanted of it.
+void note_local_use(BugWalk* w, u32 node, UnsetLocal* x, bool read, u32 depth) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (node == 0 || x->other) return;
+    if (depth > 100) {
+        x->other = true;
+        return;
+    }
+    const Node& n = p->nodes.data[node];
+    const auto scalar = [&](u32 at) { return holds_number(s, body_expr(w->t, at).type); };
+    const auto rest = [&](u32 child, bool wanted) {
+        for (; child != 0 && !x->other; child = p->nodes.data[child].next) {
+            note_local_use(w, child, x, wanted, depth + 1);
+            if (child == n.last) break;
+        }
+    };
+    switch (n.kind) {
+        case NodeKind::Name:
+            if (n.ref != x->decl) return;
+            x->named = true;
+            if (!read) x->other = true;
+            else if (x->first == 0) x->first = n.tok;
+            return;
+        case NodeKind::Paren: note_local_use(w, n.first, x, read, depth + 1); return;
+        case NodeKind::Unary: note_local_use(w, n.first, x, !tok_is(s, n.tok, Tok::Amp) && scalar(n.first), depth + 1); return;
+        case NodeKind::Postfix: note_local_use(w, n.first, x, scalar(n.first), depth + 1); return;
+        case NodeKind::Binary: {
+            // (An operator of a class may take a reference and give it the value: "archive << x".)
+            const bool values = !tok_is(s, n.tok, Tok::Comma) && scalar(n.first) && scalar(n.last);
+            note_local_use(w, n.first, x, values, depth + 1);
+            note_local_use(w, n.last, x, values, depth + 1);
+            return;
+        }
+        case NodeKind::Assign: {
+            const bool number = scalar(n.first);
+            const u32 target = unparenthesized(p, n.first);
+            // ("x = x + 1": the right side is read first.)
+            if (tok_is(s, n.tok, Tok::Equal) && target != 0 && p->nodes.data[target].kind == NodeKind::Name && p->nodes.data[target].ref == x->decl && x->first == 0) {
+                note_local_use(w, n.last, x, number, depth + 1);
+                if (x->first != 0) return;
+            }
+            note_local_use(w, n.first, x, number && !tok_is(s, n.tok, Tok::Equal), depth + 1);
+            note_local_use(w, n.last, x, number, depth + 1);
+            return;
+        }
+        case NodeKind::Conditional: {
+            const u32 then = p->nodes.data[n.first].next;
+            note_local_use(w, n.first, x, true, depth + 1);
+            if (then != n.last) note_local_use(w, then, x, read, depth + 1);
+            note_local_use(w, n.last, x, read, depth + 1);
+            return;
+        }
+        case NodeKind::Subscript: {
+            const bool pointer = value_type(w, n.first).kind == TypeKind::Pointer;
+            note_local_use(w, n.first, x, pointer, depth + 1);
+            // (A class's operator[] may take a reference.)
+            const TypeKind base = value_type(w, n.first).kind;
+            if (n.first != n.last) note_local_use(w, n.last, x, (pointer || base == TypeKind::Array) && scalar(n.last), depth + 1);
+            return;
+        }
+        case NodeKind::Member: note_local_use(w, n.first, x, tok_is(s, n.tok - 1, Tok::Arrow) && scalar(n.first), depth + 1); return;
+        case NodeKind::CStyleCast: case NodeKind::NamedCast: {
+            // ("(void)x" reads nothing, and what is cast to a reference stays where it is.)
+            const Expr made = body_expr(w->t, node);
+            note_local_use(w, n.last, x, made.category == kPrvalue && holds_number(s, made.type), depth + 1);
+            return;
+        }
+        case NodeKind::Call: {
+            u32 decl = 0;
+            u32 inst = 0;
+            if (n.first == 0) return;
+            const QualType made = body_callee(w->t, node, &decl, &inst) && decl != 0 && decl < p->decls.count ? decl_type(s, decl, inst) : 0;
+            const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
+            note_local_use(w, n.first, x, value_type(w, n.first).kind == TypeKind::Pointer, depth + 1);
+            u32 at = 0;
+            for (u32 arg = p->nodes.data[n.first].next; arg != 0 && !x->other; arg = p->nodes.data[arg].next, ++at) {
+                bool value = false;
+                if (function.kind == TypeKind::Function && !std_move_argument(w, node)) {
+                    const QualType param = at < function.c ? s->type_lists.data[function.b + at] : 0;
+                    value = at < function.c ? param != 0 && holds_number(s, param) : true;
+                }
+                note_local_use(w, arg, x, value, depth + 1);
+            }
+            return;
+        }
+        // (What is not worked out reads nothing.)
+        case NodeKind::Sizeof: case NodeKind::Alignof: case NodeKind::Noexcept: return;
+        case NodeKind::Lambda: {
+            // (What a lambda takes by reference it may set, or read only when it is called.)
+            rest(n.first, false);
+            if (x->first != 0 || x->named) x->other = true;
+            return;
+        }
+        case NodeKind::DeclStmt:
+            for (u32 d = n.ref; n.op == 0 && d < n.extra && d < p->decls.count && !x->other; ++d) {
+                const Decl& v = p->decls.data[d];
+                if (v.kind != DeclKind::Var || v.parent != n.last || v.init == 0) continue;
+                const QualType type = decl_type(s, d, 0);
+                const bool value = holds_number(s, type);
+                const Node& init = p->nodes.data[v.init];
+                const bool wrapped = (init.kind == NodeKind::ParenInit || init.kind == NodeKind::InitList) && init.first == init.last;
+                note_local_use(w, wrapped ? init.first : v.init, x, value, depth + 1);
+            }
+            return;
+        default: rest(n.first, false); return;
+    }
+}
+
+// "int x; return x;": of each local in the block that is declared with no value, whether the first statement to name it
+// only reads it. Nothing is said where a branch, a loop or a label comes first: that takes following the flow.
+void check_unset_locals(BugWalk* w, const Node& block) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings.words[0] & kWarnUninitialized) || p->lang_c) return;
+    for (u32 child = block.first; child != 0; child = p->nodes.data[child].next) {
+        const Node& made = p->nodes.data[child];
+        if (made.kind != NodeKind::DeclStmt || made.op != 0) continue;
+        for (u32 d = made.ref; d < made.extra && d < p->decls.count; ++d) {
+            const Decl& v = p->decls.data[d];
+            if (v.kind != DeclKind::Var || v.parent != made.last || v.init != 0) continue;
+            const QualType type = decl_type(s, d, 0);
+            if (type == 0 || is_unresolved(s, type)) continue;
+            if (!holds_number(s, type) || has_specifier(s, d, Kw::static_) || has_specifier(s, d, Kw::extern_) || has_specifier(s, d, Kw::thread_local_)) continue;
+            UnsetLocal x = {};
+            x.decl = d;
+            for (u32 after = made.next; after != 0 && !x.named; after = p->nodes.data[after].next) {
+                const Node& n = p->nodes.data[after];
+                if (n.kind == NodeKind::Label || n.kind == NodeKind::Case || n.kind == NodeKind::Default || n.kind == NodeKind::Asm) break;
+                // (An "if" always works out its condition.)
+                const bool branch = n.kind == NodeKind::If && n.op == 0 && n.first != 0 && p->nodes.data[n.first].kind != NodeKind::DeclStmt;
+                if (branch) note_local_use(w, n.first, &x, true, 0);
+                if (branch && x.named) break;
+                if (n.kind == NodeKind::Return) note_local_use(w, n.first, &x, true, 0);
+                else note_local_use(w, after, &x, false, 0);
+                // (What follows is not reached.)
+                if (n.kind == NodeKind::Return || n.kind == NodeKind::Break || n.kind == NodeKind::Continue || n.kind == NodeKind::Goto) break;
+            }
+            if (x.named && !x.other && x.first != 0) sema_report(s, x.first, DiagSeverity::Warning, DiagCode::UninitializedLocal);
+        }
+    }
+}
+
 // Whether the class `decl` says it has bases.
 bool has_bases(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -5217,7 +5376,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             }
             check_bool_and_char(w, n);
             break;
-        case NodeKind::Compound: check_unreachable(w, n); check_empty_loops(w, n); break;
+        case NodeKind::Compound: check_unreachable(w, n); check_empty_loops(w, n); check_unset_locals(w, n); break;
         case NodeKind::Body: check_empty_loops(w, n); break;
         case NodeKind::Binary:
             check_operator_arguments(w, node);

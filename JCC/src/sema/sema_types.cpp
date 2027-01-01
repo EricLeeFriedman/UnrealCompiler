@@ -808,6 +808,7 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::IntegerPrecision: return kThirdIntPrecision;
         case DiagCode::SignConversion: return kThirdSignConversion;
         case DiagCode::OldStyleCast: return kThirdOldStyleCast;
+        case DiagCode::MisleadingIndentation: return kThirdMisleadingIndentation;
         case DiagCode::SuggestOverride: return kThirdSuggestOverride;
         case DiagCode::SuggestDestructorOverride: return kThirdSuggestDtorOverride;
         case DiagCode::InconsistentDestructorOverride: return kThirdInconsistentDtorOverride;
@@ -882,7 +883,7 @@ u64 sema_warning_bit(DiagCode code) {
         case DiagCode::SelfAssignOverloaded: return kWarnSelfAssign;
         case DiagCode::ShadowedFieldChanged: return kWarnShadow;
         case DiagCode::ArrayIndexPast: case DiagCode::ArrayIndexBefore: return kWarnArrayBounds;
-        case DiagCode::UninitializedSelf: case DiagCode::UninitializedMember: return kWarnUninitialized;
+        case DiagCode::UninitializedSelf: case DiagCode::UninitializedMember: case DiagCode::UninitializedLocal: return kWarnUninitialized;
         case DiagCode::BitfieldTruncatedSingle: return kWarnSingleBitfieldConstant;
         case DiagCode::BitfieldEnumUnsigned: case DiagCode::BitfieldEnumSigned: case DiagCode::BitfieldEnumNarrow: return kWarnBitfieldEnum;
         case DiagCode::RedundantMove: return kWarnRedundantMove;
@@ -1354,6 +1355,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::IntegerPrecision: return "this conversion loses integer precision";
         case DiagCode::SignConversion: return "this conversion changes signedness";
         case DiagCode::OldStyleCast: return "use of an old-style cast";
+        case DiagCode::MisleadingIndentation: return "this is indented as if the statement above had it, which it has not: only the one before is its body";
         case DiagCode::SuggestOverride: return "this function overrides a virtual one and is not marked \"override\"";
         case DiagCode::SuggestDestructorOverride: return "this destructor overrides a virtual one and is not marked \"override\"";
         case DiagCode::InconsistentDestructorOverride: return "this destructor overrides a virtual one and is not marked \"override\", as other functions of the class are";
@@ -1404,6 +1406,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AbsoluteValueWrong: return "this absolute value function does not take this argument's type";
         case DiagCode::SelfAssignOverloaded: return "the variable is assigned to itself";
         case DiagCode::ShadowedFieldChanged: return "the parameter is changed here, not the member it hides";
+        case DiagCode::UninitializedLocal: return "this variable is uninitialized when used here";
         case DiagCode::UninitializedSelf: return "this is used within its own initialization, before it has a value";
         case DiagCode::UninitializedMember: return "this member is used before it has a value";
         case DiagCode::ArrayIndexPast: return "the array index is past the end of the array";

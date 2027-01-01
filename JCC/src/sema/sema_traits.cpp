@@ -133,7 +133,7 @@ int noexcept_in(Sema* s, u32 fn, u32 inst) {
     if (condition == 0 || unevaluated_too_deep(s)) return -1;
     Value value = {};
     Why why = Why::None;
-    if (!eval_truth_node(s, condition, Env{inst, fn}, &value, &why)) return -1;
+    if (!eval_noexcept(s, condition, Env{inst, fn}, &value, &why)) return -1;
     return value.bits != 0 ? 1 : 0;
 }
 

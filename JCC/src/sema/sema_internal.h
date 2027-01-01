@@ -678,6 +678,9 @@ bool eval_number(Sema* s, u32 tok, Value* out);  // the number token `tok` alone
 Expr number_type(Sema* s, u32 tok);              // and its type
 // The same of a condition, "if constexpr (c)" or "noexcept(c)": a bool, of an object by its explicit conversion function too.
 bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+// The same of the condition of a function's "noexcept(condition)", which is no part of the requirement or the operand being judged that names
+// the function.
+bool eval_noexcept(Sema* s, u32 node, Env env, Value* out, Why* why);
 // Whether one of the arguments written from the "<" at `less` certainly cannot be formed in env.
 bool template_args_invalid(Sema* s, u32 less, Env env);
 

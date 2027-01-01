@@ -2981,7 +2981,7 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 Value v = {};
                 Why why = Why::None;
                 if (kept != nullptr && *kept != 0 && !unevaluated_too_deep(s)) {
-                    if (eval_truth_node(s, *kept, r->env, &v, &why)) {
+                    if (eval_noexcept(s, *kept, r->env, &v, &why)) {
                         if (v.bits != 0) function_flags |= kTypeNoexcept;
                     } else if (s->p->nodes.data[*kept].kind == NodeKind::Name && s->p->nodes.data[*kept].ref != 0 &&
                                s->p->decls.data[s->p->nodes.data[*kept].ref].kind == DeclKind::TemplateValueParam) {

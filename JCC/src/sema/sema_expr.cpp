@@ -31069,7 +31069,7 @@ static int lambda_noexcept_for_call(Typer* t, u32 lambda, u32 call, QualType clo
     } else {
         Value value = {};
         Why why = Why::None;
-        if (eval_truth_node(s, *condition, there.env, &value, &why)) result = value.bits != 0 ? 1 : 0;
+        if (eval_noexcept(s, *condition, there.env, &value, &why)) result = value.bits != 0 ? 1 : 0;
     }
     s->pack_subs.truncate(s->pack_subs.count - pushed);
     return result;
@@ -37605,7 +37605,14 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
     const u32 cuts = s->depth_cuts;
     ++s->report_muted;  // (the body is typed to know what a candidate returns, which clang does not ask until one is chosen)
     ++s->returns_asked;
+    // (What is in the body is no part of the requirement being judged.)
+    const u32 judged = s->judged_operands;
+    const u32 requirement = s->requirement;
+    s->judged_operands = 0;
+    s->requirement = 0;
     QualType result = deduce_return(s, fn, inst, as_decltype, written);
+    s->judged_operands = judged;
+    s->requirement = requirement;
     --s->returns_asked;
     --s->report_muted;
     if (kept) --s->returns_deducing_count;

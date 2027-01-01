@@ -44,6 +44,25 @@ int in_template_lambda() {
            2 * []<class X>(X*) { return requires (void (*g)(X)) { g({1}); }; }(static_cast<FromInt*>(nullptr));
 }
 
+// (A noexcept condition that names "*this", asked for in a requirement first and then by itself.)
+template <class T> struct Range {
+    T v;
+    template <bool C> class It {
+        friend Range;
+        Range* p;
+        int n;
+        It(Range& t, int a) noexcept : p(&t), n(a) {}
+
+       public:
+        It() = default;
+        It(It<!C> o) requires (C) : p(o.p), n(o.n) {}
+    };
+    int one() noexcept { return 1; }
+    auto begin() noexcept(noexcept(It<false>{*this, one()})) { return It<false>{*this, one()}; }
+    auto begin() const noexcept(noexcept(It<true>{*this, one()})) requires (sizeof(T) == 2) { return It<true>{*this, one()}; }
+};
+Range<char> range;
+int asked_in_requirement() { return requires { range.begin(); } + noexcept(range.begin()) * 2; }
 int run() {
     int n = 1;
     const char* s = "";
@@ -53,5 +72,6 @@ int run() {
     all += given<OfMoveOnly>(MoveOnly{}) * 29 + given<int>(2.5) * 31 + given<int>() * 37;
     all += arrays<NoDef>() * 41 + arrays<ExplicitDefault>() * 43 + arrays<int>(1, 2) * 47;
     all += nested<int>(1, 2) * 53 + nested<int>(1) * 59 + head(1) * 61 + in_lambda() * 67 + in_template_lambda() * 71;
+    all += asked_in_requirement() * 73;
     return all % 251;
 }

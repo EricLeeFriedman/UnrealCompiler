@@ -1,12 +1,14 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
+@"?range@@3U?$Range@D@@A" = dso_local global [1 x i8] zeroinitializer, align 1
+
 define internal i32 @"lambda.1"(ptr %closure, i32 %a0, i32 %a1) {
 L0:
   %v104 = alloca i32, align 4
-  %v126 = alloca i32, align 4
+  %v148 = alloca i32, align 4
   store i32 %a0, ptr %v104, align 4
-  store i32 %a1, ptr %v126, align 4
+  store i32 %a1, ptr %v148, align 4
   ret i32 1
 }
 
@@ -44,6 +46,15 @@ L0:
   ret i32 %t5
 }
 
+define dso_local i32 @"?asked_in_requirement@@YAHXZ"() {
+L0:
+  %t0 = zext i1 true to i32
+  %t1 = mul nsw i32 %t0, 2
+  %t2 = zext i1 true to i32
+  %t3 = add nsw i32 %t2, %t1
+  ret i32 %t3
+}
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
@@ -52,11 +63,11 @@ L0:
   %m3 = alloca [4 x i8], align 4
   %m4 = alloca [4 x i8], align 4
   %m5 = alloca [4 x i8], align 4
-  %v122 = alloca i32, align 4
-  %v123 = alloca ptr, align 8
-  %v124 = alloca i32, align 4
-  store i32 1, ptr %v122, align 4
-  store ptr @.str.0, ptr %v123, align 8
+  %v144 = alloca i32, align 4
+  %v145 = alloca ptr, align 8
+  %v146 = alloca i32, align 4
+  store i32 1, ptr %v144, align 4
+  store ptr @.str.0, ptr %v145, align 8
   %t0 = call i32 @"??$made@UFromInt@@H@@YAHH@Z"(i32 1)
   %t1 = call i32 @"??$made@UFromInt@@$$V@@YAHXZ"()
   %t2 = mul nsw i32 %t1, 3
@@ -70,28 +81,28 @@ L0:
   %t10 = call i32 @"??$made@UQuiet@@H@@YAHH@Z"(i32 2)
   %t11 = mul nsw i32 %t10, 11
   %t12 = add nsw i32 %t9, %t11
-  store i32 %t12, ptr %v124, align 4
+  store i32 %t12, ptr %v146, align 4
   %t13 = load i8, ptr %m0, align 1
   %t14 = call i32 @"??$made@AEBHUExplicitInt@@@@YAHUExplicitInt@@@Z"(i8 %t13)
   %t15 = mul nsw i32 %t14, 13
-  %t16 = load i32, ptr %v124, align 4
+  %t16 = load i32, ptr %v146, align 4
   %t17 = add nsw i32 %t16, %t15
-  store i32 %t17, ptr %v124, align 4
-  %t18 = load ptr, ptr %v123, align 8
-  %t19 = call i32 @"??$folded@PEAHPEBD@@YAHPEAHPEBD@Z"(ptr %v122, ptr %t18)
+  store i32 %t17, ptr %v146, align 4
+  %t18 = load ptr, ptr %v145, align 8
+  %t19 = call i32 @"??$folded@PEAHPEBD@@YAHPEAHPEBD@Z"(ptr %v144, ptr %t18)
   %t20 = mul nsw i32 %t19, 17
   %t21 = call i32 @"??$folded@HH@@YAHHH@Z"(i32 1, i32 2)
   %t22 = mul nsw i32 %t21, 19
   %t23 = add nsw i32 %t20, %t22
-  %t24 = load i32, ptr %v122, align 4
+  %t24 = load i32, ptr %v144, align 4
   %t25 = call ptr @"??0FromInt@@QEAA@H@Z"(ptr %m1, i32 1)
   %t26 = load i8, ptr %m1, align 1
   %t27 = call i32 @"??$folded@UFromInt@@H@@YAHUFromInt@@H@Z"(i8 %t26, i32 %t24)
   %t28 = mul nsw i32 %t27, 23
   %t29 = add nsw i32 %t23, %t28
-  %t30 = load i32, ptr %v124, align 4
+  %t30 = load i32, ptr %v146, align 4
   %t31 = add nsw i32 %t30, %t29
-  store i32 %t31, ptr %v124, align 4
+  store i32 %t31, ptr %v146, align 4
   %t32 = call i32 @"??$given@UOfMoveOnly@@UMoveOnly@@@@YAHUMoveOnly@@@Z"(ptr %m2)
   %t33 = mul nsw i32 %t32, 29
   %t34 = call i32 @"??$given@HN@@YAHN@Z"(double 0x4004000000000000)
@@ -100,9 +111,9 @@ L0:
   %t37 = call i32 @"??$given@H$$V@@YAHXZ"()
   %t38 = mul nsw i32 %t37, 37
   %t39 = add nsw i32 %t36, %t38
-  %t40 = load i32, ptr %v124, align 4
+  %t40 = load i32, ptr %v146, align 4
   %t41 = add nsw i32 %t40, %t39
-  store i32 %t41, ptr %v124, align 4
+  store i32 %t41, ptr %v146, align 4
   %t42 = call i32 @"??$arrays@UNoDef@@$$V@@YAHXZ"()
   %t43 = mul nsw i32 %t42, 41
   %t44 = call i32 @"??$arrays@UExplicitDefault@@$$V@@YAHXZ"()
@@ -111,9 +122,9 @@ L0:
   %t47 = call i32 @"??$arrays@HHH@@YAHHH@Z"(i32 1, i32 2)
   %t48 = mul nsw i32 %t47, 47
   %t49 = add nsw i32 %t46, %t48
-  %t50 = load i32, ptr %v124, align 4
+  %t50 = load i32, ptr %v146, align 4
   %t51 = add nsw i32 %t50, %t49
-  store i32 %t51, ptr %v124, align 4
+  store i32 %t51, ptr %v146, align 4
   store i32 2, ptr %m3, align 4
   store i32 1, ptr %m4, align 4
   %t52 = call i32 @"??$nested@HHH@@YAH$$QEAH0@Z"(ptr %m4, ptr %m3)
@@ -131,18 +142,23 @@ L0:
   %t63 = call i32 @"?in_template_lambda@@YAHXZ"()
   %t64 = mul nsw i32 %t63, 71
   %t65 = add nsw i32 %t62, %t64
-  %t66 = load i32, ptr %v124, align 4
+  %t66 = load i32, ptr %v146, align 4
   %t67 = add nsw i32 %t66, %t65
-  store i32 %t67, ptr %v124, align 4
-  %t68 = load i32, ptr %v124, align 4
-  %t69 = srem i32 %t68, 251
-  ret i32 %t69
+  store i32 %t67, ptr %v146, align 4
+  %t68 = call i32 @"?asked_in_requirement@@YAHXZ"()
+  %t69 = mul nsw i32 %t68, 73
+  %t70 = load i32, ptr %v146, align 4
+  %t71 = add nsw i32 %t70, %t69
+  store i32 %t71, ptr %v146, align 4
+  %t72 = load i32, ptr %v146, align 4
+  %t73 = srem i32 %t72, 251
+  ret i32 %t73
 }
 
 define linkonce_odr dso_local i32 @"??$made@UFromInt@@H@@YAHH@Z"(i32 %a0) comdat {
 L0:
-  %v126 = alloca i32, align 4
-  store i32 %a0, ptr %v126, align 4
+  %v148 = alloca i32, align 4
+  store i32 %a0, ptr %v148, align 4
   %t0 = zext i1 true to i32
   %t1 = mul nsw i32 2, %t0
   %t2 = zext i1 true to i32
@@ -235,8 +251,8 @@ $"??$made@UExplicitDefault@@$$V@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$made@UQuiet@@H@@YAHH@Z"(i32 %a0) comdat {
 L0:
-  %v126 = alloca i32, align 4
-  store i32 %a0, ptr %v126, align 4
+  %v148 = alloca i32, align 4
+  store i32 %a0, ptr %v148, align 4
   %t0 = zext i1 true to i32
   %t1 = mul nsw i32 2, %t0
   %t2 = zext i1 true to i32
@@ -260,8 +276,8 @@ $"??$made@UQuiet@@H@@YAHH@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$made@AEBHUExplicitInt@@@@YAHUExplicitInt@@@Z"(i8 %a0) comdat {
 L0:
-  %v126 = alloca [1 x i8], align 1
-  store i8 %a0, ptr %v126, align 1
+  %v148 = alloca [1 x i8], align 1
+  store i8 %a0, ptr %v148, align 1
   %t0 = zext i1 true to i32
   %t1 = mul nsw i32 2, %t0
   %t2 = zext i1 true to i32
@@ -285,10 +301,10 @@ $"??$made@AEBHUExplicitInt@@@@YAHUExplicitInt@@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$folded@PEAHPEBD@@YAHPEAHPEBD@Z"(ptr %a0, ptr %a1) comdat {
 L0:
-  %v126 = alloca ptr, align 8
-  %v127 = alloca ptr, align 8
-  store ptr %a0, ptr %v126, align 8
-  store ptr %a1, ptr %v127, align 8
+  %v148 = alloca ptr, align 8
+  %v149 = alloca ptr, align 8
+  store ptr %a0, ptr %v148, align 8
+  store ptr %a1, ptr %v149, align 8
   %t0 = zext i1 false to i32
   %t1 = mul nsw i32 2, %t0
   %t2 = zext i1 false to i32
@@ -306,10 +322,10 @@ $"??$folded@PEAHPEBD@@YAHPEAHPEBD@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$folded@HH@@YAHHH@Z"(i32 %a0, i32 %a1) comdat {
 L0:
-  %v126 = alloca i32, align 4
-  %v127 = alloca i32, align 4
-  store i32 %a0, ptr %v126, align 4
-  store i32 %a1, ptr %v127, align 4
+  %v148 = alloca i32, align 4
+  %v149 = alloca i32, align 4
+  store i32 %a0, ptr %v148, align 4
+  store i32 %a1, ptr %v149, align 4
   %t0 = zext i1 true to i32
   %t1 = mul nsw i32 2, %t0
   %t2 = zext i1 true to i32
@@ -341,10 +357,10 @@ $"??0FromInt@@QEAA@H@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$folded@UFromInt@@H@@YAHUFromInt@@H@Z"(i8 %a0, i32 %a1) comdat {
 L0:
-  %v126 = alloca [1 x i8], align 1
-  %v127 = alloca i32, align 4
-  store i8 %a0, ptr %v126, align 1
-  store i32 %a1, ptr %v127, align 4
+  %v148 = alloca [1 x i8], align 1
+  %v149 = alloca i32, align 4
+  store i8 %a0, ptr %v148, align 1
+  store i32 %a1, ptr %v149, align 4
   %t0 = zext i1 false to i32
   %t1 = mul nsw i32 2, %t0
   %t2 = zext i1 false to i32
@@ -362,8 +378,8 @@ $"??$folded@UFromInt@@H@@YAHUFromInt@@H@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$given@UOfMoveOnly@@UMoveOnly@@@@YAHUMoveOnly@@@Z"(ptr %a0) comdat {
 L0:
-  %v126 = alloca ptr, align 8
-  store ptr %a0, ptr %v126, align 8
+  %v148 = alloca ptr, align 8
+  store ptr %a0, ptr %v148, align 8
   %t0 = zext i1 false to i32
   %t1 = mul nsw i32 2, %t0
   %t2 = zext i1 false to i32
@@ -378,8 +394,8 @@ $"??$given@UOfMoveOnly@@UMoveOnly@@@@YAHUMoveOnly@@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$given@HN@@YAHN@Z"(double %a0) comdat {
 L0:
-  %v126 = alloca double, align 8
-  store double %a0, ptr %v126, align 8
+  %v148 = alloca double, align 8
+  store double %a0, ptr %v148, align 8
   %t0 = zext i1 true to i32
   %t1 = mul nsw i32 2, %t0
   %t2 = zext i1 true to i32
@@ -430,10 +446,10 @@ $"??$arrays@UExplicitDefault@@$$V@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$arrays@HHH@@YAHHH@Z"(i32 %a0, i32 %a1) comdat {
 L0:
-  %v126 = alloca i32, align 4
-  %v127 = alloca i32, align 4
-  store i32 %a0, ptr %v126, align 4
-  store i32 %a1, ptr %v127, align 4
+  %v148 = alloca i32, align 4
+  %v149 = alloca i32, align 4
+  store i32 %a0, ptr %v148, align 4
+  store i32 %a1, ptr %v149, align 4
   %t0 = zext i1 true to i32
   %t1 = mul nsw i32 2, %t0
   %t2 = zext i1 true to i32
@@ -445,15 +461,15 @@ $"??$arrays@HHH@@YAHHH@Z" = comdat any
 
 define internal i32 @"lambda.9"(ptr %closure, ptr %a0) {
 L0:
-  %v126 = alloca ptr, align 8
-  %v127 = alloca ptr, align 8
+  %v148 = alloca ptr, align 8
+  %v149 = alloca ptr, align 8
   %v92 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   %r0 = load ptr, ptr %c0, align 8
-  store ptr %r0, ptr %v126, align 8
+  store ptr %r0, ptr %v148, align 8
   %c1 = getelementptr inbounds i8, ptr %closure, i64 8
   %r1 = load ptr, ptr %c1, align 8
-  store ptr %r1, ptr %v127, align 8
+  store ptr %r1, ptr %v149, align 8
   store ptr %a0, ptr %v92, align 8
   %t0 = trunc i64 4 to i32
   %t1 = zext i1 true to i32
@@ -464,14 +480,14 @@ L0:
 define internal i32 @"lambda.7"(ptr %closure, ptr %a0, ptr %a1) {
 L0:
   %m0 = alloca [16 x i8], align 8
-  %v126 = alloca ptr, align 8
-  %v127 = alloca ptr, align 8
-  store ptr %a0, ptr %v126, align 8
-  store ptr %a1, ptr %v127, align 8
-  %t0 = load ptr, ptr %v126, align 8
+  %v148 = alloca ptr, align 8
+  %v149 = alloca ptr, align 8
+  store ptr %a0, ptr %v148, align 8
+  store ptr %a1, ptr %v149, align 8
+  %t0 = load ptr, ptr %v148, align 8
   store ptr %t0, ptr %m0, align 8
   %t1 = getelementptr inbounds i8, ptr %m0, i64 8
-  %t2 = load ptr, ptr %v127, align 8
+  %t2 = load ptr, ptr %v149, align 8
   store ptr %t2, ptr %t1, align 8
   %t3 = call i32 @"lambda.9"(ptr %m0, ptr null)
   ret i32 %t3
@@ -480,12 +496,12 @@ L0:
 define linkonce_odr dso_local i32 @"??$nested@HHH@@YAH$$QEAH0@Z"(ptr %a0, ptr %a1) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %v126 = alloca ptr, align 8
-  %v127 = alloca ptr, align 8
-  store ptr %a0, ptr %v126, align 8
-  store ptr %a1, ptr %v127, align 8
-  %t0 = load ptr, ptr %v127, align 8
-  %t1 = load ptr, ptr %v126, align 8
+  %v148 = alloca ptr, align 8
+  %v149 = alloca ptr, align 8
+  store ptr %a0, ptr %v148, align 8
+  store ptr %a1, ptr %v149, align 8
+  %t0 = load ptr, ptr %v149, align 8
+  %t1 = load ptr, ptr %v148, align 8
   %t2 = call i32 @"lambda.7"(ptr %m0, ptr %t1, ptr %t0)
   ret i32 %t2
 }
@@ -494,11 +510,11 @@ $"??$nested@HHH@@YAH$$QEAH0@Z" = comdat any
 
 define internal i32 @"lambda.13"(ptr %closure, ptr %a0) {
 L0:
-  %v126 = alloca ptr, align 8
+  %v148 = alloca ptr, align 8
   %v92 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   %r0 = load ptr, ptr %c0, align 8
-  store ptr %r0, ptr %v126, align 8
+  store ptr %r0, ptr %v148, align 8
   store ptr %a0, ptr %v92, align 8
   %t0 = trunc i64 4 to i32
   %t1 = zext i1 true to i32
@@ -509,9 +525,9 @@ L0:
 define internal i32 @"lambda.11"(ptr %closure, ptr %a0) {
 L0:
   %m0 = alloca [8 x i8], align 8
-  %v126 = alloca ptr, align 8
-  store ptr %a0, ptr %v126, align 8
-  %t0 = load ptr, ptr %v126, align 8
+  %v148 = alloca ptr, align 8
+  store ptr %a0, ptr %v148, align 8
+  %t0 = load ptr, ptr %v148, align 8
   store ptr %t0, ptr %m0, align 8
   %t1 = call i32 @"lambda.13"(ptr %m0, ptr null)
   ret i32 %t1
@@ -520,9 +536,9 @@ L0:
 define linkonce_odr dso_local i32 @"??$nested@HH@@YAH$$QEAH@Z"(ptr %a0) comdat {
 L0:
   %m0 = alloca [1 x i8], align 1
-  %v126 = alloca ptr, align 8
-  store ptr %a0, ptr %v126, align 8
-  %t0 = load ptr, ptr %v126, align 8
+  %v148 = alloca ptr, align 8
+  store ptr %a0, ptr %v148, align 8
+  %t0 = load ptr, ptr %v148, align 8
   %t1 = call i32 @"lambda.11"(ptr %m0, ptr %t0)
   ret i32 %t1
 }
@@ -531,8 +547,8 @@ $"??$nested@HH@@YAH$$QEAH@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$head@H@@YAHH@Z"(i32 %a0) comdat {
 L0:
-  %v126 = alloca i32, align 4
-  store i32 %a0, ptr %v126, align 4
+  %v148 = alloca i32, align 4
+  store i32 %a0, ptr %v148, align 4
   ret i32 1
 }
 

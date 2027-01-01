@@ -13285,6 +13285,8 @@ static void check_guide(Sema* s, u32 decl) {
             if (param.name == 0 || param.name >= kNameSpecial || (param.flags & kDeclPack) || parameter_has_default(s, params[i])) continue;
             bool used = false;
             for (u32 t = d.tok + 2; t < close && !used; ++t) used = tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == param.name;
+            // (Or in the head beside its own declaration: "template <class M, class T, M T::*F>", where F's type tells M and T.)
+            for (u32 t = head; t < d.tok && !used; ++t) used = t != param.tok && tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == param.name;
             if (!used) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::GuideForm);
         }
     }

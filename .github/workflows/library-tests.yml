@@ -71,7 +71,7 @@ jobs:
           $r = "library-cache\fmt"
           $t = Get-Content "$r\test\chrono-test.cc" -Raw
           $old = 'EXPECT_THAT(saturdays, Contains(fmt::format(loc, "{:L}", sat)));'
-          $new = 'printf("A %s\n", fmt::format(loc, "{:L}", sat).c_str()); printf("B %s\n", fmt::format(loc, "{:L%a}", sat).c_str()); printf("C %s\n", fmt::format(loc, fmt::runtime("{:L}"), sat).c_str()); printf("D %s\n", fmt::format("{:L}", sat).c_str()); printf("E %s\n", fmt::format(loc, "{:L}", sat).c_str()); { auto ctx = fmt::format_parse_context("L}"); fmt::formatter<fmt::weekday> f; auto e = f.parse(ctx); printf("F %d\n", int(e - ctx.begin())); }'
+          $new = 'printf("G global=%s loc=%s classic=%s same=%d\n", std::locale().name().c_str(), loc.name().c_str(), fmt::detail::get_classic_locale().name().c_str(), int(loc == fmt::detail::get_classic_locale())); printf("A %s\n", fmt::format(loc, "{:L}", sat).c_str()); printf("B %s\n", fmt::format(loc, "{:L%a}", sat).c_str()); printf("C %s\n", fmt::format(loc, fmt::runtime("{:L}"), sat).c_str()); printf("D %s\n", fmt::format("{:L}", sat).c_str()); printf("E %s\n", fmt::format(loc, "{:L}", sat).c_str()); { auto ctx = fmt::format_parse_context("L}"); fmt::formatter<fmt::weekday> f; auto e = f.parse(ctx); printf("F %d\n", int(e - ctx.begin())); }'
           Set-Content "$r\test\probe.cc" $t.Replace($old, $new)
           $f = "/nologo","/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH","/EHsc","/MD","/utf-8","/bigobj","/w","/std:c++20","/Od","/DGTEST_HAS_PTHREAD=0","/D_SILENCE_TR1_NAMESPACE_DEPRECATION_WARNING=1","/I$r\include","/I$r\test","/I$r\test\gtest","/c"
           foreach ($s in "test\test-main.cc","test\gtest-extra.cc","test\util.cc","test\gtest\gmock-gtest-all.cc","src\os.cc","src\format.cc","test\probe.cc") {
@@ -80,7 +80,11 @@ jobs:
           & build\bin\jcc-shim.exe @f "$r\test\probe.cc" /Foours.obj
           & build\bin\jcc-shim.exe @f "$r\src\format.cc" /Foours-format.obj
           $rest = "test-main.obj","gtest-extra.obj","util.obj","gmock-gtest-all.obj","os.obj"
-          foreach ($c in "probe.obj format.obj","ours.obj format.obj","probe.obj ours-format.obj") {
-            "== $c"; $o = $c.Split(" ")
-            & llvm\bin\clang-cl.exe /nologo /MD @rest @o /Feprobe.exe; & .\probe.exe | Select-String -Pattern '^[A-F] |FAILED|^== ' ; "-- alone"; & .\probe.exe --gtest_filter=chrono_test.weekday | Select-String '^[A-F] '
+          & llvm\bin\clang-cl.exe /nologo /MD @rest ours.obj format.obj /Feprobe.exe
+          & .\probe.exe --gtest_filter=chrono_test.weekday | Select-String '^[A-G] '
+          $names = & .\probe.exe --gtest_list_tests | Select-String '^  (\S+)' | % { $_.Matches[0].Groups[1].Value }
+          foreach ($n in $names) {
+            if ($n -eq "weekday") { break }
+            $o = & .\probe.exe "--gtest_filter=chrono_test.${n}:chrono_test.weekday" | Select-String '^[G] |^[A-A] '
+            if ("$o" -notmatch 'A s') { "== after $n"; $o }
           }

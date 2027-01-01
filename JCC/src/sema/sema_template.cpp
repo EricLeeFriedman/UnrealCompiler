@@ -12916,6 +12916,8 @@ void check_specialized_where_declared(Sema* s, u32 decl) {
 static void check_may_be_specialized(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    // (A deduction guide is a specialization of no template's: its target is its class's name, no declaration.)
+    if (d.name == kNameDeductionGuide) return;
     if (!(d.flags & kDeclSpecialization) || (d.reserved & kClassInstantiation) || d.name == 0 || d.tok >= p->toks.count || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
     if ((s->options.warnings.words[2] & kThirdInvalidSpecializationOff) || (parse_warnings_off_at(p, d.tok).words[2] & kThirdInvalidSpecialization)) return;
     const bool function = d.kind == DeclKind::Function && !(d.reserved & kFunctionInstantiation);

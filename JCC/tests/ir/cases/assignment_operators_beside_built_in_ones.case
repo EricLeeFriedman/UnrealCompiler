@@ -1,0 +1,28 @@
+// "i += s" of a number and an object that converts to one: the built-in operator takes the number as "int&", better than a template's "const T&".
+struct S { explicit operator char*() const { return 0; } operator long long() const { return 0; } }; enum class D : short { d0 }; enum B { p }; struct S4 { operator int&() const; };
+template<int N>struct K{static constexpr int n=N;};
+template<class T,class U>K<26> operator+=(const T&,const U){return {};}
+template<class T,class U>K<27> operator-=(T&,const U&){return {};}
+template<class T,class U>K<28> operator*=(const T&,U&&){return {};}
+template<class T,class U>K<30> operator<<=(T&&,U){return {};}
+template<class T,class U>K<31> operator|=(const T&,const U&){return {};}
+template<class X> X&& dv();
+#define M(N, O) template<class X, class Y> concept P##N = requires(X&& x, Y&& y) { static_cast<X&&>(x) O static_cast<Y&&>(y); }; template<class X, class Y> constexpr int f##N() { if constexpr (P##N<X, Y>) { using R = decltype(dv<X>() O dv<Y>()); if constexpr (requires { R::n; }) return R::n + 1; else return 1; } else return 0; }
+M(1, +=) M(2, -=) M(3, *=) M(5, <<=) M(6, |=)
+template<class X, class Y> int all() { return (((f1<X, Y>() * 37 + f2<X, Y>()) * 37 + f3<X, Y>()) * 37 + f5<X, Y>()) * 37 + f6<X, Y>(); }
+int c_1() { return all<char*&, S>(); } int c_2() { return all<int&, S>(); } int c_3() { return all<double&, S>(); } int c_4() { return all<D&, S>(); } int c_5() { return all<B&, S>(); } int c_6() { return all<S&, S>(); } int c_7() { return all<const int&, S>(); } int c_8() { return all<S4&, S>(); } int c_9() { return all<S&, int>(); } int c_10() { return all<bool&, const S&>(); } int c_11() { return all<int, S>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    return static_cast<int>(h & 0x7fffffff);
+}

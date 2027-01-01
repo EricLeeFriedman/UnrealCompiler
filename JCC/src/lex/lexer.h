@@ -39,7 +39,10 @@ u32 token_spelling(char* out, Str text, Token token);
 
 // The braces of an escape sequence that has them, C++23's "\x{41}", "\u{1F600}" and "\o{101}", after its letter: `*at`
 // is at the "{" in `text`, and is moved past the "}". False for a `letter` that takes none, for no digits, for one that
-// is not the letter's and for a value past 32 bits.
+// is not the letter's and for a value past 32 bits. Also "\N{DEGREE SIGN}": false for a name not known here.
 bool read_braced_escape(char letter, const char* text, u64 end, u64* at, u32* value);
+
+// The character Unicode names so, in `point`, of those in char_names.cpp. False for any other name.
+bool character_named(const char* name, u64 length, u32* point);
 
 }  // namespace uc

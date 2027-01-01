@@ -1,0 +1,24 @@
+// A member that two bases bring, one of them from its own base by a using-declaration, is ambiguous.
+struct B0 { int f(int) const { return 7; } }; struct T { int f(...); }; struct T2 { int f(char); };
+struct A1 : T { using T::f; }; struct A2 : T { int f(char*); using T::f; }; struct A3 : T, T2 { using T::f; using T2::f; }; struct A4 : A3 { int f(int); using A3::f; }; struct A5 : A1 { int f(int); using A1::f; }; struct A6 : T { int f(int); };
+struct D1 : B0, A1 {}; struct D2 : B0, T, A1 {}; struct D3 : B0, T, A2 {}; struct D4 : B0, A3 {}; struct D5 : B0, A4 {}; struct D6 : B0, T, A4 {}; struct D7 : B0, A5 {}; struct D8 : B0, T, A5 {}; struct D9 : B0, T, A6 {}; struct D10 : T, A1, B0 {}; struct D11 : T, B0, A5 {}; struct D12 : T, A1 {}; struct D13 : T, A6 {};
+template<class X> concept F = requires(X&& x, int y) { x.f(y); };
+#define U(N) int u_##N() { return F<D##N&>; }
+U(1) U(2) U(3) U(4) U(5) U(6) U(7) U(8) U(9) U(10) U(11) U(12) U(13)
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(u_1());
+    h = h * 31 + static_cast<unsigned>(u_2());
+    h = h * 31 + static_cast<unsigned>(u_3());
+    h = h * 31 + static_cast<unsigned>(u_4());
+    h = h * 31 + static_cast<unsigned>(u_5());
+    h = h * 31 + static_cast<unsigned>(u_6());
+    h = h * 31 + static_cast<unsigned>(u_7());
+    h = h * 31 + static_cast<unsigned>(u_8());
+    h = h * 31 + static_cast<unsigned>(u_9());
+    h = h * 31 + static_cast<unsigned>(u_10());
+    h = h * 31 + static_cast<unsigned>(u_11());
+    h = h * 31 + static_cast<unsigned>(u_12());
+    h = h * 31 + static_cast<unsigned>(u_13());
+    return static_cast<int>(h & 0x7fffffff);
+}

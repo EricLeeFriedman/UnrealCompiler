@@ -1772,6 +1772,8 @@ Expr char_type(Sema* s, u32 tok) {
             u32 braced = 0;
             if (brace < text.len && text.data[brace] == '{' && read_braced_escape(text.data[i], text.data, text.len, &brace, &braced)) {
                 i = brace - 1;
+            } else if (brace < text.len && text.data[brace] == '{' && text.data[i] == 'N') {
+                while (i + 2 < text.len && text.data[i] != '}') ++i;  // (a name not known here)
             } else if (text.data[i] >= '0' && text.data[i] <= '7') {
                 for (u32 k = 1; k < 3 && text.data[i + 1] >= '0' && text.data[i + 1] <= '7'; ++k) ++i;
             } else if (text.data[i] == 'x' || text.data[i] == 'u' || text.data[i] == 'U') {
@@ -1830,9 +1832,9 @@ bool string_units(Sema* s, const PpToken& t, u32 unit, u64* out) {
             char e = text.data[at];
             ++at;
             from_escape = true;
-            if (at < end && text.data[at] == '{' && (e == 'x' || e == 'u' || e == 'o')) {  // (not "\n{0}")
+            if (at < end && text.data[at] == '{' && (e == 'x' || e == 'u' || e == 'o' || e == 'N')) {  // (not "\n{0}")
                 ok = read_braced_escape(e, text.data, end, &at, &code);
-                from_escape = e != 'u';  // (a code point, encoded like any other)
+                from_escape = e != 'u' && e != 'N';  // (a code point, encoded like any other)
             } else if (e == 'x') {
                 while (at < end && ((text.data[at] >= '0' && text.data[at] <= '9') || (text.data[at] >= 'a' && text.data[at] <= 'f') ||
                                     (text.data[at] >= 'A' && text.data[at] <= 'F'))) {
@@ -4074,6 +4076,7 @@ Expr init_capture(Typer* t, u32 decl, u32 depth) {
     // Its initializer is an expression of what is around that lambda.
     Typer outer = *t;
     outer.lambda_count = owner;
+    outer.use_tok = 0;  // (as auto_source: a name in it is not named where the variable is used)
     u32 init = d.init;
     const Node in = p->nodes.data[init];
     if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
@@ -17177,8 +17180,10 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     // (Judged: whether one of all the candidates is the best. Not asked where a function takes each operand as it is, which no built-in operator
     // does for a class; but one of "==" may do so with its operands swapped as well.)
     // (A built-in "p += s" takes a left operand that is no class better than a function whose parameter adds a qualifier to it does.)
-    const bool surely_best = any_class && r.kind == Overload::Chosen && r.worst == 1 && op != Tok::EqualEqual && op != Tok::ExclaimEqual &&
-                             !(assigns_result(op) && operands[0].type != 0 && !is_unresolved(s, operands[0].type) && canonical_type(s, operands[0].type).kind != TypeKind::Record);
+    const bool assigns_number = assigns_result(op) && operands[0].type != 0 && !is_unresolved(s, operands[0].type) &&
+                                canonical_type(s, operands[0].type).kind != TypeKind::Record;
+    const bool surely_best =
+        any_class && r.kind == Overload::Chosen && r.worst == 1 && op != Tok::EqualEqual && op != Tok::ExclaimEqual && !assigns_number;
     if (t->judging && !surely_best) {
         BestOperator best = {};
         const int fits = operator_fits(s, t->function, op, name, operands, count, &best);
@@ -17187,6 +17192,10 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             return unknown();
         }
         if (fits == 1 && best.built_in && any_closure && (compares || to_bool)) return prvalue(truth_type(s));
+    }
+    if (!t->judging && any_class && assigns_number && r.kind == Overload::Chosen && checked_here(t) && !s->p->lang_c &&
+        operator_fits(s, t->function, op, name, operands, count, nullptr) == 0) {
+        sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
     }
     // (Unreal's template operator== of UEOps.h for "SharedPtr != nullptr", beside a friend
     // operator!= of another class.)

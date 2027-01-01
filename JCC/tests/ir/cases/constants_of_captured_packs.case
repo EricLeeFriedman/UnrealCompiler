@@ -1,0 +1,65 @@
+// A capture that is a pack, "[...c = p]", in an expansion worked out at compile time: the type of each element.
+template<class T> constexpr int kind = sizeof(T);
+struct S { int v; constexpr S(int x = 0) : v(x) {} constexpr S(const S& o) : v(o.v) {} constexpr ~S() {} }; struct P { short a; long long b; };
+constexpr int val(int a) { return a; }
+template<class... A> constexpr int f1(A... p) { return [p...]() { return [&, ...c = p]() -> int { return 4; }(); }(); }
+int c_1() { enum { v = f1(27, S(2)) }; return v; }
+int c_2() { enum { v = f1(27) }; return v; }
+int c_3() { enum { v = f1(27, P{1,2}) }; return v; }
+template<class... A> constexpr int f4(A... p) { return [...c = p]() -> int { return sizeof...(c); }(); }
+int c_4() { enum { v = f4(27, S(2)) }; return v; }
+template<class... A> constexpr int f5(A... p) { return [p...]() { return [...c = p]() -> int { return 4; }(); }(); }
+int c_5() { enum { v = f5(27, 4) }; return v; }
+int c_5s() { enum { v = f5(27, S(4)) }; return v; }
+template<class... A> constexpr int f6(A... p) { return [p...]() { return [&, ...c = p]() -> int { return (kind<decltype(c)> + ... + 0); }(); }(); }
+int c_6() { enum { v = f6(27, 4) }; return v; }
+template<class... A> constexpr int f7(A... p) { return [p...]() { return [&, ...c = p]() -> int { return (val(c) + ... + 0); }(); }(); }
+int c_7() { enum { v = f7(27, 4) }; return v; }
+template<class... A> constexpr int f8(A... p) { return [p...]() { return [p...]() -> int { return (val(p) + ... + 0); }(); }(); }
+int c_8() { enum { v = f8(27, 4) }; return v; }
+constexpr int g(auto... p) { auto h = [](auto... p) { return [p...]() { return [...c = p]() -> int { return (val(c) + ... + 0); }(); }(); }; return h(p...); }
+int c_9() { enum { v = g(27, 4) }; return v; }
+constexpr int g2(auto... p) { auto h = [](auto... p) { return [p...]() { return [&, ...c = p]() -> int { int l = (kind<decltype(c)> + ... + 0); return 5; }(); }(); }; return h(p...); }
+int c_10() { enum { v = g2(27, 4) }; return v; }
+int c_11() { enum { v = g2() }; return v; }
+constexpr int g3(auto... p) { auto h = [](auto... p) { return [p...]() { return [&, ...c = p]() -> int { int l = (kind<decltype((c))> + ... + 0); return 5; }(); }(); }; return h(p...); }
+int c_12() { enum { v = g3(27, 4) }; return v; }
+template<class T> struct K { enum { v = 2 }; }; template<class T> constexpr int fk() { return 5; }
+template<class... A> constexpr int k1(A... p) { return [...c = p]() -> int { return (kind<decltype(c)> + ... + 0); }(); }
+int c_k1() { enum { v = k1(27, 4) }; return v; }
+template<class... A> constexpr int k2(A... p) { return [p...]() { return [p...]() -> int { return (kind<decltype(p)> + ... + 0); }(); }(); }
+int c_k2() { enum { v = k2(27, 4) }; return v; }
+template<class... A> constexpr int k3(A... p) { return [p...]() { return [...c = p]() -> int { return (int(sizeof(c)) + ... + 0); }(); }(); }
+int c_k3() { enum { v = k3(27, 4) }; return v; }
+template<class... A> constexpr int k4(A... p) { return [p...]() { return [...c = p]() -> int { return (K<decltype(c)>::v + ... + 0); }(); }(); }
+int c_k4() { enum { v = k4(27, 4) }; return v; }
+template<class... A> constexpr int k5(A... p) { return [p...]() { return [...c = p]() -> int { return (fk<decltype(c)>() + ... + 0); }(); }(); }
+int c_k5() { enum { v = k5(27, 4) }; return v; }
+template<class... A> constexpr int k6(A... p) { return [p...]() { return [...c = p]() -> int { return sizeof...(c); }(); }(); }
+int c_k6() { enum { v = k6(27, 4) }; return v; }
+template<class... A> constexpr int k7(A... p) { return [...d = p]() { return [...c = d]() -> int { return (kind<decltype(c)> + ... + 0); }(); }(); }
+int c_k7() { enum { v = k7(27, 4) }; return v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_5s());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_k1());
+    h = h * 31 + static_cast<unsigned>(c_k2());
+    h = h * 31 + static_cast<unsigned>(c_k3());
+    h = h * 31 + static_cast<unsigned>(c_k4());
+    h = h * 31 + static_cast<unsigned>(c_k5());
+    h = h * 31 + static_cast<unsigned>(c_k6());
+    h = h * 31 + static_cast<unsigned>(c_k7());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -63,7 +63,7 @@ COMPONENTS = {
                                         "string_table.cpp", "thread_arenas.cpp")], []),
     # The operator new / malloc hooks (base/heap_guard.h): linked into every program that seals the heap.
     "heap_guard": (["src/base/heap_hooks.cpp"], ["base"]),
-    "lex": (["src/lex/lexer.cpp"], ["base"]),
+    "lex": (["src/lex/char_names.cpp", "src/lex/lexer.cpp"], ["base"]),
     "pp": (["src/pp/" + f for f in ("file_tree.cpp", "os_files.cpp", "pp.cpp", "pp_expr.cpp", "pp_features.cpp",
                                     "pp_prepare.cpp")], ["lex"]),
     "parse": (["src/parse/" + f for f in ("parse_core.cpp", "parse_decl.cpp", "parse_print.cpp", "parse_expr.cpp",

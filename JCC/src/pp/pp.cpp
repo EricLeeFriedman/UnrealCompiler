@@ -382,9 +382,13 @@ bool paste(Pp* pp, PpToken* lhs, const PpToken& rhs) {
     return true;
 }
 
+// Where to report what is wrong at `loc`, inside a call of the macro `name`: there, as clang does, unless the tokens come from
+// somewhere else (a macro's body, or ##), where the macro's name is the place to show.
+static u32 written_near(const PpToken& name, u32 loc) { return loc > name.loc && loc - name.loc < 8192 && loc < kPpScratchBase ? loc : name.loc; }
+
 // Applies the ## operators in pp->exp[mark..]. Also joins L and a string made by #, which is
 // how MSVC forms a wide string from L#x.
-void paste_pass(Pp* pp, u32 mark) {
+void paste_pass(Pp* pp, u32 mark, const PpToken& name) {
     PpToken* tokens = pp->exp.data;
     u32 count = pp->exp.count;
     u32 w = mark;
@@ -392,7 +396,14 @@ void paste_pass(Pp* pp, u32 mark) {
         if (tokens[r].kind == Tok::PasteOp) {
             if (w == mark || r + 1 == count || tokens[r + 1].kind == Tok::PasteOp) continue;  // nothing to paste
             ++r;
-            if (!paste(pp, &tokens[w - 1], tokens[r])) tokens[w++] = tokens[r];
+            if (!paste(pp, &tokens[w - 1], tokens[r])) {
+                // (An error in clang, except of a system header's; GNU's ", ## __VA_ARGS__" pastes nothing, and MSVC's "/##/"
+                // makes a comment.)
+                const PpToken& left = tokens[w - 1];
+                if (left.kind != Tok::Comma && !(left.kind == Tok::Slash && (tokens[r].kind == Tok::Slash || tokens[r].kind == Tok::Star)) && !((pp->options.warnings | pp->warnings_off) & kPpNoPasteError) && !pp_in_system_header(pp, left.loc))
+                    pp_error(pp, written_near(name, left.loc), "pasting these two tokens does not make a token");
+                tokens[w++] = tokens[r];
+            }
             continue;
         }
         if (tokens[r].kind == Tok::Identifier && tokens[r].ident == kPpName_L && r + 1 < count &&
@@ -439,6 +450,7 @@ bool collect_args(Pp* pp, const PpToken& name, const Directive& d, MacroArgs* ar
     u32 fixed_left = params;
     bool elided_comma = false;
     bool too_many = false;
+    u32 extra = 0;  // where the first argument too many starts
     for (;;) {
         u32 start = tokens.count;
         u32 depth = 0;
@@ -473,8 +485,9 @@ bool collect_args(Pp* pp, const PpToken& name, const Directive& d, MacroArgs* ar
         }
         if (actuals < params) {
             args->starts[actuals] = start;
-        } else {
+        } else if (!too_many) {
             too_many = true;
+            extra = tokens.count > start ? tokens[start].loc : t.loc;
         }
         tokens.push(marker_token(Tok::ArgEnd, t.loc));
         ++actuals;
@@ -483,7 +496,7 @@ bool collect_args(Pp* pp, const PpToken& name, const Directive& d, MacroArgs* ar
     }
 
     if (too_many) {
-        pp_error(pp, name.loc, "too many arguments provided to function-like macro invocation");
+        pp_error(pp, written_near(name, extra), "too many arguments provided to function-like macro invocation");
         return false;
     }
     if (actuals < params) {
@@ -494,7 +507,7 @@ bool collect_args(Pp* pp, const PpToken& name, const Directive& d, MacroArgs* ar
         } else if ((elided_comma || variadic) && (actuals + 1 == params || (actuals == 0 && params == 2))) {
             args->varargs_elided = true;
         } else {
-            pp_error(pp, name.loc, "too few arguments provided to function-like macro invocation");
+            pp_error(pp, written_near(name, t.loc), "too few arguments provided to function-like macro invocation");
             return false;
         }
         while (actuals < params) {
@@ -817,6 +830,7 @@ void pragma_warnings(Pp* pp, const PpToken* tokens, u32 count, u32 loc_add) {
         if (str_eq(flag, str_lit("-Wextra-tokens"))) others = kPpWarnExtraTokens;
         if (str_eq(flag, str_lit("-W#warnings")) || str_eq(flag, str_lit("-Wcpp"))) others = kPpWarnDirective;
         if (str_eq(flag, str_lit("-Wcomment")) || str_eq(flag, str_lit("-Wcomments")) || str_eq(flag, str_lit("-Wall")) || str_eq(flag, str_lit("-Wmost"))) others = kPpWarnComment;
+        if (str_eq(flag, str_lit("-Winvalid-token-paste"))) others = kPpNoPasteError;
         pp->warnings_off = str_eq(verb, str_lit("ignored")) ? pp->warnings_off | others : pp->warnings_off & ~others;
         if (!all && !str_eq(flag, str_lit("-Wundef"))) return;
         if (str_eq(verb, str_lit("ignored"))) pp->undef_says = kPpUndefIgnored;
@@ -1435,7 +1449,7 @@ int expand_macro(Pp* pp, const PpToken& name, u32 macro_id, PpToken* out) {
             copy[i].loc += loc_base;
             copy[i].flags &= static_cast<u16>(~(kPpFileLoc | kTokStartOfLine));
         }
-        paste_pass(pp, mark);
+        paste_pass(pp, mark, name);
         return push_expansion(pp, mark, macro_id, name);
     }
 
@@ -1466,7 +1480,7 @@ int expand_macro(Pp* pp, const PpToken& name, u32 macro_id, PpToken* out) {
         s.args = &args;
         s.mark = mark;
         substitute(&s, 0, body_count);
-        paste_pass(pp, mark);
+        paste_pass(pp, mark, name);
         if (rparen.flags & kPpFileLoc) pp->expansion_end = rparen.loc;
         result = push_expansion(pp, mark, macro_id, name);
     }

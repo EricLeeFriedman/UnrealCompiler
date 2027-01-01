@@ -1845,7 +1845,8 @@ bool points_into_temporary(BugWalk* w, u32 node, bool reference, u32 depth) {
     }
     if (reference) {
         const u32 moved = std_move_argument(w, node);
-        if (moved != 0) return temporary_object(w, moved, depth + 1);
+        // (A value of a type that is no class too, "std::move(int{})": the parameter is bound to a temporary made of it.)
+        if (moved != 0) return body_expr(w->t, moved).category == kPrvalue || temporary_object(w, moved, depth + 1);
     }
     // ("o << 1" and "a * b": what stands beside an operator that is a function goes into its parameters.)
     if ((n.kind == NodeKind::Binary || n.kind == NodeKind::Assign) && (reference || e.category != kPrvalue || type.kind == TypeKind::Pointer) && operator_argument_dangles(w, node, depth)) return true;
@@ -3203,8 +3204,9 @@ static u32 bits_of_integer(i64 value, bool is_unsigned) {
 }
 
 // The bits an enumeration's enumerators take.
-static u32 enumerator_width(Sema* s, u32 decl) {
+static u32 enumerator_width(Sema* s, u32 decl, bool* positive) {
     const Parser* p = s->p;
+    *positive = true;
     u32 width = 0;
     for (u32 child = p->decls.data[decl].first_child; child != 0; child = p->decls.data[child].next) {
         if (p->decls.data[child].kind != DeclKind::Enumerator) continue;
@@ -3212,6 +3214,7 @@ static u32 enumerator_width(Sema* s, u32 decl) {
         Why why = Why::None;
         if (!decl_value_any(s, child, 0, &one, &why)) return 64;
         width = max_of(width, bits_of_integer(static_cast<i64>(widened(one)), one.is_unsigned));
+        if (!one.is_unsigned && static_cast<i64>(widened(one)) < 0) *positive = false;
     }
     return width;
 }
@@ -3248,12 +3251,15 @@ static u32 integer_width(BugWalk* w, u32 node, u32 depth, bool* positive) {
         *positive = true;
         return 1;
     }
+    // (An enumeration whose type is written can hold all that type does.)
+    if (enumeration && (p->lang_c || type.a >= p->syntax.count || p->syntax.data[type.a].spec_end <= p->syntax.data[type.a].spec_first)) return enumerator_width(s, type.a, positive);
     if (enumeration) {
-        *positive = true;
-        return enumerator_width(s, type.a);
+        const QualType underlying = decl_type(s, type.a, type.d);
+        if (underlying == 0 || is_unresolved(s, underlying)) return 0;
+        type = canonical_type(s, underlying);
     }
     bool is_signed = false;
-    const u32 whole = type.builtin == Builtin::Bool ? 1u : number_size(s, given.type, &is_signed) * 8;
+    const u32 whole = type.builtin == Builtin::Bool ? 1u : number_size(s, enumeration ? decl_type(s, canonical_type(s, given.type).a, canonical_type(s, given.type).d) : given.type, &is_signed) * 8;
     *positive = type.builtin == Builtin::Bool || !is_signed;
     const Node& n = p->nodes.data[node];
     if (n.kind == NodeKind::Unary) {
@@ -3290,7 +3296,14 @@ static u32 integer_width(BugWalk* w, u32 node, u32 depth, bool* positive) {
         bool right = false;
         const u32 a = integer_width(w, n.first, depth + 1, &left);
         const u32 b = integer_width(w, n.last, depth + 1, &right);
-        if (a == 0 || b == 0 || op == Tok::LessLess) return whole;  // (an operator of a class, or a shift up)
+        if (a == 0 || b == 0 || op == Tok::LessLess) {
+            // (An operator of a class, or a shift up: of a class nothing is known, so no sign is said to change. "1 << n" is
+            // meant as the bit, whatever its sign would be.)
+            if ((a == 0 && value_type(w, n.first).kind == TypeKind::Record) || (b == 0 && value_type(w, n.last).kind == TypeKind::Record)) *positive = true;
+            const u32 one = a != 0 && b != 0 ? unparenthesized(p, n.first) : 0;
+            if (one != 0 && p->nodes.data[one].kind == NodeKind::Number && eval_node(s, one, w->t->env, &found, &why) && found.bits == 1) *positive = true;
+            return whole;
+        }
         // (Both sides are converted to what they are computed in: to an unsigned type, neither is negative.)
         if (op != Tok::GreaterGreater && !is_signed) left = right = true;
         u64 by = 0;
@@ -3335,7 +3348,7 @@ static void check_integer_value(BugWalk* w, u32 node, QualType to) {
     // ("f(), x": what is put there is "x".)
     for (node = unparenthesized(p, node); node != 0 && p->nodes.data[node].kind == NodeKind::Comma;) node = unparenthesized(p, p->nodes.data[node].last);
     if (node == 0) return;
-    if (!(s->options.warnings.words[2] & (kThirdIntPrecision | kThirdShorten)) || to == 0 || is_unresolved(s, to)) return;
+    if (!(s->options.warnings.words[2] & (kThirdIntPrecision | kThirdShorten | kThirdSignConversion)) || to == 0 || is_unresolved(s, to)) return;
     Type wanted = canonical_type(s, to);
     QualType held = to;
     if (wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef) {
@@ -3350,17 +3363,52 @@ static void check_integer_value(BugWalk* w, u32 node, QualType to) {
     bool from_signed = false;
     const u32 room = number_size(s, held, &to_signed) * 8;
     const u32 size = from.kind == TypeKind::Enum ? static_cast<u32>(bytes_of(s, given.type)) * 8 : number_size(s, given.type, &from_signed) * 8;
+    if (room == 0) return;
     // (What is of a type no wider fits, whatever it is made of.)
-    if (room == 0 || size <= room) return;
-    Value found = {};
-    Why why = Why::None;
-    if (!never_constant(w, node, 0) && eval_node(s, node, w->t->env, &found, &why)) return;
+    if (size > room) {
+        Value found = {};
+        Why why = Why::None;
+        if (!never_constant(w, node, 0) && eval_node(s, node, w->t->env, &found, &why)) {
+            // (A constant cut off is -Wconstant-conversion's.)
+            bool positive = false;
+            if (integer_width(w, node, 0, &positive) > room) return;
+        } else {
+            bool positive = false;
+            if (integer_width(w, node, 0, &positive) > room) {
+                const bool halved = size == 64 && room == 32;
+                if (s->options.warnings.words[2] & (halved ? kThirdShorten : kThirdIntPrecision)) {
+                    sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, halved ? DiagCode::Shorten64 : DiagCode::IntegerPrecision);
+                }
+                return;
+            }
+        }
+    }
+    if (!(s->options.warnings.words[2] & kThirdSignConversion)) return;
+    // (An integer of the same signedness changes no sign, whatever it holds.)
+    if (from.kind == TypeKind::Enum ? wanted.kind == TypeKind::Enum : from_signed == to_signed && from.builtin != Builtin::Bool) return;
     bool positive = false;
     const u32 width = integer_width(w, node, 0, &positive);
-    if (width <= room) return;
-    const bool halved = size == 64 && room == 32;
-    if (!(s->options.warnings.words[2] & (halved ? kThirdShorten : kThirdIntPrecision))) return;
-    sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, halved ? DiagCode::Shorten64 : DiagCode::IntegerPrecision);
+    if (width == 0 || (to_signed ? !positive || width != room : positive)) return;
+    sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::SignConversion);
+}
+
+// "u + i": the signed side is made unsigned.
+static void check_sign_of_operands(BugWalk* w, const Node& n, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings.words[2] & kThirdSignConversion) || n.first == 0 || n.last == 0 || !own_code(p, n.tok)) return;
+    const Tok op = p->toks.data[n.tok].kind;
+    if (op != Tok::Plus && op != Tok::Minus && op != Tok::Star && op != Tok::Slash && op != Tok::Percent && op != Tok::Amp && op != Tok::Pipe && op != Tok::Caret) return;
+    const Type made = value_type(w, node);
+    if (made.kind != TypeKind::Builtin || !builtin_is_integer(made.builtin) || builtin_is_signed(made.builtin)) return;
+    const u32 sides[2] = {unparenthesized(p, n.first), unparenthesized(p, n.last)};
+    for (u32 i = 0; i < 2; ++i) {
+        if (sides[i] == 0) continue;
+        const Type from = value_type(w, sides[i]);
+        if (from.kind != TypeKind::Enum && !(from.kind == TypeKind::Builtin && builtin_is_integer(from.builtin) && builtin_is_signed(from.builtin))) continue;
+        bool positive = false;
+        if (integer_width(w, sides[i], 0, &positive) != 0 && !positive) sema_report(s, p->nodes.data[sides[i]].tok, DiagSeverity::Warning, DiagCode::SignConversion);
+    }
 }
 
 // "float f = i;" and "i * 0.5f": the integer at `node` can need more bits than the mantissa of `to` holds. A constant is
@@ -3579,6 +3627,19 @@ static void check_constant_assigned(BugWalk* w, const Node& n) {
         if (p->nodes.data[n.last].kind != NodeKind::InitList && value_type(w, n.first).kind == TypeKind::Builtin) check_constant_conversion(w, n.last, body_expr(w->t, n.first).type);
         else if (p->nodes.data[n.last].kind != NodeKind::InitList) check_writable_string(w, n.last, body_expr(w->t, n.first).type);
         return;
+    }
+    const Tok assigns = p->toks.data[n.tok].kind;
+    if ((s->options.warnings.words[2] & kThirdSignConversion) && assigns != Tok::LessLessEqual && assigns != Tok::GreaterGreaterEqual && own_code(p, p->nodes.data[n.last].tok)) {
+        // ("u += i": "i" is made unsigned to be added to what is unsigned and no narrower. A bit-field of fewer bits than an
+        // "int" is an "int" to work with.)
+        const u32 bits = body_expr(w->t, n.first).bit_width;
+        const Type left = bits != 0 && bits - 1u < 32 ? Type{} : value_type(w, n.first);
+        const Type right = value_type(w, n.last);
+        if (left.kind == TypeKind::Builtin && builtin_is_integer(left.builtin) && left.builtin != Builtin::Bool && !builtin_is_signed(left.builtin) && builtin_size(left.builtin) >= 4 &&
+            right.kind == TypeKind::Builtin && builtin_is_integer(right.builtin) && builtin_is_signed(right.builtin) && builtin_size(right.builtin) <= builtin_size(left.builtin)) {
+            bool positive = false;
+            if (integer_width(w, n.last, 0, &positive) != 0 && !positive) sema_report(s, p->nodes.data[n.last].tok, DiagSeverity::Warning, DiagCode::SignConversion);
+        }
     }
     if ((tok_is(s, n.tok, Tok::PlusEqual) || tok_is(s, n.tok, Tok::MinusEqual) || tok_is(s, n.tok, Tok::StarEqual) || tok_is(s, n.tok, Tok::SlashEqual)) && own_code(p, p->nodes.data[n.last].tok)) {
         // (What is worked out in the wider of the two types goes back into the left one.)
@@ -5077,7 +5138,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Body: check_empty_loops(w, n); break;
         case NodeKind::Binary:
             check_operator_arguments(w, node);
-            check_bitwise_of_truths(w, n); check_constant_beside_float(w, node); check_int_beside_float(w, n); check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
+            check_bitwise_of_truths(w, n); check_constant_beside_float(w, node); check_int_beside_float(w, n); check_sign_of_operands(w, n, node); check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n);
             check_binary_types(w, node);
             check_null_dereference(w, n.first); check_null_dereference(w, n.last);
@@ -5519,8 +5580,9 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
         case NodeKind::Sizeof: check_unevaluated_operand(w, n); return;
         case NodeKind::Type: case NodeKind::Noexcept: case NodeKind::Requires: return;
         case NodeKind::Lambda: {
-            // (A lambda's body is looked into for a division or shift that may be wrong, as an "if constexpr" is. Not a generic one's.)
-            if (n.last == 0 || w->t->body_inst == 0 || w->t->lambda_count >= kMaxLambdaDepth || !may_be_wrong_arithmetic(w, n.last, 0)) return;
+            // (A lambda's body is looked into for a division or shift that may be wrong, as an "if constexpr" is, or where
+            // conversion warnings are on. Not a generic one's.)
+            if (n.last == 0 || w->t->body_inst == 0 || w->t->lambda_count >= kMaxLambdaDepth || (!(w->s->options.warnings.words[2] & kThirdConversions) && !may_be_wrong_arithmetic(w, n.last, 0))) return;
             const u32 captures_end = skip_group(w->s, n.tok, p->toks.count);
             if (captures_end < p->toks.count && tok_is(w->s, captures_end, Tok::Less)) return;
             for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
@@ -5553,6 +5615,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
                 if (v.kind != DeclKind::Var || v.init == 0) continue;
                 if (p->nodes.data[v.init].kind == NodeKind::InitList && w->t->body_inst != 0) check_listed(w, v.init, expr_decl_type(w->s, d, w->t->body_inst));
                 instance_walk(w, v.init, depth + 1);
+                if (p->nodes.data[v.init].kind == NodeKind::ParenInit && w->t->body_inst != 0) check_constructed_arguments(w, expr_decl_type(w->s, d, w->t->body_inst), v.init, p->nodes.data[v.init].first, true);
                 if (w->t->body_inst != 0 && w->lambda == 0 && p->nodes.data[v.init].kind != NodeKind::InitList) {
                     u32 value = v.init;
                     if (p->nodes.data[value].kind == NodeKind::ParenInit) value = p->nodes.data[value].first == p->nodes.data[value].last ? p->nodes.data[value].first : 0;
@@ -5569,6 +5632,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
         case NodeKind::Binary:
             check_constant_beside_float(w, node);
             check_int_beside_float(w, n);
+            check_sign_of_operands(w, n, node);
             if (static_cast<Tok>(n.op) != Tok::Plus) check_arithmetic(w, n);
             else if ((w->s->options.warnings.words[1] & kMoreIntegerOverflow) && written_here(p, n.tok)) check_constant_overflow(w, n, Tok::Plus);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;
@@ -5579,7 +5643,22 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
             break;
         case NodeKind::Subscript: check_operator_arguments(w, node); break;
         case NodeKind::CStyleCast: case NodeKind::NamedCast: check_pointer_cast(w, node); break;
-        case NodeKind::Call: check_library_call(w, node); if (w->t->body_inst != 0) { check_listed_arguments(w, node); check_converted_arguments(w, node); } break;
+        case NodeKind::Call:
+            check_library_call(w, node);
+            if (w->t->body_inst == 0) break;
+            check_listed_arguments(w, node);
+            check_converted_arguments(w, node);
+            // ("C(x)": a constructor's arguments.)
+            if (n.first != 0 && (w->s->options.warnings.words[2] & kThirdConversions)) {
+                u32 decl = 0;
+                u32 inst = 0;
+                const Expr made = body_expr(w->t, node);
+                if (made.category == kPrvalue && !body_callee(w->t, node, &decl, &inst)) check_constructed_arguments(w, made.type, node, p->nodes.data[n.first].next, false);
+            }
+            break;
+        case NodeKind::Construct:
+            if (w->t->body_inst != 0 && n.first != 0 && (w->s->options.warnings.words[2] & kThirdConversions) && body_expr(w->t, node).category == kPrvalue) check_constructed_arguments(w, body_expr(w->t, node).type, node, p->nodes.data[n.first].next, false);
+            break;
         default: break;
     }
     const bool branches = has_branches(w->s, n);

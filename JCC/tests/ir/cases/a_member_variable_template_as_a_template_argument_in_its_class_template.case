@@ -1,0 +1,11 @@
+// "at<index_of<T>>()" in a class template, where some template takes a reference: the member variable template was taken for
+// a variable the argument might refer to, of no class, and its value was not found (entt's views, which see it with <chrono>).
+template <int& R> struct ref {};
+template <class T> constexpr unsigned long long size_of = sizeof(T);
+template <class... G> struct view {
+    template <class T> static constexpr unsigned long long index_of = size_of<T>;
+    template <unsigned long long I> int at() const { return I * 10; }
+    template <class T> auto at() const { return at<index_of<T>>(); }
+    template <class T> int both() const { return at<view::index_of<T>>() + at<index_of<T> + 1>(); }
+};
+int run() { view<char> v; return v.at<int>() * 1000 + v.both<double>(); }

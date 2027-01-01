@@ -263,6 +263,18 @@ static bool member_surely_not_template(Parser* p, u32 member, u32 name) {
     return false;
 }
 
+// Whether the "<" here closes as "...>)".
+static bool ends_in_expansion(const Parser* p) {
+    u32 depth = 0;
+    for (u32 t = p->pos; t < p->toks.count && t < p->pos + 64; ++t) {
+        const Tok kind = p->toks.data[t].kind;
+        if (kind == Tok::Semi || kind == Tok::LBrace) return false;
+        if (kind == Tok::Less) ++depth;
+        if (kind == Tok::Greater && --depth == 0) return p->toks.data[t - 1].kind == Tok::Ellipsis && t + 1 < p->toks.count && p->toks.data[t + 1].kind == Tok::RParen;
+    }
+    return false;
+}
+
 bool parse_template_args(Parser* p) {
     u32 open = p->pos;
     if (!expect(p, Tok::Less, "expected '<'")) return false;
@@ -656,6 +668,10 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                         // as a statement. (The statement's other reading, "a < b > ::c", is no
                         // reading of a name that is declared as a template.)
                         take = true;
+                    } else if (kind == NameKind::Dependent && qualified && ends_in_expansion(p)) {
+                        // "decltype(&C::Requires<Ts...>)" with "template" left out, which MSVC and clang-cl take: no
+                        // comparison has a pack expanded just before its ">".
+                        take = true;
                     } else if (!(mode & kNameNoGuess) && !((mode & kNameMember) && member_surely_not_template(p, p->member_object, name)) &&
                                (p->template_names.contains(name) ||
                                 (kind == NameKind::Unknown && (p->class_depth != 0 || (!qualified && !(mode & kNameMember))))) &&
@@ -815,6 +831,16 @@ bool skip_exists_group(Parser* p, u32 condition, bool known) {
 static bool in_class_scope(const Parser* p) {
     for (u32 scope = p->scope; scope != 0; scope = p->scopes.data[scope].parent) {
         if (p->scopes.data[scope].kind == ScopeKind::Class) return true;
+    }
+    return false;
+}
+
+// Whether a name that nothing seen declares may be a class's member all the same: of a base that is not followed here, or a type
+// that a class declares further down.
+static bool may_name_unseen_member(const Parser* p, const NameInfo& n) {
+    if (n.name < p->name_scopes.count && p->name_scopes.data[n.name].type_member) return true;
+    for (u32 scope = p->scope; scope != 0; scope = p->scopes.data[scope].parent) {
+        if (p->scopes.data[scope].kind == ScopeKind::Class && (p->scopes.data[scope].reserved & kScopeUnseenBase)) return true;
     }
     return false;
 }
@@ -1104,6 +1130,12 @@ static const char* wrong_number(Str text) {
     u32 base = 10;
     if (text.len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X')) base = 16, i = 2;
     else if (text.len > 1 && text.data[0] == '0' && (text.data[1] == 'b' || text.data[1] == 'B')) base = 2, i = 2;
+    // ("123'ms" and "1.'0": a digit separator stands between two digits.)
+    for (u64 k = 1; k < text.len; ++k) {
+        if (text.data[k] != '\'') continue;
+        const u32 digits = base == 16 ? 16 : 10;
+        if (!is_digit_of(text.data[k - 1], digits) || k + 1 >= text.len || !is_digit_of(text.data[k + 1], digits)) return "a digit separator is not between two digits";
+    }
     bool floating = false;
     bool eight = false;  // a digit that an octal number does not have
     for (; i < text.len && (is_digit_of(text.data[i], base == 2 ? 10 : base) || text.data[i] == '\'' || text.data[i] == '.'); ++i) {
@@ -1162,6 +1194,8 @@ static const char* wrong_number(Str text) {
     // ("1f": the suffixes of floating types want a point or an exponent.)
     const bool of_floating = low[0] == 'f' || (low[0] == 'b' && low[1] == 'f');  // ("if" of an integer is std::complex_literals')
     if (of_floating && !floating) return "invalid suffix on a number";
+    // (A floating number has no unsigned or size suffix, and one "l" alone: "0.1z". The library's "8.5us" is one.)
+    if (floating && ((low[0] == 'u' && (length == 1 || low[1] == 'l' || low[1] == 'z')) || low[0] == 'z' || (length == 2 && ((low[0] == 'l' && (low[1] == 'l' || low[1] == 'u')))) || (length == 3 && low[0] == 'l'))) return "invalid suffix on a number";
     if (known({low, length})) return nullptr;
     // (GNU's imaginary numbers: an "i" or "j" before or after the rest, "1.0fi", "2ill".)
     if ((low[0] == 'i' || low[0] == 'j') && known({low + 1, length - 1})) return nullptr;
@@ -1269,12 +1303,36 @@ static Tok joined_kind(const Parser* p) {
     return Tok::StringLiteral;
 }
 
+// Whether `text` is all well-formed UTF-8: no byte out of place, nothing written longer than it needs, no surrogate.
+static bool is_utf8(Str text) {
+    for (u64 i = 0; i < text.len;) {
+        const u8 c = static_cast<u8>(text.data[i]);
+        if (c < 0x80) {
+            ++i;
+            continue;
+        }
+        const u64 length = c >= 0xC2 && c <= 0xDF ? 2 : c >= 0xE0 && c <= 0xEF ? 3 : c >= 0xF0 && c <= 0xF4 ? 4 : 0;
+        if (length == 0 || i + length > text.len) return false;
+        const u8 second = static_cast<u8>(text.data[i + 1]);
+        const u8 least = c == 0xE0 ? 0xA0 : c == 0xF0 ? 0x90 : 0x80;
+        const u8 most = c == 0xED ? 0x9F : c == 0xF4 ? 0x8F : 0xBF;
+        if (second < least || second > most) return false;
+        for (u64 k = 2; k < length; ++k) {
+            if ((static_cast<u8>(text.data[i + k]) & 0xC0) != 0x80) return false;
+        }
+        i += length;
+    }
+    return true;
+}
+
 // Reports a literal at the current token, of `kind`, that clang cannot read.
 static bool check_literal(Parser* p, Tok kind) {
     if (p->tentative != 0) return true;
     const PpToken& t = cur(p);
     const Str text = pp_spelling(p->pp, &p->arena, t);
     const char* wrong = literal_error(text, kind, !p->lang_c);  // (numbers: wrong_number)
+    // (Clang refuses a literal with a prefix whose bytes are no characters, and only warns of one without. Read on.)
+    if (wrong == nullptr && kind != Tok::StringLiteral && kind != Tok::CharConstant && !is_utf8(text)) fail(p, "a literal with a prefix holds bytes that are not UTF-8");
     return wrong == nullptr || fail(p, wrong);
 }
 
@@ -1414,7 +1472,7 @@ bool parse_primary(Parser* p) {
             // ("K = Pair{a, b}" where nothing seen is named Pair, a base that is not followed here may have it: only a type is
             // followed by a brace. Not after "requires" or in a clause of several: the function's body.)
             const Tok before = first != 0 ? p->toks.data[first - 1].kind : Tok::Semi;
-            const bool named_by_base = n.decl == 0 && (n.kind == NameKind::Unknown || n.kind == NameKind::Dependent) && n.name_tok == first && at(p, Tok::LBrace) && in_class_scope(p) &&
+            const bool named_by_base = n.decl == 0 && (n.kind == NameKind::Unknown || n.kind == NameKind::Dependent) && n.name_tok == first && at(p, Tok::LBrace) && in_class_scope(p) && may_name_unseen_member(p, n) &&
                                        before != Tok::AmpAmp && before != Tok::PipePipe && kw_of(p->toks.data[first != 0 ? first - 1 : 0]) != Kw::requires_;
             if (n.kind == NameKind::Type || named_by_base || (at(p, Tok::LParen) && type_of_base(p, n)) || (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
                 return parse_functional_cast_tail(p, node_type(p, first));

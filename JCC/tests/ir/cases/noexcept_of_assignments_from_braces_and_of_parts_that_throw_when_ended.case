@@ -36,6 +36,15 @@ struct Moves {
     Moves(const Moves&) noexcept;
     Moves(Moves&&);
 };
+// (Asked of the part first and of the whole first: neither answer stands for the other.)
+struct PartFirst { ~PartFirst() noexcept(false); PartFirst() noexcept; };
+struct WholeSecond { PartFirst part; ~WholeSecond() noexcept; WholeSecond() = default; };
+struct PartSecond { ~PartSecond() noexcept(false); PartSecond() noexcept; };
+struct WholeFirst { PartSecond part; ~WholeFirst() noexcept; WholeFirst() = default; };
+int asked() {
+    return __is_nothrow_constructible(PartFirst) * 8 + __is_nothrow_constructible(WholeSecond) * 4 + __is_nothrow_constructible(WholeFirst) * 2 +
+           __is_nothrow_constructible(PartSecond);
+}
 int run() {
     int n = 0;
     auto add = [&](bool b) { n = n * 2 + b; };
@@ -53,5 +62,5 @@ int run() {
     add(noexcept(made<HoldsAssigns&>() = {1}));
     add(noexcept(made<bool&>() ? made<const Moves&>() : made<Moves>()));
     add(noexcept(Moves(made<bool&>() ? made<Moves>() : made<Moves>())));
-    return n;
+    return n * 16 + asked();
 }

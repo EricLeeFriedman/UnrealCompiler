@@ -635,6 +635,8 @@ bool floating_type(const Sema* s, QualType t);
 // overflow or a shift too far, which Microsoft's mode folds in an unscoped enumeration.
 constexpr u8 kNeverConstant = 1;
 constexpr u8 kNeverArithmetic = 2;
+// (A number cast past an enumeration's values: folded, as clang folds it, and refused where a constant expression is required.)
+constexpr u8 kNeverEnum = 3;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
 bool value_refused(Sema* s, u32 node, Env env, QualType want, u32 depth);  // whether an expression a template asks the value of certainly has none
@@ -727,6 +729,10 @@ bool noexcept_narrows(Sema* s, QualType from, QualType to);
 // The concept that `decl` names: itself, or the concept a using-declaration brings in. 0 when
 // it names no concept.
 u32 named_concept(const Parser* p, u32 decl);
+bool requirement_fails(Sema* s, u32 node, Env env);
+u32 param_concept(const Sema* s, u32 param);
+UnmetText unmet_of(Sema* s, u32 tmpl);
+UnmetText unmet_of_class_at(Sema* s, u32 tok);
 // Whether function `fn` is declared with an explicit object parameter, "f(this S self)".
 bool has_explicit_object_param(const Parser* p, u32 fn);
 // The Node of the condition of `fn`'s "noexcept(condition)", or 0.
@@ -752,7 +758,7 @@ bool copies_trivially(Sema* s, QualType type);
 bool copies_by_constructor(Sema* s, QualType type);
 // Whether a trait was asked about the trivial copies, moves or assignments of a class whose copies are not of the usual kinds, for
 // which the answer (one for all copies of a class, one for all moves) may not be clang's.
-bool unusual_copies_asked(Sema* s);
+bool unusual_copies_asked(Sema* s, u32 first);  // of those from `first` on
 bool assigns_by_operator(Sema* s, QualType type);  // the same of assigning one, by an operator=
 // Whether a const object of class `type` is copied, not only one that is not: false of "T(T&)".
 bool copies_from_const(Sema* s, QualType type);
@@ -1597,6 +1603,7 @@ bool body_chosen(Typer* t, u32 node, u32* decl, u32* inst);
 bool expr_says_lifetimebound(Sema* s, u32 decl);
 // Whether a declaration of the function says "__attribute__((overloadable))".
 bool expr_says_overloadable(Sema* s, u32 decl);
+bool expr_says_unspecializable(Sema* s, u32 decl);
 // Whether one says "__attribute__((exclude_from_explicit_instantiation))": "extern template" leaves it to be instantiated here.
 bool expr_says_instantiated_anyway(Sema* s, u32 decl);
 // "ns::A::A()", what __PRETTY_FUNCTION__ says of the constructor class `cls` is given without declaring one: empty for a

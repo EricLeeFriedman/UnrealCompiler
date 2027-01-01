@@ -1102,8 +1102,9 @@ static void note_extra_qualification(Parser* p, u32 qualifier, u32 name_tok) {
     p->extra_qualified[p->extra_qualified_count++] = name_tok;
 }
 
-// "namespace N { void A::f() {} }" where N is not around A: a member is defined only in a namespace that encloses its own.
-static void check_qualifier_enclosed(Parser* p, u32 qualifier) {
+// "namespace N { void A::f() {} }" where N is not around A: a member is defined only in a namespace that encloses its own. `named` is
+// what the name was found to be, 0 if nothing: "N::f" may be a member of an inline namespace of N, and then is defined there too.
+static void check_qualifier_enclosed(Parser* p, u32 qualifier, u32 named) {
     u32 scope = p->scopes.data[p->scope].kind == ScopeKind::Redirect ? p->scopes.data[p->scope].lexical : p->scope;
     while (scope != 0 && p->scopes.data[scope].kind == ScopeKind::TemplateParams) scope = p->scopes.data[scope].parent;
     if (p->scopes.data[scope].kind != ScopeKind::Namespace) return;
@@ -1111,11 +1112,9 @@ static void check_qualifier_enclosed(Parser* p, u32 qualifier) {
     for (u32 steps = 0; around != 0 && steps < 64; ++steps, around = p->scopes.data[around].parent) {
         if (around == scope) return;
     }
-    // ("namespace N { inline namespace v { template <> int N::f<char>(char) { ... } } }" of v's f: N's names are those of v too.)
-    for (u32 inner = scope; inner != 0 && p->scopes.data[inner].kind == ScopeKind::Namespace; inner = p->scopes.data[inner].parent) {
-        if (inner == qualifier) return;
-        const u32 owner = p->scopes.data[inner].owner;
-        if (owner == 0 || !(p->decls.data[owner].flags & kDeclInline)) break;
+    around = named != 0 ? p->decls.data[named].scope : 0;
+    for (u32 steps = 0; around != 0 && steps < 64; ++steps, around = p->scopes.data[around].parent) {
+        if (around == scope) return;
     }
     fail(p, "a member is defined in a namespace that does not enclose it");  // (and read on)
 }
@@ -1355,7 +1354,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         if (p->scopes.data[inside].flags & kScopeTemplated) r->flags |= kScopeTemplated;
         // (Of a namespace's: "struct N::S" in N itself.)
         if (p->tentative == 0 && !p->lang_c && p->scopes.data[n.scope].kind == ScopeKind::Namespace) note_extra_qualification(p, n.scope, n.name_tok);
-        if (p->tentative == 0 && !p->lang_c) check_qualifier_enclosed(p, n.scope);
+        if (p->tentative == 0 && !p->lang_c) check_qualifier_enclosed(p, n.scope, n.decl);
         // ("struct A::B {};" where A declares no B.)
         // (One name before it only: "C::X::Y" may find Y through a base of C.)
         if (p->tentative == 0 && !p->lang_c && found == 0 && n.decl == 0 && !has_args && n.template_qualifiers == 0 && !(p->scopes.data[n.scope].flags & kScopeTemplated) &&
@@ -1509,6 +1508,12 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         }
         p->scopes.data[class_scope].flags |= kScopeComplete;
         if (p->class_depth == 0) ok = run_deferred(p, deferred_from);
+    } else if (p->class_depth == 0 && p->tentative == 0 && at(p, Tok::Eof) && p->deferred.count > deferred_from && p->decls.data[cls].name != 0) {
+        // (The '}' was left out: the members' bodies are read all the same, or every name in them is said to be undeclared.)
+        p->scopes.data[class_scope].flags |= kScopeComplete;
+        const u32 end = p->pos;
+        run_deferred(p, deferred_from);
+        p->pos = end;
     }
     nest_end(p, saved_greater);
     p->head_first = saved_first;
@@ -2040,7 +2045,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 if (p->scopes.data[n.scope].flags & kScopeTemplated) r->flags |= kScopeTemplated;
                 d->redirect_scope = redirect;
                 if (p->tentative == 0 && !p->lang_c) note_extra_qualification(p, n.scope, n.name_tok);
-                if (p->tentative == 0 && !p->lang_c) check_qualifier_enclosed(p, n.scope);
+                if (p->tentative == 0 && !p->lang_c) check_qualifier_enclosed(p, n.scope, n.decl);
                 // ("template <typename T> void O<T>::Q::f(T)" where Q is a typedef of a class that is no template's: the
                 // head is the member's own, as clang takes it.)
                 if (p->head_count == 1 && n.template_qualifiers == 1 && n.fixed_qualifiers == 0 && !d->has_template_args && !(p->scopes.data[n.scope].flags & kScopeTemplated) &&
@@ -2477,7 +2482,7 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     syntax->decl_first = d->first_tok;
     syntax->decl_end = d->end_tok;
     if (ds->is_virtual) {
-        syntax->extra |= kSyntaxVirtual;
+        if (kind != DeclKind::Field) syntax->extra |= kSyntaxVirtual;  // (of a field, "virtual int x;", it is the node of a width)
         p->virtual_names.push(name);
     }
     // (A constructor is called by its class's name.)
@@ -3221,6 +3226,36 @@ static bool of_another_specialization(const Parser* p, u32 name) {
     return true;
 }
 
+// "Unknown* p = x;", "const Unknown& r = x;" and "Unknown<T> v;" from the token `i`, of a name nothing declares: a declaration,
+// with its type misspelt or its header left out. As an expression it assigns to a product or compares with no use, so it is an
+// error either way.
+static bool undeclared_type_of_pointer(Parser* p, u32 i) {
+    if (p->lang_c) return false;
+    if (p->toks.data[i].reserved != 0 && kw_of(p->toks.data[i]) == Kw::const_) ++i;
+    const PpToken& type = p->toks.data[i];
+    if (type.kind != Tok::Identifier || type.reserved != 0 || lookup_unqualified(p, type.ident) != 0) return false;
+    bool args = false;
+    if (++i < p->toks.count && p->toks.data[i].kind == Tok::Less) {
+        if (p->template_depth != 0) return false;  // (in a template nothing says it then)
+        u32 depth = 0;
+        for (; i < p->toks.count; ++i) {
+            const Tok k = p->toks.data[i].kind;
+            if (k == Tok::Less) ++depth;
+            else if (k == Tok::Greater && --depth == 0) break;
+            else if (k == Tok::GreaterGreater && depth <= 2) { depth = 0; break; }
+            else if (k == Tok::GreaterGreater) depth -= 2;
+            else if (k == Tok::Semi || k == Tok::LBrace || k == Tok::RBrace || k == Tok::Eof) return false;
+        }
+        args = true;
+        ++i;
+    }
+    u32 stars = 0;
+    for (; i < p->toks.count && (p->toks.data[i].kind == Tok::Star || p->toks.data[i].kind == Tok::Amp || p->toks.data[i].kind == Tok::AmpAmp); ++i) ++stars;
+    if ((stars == 0 && !args) || i + 1 >= p->toks.count || p->toks.data[i].kind != Tok::Identifier || p->toks.data[i].reserved != 0) return false;
+    const Tok after = p->toks.data[i + 1].kind;
+    return after == Tok::Equal || after == Tok::Colon || (args && stars == 0 && (after == Tok::Semi || after == Tok::LBrace));
+}
+
 bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
     ds->first_tok = p->pos;
     u32 body_close = 0;  // the "}" of a class or enum defined here
@@ -3636,9 +3671,10 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     is_type = true;
                     // A dependent name that is called is a constructor-like declarator only
                     // in a class; elsewhere what follows decides nothing more.
-                } else if (is_ident(after) || east || (after_specifier && (after.kind == Tok::Amp || after.kind == Tok::AmpAmp || after.kind == Tok::Star))) {
+                } else if (is_ident(after) || east || (after_specifier && (after.kind == Tok::Amp || after.kind == Tok::AmpAmp || after.kind == Tok::Star)) ||
+                           (ctx == DeclCtx::Block && !(n.flags & kNameQualified) && undeclared_type_of_pointer(p, n.name_tok))) {
                     // (A name from a base that is a template's specialization: "const P& c"
-                    // with P a member of the base's own base.)
+                    // with P a member of the base's own base, and "P* c = x;".)
                     is_type = true;
                     guessed = true;
                 }
@@ -3653,6 +3689,15 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                                                      after.kind == Tok::Comma || after.kind == Tok::RParen || after.kind == Tok::Ellipsis)) {
                     is_type = true;
                     guessed = true;
+                } else if (ctx == DeclCtx::Block && !(n.flags & kNameQualified) && undeclared_type_of_pointer(p, n.name_tok)) {
+                    is_type = true;
+                    guessed = true;
+                    // (Its "<...>", if it has one, is read with the name.)
+                    name_mode = kNameWantType;
+                    if (kept && after.kind == Tok::Less) {
+                        look_end(p, name_mark);
+                        kept = false;
+                    }
                 } else if (p->in_type_default && ctx == DeclCtx::TypeOnly && !(n.flags & kNameQualified) && end == n.name_tok + 1 && after.kind != Tok::Less && !p->lang_c) {
                     is_type = true;
                     guessed = true;
@@ -4080,6 +4125,14 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             bool implicit_int = p->lang_c && ds.end_tok > ds.first_tok;
             if (!ds.has_type && !implicit_int && !(d.flags & (kNameIsConstructor | kNameIsDestructor | kNameIsConversion)) && !d.is_function) {
                 declarator_leave(p, &d);
+                // ("Cx& r;" and "Cx* h();" of a name that is no type: shown at the name, as clang does, not at what follows it.)
+                const u32 after = p->pos;
+                if (after > 0 && p->toks.data[after - 1].kind == Tok::Identifier && (at(p, Tok::Amp) || at(p, Tok::AmpAmp) || at(p, Tok::Star) || at(p, Tok::Identifier))) {
+                    p->pos = after - 1;
+                    fail(p, "a type name that is not declared");
+                    p->pos = after;
+                    return false;
+                }
                 return fail(p, "expected a type");
             }
             u32 decl = declare_entity(p, &ds, &d, ctx);
@@ -4551,6 +4604,7 @@ bool starts_declaration(Parser* p) {
                 break;
         }
     }
+    if (undeclared_type_of_pointer(p, p->pos)) return true;
     Mark mark = look_begin(p);
     DeclSpec ds = {};
     bool result = false;

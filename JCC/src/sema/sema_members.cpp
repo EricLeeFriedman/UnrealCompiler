@@ -1418,7 +1418,9 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
     }
     // ("using name;": a using-declaration names a member of a namespace or a class by its qualified name.)
     if (d.kind == DeclKind::UsingDecl && !p->lang_c && d.tok > 0 && (kw_at(s, d.tok - 1) == Kw::using_ || tok_is(s, d.tok - 1, Tok::Comma)) &&
-        (tok_is(s, d.tok + 1, Tok::Semi) || tok_is(s, d.tok + 1, Tok::Comma))) {
+        (tok_is(s, d.tok + 1, Tok::Semi) || tok_is(s, d.tok + 1, Tok::Comma) ||
+         // ("using operator=;", "using operator();")
+         (kw_at(s, d.tok) == Kw::operator_ && (tok_is(s, d.tok + 2, Tok::Semi) || (tok_is(s, d.tok + 3, Tok::Semi) && (tok_is(s, d.tok + 1, Tok::LParen) || tok_is(s, d.tok + 1, Tok::LSquare))))))) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UnqualifiedUsing);
     }
     if (d.kind == DeclKind::FunctionTemplate && !p->lang_c) return check_member_template_again(s, decl);

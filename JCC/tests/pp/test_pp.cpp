@@ -162,6 +162,7 @@ TEST(pp_matches_clang_on_every_case) {
             unit_file(&f, file.path, file.text);
         }
         if (c.forced[0]) unit_forced(&f, c.forced);
+        f.options.warnings |= kPpNoPasteError;  // (Some of the cases paste what makes no token, to see what is left.)
         Str actual = unit_run(&f);
         if (!str_eq(actual, to_str(c.expected)) || f.pp.error_count != 0) {
             fail(__FILE__, __LINE__, c.name);
@@ -180,6 +181,10 @@ TEST(pp_reports_errors_and_carries_on) {
     CHECK_TOKENS(run_text(&f, "a\n#error stop here\nb\n"), "a b");
     CHECK_EQ(f.pp.error_count, 1);
     CHECK(has_error(f.pp, "stop here"));
+
+    CHECK_TOKENS(run_text(&f, "#define CAT(a, b) a##b\nCAT(+, x) CAT(y, 1)\n"), "+ x y1");
+    CHECK_EQ(f.pp.error_count, 1);
+    CHECK(has_error(f.pp, "does not make a token"));
 
     CHECK_TOKENS(run_text(&f, "#include \"missing.h\"\nafter\n"), "after");
     CHECK_EQ(f.pp.error_count, 1);

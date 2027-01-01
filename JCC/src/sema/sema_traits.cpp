@@ -1674,7 +1674,8 @@ enum : u32 { kAskUniqueBits = 1u << 16, kAskDefaultByMembers = kAskUniqueBits + 
              kAskComparison = kAskUniqueBits + 5, kAskGivenEquality = kAskUniqueBits + 6 };
 
 static u64 class_answer_key(Sema* s, u32 question, QualType a, QualType b) {
-    const u32 parts[4] = {question, a, b, (s->access_inside != 0 ? 1u : 0u) | (s->end_let != 0 && a == s->end_let ? 2u : 0u) | (s->ending_ignored != 0 ? 4u : 0u)};
+    const u32 parts[4] = {question, a, b, (s->access_inside != 0 ? 1u : 0u) | (s->end_let != 0 && a == s->end_let ? 2u : 0u) |
+                          (s->ending_ignored != 0 ? 4u : 0u)};  // (whether making it throws is another question with its ending left out)
     return hash_bytes(parts, sizeof(parts));
 }
 
@@ -9003,8 +9004,8 @@ static bool unusual_copies(Sema* s, Entity cls, u32 depth) {
     return false;
 }
 
-bool unusual_copies_asked(Sema* s) {
-    for (u32 i = 0; i < s->trivial_asked.count; ++i) {
+bool unusual_copies_asked(Sema* s, u32 first) {
+    for (u32 i = first; i < s->trivial_asked.count; ++i) {
         if (unusual_copies(s, s->trivial_asked.data[i], 0)) return true;
     }
     return false;

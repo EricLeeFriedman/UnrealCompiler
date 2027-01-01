@@ -634,7 +634,7 @@ static bool call_failed(Eval* e, const Eval& inner) {
 
 // A call whose body, run by `inner`, gave a value: one worked out past an overflow is none a constant expression has.
 static void call_done(Eval* e, const Eval& inner) {
-    if (inner.never == kNeverArithmetic && e->never == 0) e->never = kNeverArithmetic;
+    if ((inner.never == kNeverArithmetic || inner.never == kNeverEnum) && e->never == 0) e->never = inner.never;
 }
 
 // A part of an object (a member, a base) that `part` could not make: for the same reason.
@@ -802,7 +802,7 @@ static bool fits_integer(const Sema* s, double d, QualType type) {
 // Notes that "a op b", worked out as `out`, has a signed result that is not the true one: no constant, though the value goes on.
 static void note_overflow(Eval* e, Tok op, const Value& a, const Value& b, const Value& out) {
     const Sema* s = e->s;
-    if (e->never != 0 || out.is_unsigned || a.is_unsigned || b.is_unsigned || a.object != 0 || b.object != 0 || is_floating(s, a) || is_floating(s, b) || is_int128(s, out)) return;
+    if ((e->never != 0 && e->never != kNeverEnum) || out.is_unsigned || a.is_unsigned || b.is_unsigned || a.object != 0 || b.object != 0 || is_floating(s, a) || is_floating(s, b) || is_int128(s, out)) return;
     if (overflows(op, value_signed(a), value_signed(b), out.width)) e->never = kNeverArithmetic;
 }
 
@@ -9846,7 +9846,27 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
             as_evaluated(s, place, &frame.values[i]);
         }
         if (places == nullptr && i < argc && writes_a_number(s, param)) filled = false;
-        filled = filled && own_parameter(&inner, param, &frame.values[i], i < argc ? category_of(typed[i]) : u8{kPrvalue}, depth + 1);
+        u8 category = i < argc ? category_of(typed[i]) : u8{kPrvalue};
+        // ("P c("{}")" of a parameter that is a class: made by its constructor, as for a function's call.)
+        if (filled && i < argc && param != 0 && !is_unresolved(s, param) && !is_record_value(s, frame.values[i]) && !is_closure_value(s, frame.values[i]) && typed[i].type != 0 && !typed[i].is_list &&
+            !is_unresolved(s, typed[i].type)) {
+            Type pc = canonical_type(s, param);
+            QualType held = param;
+            if (pc.kind == TypeKind::RValueRef || (pc.kind == TypeKind::LValueRef && !is_unresolved(s, pc.a) && (canonical(s, pc.a) & kQualConst))) {
+                held = pc.a;
+                pc = canonical_type(s, held);
+            }
+            const TypeKind from = canonical_type(s, typed[i].type).kind;
+            if (pc.kind == TypeKind::Record && (from == TypeKind::Pointer || from == TypeKind::Array)) {
+                Eval convert = *e;
+                Value made = {};
+                if (construct(&convert, canonical(s, held) & ~kQualMask, &args[i], &typed[i], 1, &made, depth + 1)) {
+                    frame.values[i] = made;
+                    category = kPrvalue;
+                }
+            }
+        }
+        filled = filled && own_parameter(&inner, param, &frame.values[i], category, depth + 1);
     }
     frame.living = e->cells->living_count;
     Value result = {};
@@ -15340,6 +15360,23 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 ++argc;
                 continue;
             }
+            // One of several functions, with the type written in the call, "overload<int(int)>(one)": the one of that type.
+            if (argc == 0 && p->nodes.data[arg].next == 0 && tok_is(s, callee.tok + 1, Tok::Less)) {
+                Temp given_temp = temp_begin(&s->scratch);
+                Array<TArg> given = {};
+                given.init(&s->scratch, 4);
+                Why unread = Why::None;
+                const bool one_type = read_template_args(s, callee.tok + 1, e->env, &given, &unread) && given.count == 1 &&
+                                      given.data[0].kind == ArgKind::Type && !arg_is_dependent(s, given.data[0]) &&
+                                      function_of_type(e, arg, canonical(s, given.data[0].type), &args[argc]);
+                temp_end(given_temp);
+                if (one_type) {
+                    e->why = Why::None;
+                    e->never = never;
+                    ++argc;
+                    continue;
+                }
+            }
             if (takes_value(e, call_node, argc)) note_read(e, arg);
             if (e->why == Why::Constant && (e->never != kNeverConstant || e->calls == 0)) e->why = Why::Call;  // (as call_failed)
             return false;
@@ -19072,6 +19109,8 @@ static bool eval_operator(Eval* e, u32 node, const Node& n, Value* out, u32 dept
     return eval_binary_plain(e, node, n, out, depth);
 }
 
+static bool past_enum_values(Sema* s, QualType type, const Value& v);
+
 static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     if (node == 0 || depth > 256) {
@@ -19834,6 +19873,12 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 temp_end(temp);
                 return ok;
             }
+            // (Past an enumeration's values: folded all the same, but no constant expression, as a sum that overflows is.)
+            if (made == TypeKind::Enum && past_enum_values(s, type, v)) {
+                // (Where an instance is being tried for, it does not substitute.)
+                if (e->env.inst != 0 && s->deducing != 0) return fail(e, Why::Substitution);
+                if (e->never == 0) e->never = kNeverEnum;
+            }
             return move_for_void(e, operand, type, &v, depth) && cast_number(e, v, type, out);
         }
         case NodeKind::InitList: {
@@ -20075,6 +20120,38 @@ static bool enum_may_be_wide(Sema* s, u32 decl) {
     }
     *known |= kClassWordsWideAsked | (wide ? kClassWordsWide : 0);
     return wide;
+}
+
+// Whether number `v` is past the values of enumeration `type`, which has no type of its own written: 0 to the 2^M-1 that holds the
+// enumerators, or -2^M to it where one is below zero. A cast to it is no constant then, [expr.static.cast]/10, so a template argument
+// "static_cast<E>(255)" does not substitute (magic_enum asks a type's range so).
+static bool past_enum_values(Sema* s, QualType type, const Value& v) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    if (p->lang_c || c.kind != TypeKind::Enum || v.object != 0 || is_floating(s, v)) return false;
+    const u32 def = enum_definition_in(s, c.a, c.d);
+    if (def == 0 || enum_type_written(s, def)) return false;
+    i64 low = 0;
+    i64 high = 0;
+    for (u32 one = p->decls.data[def].first_child; one != 0; one = p->decls.data[one].next) {
+        if (p->decls.data[one].kind != DeclKind::Enumerator) continue;
+        Why why = Why::None;
+        if (!enumerator_bits(s, one, def, c.d, &why)) return false;
+        const DeclInfo* info = info_of(s, one, c.d);
+        // (Outside a template the type is int, which Microsoft's cuts every enumerator to.)
+        if (c.d != 0 && (info->facts & kFactUnsignedValue) && (info->value >> 62) != 0) return false;  // (as wide as can be)
+        const i64 value = c.d == 0 ? static_cast<i64>(static_cast<i32>(info->value)) : static_cast<i64>(info->value);
+        low = min_of(low, value);
+        high = max_of(high, value);
+    }
+    const u64 magnitude = max_of(static_cast<u64>(high), low < 0 ? static_cast<u64>(-(low + 1)) : u64{0});
+    // (At least 1, as clang has it for an enumeration of nothing but 0, or of nothing.)
+    const u64 most = magnitude == 0 ? (low < 0 ? 0 : 1) : ~u64{0} >> std::countl_zero(magnitude);
+    // (The number's sign is its highest bit, of as many as it has.)
+    const u32 unused = v.width != 0 && v.width < 64 ? 64 - v.width : 0;
+    const i64 number = static_cast<i64>(v.bits << unused) >> unused;
+    const bool negative = !v.is_unsigned && number < 0;
+    return negative ? low >= 0 || static_cast<u64>(-(number + 1)) > most : v.bits > most;
 }
 
 }  // namespace
@@ -20793,6 +20870,10 @@ bool number_as(Sema* s, QualType type, Value* v) {
 bool eval_arg_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     Eval e = {s, env, Why::None, nullptr, 0};
     if (eval(&e, node, out, 0)) {
+        if (env.inst != 0 && e.never == kNeverEnum) {
+            *why = Why::Substitution;
+            return false;
+        }
         if (out->type == 0 && out->object == 0 && out->width == 64 && out->bits == 0 && s->p->nodes.data[node].kind != NodeKind::Number) {
             // (A null pointer that a call gives, "B<none()>": the value alone does not say it is a pointer.)
             bool invalid = false;
@@ -23306,5 +23387,24 @@ Value value_convert(const Sema* s, Value v, QualType to) {
 bool is_function_address(const Sema* s, const Value& v) { return function_address_value(s, v); }
 
 bool floating_type(const Sema* s, QualType t) { return is_floating_type(s, t); }
+
+// The concept that type parameter `param` is written with and given no arguments, "template <C T>": 0 for any other.
+u32 param_concept(const Sema* s, u32 param) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[param];
+    if (d.kind != DeclKind::TemplateTypeParam) return 0;
+    const u32 end = d.name != 0 || kw_at(s, d.tok) == Kw::auto_ ? d.tok : d.tok + 1;
+    u32 last = end > 1 ? end - 1 : 0;
+    if (last > 1 && tok_is(s, last, Tok::Ellipsis)) --last;
+    return last != 0 && last < p->tok_ref.count ? named_concept(p, p->tok_ref.data[last]) : 0;
+}
+
+// Whether the requirement at `node` of a requires-expression is certainly not met in `env`.
+bool requirement_fails(Sema* s, u32 node, Env env) {
+    Eval e = {};
+    e.s = s;
+    e.env = env;
+    return requirement_holds(&e, s->p->nodes.data[node]) == 0;
+}
 
 }  // namespace uc

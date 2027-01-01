@@ -11,7 +11,7 @@ int u_b() { int k = 0; auto o = Ov{[k](int) { return k; }, [](char) { return 2; 
 int u_c() { auto o = Holds{[](int) { return 1; }, By(), 1}; using T = decltype(o); return ALL(T); }
 int u_d() { auto l = [](int) { return 1; }; using T = Prot<decltype(l)>; return ALL(T); }
 int u_e() { int k = 0; auto l = [&k](int) { return 1; }; using T = Prot<decltype(l)>; return ALL(T); }
-struct M { M(); M(M&&) noexcept; M& operator=(M&&) noexcept; };
+struct M { M() {} M(M&&) noexcept {} M& operator=(M&&) noexcept { return *this; } };
 int u_f() { M m; auto l = [m = static_cast<M&&>(m)](int) { return 1; }; using T = Ov<decltype(l)>; return ALL(T); }
 int run() {
     unsigned h = 0;

@@ -45007,10 +45007,21 @@ static void drop_errors_of_unread_bodies(Sema* s) {
     Temp temp = temp_begin(&s->scratch);
     u8* read = static_cast<u8*>(arena_push_zero(&s->scratch, p->decls.count, 1));
     for (u32 i = 0; i < s->body_insts.count; ++i) read[s->body_insts.data[i].decl] = 1;
+    // (What is asked for without a call being written, a destructor, a conversion, a virtual function: read where its class has an instance.)
+    for (u32 i = 1; i < s->insts.count; ++i) {
+        const u32 of = s->insts.data[i].tmpl;
+        const u32 cls = of != 0 ? p->decls.data[of].target : 0;
+        if (cls != 0 && p->decls.data[cls].kind == DeclKind::Class) read[cls] = 1;
+    }
     u8* unread = static_cast<u8*>(arena_push_zero(&s->scratch, s->diags.count, 1));
     for (u32 decl = 1; decl < p->decls.count; ++decl) {
         const Decl& d = p->decls.data[decl];
         if (d.kind != DeclKind::Function || !((d.flags & kDeclTemplated) || (d.scope != 0 && scope_is_templated(p, d.scope)) || (d.parent != 0 && scope_is_templated(p, p->decls.data[d.parent].own_scope))) || d.init == 0 || read[decl] || p->nodes.data[d.init].kind != NodeKind::Body) continue;
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (x != nullptr && x->spec_first > 2 && tok_is(s, x->spec_first - 1, Tok::Greater) && tok_is(s, x->spec_first - 2, Tok::Less)) continue;  // ("template <> void Q<int>::f() {...}")
+        bool made = false;
+        for (u32 up = d.parent, steps = 0; up != 0 && steps < 64 && !made; up = p->decls.data[up].parent, ++steps) made = read[up];
+        if (made && (d.name >= kNameSpecial || has_specifier(s, decl, Kw::virtual_))) continue;
         if (function_is_constexpr(s, decl) || written_deduced(s, decl)) continue;
         bool local = false;  // (of a class in a function: read with that)
         for (u32 up = d.parent, steps = 0; up != 0 && steps < 64 && !local; up = p->decls.data[up].parent, ++steps) local = p->decls.data[up].kind == DeclKind::Function;

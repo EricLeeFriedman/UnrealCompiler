@@ -1633,7 +1633,8 @@ bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, W
 }
 
 bool is_base_of(Sema* s, Entity base, Entity derived, bool* result, Why* why, u32 depth) {
-    if (base.decl == derived.decl && base.inst == derived.inst) {
+    // (One class, by whichever of its declarations each names it: a forward declaration before the definition.)
+    if (base.inst == derived.inst && (base.decl == derived.decl || (base.decl != 0 && derived.decl != 0 && tag_key(s, base.decl) == tag_key(s, derived.decl)))) {
         *result = true;
         return true;
     }

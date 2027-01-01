@@ -28462,6 +28462,13 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     if (copies_refused(t, ft, given.values, given.count)) return 0;
     for (u32 i = 0; i < given.count && i < ft.c; ++i) {
         const QualType param = s->type_lists.data[ft.b + i];
+        // (What the conversion function chosen returns is the object itself, a "const T" too, which the "T&&" of a move does not bind to.)
+        const bool in_place = given.count == 1 && i == 0 && r.converter != 0 && (canonical(s, conversion_target(s, r.converter, r.converter_inst)) & ~kQualMask) == self;
+        if (in_place) {
+            const DeclSyntax* syntax = syntax_or_null(s, r.converter);
+            if ((syntax != nullptr && (syntax->extra & kSyntaxDeleted)) || maker_hidden(t, r.converter, given.values[0].type)) return 0;
+            continue;
+        }
         if (given.values[i].type != 0 && !given.values[i].is_list && !is_unresolved(s, param) && made_by_unusable(t, given.values[i], param))
             return 0;
     }

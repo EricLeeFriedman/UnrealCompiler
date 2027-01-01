@@ -251,6 +251,12 @@ bool may_be_defaulted(u32 name) {
 u32 class_around(const Parser* p, u32 fn) { return p->scopes.data[p->decls.data[fn].scope].owner; }
 
 // A constructor that may be written "= default": one of no parameters, or that copies or moves an object of its class. (Of its name: of a specialization, which is not told apart.)
+// "S(volatile S&) = default;", "S(const S&&) = default;" and their assignments: what no copy or move is written from.
+static bool defaulted_source_is_wrong(Sema* s, const Type& ref) {
+    const u32 quals = qt_quals(canonical(s, ref.a));
+    return (quals & kQualVolatile) != 0 || (ref.kind == TypeKind::RValueRef && (quals & kQualConst) != 0);
+}
+
 bool constructor_may_be_defaulted(Sema* s, u32 fn, const Type& type) {
     if (type.c != 1) return type.c == 0;
     const QualType given = s->type_lists.data[type.b];
@@ -258,6 +264,7 @@ bool constructor_may_be_defaulted(Sema* s, u32 fn, const Type& type) {
     const Type ref = canonical_type(s, given);
     if (ref.kind != TypeKind::LValueRef && ref.kind != TypeKind::RValueRef) return false;
     const Type cls = canonical_type(s, ref.a);
+    if (!is_unresolved(s, ref.a) && defaulted_source_is_wrong(s, ref)) return false;
     return is_unresolved(s, ref.a) || (cls.kind == TypeKind::Record && s->p->decls.data[cls.a].name == s->p->decls.data[class_around(s->p, fn)].name);
 }
 
@@ -346,6 +353,13 @@ void check_function_form(Sema* s, u32 fn, const DeclSyntax& x, const Specifiers&
     if (!operator_form_fits(s, fn, type) || !allocation_form_fits(s, fn, type) || ((x.extra & kSyntaxDefaulted) && !may_be_defaulted(d.name))) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
         return;
+    }
+    if ((x.extra & kSyntaxDefaulted) && d.name == kNameOperatorTok + static_cast<u32>(Tok::Equal) && type.c == 1 && !is_unresolved(s, s->type_lists.data[type.b])) {
+        const Type ref = canonical_type(s, s->type_lists.data[type.b]);
+        if ((ref.kind == TypeKind::LValueRef || ref.kind == TypeKind::RValueRef) && !is_unresolved(s, ref.a) && defaulted_source_is_wrong(s, ref)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
+            return;
+        }
     }
     // (A friend may be another class's member, "friend void A::f() const;".)
     // (A friend named with no "A::" declares a function that is no member.)
@@ -1578,6 +1592,10 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
         copies_by_value_in_template(s, decl)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
         return;
+    }
+    // ("template <class T> S(const T&) = default;": a template is no special member and no comparison.)
+    if (d.kind == DeclKind::Function && (x.extra & kSyntaxDefaulted) && !p->lang_c && d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefaultedForm);
     }
     if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return;
     if (d.kind == DeclKind::Param && !param_checked_alone(s, decl)) return;

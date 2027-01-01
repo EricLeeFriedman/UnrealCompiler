@@ -1,0 +1,9 @@
+// "T x(a, args...)", "new T(args...)" and "const T& r{a, args...}" where the pack has nothing here.
+template <class T> T&& fwd(T& t) { return static_cast<T&&>(t); }
+template <class Fx, class... Args> int sel(Fx&& fx, Args&&... args) { int (*target)(int) (fwd<Fx>(fx), fwd<Args>(args)...); return target(2); }
+template <class Fx, class... Args> int sel2(Fx&& fx, Args&&... args) { int v(fwd<Fx>(fx), fwd<Args>(args)...); int w{fx, args...}; return v * 10 + w; }
+int tw(int x) { return 2 * x; }
+template <class... A> constexpr int f(int x, A... a) { int v(x, a...); int w{a..., x}; const int& r{x, a...}; return v + w * 10 + r * 100; }
+static_assert(f(3) == 333);
+template <class... A> int g(A... a) { int* p = new int(a...); float z(a...); int q = *p + (int)z; delete p; return q; }
+int run() { int (*p)(int) = tw; int k = 3; return sel(p) * 100 + sel2(k) + f(3) * 1000 + g(7) * 1000000 + g(); }

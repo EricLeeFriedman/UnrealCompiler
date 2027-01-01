@@ -1,0 +1,11 @@
+// "using Base::operator T;" in a class with a second base that converts to nothing: overload choice is still told.
+struct Base {};
+struct Handle { typedef int (*call)(int); static int twice(int x) { return 2 * x; } operator call() const { return &twice; } };
+struct Empty {};
+template <class P> struct Any : Handle, Empty { using Handle::operator call; };
+struct Io : Any<int> { int v; };
+template <bool B> struct constraint { typedef int type; };
+template <> struct constraint<false> {};
+template <class C> char pick(C&, typename constraint<__is_convertible_to(C&, Base&)>::type = 0) { return 1; }
+int pick(const Io& x) { return x.v; }
+int run() { Io io = {}; io.v = 40; int (*f)(int) = io; return pick(io) + f(1); }

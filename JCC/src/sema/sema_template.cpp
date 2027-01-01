@@ -548,8 +548,10 @@ QualType class_param_type(Sema* s, u32 param, QualType type, const TArg& in, u32
         return made != 0 && !is_unresolved(s, made) ? made : 0;
     }
     Expr arg = {};
-    arg.type = in.type;
-    arg.category = kLvalue;
+    const bool number = in.reserved == 0 || in.reserved == kArgFloating;
+    static const Builtin written[4] = {Builtin::Int, Builtin::UInt, Builtin::LongLong, Builtin::ULongLong};
+    arg.type = in.type != 0 || !number ? in.type : type_builtin(s, in.reserved2 != 0 ? written[(in.reserved2 - 1) & 3] : Builtin::Int);
+    arg.category = number ? kPrvalue : kLvalue;
     return deduce_class_arguments(s, template_key(s, named), owner, &arg, 1, name_tok);
 }
 
@@ -1434,6 +1436,14 @@ bool convert_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u3
                 // for "int D::*" ([expr.const]).
                 *why = Why::Substitution;
                 return false;
+            }
+            // (A number for "template <S V>" of a class template S: of the S whose arguments are deduced from it, [temp.arg.nontype]/1.)
+            if ((in.reserved == 0 || in.reserved == kArgFloating) && (type == 0 || is_unresolved(s, type))) {
+                if (const QualType record = class_param_type(s, param, type, in, parent); record != 0) type = record;
+                else if (placeholder_not_deduced(s, param, type, in, parent)) {
+                    *why = Why::Substitution;
+                    return false;
+                }
             }
             if ((in.reserved == 0 || in.reserved == kArgFloating) && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record) {
                 // A number for a parameter of class type: the object its constructor makes of it.
@@ -8581,18 +8591,19 @@ static bool no_parameter_class(Sema* s, QualType type) {
 // takes an object of a class made from it, in *out (else *out is left as it is). 1, or 0 where it
 // does not fit, -1 where that cannot be told.
 static int explicit_class_arg(Sema* s, u32 tmpl, u32 parent, u32 param, TArg* bound, u32 count, const TArg& in, TArg* out) {
-    if (in.kind != ArgKind::Value || (in.reserved != kArgObject && in.reserved != 0)) return 1;
+    if (in.kind != ArgKind::Value || (in.reserved != kArgObject && in.reserved != 0 && in.reserved != kArgFloating)) return 1;
     QualType type = value_param_type(s, tmpl, parent, param, bound, count);
-    if (in.reserved == 0) {
+    if (in.reserved != kArgObject) {
         // A number: the object the class's constructor makes of it.
         if (placeholder_not_deduced(s, param, type, in, parent)) return 0;
         if (type == 0 || is_unresolved(s, type)) {
             // (A class template's name, "template <TS V>": no parameter is of a class deduced for it that is not structural.)
-            TArg given = in;
-            if (given.type == 0) given.type = type_builtin(s, Builtin::Int);
-            return no_parameter_class(s, class_param_type(s, param, type, given, parent)) ? 0 : 1;
+            const QualType deduced = class_param_type(s, param, type, in, parent);
+            if (no_parameter_class(s, deduced)) return 0;
+            if (deduced == 0) return 1;
+        } else if (canonical_type(s, type).kind != TypeKind::Record) {
+            return 1;
         }
-        if (canonical_type(s, type).kind != TypeKind::Record) return 1;
         Why why = Why::None;
         if (!convert_arg(s, tmpl, parent, param, bound, count, in, out, &why)) return 0;
         return out->kind == ArgKind::Dependent ? -1 : 1;
@@ -9047,10 +9058,11 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
             const QualType type = value_param_type(s, tmpl, parent, d.params[i], d.slots, i);
             if (written_value_refused(s, d.params[i], type, written[i])) return 0;
         }
-        if (written[i].kind == ArgKind::Value && written[i].reserved == kArgFloating && param_kind == DeclKind::TemplateValueParam) {
-            const QualType type = value_param_type(s, tmpl, parent, d.params[i], d.slots, i);
+        // (One for "template <S V>" of a class template S: the object made of it, below.)
+        if (written[i].kind == ArgKind::Value && written[i].reserved == kArgFloating && param_kind == DeclKind::TemplateValueParam &&
+            !is_unresolved(s, value_param_type(s, tmpl, parent, d.params[i], d.slots, i)) && value_param_type(s, tmpl, parent, d.params[i], d.slots, i) != 0) {
             Why why_not = Why::None;
-            if (type != 0 && !is_unresolved(s, type) && !convert_arg(s, tmpl, parent, d.params[i], d.slots, i, written[i], &d.slots[i], &why_not)) return 0;
+            if (!convert_arg(s, tmpl, parent, d.params[i], d.slots, i, written[i], &d.slots[i], &why_not)) return 0;
             if (d.slots[i].kind == ArgKind::Dependent) return -1;
             continue;
         }

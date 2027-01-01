@@ -83,6 +83,12 @@ bool parse_declaration_or_expression_statement(Parser* p) {
 }
 
 bool parse_substatement(Parser* p);
+
+// Notes a body that is no block, for -Wmisleading-indentation. `body`: its first token.
+static void note_bare_body(Parser* p, u32 statement, u32 body) {
+    if (p->tentative != 0 || p->toks.data[body].kind == Tok::LBrace || p->toks.data[p->pos].kind == Tok::Semi || p->toks.data[p->pos].kind == Tok::RBrace || p->toks.data[p->pos].kind == Tok::Eof) return;
+    p->bare_bodies.push(BareBody{statement, body, p->pos});
+}
 // "for (; bool(x);)": a condition that declares has an initializer, so a parenthesized name
 // with none before the ";" is a cast.
 bool starts_cast_before_semi(Parser* p) {
@@ -194,7 +200,9 @@ bool parse_for(Parser* p) {
         node_add(p, made, p->node != 0 ? p->node : node_new(p, NodeKind::None, for_tok));
     }
     nest_end(p, saved_greater);
+    const u32 body = p->pos + 1;
     ok = ok && expect(p, Tok::RParen, "expected ')' after the for statement's head") && parse_substatement(p);
+    if (ok) note_bare_body(p, for_tok, body);
     if (ok) node_add(p, made, p->node);
     p->node = made;
     return ok;
@@ -508,6 +516,10 @@ bool parse_statement(Parser* p) {
     switch (t.kind) {
         case Tok::LBrace: return parse_compound_statement(p);
         case Tok::Semi:
+            // (One after ")", "else", "do" or a label is a body, or may be.)
+            if (p->tentative == 0 && p->pos > 0 && (p->toks.data[p->pos - 1].kind == Tok::Semi || p->toks.data[p->pos - 1].kind == Tok::LBrace || p->toks.data[p->pos - 1].kind == Tok::RBrace)) {
+                p->extra_semis.push(p->pos * 4 + kExtraSemiStatement);
+            }
             p->node = node_new(p, NodeKind::Null, p->pos);
             bump(p);
             return true;
@@ -561,6 +573,8 @@ bool parse_statement(Parser* p) {
         }
         case Kw::if_: {
             u32 made = node_new(p, NodeKind::If, first);
+            const u32 statement = p->else_of_if != 0 ? p->else_of_if : first;
+            p->else_of_if = 0;
             bump(p);
             u16 form = eat_kw(p, Kw::constexpr_) ? 1 : 0;
             u32 outer_scope = p->scope;
@@ -580,13 +594,20 @@ bool parse_statement(Parser* p) {
                     ok = parse_condition(p, true, made, &has_init);
                     nest_end(p, saved);
                 }
+                const u32 body = p->pos;
                 ok = ok && parse_substatement(p);
                 if (ok) node_add(p, made, p->node);
+                if (ok && !at_kw(p, Kw::else_)) note_bare_body(p, statement, body);
             }
+            const u32 else_tok = p->pos;
             bool has_else = ok && eat_kw(p, Kw::else_);
             if (has_else) {
+                const u32 body = p->pos;
+                const bool chained = at_kw(p, Kw::if_);
+                if (chained) p->else_of_if = else_tok;
                 ok = parse_substatement(p);
                 if (ok) node_add(p, made, p->node);
+                if (ok && !chained) note_bare_body(p, else_tok, body);
             }
             if (made != 0) {
                 p->nodes.data[made].op = form;
@@ -611,8 +632,10 @@ bool parse_statement(Parser* p) {
                 ok = parse_condition(p, is_switch, made, &has_init);
                 nest_end(p, saved);
             }
+            const u32 body = p->pos;
             ok = ok && parse_substatement(p);
             if (ok) node_add(p, made, p->node);
+            if (ok && !is_switch) note_bare_body(p, first, body);
             if (made != 0 && has_init) p->nodes.data[made].reserved = 1;
             p->scope = outer_scope;
             p->node = made;

@@ -4320,6 +4320,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
 bool parse_declaration(Parser* p, DeclCtx ctx) {
     const PpToken& t = cur(p);
     if (t.kind == Tok::Semi) {
+        if (p->tentative == 0 && !p->lang_c && (ctx == DeclCtx::Namespace || ctx == DeclCtx::Class)) p->extra_semis.push(p->pos * 4 + (ctx == DeclCtx::Class ? kExtraSemiClass : kExtraSemiOutside));
         bump(p);
         return true;
     }

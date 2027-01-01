@@ -1082,7 +1082,10 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                         // object of a specialization: "deque(const deque&, const _Alloc&)".)
                         u32 tmpl = template_of_class(s, cls);
                         u32 params[16];  // plain-data-ok: template_params fills `count`
-                        u32 count = tmpl != 0 ? template_params(s, tmpl, params, 16) : 0;
+                        // (The parameters of its definition, which the guide deduces: those of a friend declaration in another template, where
+                        // that is the first of it, are a level deeper.)
+                        const u32 head = tmpl != 0 ? template_definition(s, tmpl) : 0;
+                        u32 count = head != 0 ? template_params(s, head, params, 16) : 0;
                         TArg own[16] = {};
                         bool plain = count != 0 && count <= 16;
                         for (u32 i = 0; i < count && plain; ++i) {
@@ -1527,6 +1530,7 @@ Named read_name(Reader* r, bool* single_param) {
                         u32 found = 0;
                         u32 found_inst = 0;
                         Why why = Why::None;
+                        if (cls_inst != 0) names_member_of(s, cls, cls_inst);
                         switch (lookup_in_class(s, cls, cls_inst, ident, &found, &found_inst, &why, 0)) {
                             case Found::Yes:
                                 member = resolve_decl(s, found, found_inst, name_tok, less != 0);
@@ -1989,6 +1993,7 @@ QualType read_specifiers(Reader* r) {
                             // Printed as it is written, with the operand's type in it.
                             named = under != 0 ? type_written(s, canonical(s, under), t, close, r->env.inst) : type_unresolved(s, Why::Incomplete, t);
                         } else {
+                            if (r->env.inst == 0) sema_report(s, t, DiagSeverity::Error, DiagCode::UnderlyingTypeOfNoEnum);
                             named = type_unresolved(s, Why::Substitution, t);
                         }
                     }

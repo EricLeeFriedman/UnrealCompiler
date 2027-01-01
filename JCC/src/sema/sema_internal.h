@@ -177,6 +177,8 @@ const char* operator_spelling(Tok tok);
 u32 template_of_class(Sema* s, u32 class_decl);
 // The template parameters a template declaration, or a specialization, declares, in order.
 u32 template_params(const Sema* s, u32 decl, u32* out, u32 cap);
+// The declaration of template `tmpl` that defines it, whose parameters its members are written with; `tmpl` itself where none does.
+u32 template_definition(const Sema* s, u32 tmpl);
 // Whether template `tmpl`'s parameter `param`, its `index`th, has a default argument on any of the template's declarations.
 bool template_param_has_default(Sema* s, u32 tmpl, u32 param, u32 index);
 // The rules of a template's declaration, a specialization's and a member's definition outside it that need only what is written.
@@ -333,6 +335,13 @@ inline void needs_whole(Sema* s, u32 decl, u32 inst) {
     *last = inst;
     s->looked_into.push(Entity{decl, inst});
 }
+// The same of an instance of which a type names a member: its definition is made, though no object of it is.
+inline void names_member_of(Sema* s, u32 decl, u32 inst) {
+    u32* last = &s->named_from_last[inst & (kLookedInto - 1)];
+    if (*last == inst || s->deducing != 0 || s->describing) return;
+    *last = inst;
+    s->named_from.push(Entity{decl, inst});
+}
 // The member `fn` of a class template, one of Sema::virtual_asked, in the class's instance `inst` (sema_members.cpp).
 void check_instance_override(Sema* s, u32 fn, u32 inst);
 // A member `name` of a class, looked for in its definition and then in its bases. With Yes,
@@ -487,6 +496,8 @@ void check_name_qualified_by_template(Sema* s, u32 first, u32 last, u32 scope);
 void check_type_names_template(Sema* s, u32 first, u32 end, u32 scope);
 // Whether a value of type `type` is a number, an enumeration's, a pointer or an object: one that a function returning void cannot return.
 bool is_scalar_value(Sema* s, QualType type);
+// Whether an object of `type`, or an array of them, has a destructor that does something.
+bool needs_destroying(Sema* s, QualType type);
 void check_hidden_virtual(Sema* s, u32 decl);
 void check_initializer_moves(Sema* s, u32 decl);
 void check_const_variable_given_value(Sema* s, u32 decl);
@@ -643,6 +654,7 @@ u8 never_constant_object(Sema* s, u32 node, QualType type, Env env);  // the sam
 // The same of the initializer of a constexpr number or (`pointer`) pointer that never_constant_node has no answer to: also one that is out
 // of its array, reads an element of a variable, or is into a variable that lives only while its function runs.
 enum class Answer : u8 { No, Yes, Unknown };
+bool class_c_cannot_take(Sema* s, QualType type);  // sema_traits.cpp
 // Whether the comparison operator `fn` of `inst`, declared "= default", is deleted ([class.compare.default]); or (`given`) the operator== that the
 // defaulted operator<=> `fn` gives its class.
 Answer comparison_deleted(Sema* s, u32 fn, u32 inst, bool given);
@@ -2255,6 +2267,8 @@ bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg);
 // Whether a value of type `source` can be assigned to `target` (a reference type for an lvalue),
 // as __is_assignable says: 1, 0, or -1 where that is not decided.
 int assignable_types(Sema* s, QualType target, QualType source);
+// Whether no template parameter is of the class `type`, [temp.param]/6 (`depth`: 0).
+bool certainly_not_structural(Sema* s, QualType type, u32 depth);
 bool class_may_use(Sema* s, Entity cls, u32 user);
 // Whether `member`, a constructor or a conversion function of an object of type `object`, is not public there: private or protected in its
 // class, or of a base that is.

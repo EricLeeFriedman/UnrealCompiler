@@ -7,7 +7,7 @@ struct Order {
 };
 int falls(int x) { if (x) return 1; }  // error
 int both(int x) { if (x) return 1; else return 2; }
-int ends_in_a_call(int x) { if (x) return 1; g(); }
+int ends_in_a_call(int x) { if (x) return 1; g(); } // error
 int after_a_switch(int x) { switch (x) { default: return 1; }; }
 void assigns(int x, int y) { if (x = y) g(); }  // error
 void meant(int x, int y) { if ((x = y)) g(); }

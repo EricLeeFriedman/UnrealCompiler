@@ -234,6 +234,7 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::ShadowedGlobal: return "'%' hides a variable of a namespace of the same name";
         case DiagCode::OverloadedVirtual: return "'%' hides a virtual function of a base class of the same name";
         case DiagCode::ReorderCtor: return "'%' is initialized before what is written ahead of it here: members are initialized in the order the class declares them";
+        case DiagCode::UninitializedLocal: return "variable '%' is uninitialized when used here";
         case DiagCode::UninitializedSelf: return "'%' is used within its own initialization, before it has a value";
         case DiagCode::UninitializedMember: return "the member '%' is used before it has a value";
         case DiagCode::DesignatorOutOfOrder: return "the member '%' is named out of the order the class declares it in";
@@ -779,7 +780,7 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::DanglingTemporary: return str_lit("dangling");
         case DiagCode::DanglingParameter: return str_lit("dangling-field");
         case DiagCode::ArrayIndexPast: case DiagCode::ArrayIndexBefore: return str_lit("array-bounds");
-        case DiagCode::UninitializedSelf: case DiagCode::UninitializedMember: return str_lit("uninitialized");
+        case DiagCode::UninitializedSelf: case DiagCode::UninitializedMember: case DiagCode::UninitializedLocal: return str_lit("uninitialized");
         case DiagCode::CharSubscript: return str_lit("char-subscripts");
         case DiagCode::BoolNegatedBitwise: return str_lit("bool-operation");
         case DiagCode::DeleteIncomplete: return str_lit("delete-incomplete");
@@ -807,6 +808,7 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::IntegerPrecision: return str_lit("implicit-int-conversion");
         case DiagCode::SignConversion: return str_lit("sign-conversion");
         case DiagCode::OldStyleCast: return str_lit("old-style-cast");
+        case DiagCode::MisleadingIndentation: return str_lit("misleading-indentation");
         case DiagCode::SuggestOverride: return str_lit("suggest-override");
         case DiagCode::SuggestDestructorOverride: return str_lit("suggest-destructor-override");
         case DiagCode::InconsistentDestructorOverride: return str_lit("inconsistent-missing-destructor-override");

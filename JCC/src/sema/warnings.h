@@ -237,6 +237,7 @@ enum : u64 {
     kThirdSwitchDefault = u64{1} << 24,          // a "switch" with no "default"
     kThirdCoveredSwitchDefault = u64{1} << 25,   // a "default" where every enumerator has its "case"
     kThirdNonVirtualDtor = u64{1} << 26,         // virtual functions and a public destructor that is not
+    kThirdMisleadingIndentation = u64{1} << 27,  // a statement indented as if the "if" above had it
     kThirdClangDefault = kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdArrayCompare,
     kThirdConversions = kThirdFloatToInt | kThirdFloatPrecision | kThirdIntPrecision | kThirdShorten | kThirdIntToFloat | kThirdSignConversion,  // what the walk of a body is asked for
     kThirdWalked = kThirdConversions | (u64{1} << 8) | (u64{1} << 11) | (u64{1} << 22),  // what a walk of the statements finds (bits 8, 11 and 22: kThirdStringPlusChar, kThirdArrayCompare, kThirdFloatEqual)
@@ -249,7 +250,7 @@ inline u64 sema_apply_third_warning_flag(u64 third, Str flag) {
         u64 bits;
     };
     static const Named kNamed[] = {
-        {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdComment | kThirdArrayParameter}, {"most", kThirdComment | kThirdArrayParameter}, {"everything", kThirdComment | kThirdOldStyleCast | kThirdConversions | kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdMissingPrototypes | kThirdShadowField | kThirdArrayCompare | kThirdArrayParameter},
+        {"misleading-indentation", kThirdMisleadingIndentation}, {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdComment | kThirdArrayParameter | kThirdMisleadingIndentation}, {"most", kThirdComment | kThirdArrayParameter | kThirdMisleadingIndentation}, {"everything", kThirdMisleadingIndentation | kThirdComment | kThirdOldStyleCast | kThirdConversions | kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdMissingPrototypes | kThirdShadowField | kThirdArrayCompare | kThirdArrayParameter},
         {"float-conversion", kThirdFloatToInt}, {"implicit-float-conversion", kThirdFloatPrecision | kThirdIntToFloat}, {"implicit-int-float-conversion", kThirdIntToFloat}, {"conversion", kThirdConversions}, {"sign-conversion", kThirdSignConversion}, {"old-style-cast", kThirdOldStyleCast}, {"suggest-override", kThirdSuggestOverride}, {"suggest-destructor-override", kThirdSuggestDtorOverride}, {"inconsistent-missing-destructor-override", kThirdInconsistentDtorOverride},
         {"float-equal", kThirdFloatEqual}, {"switch-enum", kThirdSwitchEnum}, {"switch-default", kThirdSwitchDefault}, {"covered-switch-default", kThirdCoveredSwitchDefault}, {"non-virtual-dtor", kThirdNonVirtualDtor}, {"implicit-int-conversion", kThirdIntPrecision | kThirdShorten}, {"shorten-64-to-32", kThirdShorten},
         {"incompatible-library-redeclaration", kThirdLibraryRedeclaration},

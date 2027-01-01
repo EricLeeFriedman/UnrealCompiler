@@ -5766,11 +5766,24 @@ static bool declared_in_functions(Sema* s, const Value& a, const Value& b) {
 }
 
 // Pointer arithmetic and comparison: a pointer into an array and an integer, or two pointers.
-// Whether the pointer `v` is to a place of what it points into, or to the end of that.
+// Whether the block of `slots` is known to end where what it holds does. Not of characters: "constexpr char e[4] = "a";" in a function is the
+// block of its literal, which is shorter than the array.
+static bool ends_with_block(Sema* s, const Value* slots) {
+    const QualType whole = slots[-1].type != 0 ? slots[-1].type : slots[0].type;  // (a literal's has the type at each character alone)
+    if (whole == 0) return true;
+    if (is_unresolved(s, whole)) return false;
+    Type c = canonical_type(s, whole);
+    while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
+    return !is_character(c);
+}
+
+// Whether the pointer `v` is to a place of what it points into, or to the end of that (true too where the end is not known).
 static bool within_block(Eval* e, const Value& v) {
     if (static_cast<i64>(v.bits) < 0) return false;
     u64 length = 0;
-    return opaque_variable_block(e->s, v.object) || block_slots(e, v.object, &length) == nullptr || v.bits <= length;
+    if (opaque_variable_block(e->s, v.object)) return true;
+    const Value* slots = block_slots(e, v.object, &length);
+    return slots == nullptr || v.bits <= length || !ends_with_block(e->s, slots);
 }
 
 bool pointer_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
@@ -6233,7 +6246,7 @@ static Value* find_place(Eval* e, u32 node, u32 depth) {
             }
             if (within) return &slots[at];
             // (Nor "p[i]" of a pointer, past the end of all that it points into.)
-            if (node != e->addressed && base.object != 0 && !opaque_variable_block(s, base.object)) {
+            if (node != e->addressed && base.object != 0 && !opaque_variable_block(s, base.object) && ends_with_block(s, slots)) {
                 not_constant(e);
                 return nullptr;
             }
@@ -6258,7 +6271,7 @@ static Value* find_place(Eval* e, u32 node, u32 depth) {
         bool scalar = held != 0 && !is_unresolved(s, held) ? slot_count(s, held, 0) == 1 && canonical_type(s, held).kind != TypeKind::Record
                                                            : slots != nullptr && base.bits < length && slots[base.bits].width != 0 && !is_record_value(s, slots[base.bits]);
         if (scalar && base.bits < length) return &slots[base.bits];
-        if (scalar && node != e->addressed && !opaque_variable_block(s, base.object)) {
+        if (scalar && node != e->addressed && !opaque_variable_block(s, base.object) && ends_with_block(s, slots)) {
             not_constant(e);
             return nullptr;
         }
@@ -19050,7 +19063,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 u64 length = 0;
                 Value* slots = !is_record_value(s, v) ? block_slots(e, v.object, &length) : nullptr;
                 if (slots == nullptr) return fail(e, Why::Constant);
-                if (v.bits >= length) return read && !opaque_variable_block(s, v.object) ? not_constant(e) : fail(e, Why::Call);
+                if (v.bits >= length) return read && !opaque_variable_block(s, v.object) && ends_with_block(s, slots) ? not_constant(e) : fail(e, Why::Call);
                 if (slots[v.bits].width == kWidthUnknown || !place_in_use(e, node, &slots[v.bits], depth)) return fail(e, Why::Constant);
                 *out = slots[v.bits];
                 return true;

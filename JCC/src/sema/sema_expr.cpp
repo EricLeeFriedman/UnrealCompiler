@@ -48866,6 +48866,59 @@ static void check_old_style_casts(Sema* s) {
     }
 }
 
+// The column a place is at as an editor shows it, a tab reaching the next eighth.
+static u32 shown_column(Sema* s, u32 loc) {
+    const Str line = pp_line_text(s->p->pp, loc);
+    u32 column = 0;
+    if (!pp_column(s->p->pp, loc, &column)) return 0;
+    u32 shown = 0;
+    for (u32 i = 0; i + 1u < column && i < line.len; ++i) {
+        shown += line.data[i] == '\t' ? 8u - shown % 8u : 1u;
+    }
+    return shown + 1u;
+}
+
+// -Wmisleading-indentation, as clang judges it: after a body with no braces, a statement on another line than the
+// statement's, that starts where the body does and further right than the statement, or does not start its line.
+static void check_misleading_indentation(Sema* s) {
+    const Parser* p = s->p;
+    for (u32 i = 0; i < p->bare_bodies.count; ++i) {
+        const BareBody& bare = p->bare_bodies.data[i];
+        const PpToken& statement = p->toks.data[bare.statement];
+        const PpToken& body = p->toks.data[bare.body];
+        const PpToken& after = p->toks.data[bare.after];
+        // (Nothing is said where a macro writes any of the three.)
+        if (!(statement.flags & body.flags & after.flags & kPpFileLoc) || pp_in_system_header(p->pp, statement.loc)) continue;
+        const u32 at = shown_column(s, statement.loc);
+        const u32 in = shown_column(s, body.loc);
+        const u32 next = shown_column(s, after.loc);
+        if (at == 0 || in == 0 || next == 0) continue;
+        const char* said_on = pp_line_text(p->pp, statement.loc).data;
+        const char* next_on = pp_line_text(p->pp, after.loc).data;
+        if (next_on == said_on) continue;
+        // (A comment or a macro that is nothing may stand before it.)
+        const bool after_first = pp_line_text(p->pp, p->toks.data[bare.after - 1].loc).data != next_on;
+        if (!((in > at && in == next) || !after_first)) continue;
+        // ("label:")
+        if (after.kind == Tok::Identifier && bare.after + 1u < p->toks.count && p->toks.data[bare.after + 1u].kind == Tok::Colon) continue;
+        // (Nor where a directive stands between: "#endif".)
+        u32 body_column = 1;
+        u32 after_column = 1;
+        pp_column(p->pp, body.loc, &body_column);
+        pp_column(p->pp, after.loc, &after_column);
+        const char* from = pp_line_text(p->pp, body.loc).data + body_column - 1;
+        const char* to = pp_line_text(p->pp, after.loc).data + after_column - 1;
+        bool directive = to <= from || to - from > 4096;
+        for (const char* c = from; !directive && c < to; ++c) {
+            if (*c != '\n') continue;
+            while (c + 1 < to && (c[1] == ' ' || c[1] == '\t')) ++c;
+            directive = c + 1 < to && c[1] == '#';
+        }
+        if (directive) continue;
+        sema_report(s, bare.after, DiagSeverity::Warning, DiagCode::MisleadingIndentation);
+    }
+}
+
 // The class a "class X" or "struct X" is of: its template's declaration if it is one's, and the first of its declarations.
 static u32 tagged_class(const Parser* p, u32 decl) {
     const Decl& d = p->decls.data[decl];
@@ -49201,6 +49254,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     }
     if ((s->options.warnings.words[0] & kWarnIgnoredAttributes) && !p->lang_c) check_class_only_declspecs(s);
     if ((s->options.warnings.words[2] & kThirdOldStyleCast) && !p->lang_c) check_old_style_casts(s);
+    if (s->options.warnings.words[2] & kThirdMisleadingIndentation) check_misleading_indentation(s);
     if (s->options.warnings.words[2] & kThirdMissingPrototypes) {
         for (u32 decl : checked.decls) check_missing_prototype(s, decl);
     }

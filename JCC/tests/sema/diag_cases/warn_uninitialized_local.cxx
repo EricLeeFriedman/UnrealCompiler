@@ -46,3 +46,13 @@ void use() { t1<int>(); t2<int>(); }
 struct Table { int operator[](int&) const; };
 int g24(Table table) { int x; table[x]; return x; }
 int f15() { int x; int a[2] = {}; return a[x]; } // error
+
+// A function template's name before its arguments is not read by itself: the overload that it would then be has a body no call asks for.
+namespace casts {
+struct Linker { int kind(); };
+struct Made {};
+struct Given {};
+template <class T> T* Cast(Linker* from) { return from && T::id() == from->kind() ? (T*)from : nullptr; }
+template <class T, class F> T* Cast(F* from) { return (T*)from; }
+int asked(Given* given) { int n; n = Cast<Made>(given) != nullptr; return n; }
+}

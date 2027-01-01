@@ -3123,7 +3123,11 @@ void note_local_use(BugWalk* w, u32 node, UnsetLocal* x, bool read, u32 depth) {
             if (n.first == 0) return;
             const QualType made = body_callee(w->t, node, &decl, &inst) && decl != 0 && decl < p->decls.count ? decl_type(s, decl, inst) : 0;
             const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
-            note_local_use(w, n.first, x, value_type(w, n.first).kind == TypeKind::Pointer, depth + 1);
+            // (A variable that holds a function's address is read. A function's own name is not typed without its call, "f<T>" of several
+            // would be taken for the one that needs no more: and that one's body be looked into.)
+            const Node& callee = p->nodes.data[unparenthesized(p, n.first)];
+            const bool variable = callee.kind != NodeKind::Name || (callee.ref != 0 && (p->decls.data[callee.ref].kind == DeclKind::Var || p->decls.data[callee.ref].kind == DeclKind::Param));
+            note_local_use(w, n.first, x, decl == 0 && variable && value_type(w, n.first).kind == TypeKind::Pointer, depth + 1);
             u32 at = 0;
             for (u32 arg = p->nodes.data[n.first].next; arg != 0 && !x->other; arg = p->nodes.data[arg].next, ++at) {
                 bool value = false;

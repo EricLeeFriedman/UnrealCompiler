@@ -46476,6 +46476,45 @@ static void check_unknown_type(Sema* s, u32 decl) {
     sema_report(s, name, DiagSeverity::Error, DiagCode::UnknownTypeName);
 }
 
+// "static const int v = T{};" in a template too: a class with no conversion function and no base is no number. By the tokens, and of
+// a type written with its keywords alone.
+static void check_class_given_to_a_number(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || (d.flags & (kDeclHidden | kDeclSpecialization))) return;
+    // (Outside a template, the initializer itself is typed.)
+    if (!(d.flags & kDeclTemplated) && !(p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr || d.tok == 0 || !tok_is(s, d.tok + 1, Tok::Equal)) return;
+    bool number = false;
+    for (u32 at = x->spec_first; at < d.tok && at < p->toks.count; ++at) {
+        const Kw kw = kw_at(s, at);
+        if (kw == Kw::int_ || kw == Kw::bool_ || kw == Kw::long_ || kw == Kw::short_ || kw == Kw::char_ || kw == Kw::float_ || kw == Kw::double_ || kw == Kw::unsigned_ || kw == Kw::signed_) number = true;
+        else if (kw != Kw::static_ && kw != Kw::const_ && kw != Kw::constexpr_ && kw != Kw::inline_ && kw != Kw::mutable_ && kw != Kw::volatile_) return;
+    }
+    u32 at = d.tok + 2;
+    if (!number || at + 2 >= p->toks.count || tok_at(s, at).kind != Tok::Identifier) return;
+    u32 cls = p->tok_ref.data[at];
+    // (A class that is no template, nor in one: a specialization may have a conversion.)
+    if (cls == 0 || p->decls.data[cls].kind != DeclKind::Class || (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls)) return;
+    ++at;
+    if (at + 2 >= p->toks.count || !((tok_is(s, at, Tok::LBrace) && tok_is(s, at + 1, Tok::RBrace)) || (tok_is(s, at, Tok::LParen) && tok_is(s, at + 1, Tok::RParen))) ||
+        !(tok_is(s, at + 2, Tok::Semi) || tok_is(s, at + 2, Tok::Comma)))
+        return;
+    cls = definition_of(s, Entity{cls, 0});
+    if (cls == 0 || !(p->decls.data[cls].flags & kDeclDefinition)) return;
+    const DeclSyntax* body = syntax_or_null(s, cls);
+    if (body == nullptr) return;
+    // (No base, and no "operator" that may convert: every one in its body.)
+    for (u32 tok = body->spec_first; tok < body->decl_end && tok < p->toks.count; ++tok) {
+        if (kw_at(s, tok) == Kw::operator_ || kw_at(s, tok) == Kw::super) return;
+    }
+    for (u32 tok = p->decls.data[cls].tok + 1; tok < p->toks.count && !tok_is(s, tok, Tok::LBrace); ++tok) {
+        if (tok_is(s, tok, Tok::Colon) || tok_is(s, tok, Tok::Semi)) return;
+    }
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+}
+
 // "void f(vector<int>);" where only a namespace has the template: by the tokens of a declaration's type.
 static void check_template_name_reached(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -50354,6 +50393,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_array_size(s, decl);
     for (u32 decl : checked.decls) check_unknown_type(s, decl);
     for (u32 decl : checked.decls) check_template_name_reached(s, decl);
+    for (u32 decl : checked.decls) check_class_given_to_a_number(s, decl);
     for (u32 decl : checked.decls) check_written_types_in_scope(s, decl);
     for (u32 decl : checked.decls) check_union_initializers(s, decl);
     if (s->options.warnings.words[0] & kWarnInaccessibleBase) {

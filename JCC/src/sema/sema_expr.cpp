@@ -6816,13 +6816,16 @@ bool variable_instance(Typer* t, const Node& n, u32* pattern, u32* inst_out) {
     Why why = Why::None;
     bool ok = read_body_template_args(t, less, &args, &why) &&
               variable_template_instance(s, template_key(s, decl), inst, args.data, args.count, pattern, inst_out, &why);
+    // (An argument that was not worked out, "decltype(S({1, 2, 3}, 2))" yet, says nothing of the arguments written.)
+    bool unread = false;
+    for (u32 i = 0; i < args.count; ++i) unread = unread || (args.data[i].type != 0 && is_unresolved(s, args.data[i].type));
     temp_end(temp);
     // (Arguments it cannot take, "static_query_v<E>" whose default argument is no type for E:
     // no variable, as substitution fails.)
     if (!ok && why == Why::Substitution) {
         t->invalid = true;
         // (Where no template is around, nothing was to be substituted: the arguments are wrong.)
-        if (!t->in_template && t->body_inst == 0 && t->env.inst == 0 && s->unevaluated == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::TemplateArguments);
+        if (!unread && !t->in_template && t->body_inst == 0 && t->env.inst == 0 && s->unevaluated == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::TemplateArguments);
     }
     return ok;
 }
@@ -23541,6 +23544,17 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         Expr pair[2] = {operands[0], list};
         // (One the class is given may take what the list makes better than one it declares, "x = {}" beside "operator=(const Base&)".)
         Expr given = {};
+        if (canonical_type(s, operands[0].type).kind == TypeKind::Record && checked_here(t) && !s->p->lang_c) {
+            // A class with no operator= of its own: its copy or move takes the temporary the list makes, "m = {x}" by a constructor
+            // that is deleted.
+            const QualType self = canonical(s, operands[0].type) & ~kQualMask;
+            bool declares = false;
+            bool moves = false;
+            bool templates = false;
+            if (assignment_members(s, self, &declares, &moves, &templates) && !declares && !templates && !aggregate_of_parts(s, self) && std_list_element(s, self) == 0) {
+                report_deleted_constructor(s, t, n.tok, constructor_for(t, self, right_node, false, 0));
+            }
+        }
         if (weighed_list_assignment(t, pair, t->op_key, &given)) return given;
         // (Where the class declares none that takes it, the assignment it is given, below.)
         OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), pair, 2, false);
@@ -36032,7 +36046,7 @@ static bool range_member(Sema* s, u32 function, const Expr& over, Str word, u32*
 
 // "begin(r)" or "end(r)" of a class with no member of either name: found through the class's
 // namespaces and friends (Unreal's TFieldRange has its begin and end as friends).
-static bool range_free(Sema* s, u32 function, const Expr& over, Str word, u32* fn, u32* inst, Expr* result, bool* none) {
+static bool range_free(Sema* s, const Expr& over, Str word, u32* fn, u32* inst, Expr* result, bool* none) {
     const Type c = canonical_type(s, over.type);
     StrId id = {};
     // (Of a class, or of a pointer to one, whose begin and end argument-dependent lookup finds:
@@ -36040,7 +36054,8 @@ static bool range_free(Sema* s, u32 function, const Expr& over, Str word, u32* f
     // friends "begin(const FActiveGameplayEffectsContainer*)" and "end(...)".)
     bool to_class = c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Record;
     if ((c.kind != TypeKind::Record && c.kind != TypeKind::Enum && !to_class) || !strtab_find(&s->p->pp->session->idents, word, &id)) return false;
-    OverloadResult r = resolve_call(s, function, 0, id.value, 0, nullptr, &over, 1, true, nullptr, 0);
+    // (From no function: by argument-dependent lookup only, [stmt.ranged]/1. A "begin" around the loop is not it.)
+    OverloadResult r = resolve_call(s, 0, 0, id.value, 0, nullptr, &over, 1, true, nullptr, 0);
     *none = *none || r.kind == Overload::None || (r.kind == Overload::Unknown && r.why == kWhyNoCandidate);
     if (r.kind != Overload::Chosen || r.value.type == 0) return false;
     *fn = r.decl;
@@ -36475,8 +36490,8 @@ bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth) {
     held.category = kLvalue;
     // (A class with a member of only one of the names has neither for this: [stmt.ranged]/1 since P0962.)
     if (!range_has_member(s, out->over, str_lit("begin")) || !range_has_member(s, out->over, str_lit("end"))) {
-        if (!range_free(s, t->function, held, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first, &out->no_call) ||
-            !range_free(s, t->function, held, str_lit("end"), &out->end_fn, &out->end_inst, &last, &out->no_call)) {
+        if (!range_free(s, held, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first, &out->no_call) ||
+            !range_free(s, held, str_lit("end"), &out->end_fn, &out->end_inst, &last, &out->no_call)) {
             return false;
         }
     } else if (!range_member(s, t->function, held, str_lit("begin"), &out->begin_fn, &out->begin_inst, &first, &out->no_call) ||

@@ -4794,6 +4794,14 @@ enum : u32 { kPartsMoved, kPartsCopied, kPartsCopiedNonConst };
 
 static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, u32 copy = kPartsMoved);
 
+// trait_value of a base or member of a class whose constructor is asked: what ends the part is no part of what that constructor is said to throw.
+static bool part_told(Sema* s, Trait trait, const QualType* types, u32 count, Value* out, Why* why) {
+    ++s->ending_ignored;
+    const bool told = trait_value(s, trait, types, count, out, why);
+    --s->ending_ignored;
+    return told;
+}
+
 // ... where a constructor that is defaulted takes `param`.
 static u32 parts_made_by(Sema* s, const Type& param) {
     return param.kind == TypeKind::RValueRef ? kPartsMoved : (qt_quals(canonical(s, param.a)) & kQualConst) ? kPartsCopied : kPartsCopiedNonConst;
@@ -4861,7 +4869,7 @@ static Answer implicit_move_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, u32 
             }
             Value v = {};
             Why inner = Why::None;
-            const bool known = trait_value(s, Trait::IsNothrowConstructible, operands, 2, &v, &inner);
+            const bool known = part_told(s, Trait::IsNothrowConstructible, operands, 2, &v, &inner);
             if (i < base_count && !closure && !(known && v.bits != 0)) {
                 // (No, or not told: its constructor may be one that only a class derived from it may call.)
                 const Answer part = base_nothrow(s, t, whole, operands[1], depth, copy);
@@ -4957,7 +4965,7 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, Q
                 break;
             }
             Value v = {};
-            if (!trait_value(s, Trait::IsNothrowConstructible, &whole, 1, &v, &inner)) {
+            if (!part_told(s, Trait::IsNothrowConstructible, &whole, 1, &v, &inner)) {
                 result = Answer::Unknown;
             } else if (v.bits == 0) {
                 return Answer::No;

@@ -30349,6 +30349,23 @@ static int defaulted_comparison_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
     return result;
 }
 
+// Whether a constructor or an assignment of a class that is declared "= default", with no exception specification, throws: as its parts' do.
+static int defaulted_special_throws(Sema* s, u32 fn, u32 inst) {
+    const Decl& d = s->p->decls.data[fn];
+    const bool assigns = d.name == kNameOperatorTok + static_cast<u32>(Tok::Equal);
+    const u32 owner = d.scope != 0 ? s->p->scopes.data[d.scope].owner : 0;
+    const QualType type = decl_type(s, fn, inst);
+    const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if ((!assigns && d.name != kNameConstructor) || owner == 0 || ft.kind != TypeKind::Function || ft.c > 1) return -1;
+    const QualType self = type_record(s, tag_key(s, owner), inst);
+    if (assigns) return ft.c == 1 ? assigning_throws(s, lvalue(self), expr_of_declared(s, s->type_lists.data[ft.b], false)) : -1;
+    const QualType types[2] = {self, ft.c == 1 ? s->type_lists.data[ft.b] : 0};
+    ++s->ending_ignored;
+    const int throws = constructing_throws(s, types, 1 + ft.c);
+    --s->ending_ignored;
+    return throws;
+}
+
 // Whether calling function `fn` (in `inst`) may throw, by its exception specification: 0 if it
 // certainly does not, 1 if it may, -1 if not told.
 static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
@@ -30366,10 +30383,12 @@ static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
          d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship))) {
         return defaulted_comparison_throws(s, fn, inst, depth);
     }
-    if ((sx->extra & (kSyntaxDefaulted | kSyntaxDeleted)) == kSyntaxDefaulted && declared_noexcept(s, fn) == 0 && !declared_may_throw(s, fn) && !declared_nothrow_spec(s, fn)) return -1;
+    if ((sx->extra & (kSyntaxDefaulted | kSyntaxDeleted)) == kSyntaxDefaulted && declared_noexcept(s, fn) == 0 && !declared_may_throw(s, fn) &&
+        !declared_nothrow_spec(s, fn))
+        return defaulted_special_throws(s, fn, inst);
     for (u32 tok = sx->decl_first; tok + 1 < sx->decl_end + 2 && tok + 1 < s->p->toks.count; ++tok) {
         if (tok >= sx->decl_end) break;
-        if (tok_is(s, tok, Tok::Equal) && kw_at(s, tok + 1) == Kw::default_) return -1;
+        if (tok_is(s, tok, Tok::Equal) && kw_at(s, tok + 1) == Kw::default_) return defaulted_special_throws(s, fn, inst);
     }
     // ("noexcept(condition)": the condition, in that instance.)
     int declared = depth > 8 ? declared_noexcept(s, fn) : noexcept_in(s, fn, inst);
@@ -30503,7 +30522,7 @@ static int condition_throws(Typer* t, u32 node, u32 depth) {
 static int arm_throws(Typer* t, const Expr& whole, u32 node, u32 depth) {
     Sema* s = t->s;
     if (is_throw_operand(s->p, node)) return 0;
-    const Expr value = type_expr(t, node, 0);
+    Expr value = type_expr(t, node, 0);
     if (value.type == 0 || is_unresolved(s, value.type)) return -1;
     const Type to = canonical_type(s, whole.type);
     const Type from = canonical_type(s, value.type);
@@ -30515,6 +30534,8 @@ static int arm_throws(Typer* t, const Expr& whole, u32 node, u32 depth) {
     const bool same = (canonical(s, value.type) & ~kQualMask) == (canonical(s, whole.type) & ~kQualMask);
     if (to.kind == TypeKind::Builtin && to.builtin == Builtin::Void) return 0;
     if (same && (whole.category != kPrvalue || value.category == kPrvalue)) return 0;
+    // (Copied as an object of the result's own type: "b ? c : static_cast<C&&>(d)" with a const c copies d as a const one.)
+    if (same) value.type = canonical(s, value.type) | (canonical(s, whole.type) & kQualMask);
     if (to.kind == TypeKind::Record) {
         if (whole.category != kPrvalue && of_object && class_reaches_base(s, from.a, from.d, to.a, to.d, false, 0)) return 0;
         return making_throws(s, value,
@@ -30860,6 +30881,8 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                     }
                 }
                 if (result != 1) take(list_throws(t, made, listed, 0));
+                // (And its ending, at the end of the expression.)
+                if (result != 1 && canonical_type(s, made).kind == TypeKind::Record && !ends_trivially(s, made)) take(ending_throws(s, made));
                 return result;
             }
             if (found < 0) return -1;

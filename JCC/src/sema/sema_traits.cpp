@@ -4569,6 +4569,7 @@ int made_without_throwing(Sema* s, QualType made, u32 fn, u32 inst) {
 
 // Whether parameter type `param` is made of a value of type `source` without throwing, 1 or 0, or -1 where that is not known: by the constructor or
 // the conversion function that makes what it takes, if one does.
+static int all_taken_without_throwing(Sema* s, u32 fn, u32 inst, const QualType* sources, u32 count);
 static int taken_without_throwing(Sema* s, QualType param, QualType source) {
     if (is_unresolved(s, canonical(s, param))) return -1;
     QualType taken = canonical(s, param);
@@ -4592,6 +4593,24 @@ static int taken_without_throwing(Sema* s, QualType param, QualType source) {
     Value made = {};
     Why why = Why::None;
     if (s->taken_depth >= 8) return -1;
+    if (type_of(s, taken).kind == TypeKind::Record && type_of(s, from).kind != TypeKind::Record && type_of(s, from).kind != TypeKind::Closure) {
+        // (That is copy-initialization: an explicit constructor takes no part in it, though it would take the value better.)
+        const Expr value = expr_of_declared(s, source, false);
+        const OverloadResult implicit = value.type != 0 ? constructors_for(s, taken, &value, 1, true, false, true) : OverloadResult{};
+        const bool chosen = implicit.kind == Overload::Chosen && implicit.implicit == kImplicitNone && implicit.decl != 0;
+        const OverloadResult any = chosen ? constructors_for(s, taken, &value, 1, false, false, true) : OverloadResult{};
+        u32 facts = 0;
+        const Type of = type_of(s, taken);
+        if (chosen && (any.kind != Overload::Chosen || any.decl != implicit.decl || any.inst != implicit.inst) &&
+            class_facts(s, of.a, of.d, &facts, &why, 0)) {
+            if (throws_when_ended(s, facts)) return 0;
+            ++s->taken_depth;
+            int no_throw = made_without_throwing(s, taken, implicit.decl, implicit.inst);
+            if (no_throw == 1) no_throw = all_taken_without_throwing(s, implicit.decl, implicit.inst, &source, 1);
+            --s->taken_depth;
+            return no_throw;
+        }
+    }
     ++s->taken_depth;
     const bool told = trait_value(s, Trait::IsNothrowConstructible, types, 2, &made, &why);
     --s->taken_depth;
@@ -6713,7 +6732,11 @@ static Answer aggregate_plainly_from(Sema* s, Trait trait, QualType type, const 
         }
         // (What a base has protected the class may use.)
         s->access_inside += i < base_count ? 1 : 0;
-        const bool asked = known && trait_value(s, trait, operands, i < count ? 2 : 1, &told, &why);
+        // (An object of a class from a value is copy-initialized: not by an explicit constructor.)
+        const bool copied = known && i < count && trait == Trait::IsNothrowConstructible && canonical_type(s, operands[0]).kind == TypeKind::Record;
+        const int quiet = copied ? taken_without_throwing(s, operands[0], given[i]) : -1;
+        const bool asked = quiet >= 0 || (known && !copied && trait_value(s, trait, operands, i < count ? 2 : 1, &told, &why));
+        if (quiet >= 0) told.bits = static_cast<u64>(quiet);
         s->access_inside -= i < base_count ? 1 : 0;
         if (!asked) {
             all = Answer::Unknown;
@@ -7871,6 +7894,17 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                     if (moved_value.category == kPrvalue) moved_value.category = kXvalue;
                     if (usable == Answer::Yes && by_value_copy_impossible(s, chosen, &moved_value, 1, 0)) usable = Answer::No;
                     if (usable == Answer::Yes && chosen.kind == Overload::Chosen && inherited_deleted(s, t0, chosen.decl, chosen.inst)) usable = Answer::No;
+                    if (usable == Answer::Yes && !of_class && converter_fn == 0 && chosen.kind == Overload::Chosen && chosen.implicit == kImplicitNone && chosen.decl != 0) {
+                        // ("C(...)" makes an object that the copy or the move would take, which is chosen before it: that may not be deleted or hidden,
+                        // though nothing is copied.)
+                        const QualType type = decl_type(s, chosen.decl, chosen.inst);
+                        const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+                        const QualType made[2] = {t0 & ~kQualMask, type_reference(s, t0 & ~kQualMask, true)};
+                        Value one = {};
+                        Why made_why = Why::None;
+                        if (ft.kind == TypeKind::Function && ft.c == 0 && (ft.flags & kTypeVariadic) && trait_value(s, Trait::IsConstructible, made, 2, &one, &made_why) && one.bits == 0)
+                            usable = Answer::No;
+                    }
                     // (The implicit copy, from an lvalue of the class, is none where it is deleted.)
                     if (usable == Answer::Yes && chosen.kind == Overload::Chosen && chosen.implicit != kImplicitNone && source.kind == TypeKind::LValueRef &&
                         of_class && implicit_copy_deleted(s, c0.a, c0.d)) {

@@ -47291,12 +47291,38 @@ static void check_instance_constants(Sema* s, u32 cls, u32 inst) {
     }
 }
 
+// "using Base<T>::x;" in a class template, where the instance's base has only private members of that name.
+static bool using_of_private_member(Sema* s, QualType type, u32 name, u32 from);
+
+static void check_instance_usings(Sema* s, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    if (p->lang_c || (s->insts.data[inst].flags & (kInstDependent | kInstRaw))) return;
+    for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind != DeclKind::UsingDecl || d.name == 0 || d.name >= kNameSpecial || (d.flags & kDeclInheriting) || d.tok < 3) continue;
+        const PpToken& word = tok_at(s, d.tok);
+        if (word.kind != Tok::Identifier || word.reserved != 0 || !tok_is(s, d.tok - 1, Tok::ColonColon) || tok_is(s, d.tok + 1, Tok::Ellipsis)) continue;
+        u32 start = d.tok - 1;
+        while (start > 0 && d.tok - start < 32 && kw_at(s, start - 1) != Kw::using_) --start;
+        if (start == 0 || d.tok - start >= 32) continue;
+        if (kw_at(s, start) == Kw::typename_) ++start;
+        QualType type = 0;
+        bool is_namespace = false;
+        Why why = Why::None;
+        if (!read_qualifier(s, start, d.tok - 1, Env{inst, cls}, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) continue;
+        const Type c = canonical_type(s, type);
+        if (c.kind != TypeKind::Record || p->decls.data[c.a].name == word.ident) continue;
+        if (using_of_private_member(s, type, word.ident, d.scope)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+    }
+}
+
 static void check_made_names_once(Sema* s, HashMap<u32, u32>* names, Array<MadeName>* kept, HashMap<u32, u32>* made, HashMap<u32, u32>* friends, u32 cls, u32 inst) {
     bool added = false;
     made->find_or_add(inst, 0, &added);
     if (!added) return;
     check_instance_bases(s, cls, inst);
     check_instance_members(s, cls, inst);
+    check_instance_usings(s, cls, inst);
     check_friends_defined_twice(s, friends, cls, inst);
     if (names->find(cls) == nullptr) gather_made_names(s, names, kept, cls);
     const u32* head = names->find(cls);

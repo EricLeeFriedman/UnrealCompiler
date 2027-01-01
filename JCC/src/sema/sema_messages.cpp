@@ -470,7 +470,8 @@ static u8 access_of_member_at(const Parser* p, u32 tok) {
 void put_text(Writer* w, const SemaDiag& diag) {
     const DiagCode code = static_cast<DiagCode>(diag.code);
     const PpToken& tok = w->p->toks.data[diag.tok];
-    const char* named = tok.kind == Tok::Identifier ? text_with_name(code) : nullptr;
+    // ("operator" alone is the name of none.)
+    const char* named = tok.kind == Tok::Identifier && kw_of(tok) != Kw::operator_ ? text_with_name(code) : nullptr;
     const u8 access = code == DiagCode::MemberNotAccessible && named != nullptr ? access_of_member_at(w->p, diag.note) : 0;
     // (The name at the token is not the member's where that is a constructor or destructor of what is made there.)
     const bool other_name = access != 0 && (w->p->toks.data[diag.note].kind != Tok::Identifier || w->p->toks.data[diag.note].ident != tok.ident);

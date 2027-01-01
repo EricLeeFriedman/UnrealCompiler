@@ -2121,6 +2121,18 @@ bool parse_size_operand(Parser* p, u32 made) {
         ok = parse_type_id(p, DeclCtx::TypeId);
         p->node = ok ? node_type(p, first) : 0;
     } else {
+        // ("sizeof(C, C)": a type in the parentheses is all that may stand there.)
+        if (p->tentative == 0 && at(p, Tok::LParen) && p->pos + 2 < p->toks.count && p->toks.data[p->pos + 2].kind == Tok::Comma) {
+            const PpToken& first = p->toks.data[p->pos + 1];
+            const u32 found = first.kind == Tok::Identifier ? lookup_unqualified(p, first.ident) : 0;
+            const DeclKind kind = found != 0 ? p->decls.data[found].kind : DeclKind::Var;
+            if (is_builtin_type_keyword(kw_of(first)) || (found != 0 && (kind == DeclKind::Class || kind == DeclKind::Typedef || kind == DeclKind::TemplateTypeParam))) {
+                bump(p);
+                bump(p);
+                fail(p, "expected ')'");
+                p->pos -= 2;
+            }
+        }
         ok = parse_cast_expression(p);
     }
     node_add(p, made, p->node);

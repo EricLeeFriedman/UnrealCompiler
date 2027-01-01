@@ -33986,6 +33986,13 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
             if (e.type != 0 && !is_unresolved(s, e.type)) return e.type;
         }
     }
+    // (A variable of a namespace that is no template's is of its declared type wherever it is named, in a template's parameters
+    // too: "rule_id<decltype(r)::id>" of boost::spirit's BOOST_SPIRIT_DEFINE is what partial ordering compares.)
+    if (const Node& n = p->nodes.data[*kept]; env.inst == 0 && n.kind == NodeKind::Name && n.ref != 0 && n.ref != env.of && p->decls.data[n.ref].kind == DeclKind::Var &&
+                                              !(p->decls.data[n.ref].flags & (kDeclTemplated | kDeclLocal)) && p->scopes.data[p->decls.data[n.ref].scope].kind == ScopeKind::Namespace) {
+        const QualType type = decl_type(s, n.ref, 0);
+        if (type != 0 && !is_unresolved(s, type)) return type;
+    }
     if (const u32 binding = p->nodes.data[*kept].kind == NodeKind::Name ? p->nodes.data[*kept].ref : 0;
         (fn == 0 || (head != nullptr && tok < head->decl_end)) && env.of != 0 && binding != 0 && p->decls.data[binding].kind == DeclKind::Binding) {
         // A structured binding, of a lambda in a variable's or a member's initializer, or in a default argument: as in a function, below.

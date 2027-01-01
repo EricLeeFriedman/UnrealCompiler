@@ -1,0 +1,23 @@
+// A lambda that captures "this", written as an argument its template's parameter is deduced from: the size is asked before
+// the closure is laid out (protobuf's Printer::WithVars, absl::Cleanup).
+template <class C> struct Storage {
+    Storage(C c) {}
+    static constexpr int size() { return sizeof(C); }
+    unsigned char buf[sizeof(C)];
+    int held() const { return sizeof(buf); }
+};
+struct P {
+    int n;
+    int With() {
+        char a = 1, b = 2;
+        Storage one([this] { n = 0; });
+        Storage mixed([a, this, b] { n = a + b; });
+        auto named = [this] { n = 1; };
+        return one.held() * 10000 + mixed.held() * 100 + (int)sizeof(named);
+    }
+};
+
+int run() {
+    P p{1};
+    return p.With();
+}

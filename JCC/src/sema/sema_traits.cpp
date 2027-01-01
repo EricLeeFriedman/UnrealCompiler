@@ -6937,8 +6937,6 @@ static bool class_end_refused(Sema* s, QualType type, bool outside) {
     return (facts & kClassDeletedDtor) != 0 || (outside && (facts & (kClassPrivateDtor | kClassProtectedDtor)) != 0);
 }
 
-// Whether what makes or assigns (`name`) an object of class `type` from `from`, one of its class or 0 for nothing, is declared
-// "= default" with "noexcept(false)": it may throw then, whatever the members' do.
 // Whether an implicit conversion of a `from` to class `to` calls another constructor than "T x(a)" does, as it does not look at the explicit
 // ones; and in *no_throw whether that one throws nothing.
 static bool converts_by_another(Sema* s, QualType to, QualType from, Answer* no_throw) {
@@ -6966,6 +6964,8 @@ static bool converts_by_another(Sema* s, QualType to, QualType from, Answer* no_
     return true;
 }
 
+// Whether what makes or assigns (`name`) an object of class `type` from `from`, one of its class or 0 for nothing, is declared
+// "= default" with "noexcept(false)": it may throw then, whatever the members' do.
 static bool defaulted_may_throw(Sema* s, QualType type, QualType from, u32 name) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, type);

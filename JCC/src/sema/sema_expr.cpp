@@ -47604,8 +47604,6 @@ static void check_field_inits(Sema* s, u32 var, u32 cls, u32 inst) {
     }
 }
 
-// The static_asserts among the members of the class template instances the program needs whole, and their members that say "override": those laid out. (Not every one
-// whose definition was chosen: a class named as an argument is asked about too.)
 // The instance `type` is of, and those of its members' types, are asked for at `tok`, unless something asked for them before.
 static void note_class_asked(Sema* s, HashMap<u32, u32>* asked_at, QualType type, u32 tok, u32 depth) {
     const Parser* p = s->p;
@@ -47624,6 +47622,8 @@ static void note_class_asked(Sema* s, HashMap<u32, u32>* asked_at, QualType type
     }
 }
 
+// The static_asserts among the members of the class template instances the program needs whole, and their members that say "override": those laid out. (Not every one
+// whose definition was chosen: a class named as an argument is asked about too.)
 static void check_class_asserts(Sema* s, Slice<u32> checked) {
     const Parser* p = s->p;
     if (p->lang_c) return;

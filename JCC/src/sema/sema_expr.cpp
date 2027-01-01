@@ -42588,9 +42588,9 @@ static void check_parts_made(Sema* s, u32 fn, u32 inst) {
         // ("A(...)" in class A, a specialization of it included.)
         if (tok_at(s, n.tok).kind == Tok::Identifier && tok_at(s, n.tok).ident == p->decls.data[home.owner].name) return;
         const QualType meant = read_type_id(s, n.tok, n.extra, t.env);
-        // (One that hands over to another constructor, or whose type is not read: nothing is told.)
+        // (One that hands over to another constructor, through an alias of a specialization too, or whose type is not read: nothing is told.)
         const Type mc = meant != 0 && !is_unresolved(s, meant) ? canonical_type(s, meant) : Type{};
-        if (mc.kind != TypeKind::Record || (canonical(s, meant) & ~kQualMask) == self || mc.a == tag_key(s, home.owner) || given_count == 8) return;
+        if (mc.kind != TypeKind::Record || (canonical(s, meant) & ~kQualMask) == self || p->decls.data[mc.a].name == p->decls.data[home.owner].name || given_count == 8) return;
         given[given_count++] = canonical(s, meant) & ~kQualMask;
     }
     u32 field = p->decls.data[home.owner].first_child;

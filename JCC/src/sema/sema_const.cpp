@@ -3692,6 +3692,12 @@ static bool fill_slots_of(Eval* e, QualType type, u32 object, u32 at, u32 list, 
 // Whether it matters which object of class `type` one is: a class with a copy or a move constructor of its own, or a destructor.
 static bool has_own_life(Sema* s, QualType type) { return copies_by_constructor(s, type) || !ends_trivially(s, type); }
 
+// The declaration of function `fn` that has its body (definition_of), or `fn` itself where none has.
+static u32 definition_with_body(Sema* s, u32 fn, u32 inst) {
+    const u32 defined = definition_of(s, fn, inst);
+    return defined != 0 && s->p->decls.data[defined].init != 0 ? defined : fn;
+}
+
 // Function type `ft` of `fn`, called on an object that is told apart from its arguments: with the parameters those are for, all but the
 // first of a function that takes its object as that, "int get(this const S& s, int i)".
 static Type after_object(const Parser* p, u32 fn, Type ft) {
@@ -7730,8 +7736,7 @@ static bool has_tuple_size(Sema* s, QualType cls) {
 static bool call_evaluated(Eval* e, u32 fn, u32 inst, const Value* operands, const u8* categories, u32 count, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    const u32 defined = definition_of(s, fn, inst);
-    if (defined != 0 && p->decls.data[defined].init != 0) fn = defined;
+    fn = definition_with_body(s, fn, inst);
     const QualType fn_type = decl_type(s, fn, inst);
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? conversion_gives(s, fn, inst, canonical_type(s, fn_type)) : Type{};
     if (count > 2 || ft.kind != TypeKind::Function || is_unresolved(s, ft.a) || p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return false;
@@ -9668,8 +9673,7 @@ static bool made_by_conversion(Eval* e, QualType record, const Value& v, const E
         if (any == 0 || (fn != 0 && (fn != any || inst != other_inst))) return fail(e, Why::Call);
         fn = any;
     }
-    const u32 defined = definition_of(s, fn, inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    fn = definition_with_body(s, fn, inst);
     const QualType fn_type = decl_type(s, fn, inst);
     if (fn_type == 0 || is_unresolved(s, fn_type) || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
     const QualType gives = conversion_target(s, fn, inst);
@@ -15122,8 +15126,7 @@ static bool named_conversion_call(Eval* e, const Node& callee, Value* out, u32 d
     if (!conversion_written(s, e->env, callee.tok, Entity{c.a, c.d}, &fn, &inst)) return fail(e, Why::Call);
     fn = conversion_named(s, fn, inst, qt_quals(canonical(s, of.type)), of.category != kLvalue);
     const QualType fn_type = decl_type(s, fn, inst);
-    const u32 defined = definition_of(s, fn, inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    fn = definition_with_body(s, fn, inst);
     if (fn_type == 0 || is_unresolved(s, fn_type) || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
     e->returned_place = wanted;
     object_told(e, fn, object, category_of(of));
@@ -16762,8 +16765,7 @@ static bool subscript_operator(Sema* s, u32 found, u32* inst, bool reading, u32 
     u32 fn = 0;
     u32 fn_inst = 0;
     if (node == 0 || !operator_function(s, node, env, &fn, &fn_inst, nullptr) || s->p->decls.data[fn].name != kNameOperatorSubscript) return own;
-    const u32 defined = definition_of(s, fn, fn_inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    fn = definition_with_body(s, fn, fn_inst);
     const QualType type = decl_type(s, fn, fn_inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? after_object(s->p, fn, canonical_type(s, type)) : Type{};
     if (ft.kind != TypeKind::Function || ft.c != 1 || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return false;
@@ -17507,8 +17509,7 @@ static bool compare_parts(Eval* e, u32 fn, u32 inst, Tok op, QualType cls, Value
 // "a `op` b" by the function `by` that was chosen for it, objects of the class it takes or of one made from that. *answer: as compare_parts gives.
 static bool compare_by(Eval* e, u32 by, u32 by_inst, Tok op, Value a, Value b, int* answer, u32 depth) {
     Sema* s = e->s;
-    const u32 defined = definition_of(s, by, by_inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) by = defined;
+    by = definition_with_body(s, by, by_inst);
     const Tok own = static_cast<Tok>(s->p->decls.data[by].name - kNameOperatorTok);
     const QualType fn_type = decl_type(s, by, by_inst);
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
@@ -17661,8 +17662,7 @@ static bool assign_part(Eval* e, QualType type, const Value& from, u8 category, 
     operands[1].category = category & ~kNamedConst;
     const OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
     if (r.kind != Overload::Chosen || r.decl == 0) return assign_members(e, cls, place, one, category, 0, 0, depth + 1);
-    u32 fn = definition_of(s, r.decl, r.inst);
-    if (fn == 0 || s->p->decls.data[fn].init == 0) fn = r.decl;
+    const u32 fn = definition_with_body(s, r.decl, r.inst);
     const DeclSyntax* fx = syntax_or_null(s, fn);
     if (fx != nullptr && (fx->extra & kSyntaxDefaulted)) return assign_members(e, cls, place, one, category, fn, r.inst, depth + 1);
     const QualType fn_type = decl_type(s, fn, r.inst);
@@ -17735,8 +17735,7 @@ static bool class_increment(Eval* e, u32 node, const Node& n, Value* out, u32 de
     u32 fn = 0;
     u32 fn_inst = 0;
     if (!operator_function(s, node, e->env, &fn, &fn_inst, nullptr)) return fail(e, Why::Constant);
-    u32 defined = definition_of(s, fn, fn_inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    fn = definition_with_body(s, fn, fn_inst);
     QualType fn_type = decl_type(s, fn, fn_inst);
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
     if (ft.kind != TypeKind::Function || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
@@ -17775,8 +17774,7 @@ static bool run_operator(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Value* 
 // Operator function `fn` of one operand, run on `operand`, what the expression `node` gave (0 if that is not kept).
 static bool unary_operator(Eval* e, u32 fn, u32 fn_inst, const Value& operand, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
-    u32 defined = definition_of(s, fn, fn_inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    fn = definition_with_body(s, fn, fn_inst);
     QualType fn_type = decl_type(s, fn, fn_inst);
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
     if (ft.kind != TypeKind::Function || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
@@ -17927,9 +17925,7 @@ static bool fold_step(Eval* e, Tok op, const FoldSide& left, const FoldSide& rig
     if (r.kind == Overload::Chosen) {
         // (With an operand converted for it, the language's own may be as good.)
         const bool sure = r.worst == 1 || (is_record_value(s, left.value) && is_record_value(s, right.value) && r.worst == 2);
-        u32 fn = r.decl;
-        const u32 defined = definition_of(s, fn, r.inst);
-        if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+        const u32 fn = definition_with_body(s, r.decl, r.inst);
         const QualType fn_type = decl_type(s, fn, r.inst);
         const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
         const DeclSyntax* syntax = syntax_or_null(s, fn);
@@ -17962,8 +17958,7 @@ static bool fold_step(Eval* e, Tok op, const FoldSide& left, const FoldSide& rig
         const Expr& object = sides[i].typed;
         u32 fn = class_operand_function(s, type_reference(s, object.type, object.category != kLvalue), false, &inst,
                                         operand_wanted(s, op, object, sides[1 - i].typed, i == 0));
-        const u32 defined = fn != 0 ? definition_of(s, fn, inst) : 0;
-        if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+        if (fn != 0) fn = definition_with_body(s, fn, inst);
         const QualType fn_type = fn != 0 ? decl_type(s, fn, inst) : 0;
         if (fn_type == 0 || is_unresolved(s, fn_type) || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn))
             return fail(e, Why::Constant);
@@ -18452,8 +18447,7 @@ static bool cast_by_function(Eval* e, const Value& v, u32 conv, u32 conv_inst, O
         const QualType own = decl_type(s, conv, conv_inst);
         if (own != 0 && !is_unresolved(s, own) && (canonical_type(s, own).flags & (kTypeRefLValue | kTypeRefRValue))) return fail(e, Why::Constant);
     }
-    u32 defined = definition_of(s, conv, conv_inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) conv = defined;
+    conv = definition_with_body(s, conv, conv_inst);
     QualType conv_type = decl_type(s, conv, conv_inst);
     if (conv_type == 0 || is_unresolved(s, conv_type) || s->p->decls.data[conv].init == 0 || !is_constexpr_function(s, conv)) return fail(e, Why::Call);
     Value given = {};
@@ -19219,9 +19213,7 @@ static bool opaque_place_address(Eval* e, u32 node, bool decays, Value* out, u32
 static bool run_literal(Eval* e, const LiteralCall& call, Value* args, u32 argc, Value* out, u32 depth) {
     Sema* s = e->s;
     if (call.r.kind != Overload::Chosen || call.r.decl == 0) return fail(e, Why::Call);
-    u32 fn = call.r.decl;
-    u32 defined = definition_of(s, fn, call.r.inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    const u32 fn = definition_with_body(s, call.r.decl, call.r.inst);
     QualType fn_type = decl_type(s, fn, call.r.inst);
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
     if (ft.kind != TypeKind::Function || ft.c != argc || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);

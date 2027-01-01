@@ -792,6 +792,7 @@ enum class DiagCode : u16 {
     Cxx26Removed,
     GenericTwice,
     GenericNone,
+    BitIntWidth,
     OperatorAsParameterName,
     NonStaticMemberTemplate,
     ThreadLocalNotGlobal,

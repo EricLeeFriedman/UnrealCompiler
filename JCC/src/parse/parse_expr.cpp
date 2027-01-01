@@ -1307,7 +1307,8 @@ static const char* literal_error(Str text, Tok kind, bool cpp, u32* odd) {
     if (wrong != nullptr || !character) return wrong;
     // (Four characters are a code such as 'RIFF', which clang warns of only when asked.)
     if (kind == Tok::CharConstant && units > 1 && units != 4) *odd |= kOddMultiCharacter;
-    if (cpp && units > 1 && (kind != Tok::CharConstant)) return "a character literal with a prefix holds one character";
+    // (C refuses u8'ab', u'ab' and U'ab' too; L'ab' it takes.)
+    if (units > 1 && (cpp ? kind != Tok::CharConstant : kind == Tok::Utf8CharConstant || kind == Tok::Utf16CharConstant || kind == Tok::Utf32CharConstant)) return "a character literal with a prefix holds one character";
     if (wide && units == 1 && bits == 8 && cpp) return "the character does not fit in a narrow character literal";
     if (astral && units == 1 && bits == 16 && cpp) return "the character takes two units and does not fit in one character literal";
     return nullptr;

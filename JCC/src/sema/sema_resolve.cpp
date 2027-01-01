@@ -1756,6 +1756,7 @@ QualType read_specifiers(Reader* r) {
     bool is_unsigned = false;
     bool saw_int = false;
     u32 bit_int_width = 0;  // _BitInt(N): N, once read; 0 if the type is not one
+    u32 bit_int_tok = 0;    // its keyword
     bool saw_bit_int = false;
     bool complex = false;  // "_Complex double"
     Builtin base = Builtin::None;
@@ -1808,6 +1809,7 @@ QualType read_specifiers(Reader* r) {
                     Why why = Why::None;
                     if (!eval_number_node(s, *width_node, r->env, &v, &why)) return type_unresolved(s, why == Why::None ? Why::Constant : why, t);
                     saw_bit_int = true;
+                    bit_int_tok = t;
                     bit_int_width = v.bits > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<u32>(v.bits);
                     continue;
                 }
@@ -2094,6 +2096,8 @@ QualType read_specifiers(Reader* r) {
 done:
     QualType result = 0;
     if (saw_bit_int) {
+        // (A signed one has a bit for the sign and one more at least.)
+        if (s->p->lang_c && bit_int_width < (is_unsigned ? 1u : 2u)) sema_report(s, bit_int_tok, DiagSeverity::Error, DiagCode::BitIntWidth);
         result = type_bit_int(s, bit_int_width, !is_unsigned);
     } else if (named != 0) {
         result = named;

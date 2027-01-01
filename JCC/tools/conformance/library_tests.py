@@ -42,7 +42,7 @@ def programs(library, root):
         sources = [os.path.join(folder, f) for top in (join("src", "catch2"), join("tests", "SelfTest")) for folder, _, files in os.walk(top)
                    for f in files if f.endswith(".cpp")]
         includes = [join("src"), join("generated"), join("tests", "SelfTest")]
-        return [("SelfTest", sorted(sources), includes, ["/std:c++17"], ["-r", "compact", "--order", "decl", "--rng-seed", "1"])]
+        return [("SelfTest", sorted(sources), includes, ["/std:c++17", "/permissive-"], ["-r", "compact", "--order", "decl", "--rng-seed", "1"])]
     if library == "doctest":
         folder = join("examples", "all_features")
         # (assert_returns_disabled_evaluate.cpp is a program of its own: it implements doctest too.)

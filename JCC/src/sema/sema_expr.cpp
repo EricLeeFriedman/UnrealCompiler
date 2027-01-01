@@ -21943,9 +21943,43 @@ static bool shares_a_variables_name(Sema* s, u32 decl) {
     return false;
 }
 
+// "struct a {}; template<class T> int a;" and "auto [b] = f(); struct b {};": a variable template, an alias template and a structured
+// binding cannot share a name with a class, as a plain variable may.
+static bool shares_a_class_name(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const auto other = [](DeclKind k) { return k == DeclKind::VarTemplate || k == DeclKind::AliasTemplate || k == DeclKind::Binding; };
+    const auto a_class = [](DeclKind k) { return k == DeclKind::Class || k == DeclKind::ClassTemplate; };
+    if (p->lang_c || (!other(d.kind) && !a_class(d.kind)) || d.name == 0 || d.name >= kNameSpecial || d.scope == 0) return false;
+    constexpr u32 kApart = kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal;
+    if (p->scopes.data[d.scope].kind != ScopeKind::Namespace || (d.flags & kApart) || declarator_is_qualified(s, d)) return false;
+    for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+        const Decl& o = p->decls.data[before];
+        if (o.scope != d.scope || (o.flags & kApart) || declarator_is_qualified(s, o)) continue;
+        if (a_class(d.kind) ? other(o.kind) : a_class(o.kind)) return true;
+    }
+    return false;
+}
+
+// Whether the qualifier before a using-declaration's name is a class with a member of that name that is no data member.
+static bool names_no_field(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    QualType type = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, d.tok - 2, d.tok - 1, Env{0, decl}, &type, &is_namespace, &why) || is_namespace || type == 0 || is_unresolved(s, type)) return false;
+    const Type named = canonical_type(s, type);
+    if (named.kind != TypeKind::Record) return false;
+    u32 found = 0;
+    u32 inst = 0;
+    return lookup_in_class(s, named.a, named.d, d.name, &found, &inst, &why, 0) == Found::Yes && p->decls.data[found].kind != DeclKind::Field;
+}
+
 static void check_other_kind(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    if (shares_a_class_name(s, decl)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeclaredAsAnotherKind);
     if (shares_a_variables_name(s, decl)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeclaredAsAnotherKind);
     constexpr u32 kApart = kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal | kDeclTypedefName;
     const bool in_block = d.scope != 0 && (p->scopes.data[d.scope].kind == ScopeKind::Block || p->scopes.data[d.scope].kind == ScopeKind::Function);
@@ -21966,8 +22000,14 @@ static void check_other_kind(Sema* s, u32 decl) {
     // (A class template's member has not its name either.)
     if (home.kind == ScopeKind::Class) {
         const u32 owner = home.owner;
-        if (!p->lang_c && (d.kind == DeclKind::Var || d.kind == DeclKind::Typedef || d.kind == DeclKind::Class || d.kind == DeclKind::Enum) && owner != 0 && p->decls.data[owner].name == d.name && !declarator_is_qualified(s, d))
+        if (!p->lang_c && (d.kind == DeclKind::Var || d.kind == DeclKind::Typedef || d.kind == DeclKind::Class || d.kind == DeclKind::Enum || d.kind == DeclKind::Enumerator) && owner != 0 && p->decls.data[owner].name == d.name && !declarator_is_qualified(s, d))
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNamedAsItsClass);
+        // ("struct X : B { using B::X; };". "using A::X::X;" names constructors. A data member may have the class's name where it
+        // declares no constructor, so the member named is looked at.)
+        if (!p->lang_c && d.kind == DeclKind::UsingDecl && owner != 0 && d.name != 0 && p->decls.data[owner].name == d.name && d.tok >= 2 && tok_is(s, d.tok - 1, Tok::ColonColon) &&
+            tok_is(s, d.tok + 1, Tok::Semi) && tok_at(s, d.tok - 2).kind == Tok::Identifier && tok_at(s, d.tok - 2).ident != tok_at(s, d.tok).ident && names_no_field(s, decl)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNamedAsItsClass);
+        }
         return;
     }
     if (home.kind != ScopeKind::Namespace || (d.flags & kDeclTemplated) || (home.flags & kScopeTemplated) || declarator_is_qualified(s, d)) return;
@@ -25491,6 +25531,12 @@ Expr cast_expr(Typer* t, const Node& n) {
     if (n.kind == NodeKind::Construct && n.first != 0 && kw_at(s, s->p->nodes.data[n.first].tok) == Kw::auto_) {
         // C++23's "auto(x)" and "auto{x}": a copy of x as a value, of x's type decayed.
         u32 arg = s->p->nodes.data[n.first].next;
+        // ("auto()", "auto(a, b)", "auto({a})" and "auto{{a}}" have no one value.)
+        if (!t->judging && !t->in_template && t->body_inst == 0) {
+            u32 value = arg;
+            if (arg != 0 && s->p->nodes.data[arg].kind == NodeKind::InitList && tok_is(s, s->p->nodes.data[n.first].tok + 1, Tok::LBrace) && s->p->nodes.data[arg].next == 0) value = s->p->nodes.data[arg].first;
+            if (value == 0 || s->p->nodes.data[value].next != 0 || s->p->nodes.data[value].kind == NodeKind::InitList) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AutoCastValues);
+        }
         if (arg != 0 && s->p->nodes.data[arg].kind == NodeKind::InitList && s->p->nodes.data[arg].first == s->p->nodes.data[arg].last) arg = s->p->nodes.data[arg].first;
         if (arg == 0 || s->p->nodes.data[arg].next != 0) return unknown();
         Expr operand = type_expr(t, arg, 1);
@@ -25862,7 +25908,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         const u32 init = s->p->nodes.data[type_node].next;
         const NodeKind how = init != 0 ? s->p->nodes.data[init].kind : NodeKind::None;
         const u32 value = how == NodeKind::ParenInit ? s->p->nodes.data[init].first : how == NodeKind::InitList ? s->p->nodes.data[init].first : 0;
-        if (value == 0 ? (how == NodeKind::None || how == NodeKind::ParenInit || how == NodeKind::InitList) : s->p->nodes.data[value].next != 0) {
+        if (value == 0 ? (how == NodeKind::None || how == NodeKind::ParenInit || how == NodeKind::InitList) : s->p->nodes.data[value].next != 0 || s->p->nodes.data[value].kind == NodeKind::InitList) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AutoNewValues);
         }
     }
@@ -25871,6 +25917,8 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         const u32 child = s->p->nodes.data[type_node].next;
         const NodeKind how = child != 0 ? s->p->nodes.data[child].kind : NodeKind::None;
         const u32 value = how == NodeKind::ParenInit || how == NodeKind::InitList ? s->p->nodes.data[child].first : 0;
+        const bool one = value != 0 && s->p->nodes.data[value].next == 0 && s->p->nodes.data[value].kind != NodeKind::InitList;
+        if (!one && !s->p->lang_c && !t->judging && !t->in_template && t->body_inst == 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AutoNewValues);
         if (value != 0 && s->p->nodes.data[value].next == 0) type = decltype_auto_of(t, value, 0, depth + 1);
     }
     if ((type == 0 || is_unresolved(s, type)) && plain_auto) {
@@ -46451,6 +46499,50 @@ static void check_string_fits(Sema* s, u32 decl) {
     if (string_overflows(s, type, init)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StringTooLong);
 }
 
+// "char operator\"\"_b(short);": a literal operator takes the few lists of [over.literal]/3 and stands in a namespace.
+static void check_literal_operator(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || p->lang_c || d.name != kNameLiteralOperator || d.tok == 0) return;
+    if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLambda) || ((d.flags & kDeclHidden) && !(d.flags & kDeclFriend)) || decl_is_dependent(s, decl)) return;
+    const Scope& home = p->scopes.data[d.scope];
+    if (home.flags & kScopeTemplated) return;
+    if (home.kind == ScopeKind::Class && !(d.flags & kDeclFriend)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::LiteralOperatorPlace);
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return;
+    const Type f = canonical_type(s, type);
+    if (f.flags & kTypeVariadic) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::LiteralOperatorParameters);
+    bool fits = f.c == 1 || f.c == 2;
+    for (u32 i = 0; i < f.c; ++i) {
+        const QualType param = s->type_lists.data[f.b + i];
+        if (param == 0 || is_unresolved(s, param)) return;
+    }
+    if (fits) {
+        const Type first = canonical_type(s, s->type_lists.data[f.b]);
+        bool characters = false;
+        bool plain = false;
+        if (first.kind == TypeKind::Pointer && (qt_quals(canonical(s, first.a)) & (kQualConst | kQualVolatile)) == kQualConst) {
+            const Type to = canonical_type(s, first.a);
+            plain = to.kind == TypeKind::Builtin && to.builtin == Builtin::Char;
+            characters = to.kind == TypeKind::Builtin && (plain || to.builtin == Builtin::WChar || to.builtin == Builtin::Char8 || to.builtin == Builtin::Char16 || to.builtin == Builtin::Char32);
+        }
+        if (f.c == 2) {
+            const Type second = canonical_type(s, s->type_lists.data[f.b + 1]);
+            fits = characters && second.kind == TypeKind::Builtin && second.builtin == Builtin::ULongLong;
+        } else {
+            const Builtin b = first.kind == TypeKind::Builtin ? first.builtin : Builtin::None;
+            fits = plain || b == Builtin::ULongLong || b == Builtin::LongDouble || b == Builtin::Char || b == Builtin::WChar || b == Builtin::Char8 || b == Builtin::Char16 || b == Builtin::Char32;
+        }
+    }
+    // (Nor has it a default argument, "(const char*, size_t = 0)".)
+    for (u32 t = d.tok, depth = 0, steps = 0; fits && t < p->toks.count && steps < 96; ++t, ++steps) {
+        if (tok_is(s, t, Tok::LParen)) ++depth;
+        else if (tok_is(s, t, Tok::RParen) && --depth == 0) break;
+        else if (tok_is(s, t, Tok::Equal) && depth == 1) fits = false;
+    }
+    if (!fits) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::LiteralOperatorParameters);
+}
+
 // "double operator+(double, double);": an operator function of a namespace needs a parameter that is a class or an enumeration.
 static void check_operator_parameters(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -50225,6 +50317,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     }
     for (u32 decl : checked.decls) check_string_fits(s, decl);
     for (u32 decl : checked.decls) check_operator_parameters(s, decl);
+    for (u32 decl : checked.decls) check_literal_operator(s, decl);
     for (u32 decl : checked.decls) check_function_only_attributes(s, decl);
     for (u32 decl : checked.decls) check_attribute_subjects(s, decl);
     if (s->options.warnings.words[1] & kMoreUnusedFunction) check_unused_functions(s, checked.decls);

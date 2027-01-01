@@ -1729,6 +1729,9 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::DllImportDefinition: return "a 'dllimport' static data member cannot be defined here";
         case DiagCode::DllLocalClass: return "a class declared 'dllexport' or 'dllimport' must have external linkage";
         case DiagCode::TypedefAsTag: return "a typedef is named after \"struct\", \"class\" or \"union\"";
+        case DiagCode::LiteralOperatorParameters: return "a literal operator cannot take these parameters, or a default argument";
+        case DiagCode::LiteralOperatorPlace: return "a literal operator must be declared in a namespace";
+        case DiagCode::AutoCastValues: return "a cast to 'auto' takes exactly one value, which is no braced list";
         case DiagCode::MemberNamedAsItsClass: return "a member that is no constructor or data field has the name of its class";
         case DiagCode::DeclaredAsAnotherKind: return "one name is declared in one scope as two kinds of thing";
         case DiagCode::MemberRedeclared: return "a member of this name, or a function with these parameters, is already declared in the class";

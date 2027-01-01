@@ -41803,7 +41803,10 @@ static void check_parts_made(Sema* s, u32 fn, u32 inst) {
 static void check_global_initializer(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.flags & (kDeclTemplated | kDeclSpecialization)) return;
+    // (An explicit specialization's "(...)" or "{...}" is an initializer like any other: "template <> int N<int>::v("s");".)
+    const bool specialized_object = (d.flags & kDeclSpecialization) && d.kind == DeclKind::Var && d.init != 0 &&
+                                    (p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList);
+    if ((d.flags & kDeclTemplated) || ((d.flags & kDeclSpecialization) && !specialized_object)) return;
     if (d.init == 0) {
         // ("X x;" of a class template: its arguments are deduced here, which reports where there is nothing to deduce them from.)
         if (d.kind != DeclKind::Var || p->lang_c || p->scopes.data[d.scope].kind != ScopeKind::Namespace) return;

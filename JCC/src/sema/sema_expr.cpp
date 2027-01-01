@@ -10960,6 +10960,17 @@ static u32 closure_arg_rank(Sema* s, const Expr& given, QualType param) {
     const Type pc = canonical_type(s, param);
     QualType wanted = pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef ? canonical(s, pc.a) : canonical(s, param);
     if ((wanted & ~kQualMask) == (canonical(s, given.type) & ~kQualMask)) return 0;
+    // ("int*" for "const int*" is an exact match, and for "void*" or "const void*" a conversion that one to a base is better than.)
+    const Type to = canonical_type(s, wanted);
+    const Type from = canonical_type(s, given.type);
+    if (to.kind == TypeKind::Pointer && from.kind == TypeKind::Pointer) {
+        const QualType to_at = canonical(s, to.a);
+        const QualType from_at = canonical(s, from.a);
+        if ((to_at & ~kQualMask) == (from_at & ~kQualMask)) return 0;
+        const Type pointee = canonical_type(s, to_at);
+        // ("void*" before "const void*".)
+        if (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) return (to_at & kQualConst) && !(from_at & kQualConst) ? 3 : 2;
+    }
     auto scalar = [&](QualType q) {
         const Type x = canonical_type(s, q);
         return (x.kind == TypeKind::Builtin && x.builtin != Builtin::Void) || x.kind == TypeKind::Pointer || x.kind == TypeKind::Enum || x.kind == TypeKind::MemberPointer;

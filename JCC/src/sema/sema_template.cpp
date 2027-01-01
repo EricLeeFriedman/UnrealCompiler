@@ -13539,6 +13539,14 @@ void check_template_declaration(Sema* s, u32 decl) {
     check_defined_member_class(s, decl);
     check_instantiated_undefined(s, decl);
     const Scope& home = p->scopes.data[d.scope];
+    // ("template void g<int>(int&);" of "template <class T> void g(const T&);", a function no template here makes. Of a
+    // namespace's or an ordinary class's templates.)
+    if (d.kind == DeclKind::Function && (d.reserved & kFunctionInstantiation) && d.name != 0 && d.name < kNameSpecial && d.tok != 0 && tok_is(s, d.tok + 1, Tok::Less) &&
+        !(home.flags & kScopeTemplated) && (home.kind == ScopeKind::Namespace || (home.kind == ScopeKind::Class && home.owner != 0 && !(p->decls.data[home.owner].flags & (kDeclTemplated | kDeclSpecialization)))) &&
+        p->module_unit == 0 && !p->module_imported && specializes_no_template(s, decl)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoTemplateToSpecialize);
+        return;
+    }
     if (d.kind == DeclKind::Function && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && !(d.reserved & kFunctionInstantiation) && home.kind == ScopeKind::Namespace &&
         !(home.flags & kScopeTemplated) && d.name != 0 && (d.name < kNameSpecial || d.name >= kNameOperatorTok) && d.tok != 0 && specializes_no_template(s, decl)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoTemplateToSpecialize);

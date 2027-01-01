@@ -15442,7 +15442,8 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         u32 less = callee.tok + 1;
         Why why = Why::None;
         bool ok = true;
-        if (tok_is(s, less, Tok::Less) && skip_template_args(s, less) != 0) ok = read_template_args(s, less, e->env, &written, &why);
+        // (Of "v<T>(x)" with v a variable, they are the variable's, not its operator()'s.)
+        if (!object_call && named_kind != DeclKind::VarTemplate && tok_is(s, less, Tok::Less) && skip_template_args(s, less) != 0) ok = read_template_args(s, less, e->env, &written, &why);
         for (u32 i = 0; ok && i < written.count; ++i) {
             if (written.data[i].kind == ArgKind::Type) written.data[i].type = canonical(s, written.data[i].type);
             if (arg_is_dependent(s, written.data[i])) ok = false;

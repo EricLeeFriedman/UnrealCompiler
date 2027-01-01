@@ -1,0 +1,16 @@
+// "make<tag>(x)" with make a variable template: <tag> is make's, not operator()'s, in a constant too (boost::hana::make).
+struct tag {};
+template <int V> struct IC { static constexpr int value = V; };
+template <class D> struct make_impl;
+template <class D> struct make_t {
+    template <class... X> constexpr auto operator()(X&&... x) const { return make_impl<D>::apply(static_cast<X&&>(x)...); }
+};
+template <class D> constexpr make_t<D> make{};
+template <> struct make_impl<tag> {
+    template <class From, class To> static constexpr auto apply(From const&, To const&) { return From::value + To::value; }
+};
+constexpr IC<3> p{};
+constexpr IC<10> q{};
+constexpr int r = make<tag>(p, q);
+static_assert(r == 13, "r");
+int run() { return r * 100 + make<tag>(q, q); }

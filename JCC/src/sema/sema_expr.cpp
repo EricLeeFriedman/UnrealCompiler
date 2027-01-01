@@ -18408,7 +18408,7 @@ static void nulls_beside_class(Typer* t, Tok op, Expr* operands, u32 left) {
         for (u32 steps = 0; steps < 8 && s->p->nodes.data[valued].kind == NodeKind::Name; ++steps) {
             const u32 named = s->p->nodes.data[valued].ref;
             const Decl& d = s->p->decls.data[named];
-            if (named == 0 || d.kind != DeclKind::Var || d.init == 0 || !(operands[i].type & kQualConst)) break;
+            if (named == 0 || d.kind != DeclKind::Var || d.init == 0 || !(operands[i].type & kQualConst) || !(s->p->scopes.data[d.scope].flags & kScopeTemplated) || t->body_inst != 0 || t->env.inst != 0) break;
             const NodeKind kind = s->p->nodes.data[d.init].kind;
             valued = (kind == NodeKind::ParenInit || kind == NodeKind::InitList) && s->p->nodes.data[d.init].first != 0 ? s->p->nodes.data[d.init].first : d.init;
         }

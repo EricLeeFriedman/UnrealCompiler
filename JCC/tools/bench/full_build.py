@@ -96,12 +96,11 @@ import coff  # noqa: E402
 import incremental  # noqa: E402
 import share_inline  # noqa: E402
 
-# How LLVM makes the object from our module: the build's /Ox /Gy /Gw (frontend_vs_compilers.py).
+# How LLVM makes the object from our module (with section_flags, what the compile's /Gy and /Gw ask).
 # -mno-incremental-linker-compatible leaves the COFF header's time stamp 0, so the same module
 # always makes the same bytes (with it, 40 of 40 editor objects made twice were identical; without
 # it, the stamp was their only difference). --incremental relies on that.
-BACKEND_FLAGS = ["--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", "-O2", "-ffunction-sections", "-fdata-sections",
-                 "-mno-incremental-linker-compatible"]
+BACKEND_FLAGS = ["--target=x86_64-pc-windows-msvc", "-msse4.2", "-w", "-O2", "-mno-incremental-linker-compatible"]
 
 
 # /arch levels as the processor clang-cl takes each for.
@@ -124,6 +123,27 @@ def instruction_set_flags(args: List[str]) -> List[str]:
         if flag and flag not in BACKEND_FLAGS and flag not in out:
             out.append(flag)
     return out
+
+
+def section_flags(args: List[str]) -> List[str]:
+    """The LLVM step's flags for /Gy and /Gw, as the shim's route reads them (src/server/cc_args.cpp):
+    /O1 and /O2 have /Gy in them, /Od takes that back, and /Gy- takes it away."""
+    small_or_fast = data = False
+    functions = None
+    for arg in args:
+        if arg[:1] not in ("/", "-"):
+            continue
+        flag = arg[1:]
+        if flag == "Od":
+            small_or_fast = False
+        elif flag in ("O1", "O2"):
+            small_or_fast = True
+        elif flag in ("Gy", "Gy-"):
+            functions = flag == "Gy"
+        elif flag in ("Gw", "Gw-"):
+            data = flag == "Gw"
+    out = ["-ffunction-sections"] if (small_or_fast if functions is None else functions) else []
+    return out + (["-fdata-sections"] if data else [])
 
 
 def is_our_compile(a: Dict[str, Any]) -> bool:
@@ -423,7 +443,8 @@ def plan_actions(actions: List[Dict[str, Any]], work: Path, jcc_frontend: str, c
                       "ProducedItems": [str(ll)], "StatusDescription": a.get("StatusDescription", name) + " (frontend)",
                       "bIsClangCompiler": False, "bProducesImportLibrary": False})
         back = dict(a)
-        sets = instruction_set_flags(clang_args.flatten(a["CommandArguments"], a["WorkingDirectory"]))
+        original = clang_args.flatten(a["CommandArguments"], a["WorkingDirectory"])
+        sets = section_flags(original) + instruction_set_flags(original)
         back.update({"CommandPath": clang, "CommandArguments": subprocess.list2cmdline([*BACKEND_FLAGS, *sets, "-c", "-x", "ir", str(ll), "-o", obj]),
                      "PrerequisiteActions": [next_id], "PrerequisiteItems": [str(ll)], "ProducedItems": [obj], "bIsClangCompiler": False})
         out += [front, back]

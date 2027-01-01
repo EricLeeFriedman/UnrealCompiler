@@ -10975,7 +10975,13 @@ static void report_bindings(Typer* t, u32 whole) {
         past_names = past_names || tok_is(s, tok, Tok::RSquare);
         const PpToken& word = tok_at(s, tok);
         for (u32 i = 0; past_names && word.kind == Tok::Identifier && i < count; ++i) {
-            if (word.ident == p->decls.data[whole + 1 + i].name) return;
+            if (word.ident != p->decls.data[whole + 1 + i].name) continue;
+            // ("auto [o] = o;" names what is being declared. "auto [a] = s.a;" does not.)
+            if (tok_is(s, tok - 1, Tok::Period) || tok_is(s, tok - 1, Tok::Arrow) || tok_is(s, tok - 1, Tok::ColonColon)) continue;
+            if (tok < p->tok_ref.count && p->tok_ref.data[tok] == whole + 1 + i) {
+                sema_report(s, tok, DiagSeverity::Error, DiagCode::BindingInOwnInitializer);
+            }
+            return;
         }
     }
     const QualType declared = count != 0 ? body_auto_type(t, whole) : 0;
@@ -10993,7 +10999,8 @@ static void report_bindings(Typer* t, u32 whole) {
         report_destructor_access(t, p->decls.data[whole].tok, declared);
         if (typed_for_code(t) && p->nodes.data[p->decls.data[whole].init].kind != NodeKind::InitList) report_deleted_copy(t, p->decls.data[whole].tok, declared, auto_source(t, whole, 0));
     }
-    bool wrong = c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Enum;
+    // (A lambda's object has no parts that can be named.)
+    bool wrong = c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer || c.kind == TypeKind::Enum || c.kind == TypeKind::Closure;
     if (c.kind == TypeKind::Array || c.kind == TypeKind::Record) {
         BindingOf first = {};
         binding_of(t, whole + 1, &first);
@@ -46749,6 +46756,13 @@ static void check_returns(Sema* s, u32 decl) {
         typer_begin_body(s, &body, decl);
         QualType first = 0;
         if (!body.in_template) report_return_types(s, &body, d.init, &first, false, 0, stars);
+        // ("auto* h() {}": with no "return" there is nothing to make a pointer of.)
+        if (!body.in_template && stars != 0) {
+            const u32 open = p->nodes.data[d.init].tok;
+            bool returns = !tok_is(s, open, Tok::LBrace);
+            for (u32 tok = open, end = skip_group(s, open, p->toks.count); tok < end && !returns; ++tok) returns = kw_at(s, tok) == Kw::return_ || kw_at(s, tok) == Kw::co_return_;
+            if (!returns) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::PointerDeducedFromNothing);
+        }
         // ("auto f(C& a) { return a; }" copies.)
         if (!body.in_template && first != 0 && !is_unresolved(s, first) && canonical_type(s, first).kind == TypeKind::Record) report_returned_copies(&body, first, d.init, 0);
         return;

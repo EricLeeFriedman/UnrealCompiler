@@ -1632,6 +1632,8 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::TemplateParameterIncomplete: return "a non-type template parameter cannot be of void or of a class that is never defined";
         case DiagCode::ConstructorNamed: return "\"C::C\" names the constructor, which cannot be called: write \"C(...)\"";
         case DiagCode::InheritFromIndirectBase: return "only the constructors of a direct base can be inherited";
+        case DiagCode::PointerDeducedFromNothing: return "\"auto*\" cannot be deduced in a function that returns nothing";
+        case DiagCode::BindingInOwnInitializer: return "a structured binding cannot appear in its own initializer";
         case DiagCode::InterfaceBase: return "an __interface cannot inherit from this class";
         case DiagCode::TemplateArgumentsNeeded: return "a class template is named without its template arguments, where nothing deduces them";
         case DiagCode::TemplateKindRedeclared: return "a class and a class template cannot share one name";

@@ -864,6 +864,8 @@ enum class DiagCode : u16 {
     TemplateParameterIncomplete,
     ConstructorNamed,
     InheritFromIndirectBase,
+    PointerDeducedFromNothing,
+    BindingInOwnInitializer,
     InterfaceBase,
     TemplateKindRedeclared,
     TemplateArgumentsNeeded,

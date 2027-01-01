@@ -2830,6 +2830,8 @@ bool parse_namespace(Parser* p) {
         }
         p->decls.data[ns].own_scope = p->scope;
         p->parent = ns;
+        // ("namespace B [[deprecated]] {}": these are written before the name.)
+        if (at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare && !p->lang_c && p->tentative == 0) fail(p, "an attribute list cannot appear here");  // (and read on)
         attributed = skip_attributes(p) || attributed;
         if (!at(p, Tok::ColonColon)) break;
         // "namespace [[x]] A::B" and "inline namespace A::B".

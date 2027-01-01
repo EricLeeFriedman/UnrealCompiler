@@ -530,6 +530,21 @@ struct PackChange {
 };
 UC_ASSERT_PLAIN_DATA(PackChange);
 // The sema warnings that are off from token `tok` on.
+
+enum : u32 { kOddEscape = 1, kOddMultiCharacter = 2 };  // Parser::odd_literals
+// What a ";" that ends nothing stands in (Parser::extra_semis).
+inline constexpr u32 kExtraSemiOutside = 0;
+inline constexpr u32 kExtraSemiClass = 1;
+inline constexpr u32 kExtraSemiStatement = 2;
+
+// A body written with no braces, which what comes after it may be indented to look part of (-Wmisleading-indentation).
+struct BareBody {
+    u32 statement;  // the "if", "else", "for" or "while"
+    u32 body;       // the body's first token
+    u32 after;      // and the token after it
+};
+UC_ASSERT_PLAIN_DATA(BareBody);
+
 struct DiagChange {
     u32 tok;
     WarningSet off;
@@ -584,6 +599,11 @@ struct Parser {
     Array<u32> skipped_groups;      // the first tokens, "(", of the __if_exists and __if_not_exists whose groups were stepped over
     Array<NameRival> rivals;
     Array<TagUse> tag_uses;
+    Array<BareBody> bare_bodies;
+    // The ";" that end nothing, for -Wextra-semi and -Wextra-semi-stmt: the token times 4, and what it stands in (kExtraSemi...).
+    Array<u32> extra_semis;
+    Array<u32> odd_literals;        // literals clang warns of: an escape that is none, more than one character (token * 4 + kOddEscape | kOddMultiCharacter)
+    u32 else_of_if;                 // while "else if" is parsed: the "else", which the indentation of the "if" is judged by
     Array<u32> odd_forms;           // the first tokens of what may be written wrongly (check_written_forms); one may be noted twice
     Array<u32> trait_nodes;         // the TypeTrait nodes read to their ")"; `op` is how many operands each has, 0xFFFF with a "..."
     Array<u32> virtual_names;       // the names of functions written "virtual", each as often as it is

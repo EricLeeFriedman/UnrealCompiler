@@ -45,6 +45,7 @@ libcxx/diagnostics/new.nodiscard.verify.cpp
 libcxx/diagnostics/node_handle.nodiscard.verify.cpp
 libcxx/diagnostics/pstl.nodiscard.verify.cpp
 libcxx/diagnostics/queue.nodiscard.verify.cpp
+libcxx/diagnostics/ranges.nodiscard.verify.cpp
 libcxx/diagnostics/regex.nodiscard.verify.cpp
 libcxx/diagnostics/scoped_allocator.nodiscard.verify.cpp
 libcxx/diagnostics/set.nodiscard.verify.cpp
@@ -126,6 +127,8 @@ std/algorithms/alg.sorting/alg.min.max/requires_forward_iterator.verify.cpp
 std/algorithms/alg.sorting/alg.three.way/lexicographical_compare_three_way_comp.verify.cpp
 std/atomics/atomics.ref/requires-trivially-copyable.verify.cpp
 std/atomics/atomics.types.generic/trivially_copyable.verify.cpp
+std/atomics/atomics.types.operations/atomics.types.operations.req/copy.assign.ptr.volatile.verify.cpp
+std/atomics/atomics.types.operations/atomics.types.operations.req/copy.assign.volatile.verify.cpp
 std/concepts/concepts.lang/concept.default.init/default_initializable.verify.cpp
 std/containers/associative/map/allocator_mismatch.verify.cpp
 std/containers/associative/map/map.access/empty.verify.cpp
@@ -144,9 +147,14 @@ std/containers/associative/set/empty.verify.cpp
 std/containers/associative/set/set.cons/deduct.verify.cpp
 std/containers/associative/set/set.nonmember/compare.three_way.verify.cpp
 std/containers/container.adaptors/flat.map/flat.map.capacity/empty.verify.cpp
+std/containers/container.adaptors/flat.map/flat.map.cons/deduct.verify.cpp
 std/containers/container.adaptors/flat.multimap/flat.multimap.capacity/empty.verify.cpp
+std/containers/container.adaptors/flat.multimap/flat.multimap.cons/deduct.verify.cpp
+std/containers/container.adaptors/priority.queue/priqueue.cons/deduct.verify.cpp
 std/containers/container.adaptors/priority.queue/priqueue.members/empty.verify.cpp
+std/containers/container.adaptors/queue/queue.cons/deduct.verify.cpp
 std/containers/container.adaptors/queue/queue.defn/empty.verify.cpp
+std/containers/container.adaptors/stack/stack.cons/deduct.verify.cpp
 std/containers/container.adaptors/stack/stack.defn/empty.verify.cpp
 std/containers/container.node/node_handle.nodiscard.verify.cpp
 std/containers/sequences/array/array.cons/deduct.verify.cpp
@@ -228,8 +236,10 @@ std/input.output/filesystems/class.path/path.nonmember/comparison_ops.verify.cpp
 std/input.output/iostream.format/input.streams/istream.rvalue/not_istreamable.verify.cpp
 std/input.output/iostream.format/input.streams/istream/istream.cons/copy.verify.cpp
 std/input.output/iostream.format/output.streams/ostream.rvalue/not_ostreamable.verify.cpp
+std/input.output/iostream.format/output.streams/ostream/deleted_output_functions.verify.cpp
 std/input.output/iostream.format/quoted.manip/quoted_char.verify.cpp
 std/input.output/iostream.format/quoted.manip/quoted_traits.verify.cpp
+std/input.output/stream.buffers/streambuf/streambuf.cons/copy.verify.cpp
 std/iterators/iterator.container/empty.array.verify.cpp
 std/iterators/iterator.container/empty.container.verify.cpp
 std/iterators/iterator.container/empty.initializer_list.verify.cpp
@@ -257,6 +267,7 @@ std/localization/locale.stdcvt/depr.verify.cpp
 std/localization/locale.stdcvt/remove.verify.cpp
 std/localization/locales/locale.convenience/conversions/conversions.buffer/depr.verify.cpp
 std/localization/locales/locale.convenience/conversions/conversions.string/depr.verify.cpp
+std/numerics/bit/bit.pow.two/bit_ceil.verify.cpp
 std/numerics/bit/bitops.rot/nodiscard.verify.cpp
 std/numerics/complex.number/cmplx.over/UDT_is_rejected.verify.cpp
 std/numerics/complex.number/complex.tuple/get.verify.cpp
@@ -320,6 +331,9 @@ std/utilities/any/any.nonmembers/any.cast/reference_types.verify.cpp
 std/utilities/any/any.nonmembers/any.cast/void.verify.cpp
 std/utilities/charconv/charconv.from.chars/integral.bool.verify.cpp
 std/utilities/charconv/charconv.to.chars/integral.bool.verify.cpp
+std/utilities/format/format.fmt.string/ctor.verify.cpp
+std/utilities/format/format.formatter/format.parse.ctx/check_arg_id.verify.cpp
+std/utilities/format/format.formatter/format.parse.ctx/next_arg_id.verify.cpp
 std/utilities/format/format.functions/format.locale.verify.cpp
 std/utilities/format/format.functions/format.verify.cpp
 std/utilities/format/format.functions/format_to.locale.verify.cpp
@@ -347,6 +361,8 @@ std/utilities/memory/default.allocator/allocator.members/allocate.constexpr.size
 std/utilities/memory/default.allocator/allocator.members/allocate.verify.cpp
 std/utilities/memory/default.allocator/allocator.members/allocate_at_least.verify.cpp
 std/utilities/memory/default.allocator/allocator_types.deprecated_in_cxx23.verify.cpp
+std/utilities/memory/default.allocator/allocator_types.removed_in_cxx20.verify.cpp
+std/utilities/memory/default.allocator/allocator_types.removed_in_cxx26.verify.cpp
 std/utilities/memory/pointer.conversion/to_address_on_funcptr.verify.cpp
 std/utilities/memory/pointer.conversion/to_address_on_function.verify.cpp
 std/utilities/memory/ptr.align/assume_aligned.nodiscard.verify.cpp
@@ -360,6 +376,7 @@ std/utilities/memory/util.smartptr/util.smartptr.shared/util.smartptr.shared.obs
 std/utilities/memory/util.smartptr/util.smartptr.shared/util.smartptr.shared.obs/unique.removed_in_cxx20.verify.cpp
 std/utilities/meta/meta.const.eval/is_constant_evaluated.verify.cpp
 std/utilities/meta/meta.trans/meta.trans.other/result_of.deprecated.verify.cpp
+std/utilities/meta/meta.unary/meta.unary.prop/is_implicit_lifetime.verify.cpp
 std/utilities/meta/meta.unary/meta.unary.prop/is_literal_type.deprecated.verify.cpp
 std/utilities/optional/optional.object/optional.object.ctor/ctor.verify.cpp
 std/utilities/optional/optional.object/optional.object.ctor/deduct.verify.cpp
@@ -387,6 +404,8 @@ std/utilities/tuple/tuple.tuple/tuple.cnstr/default.lazy.verify.cpp
 std/utilities/tuple/tuple.tuple/tuple.cnstr/default.verify.cpp
 std/utilities/tuple/tuple.tuple/tuple.elem/get_const_rv.verify.cpp
 std/utilities/tuple/tuple.tuple/tuple.elem/tuple.by.type.verify.cpp
+std/utilities/tuple/tuple.tuple/tuple.helper/tuple_element.verify.cpp
+std/utilities/tuple/tuple.tuple/tuple.helper/tuple_size.verify.cpp
 std/utilities/tuple/tuple.tuple/tuple.helper/tuple_size_v.verify.cpp
 std/utilities/tuple/tuple.tuple/tuple.rel/size_incompatible_comparison.verify.cpp
 std/utilities/utility/declval/declval.verify.cpp

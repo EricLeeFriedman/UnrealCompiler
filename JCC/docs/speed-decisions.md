@@ -231,6 +231,8 @@ same bytes with and without them; run that check before suspecting them.
   so 17% were compiled twice. In 60 files compared with clang 20.1.8, all 314 of ours are clang's too, on the same line under the same
   name. clang has 59 more in those source files, nearly all unused variables of class type, unused lambda captures and members left
   out of a list, and about 1,000 places in headers.
+  Checking with a real project's warning flags against none, on 20 engine files: 0.6% more instructions, and 0.2% once
+  `-Wshadow` alone counted no names (it only asks which variables a handler declares, and asks when something was said).
 
 ## Off by default
 

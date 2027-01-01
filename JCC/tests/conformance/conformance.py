@@ -238,7 +238,7 @@ CLANG_DEFAULT_WARNINGS = [
     "-Wbitwise-instead-of-logical", "-Wmicrosoft-unqualified-friend", "-Wdllexport-explicit-instantiation-decl", "-Wimplicit-const-int-float-conversion",
     "-Winline-namespace-reopened-noninline", "-Wextern-initializer", "-Wmain", "-Wunevaluated-expression",
     "-Wuser-defined-literals", "-Wexplicit-specialization-storage-class", "-Wwritable-strings", "-Wmain-return-type",
-    "-Wempty-body", "-Wshift-count-overflow", "-Wdivision-by-zero", "-Warray-bounds", "-Wuninitialized", "-Wdangling", "-Wreturn-stack-address",
+    "-Wempty-body", "-Wshift-count-overflow", "-Wdivision-by-zero", "-Warray-bounds", "-Wuninitialized", "-Wno-uninitialized-local", "-Wdangling", "-Wreturn-stack-address",
     "-Wsizeof-pointer-memaccess", "-Wsizeof-pointer-div", "-Wsizeof-array-argument", "-Wdynamic-class-memaccess", "-Wmismatched-new-delete", "-Wstring-plus-int",
     "-Wself-assign-field", "-Wlogical-not-parentheses", "-Wshift-op-parentheses", "-Wstring-compare", "-Wswitch-bool", "-Wformat-security", "-Wdelete-incomplete",
     "-Wbitfield-constant-conversion",
@@ -1117,6 +1117,9 @@ def run_verify_test(args, relative):
                 warn_flags.remove("-Wdeprecated-volatile")
             if re.search(r"\s-f(freestanding|no-builtin)", run):  # (the library's functions are the program's own then)
                 warn_flags.remove("-Wincompatible-library-redeclaration")
+            # (Clang says nothing of a constant no one uses in a file that is itself compiled as a header, which we never do.)
+            if re.search(r"\s-x\s*c(\+\+)?-header", run):
+                warn_flags = [f for f in warn_flags if f != "-Wunused-const-variable"]
             # (A test run without -fms-compatibility wants the standard's errors.)
             if "-fms-compatibility" not in run:
                 warn_flags.append("--strict")

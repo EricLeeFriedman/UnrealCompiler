@@ -18183,6 +18183,9 @@ static bool empty_variable_named(Eval* e, u32 node, Why was, Value* out, u32 dep
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
     if (s->p->lang_c || n.kind != NodeKind::Name || n.ref == 0 || (s->p->decls.data[n.ref].kind != DeclKind::Var && s->p->decls.data[n.ref].kind != DeclKind::Param)) return false;
+    // (The variable named here alone: not "X<R<T>>::value", which is looked up in what is before it, and is no object where that
+    // cannot be formed.)
+    if (was == Why::Substitution || (n.extra != 0 && n.extra != n.tok)) return false;
     const QualType type = decl_type(s, n.ref, e->env.inst);
     if (type == 0 || is_unresolved(s, type)) return false;
     const Type c = canonical_type(s, type);

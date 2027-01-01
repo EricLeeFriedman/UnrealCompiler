@@ -209,12 +209,13 @@ bool ends_anyway(const Opt* o, const View& v, const Inst& inst, u32 callee) {
 }
 
 // Whether an address is in a slot of the function.
+// (In code that is never reached an address may be made of itself.)
 bool in_own_slot(const View& v, Operand o) {
-    while (is_value(o)) {
+    for (u32 steps = 0; is_value(o) && steps < 64; steps++) {
         const Inst& x = v.insts[op_payload(o) - 1];
         if (x.op == OP_ALLOCA) return true;
         if (x.op != OP_PTRADD && x.op != OP_GEP) return false;
-        o = x.a;
+        o = x.op == OP_GEP ? v.extra[x.a] : x.a;
     }
     return false;
 }

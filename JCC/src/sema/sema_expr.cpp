@@ -44426,6 +44426,21 @@ static void check_template_argument_counts(Sema* s) {
                 }
             }
         }
+        // ("B<I...>" of a pack I of values, where B takes types. Only the first pack of the list: what follows it is not placed.)
+        if (expanded && kind != DeclKind::Concept && count != 0 && count < 32 && !may_name_another_template(s, t) && !error_reported_at(s, t)) {
+            u32 i = 0;
+            for (u32 at = t + 2; at < close && i < count; ++at) {
+                const bool starts = at == t + 2 || tok_is(s, at - 1, Tok::Comma);
+                const u32 named_value = starts && at + 2 <= close && tok_is(s, at + 1, Tok::Ellipsis) && (at + 2 == close || tok_is(s, at + 2, Tok::Comma)) && at < p->tok_ref.count ? p->tok_ref.data[at] : 0;
+                if (named_value != 0 && p->decls.data[named_value].kind == DeclKind::TemplateValueParam && (p->decls.data[named_value].flags & kDeclPack) && p->decls.data[named_value].name == tok_at(s, at).ident) {
+                    if (p->decls.data[params[i]].kind == DeclKind::TemplateTypeParam) sema_report(s, at, DiagSeverity::Error, DiagCode::TemplateArguments);
+                    break;
+                }
+                // (Only a plain name before it: the arguments are counted by their commas.)
+                if (tok_is(s, at, Tok::Ellipsis) || tok_is(s, at, Tok::Less) || tok_is(s, at, Tok::LParen) || tok_is(s, at, Tok::LBrace) || tok_is(s, at, Tok::LSquare)) break;
+                if (tok_is(s, at, Tok::Comma) && !(p->decls.data[params[i]].flags & kDeclPack)) ++i;
+            }
+        }
         if (expanded || arguments <= count || count >= 32 || may_name_another_template(s, t)) continue;
         bool pack = false;
         for (u32 i = 0; i < count; ++i) pack = pack || (p->decls.data[params[i]].flags & kDeclPack);

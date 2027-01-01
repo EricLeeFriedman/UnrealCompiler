@@ -1213,7 +1213,7 @@ static u32 literal_digit(char c) {
 
 // What is wrong inside the quotes of a character or string literal of `bits` to the unit, or nullptr. `*units` counts what it holds,
 // and `*wide` is set if one of them takes more than a unit of a narrow literal.
-static const char* quoted_error(const char* text, u64 length, u32 bits, u64* units, bool* wide, bool* astral, bool cpp) {
+static const char* quoted_error(const char* text, u64 length, u32 bits, u64* units, bool* wide, bool* astral, bool cpp, u32* odd) {
     const u64 limit = bits >= 32 ? 0xffffffffull : (1ull << bits) - 1;
     u64 n = 0;
     u64 i = 0;
@@ -1241,6 +1241,8 @@ static const char* quoted_error(const char* text, u64 length, u32 bits, u64* uni
         } else if (e >= '0' && e <= '7') {
             --i;
         } else if (e != 'x' && e != 'u' && e != 'U') {
+            // (Clang takes "\(", "\{", "\[" and "\%" too, and says so only under -pedantic.)
+            if (strchr("'\"?\\abfnrtveE({[%\r\n", e) == nullptr) *odd |= kOddEscape;
             continue;
         }
         u64 value = 0;
@@ -1271,7 +1273,7 @@ static const char* quoted_error(const char* text, u64 length, u32 bits, u64* uni
 }
 
 // What is wrong with a character or string literal of `kind`, or nullptr. Its suffix is not looked at.
-static const char* literal_error(Str text, Tok kind, bool cpp) {
+static const char* literal_error(Str text, Tok kind, bool cpp, u32* odd) {
     u64 first = 0;
     while (first < text.len && text.data[first] != '"' && text.data[first] != '\'') ++first;
     if (first >= text.len) return nullptr;
@@ -1287,8 +1289,10 @@ static const char* literal_error(Str text, Tok kind, bool cpp) {
     u64 units = 0;
     bool wide = false;
     bool astral = false;  // a character past the first 65536, which takes two units of 16 bits
-    const char* wrong = quoted_error(text.data + first + 1, end - first - 2, bits, &units, &wide, &astral, cpp);
+    const char* wrong = quoted_error(text.data + first + 1, end - first - 2, bits, &units, &wide, &astral, cpp, odd);
     if (wrong != nullptr || !character) return wrong;
+    // (Four characters are a code such as 'RIFF', which clang warns of only when asked.)
+    if (kind == Tok::CharConstant && units > 1 && units != 4) *odd |= kOddMultiCharacter;
     if (cpp && units > 1 && (kind != Tok::CharConstant)) return "a character literal with a prefix holds one character";
     if (wide && units == 1 && bits == 8 && cpp) return "the character does not fit in a narrow character literal";
     if (astral && units == 1 && bits == 16 && cpp) return "the character takes two units and does not fit in one character literal";
@@ -1330,7 +1334,9 @@ static bool check_literal(Parser* p, Tok kind) {
     if (p->tentative != 0) return true;
     const PpToken& t = cur(p);
     const Str text = pp_spelling(p->pp, &p->arena, t);
-    const char* wrong = literal_error(text, kind, !p->lang_c);  // (numbers: wrong_number)
+    u32 odd = 0;
+    const char* wrong = literal_error(text, kind, !p->lang_c, &odd);  // (numbers: wrong_number)
+    if (odd & 3) p->odd_literals.push(p->pos * 4 + (odd & 3));
     // (Clang refuses a literal with a prefix whose bytes are no characters, and only warns of one without. Read on.)
     if (wrong == nullptr && kind != Tok::StringLiteral && kind != Tok::CharConstant && !is_utf8(text)) fail(p, "a literal with a prefix holds bytes that are not UTF-8");
     return wrong == nullptr || fail(p, wrong);

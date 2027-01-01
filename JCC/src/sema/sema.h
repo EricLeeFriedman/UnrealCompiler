@@ -765,6 +765,8 @@ enum class DiagCode : u16 {
     StringConvertedToBool,
     GlobalConstructor,
     ZeroAsNull,
+    UnknownEscape,
+    MultiCharacter,
     GlobalDestructor,
     ExitTimeDestructor,
     UninitializedMember,

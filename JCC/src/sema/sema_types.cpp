@@ -826,6 +826,8 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::SuggestDestructorOverride: return kThirdSuggestDtorOverride;
         case DiagCode::InconsistentDestructorOverride: return kThirdInconsistentDtorOverride;
         case DiagCode::FloatEqual: return kThirdFloatEqual;
+        case DiagCode::UnknownEscape: return kThirdUnknownEscape;
+        case DiagCode::MultiCharacter: return kThirdMultiCharacter;
         case DiagCode::SwitchEnum: return kThirdSwitchEnum;
         case DiagCode::SwitchDefault: return kThirdSwitchDefault;
         case DiagCode::CoveredSwitchDefault: return kThirdCoveredSwitchDefault;
@@ -1556,6 +1558,8 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::ExtraSemiAfterFunction: return "extra ';' after member function definition";
         case DiagCode::ExtraSemiStatement: return "empty statement has no effect; remove the ';'";
         case DiagCode::ZeroAsNull: return "zero as null pointer constant";
+        case DiagCode::UnknownEscape: return "there is no such escape sequence, so the backslash is dropped";
+        case DiagCode::MultiCharacter: return "a character literal with more than one character has a value the compiler chooses";
         case DiagCode::GlobalConstructor: return "declaration requires a global constructor";
         case DiagCode::GlobalDestructor: return "declaration requires a global destructor";
         case DiagCode::ExitTimeDestructor: return "declaration requires an exit-time destructor";

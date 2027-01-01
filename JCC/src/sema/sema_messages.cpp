@@ -233,6 +233,8 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::ExtraSemiAfterFunction: return "extra ';' after member function definition";
         case DiagCode::ExtraSemiStatement: return "empty statement has no effect; remove the ';'";
         case DiagCode::ZeroAsNull: return "zero as null pointer constant";
+        case DiagCode::UnknownEscape: return "there is no such escape sequence, so the backslash is dropped";
+        case DiagCode::MultiCharacter: return "a character literal with more than one character has a value the compiler chooses";
         case DiagCode::GlobalConstructor: return "declaration requires a global constructor";
         case DiagCode::GlobalDestructor: return "declaration requires a global destructor";
         case DiagCode::ExitTimeDestructor: return "declaration requires an exit-time destructor";
@@ -725,6 +727,8 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::GlobalConstructor: case DiagCode::GlobalDestructor: return str_lit("global-constructors");
         case DiagCode::ExitTimeDestructor: return str_lit("exit-time-destructors");
         case DiagCode::ZeroAsNull: return str_lit("zero-as-null-pointer-constant");
+        case DiagCode::UnknownEscape: return str_lit("unknown-escape-sequence");
+        case DiagCode::MultiCharacter: return str_lit("multichar");
         case DiagCode::UnusedButSetVariable: return str_lit("unused-but-set-variable");
         case DiagCode::UnusedButSetParameter: return str_lit("unused-but-set-parameter");
         case DiagCode::UnusedParameter: return str_lit("unused-parameter");

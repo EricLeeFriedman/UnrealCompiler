@@ -49235,6 +49235,24 @@ static bool empty_macro_before(const Parser* p, u32 tok) {
 }
 
 // -Wextra-semi, -Wc++98-compat-extra-semi and -Wextra-semi-stmt: the ";" the parser noted that end nothing, where written.
+// The literals the parser noted: -Wunknown-escape-sequence and -Wmultichar.
+static void check_odd_literals(Sema* s) {
+    const Parser* p = s->p;
+    for (u32 i = 0; i < p->odd_literals.count; ++i) {
+        const u32 tok = p->odd_literals.data[i] / 4;
+        if (p->odd_literals.data[i] & kOddMultiCharacter) sema_report(s, tok, DiagSeverity::Warning, DiagCode::MultiCharacter);
+        if (!(p->odd_literals.data[i] & kOddEscape)) continue;
+        const Str text = pp_spelling(p->pp, &s->arena, p->toks.data[tok]);
+        for (u64 at = 0; at + 1 < text.len; ++at) {
+            if (text.data[at] != '\\') continue;
+            const char e = text.data[++at];
+            if (strchr("'\"?\\abfnrtveE({[%xuUo01234567\r\n", e) != nullptr) continue;
+            sema_report_more(s, tok, DiagSeverity::Warning, DiagCode::UnknownEscape, 0, Str{text.data + at - 1, 2});
+            break;
+        }
+    }
+}
+
 static void check_extra_semis(Sema* s) {
     const Parser* p = s->p;
     const u64 third = s->options.warnings.words[2];
@@ -49745,6 +49763,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     if ((s->options.warnings.words[0] & kWarnIgnoredAttributes) && !p->lang_c) check_class_only_declspecs(s);
     if ((s->options.warnings.words[2] & kThirdOldStyleCast) && !p->lang_c) check_old_style_casts(s);
     if (s->options.warnings.words[2] & kThirdMisleadingIndentation) check_misleading_indentation(s);
+    if (s->options.warnings.words[2] & (kThirdUnknownEscape | kThirdMultiCharacter)) check_odd_literals(s);
     if (s->options.warnings.words[2] & (kThirdExtraSemi | kThirdExtraSemiOutside | kThirdExtraSemiStatement)) check_extra_semis(s);
     if (s->options.warnings.words[2] & kThirdMissingPrototypes) {
         for (u32 decl : checked.decls) check_missing_prototype(s, decl);

@@ -1327,6 +1327,13 @@ static bool parameters_tell(Sema* s, u32 tmpl) {
     return false;
 }
 
+// Whether the name at token `first` is an elaborated one, "class T::X".
+static bool follows_class_key(Sema* s, u32 first) {
+    if (first == 0) return false;
+    const Kw k = kw_at(s, first - 1);
+    return k == Kw::class_ || k == Kw::struct_ || k == Kw::union_;
+}
+
 // Whether `member`, found in class `cls` by its name in the declaration of function `of`, is that class's own name in itself.
 static bool names_own_constructor(Sema* s, u32 member, u32 cls, u32 of) {
     const Decl& d = s->p->decls.data[member];
@@ -1543,8 +1550,8 @@ Named read_name(Reader* r, bool* single_param) {
                                 // "typename Traits::comparison_category" tried by a template that is not the class's own.)
                                 else if (member_type_hidden(s, r->env.of, found, Entity{cls, cls_inst})) member = named_none(s, Why::Substitution, first);
                                 // ("typename T::X" of a class X itself names its constructor, [class.qual]/2: no type for a function template
-                                // tried with it. Elsewhere clang takes it for the class, with a warning.)
-                                else if (s->deducing != 0 && less == 0 && !tok_is(s, t, Tok::ColonColon) && names_own_constructor(s, found, cls, r->env.of)) member = named_none(s, Why::Substitution, first);
+                                // tried with it. Elsewhere clang takes it for the class, with a warning; "class T::X" names the class.)
+                                else if (s->deducing != 0 && less == 0 && !tok_is(s, t, Tok::ColonColon) && !follows_class_key(s, first) && names_own_constructor(s, found, cls, r->env.of)) member = named_none(s, Why::Substitution, first);
                                 // (Nor one that two bases declare, each another type.)
                                 else if (member.kind == NamedKind::Type && s->incomplete_count == 0 && member_in_unrelated_bases(s, cls, cls_inst, ident)) member = named_none(s, Why::Substitution, first);
                                 break;

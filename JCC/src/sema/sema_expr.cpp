@@ -44455,6 +44455,26 @@ static u32 report_unexpanded_in(Sema* s, u32 tok, u32 end) {
     return tok;
 }
 
+// Whether token `tok` of the body of function `fn` is between the braces of a class written there.
+static bool in_local_class(Sema* s, u32 fn, u32 tok) {
+    const DeclSyntax* sx = syntax_or_null(s, fn);
+    u32 closed = 0;
+    for (u32 t = tok; sx != nullptr && t-- > sx->decl_end;) {
+        if (tok_is(s, t, Tok::RBrace)) ++closed;
+        if (!tok_is(s, t, Tok::LBrace)) continue;
+        if (closed != 0) {
+            --closed;
+            continue;
+        }
+        for (u32 head = t; head-- > 1 && !tok_is(s, head, Tok::Semi) && !tok_is(s, head, Tok::LBrace) && !tok_is(s, head, Tok::RBrace) && !tok_is(s, head, Tok::RParen);) {
+            const Kw word = kw_at(s, head);
+            if (word == Kw::struct_ || word == Kw::class_ || word == Kw::union_) return true;
+            if (word == Kw::namespace_) return false;
+        }
+    }
+    return false;
+}
+
 // "V<int, int>" of "template<class T> using V = T;", in a template too, where nothing may instantiate it: more arguments than the
 // template has parameters, none of which is a pack. By the tokens. (Where the template is no template's part, check_template_id
 // may have said so.)
@@ -49375,8 +49395,9 @@ static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool v
         // (One that the code of this instance may not use. Of several functions of the name, which is chosen says.)
         if (env.inst != 0 && !(s->insts.data[env.inst].flags & (kInstDependent | kInstRaw)) &&
             (found_kind == DeclKind::Typedef || found_kind == DeclKind::Class || found_kind == DeclKind::Enum || found_kind == DeclKind::Var || found_kind == DeclKind::Field) &&
-            // ("using T::container;" may name a protected member, but not a private one.)
-            (kw_at(s, start - (after_typename ? 2 : 1)) != Kw::using_ || (p->decls.data[found].reserved & kDeclAccessMask) == kDeclPrivate) && !in_pack_expansion(s, name) && member_type_hidden(s, env.of, found, Entity{c.a, c.d})) {
+            !in_pack_expansion(s, name) && member_type_hidden(s, env.of, found, Entity{c.a, c.d}) &&
+            // (A class of the function that derives from T may name T's protected members, in "using T::container;" too, but no private one.)
+            ((p->decls.data[found].reserved & kDeclAccessMask) == kDeclPrivate || !(in_body && in_local_class(s, env.of, start)))) {
             sema_report(s, name, DiagSeverity::Error, DiagCode::MemberNotAccessible);
             break;
         }
@@ -49415,9 +49436,7 @@ static void check_instance_names(Sema* s, Typer* t, u32 body) {
         }
         if ((!tok_is(s, tok + 1, Tok::ColonColon) && !tok_is(s, tok + 1, Tok::Less)) ||
             (tok_is(s, tok - 1, Tok::ColonColon) && namespaces_before(s, tok) == 1) || tok_is(s, tok - 1, Tok::Period) ||
-            tok_is(s, tok - 1, Tok::Arrow) || kw_at(s, tok - 1) == Kw::template_ ||
-            // ("using Base::member;": a protected member of a base may be named so.)
-            kw_at(s, tok - 1) == Kw::using_ || (kw_at(s, tok - 1) == Kw::typename_ && kw_at(s, tok - 2) == Kw::using_))
+            tok_is(s, tok - 1, Tok::Arrow) || kw_at(s, tok - 1) == Kw::template_)
             continue;
         tok = check_qualified_name(s, t->env, tok, false, false, true);
     }

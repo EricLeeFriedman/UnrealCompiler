@@ -25668,7 +25668,7 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         // (A class rvalue or const reference from what is no class: a temporary, if a constructor makes one. That nothing can end it is
         // not asked here: "decltype(static_cast<T&&>(1))" is valid.)
         if (is_static && taken && target.kind == TypeKind::Record && (fc.kind == TypeKind::Builtin || fc.kind == TypeKind::Enum || fc.kind == TypeKind::Pointer) &&
-            class_constructible_from(s, canonical(s, tc.a) & ~kQualMask, from, true) == 0) return 0;
+            expr_converts(s, from, to) == 0) return 0;
         if (target.kind != TypeKind::Record || fc.kind != TypeKind::Record) return similar_types(s, tc.a, from.type) ? (taken && casts_away_qualifiers(s, from.type, tc.a) == CastsAway::No ? 1 : 0) : -1;
         // (To the class itself or a base of it, or from a class down to one derived from it.)
         const Entity given = {fc.a, fc.d};
@@ -26382,14 +26382,34 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         // (An array's, "new (Mem) T[n]": operator new[].)
         const u32 allocation = array ? kNameOperatorNewArray : kNameOperatorNew;
         Expr args[kMaxCallArgs] = {};
+        u32 lists[kMaxCallArgs] = {};
         u32 argc = 0;
         args[argc++] = prvalue(type_builtin(s, Builtin::ULongLong));
         bool typed = true;
+        bool any_list = false;
         // ("new (p, args...) T": an argument for each element of the pack.)
         for (u32 arg = s->p->nodes.data[placement].first; arg != 0 && typed; arg = s->p->nodes.data[arg].next) {
+            if (argc < kMaxCallArgs && s->p->nodes.data[arg].kind == NodeKind::InitList && !is_designated_list(s, s->p->nodes.data[arg].first)) {
+                lists[argc] = arg;
+                any_list = true;
+                args[argc] = list_argument(t, arg, depth);
+                typed = args[argc++].is_list;
+                continue;
+            }
             typed = argc < kMaxCallArgs && typed_arguments(t, arg, args, &argc, depth);
-            for (u32 i = 1; typed && i < argc; ++i) typed = args[i].type != 0;
+            for (u32 i = 1; typed && i < argc; ++i) typed = args[i].type != 0 || lists[i] != 0;
         }
+        const u32 pointers_before = s->numbers_to_pointers;
+        // (With what is a null pointer constant by its value taken as one, where nothing takes the arguments otherwise.)
+        const auto nulls_taken = [&](const OverloadResult& r) {
+            bool nulls = false;
+            u32 at = 1;
+            for (u32 arg = s->p->nodes.data[placement].first; arg != 0 && at < argc; arg = s->p->nodes.data[arg].next, ++at) {
+                if (s->p->nodes.data[arg].kind == NodeKind::Pack || (r.kind != Overload::None && s->numbers_to_pointers == pointers_before)) break;
+                if (s->p->nodes.data[arg].kind != NodeKind::InitList) nulls = take_null_by_value(t, arg, &args[at]) || nulls;
+            }
+            return nulls;
+        };
         TypeKind only = typed && argc == 2 ? canonical_type(s, args[1].type).kind : TypeKind::None;
         // (An operator new of the class's own, or a base's, before any other: every UObject
         // class has one that takes "EC_InternalUseOnlyConstructor, Outer, Name, Flags".)
@@ -26400,7 +26420,9 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         Found in_class = !global && typed && made.kind == TypeKind::Record ? lookup_in_class(s, made.a, made.d, allocation, &own, &own_inst, &why, 0) : Found::No;
         bool anywhere = false;
         if (in_class == Found::Yes) {
-            const OverloadResult r = resolve_allocation(t, own_type, own, allocation, own_inst, args, argc, &told);
+            OverloadResult r = resolve_allocation(t, own_type, own, allocation, own_inst, args, argc, &told);
+            if (nulls_taken(r)) r = resolve_allocation(t, own_type, own, allocation, own_inst, args, argc, &told);
+            if (r.kind == Overload::Chosen && any_list && t->judging && !told && !lists_make_parameters(t, r, args, lists, argc, depth)) return unknown();
             if (r.kind == Overload::Chosen) {
                 note_callee(s, node_key(t, node), r.decl, r.inst);
                 report_deleted_allocation(t, n.tok, r.decl, own_type);
@@ -26414,8 +26436,10 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         if (typed && (in_class == Found::No || anywhere)) {
             OverloadResult r = {};
             if (!anywhere) r = resolve_allocation(t, own_type, 0, allocation, 0, args, argc, &told);
+            if (!anywhere && nulls_taken(r)) r = resolve_allocation(t, own_type, 0, allocation, 0, args, argc, &told);
             // (MSVC's: where no operator new[] takes the arguments, the class's own or not, a global operator new that does.)
             if (anywhere || (array && r.kind == Overload::None)) r = resolve_call(s, t->function, 0, kNameOperatorNew, 0, nullptr, args, argc, true, nullptr, 0);
+            if (r.kind == Overload::Chosen && any_list && t->judging && !told && !lists_make_parameters(t, r, args, lists, argc, depth)) return unknown();
             if (r.kind == Overload::None && t->judging) t->invalid = true;
             if (r.kind == Overload::None && checked_here(t) && !t->judging) {
                 // (Every program has "operator new(size_t, std::align_val_t)", declared or not.)
@@ -28585,24 +28609,6 @@ static bool defaulted_function(Sema* s, u32 fn) {
     return fx != nullptr && (fx->extra & kSyntaxDefaulted) != 0;
 }
 
-// Whether reference type `to` is bound to what the list in braces whose first initializer is `first` holds itself, "{x}" of an x of the class or of
-// one derived from it, [dcl.init.list]/3.9, where no object is made of the list: what it holds in `held`.
-static bool bound_to_listed(Typer* t, const Type& to, u32 first, u32 depth, Expr* held) {
-    Sema* s = t->s;
-    const Parser* p = s->p;
-    if ((to.kind != TypeKind::LValueRef && to.kind != TypeKind::RValueRef) || first == 0 || p->nodes.data[first].next != 0 ||
-        p->nodes.data[first].kind == NodeKind::InitList || p->nodes.data[first].kind == NodeKind::Designator || p->nodes.data[first].kind == NodeKind::Pack)
-        return false;
-    const Type wanted = canonical_type(s, to.a);
-    if (wanted.kind != TypeKind::Record) return false;
-    *held = type_expr(t, first, depth + 1);
-    if (held->type == 0 || is_unresolved(s, held->type)) return false;
-    const Type given = canonical_type(s, held->type);
-    if (given.kind != TypeKind::Record || (object_qualifiers(s, held->type) & ~object_qualifiers(s, to.a) & kQualMask) != 0) return false;
-    if (to.kind == TypeKind::RValueRef ? held->category == kLvalue : held->category != kLvalue && object_qualifiers(s, to.a) != kQualConst) return false;
-    return (canonical(s, held->type) & ~kQualMask) == (canonical(s, to.a) & ~kQualMask) || class_reaches_base(s, given.a, given.d, wanted.a, wanted.d, false, 0);
-}
-
 // Whether an object of type `made` is made so from the initializers from node `first` on, each of which is valid by itself: 1, 0, or -1
 // where that is not told. Not of references, nor of one value in parentheses for what is no class, which is a cast.
 static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth) {
@@ -28654,6 +28660,7 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     if (given.count == 0) {
         if (!braces) return value_init_valid(t, self);
         const OverloadResult r = resolve_constructor(s, self, nullptr, 0, false, false);
+        if (r.kind == Overload::Unknown && r.why == kWhyAmbiguous && r.surely_ambiguous) return 0;
         if (form == Form::CopyBraces && r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && constructor_is_explicit(s, r.decl, r.inst) == 1) return 0;
         const int made_so = class_list_value_inits(s, self);
         if (made_so >= 0) return made_so;
@@ -28725,9 +28732,9 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     if ((r.implicit == kImplicitCopy || r.implicit == kImplicitMove) && given.count == 1 &&
         s->p->nodes.data[given.nodes[0]].kind == NodeKind::InitList) {
         // ("T({a})" and "T{{a}}": an object of the class made of the list, for the parameter of its copy or move.)
-        Expr held = {};
         const QualType param = r.implicit == kImplicitMove ? type_reference(s, self, true) : type_reference(s, self | kQualConst, false);
-        if (bound_to_listed(t, canonical_type(s, param), s->p->nodes.data[given.nodes[0]].first, depth, &held)) return class_constructible_from(s, self, held, true);
+        if (list_binds(t, param, given.nodes[0]))
+            return class_constructible_from(s, self, type_expr(t, s->p->nodes.data[given.nodes[0]].first, depth + 1), true);
         const int inner = object_made(t, self, Form::CopyBraces, s->p->nodes.data[given.nodes[0]].first, depth + 1);
         Expr moved = prvalue(self);
         moved.category = kXvalue;
@@ -28742,7 +28749,10 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         // (Of an object of a class derived from it.)
         const Type gc = given.count == 1 && !given.lists ? canonical_type(s, given.values[0].type) : Type{};
         // (Or what a conversion function of its class returns.)
-        if (r.converter != 0 && r.weighed) return made_by_unusable(t, given.values[0], self) ? 0 : 1;
+        if (r.converter != 0 && r.weighed) {
+            const DeclSyntax* syntax = syntax_or_null(s, r.converter);
+            return (syntax != nullptr && (syntax->extra & kSyntaxDeleted)) || maker_hidden(t, r.converter, given.values[0].type) ? 0 : 1;
+        }
         const bool copies = (r.implicit == kImplicitCopy || r.implicit == kImplicitMove) && gc.kind == TypeKind::Record &&
                             class_reaches_base(s, gc.a, gc.d, c.a, c.d, false, 0);
         return copies ? class_constructible_from(s, self, given.values[0], true) : -1;
@@ -28772,11 +28782,10 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
             continue;
         }
         QualType param = canonical(s, s->type_lists.data[ft.b + i]);
+        if (list && list_binds(t, param, given.nodes[i])) continue;
         const Type pc = canonical_type(s, param);
         if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) param = canonical(s, pc.a);
         if (list) {
-            Expr held = {};
-            if (bound_to_listed(t, pc, node.first, depth, &held)) continue;
             const int one = object_made(t, param, Form::CopyBraces, node.first, depth + 1);
             if (one == 0) return 0;
             if (one < 0) all = -1;
@@ -35924,6 +35933,21 @@ static OverloadResult constructor_of_args(Typer* t, QualType type, u32 list, con
     return resolve_constructor(t->s, type, args, argc, copy_init, false);
 }
 
+// constructor_of_args, of the arguments written from node `nulls_from` on (0: not one node for each), and where none takes them, or a number was
+// taken for a pointer, with what is a null pointer constant by its value taken as one. In a template the constructor is chosen where that is
+// instantiated, whatever the arguments depend on.
+static OverloadResult constructor_with_nulls(Typer* t, QualType type, u32 list, Expr* args, u32 argc, u32 nulls_from, bool copy_init, bool braces, u32 depth) {
+    Sema* s = t->s;
+    const u32 pointers_before = s->numbers_to_pointers;
+    const OverloadResult made = constructor_of_args(t, type, list, args, argc, copy_init, braces, depth);
+    const bool refused = made.kind == Overload::None || (made.kind != Overload::Chosen && (made.surely_none || made.why == kWhyNoCandidate));
+    if (nulls_from == 0 || (s->numbers_to_pointers == pointers_before && !refused)) return made;
+    bool nulls = false;
+    u32 arg = nulls_from;
+    for (u32 i = 0; i < argc; ++i, arg = s->p->nodes.data[arg].next) nulls = take_null_by_value(t, arg, &args[i]) || nulls;
+    return nulls ? constructor_of_args(t, type, list, args, argc, copy_init, braces, depth) : made;
+}
+
 // Whether the list in braces `list` makes a value of `type`, which is no class and no array: an empty one, or one that holds one value
 // converting to it, [dcl.init.list]/3.9.
 static bool list_makes_scalar(Typer* t, u32 list, QualType type, u32 depth) {
@@ -36167,6 +36191,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 list_nodes[argc] = arg;
                 args[argc++] = list;
                 any_list = true;
+                nulls_from = first_arg;
                 continue;
             }
             if (kind != NodeKind::Pack && template_total < 3 && argc < kMaxCallArgs && untyped_function(type_expr(t, arg, depth + 1))) {
@@ -36410,7 +36435,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             return made;
         }
         if (any_list) {
-            OverloadResult r = constructor_of_args(t, type, init, args, argc, copy_init, braces, depth);
+            OverloadResult r = constructor_with_nulls(t, type, init, args, argc, nulls_from, copy_init, braces, depth);
             if (r.kind != Overload::Chosen) return r.kind == Overload::None ? unknown_result : r;
             // Each list must make the parameter it is given to: an object of that class, by a
             // constructor that is chosen or member by member.
@@ -36547,22 +36572,8 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             return none;
         }
     }
-    const u32 pointers_before = s->numbers_to_pointers;
     s->direct_list = braces && init != 0 && p->nodes.data[init].kind == NodeKind::InitList && !copy_listed(s, p->nodes.data[init].tok);
-    OverloadResult made = constructor_of_args(t, type, init, args, argc, copy_init, braces, depth);
-    if (nulls_from != 0 && (s->numbers_to_pointers != pointers_before || (made.kind != Overload::Chosen && (made.kind == Overload::None || made.surely_none || made.why == kWhyNoCandidate)))) {
-        // (With what is a null pointer constant by its value taken as one: where no argument is a pack, whose elements have no node. In a
-        // template the constructor is chosen where that is instantiated, whatever the arguments depend on.)
-        bool nulls = false;
-        u32 arg = nulls_from;
-        for (u32 i = 0; i < argc; ++i, arg = p->nodes.data[arg].next) {
-            if (!null_by_value(t, arg, args[i])) continue;
-            args[i].is_null = true;
-            nulls = true;
-        }
-        if (nulls) made = constructor_of_args(t, type, init, args, argc, copy_init, braces, depth);
-    }
-    return made;
+    return constructor_with_nulls(t, type, init, args, argc, nulls_from, copy_init, braces, depth);
 }
 
 // Writes "(" and the parameter types of a chosen constructor, ";" between them, ")".

@@ -7309,6 +7309,16 @@ static bool class_has_no_member(Sema* s, QualType type, u32 name) {
 
 // "N::f" where N is a namespace and the parser found no declaration of that name in it (nor in
 // the namespaces it reaches by using-directives and inline namespaces), or a class: an error. Only a plain
+// "x.m" of a variable "x" whose class is never defined: the variable is told, and nothing of what is done with it.
+static bool of_incomplete_variable(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    if (n.first == 0) return false;
+    const Node& object = s->p->nodes.data[n.first];
+    if (object.kind != NodeKind::Name || object.ref == 0 || s->p->decls.data[object.ref].kind != DeclKind::Var) return false;
+    const QualType type = decl_type(s, object.ref, t->body_inst);
+    return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record && never_defined_class(s, type);
+}
+
 // identifier after "::", not followed by "<", outside templates and where only judged.
 static void report_missing_namespace_member(Typer* t, const Node& n) {
     Sema* s = t->s;
@@ -10400,7 +10410,7 @@ static bool member_decl_of(Typer* t, const Node& n, u32* decl, u32* inst, u32* q
         // (In an instance of a template: where the class is known whole, not a placeholder of arguments not known.)
         bool in_instance = t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
                            (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)));
-        if (plain_name && !using_enum && (!t->in_template || concrete || stated_concrete(t, n.first, 0)) && !t->judging && (t->body_inst == 0 || (in_instance && (class_defined(s, cls.decl, cls.inst) || (cls.inst == 0 && never_defined_class(s, type_record(s, cls.decl, 0)) && !(t->cls != 0 && written_before(s, s->p->decls.data[t->cls].tok, str_lit("dllimport"), true)))) && (t->pack_at != 0 || !in_pack_expansion(s, n.tok)))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !(s->p->lang_c && may_have_unnamed_member(s, cls.decl))) {
+        if (plain_name && !using_enum && !of_incomplete_variable(t, n) && (!t->in_template || concrete || stated_concrete(t, n.first, 0)) && !t->judging && (t->body_inst == 0 || (in_instance && (class_defined(s, cls.decl, cls.inst) || (cls.inst == 0 && never_defined_class(s, type_record(s, cls.decl, 0)) && !(t->cls != 0 && written_before(s, s->p->decls.data[t->cls].tok, str_lit("dllimport"), true)))) && (t->pack_at != 0 || !in_pack_expansion(s, n.tok)))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !(s->p->lang_c && may_have_unnamed_member(s, cls.decl))) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
             note_looked_in(s, n.tok, cls.decl);
         }
@@ -50694,6 +50704,28 @@ static void want_members(Sema* s, u32 cls, u32 inst, u32 at, u32 depth) {
     }
 }
 
+// A constructor of an instance makes its table of virtual functions, which uses each that is not pure: their bodies are instantiated.
+static void want_virtuals(Sema* s, u32 ctor, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& f = p->decls.data[ctor];
+    if (p->lang_c || inst == 0 || f.kind != DeclKind::Function || f.name != kNameConstructor || f.scope == 0 || p->scopes.data[f.scope].kind != ScopeKind::Class) return;
+    if (s->insts.data[inst].flags & (kInstDependent | kInstRaw)) return;
+    // (A constructor template's instance is in its class's.)
+    if (const u32 own = s->insts.data[inst].tmpl; own != 0 && p->decls.data[own].kind == DeclKind::FunctionTemplate) inst = s->insts.data[inst].parent;
+    const u32 tmpl = inst != 0 ? s->insts.data[inst].tmpl : 0;
+    if (tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate) return;
+    const u32 cls = p->scopes.data[f.scope].owner;
+    for (u32 child = cls != 0 ? p->decls.data[cls].first_child : 0; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclFriend)) || !member_is_virtual(s, child, inst)) continue;
+        const DeclSyntax* x = syntax_or_null(s, child);
+        if (x != nullptr && (x->extra & kSyntaxPure)) continue;
+        if (has_trailing_requires(s, child) && trailing_clause_holds(s, child, inst) != 1) continue;
+        s->asking_tok = f.tok;
+        want_body(s, child, inst);
+    }
+}
+
 // The explicit instantiation definitions, "template void f<int>(int);", "template class X<int>;" and "template void X<int>::f();", use
 // the functions they make.
 static void want_instantiated(Sema* s, Slice<u32> decls) {
@@ -51064,6 +51096,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         // (A function whose "auto" nothing could be deduced for is looked into: what fails is in its "return".)
         if (type == 0 || (is_unresolved(s, type) && !written_deduced(s, body.decl))) continue;
         check_parts_made(s, body.decl, body.inst);
+        want_virtuals(s, body.decl, body.inst);
         if (body.inst != 0) check_delegation(s, body.decl, body.inst);
         check_instance_objects(s, body.decl, body.inst);
         if (told_unused != nullptr) check_instance_unused_variables(s, local_uses, body.decl, body.inst, told_unused);

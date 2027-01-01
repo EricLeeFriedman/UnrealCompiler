@@ -509,6 +509,8 @@ static bool pointers_across_hidden(Typer* t, QualType x, QualType y) {
             return true;
     }
     if (a.kind != TypeKind::Record || b.kind != TypeKind::Record || (a.a == b.a && a.d == b.d)) return false;
+    // (An object of the derived class made of its base's is a new one, as a constructor makes it.)
+    if (canonical_type(s, y).kind == TypeKind::Record) return base_barred(t, Entity{a.a, a.d}, Entity{b.a, b.d});
     return base_barred(t, Entity{a.a, a.d}, Entity{b.a, b.d}) || base_barred(t, Entity{b.a, b.d}, Entity{a.a, a.d});
 }
 

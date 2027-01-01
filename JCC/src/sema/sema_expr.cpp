@@ -28585,6 +28585,24 @@ static bool defaulted_function(Sema* s, u32 fn) {
     return fx != nullptr && (fx->extra & kSyntaxDefaulted) != 0;
 }
 
+// Whether reference type `to` is bound to what the list in braces whose first initializer is `first` holds itself, "{x}" of an x of the class or of
+// one derived from it, [dcl.init.list]/3.9, where no object is made of the list: what it holds in `held`.
+static bool bound_to_listed(Typer* t, const Type& to, u32 first, u32 depth, Expr* held) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if ((to.kind != TypeKind::LValueRef && to.kind != TypeKind::RValueRef) || first == 0 || p->nodes.data[first].next != 0 ||
+        p->nodes.data[first].kind == NodeKind::InitList || p->nodes.data[first].kind == NodeKind::Designator || p->nodes.data[first].kind == NodeKind::Pack)
+        return false;
+    const Type wanted = canonical_type(s, to.a);
+    if (wanted.kind != TypeKind::Record) return false;
+    *held = type_expr(t, first, depth + 1);
+    if (held->type == 0 || is_unresolved(s, held->type)) return false;
+    const Type given = canonical_type(s, held->type);
+    if (given.kind != TypeKind::Record || (object_qualifiers(s, held->type) & ~object_qualifiers(s, to.a) & kQualMask) != 0) return false;
+    if (to.kind == TypeKind::RValueRef ? held->category == kLvalue : held->category != kLvalue && object_qualifiers(s, to.a) != kQualConst) return false;
+    return (canonical(s, held->type) & ~kQualMask) == (canonical(s, to.a) & ~kQualMask) || class_reaches_base(s, given.a, given.d, wanted.a, wanted.d, false, 0);
+}
+
 // Whether an object of type `made` is made so from the initializers from node `first` on, each of which is valid by itself: 1, 0, or -1
 // where that is not told. Not of references, nor of one value in parentheses for what is no class, which is a cast.
 static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth) {
@@ -28707,6 +28725,9 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     if ((r.implicit == kImplicitCopy || r.implicit == kImplicitMove) && given.count == 1 &&
         s->p->nodes.data[given.nodes[0]].kind == NodeKind::InitList) {
         // ("T({a})" and "T{{a}}": an object of the class made of the list, for the parameter of its copy or move.)
+        Expr held = {};
+        const QualType param = r.implicit == kImplicitMove ? type_reference(s, self, true) : type_reference(s, self | kQualConst, false);
+        if (bound_to_listed(t, canonical_type(s, param), s->p->nodes.data[given.nodes[0]].first, depth, &held)) return class_constructible_from(s, self, held, true);
         const int inner = object_made(t, self, Form::CopyBraces, s->p->nodes.data[given.nodes[0]].first, depth + 1);
         Expr moved = prvalue(self);
         moved.category = kXvalue;
@@ -28754,6 +28775,8 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         const Type pc = canonical_type(s, param);
         if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) param = canonical(s, pc.a);
         if (list) {
+            Expr held = {};
+            if (bound_to_listed(t, pc, node.first, depth, &held)) continue;
             const int one = object_made(t, param, Form::CopyBraces, node.first, depth + 1);
             if (one == 0) return 0;
             if (one < 0) all = -1;

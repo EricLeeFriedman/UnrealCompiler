@@ -3900,19 +3900,24 @@ Str temp_slot(Emit* e, u32 size, u32 align) {
 // In Emit::slot_aligns: the slot is a byte that is 0 when the function starts.
 inline constexpr u32 kSlotZeroed = 0x80000000u;
 
+// Puts what was written on the scratch arena from `mark` on into the function's text at `at`, before what is there.
+static void insert_written(Emit* e, u64 at, u64 mark) {
+    const u64 len = arena_pos(e->scratch) - mark;
+    const u64 tail = arena_pos(e->out) - at;
+    arena_push(e->out, len, 1);
+    std::memmove(e->out->base + at + len, e->out->base + at, tail);
+    std::memcpy(e->out->base + at, e->scratch->base + mark, len);
+}
+
 // The slots temp_slot gave out, put where the function's slots go (Emit::slots_at).
-void put_temp_slots(Emit* e) {
+static void insert_slots(Emit* e) {
     if (e->why != nullptr || e->slot_count == 0) return;
     u64 mark = arena_pos(e->scratch);
     for (u32 i = 0; i < e->slot_count; ++i) {
         putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i] & ~kSlotZeroed);
         if (e->slot_aligns[i] & kSlotZeroed) putf(e->scratch, "  store i8 0, ptr %%m%u, align 1\n", i);
     }
-    u64 len = arena_pos(e->scratch) - mark;
-    u64 tail = arena_pos(e->out) - e->slots_at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
-    std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
+    insert_written(e, e->slots_at, mark);
 }
 
 // A cleanup or a handler must not be what alone keeps an address from being formed once: LLVM's
@@ -4017,7 +4022,6 @@ static void put_entry_addresses(Emit* e) {
         const ConstantAddress& a = e->m->entry_addresses.data[k];
         putf(e->scratch, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %s%llu\n", S(made_name(a)), S(made_base(a)), a.down ? "-" : "", static_cast<unsigned long long>(a.offset));
     }
-    const u64 len = arena_pos(e->scratch) - mark;
     // After the last alloca of the first block, found by its lines: eh_end has taken its marks
     // out of them, so an offset kept from before is not where it was.
     const char* text = reinterpret_cast<const char*>(e->out->base);
@@ -4031,10 +4035,7 @@ static void put_entry_addresses(Emit* e) {
         }
         from = end + 1;
     }
-    const u64 tail = arena_pos(e->out) - at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + at + len, e->out->base + at, tail);
-    std::memcpy(e->out->base + at, e->scratch->base + mark, len);
+    insert_written(e, at, mark);
     arena_reset_to(e->scratch, mark);
 }
 
@@ -4802,7 +4803,6 @@ bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
 u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function);
 static void emit_binding_reference(Module* m, u32 whole, u32 name);
 static Str constant_binding(Emit* e, const BindingOf& b);
-static void insert_slots(Emit* e);
 void emit_variable(Module* m, u32 var);
 Val load(Emit* e, Val lvalue);
 void store(Emit* e, Val v, Str address);
@@ -11233,11 +11233,7 @@ static void seh_put_escaped(Emit* e) {
         }
     }
     put(e->scratch, str_lit(")\n"));
-    u64 len = arena_pos(e->scratch) - mark;
-    u64 tail = arena_pos(e->out) - e->escape_at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + e->escape_at + len, e->out->base + e->escape_at, tail);
-    std::memcpy(e->out->base + e->escape_at, e->scratch->base + mark, len);
+    insert_written(e, e->escape_at, mark);
 }
 
 // A filter's or a "__finally" block's function is done: at its start, where each slot it names is.
@@ -11272,11 +11268,7 @@ static void seh_put_named(Emit* e) {
         frame = depth == 1 ? str_lit("%seh.f1") : depth == 2 ? str_lit("%seh.f2") : str_lit("%seh.f3");
         if (depth > 3) return (void)fail(e, "__finally blocks nested this deep");
     }
-    u64 len = arena_pos(e->scratch) - mark;
-    u64 tail = arena_pos(e->out) - e->slots_at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
-    std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
+    insert_written(e, e->slots_at, mark);
 }
 
 // The variable `decl`, of the declared type `declared`, of a function around a filter's or a "__finally" block's.
@@ -12473,22 +12465,6 @@ Val binary_expr(Emit* e, u32 node) {
 }
 
 static Val changed_place(Emit* e, u32 node, Tok op, u32 other);
-
-Tok compound_operator(Tok op) {
-    switch (op) {
-        case Tok::PlusEqual: return Tok::Plus;
-        case Tok::MinusEqual: return Tok::Minus;
-        case Tok::StarEqual: return Tok::Star;
-        case Tok::SlashEqual: return Tok::Slash;
-        case Tok::PercentEqual: return Tok::Percent;
-        case Tok::AmpEqual: return Tok::Amp;
-        case Tok::PipeEqual: return Tok::Pipe;
-        case Tok::CaretEqual: return Tok::Caret;
-        case Tok::LessLessEqual: return Tok::LessLess;
-        case Tok::GreaterGreaterEqual: return Tok::GreaterGreater;
-        default: return Tok::Eof;
-    }
-}
 
 // Whether `op` is "=", "+=" or another assignment.
 static bool is_assignment(Tok op) { return op == Tok::Equal || compound_operator(op) != Tok::Eof; }
@@ -36350,11 +36326,7 @@ static void put_needed_features(Emit* e) {
         if (e->features & (1ull << i)) putf(e->scratch, ",+%s", kFeatureNames[i]);
     }
     put(e->scratch, str_lit("\""));
-    u64 len = arena_pos(e->scratch) - mark;
-    u64 tail = arena_pos(e->out) - e->features_at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + e->features_at + len, e->out->base + e->features_at, tail);
-    std::memcpy(e->out->base + e->features_at, e->scratch->base + mark, len);
+    insert_written(e, e->features_at, mark);
 }
 
 // The function of the lambda Module::lambdas has at `index`, written before the function it
@@ -41348,21 +41320,6 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst, bool speciali
     definition_per_thread(m, from, Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
 }
 
-// The stack slots a function made here wants, put before its body.
-static void insert_slots(Emit* e) {
-    if (e->why != nullptr || e->slot_count == 0) return;
-    u64 mark = arena_pos(e->scratch);
-    for (u32 i = 0; i < e->slot_count; ++i) {
-        putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i] & ~kSlotZeroed);
-        if (e->slot_aligns[i] & kSlotZeroed) putf(e->scratch, "  store i8 0, ptr %%m%u, align 1\n", i);
-    }
-    u64 len = arena_pos(e->scratch) - mark;
-    u64 tail = arena_pos(e->out) - e->slots_at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
-    std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
-}
-
 // Whether `var` has template parameters of its own: a variable template's partial
 // specialization, "template <class T> int v<T*>", whose specializations are each object file's.
 static bool has_template_parameters(const Parser* p, u32 var) {
@@ -42396,7 +42353,7 @@ static void emit_deleter(Module* m, QualType type) {
         ensure_block(e);
         putf(m->out, "  ret ptr %s\nL1:\n", self);
     }
-    put_temp_slots(e);  // (the count of an array member ended in a loop)
+    insert_slots(e);  // (the count of an array member ended in a loop)
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
         putf(m->out, "; not generated: %.*s: %s\n\ndeclare dso_local ptr @\"%.*s\"(ptr, i32)\n\n", S(name), e->why, S(name));
@@ -42474,7 +42431,7 @@ static void emit_static_end(Module* m, u32 index) {
     putf(m->out, "define internal void @\"static.end.%u\"() {\nL0:\n", index);
     e->slots_at = arena_pos(m->out);
     destroy_object(e, m->static_end_names.data[index], m->static_end_types.data[index], 0);
-    put_temp_slots(e);  // (the count of an array ended in a loop)
+    insert_slots(e);  // (the count of an array ended in a loop)
     if (e->why != nullptr) {
         // (Still defined, so that the module is whole: the object is then not ended.)
         arena_reset_to(m->out, start);
@@ -43443,18 +43400,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
         eh_end(e);
         put_entry_addresses(e);
     }
-    if (e->why == nullptr && e->slot_count != 0) {
-        u64 mark = arena_pos(e->scratch);
-        for (u32 i = 0; i < e->slot_count; ++i) {
-            putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i] & ~kSlotZeroed);
-            if (e->slot_aligns[i] & kSlotZeroed) putf(e->scratch, "  store i8 0, ptr %%m%u, align 1\n", i);
-        }
-        u64 len = arena_pos(e->scratch) - mark;
-        u64 tail = arena_pos(e->out) - e->slots_at;
-        arena_push(e->out, len, 1);
-        std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
-        std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
-    }
+    insert_slots(e);
     if (e->eh_begun) eh_give_back(e);
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
@@ -45227,7 +45173,7 @@ static bool emit_seh_helper(Emit* outer, u32 filter, u32 block, Str name) {
         eh_end(e);
         put_entry_addresses(e);
     }
-    put_temp_slots(e);
+    insert_slots(e);
     seh_put_named(e);
     if (e->eh_begun) eh_give_back(e);
     bool ok = e->why == nullptr;
@@ -45301,7 +45247,7 @@ static Str co_suspend_function(Emit* outer, u32 node, const CoAwait& a, const Va
     }
     eh_end(e);
     put_entry_addresses(e);
-    put_temp_slots(e);
+    insert_slots(e);
     eh_give_back(e);
     if (e->why == nullptr) {
         put(e->out, str_lit("}\n\n"));
@@ -45569,7 +45515,7 @@ static void emit_constructor_closure(Module* m, u32 decl, IrStats* stats) {
         ensure_block(e);
         put(m->out, str_lit("  ret void\n}\n\n"));
     }
-    put_temp_slots(e);
+    insert_slots(e);
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
         putf(m->out, "; not generated: %.*s: %s\n\n", S(name), e->why);

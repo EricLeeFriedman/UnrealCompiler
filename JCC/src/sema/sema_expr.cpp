@@ -27550,7 +27550,8 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         given.values[i] = list_argument(t, node, depth + 1);
         if (!given.values[i].is_list) return -1;
     }
-    const OverloadResult r = constructors_for(s, self, given.values, given.count, form == Form::CopyBraces, braces, true);
+    OverloadResult r = constructors_for(s, self, given.values, given.count, form == Form::CopyBraces, braces, true);
+    if (form == Form::CopyBraces && copied_list_takes_explicit(s, self, given.values, given.count)) r.kind = Overload::None;
     if (itself && given.values[0].category == kPrvalue && r.list_element == 0) return 1;  // (The object itself: nothing copies it.)
     if (r.kind == Overload::None || constructor_barred(t, r)) return 0;
     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) return 0;

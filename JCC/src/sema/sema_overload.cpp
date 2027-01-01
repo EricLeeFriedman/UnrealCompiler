@@ -9105,6 +9105,27 @@ OverloadResult best_list_constructor(Sema* s, QualType cls, const Expr& list, bo
 // Whether constructor `fn` of instance `inst` is explicit: 1, 0, or -1 if its condition has no value.
 int constructor_is_explicit(Sema* s, u32 fn, u32 inst) { return explicit_in(s, fn, inst); }
 
+// Whether the constructor that "{a, b}" chooses for a `cls` copied from it is an explicit one: that is ill-formed once the function is
+// chosen, [over.match.list]. (To rank the functions they are left out: the conversion is by another, or there is none.)
+bool copied_list_takes_explicit(Sema* s, QualType cls, const Expr* args, u32 argc) {
+    const Type c = canonical_type(s, cls);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (argc == 0 || c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    const u32 scope = s->p->decls.data[def].own_scope;
+    const u32* found = s->p->names.find((u64{scope} << 32) | kNameConstructor);
+    bool any_explicit = false;
+    for (u32 x = scope != 0 && found != nullptr ? *found : 0; x != 0 && !any_explicit; x = s->p->decls.data[x].prev_named) {
+        const Decl& d = s->p->decls.data[x];
+        const u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
+        any_explicit = d.scope == scope && fn != 0 && has_keyword(s, fn, Kw::explicit_);
+    }
+    if (!any_explicit) return false;
+    const OverloadResult best = constructors_in(s, cls, args, argc, false, true, true, false);
+    return best.kind == Overload::Chosen && best.implicit == kImplicitNone && best.decl != 0 && explicit_in(s, best.decl, best.inst) == 1;
+}
+
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces) {
     return constructors_for(s, cls, args, argc, copy_init, braces, false);
 }
@@ -9333,20 +9354,6 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     bool list_untold = false;     // and whether it takes the braces is not told
     bool lists_refuse = false;    // or told that none of them, templates or not, does
     const u32* found = p->names.find((u64{scope} << 32) | kNameConstructor);
-    if (copy_init && braces && argc != 0 && !standard_only && weighed == Weighed::Value) {
-        // (A list copied from, "f({a, b})", is given to the explicit ones too, and ill-formed where one of them is the best, [over.match.list].)
-        bool any_explicit = false;
-        for (u32 x = found != nullptr ? *found : 0; x != 0 && !any_explicit; x = p->decls.data[x].prev_named) {
-            const Decl& d = p->decls.data[x];
-            const u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
-            any_explicit = d.scope == scope && fn != 0 && has_keyword(s, fn, Kw::explicit_);
-        }
-        const OverloadResult best = any_explicit ? constructors_in(s, cls, args, argc, false, true, sure, false) : OverloadResult{};
-        if (best.kind == Overload::Chosen && best.implicit == kImplicitNone && best.decl != 0 && explicit_in(s, best.decl, best.inst) == 1) {
-            out.kind = Overload::None;
-            return out;
-        }
-    }
     u32 steps = 0;
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];

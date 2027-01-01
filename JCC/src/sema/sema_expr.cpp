@@ -24554,6 +24554,15 @@ static int dynamic_cast_judged(Sema* s, QualType to, const Expr& from) {
     return layout == nullptr ? -1 : (layout->flags & kLayoutPolymorphic) != 0 ? 1 : 0;
 }
 
+// Whether `to` is a class that certainly cannot be made of `from` in parentheses. What a type does not say is not judged: a null pointer
+// constant, a string, a function named by "&". (A prvalue of the class itself is the object, and nothing is made of it.)
+static bool class_not_made_of(Sema* s, QualType to, const Expr& from) {
+    const QualType cls = canonical(s, to) & ~kQualMask;
+    if (type_of(s, cls).kind != TypeKind::Record || from.is_null || from.is_string || from.takes_address || from.address_set != 0) return false;
+    if (from.category == kPrvalue && (canonical(s, from.type) & ~kQualMask) == cls) return false;
+    return class_constructible_from(s, cls, from) == 0;
+}
+
 // Whether `word`_cast<`to`>(value) is a cast the language has: 1, 0, or -1 if that is not told here.
 static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
     const Type tc = canonical_type(s, to);
@@ -24619,7 +24628,7 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
     if ((fc.kind == TypeKind::Function && !to_ref) || tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::Array) return -1;
     if (fc.kind == TypeKind::MemberPointer && tc.kind != TypeKind::LValueRef && tc.kind != TypeKind::RValueRef) return -1;
     // ("static_cast<C>(a)" of an abstract class "a" for "template <class V> C(V);": no class where C is not made of it at all.)
-    if (!to_ref && (tc.kind == TypeKind::Record || fc.kind == TypeKind::Record)) return !is_static ? 0 : tc.kind == TypeKind::Record && class_constructible_from(s, canonical(s, to) & ~kQualMask, from) == 0 ? 0 : -1;
+    if (!to_ref && (tc.kind == TypeKind::Record || fc.kind == TypeKind::Record)) return !is_static || class_not_made_of(s, to, from) ? 0 : -1;
     if (named_cast_not_allowed(s, word, to, from)) return 0;
     const bool glvalue = from.category == kLvalue || from.category == kXvalue;
     if (word == Kw::reinterpret_cast_ && to_ref && glvalue && casts_away_qualifiers(s, from.type, tc.a) != CastsAway::No) return 0;
@@ -24651,7 +24660,7 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         bool is_virtual = false;
         if (!base_subobjects(s, wanted, given, &up, &is_virtual) || !base_subobjects(s, given, wanted, &down, &is_virtual)) return -1;
         // (Of an unrelated class: a temporary, where the reference takes one.)
-        if (up == 0 && down == 0) return (tc.kind == TypeKind::RValueRef || (object_qualifiers(s, tc.a) & kQualMask) == kQualConst) && class_constructible_from(s, canonical(s, tc.a) & ~kQualMask, from) == 0 ? 0 : -1;
+        if (up == 0 && down == 0) return (tc.kind == TypeKind::RValueRef || (object_qualifiers(s, tc.a) & kQualMask) == kQualConst) && class_not_made_of(s, tc.a, from) ? 0 : -1;
         if (drops || !taken) return 0;
         // (Down from what is no lvalue: only as a temporary made from it is, "struct Derived : Base { Derived(const Base&); }".)
         if (up == 0 && tc.kind == TypeKind::LValueRef && from.category != kLvalue) return expr_converts(s, from, to);

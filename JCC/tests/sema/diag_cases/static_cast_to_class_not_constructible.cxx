@@ -10,3 +10,10 @@ template <class U> concept cref = requires { static_cast<const C&>(val<U>()); };
 static_assert(!rref<C, A&> && !value<A&> && !cref<A&>);
 static_assert(value<int> && value<B> && value<C&> && cref<B&> && cref<Der&> && rref<C, int>);
 static_assert(value<A&>); // error
+// (A null pointer constant and the class's own prvalue are more than their types say.)
+struct Null { Null(int*); };
+struct Fixed { Fixed() = default; Fixed(Fixed&&) = delete; };
+Fixed fixed();
+template <class T> concept null = requires { static_cast<T>(0); };
+template <class T> concept own = requires { static_cast<T>(fixed()); };
+static_assert(null<Null> && own<Fixed>);

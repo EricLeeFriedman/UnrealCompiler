@@ -7118,6 +7118,8 @@ static bool left_out_scope(Typer* t, const Node& n, u32 ident) {
 // Whether a name in a function's body cannot mean any declaration of it: each is a member of a class that the function's classes do not
 // have it from, or is declared in a block, which would have been found if it could be seen. "Info" after the line that declared it is
 // gone, where another function has an "Info" of its own.
+static bool may_have_using_enum(Sema* s, Entity cls, u32 depth);
+
 static bool only_elsewhere(Typer* t, u32 ident, bool qualifier) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -7131,7 +7133,9 @@ static bool only_elsewhere(Typer* t, u32 ident, bool qualifier) {
         const Scope& sc = p->scopes.data[at];
         if (depth == 32 || (sc.flags & kScopeTemplated) || (sc.kind != ScopeKind::Namespace && sc.kind != ScopeKind::Class && !((fn.flags & kDeclLambda) && (sc.kind == ScopeKind::Function || sc.kind == ScopeKind::Block)))) return false;
         around[depth++] = at;
+        if (sc.flags & kScopeUsingEnum) return false;
         if (sc.kind != ScopeKind::Class) continue;
+        if (sc.owner != 0 && may_have_using_enum(s, Entity{sc.owner, 0}, 0)) return false;
         u32 found = 0;
         u32 found_inst = 0;
         Why why = Why::None;
@@ -7151,6 +7155,21 @@ static bool only_elsewhere(Typer* t, u32 ident, bool qualifier) {
         const Scope& home = p->scopes.data[d.scope];
         // (A template's parameter is seen in its template alone, which this is not in.)
         if (home.kind == ScopeKind::TemplateParams) continue;
+        // (A scoped enum's enumerator is seen in its enum alone.)
+        if (home.kind == ScopeKind::Enum && !qualifier) {
+            declared = true;
+            continue;
+        }
+        // (Nor is a name of a namespace not around this that no using-directive names: "ELogVerbosity::Warning". An inline or
+        // anonymous one is named so.)
+        if (home.kind == ScopeKind::Namespace && !qualifier && !(d.flags & kDeclFriend)) {
+            bool seen = false;
+            for (u32 k = 0; k < depth; ++k) seen = seen || around[k] == d.scope;
+            for (u32 k = 0; !seen && k < p->links.count; ++k) seen = p->links.data[k].scope == d.scope;
+            if (seen) return false;
+            declared = true;
+            continue;
+        }
         if ((home.kind != ScopeKind::Class && home.kind != ScopeKind::Block && home.kind != ScopeKind::Function) || (d.flags & kDeclFriend)) return false;
         // (A member of a class or union without a name is a name of what is around it.)
         if (home.kind == ScopeKind::Class && (home.owner == 0 || p->decls.data[home.owner].name == 0)) return false;

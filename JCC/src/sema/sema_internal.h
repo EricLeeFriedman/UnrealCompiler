@@ -2162,7 +2162,6 @@ bool class_conversion_several(Sema* s, const Expr& object);
 bool class_converts_to_nothing(Sema* s, const Type& c);
 
 // Whether class `c` certainly has no conversion function, its own or a base's.
-bool class_has_no_conversions(Sema* s, const Type& c);
 bool class_has_no_conversions(Sema* s, const Type& c);  // certainly no conversion function, its own or a base's
 // The same of "switch (object)", which takes whichever integer or enumeration the class converts to.
 bool class_conversion_several_integers(Sema* s, const Expr& object);

@@ -32770,6 +32770,10 @@ static bool own_file_type(Sema* s, QualType type, u32 depth) {
         case TypeKind::Enum:
             if (declared_in_one_file(s, c.a, c.d)) return true;
             if (s->p->decls.data[c.a].name != 0 || (s->p->decls.data[c.a].flags & kDeclTypedefName)) return false;
+            // (One declared in the body of a function every file has, "inline void f() { enum { A } e; g(e); }", is that function's:
+            // "g<that>" is one for the program, with one of each of its static variables.)
+            if (s->p->scopes.data[s->p->decls.data[c.a].scope].kind == ScopeKind::Block) return false;
+            if (s->p->scopes.data[s->p->decls.data[c.a].scope].kind == ScopeKind::Function) return false;
             // (An enum with no name, which another object file names alike for another:
             // clang's too. One that is a class's member is the class's, "Traits<T>::Flag".)
             return s->p->scopes.data[s->p->decls.data[c.a].scope].kind != ScopeKind::Class || (c.d != 0 && names_static_closure(s, c.d));

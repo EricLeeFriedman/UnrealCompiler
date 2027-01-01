@@ -4757,7 +4757,7 @@ static bool own_assignment_quiet(Sema* s, const QualType* types) {
     return r.kind == Overload::Chosen && r.decl != 0 && !chosen_unusable(s, r.decl, operands[0].type) && nothrow_in(s, r.decl, r.inst) == 1;
 }
 
-static Answer part_assigned_by_value(Sema* s, Trait trait, Entity cls, bool rvalue);
+static Answer part_assigned_by_value(Sema* s, Trait trait, QualType part, bool rvalue);
 static Answer parts_taken(Sema* s, Trait trait, u32 def, u32 env, bool rvalue, bool from_non_const = false);
 
 // Whether the assignment a class is given (it declares none) throws nothing: where each base and
@@ -4807,8 +4807,7 @@ static Answer given_assignment_nothrow(Sema* s, const Type& tt, QualType target,
         QualType types2[2] = {type_reference(s, plain_part, false), rvalue ? type_reference(s, plain_part, true) : type_reference(s, plain_part | kQualConst, false)};
         Value one = {};
         if (own_assignment_quiet(s, types2)) continue;
-        const Answer by_value =
-            part_assigned_by_value(s, Trait::IsNothrowAssignable, Entity{type_of(s, plain_part).a, type_of(s, plain_part).d}, rvalue);
+        const Answer by_value = part_assigned_by_value(s, Trait::IsNothrowAssignable, plain_part, rvalue);
         if (by_value == Answer::No) return Answer::No;
         if (by_value == Answer::Yes) continue;
         // (What a base has protected the class may use.)
@@ -4886,11 +4885,11 @@ static Answer parts_taken(Sema* s, Trait trait, u32 def, u32 env, bool rvalue, b
         Value one = {};
         if (trait == Trait::IsNothrowAssignable && own_assignment_quiet(s, types)) continue;
         const Type of = canonical_type(s, part);
-        const Answer by_value = assign ? part_assigned_by_value(s, trait, Entity{of.a, of.d}, rvalue) : Answer::Unknown;
+        const Answer by_value = assign ? part_assigned_by_value(s, trait, part, rvalue) : Answer::Unknown;
         if (by_value == Answer::No) return Answer::No;
         if (by_value == Answer::Yes) continue;
         const bool inside = (is_base && assign && base_lets_derived(s, part, types[1], true)) ||
-                            class_may_use(s, Entity{type_of(s, canonical(s, part)).a, type_of(s, canonical(s, part)).d}, def);
+                            (of.kind == TypeKind::Record && class_may_use(s, Entity{of.a, of.d}, def));
         s->access_inside += inside ? 1 : 0;
         const bool told = trait_value(s, trait, types, 2, &one, &why);
         s->access_inside -= inside ? 1 : 0;
@@ -5711,9 +5710,13 @@ static bool assigned_by_value_alone(Sema* s, Entity cls, bool rvalue, u32* taken
     return *taken != 0;
 }
 
-// Whether a base or member of class `cls` is assigned by "C& operator=(C)" of its class, which is chosen where the object it takes cannot be made
-// too, as clang has it: in the way `trait` asks.
-static Answer part_assigned_by_value(Sema* s, Trait trait, Entity cls, bool rvalue) {
+// Whether `part`, the type of a base or member, is a class assigned by "C& operator=(C)" of its class, which is chosen where the object it takes
+// cannot be made too, as clang has it: in the way `trait` asks.
+static Answer part_assigned_by_value(Sema* s, Trait trait, QualType part, bool rvalue) {
+    // (A base may be a lambda's closure too, which is assigned by no function of its own.)
+    const Type pt = canonical_type(s, part);
+    if (pt.kind != TypeKind::Record) return Answer::Unknown;
+    const Entity cls = {pt.a, pt.d};
     u32 taken = 0;
     if (!assigned_by_value_alone(s, cls, rvalue, &taken)) return Answer::Unknown;
     if (trait == Trait::IsAssignable) return Answer::Yes;
@@ -5867,7 +5870,7 @@ static Answer moved_by_members_walk(Sema* s, Trait trait, Entity cls, bool from_
                 all = made == Answer::Yes;
             }
             // (The assignment is chosen whether its parameter, a C, can be made or not: that is found only where it is called.)
-            if (!all && assign && !trivially && !variant && part_assigned_by_value(s, Trait::IsAssignable, held, copying == 0) == Answer::Yes)
+            if (!all && assign && !trivially && !variant && part_assigned_by_value(s, Trait::IsAssignable, whole, copying == 0) == Answer::Yes)
                 all = true;
             if (!all) {
                 // (A no that rests on access alone is not told: the holder may be a friend.)
@@ -8440,7 +8443,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                             // (By what the class may use of it: a base's protected one, or what makes the class a friend.)
                             const Type pc = type_of(s, plain_part);
                             const bool inside = (i < layout->base_count && base_lets_derived(s, plain_part, types2[1], true)) ||
-                                                class_may_use(s, Entity{pc.a, pc.d}, layout->decl);
+                                                (pc.kind == TypeKind::Record && class_may_use(s, Entity{pc.a, pc.d}, layout->decl));
                             s->access_inside += inside ? 1 : 0;
                             bool told = trait_value(s, trait, types2, 2, &one, why);
                             s->access_inside -= inside ? 1 : 0;

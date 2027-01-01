@@ -9607,9 +9607,18 @@ static void check_virtual_destructor_frees(Sema* s, u32 decl) {
     const Scope& home = p->scopes.data[d.scope];
     if (home.kind != ScopeKind::Class || home.owner == 0 || (home.flags & kScopeTemplated) || !member_is_virtual(s, decl, 0)) return;
     ClassDelete by = {};
-    const bool own = class_delete(s, type_record(s, tag_key(s, home.owner), 0), false, true, &by) == ClassDeletes::One;
-    const DeclSyntax* x = own ? syntax_or_null(s, by.fn) : nullptr;
-    if (x != nullptr && (x->extra & kSyntaxDeleted)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    const ClassDeletes is = class_delete(s, type_record(s, tag_key(s, home.owner), 0), false, true, &by);
+    // (Where the class has operators delete, there must be one to call, and one alone.)
+    if (is == ClassDeletes::Several) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AmbiguousReference);
+    if (is == ClassDeletes::NoneFits) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+    if (is != ClassDeletes::One) return;
+    const DeclSyntax* x = syntax_or_null(s, by.fn);
+    if (x != nullptr && (x->extra & kSyntaxDeleted)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    // (A base's private one, that no using-declaration here brings in, is not the destructor's to call.)
+    const Decl& one = p->decls.data[by.fn];
+    if (one.scope != d.scope && (one.reserved & kDeclAccessMask) == kDeclPrivate && p->names.find((u64{d.scope} << 32) | kNameOperatorDelete) == nullptr) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+    }
 }
 
 // What the allocator aligns, __STDCPP_DEFAULT_NEW_ALIGNMENT__: objects aligned more are of "new-extended alignment".
@@ -25995,6 +26004,16 @@ static OverloadResult resolve_allocation(Typer* t, QualType type, u32 own, u32 n
     return resolve_call(s, t->function, own, name, own_inst, nullptr, args, argc, own == 0, nullptr, 0);
 }
 
+// What is wrong with the allocation function of a class of objects of `type` that a "new" finds: it is declared in two bases
+// that have nothing to do with each other, or none it declares takes the arguments.
+static void report_allocation_found(Typer* t, u32 tok, QualType type, u32 name, bool none_fits) {
+    Sema* s = t->s;
+    const Type made = canonical_type(s, type);
+    if (t->judging || !checked_here(t) || made.kind != TypeKind::Record) return;
+    if (member_in_unrelated_bases(s, made.a, made.d, name)) sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousReference);
+    else if (none_fits) sema_report(s, tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+}
+
 Expr new_expr(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Node n = s->p->nodes.data[node];
@@ -26259,6 +26278,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             }
             anywhere = array && r.kind == Overload::None;
             if (t->judging && ((r.kind == Overload::None && !array) || member_in_unrelated_bases(s, made.a, made.d, allocation))) t->invalid = true;
+            report_allocation_found(t, n.tok, own_type, allocation, r.kind == Overload::None && !array);
         }
         if (typed && (in_class == Found::No || anywhere)) {
             OverloadResult r = {};
@@ -26266,6 +26286,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             // (MSVC's: where no operator new[] takes the arguments, the class's own or not, a global operator new that does.)
             if (anywhere || (array && r.kind == Overload::None)) r = resolve_call(s, t->function, 0, kNameOperatorNew, 0, nullptr, args, argc, true, nullptr, 0);
             if (r.kind == Overload::None && t->judging) t->invalid = true;
+            if (r.kind == Overload::None && checked_here(t) && !t->judging) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
             // (Of one pointer alone, "operator new(size_t, void*)" is <new>'s, which gives the memory it is given: not noted.
             // Another that takes the pointer better is the one called, "operator new(size_t, FArena*)".)
             bool noted = r.kind == Overload::Chosen;
@@ -26297,6 +26318,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             }
             // (MSVC's: an array's memory is from the global operator new where no operator new[] of the class takes the size alone.)
             if (t->judging && (member_in_unrelated_bases(s, made.a, made.d, allocation) || (!array && r.kind == Overload::None))) t->invalid = true;
+            report_allocation_found(t, n.tok, own_type, allocation, !array && r.kind == Overload::None);
             if (array && r.kind == Overload::None) s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);
         }
     }
@@ -27421,7 +27443,11 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     }
                     if (!report_destructor_access(t, n.tok, pc.a) && !allocation_is_global(s, node)) {
                         ClassDelete by = {};
-                        const u32 frees = class_delete(s, pc.a, array, true, &by) == ClassDeletes::One ? by.fn : 0;
+                        const ClassDeletes is = class_delete(s, pc.a, array, true, &by);
+                        // (It has operators delete: one must be there to call, and one alone.)
+                        if (checked_here(t) && is == ClassDeletes::Several) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AmbiguousReference);
+                        if (checked_here(t) && is == ClassDeletes::NoneFits) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+                        const u32 frees = is == ClassDeletes::One ? by.fn : 0;
                         report_function_access(t, n.tok, frees, pc.a);
                         const DeclSyntax* fx = frees != 0 ? syntax_or_null(s, frees) : nullptr;
                         if (fx != nullptr && (fx->extra & kSyntaxDeleted)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
@@ -50382,10 +50408,14 @@ static void check_using_conflict(Sema* s, u32 decl) {
 static void check_using_declaration(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::UsingDecl || d.target != 0 || d.name == 0 || d.name >= kNameSpecial || p->lang_c) return;
+    // ("using B::operator delete;" too, but not of an "operator=", which every class has.)
+    const bool of_operator = d.name >= kNameOperatorNew && d.name != kNameOperatorTok + static_cast<u32>(Tok::Equal);
+    if (d.kind != DeclKind::UsingDecl || d.target != 0 || d.name == 0 || (d.name >= kNameSpecial && !of_operator) || p->lang_c) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclInheriting)) || (p->scopes.data[d.scope].flags & kScopeTemplated) || p->scopes.data[d.scope].kind == ScopeKind::TemplateParams) return;
     const PpToken& word = tok_at(s, d.tok);
-    if (word.kind != Tok::Identifier || word.reserved != 0 || d.tok < 2 || !tok_is(s, d.tok - 1, Tok::ColonColon) || tok_is(s, d.tok + 1, Tok::Less)) return;
+    if (of_operator) {
+        if (d.tok < 2 || kw_at(s, d.tok) != Kw::operator_ || !tok_is(s, d.tok - 1, Tok::ColonColon)) return;
+    } else if (word.kind != Tok::Identifier || word.reserved != 0 || d.tok < 2 || !tok_is(s, d.tok - 1, Tok::ColonColon) || tok_is(s, d.tok + 1, Tok::Less)) return;
     // ("using Base::Base;" inherits constructors, whatever Base is an alias of.)
     if (tok_at(s, d.tok - 2).kind == Tok::Identifier && tok_at(s, d.tok - 2).ident == word.ident) return;
     // "using ::gets;" where nothing is called that.
@@ -50404,7 +50434,12 @@ static void check_using_declaration(Sema* s, u32 decl) {
     bool is_namespace = false;
     Why why = Why::None;
     if (!read_qualifier(s, first, d.tok - 1, Env{}, &type, &is_namespace, &why)) return;
-    if (!is_namespace) {
+    if (of_operator) {
+        const Type c = !is_namespace && type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        u32 found = 0;
+        u32 found_inst = 0;
+        if (c.kind != TypeKind::Record || !class_defined(s, c.a, c.d) || lookup_in_class(s, c.a, c.d, d.name, &found, &found_inst, &why, 0) != Found::No) return;
+    } else if (!is_namespace) {
         // (A class: not found in it or its bases, either; or found and private there.)
         if (!class_has_no_member(s, type, word.ident)) return;
     }

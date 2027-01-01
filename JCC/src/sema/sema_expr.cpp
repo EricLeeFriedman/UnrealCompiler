@@ -35903,9 +35903,9 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
     a->typer.lambda_count = a->around_count;
     for (u32 i = 0; i < a->around_count; ++i) a->typer.lambdas[i] = a->around[i];
     for (u32 i = 0; i < lambda_count && a->typer.lambda_count < kMaxLambdaDepth; ++i) a->typer.lambdas[a->typer.lambda_count++] = lambdas[i];
-    // ("gs = 1;" in a template: checked as outside one. annotate_expression puts the typer back.)
+    // ("gs = 1;" in a template: checked as outside one, where no types are printed. annotate_expression puts the typer back.)
     const u32 root = node & ~kBodyCondition;
-    if (a->typer.in_template && s->returns_asked == 0 && a->typer.lambda_count == 0 && says_something(s->p->nodes.data[root].kind) && independent_code(&a->typer, root, 0)) a->typer.in_template = false;
+    if (a->quiet && a->typer.in_template && s->returns_asked == 0 && a->typer.lambda_count == 0 && says_something(s->p->nodes.data[root].kind) && independent_code(&a->typer, root, 0)) a->typer.in_template = false;
     if (node & kBodyCondition) {
         report_ambiguous_condition(&a->typer, node & ~kBodyCondition);
         return Str{};
@@ -44881,9 +44881,10 @@ static bool class_is_all_here(Sema* s, u32 field) {
         if (m.kind != DeclKind::Function || (m.flags & kDeclDefinition)) continue;
         // (Its body may stand outside the class.)
         bool defined = false;
-        for (u32 other = 1; other < p->decls.count && !defined; ++other) {
+        const u32* latest = p->names.find((u64{m.scope} << 32) | m.name);
+        for (u32 other = latest != nullptr ? *latest : 0; other != 0 && !defined; other = p->decls.data[other].prev_named) {
             const Decl& o = p->decls.data[other];
-            defined = o.kind == DeclKind::Function && o.scope == m.scope && o.name == m.name && (o.flags & kDeclDefinition);
+            defined = o.kind == DeclKind::Function && o.scope == m.scope && (o.flags & kDeclDefinition);
         }
         if (!defined) return false;
     }
@@ -44903,9 +44904,10 @@ static bool class_is_all_here(Sema* s, u32 field) {
 static u32 initializer_mentions(Sema* s, u32 field) {
     const Parser* p = s->p;
     u32 said = 0;
-    for (u32 ctor = 1; ctor < p->decls.count; ++ctor) {
+    const u32* latest = p->names.find((u64{p->decls.data[field].scope} << 32) | kNameConstructor);
+    for (u32 ctor = latest != nullptr ? *latest : 0; ctor != 0; ctor = p->decls.data[ctor].prev_named) {
         const Decl& c = p->decls.data[ctor];
-        if (c.kind != DeclKind::Function || c.scope != p->decls.data[field].scope || c.name != kNameConstructor || c.init == 0 || p->nodes.data[c.init].kind != NodeKind::Body) continue;
+        if (c.kind != DeclKind::Function || c.scope != p->decls.data[field].scope || c.init == 0 || p->nodes.data[c.init].kind != NodeKind::Body) continue;
         for (u32 init = p->nodes.data[c.init].first; init != 0 && p->nodes.data[init].kind == NodeKind::MemInit; init = p->nodes.data[init].next) {
             const Node& m = p->nodes.data[init];
             if (m.ref != field) continue;
@@ -49259,7 +49261,6 @@ static bool empty_macro_before(const Parser* p, u32 tok) {
     return false;
 }
 
-// -Wextra-semi, -Wc++98-compat-extra-semi and -Wextra-semi-stmt: the ";" the parser noted that end nothing, where written.
 // The literals the parser noted: -Wunknown-escape-sequence and -Wmultichar.
 static void check_odd_literals(Sema* s) {
     const Parser* p = s->p;
@@ -49278,6 +49279,7 @@ static void check_odd_literals(Sema* s) {
     }
 }
 
+// -Wextra-semi, -Wc++98-compat-extra-semi and -Wextra-semi-stmt: the ";" the parser noted that end nothing, where written.
 static void check_extra_semis(Sema* s) {
     const Parser* p = s->p;
     const u64 third = s->options.warnings.words[2];

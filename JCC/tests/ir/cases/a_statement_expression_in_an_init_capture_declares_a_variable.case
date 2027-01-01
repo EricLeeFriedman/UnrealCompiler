@@ -1,0 +1,16 @@
+// A variable declared in a statement expression that makes an init-capture is one of the enclosing function.
+struct L {
+    int v;
+    L(int x) : v(x) {}
+    ~L() {}
+    int get() { return v; }
+};
+
+int from(int v1) {
+    auto first = [x2 = ({ int x5 = v1; x5 + 1; })] { return x2; };
+    int second = [x2 = (({ L x5(v1); L(4); }).get()), &x3 = v1] { return x2 + x3; }();
+    int third = [a = ({ int b[2] = {v1, 2}; b[0] * b[1]; }), c = ({ int d = ({ int e = v1; e * 3; }); d; })] { return a + c; }();
+    return first() * 10000 + second * 100 + third;
+}
+
+int run() { return from(7); }

@@ -53,6 +53,17 @@ void keyword_table_init(KeywordTable* table, PpSession* session, Arena* arena) {
     }
     // (And GNU's "typeof" in C++: clang's default there, and no C++ program of ours names anything so.)
     table->kw_of[table->words[kWord_typeof_word]] = static_cast<u8>(Kw::typeof_);
+    table->cxx17_kw_of = push_array_zero<u8>(arena, table->limit);
+    for (u32 i = 0; i < table->limit; ++i) table->cxx17_kw_of[i] = table->kw_of[i];
+    for (const Spelling& s : kSpellings) {
+        switch (s.kw) {
+            case Kw::concept_: case Kw::requires_: case Kw::consteval_: case Kw::constinit_: case Kw::co_await_:
+            case Kw::co_return_: case Kw::co_yield_:
+                if (s.text[0] != '_') table->cxx17_kw_of[strtab_intern(idents, str_from_cstr(s.text)).value] = 0;
+                break;
+            default: break;
+        }
+    }
     // C's keywords: C++'s, less the ones only C++ has, which are identifiers in C ("new", "class",
     // and "bool" and "wchar_t", which C's headers define as macros and typedefs; _Bool and the
     // other spellings with an underscore stay), and with C's "restrict" and GNU's "typeof". The
@@ -434,6 +445,12 @@ void take_tokens(Parser* p, u32 from) {
                 t.kind = static_cast<Tok>(alt);
             } else {
                 t.reserved = keywords->kw_of[t.ident];
+                // (Before C++20 its words are names where one can stand, "int requires;", "concept + 1". Before a name, a brace
+                // or a parenthesis they are still read as the keywords, so that what is written with them then gets its error.)
+                if (p->before_cxx20 && keywords->cxx17_kw_of[t.ident] != t.reserved) {
+                    const Tok next = i + 1 < pp->out.count ? pp->out.data[i + 1].kind : Tok::Eof;
+                    if (next != Tok::Identifier && next != Tok::LBrace && next != Tok::LParen) t.reserved = 0;
+                }
             }
         }
         // (clang's "int* _Nonnull p": it says something to its analyzer, and nothing of the type. Beside the type pointed to it is

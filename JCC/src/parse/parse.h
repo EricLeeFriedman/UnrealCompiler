@@ -34,6 +34,7 @@ struct KeywordTable {
     u8* kw_of;   // by identifier id below `limit`: the Kw, or 0
     u8* c_kw_of; // the same in C
     u8* c23_kw_of; // the same in C23, where true, false, nullptr, bool, thread_local, alignas, alignof and typeof_unqual are keywords
+    u8* cxx17_kw_of; // the same in C++17 and earlier, where C++20's words ("requires", "concept", "co_await") are names
     u8* tok_of;  // by identifier id below `limit`: the operator an alternative token stands for, or 0
     u32 limit;
     u32 words[kWordCount];  // the identifier ids of UC_CONTEXT_WORDS

@@ -278,7 +278,7 @@ def std_defines(run, cxx):
         lines += f"#undef _MSVC_LANG\n#define _MSVC_LANG {number}L\n"
         # (A C++20 language feature the predefines name, which the frontend has from that standard on.)
         if number < 202002:
-            lines += "#undef __cpp_aggregate_paren_init\n#undef __cpp_char8_t\n"
+            lines += "#undef __cpp_aggregate_paren_init\n#undef __cpp_char8_t\n#undef __cpp_concepts\n#undef __cpp_consteval\n#undef __cpp_constinit\n#undef __cpp_impl_coroutine\n"
         if int(value.rstrip("L")) < 201703:
             lines += "#undef __cpp_fold_expressions\n#undef __cpp_enumerator_attributes\n#undef __cpp_nontype_template_args\n"
     return lines

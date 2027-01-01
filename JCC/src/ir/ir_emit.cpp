@@ -24944,14 +24944,23 @@ Val cast_expr(Emit* e, u32 node) {
                 u64 offset = 0;
                 bool named = n.kind == NodeKind::NamedCast;
                 bool down = false;
+                // ("(const D&)x" of an xvalue x of a base of D: no static_cast goes down from one to a D&, so the cast is a
+                // reinterpret_cast, [expr.cast]/4, and x's own address is taken.)
+                bool read_as = named && kw_at(s, n.tok) == Kw::reinterpret_cast_;
+                if (!named && typed.category == kLvalue && body_expr(&e->typer, operand_node).category == kXvalue) {
+                    const Type fr = canonical_type(s, from);
+                    const Type tr = canonical_type(s, to);
+                    bool derived = false;
+                    read_as = is_base_of(s, Entity{fr.a, fr.d}, Entity{tr.a, tr.d}, &derived, &why, 0) && derived;
+                }
                 // (A virtual base is where the object's vbtable says.)
                 QualType derived_made = 0;
-                const Str part = !(named && kw_at(s, n.tok) == Kw::reinterpret_cast_) ? virtual_base_part(e, object.text, from, to) : Str{};
+                const Str part = !read_as ? virtual_base_part(e, object.text, from, to) : Str{};
                 if (part.len != 0) {
                     v.text = part;
                 } else if (layout != nullptr && base != nullptr && (base_layout_place(s, layout, base, &offset, 0) || base_place(s, layout, base->decl, &offset, 0, base))) {
                     v.text = offset_address(e, object.text, offset);
-                } else if (class_offset(s, from, to, &offset, &down) && down && !(named && kw_at(s, n.tok) == Kw::reinterpret_cast_)) {
+                } else if (class_offset(s, from, to, &offset, &down) && down && !read_as) {
                     // To a class derived from the object's: the object the base is part of.
                     ensure_block(e);
                     v.text = temp_name(e);

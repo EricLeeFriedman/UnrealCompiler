@@ -14308,8 +14308,10 @@ static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType
     if (from == 0 || is_unresolved(s, from) || is_unresolved(s, c.a)) return false;
     // (clang asks neither whether the base may be used nor which one it is of "static_cast<Base&&>(object)": the first one is taken.)
     const bool moved = cast && !dynamic && c.kind == TypeKind::RValueRef && value.category != kPrvalue;
+    // ("(const D&)x" of an xvalue x: no cast down to a D& is of one, so x is read as a D, and which of its bases x is does not matter.)
+    const bool read_as = cast && any_access && c.kind == TypeKind::LValueRef && value.category == kXvalue;
     return (!moved && report_base_not_told(t, tok, from, c.a, false, true, any_access)) ||
-           (cast && !dynamic && report_base_not_told(t, tok, from, c.a, true, false, any_access));
+           (cast && !dynamic && !read_as && report_base_not_told(t, tok, from, c.a, true, false, any_access));
 }
 
 // A value converted to `to`, a class or a reference to one, by a constructor that takes a base of its class: see report_base_not_told.
@@ -28746,6 +28748,8 @@ static int reference_cast(Typer* t, const Expr& from, QualType to, bool any) {
         // An xvalue is made a "T&" too, as clang and cl have it.)
         const bool temporary = !any && records && !same && up == 0 && down == 0 && (!to_lvalue || (object_qualifiers(s, tc.a) & (kQualConst | kQualVolatile)) == kQualConst);
         if (!any && !temporary) return -1;
+        // (From an xvalue no static_cast goes down to a D&: the object is read as a D, whichever of its bases it is.)
+        if (any && to_lvalue && from.category == kXvalue && down != 0) return 1;
         if (down > 1 || (down != 0 && is_virtual)) return 0;
         // (To a base that is there twice: "(Base&&)object" is the first one, and no reference to an lvalue is told which.)
         if (up > 1 && to_lvalue && !is_direct_base(s, Entity{fc.a, fc.d}, Entity{target.a, target.d})) return from.category == kLvalue ? 0 : -1;

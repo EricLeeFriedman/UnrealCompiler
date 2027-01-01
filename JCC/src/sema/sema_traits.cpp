@@ -1605,6 +1605,44 @@ static int provides_destructor(Sema* s, Entity cls) {
     return (sx->extra & (kSyntaxDefaulted | kSyntaxDeleted)) ? 0 : 1;
 }
 
+// Whether a member or a base of the class defined by `def`, or a part of one, is of a class whose destructor is written
+// "= delete" and not constexpr.
+static bool holds_deleted_end(Sema* s, u32 def, u32 env, u32 depth);
+
+static bool class_end_deleted(Sema* s, Entity cls, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > kClassDepth || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why) || p->decls.data[def].own_scope == 0) return false;
+    const u32* found = p->names.find((u64{p->decls.data[def].own_scope} << 32) | kNameDestructor);
+    const DeclSyntax* sx = found != nullptr ? syntax_or_null(s, *found) : nullptr;
+    if (sx != nullptr && (sx->extra & kSyntaxDeleted) && !written_constexpr(s, *found)) return true;
+    return holds_deleted_end(s, def, env, depth);
+}
+
+static bool holds_deleted_end(Sema* s, u32 def, u32 env, u32 depth) {
+    const Parser* p = s->p;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    Why why = Why::None;
+    if (class_bases(s, def, env, &bases, &base_count, &why)) {
+        for (u32 i = 0; i < base_count; ++i) {
+            if (bases[i].decl != 0 && class_end_deleted(s, Entity{bases[i].decl, bases[i].inst}, depth + 1)) return true;
+        }
+    }
+    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& member = p->decls.data[c];
+        const bool unnamed = member.kind == DeclKind::Class && (member.reserved & kClassAnonymousMember) != 0;
+        if (member.kind != DeclKind::Field && !unnamed) continue;
+        const QualType type = unnamed ? type_record(s, tag_key(s, c), env) : decl_type(s, c, env);
+        Entity held = {};
+        if (type == 0 || is_unresolved(s, type) || !member_class(s, type, &held)) continue;
+        if (class_end_deleted(s, held, depth + 1)) return true;
+    }
+    return false;
+}
+
 // Whether the destructor of class `cls` is constexpr, or would be if it were not trivial, [dcl.constexpr]/5: it is written so, or it is
 // given or "= default" and those of each base and member are.
 static Answer constexpr_end(Sema* s, Entity cls, u32 depth) {
@@ -1621,9 +1659,10 @@ static Answer constexpr_end(Sema* s, Entity cls, u32 depth) {
         if (written_constexpr(s, *found)) return Answer::Yes;
         if (sx == nullptr || !(sx->extra & kSyntaxDefaulted)) return Answer::No;
     }
-    // (That of a union ends no member, and is constexpr whatever theirs are: clang 20, where clang 18 asks them.)
+    // (That of a union ends no member, and is constexpr whatever theirs are: clang 20, where clang 18 asks them. Not where
+    // one of them is of a class whose destructor is written deleted.)
     const DeclSyntax* written = syntax_or_null(s, def);
-    if (written != nullptr && kw_at(s, written->spec_first) == Kw::union_) return Answer::Yes;
+    if (written != nullptr && kw_at(s, written->spec_first) == Kw::union_) return answer(!holds_deleted_end(s, def, env, depth));
     Answer result = Answer::Yes;
     const BaseSpec* bases = nullptr;
     u32 base_count = 0;
@@ -2624,6 +2663,29 @@ static Answer layout_compatible(Sema* s, QualType a, QualType b, Why* why, u32 d
         const QualType ub = decl_type(s, db != 0 ? db : cb.a, cb.d);
         if (ua == 0 || ub == 0 || is_unresolved(s, ua) || is_unresolved(s, ub)) return Answer::Unknown;
         return answer((canonical(s, ua) & ~kQualMask) == (canonical(s, ub) & ~kQualMask));
+    }
+    // (Two lambdas' classes are alike where what each holds is, one by one.)
+    if (ca.kind == TypeKind::Closure) {
+        const Answer standard = class_trait(s, Trait::IsStandardLayout, a, why);
+        const Answer standard_too = class_trait(s, Trait::IsStandardLayout, b, why);
+        if (standard == Answer::No || standard_too == Answer::No) return Answer::No;
+        QualType held_a[16] = {};
+        QualType held_b[16] = {};
+        u32 count_a = 0;
+        u32 count_b = 0;
+        if (standard != Answer::Yes || standard_too != Answer::Yes || depth > kClassDepth) return Answer::Unknown;
+        // (What "[=]" and "[&]" capture is not listed here: no, as for any two whose members are not known.)
+        if (!body_closure_members(s, type_closure(s, ca.a, ca.d, ca.b), held_a, 16, &count_a) ||
+            !body_closure_members(s, type_closure(s, cb.a, cb.d, cb.b), held_b, 16, &count_b)) {
+            return Answer::No;
+        }
+        if (count_a != count_b) return Answer::No;
+        Answer held = Answer::Yes;
+        for (u32 i = 0; i < count_a && held != Answer::No; ++i) {
+            const Answer one = layout_compatible(s, held_a[i], held_b[i], why, depth + 1);
+            if (one != Answer::Yes) held = one;
+        }
+        return held;
     }
     if (ca.kind != TypeKind::Record) return Answer::No;
     const Answer standard_a = class_trait(s, Trait::IsStandardLayout, a, why);

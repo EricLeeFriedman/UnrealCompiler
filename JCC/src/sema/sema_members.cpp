@@ -1204,6 +1204,11 @@ static void check_defined_again(Sema* s, u32 decl) {
     const Scope& home = p->scopes.data[d.scope];
     if (d.kind == DeclKind::Function && d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate) return;
     if (d.kind == DeclKind::Function) {
+        // ("auto operator<=>(const A&) const = default;" with no <compare>: there is no category for it to return.)
+        const DeclSyntax* fx = d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship) ? syntax_or_null(s, decl) : nullptr;
+        if (fx != nullptr && (fx->extra & kSyntaxDefaulted) && fx->spec_first < s->p->toks.count && has_specifier(s, decl, Kw::auto_) && std_ordering(s, str_lit("strong_ordering")) == 0) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NeedsCompareHeader);
+        }
         if (!(d.flags & kDeclFriend)) check_default_argument_again(s, decl);
         if (home.kind == ScopeKind::Namespace) check_friend_defined_again(s, decl);
     }

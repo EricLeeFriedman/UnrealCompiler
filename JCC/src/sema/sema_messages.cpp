@@ -283,6 +283,7 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::MemberInTwoBases: return "a member named '%' is in two base classes of the object's class";
         case DiagCode::DefinesNoMember: return "'%' is defined here, but its class or namespace does not declare it so";
         case DiagCode::FunctionRedefined: return "the function '%' is defined twice with the same type";
+        case DiagCode::NeedsCompareHeader: return "a defaulted operator<=> needs std::strong_ordering: include <compare>";
         case DiagCode::VariableRedefined: return "the variable '%' is defined twice";
         case DiagCode::LocalRedefined: return "'%' is declared twice in one block";
         case DiagCode::ClassRedefined: return "'%' is defined twice in one scope";

@@ -1037,6 +1037,7 @@ enum class DiagCode : u16 {
     CStorageAtFileScope,
     CAtomicType,
     ClassForEllipsis,  // "printf(s)" of a class with its own copy constructor or destructor
+    NeedsCompareHeader,  // a defaulted "auto operator<=>" without std::strong_ordering declared
     Count,
 };
 struct SemaDiag {

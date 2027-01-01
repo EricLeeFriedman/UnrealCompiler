@@ -1902,6 +1902,7 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
 // class is given without declaring them. Overload::None if no constructor is meant: an
 // aggregate initialized with braces. `braces` for "T{a}" and "T x{a}".
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces);
+bool copied_list_takes_explicit(Sema* s, QualType cls, const Expr* args, u32 argc);
 
 // Of the constructors `cls` declares from a std::initializer_list alone, the best for `list`, all that is written in
 // braces, [over.match.list]. Chosen, None where none takes it, or Unknown.

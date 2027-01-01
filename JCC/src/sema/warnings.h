@@ -259,6 +259,7 @@ enum : u64 {
     kThirdOrderedFunctions = u64{1} << 45,       // "f < g" of two pointers to functions
     kThirdInvalidNoreturn = u64{1} << 46,        // a [[noreturn]] function that returns
     kThirdReturnCLinkage = u64{1} << 47,         // extern "C" returning a class that C has none of
+    kThirdNonPodVarargsOff = u64{1} << 50,        // -Wno-non-pod-varargs (on without a flag): a class given to "..." is not an error
     kThirdDllRedeclared = u64{1} << 48,          // "dllimport" or "dllexport" on a second declaration only, or on the first only
     kThirdClassConversion = u64{1} << 49,        // "operator Base&()" in a class derived from Base: never used
     kThirdClangDefault = kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdArrayCompare | kThirdUnknownEscape | kThirdMultiCharacter | kThirdPointerCompare | kThirdUndefinedCompare | kThirdOrderedFunctions | kThirdInvalidNoreturn | kThirdReturnCLinkage | kThirdDllRedeclared | kThirdClassConversion,
@@ -282,6 +283,8 @@ inline u64 sema_apply_third_warning_flag(u64 third, Str flag) {
         {"invalid-specialization", kThirdInvalidSpecialization}, {"invalid-token-paste", kThirdInvalidPaste}, {"vla-cxx-extension", kThirdVlaExtension}, {"vla-extension", kThirdVlaExtension}, {"vla", kThirdVlaExtension},
     };
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return third;
+    // (An error by default: clang says nothing of it, or a warning alone, under either of these.)
+    if (str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-non-pod-varargs")) || str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-error=non-pod-varargs"))) return third | kThirdNonPodVarargsOff;
     Str name = {flag.data + 2, flag.len - 2};
     const bool off = name.len > 3 && name.data[0] == 'n' && name.data[1] == 'o' && name.data[2] == '-';
     if (off) name = Str{name.data + 3, name.len - 3};

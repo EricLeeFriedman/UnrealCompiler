@@ -980,7 +980,13 @@ bool parse_functional_cast_tail(Parser* p, u32 type) {
         p->node = made;
         return ok;
     }
-    // A type where a value should be. Something that only types can explain; let it pass.
+    // A type where a value should be. Something that only types can explain; let it pass. (Not "return int;" or
+    // "x = float;", which nothing can.)
+    const u32 first = type != 0 ? p->nodes.data[type].tok : 0;
+    if (p->tentative == 0 && at(p, Tok::Semi) && first != 0 && first < p->pos && is_builtin_type_keyword(kw_of(p->toks.data[p->pos - 1])) &&
+        (p->toks.data[first - 1].kind == Tok::Equal || kw_of(p->toks.data[first - 1]) == Kw::return_)) {
+        fail(p, "a type cannot be used as an expression");  // (and read on)
+    }
     p->node = type;
     return true;
 }
@@ -1314,7 +1320,8 @@ static const char* literal_error(Str text, Tok kind, bool cpp, u32* odd) {
     if (wrong != nullptr || !character) return wrong;
     // (Four characters are a code such as 'RIFF', which clang warns of only when asked.)
     if (kind == Tok::CharConstant && units > 1 && units != 4) *odd |= kOddMultiCharacter;
-    if (cpp && units > 1 && (kind != Tok::CharConstant)) return "a character literal with a prefix holds one character";
+    // (C refuses u8'ab', u'ab' and U'ab' too; L'ab' it takes.)
+    if (units > 1 && (cpp ? kind != Tok::CharConstant : kind == Tok::Utf8CharConstant || kind == Tok::Utf16CharConstant || kind == Tok::Utf32CharConstant)) return "a character literal with a prefix holds one character";
     if (wide && units == 1 && bits == 8 && cpp) return "the character does not fit in a narrow character literal";
     if (astral && units == 1 && bits == 16 && cpp) return "the character takes two units and does not fit in one character literal";
     return nullptr;
@@ -1501,6 +1508,9 @@ bool parse_primary(Parser* p) {
             const Tok before = first != 0 ? p->toks.data[first - 1].kind : Tok::Semi;
             const bool named_by_base = n.decl == 0 && (n.kind == NameKind::Unknown || n.kind == NameKind::Dependent) && n.name_tok == first && at(p, Tok::LBrace) && in_class_scope(p) && may_name_unseen_member(p, n) &&
                                        before != Tok::AmpAmp && before != Tok::PipePipe && kw_of(p->toks.data[first != 0 ? first - 1 : 0]) != Kw::requires_;
+            // ("return T;" or "x = T;" with T a typedef: C makes no value of a type by naming it. Said only there: builtins are given types.)
+            if (p->lang_c && p->tentative == 0 && at(p, Tok::Semi) && (before == Tok::Equal || kw_of(p->toks.data[first != 0 ? first - 1 : 0]) == Kw::return_) &&
+                (n.kind == NameKind::Type || (n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef))) fail(p, "a type name cannot be used as an expression");  // (and read on)
             if (n.kind == NameKind::Type || named_by_base || (at(p, Tok::LParen) && type_of_base(p, n)) || (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
                 return parse_functional_cast_tail(p, node_type(p, first));
             }
@@ -2000,6 +2010,15 @@ static bool parse_postfix_after(Parser* p, u32 left) {
             }
             case Tok::Period:
             case Tok::Arrow: {
+                // ("T.value", "S.f()" with S a class, "V<T>.x": a type is no object.)
+                if (!p->lang_c && p->tentative == 0 && left != 0 && (p->nodes.data[left].kind == NodeKind::Name || p->nodes.data[left].kind == NodeKind::Type)) {
+                    const Node& n = p->nodes.data[left];
+                    const u32 named = n.kind == NodeKind::Name ? n.ref : n.tok < p->tok_ref.count ? p->tok_ref.data[n.tok] : 0;
+                    const DeclKind kind = named != 0 ? p->decls.data[named].kind : DeclKind::None;
+                    // (Outside templates the checks of types say it.)
+                    if (p->template_depth != 0 && (kind == DeclKind::TemplateTypeParam || kind == DeclKind::Class || kind == DeclKind::ClassTemplate))
+                        fail(p, "a type cannot be used as an expression");  // (and read on)
+                }
                 u32 made = node_wrap(p, NodeKind::Member, p->pos, left);
                 if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
                 bump(p);

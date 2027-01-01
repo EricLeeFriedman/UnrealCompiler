@@ -1763,6 +1763,7 @@ QualType read_specifiers(Reader* r) {
     bool is_unsigned = false;
     bool saw_int = false;
     u32 bit_int_width = 0;  // _BitInt(N): N, once read; 0 if the type is not one
+    u32 bit_int_tok = 0;    // its keyword
     bool saw_bit_int = false;
     bool complex = false;  // "_Complex double"
     Builtin base = Builtin::None;
@@ -1815,6 +1816,7 @@ QualType read_specifiers(Reader* r) {
                     Why why = Why::None;
                     if (!eval_number_node(s, *width_node, r->env, &v, &why)) return type_unresolved(s, why == Why::None ? Why::Constant : why, t);
                     saw_bit_int = true;
+                    bit_int_tok = t;
                     bit_int_width = v.bits > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<u32>(v.bits);
                     continue;
                 }
@@ -2032,6 +2034,7 @@ QualType read_specifiers(Reader* r) {
                                 const Type& ct = type_of(s, operand);
                                 if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) operand = ct.a;
                             }
+                            if (operand != 0 && !invalid && !is_unresolved(s, operand) && str_eq(ident_text(s, tok_at(s, t).ident), str_lit("typeof_unqual"))) operand = without_quals(s, canonical(s, operand), kQualMask | kQualAtomic);
                             r->pos = *operand_end;
                             named = operand != 0 && !invalid ? operand : type_unresolved(s, invalid ? Why::Substitution : Why::Decltype, t);
                             continue;
@@ -2052,6 +2055,9 @@ QualType read_specifiers(Reader* r) {
                         } else {
                             operand = read_type_id(s, t + 2, r->pos - 1, r->env);
                         }
+                        // ("typeof_unqual": without its "const", "volatile" and "_Atomic".)
+                        if (k == Kw::typeof_ && operand != 0 && !invalid && !is_unresolved(s, operand) && str_eq(ident_text(s, tok_at(s, t).ident), str_lit("typeof_unqual")))
+                            operand = without_quals(s, canonical(s, operand), kQualMask | kQualAtomic);
                         named = operand != 0 && !invalid ? operand : type_unresolved(s, invalid ? Why::Substitution : Why::Decltype, t);
                         // ("_Atomic(T)": T, atomic.)
                         if (k == Kw::atomic_) quals |= kQualAtomic;
@@ -2097,6 +2103,8 @@ QualType read_specifiers(Reader* r) {
 done:
     QualType result = 0;
     if (saw_bit_int) {
+        // (A signed one has a bit for the sign and one more at least.)
+        if (s->p->lang_c && bit_int_width < (is_unsigned ? 1u : 2u)) sema_report(s, bit_int_tok, DiagSeverity::Error, DiagCode::BitIntWidth);
         result = type_bit_int(s, bit_int_width, !is_unsigned);
     } else if (named != 0) {
         result = named;
@@ -2929,6 +2937,12 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 } else {
                     base = type_unresolved(s, Why::Constant, one.open);
                 }
+                continue;
+            }
+            // ("int x[1.5];", "char s["s"];": no whole number.)
+            if (!s->p->lang_c && one.close == one.open + 3 && not_a_whole_number_literal(s, one.open + 1)) {
+                sema_report(s, one.open + 1, DiagSeverity::Error, DiagCode::ArraySizeNotInteger);
+                base = type_unresolved(s, Why::Substitution, one.open);
                 continue;
             }
             Value v = {};

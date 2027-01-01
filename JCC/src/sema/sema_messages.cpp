@@ -283,6 +283,11 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::MemberInTwoBases: return "a member named '%' is in two base classes of the object's class";
         case DiagCode::DefinesNoMember: return "'%' is defined here, but its class or namespace does not declare it so";
         case DiagCode::FunctionRedefined: return "the function '%' is defined twice with the same type";
+        case DiagCode::NeedsCompareHeader: return "a defaulted operator<=> needs std::strong_ordering: include <compare>";
+        case DiagCode::SpaceshipSigns: return "'<=>' of a signed and an unsigned number: convert one of them";
+        case DiagCode::ComparisonNotFriend: return "a defaulted comparison has to be a member or a friend of the class";
+        case DiagCode::PlaceholderConstraint: return "the type deduced for this 'auto' does not satisfy its concept";
+        case DiagCode::FriendDefaultArgument: return "a friend declaration with a default argument has to define the function";
         case DiagCode::VariableRedefined: return "the variable '%' is defined twice";
         case DiagCode::LocalRedefined: return "'%' is declared twice in one block";
         case DiagCode::ClassRedefined: return "'%' is defined twice in one scope";
@@ -460,6 +465,12 @@ void put_text(Writer* w, const SemaDiag& diag) {
         else w->text.push(*c);
     }
     if (code == DiagCode::StaticAssertFailed) put_assert_message(w, diag.tok);
+    // (Which class the member was looked for in.)
+    if (code == DiagCode::NoMember && diag.among != 0 && w->p->decls.data[diag.among].name != 0) {
+        put(w, str_lit(" in '"));
+        put(w, strtab_get(&w->p->pp->session->idents, StrId{w->p->decls.data[diag.among].name}));
+        put(w, str_lit("'"));
+    }
     const Str meant = meant_name(w->p, diag, code);
     if (meant.len != 0) {
         put(w, str_lit("; did you mean '"));
@@ -654,6 +665,10 @@ void write_sema_message(Writer* w, const SemaDiag& diag) {
                 put(w, str_lit("not taken: argument "));
                 put_number(w, number);
                 put(w, str_lit(" does not convert to its parameter"));
+                if (diag.unfit[k].len != 0) {
+                    put(w, str_lit(": "));
+                    put(w, diag.unfit[k]);
+                }
                 break;
             case CandidateRefused::Template:
                 if (diag.unmet[k].how == UnmetPart::None) {

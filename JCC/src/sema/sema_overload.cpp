@@ -7068,6 +7068,7 @@ OverloadResult choose(Set* set) {
             out.why = kWhyNoCandidate;
             return out;
         }
+        if (beats_maybes && c.result == 0 && maybe == 0 && c.inst != 0 && c.decl != 0 && s->report_muted == 0) want_undeduced_body(s, c.decl, c.inst);
         if (beats_maybes && c.result != 0) {
             out.kind = Overload::Chosen;
             out.why = kWhyNone;

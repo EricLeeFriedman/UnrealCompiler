@@ -950,7 +950,7 @@ void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u3
             return;
         }
     }
-    SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code), note, detail.len != 0 ? push_str(&s->arena, detail) : Str{}, 0, {}, {}, {}};
+    SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code), note, detail.len != 0 ? push_str(&s->arena, detail) : Str{}, 0, {}, {}, {}, {}};
     // (Of a long chain of asks, the two nearest and the first of all, which is in the code the reader wrote.)
     for (u32 a = severity == DiagSeverity::Error ? s->current_ask : 0, k = 0; a != 0; a = s->asks.data[a - 1].from, ++k) diag.asked[k < 2 ? k : 2] = s->asks.data[a - 1].tok;
     s->diags.push(diag);
@@ -971,8 +971,7 @@ static u64 tag_word(Str text) {
 
 void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType second) { sema_report_types_as(s, tok, DiagSeverity::Error, code, first, second); }
 
-void sema_report_types_as(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, QualType first, QualType second) {
-    if (s->report_muted != 0 || (s->warnings_only != 0 && severity == DiagSeverity::Error)) return;
+Str sema_type_pair(Sema* s, QualType first, QualType second, Str between) {
     char text[512];  // plain-data-ok: filled up to `length`
     u32 length = 0;
     const auto add = [&](Str part) {
@@ -996,12 +995,18 @@ void sema_report_types_as(Sema* s, u32 tok, DiagSeverity severity, DiagCode code
         }
         // (Of a very long name the start.)
         const u64 shown = name.len < 200 ? name.len : 200;
-        if (length != 0) add(code == DiagCode::InvalidOperands ? str_lit(" and ") : str_lit(" to "));
+        if (length != 0) add(between);
         add(str_lit("'"));
         add({name.data, shown});
         add(shown < name.len ? str_lit("...'") : str_lit("'"));
     }
-    sema_report_more(s, tok, severity, code, 0, Str{text, length});
+    return push_str(&s->arena, Str{text, length});
+}
+
+void sema_report_types_as(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, QualType first, QualType second) {
+    if (s->report_muted != 0 || (s->warnings_only != 0 && severity == DiagSeverity::Error)) return;
+    const Str text = sema_type_pair(s, first, second, code == DiagCode::InvalidOperands ? str_lit(" and ") : str_lit(" to "));
+    sema_report_more(s, tok, severity, code, 0, text);
 }
 
 void instance_too_deep(Sema* s, u32 decl) {
@@ -1272,6 +1277,12 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ResultNotDeducedYet: return "this function's 'auto' result is used before a definition that says what it is";
         case DiagCode::AmbiguousCall: return "more than one function of this name fits these arguments equally well";
         case DiagCode::StaticFunctionInBlock: return "a function declared in a block cannot be static";
+        case DiagCode::NeedsCompareHeader: return "a defaulted operator<=> needs std::strong_ordering: include <compare>";
+        case DiagCode::SpaceshipSigns: return "'<=>' of a signed and an unsigned number: convert one of them";
+        case DiagCode::ComparisonNotFriend: return "a defaulted comparison has to be a member or a friend of the class";
+        case DiagCode::PlaceholderConstraint: return "the type deduced for this 'auto' does not satisfy its concept";
+        case DiagCode::FriendDefaultArgument: return "a friend declaration with a default argument has to define the function";
+        case DiagCode::ClassForEllipsis: return "an object of a class with its own copy constructor or destructor cannot be given to \"...\"";
         case DiagCode::NoMatchingConstructor: return "no constructor of this class can take these arguments";
         case DiagCode::MemberOfNonClass: return "a member is named of something that is not a class, or through the wrong one of '.' and '->'";
         case DiagCode::NotDeletable: return "what is deleted is not a pointer";
@@ -1446,6 +1457,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::CharSubscript: return "an array index of type char, which may be negative";
         case DiagCode::BoolNegatedBitwise: return "\"~\" of a bool is never false; \"!\" was likely meant";
         case DiagCode::DeleteIncomplete: return "delete of a pointer to void or to a class that is not defined";
+        case DiagCode::GenericTwice: return "_Generic has two associations with compatible types";
+        case DiagCode::GenericNone: return "_Generic has no association for the type of its controlling expression";
+        case DiagCode::BitIntWidth: return "a _BitInt has at least 1 bit, a signed one at least 2";
+        case DiagCode::Cxx26Removed: return "C++26 no longer allows an operator on enumerations of two types, on an enumeration and a floating-point number, or comparing two arrays";
         case DiagCode::SelfMove: return "a variable moved into itself";
         case DiagCode::EmptyBody: return "a \";\" alone as the body of an \"if\", \"switch\" or loop";
         case DiagCode::DanglingElse: return "an else that can be read as belonging to either of two ifs";
@@ -1612,6 +1627,7 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::TemplateParamsDiffer: return "the template parameters differ from those of an earlier declaration";
         case DiagCode::FloatingTemplateParameter: return "a non-type template parameter cannot be of a floating type before C++20";
         case DiagCode::TemplateParameterIncomplete: return "a non-type template parameter cannot be of void or of a class that is never defined";
+        case DiagCode::ConstructorNamed: return "\"C::C\" names the constructor, which cannot be called: write \"C(...)\"";
         case DiagCode::InterfaceBase: return "an __interface cannot inherit from this class";
         case DiagCode::TemplateArgumentsNeeded: return "a class template is named without its template arguments, where nothing deduces them";
         case DiagCode::TemplateKindRedeclared: return "a class and a class template cannot share one name";
@@ -1627,6 +1643,8 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::GuideForm: return "a deduction guide is declared once, with its template, and every template parameter of it must be deducible";
         case DiagCode::PartialSpecializesNothing: return "this partial specialization takes the template's own arguments, and specializes nothing";
         case DiagCode::RequiresClauseDiffers: return "the requires clause differs from that of an earlier declaration of the template";
+        case DiagCode::RequiresClauseVirtual: return "a virtual function cannot have a requires clause";
+        case DiagCode::RequiresClauseNotTemplated: return "a function that is no template and in none cannot have a requires clause";
         case DiagCode::MemberTypeNotFormed: return "the template's argument makes no type of this member: a pointer to a reference, or a reference, array or object of void";
         case DiagCode::FieldOfFunctionType: return "a data member cannot have the type of a function";
         case DiagCode::UsingNotAType: return "'typename' is written for a member that is no type";
@@ -1771,6 +1789,7 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::NotAnLvalue: return "the operator needs an lvalue that can be changed: a value or an array is none";
         case DiagCode::StaticAssertFailed: return "a static_assert condition is false";
         case DiagCode::NegativeArraySize: return "an array is declared with a negative size";
+        case DiagCode::ArraySizeNotInteger: return "the size of an array is not a whole number";
         case DiagCode::AbstractClassObject: return "an object of an abstract class is made";
         case DiagCode::DeletedFunction: return "the function called is deleted";
         case DiagCode::NotCallable: return "a value that is not a function is called";
@@ -1900,6 +1919,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->generic_call_asked.init(&s->arena);
     s->generic_call_index.init(&s->arena, 1 << 4);
     s->body_inst_index.init(&s->arena, 1 << 8);
+    s->made_by_compiler.init(&s->arena, 1 << 4);
     s->body_inst_next.init(&s->arena, 64);
     s->outside_templates.init(&s->arena);
     s->operator_usings.init(&s->arena);

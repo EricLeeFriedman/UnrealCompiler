@@ -2325,7 +2325,11 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
     }
     u32 inst = function_template_inst(s, decl, 0, args, arg_count);
     Why inner = Why::None;
-    if (!eval_constraint(s, init, Env{inst, decl}, out, &inner, 0)) return fail(e, inner == Why::None ? Why::Constraint : inner);
+    if (s->concept_depth == 256) return fail(e, Why::Cycle);
+    ++s->concept_depth;
+    const bool told = eval_constraint(s, init, Env{inst, decl}, out, &inner, 0);
+    --s->concept_depth;
+    if (!told) return fail(e, inner == Why::None ? Why::Constraint : inner);
     return true;
 }
 
@@ -13990,6 +13994,38 @@ u32 generic_association(Sema* s, u32 node, QualType control, Env env) {
         a = p->nodes.data[value].next;
     }
     return fallback;
+}
+
+// "_Generic(x, T: a, int: b, int: c)" and "_Generic(x, long: a)" of an int: two associations of one type, and none for it.
+void report_generic(Sema* s, u32 node, QualType control, Env env) {
+    const Parser* p = s->p;
+    const u32 first = p->nodes.data[node].first;
+    constexpr u32 kMost = 32;
+    QualType seen[kMost] = {};
+    u32 count = 0;
+    bool fallback = false;
+    bool matched = false;
+    for (u32 a = p->nodes.data[first].next; a != 0;) {
+        const Node& association = p->nodes.data[a];
+        const u32 value = association.next;
+        if (value == 0) return;
+        if (association.kind == NodeKind::None) {
+            fallback = true;
+        } else if (association.kind == NodeKind::Type) {
+            const QualType type = read_type_id(s, association.tok, association.extra, env);
+            if (type == 0 || is_unresolved(s, type)) return;
+            for (u32 i = 0; i < count; ++i) {
+                if (types_compatible(s, seen[i], canonical(s, type), 0)) {
+                    sema_report(s, association.tok, DiagSeverity::Error, DiagCode::GenericTwice);
+                    return;
+                }
+            }
+            if (count < kMost) seen[count++] = canonical(s, type);
+            matched = matched || types_compatible(s, canonical(s, control), canonical(s, type), 0);
+        }
+        a = p->nodes.data[value].next;
+    }
+    if (!fallback && !matched) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::GenericNone);
 }
 
 u32 chosen_operand(Sema* s, u32 node, Env env) {

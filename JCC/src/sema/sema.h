@@ -789,6 +789,10 @@ enum class DiagCode : u16 {
     CharSubscript,
     BoolNegatedBitwise,
     DeleteIncomplete,
+    Cxx26Removed,
+    GenericTwice,
+    GenericNone,
+    BitIntWidth,
     OperatorAsParameterName,
     NonStaticMemberTemplate,
     ThreadLocalNotGlobal,
@@ -845,6 +849,7 @@ enum class DiagCode : u16 {
     AssignToConst,
     NotAnLvalue,
     NegativeArraySize,
+    ArraySizeNotInteger,
     ClassRedefined,
     UnionMembersInitialized,
     MemberInitializedTwice,
@@ -857,6 +862,7 @@ enum class DiagCode : u16 {
     TemplateParamsDiffer,
     FloatingTemplateParameter,
     TemplateParameterIncomplete,
+    ConstructorNamed,
     InterfaceBase,
     TemplateKindRedeclared,
     TemplateArgumentsNeeded,
@@ -873,6 +879,8 @@ enum class DiagCode : u16 {
     GuideForm,
     PartialSpecializesNothing,
     RequiresClauseDiffers,
+    RequiresClauseVirtual,
+    RequiresClauseNotTemplated,
     StaticInAnonymousUnion,
     UsingNotAType,
     FieldOfFunctionType,
@@ -1033,6 +1041,12 @@ enum class DiagCode : u16 {
     ArrayTooLarge,
     CStorageAtFileScope,
     CAtomicType,
+    ClassForEllipsis,  // "printf(s)" of a class with its own copy constructor or destructor
+    NeedsCompareHeader,  // a defaulted "auto operator<=>" without std::strong_ordering declared
+    SpaceshipSigns,      // "i <=> u" of a signed and an unsigned number
+    ComparisonNotFriend, // a defaulted comparison that is no member and no friend
+    FriendDefaultArgument,
+    PlaceholderConstraint,  // "std::integral auto x = 1.5;"
     Count,
 };
 struct SemaDiag {
@@ -1046,6 +1060,7 @@ struct SemaDiag {
     u32 considered[4];     // NoMatchingFunction: the names of the functions that were considered, 0 where no more
     u32 considered_why[4]; // and why each was refused: CandidateRefused | the number in it << 4 | the number given << 16
     UnmetText unmet[4];    // and of a template whose constraint was not met, the part that is false (of a class template: the first)
+    Str unfit[4];          // and of an argument that does not convert: "'A' to 'B'"
 };
 UC_ASSERT_PLAIN_DATA(SemaDiag);
 constexpr u32 kMaxDiags = 256;  // errors, and as many warnings
@@ -1256,6 +1271,7 @@ struct Sema {
     HashMap<u64, u32> members_outside;
     bool members_outside_gathered;
     HashMap<u64, u32> static_definitions_typed;  // (definition and instance) whose initialization has been judged
+    u32 in_default;                     // not 0 while a default argument or member initializer is typed: what it converts through is read where it is used
     u32 returns_asked;                  // not 0 while a body is typed only to know what its function returns (deduced_return): what it calls is
                                         //   not used by that, as debug information asks of functions that nothing calls
     u32 in_pattern;                     // not 0 while a template's own body, or a generic lambda's, is read: it uses only what must be instantiated to
@@ -1330,6 +1346,7 @@ struct Sema {
                                         //   is asked about.
     HashMap<u64, u32> body_inst_index;  // a hash of a function and its instance's arguments to the latest of
                                         // body_insts with that hash, + 1
+    HashMap<u64, u32> made_by_compiler;  // want_made: the classes whose constructor of the compiler's was asked about
     Array<u32> body_inst_next;          // for each of body_insts, the one before it with the same hash, + 1
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
     HashMap<u64, u32> overload_index;   // a scope << 32 | a name to its functions in overload_list, + 1, for
@@ -1390,6 +1407,7 @@ struct Sema {
     bool deducing_copy;
     u32 deducing_depth;                 // how many such are being worked out, one inside another
                                         //   whole, as for a call in a template's instance
+    u32 concept_depth;                  // concepts being asked about, each by the one before (one that needs itself never ends)
     bool list_whole;                    // braces being given whole, as one list, to a class's constructors
                                         //   (list_template_constructor): not again inside that
     bool clause_untold;                 // the last deduce_call answered "not told" because of the template's constraints
@@ -1530,6 +1548,8 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code);
 void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u32 note, Str detail);
 // An error whose text ends in the types it is about: what is converted and to what, or the operands of an operator. `second`
 // may be 0.
+// "'A' to 'B'" of two types as diagnostics write them, `between` between them; `second` may be 0. Kept in the arena.
+Str sema_type_pair(Sema* s, QualType first, QualType second, Str between);
 void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType second);
 // The same of a warning.
 void sema_report_types_as(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, QualType first, QualType second);

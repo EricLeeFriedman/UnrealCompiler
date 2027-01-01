@@ -12996,6 +12996,26 @@ static void pointer_through_cast(Emit* e, u32 node, QualType type, Str address) 
     e->m->under_aligned.put(address_key(e, address), known);
 }
 
+// The closure type F where `node` is "&decltype(f)::operator()", the address of a lambda's function; else 0.
+static QualType operator_address_of_closure(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Node& amp = s->p->nodes.data[node];
+    if (amp.kind != NodeKind::Unary || static_cast<Tok>(amp.op) != Tok::Amp) return 0;
+    const Node& name = s->p->nodes.data[amp.first];
+    if (name.kind != NodeKind::Name || name.ref != 0 || name.extra == 0 || name.tok < name.extra + 2 || !tok_is(s, name.tok - 1, Tok::ColonColon) ||
+        operator_function_name(s, name.tok) != kNameOperatorCall) {
+        return 0;
+    }
+    QualType qualifier = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, name.extra, name.tok - 1, e->typer.env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0 || is_unresolved(s, qualifier) ||
+        canonical_type(s, qualifier).kind != TypeKind::Closure) {
+        return 0;
+    }
+    return canonical(s, qualifier) & ~kQualMask;
+}
+
 Val unary_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -13065,6 +13085,10 @@ Val unary_expr(Emit* e, u32 node) {
                     Val member = member_pointer_value(e, node, whole.type);
                     member.is_lvalue = false;
                     return member;
+                }
+                // (A "static" lambda's function is a plain one.)
+                if (whole.type != 0 && canonical_type(e->s, whole.type).kind == TypeKind::Pointer) {
+                    if (const QualType closure = operator_address_of_closure(e, node); closure != 0) return closure_pointer(e, 0, whole.type, closure);
                 }
             }
             u32 outer_place = e->place_of;
@@ -24776,20 +24800,8 @@ Val cast_expr(Emit* e, u32 node) {
         // the instance the type chooses, a plain function.
         u32 inner = operand_node;
         while (inner != 0 && s->p->nodes.data[inner].kind == NodeKind::Paren) inner = s->p->nodes.data[inner].first;
-        const Node& amp = s->p->nodes.data[inner];
-        if (inner != 0 && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && amp.kind == NodeKind::Unary && static_cast<Tok>(amp.op) == Tok::Amp &&
-            canonical_type(s, typed.type).kind == TypeKind::Pointer) {
-            const Node& name = s->p->nodes.data[amp.first];
-            if (name.kind == NodeKind::Name && name.ref == 0 && name.extra != 0 && name.tok >= name.extra + 2 && tok_is(s, name.tok - 1, Tok::ColonColon) &&
-                operator_function_name(s, name.tok) == kNameOperatorCall) {
-                QualType qualifier = 0;
-                bool is_namespace = false;
-                Why why = Why::None;
-                if (read_qualifier(s, name.extra, name.tok - 1, e->typer.env, &qualifier, &is_namespace, &why) && !is_namespace && qualifier != 0 &&
-                    !is_unresolved(s, qualifier) && canonical_type(s, qualifier).kind == TypeKind::Closure) {
-                    return closure_pointer(e, 0, typed.type, canonical(s, qualifier) & ~kQualMask);
-                }
-            }
+        if (inner != 0 && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && canonical_type(s, typed.type).kind == TypeKind::Pointer) {
+            if (const QualType closure = operator_address_of_closure(e, inner); closure != 0) return closure_pointer(e, 0, typed.type, closure);
         }
     }
     {
@@ -26369,7 +26381,7 @@ static Val expr_here(Emit* e, u32 node) {
                 if (operand != 0 && !packed && p->nodes.data[operand].kind == NodeKind::InitList) {
                     const Node& list = p->nodes.data[operand];
                     if (scalar.kind == kVector && p->nodes.data[operand].next == 0 && lists_elements(e, operand)) return vector_from_list(e, typed.type, operand);
-                    if (list.first != list.last || p->nodes.data[operand].next != 0) return fail(e, "a number made from a list of several");
+                    if ((list.first != 0 && list.first != list.last) || p->nodes.data[operand].next != 0) return fail(e, "a number made from a list of several");
                     operand = list.first;
                     // ("T{args...}" of no arguments: zero.)
                     PackUse none = {};
@@ -26521,10 +26533,18 @@ static Val expr_here(Emit* e, u32 node) {
             if (scalar.kind == kVector) return vector_from_list(e, typed.type, list);
             if (scalar.kind != kNone && scalar.kind != kVoid && !is_reference(s, typed.type)) {
                 const Node& items = p->nodes.data[list];
-                if (items.first == 0 || items.first != items.last) return fail(e, "a number made from a list of several");
-                Val value = rvalue(e, items.first);
-                if (e->why != nullptr) return Val{};
-                Val made = convert(e, value, typed.type & ~kQualMask, true);
+                if (items.first != 0 && items.first != items.last) return fail(e, "a number made from a list of several");
+                Val made = {};
+                if (items.first == 0) {
+                    // (C23's "(int){}": zero.)
+                    made.type = typed.type & ~kQualMask;
+                    made.scalar = scalar;
+                    made.text = zero_text(s, typed.type, scalar);
+                } else {
+                    Val value = rvalue(e, items.first);
+                    if (e->why != nullptr) return Val{};
+                    made = convert(e, value, typed.type & ~kQualMask, true);
+                }
                 if (typed.category != kLvalue || e->why != nullptr) return made;
                 // (C's is an object, whose address may be taken, "&(int){ 5 }".)
                 u64 size = 0;
@@ -28325,7 +28345,9 @@ void params_variable_bounds(Emit* e, const u32* params, u32 count) {
 void variable_array(Emit* e, u32 decl, QualType type) {
     Sema* s = e->s;
     const Type c = canonical_type(s, type);
-    if (s->p->decls.data[decl].init != 0) {
+    // (C23 lets one be "= {}", all zeros, and nothing else.)
+    const u32 init = s->p->decls.data[decl].init;
+    if (init != 0 && (s->p->nodes.data[init].kind != NodeKind::InitList || s->p->nodes.data[init].first != 0)) {
         fail(e, "a variable-length array with an initializer");
         return;
     }
@@ -28345,7 +28367,7 @@ void variable_array(Emit* e, u32 decl, QualType type) {
             return;
         }
     }
-    if (objects || !is_variable_array(s, type) || contains_variable_array(s, element)) {
+    if (objects || init != 0 || !is_variable_array(s, type) || contains_variable_array(s, element)) {
         // "double work[x][y][z]": every bound is evaluated here, outermost first, and the whole is one allocation of
         // bytes (a subscript steps by the size of one element, variable_bytes, from the bounds kept here).
         evaluate_bounds(e, type);
@@ -28367,6 +28389,10 @@ void variable_array(Emit* e, u32 decl, QualType type) {
         note_address(e, 'v', decl, Str{}, 0);
         e->m->uses_stacksave = true;
         push_stack_restore(e, saved);
+        if (init != 0) {
+            e->m->uses_memset = true;
+            putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 16 %%v%u, i8 0, i64 %.*s, i1 false)\n", decl, S(total));
+        }
         if (!objects) return;
         Str count = temp_name(e);
         putf(e->out, "  %.*s = udiv i64 %.*s, %llu\n", S(count), S(total), static_cast<unsigned long long>(one));

@@ -25449,6 +25449,8 @@ Expr fold_expr(Typer* t, u32 node, u32 depth) {
     if (!have && f.use.count == 0) {
         if (op == Tok::Comma) return prvalue(type_builtin(s, Builtin::Void));
         if (op == Tok::AmpAmp || op == Tok::PipePipe) return prvalue(truth_type(s));
+        // (Of any other operator there is no such expression, [expr.prim.fold]/3.)
+        if (t->judging) t->invalid = true;
         return unknown();
     }
     for (u32 i = 0; i < f.use.count; ++i) {
@@ -25484,6 +25486,24 @@ Expr fold_expr(Typer* t, u32 node, u32 depth) {
             made = lvalue(canonical(s, mc.a) | (object_quals & (kQualConst | kQualVolatile)));
             if (op == Tok::PeriodStar && operands[0].category != kLvalue) made.category = kXvalue;
             continue;
+        }
+        if (op == Tok::Equal && t->judging && kinds[0] == TypeKind::Record) {
+            // (By the operator= a class is given, as "a = b" has it.)
+            AssignmentTold told = AssignmentTold::Nothing;
+            const OverloadResult r = assignment_with_implicit(s, operands, true, &told);
+            if (r.kind == Overload::Chosen && r.implicit != kImplicitNone && r.value.type != 0) {
+                made = r.value;
+                continue;
+            }
+            const QualType self = canonical(s, operands[0].type) & ~kQualMask;
+            bool declares = false;
+            bool can_move = false;
+            bool templates = false;
+            if (told == AssignmentTold::Nothing && assignment_members(s, self, &declares, &can_move, &templates) && !declares && !templates &&
+                !class_uses_base_assignment(s, self)) {
+                made = lvalue(self);
+                continue;
+            }
         }
         u64 key = t->op_key;
         t->op_key = 0;
@@ -28432,6 +28452,51 @@ static int object_of_functions(Typer* t, QualType made, Form form, u32 first, u3
     return (form == Form::Braces ? braced_value_barred(t, made) : value_barred(t, made)) ? 0 : object_made(t, made, form, first, depth);
 }
 
+// Whether one of the initializers from `first` on is an expansion, "a...".
+static bool holds_expansion(const Parser* p, u32 first) {
+    for (u32 item = first; item != 0; item = p->nodes.data[item].next) {
+        if (p->nodes.data[item].kind == NodeKind::Pack) return true;
+    }
+    return false;
+}
+
+// Whether "T(as...)" and, `braces`, "T{as...}" make a `made` that is no class: a number, a pointer, an array, a reference or void, of as many
+// initializers as the expansions from node `first` on have elements. 1, 0, or -1 where that is not told.
+static int made_of_expansion(Typer* t, QualType made, u32 first, bool braces, u32 depth) {
+    Sema* s = t->s;
+    const int valid = list_items_valid(t, first, depth);
+    if (valid <= 0) return valid;
+    Given given = {};
+    if (!given_values(t, first, depth, &given)) return -1;
+    const Type c = canonical_type(s, made);
+    const bool nothing = c.kind == TypeKind::Builtin && c.builtin == Builtin::Void;
+    const bool reference = c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef;
+    if (c.kind == TypeKind::Function) return 0;
+    if (nothing) return given.count == 0 || (given.count == 1 && !braces) ? 1 : 0;
+    if (!reference) {
+        // (Of nothing or of several in parentheses clang makes no array. One value there is cast.)
+        if (!braces && c.kind == TypeKind::Array && given.count != 1) return 0;
+        if (braces || c.kind == TypeKind::Array || given.count != 1 || given.lists) return object_made(t, made, braces ? Form::Braces : Form::Parens, first, depth);
+        if (cast_by_unusable(t, given.values[0], made)) return 0;
+        return scalar_cast(t, given.values[0], made);
+    }
+    if (!braces) {
+        if (given.count != 1 || given.lists || temporary_barred(t, given.values[0], made)) return 0;
+        return cast_by_unusable(t, given.values[0], made, true) ? 0 : reference_cast(t, given.values[0], made, true);
+    }
+    // (In braces: bound to the one value that is of its type, or to an object made of them, which no plain "&" is.)
+    const QualType object = canonical(s, c.a);
+    const Type oc = canonical_type(s, object);
+    const bool temporary = c.kind == TypeKind::RValueRef || (object_qualifiers(s, c.a) & kQualMask) == kQualConst;
+    if (given.count == 1 && !given.lists) {
+        const Type fc = canonical_type(s, given.values[0].type);
+        const bool derived = oc.kind == TypeKind::Record && fc.kind == TypeKind::Record && class_reaches_base(s, fc.a, fc.d, oc.a, oc.d, false, 0);
+        if (oc.kind == TypeKind::Function || derived || similar_types(s, given.values[0].type, c.a)) return expr_converts(s, given.values[0], made);
+    }
+    if (!temporary || oc.kind == TypeKind::Function) return 0;
+    return braced_value_barred(t, object & ~kQualMask) ? 0 : object_made(t, object & ~kQualMask, Form::Braces, first, depth);
+}
+
 // Whether the operator at `node` takes its right operand, the name of several functions or templates ("out << std::endl"): 1, 0, or -1
 // where that is not told. -2: it is no such name.
 static int operator_of_functions_valid(Typer* t, u32 node, u32 depth) {
@@ -28575,6 +28640,89 @@ int expr_valid(Typer* t, u32 node, u32 depth) {
     }
 }
 
+// Whether "left = value" is valid: 1, 0, or -1 where that is not told. The value is no list.
+static int assignment_valid(Typer* t, const Expr& left, const Expr& value) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Type target = canonical_type(s, left.type);
+    if (target.kind == TypeKind::Record && value.type != 0 && !is_unresolved(s, value.type)) {
+        // To a class, as __is_assignable judges it: by the operator= it declares or is
+        // given. (To one that is no lvalue, "*it = v" of a proxy: as to an xvalue.)
+        QualType from = value.category == kPrvalue ? canonical(s, value.type) & ~kQualMask : type_reference(s, value.type, value.category == kXvalue);
+        // (Here also by what is private in the class, where the expression is in it or in a friend.)
+        const u32 user = t->function != 0 ? t->function : t->cls;
+        const Type given = canonical_type(s, value.type);
+        const bool inside = user != 0 && (class_may_use(s, Entity{target.a, target.d}, user) ||
+                                          (given.kind == TypeKind::Record && class_reaches_base(s, given.a, given.d, target.a, target.d, false, 0) && !base_hidden(t, given, target)));
+        if (inside) ++s->access_inside;
+        const int assignable = assignable_types(s, type_reference(s, left.type, left.category != kLvalue), from);
+        if (inside) --s->access_inside;
+        if (value.is_null || value.bit_width != 0) {
+            // (By its type alone a 0 is no null pointer, nor a bit-field a number of its width.)
+            const Expr operands[2] = {left, value};
+            const OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
+            if (r.kind == Overload::Chosen) return constructor_usable(s, r);
+        }
+        return assignable;
+    }
+    // (To a lambda that captures: its assignments are deleted, [expr.prim.lambda.closure]/13.)
+    if (target.kind == TypeKind::Closure && !lambda_captures_nothing(s, target.a)) return 0;
+    // (To a const object that is no class, none: "a = 1" of a "const int& a".)
+    if (left.type != 0 && modifies_const_scalar(t, left)) return 0;
+    // (To a number, a pointer or an enumeration that is no lvalue: none, "create<int>() = 1"
+    // of "int&& create()".)
+    // (To an array: never, as a whole.)
+    if (left.type != 0 && !is_unresolved(s, left.type) && target.kind == TypeKind::Array) return 0;
+    if (left.type != 0 && !is_unresolved(s, left.type) && left.category != kLvalue && !p->lang_c &&
+        (target.kind == TypeKind::Builtin || target.kind == TypeKind::Pointer || target.kind == TypeKind::MemberPointer ||
+         target.kind == TypeKind::Enum)) {
+        return 0;
+    }
+    if (target.kind == TypeKind::Record || left.category != kLvalue || (canonical(s, left.type) & kQualConst)) return -1;
+    if (value.type == 0) return -1;
+    if ((target.kind == TypeKind::Pointer || target.kind == TypeKind::MemberPointer) && takes_barred_base(t, value, left.type, false))
+        return 0;
+    if (target.kind == TypeKind::Builtin && !is_unresolved(s, value.type) && converts_by_several(s, value, canonical(s, left.type) & ~kQualMask)) return 0;
+    if (!is_unresolved(s, value.type) && canonical_type(s, value.type).kind == TypeKind::Record &&
+        made_by_unusable(t, value, canonical(s, left.type) & ~kQualMask))
+        return 0;
+    return expr_converts(s, value, canonical(s, left.type) & ~kQualMask);
+}
+
+// Whether "(ts op ...)" is valid: 1, 0, or -1. Each element is, and each step's operator takes its operands. Of no element only "&&", "||"
+// and "," are.
+static int fold_valid(Typer* t, u32 node, u32 depth) {
+    Sema* s = t->s;
+    FoldUse f = {};
+    if (!body_fold_use(t, node, &f)) return type_expr(t, node, 0).type != 0 && !t->invalid ? 1 : t->invalid ? 0 : -1;
+    int all = f.first != 0 ? alone_valid(t, f.first, depth + 1) : 1;
+    for (u32 k = 0; k < f.use.count && all != 0; ++k) {
+        const u32 before = body_pack_begin(t, f.use, k);
+        const int one = alone_valid(t, f.pattern, depth + 1);
+        body_pack_end(t, f.use, before);
+        if (one <= 0) all = one;
+    }
+    if (all <= 0) return all;
+    if (static_cast<Tok>(s->p->nodes.data[node].op) == Tok::Equal) {
+        Expr made = f.first != 0 ? type_expr(t, f.first, 0) : Expr{};
+        for (u32 k = 0; k < f.use.count; ++k) {
+            const u32 before = body_pack_begin(t, f.use, f.left ? k : f.use.count - 1 - k);
+            const Expr one = type_expr(t, f.pattern, 0);
+            body_pack_end(t, f.use, before);
+            if (one.type == 0) return -1;
+            if (made.type != 0) {
+                const int valid = assignment_valid(t, f.left ? made : one, f.left ? one : made);
+                if (valid <= 0) return valid;
+            }
+            // (Of more steps with a class, what each operator= returns is for the typer to follow.)
+            if (made.type != 0 && canonical_type(s, (f.left ? made : one).type).kind == TypeKind::Record) break;
+            made = made.type != 0 && f.left ? made : one;
+        }
+    }
+    const Expr e = type_expr(t, node, 0);
+    return t->invalid ? 0 : e.type != 0 ? 1 : -1;
+}
+
 static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -28626,9 +28774,7 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
         }
         case NodeKind::Fold: {
             // "(ts + ...)": as typing it finds, each step's operator looked for with its operands.
-            const Expr e = type_expr(t, node, 0);
-            if (t->invalid) return 0;
-            return e.type != 0 ? 1 : -1;
+            return fold_valid(t, node, depth);
         }
         case NodeKind::Pack: {
             // "pattern...": the pattern for each element of its packs.
@@ -28846,52 +28992,9 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
             if (n.kind == NodeKind::Assign && static_cast<Tok>(n.op) == Tok::Equal) {
                 // "x = value": to a class, its operator= is not judged; to anything else, the
                 // value must convert.
-                const Type target = canonical_type(s, left.type);
                 const u32 right_node = p->nodes.data[n.first].next;
                 if (p->nodes.data[right_node].kind == NodeKind::InitList) return list_assignment_valid(t, left, right_node, depth);
-                Expr value = type_expr(t, right_node, 0);
-                if (target.kind == TypeKind::Record && value.type != 0 && !is_unresolved(s, value.type)) {
-                    // To a class, as __is_assignable judges it: by the operator= it declares or is
-                    // given. (To one that is no lvalue, "*it = v" of a proxy: as to an xvalue.)
-                    QualType from = value.category == kPrvalue ? canonical(s, value.type) & ~kQualMask : type_reference(s, value.type, value.category == kXvalue);
-                    // (Here also by what is private in the class, where the expression is in it or in a friend.)
-                    const u32 user = t->function != 0 ? t->function : t->cls;
-                    const Type given = canonical_type(s, value.type);
-                    const bool inside = user != 0 && (class_may_use(s, Entity{target.a, target.d}, user) ||
-                                                      (given.kind == TypeKind::Record && class_reaches_base(s, given.a, given.d, target.a, target.d, false, 0) && !base_hidden(t, given, target)));
-                    if (inside) ++s->access_inside;
-                    const int assignable = assignable_types(s, type_reference(s, left.type, left.category != kLvalue), from);
-                    if (inside) --s->access_inside;
-                    if (value.is_null || value.bit_width != 0) {
-                        // (By its type alone a 0 is no null pointer, nor a bit-field a number of its width.)
-                        const Expr operands[2] = {left, value};
-                        const OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
-                        if (r.kind == Overload::Chosen) return constructor_usable(s, r);
-                    }
-                    return assignable;
-                }
-                // (To a lambda that captures: its assignments are deleted, [expr.prim.lambda.closure]/13.)
-                if (target.kind == TypeKind::Closure && !lambda_captures_nothing(s, target.a)) return 0;
-                // (To a const object that is no class, none: "a = 1" of a "const int& a".)
-                if (left.type != 0 && modifies_const_scalar(t, left)) return 0;
-                // (To a number, a pointer or an enumeration that is no lvalue: none, "create<int>() = 1"
-                // of "int&& create()".)
-                // (To an array: never, as a whole.)
-                if (left.type != 0 && !is_unresolved(s, left.type) && target.kind == TypeKind::Array) return 0;
-                if (left.type != 0 && !is_unresolved(s, left.type) && left.category != kLvalue && !p->lang_c &&
-                    (target.kind == TypeKind::Builtin || target.kind == TypeKind::Pointer || target.kind == TypeKind::MemberPointer ||
-                     target.kind == TypeKind::Enum)) {
-                    return 0;
-                }
-                if (target.kind == TypeKind::Record || left.category != kLvalue || (canonical(s, left.type) & kQualConst)) return -1;
-                if (value.type == 0) return -1;
-                if ((target.kind == TypeKind::Pointer || target.kind == TypeKind::MemberPointer) && takes_barred_base(t, value, left.type, false))
-                    return 0;
-                if (target.kind == TypeKind::Builtin && !is_unresolved(s, value.type) && converts_by_several(s, value, canonical(s, left.type) & ~kQualMask)) return 0;
-                if (!is_unresolved(s, value.type) && canonical_type(s, value.type).kind == TypeKind::Record &&
-                    made_by_unusable(t, value, canonical(s, left.type) & ~kQualMask))
-                    return 0;
-                return expr_converts(s, value, canonical(s, left.type) & ~kQualMask);
+                return assignment_valid(t, left, type_expr(t, right_node, 0));
             }
             Expr e = type_expr(t, node, 0);
             if (t->invalid) return 0;
@@ -29192,6 +29295,7 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
             QualType target = node_type(t, n.first);
             if (target == 0 && t->invalid) return 0;
             if (n.kind == NodeKind::CStyleCast && target != 0 && from.type != 0 && !is_unresolved(s, target) && !is_unresolved(s, from.type)) {
+                if (!p->lang_c && canonical_type(s, target).kind == TypeKind::Record && is_void_value(s, from.type)) return 0;
                 // (Any pointer to a function is made of any other.)
                 const Type to = canonical_type(s, target);
                 const Type given = canonical_type(s, decayed(s, from));
@@ -29333,6 +29437,15 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                     const u32 only = listed ? p->nodes.data[operand].first : operand;
                     const int picked = only != 0 && p->nodes.data[only].next == 0 ? functions_convert(t, only, target, !listed) : -1;
                     if (picked >= 0) return picked;
+                }
+                if (target != 0 && !is_unresolved(s, target) && !p->lang_c && operand != 0) {
+                    const TypeKind kind = canonical_type(s, target).kind;
+                    const Node& value = p->nodes.data[operand];
+                    const bool one_list = value.kind == NodeKind::InitList && value.next == 0;
+                    const bool inside = one_list && tok_is(s, value.tok - 1, Tok::LParen);  // "T({as...})"
+                    if (kind != TypeKind::Record && kind != TypeKind::Closure && inside) return 0;
+                    if (kind != TypeKind::Record && kind != TypeKind::Closure && holds_expansion(p, one_list ? value.first : operand))
+                        return made_of_expansion(t, target, one_list ? value.first : operand, one_list, depth);
                 }
                 // (One argument that is a pack, "T(as...)", is as many as its elements: a
                 // constructor call, not a cast.)
@@ -33341,7 +33454,9 @@ int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
         }
     }
     ++s->unevaluated;
+    ++s->judged_operands;
     int holds = alone_valid(&t, node, 0);
+    --s->judged_operands;
     if (holds == 1) {
         Expr e = type_expr(&t, node, 0);
         if (e.type == 0 || is_unresolved(s, e.type)) {
@@ -33365,9 +33480,13 @@ int body_requires(Typer* t, u32 node) {
         const Node r = p->nodes.data[child];
         if (r.kind != NodeKind::Requirement) return -1;
         int holds = -1;
+        const u32 outer_requirement = s->requirement;
+        s->requirement = r.tok;
         if (r.op == 1) {
             // "typename T::X;"
-            QualType type = read_type_id(s, r.tok, r.extra, t->env);
+            ++s->judged_operands;
+            const QualType type = read_type_id(s, r.tok, r.extra, t->env);
+            --s->judged_operands;
             holds = type == 0 ? -1 : !is_unresolved(s, type) ? 1 : unresolved_why(s, type) == Why::Substitution ? 0 : -1;
         } else if ((r.op == 0 || (r.op == 2 && r.ref == 0)) && r.first != 0) {
             // An expression, or "{ e }" with no type constraint: whether it is well-formed in the
@@ -33379,7 +33498,10 @@ int body_requires(Typer* t, u32 node) {
             ++s->unevaluated;
             // ("__if_exists (T::x)" asks only for the member, whatever it is.)
             const bool named = (r.reserved & kRequirementNamed) && qualified_member(&judge, p->nodes.data[r.first]) != 0;
+            // (A "decltype" in a type it names is judged by the rules for calls too, "X<decltype(T(args...))>{}".)
+            ++s->judged_operands;
             holds = named ? 1 : alone_valid(&judge, r.first, 0);
+            --s->judged_operands;
             if (holds == 1 && !named) {
                 const Expr made = type_expr(&judge, r.first, 0);
                 if (made.type == 0 && judge.invalid) holds = 0;
@@ -33394,6 +33516,7 @@ int body_requires(Typer* t, u32 node) {
             // "requires C<decltype(t.g())>;": a constraint, false where substituting into it fails.
             holds = nested_requirement_holds(s, r.first, t->env);
         }
+        s->requirement = outer_requirement;
         if (holds == 0) return 0;
         if (holds < 0) all = -1;
     }

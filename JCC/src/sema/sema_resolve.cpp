@@ -2644,6 +2644,31 @@ static bool no_element(const Sema* s, QualType type, bool element) {
     return t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef || (t.kind == TypeKind::Builtin && t.builtin == Builtin::Void) || (element && t.kind == TypeKind::Function);
 }
 
+// Whether the bound in the brackets at `open` stands where a type that cannot be formed is an answer and no error: in the requirement being
+// judged, or, naming a parameter of its template, in the declaration of the function template that is weighed for a call, outside its body.
+static bool in_immediate_context(Sema* s, u32 open, u32 close, Env env) {
+    const Parser* p = s->p;
+    if (s->requirement != 0 && open > s->requirement) {
+        u32 at = s->requirement;
+        while (at < open && !tok_is(s, at, Tok::Semi)) ++at;
+        if (at == open) return true;
+    }
+    if (s->deducing == 0 || env.inst == 0 || env.of == 0) return false;
+    const Decl& d = p->decls.data[env.of];
+    const u32 tmpl = d.kind == DeclKind::FunctionTemplate ? env.of : d.parent;
+    if (tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::FunctionTemplate) return false;
+    if (d.kind == DeclKind::Function && d.init != 0 && open >= p->nodes.data[d.init].tok) return false;
+    u32 params[32];  // plain-data-ok: template_params fills `count`
+    const u32 count = template_params(s, tmpl, params, 32);
+    for (u32 at = open; at < close; ++at) {
+        if (!tok_is(s, at, Tok::Identifier)) continue;
+        for (u32 i = 0; i < count && i < 32; ++i) {
+            if (p->decls.data[params[i]].name == tok_at(s, at).ident) return true;
+        }
+    }
+    return false;
+}
+
 QualType read_declarator(Reader* r, QualType base, bool* has_name) {
     Sema* s = r->s;
     // Pointer operators, applied in order.
@@ -2915,6 +2940,11 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
             }
             // (An unsigned bound past what an address space holds, "T[sizeof(T) - 5]": too large, as a negative one is.)
             if (v.is_unsigned && v.bits >= (u64{1} << 62) && !s->p->lang_c) {
+                base = type_unresolved(s, Why::Substitution, one.open);
+                continue;
+            }
+            // (None of no elements either where a template's arguments are tried: MSVC's extension is no answer there.)
+            if (v.bits == 0 && !s->p->lang_c && !number_expression(s, *node) && in_immediate_context(s, one.open, one.close, r->env)) {
                 base = type_unresolved(s, Why::Substitution, one.open);
                 continue;
             }

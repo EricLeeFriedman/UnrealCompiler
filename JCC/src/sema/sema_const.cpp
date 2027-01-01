@@ -2352,7 +2352,9 @@ int requirement_holds(Eval* e, const Node& r) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (r.op == 1) {
-        QualType type = read_type_id(s, r.tok, r.extra, e->env);
+        ++s->judged_operands;
+        const QualType type = read_type_id(s, r.tok, r.extra, e->env);
+        --s->judged_operands;
         if (type == 0) return fail(e, Why::Constraint) ? 1 : -1;
         if (!is_unresolved(s, type)) return 1;
         Why why = unresolved_why(s, type);
@@ -19942,7 +19944,10 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
                 const Node r = s->p->nodes.data[child];
                 if (r.kind != NodeKind::Requirement) return fail(e, Why::Constraint);
+                const u32 outer_requirement = s->requirement;
+                s->requirement = r.tok;
                 int holds = requirement_holds(e, r);
+                s->requirement = outer_requirement;
                 if (holds == 0) {
                     *out = make_value(0, 32, false);
                     out->type = type_builtin(s, Builtin::Bool);

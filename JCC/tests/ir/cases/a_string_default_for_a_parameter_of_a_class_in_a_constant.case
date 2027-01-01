@@ -1,0 +1,5 @@
+struct S { const char* p; constexpr S(const char* s) : p(s) {} constexpr int size() const { return p[0]; } };
+constexpr S Value(S s = "help") { return s; }
+template <int N> struct F { char v[N]; };
+struct H { static constexpr S V(S s = "abc") { return s; } };
+int run() { F<Value().size()> d{}; constexpr int n = H::V().size(); return sizeof(d) * 1000 + n; }

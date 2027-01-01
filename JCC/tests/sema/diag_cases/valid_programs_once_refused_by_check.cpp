@@ -1,0 +1,19 @@
+// Each of these is valid; --check once refused them.
+namespace inherited_into_a_constant {
+struct R { const void* p = 0; };
+struct B { int v; constexpr B(R* r, int v) : v(v) { r->p = this; } };
+struct D : B { using B::B; int w = v + 1; };
+struct E { R r; int k = 2; D d{&r, 5}; };
+constexpr E e;
+}
+namespace cast_past_a_deleted_constructor {
+struct E { int a; };
+struct C { int z; template <class U> C(U) = delete; C(const C&) = default; };
+using R = C&&;
+int run() { E e{5}; R called = R(e); return called.z; }
+}
+namespace predefined_name_as_an_argument {
+template <class T> struct holder;
+template <unsigned long long N> struct holder<const char[N]> { static const int size = N; };
+int by_value() { return holder<decltype(__func__)>::size; }
+}

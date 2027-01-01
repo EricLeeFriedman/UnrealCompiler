@@ -1569,7 +1569,7 @@ static Answer constexpr_end(Sema* s, Entity cls, u32 depth) {
 }
 
 // Whether class `cls` declares a constructor that is written constexpr and is no copy or move.
-static Answer constexpr_constructor(Sema* s, Entity cls) {
+static Answer constexpr_constructor(Sema* s, Entity cls, u32 depth = 0) {
     const Parser* p = s->p;
     u32 def = 0;
     u32 env = 0;
@@ -1598,6 +1598,14 @@ static Answer constexpr_constructor(Sema* s, Entity cls) {
         const Type first = canonical_type(s, s->type_lists.data[ft.b]);
         const Type target = first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef ? canonical_type(s, first.a) : Type{};
         if (target.kind != TypeKind::Record || target.a != cls.decl || target.d != cls.inst) return Answer::Yes;
+    }
+    // (One it inherits, "using B::B;", is constexpr where the base's is.)
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (class_inherits_constructors(s, def) && class_bases(s, def, env, &bases, &base_count, &why)) {
+        for (u32 i = 0; i < base_count; ++i) {
+            if (bases[i].decl != 0 && depth < kClassDepth && constexpr_constructor(s, Entity{bases[i].decl, bases[i].inst}, depth + 1) == Answer::Yes) return Answer::Yes;
+        }
     }
     return Answer::No;
 }

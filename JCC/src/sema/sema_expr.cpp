@@ -34059,7 +34059,7 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         // "decltype(__func__)" (and "__FUNCTION__"): the predefined variable's own type, an array of
         // const char, not a reference to it as an expression that is an lvalue has.
         const Node& named = p->nodes.data[*kept];
-        if (named.kind == NodeKind::String && fn != 0 && named.extra == named.tok + 1 && kw_at(s, named.tok) == Kw::func_name) {
+        if (named.kind == NodeKind::String && named.extra == named.tok + 1 && kw_at(s, named.tok) == Kw::func_name) {
             Typer t = {};
             t.s = s;
             t.env = env;
@@ -36159,6 +36159,9 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         r = constructor_for(t, type, node, false, 0);
     }
     if (read_as && r.surely_none) return Str{};
+    // (Nor where the one that would make it is deleted: x is read as a T there too.)
+    const DeclSyntax* taken = read_as && r.kind == Overload::Chosen && r.decl != 0 ? syntax_or_null(s, r.decl) : nullptr;
+    if (taken != nullptr && (taken->extra & kSyntaxDeleted)) return Str{};
     // (Not "new T[2]{a, b}", whose braces are the elements'.)
     if (!elements) report_no_constructor(s, t, n.tok, r);
     if (r.kind == Overload::None) return Str{};

@@ -15133,6 +15133,23 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
                 ++argc;
                 continue;
             }
+            // One of several functions, with the type written in the call, "overload<int(int)>(one)": the one of that type.
+            if (argc == 0 && p->nodes.data[arg].next == 0 && tok_is(s, callee.tok + 1, Tok::Less)) {
+                Temp given_temp = temp_begin(&s->scratch);
+                Array<TArg> given = {};
+                given.init(&s->scratch, 4);
+                Why unread = Why::None;
+                const bool one_type = read_template_args(s, callee.tok + 1, e->env, &given, &unread) && given.count == 1 &&
+                                      given.data[0].kind == ArgKind::Type && !arg_is_dependent(s, given.data[0]) &&
+                                      function_of_type(e, arg, canonical(s, given.data[0].type), &args[argc]);
+                temp_end(given_temp);
+                if (one_type) {
+                    e->why = Why::None;
+                    e->never = never;
+                    ++argc;
+                    continue;
+                }
+            }
             if (takes_value(e, call_node, argc)) note_read(e, arg);
             if (e->why == Why::Constant && (e->never != kNeverConstant || e->calls == 0)) e->why = Why::Call;  // (as call_failed)
             return false;

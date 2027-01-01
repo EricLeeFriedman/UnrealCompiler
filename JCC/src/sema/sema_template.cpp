@@ -10346,6 +10346,9 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type) {
     if (d.kind == DeclKind::VarTemplate) {
         // A variable template's instance, "vt<int>": the declaration that defines it.
         if (!tok_is(s, n.tok + 1, Tok::Less)) return false;
+        // (A member of a class template, "at<index_of<T>>()": the instance below would be of no class. Its value is read as any
+        // expression's.)
+        if (!address && p->scopes.data[d.scope].kind == ScopeKind::Class && (p->scopes.data[d.scope].flags & kScopeTemplated)) return false;
         Temp temp = temp_begin(&s->scratch);
         Array<TArg> written = {};
         written.init(&s->scratch, 8);

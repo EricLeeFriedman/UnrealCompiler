@@ -9553,7 +9553,7 @@ bool find_whole_binding(Sema* s, u32 inst, u32 param, TArg* out) {
     // (Not the element that a class in a lambda of an expansion is made for.)
     if (s->call_params.count != 0 && find_call_binding(s, inst, param, out) && (out->kind == ArgKind::Pack || !(s->p->decls.data[param].flags & kDeclPack))) return true;
     u32 pos = s->param_pos.data[param];
-    if (pos == 0) return false;
+    if (pos == 0) return lambda_whole_binding(s, param, out);  // (a lambda's own "auto... a")
     u32 index = (pos & 0xFFFF) - 1;
     u32 depth = param_depth(s, param);
     for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
@@ -13317,6 +13317,8 @@ static void check_guide(Sema* s, u32 decl) {
             if (param.name == 0 || param.name >= kNameSpecial || (param.flags & kDeclPack) || parameter_has_default(s, params[i])) continue;
             bool used = false;
             for (u32 t = d.tok + 2; t < close && !used; ++t) used = tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == param.name;
+            // (Or in the head beside its own declaration: "template <class M, class T, M T::*F>", where F's type tells M and T.)
+            for (u32 t = head; t < d.tok && !used; ++t) used = t != param.tok && tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == param.name;
             if (!used) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::GuideForm);
         }
     }

@@ -1420,6 +1420,7 @@ struct Sema {
     bool asked_whether_constant;
     u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none
     u32 judged_operands;                // inside this many nested requirements of a function body: a "decltype" or "sizeof" operand is judged by the rules for calls
+    u32 requirement;                    // the token where the requirement being judged begins, 0 in none
     bool types_default_argument;        // while a default argument is typed for a call of its function, whose type is known
     HashMap<u64, u32> unequal_told;     // instance << 32 | operator== at namespace scope: whether an operator!= is beside it (unequal_beside)
     HashMap<u64, u32> no_conversions;   // instance << 32 | class: those with no conversion function (all_conversion_functions)

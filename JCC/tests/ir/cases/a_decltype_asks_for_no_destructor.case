@@ -1,0 +1,17 @@
+// In a decltype no destructor is asked for: "T()", and "T{}" of a class that is not an aggregate, of one whose destructor is deleted.
+struct E1 { ~E1() = delete; };
+struct E2 { E2(); ~E2() = delete; };
+struct E3 { E1 m; };
+struct E4 { E2 m; };
+struct E5 : E1 {};
+struct E6 { E6() = delete; ~E6() = delete; };
+struct E7 { int& r; ~E7() = delete; };
+struct E8 { const int r; ~E8() = delete; };
+class E9 { ~E9(); };
+class E10 { E10(); ~E10() = delete; };
+struct E11 { E11(int = 0); ~E11() = delete; };
+struct E12 { E12(int); ~E12() = delete; };
+template <class T> auto t2(int) -> decltype(T(), char()); template <class T> long long t2(...);
+template <class T> auto t3(int) -> decltype(T{}, char()); template <class T> long long t3(...);
+template <class T> constexpr int size = int(sizeof(t2<T>(0)) * 10 + sizeof(t3<T>(0)));
+int run() { return (size<E1> == 18) + 2 * (size<E2> == 11) + 4 * (size<E3> == 88) + 8 * (size<E6> == 88) + 16 * (size<E9> == 18) + 32 * (size<E11> == 11) + 64 * (int(sizeof(t2<E2>(0))) + int(sizeof(t3<E1>(0)))); }

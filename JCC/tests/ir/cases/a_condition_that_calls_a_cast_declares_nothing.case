@@ -1,0 +1,9 @@
+// "while (Draw(limit)(n))" calls a Draw made of "limit"; it declares no variable.
+struct Draw { int limit; Draw(int l) : limit(l) {} bool operator()(int& n) { return ++n < limit; } };
+int run() {
+    int limit = 5, n = 0, loops = 0;
+    while (Draw(limit)(n)) ++loops;
+    if (Draw(limit + 10)(n)) loops += 100;
+    for (; Draw(limit + 5)(n);) loops += 10;
+    return loops * 100 + n;
+}

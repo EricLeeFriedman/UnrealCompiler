@@ -229,6 +229,7 @@ struct Eval {
     // kIntoVariable: it is the object of Cells::variable.
     u32 into;
     u32 into_at;
+    bool converts;  // for construct, which takes it: "S s = a;", an argument, a value returned: an explicit constructor is no candidate
     u32 making_local;  // the constexpr local whose object its initializer is being followed for, or 0
     u32 addressed;  // the node whose address is taken, or whose value nothing reads (not_read): "&a[3]" of an int[3] is a place, and "a[3]" is not
     u32 functions;  // the name of several functions, or "&" and one, that something of type `functions_for` is given, or 0 (names_functions)
@@ -2354,7 +2355,9 @@ int requirement_holds(Eval* e, const Node& r) {
     Sema* s = e->s;
     const Parser* p = s->p;
     if (r.op == 1) {
-        QualType type = read_type_id(s, r.tok, r.extra, e->env);
+        ++s->judged_operands;
+        const QualType type = read_type_id(s, r.tok, r.extra, e->env);
+        --s->judged_operands;
         if (type == 0) return fail(e, Why::Constraint) ? 1 : -1;
         if (!is_unresolved(s, type)) return 1;
         Why why = unresolved_why(s, type);
@@ -2402,8 +2405,11 @@ int requirement_holds(Eval* e, const Node& r) {
         QualType of_expression = 0;
         int holds = requirement_expr(s, r.first, e->env, &of_expression);
         if (holds == 0) return 0;
-        // ("{ e } noexcept": false where e certainly may throw. Where that is not told, as before.)
-        if (holds == 1 && (r.reserved & kRequirementNoexcept) && noexcept_operand(s, r.first, e->env) > 0) return 0;
+        if (holds == 1 && (r.reserved & kRequirementNoexcept)) {
+            const int throws = noexcept_operand(s, r.first, e->env);
+            if (throws > 0) return 0;
+            if (throws < 0) holds = -1;
+        }
         if (holds == 1 && (r.op != 2 || r.ref == 0)) return 1;
         if (holds == 1 && of_expression != 0) return type_constraint_holds(e, r, of_expression);
         fail(e, Why::Constraint);
@@ -6985,6 +6991,7 @@ static bool returned_as_declared(Eval* e, u32 node, Value* result, u32 depth) {
     Value given = *result;
     Expr typed = record ? object_expr(e, node, given) : given_expr(e, node, given);
     if (bool is_const = false; record && names_own_local(e, node, &is_const)) typed.category = kXvalue;  // (a local variable returned is moved from)
+    e->converts = true;
     return construct(e, returned, &given, &typed, 1, result, depth + 1);
 }
 
@@ -9567,6 +9574,8 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
                             u32 into_at, Value* out, u32 depth) {
     const bool bare = e->bare;
     e->bare = false;
+    const bool converts = e->converts;
+    e->converts = false;
     Sema* s = e->s;
     const Parser* p = s->p;
     QualType record = canonical(s, type) & ~kQualMask;
@@ -9582,6 +9591,9 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
         if (typed[i].type == 0) return fail(e, Why::Call);
     }
     OverloadResult r = resolve_constructor(s, record, typed, argc, false, false);
+    if (converts && !lists && r.kind == Overload::Chosen && r.decl != 0 && r.implicit == kImplicitNone && constructor_is_explicit(s, r.decl, r.inst) != 0) {
+        r = resolve_constructor(s, record, typed, argc, true, false);
+    }
     if (lists && r.kind != Overload::Chosen) {
         // (Lists the overload rules here do not judge: the class's one constructor that takes
         // so many arguments.)
@@ -11795,6 +11807,8 @@ static bool local_object_in(Eval* e, QualType type, u32 init, u32 site, u32 into
             e->made_at = site;
             e->into = into;
             e->into_at = into_at;
+            const u32 starts = first_token(s->p, init, 0);
+            e->converts = starts != 0 && (tok_is(s, starts - 1, Tok::Equal) || tok_is(s, starts - 1, Tok::LBrace) || tok_is(s, starts - 1, Tok::Comma));
             const bool made = construct(e, type, &v, &typed_one, 1, out, depth);
             e->made_from_places = nullptr;
             return made;
@@ -12359,6 +12373,7 @@ static bool made_parameter(Eval* e, QualType param, u8 told, Value* arg, bool* m
         const TypeKind by = gives != 0 && !is_unresolved(s, gives) ? canonical_type(s, gives).kind : TypeKind::None;
         if (by == TypeKind::LValueRef || by == TypeKind::RValueRef) return made_by_conversion(e, record, from, typed, 0, nullptr, arg, depth);
     }
+    e->converts = true;
     return construct(e, record, &from, &typed, 1, arg, depth + 1);
 }
 
@@ -12410,6 +12425,25 @@ static bool default_argument(Eval* e, u32 param, Env env, QualType type, u32 sit
     if (!eval(&inner, d.init, out, depth + 1)) return part_failed(e, inner);
     call_done(e, inner);
     if (type == 0) type = decl_type(s, param, env.inst);
+    // ("S s = \"help\"": a pointer or a string is no object of the parameter's class, which its constructor makes of it.)
+    bool invalid = false;
+    const Expr written = d.init != 0 && !is_record_value(s, *out) && !is_closure_value(s, *out) && type != 0 && !is_unresolved(s, type) ? unevaluated_expr(s, d.init, env, &invalid) : Expr{};
+    const TypeKind from = written.type != 0 && !invalid ? canonical_type(s, written.type).kind : TypeKind::None;
+    const bool converts = (from == TypeKind::Pointer || from == TypeKind::Array) && canonical_type(s, type).kind == TypeKind::Record;
+    if (converts && e->cells != nullptr) {
+        Type pc = canonical_type(s, type);
+        const Value from_value = *out;
+        e->converts = true;
+        return construct(e, type_record(s, pc.a, pc.d), &from_value, &written, 1, out, depth + 1) || fail(e, Why::Call);
+    }
+    if (is_record_value(s, *out) && taken_as_it_is(s, type, *out) && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record && has_own_life(s, type)) {
+        // ("S s = t": the parameter is a copy.)
+        const QualType record = canonical(s, type) & ~kQualMask;
+        const u8 category = object_category(&inner, d.init, *out);
+        Value from_value = *out;
+        part_of_base(s, record, &from_value);
+        return copy_constructed(e, record, from_value, category, out, depth + 1) || fail(e, Why::Call);
+    }
     if (taken_as_it_is(s, type, *out)) return true;
     // ("X x = Y(3)": an object of the parameter's class.)
     const bool around = s->types_default_argument;
@@ -13001,6 +13035,7 @@ bool run_function_body(Eval* e, u32 chosen, u32 body_inst, QualType fn_type, Val
             if (e->cells == nullptr) return fail(e, Why::Call);
             Value from = args[i];
             Expr typed = value_expr(s, from);
+            e->converts = true;
             if (!construct(e, canonical(s, target) & ~kQualMask, &from, &typed, 1, &args[i], depth + 1)) return fail(e, Why::Call);
             continue;
         }
@@ -16035,6 +16070,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (pc.kind != TypeKind::Record || ((list_args | one_args) & (1u << i))) continue;
         Value from = args[i];
         Expr typed_from = pointer_arg_expr(e, arg_nodes[i], args[i], depth);
+        e->converts = true;
         if (typed_from.type == 0 || !construct(e, type_record(s, pc.a, pc.d), &from, &typed_from, 1, &args[i], depth + 1)) return fail(e, Why::Call);
     }
     for (u32 i = 0; i < argc && i < ft.c && unweighed; ++i) {
@@ -17077,6 +17113,7 @@ static bool class_assign(Eval* e, u32 node, const Node& n, Value* out, u32 depth
         if (!defaulted && (chosen || !assignment_members(s, cls, &declares, &can_move, &templates) || declares || templates)) return fail(e, Why::Call);
         const Value from = given;
         const Expr typed = constructor_arg(e, right, from, depth);
+        e->converts = true;
         if (typed.type == 0 || !construct(e, cls, &from, &typed, 1, &given, depth + 1)) return fail(e, Why::Call);
     }
     if (!assign_named(e, cls, left, given, right, defaulted ? fn : 0, fn_inst, depth)) return fail(e, Why::Call);
@@ -18040,6 +18077,7 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
             if (canonical_type(s, cls).kind != TypeKind::Record || is_record_value(s, args[i])) continue;
             Value from = args[i];
             Expr typed = given_expr(e, nodes[i], from);
+            e->converts = true;
             ok = construct(e, cls, &from, &typed, 1, &args[i], depth + 1);
         }
         if (ok && ft.c == 1) object_told_by(e, fn, args[0], nodes[0]);
@@ -18810,7 +18848,8 @@ static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 dept
             if (canonical_type(s, *type).kind == TypeKind::Record) out->type = *type;
             return true;
         }
-        if (n.ref == 0 || !resolve_name(e, n, &decl, &inst)) return false;
+        // ("P<S>::kP" of a P not defined above has no declaration of its own: which member it is only the arguments say.)
+        if ((n.ref == 0 && n.extra == 0) || !resolve_name(e, n, &decl, &inst)) return false;
         decl = value_decl(s, decl);
         if (decl != 0 && p->decls.data[decl].kind == DeclKind::VarTemplate && !variable_of_template(e, n, &decl, &inst)) return false;
         const bool own = own_static(e, decl);
@@ -20087,7 +20126,10 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
                 const Node r = s->p->nodes.data[child];
                 if (r.kind != NodeKind::Requirement) return fail(e, Why::Constraint);
+                const u32 outer_requirement = s->requirement;
+                s->requirement = r.tok;
                 int holds = requirement_holds(e, r);
+                s->requirement = outer_requirement;
                 if (holds == 0) {
                     *out = make_value(0, 32, false);
                     out->type = type_builtin(s, Builtin::Bool);
@@ -21534,6 +21576,17 @@ static bool truth_of_addresses(Sema* s, u32 node, Env env, Why why, Value* out) 
     if (!ok) return false;
     *out = bool_value(s, v.object != 0 || is_true(s, v));
     return true;
+}
+
+bool eval_noexcept(Sema* s, u32 node, Env env, Value* out, Why* why) {
+    const u32 judged = s->judged_operands;
+    const u32 requirement = s->requirement;
+    s->judged_operands = 0;
+    s->requirement = 0;
+    const bool told = eval_truth_node(s, node, env, out, why);
+    s->judged_operands = judged;
+    s->requirement = requirement;
+    return told;
 }
 
 bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why) {

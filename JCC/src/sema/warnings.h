@@ -229,9 +229,17 @@ enum : u64 {
     kThirdInvalidPasteOff = u64{1} << 16,  // -Wno-invalid-token-paste
     kThirdSignConversion = u64{1} << 17,       // "unsigned u = i;"
     kThirdOldStyleCast = u64{1} << 18,         // "(int)x" in C++
+    kThirdSuggestOverride = u64{1} << 19,        // an overriding function with no "override"
+    kThirdSuggestDtorOverride = u64{1} << 20,    // the same of a destructor
+    kThirdInconsistentDtorOverride = u64{1} << 21,  // and where another of the class says it
+    kThirdFloatEqual = u64{1} << 22,             // "f == g"
+    kThirdSwitchEnum = u64{1} << 23,             // an enumerator no "case" has, "default" or not
+    kThirdSwitchDefault = u64{1} << 24,          // a "switch" with no "default"
+    kThirdCoveredSwitchDefault = u64{1} << 25,   // a "default" where every enumerator has its "case"
+    kThirdNonVirtualDtor = u64{1} << 26,         // virtual functions and a public destructor that is not
     kThirdClangDefault = kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdArrayCompare,
     kThirdConversions = kThirdFloatToInt | kThirdFloatPrecision | kThirdIntPrecision | kThirdShorten | kThirdIntToFloat | kThirdSignConversion,  // what the walk of a body is asked for
-    kThirdWalked = kThirdConversions | (u64{1} << 8) | (u64{1} << 11),  // what a walk of the statements finds (bits 8 and 11: kThirdStringPlusChar, kThirdArrayCompare)
+    kThirdWalked = kThirdConversions | (u64{1} << 8) | (u64{1} << 11) | (u64{1} << 22),  // what a walk of the statements finds (bits 8, 11 and 22: kThirdStringPlusChar, kThirdArrayCompare, kThirdFloatEqual)
 };
 
 // The same of the third word: returns `third` with the flag applied.
@@ -242,7 +250,8 @@ inline u64 sema_apply_third_warning_flag(u64 third, Str flag) {
     };
     static const Named kNamed[] = {
         {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdComment | kThirdArrayParameter}, {"most", kThirdComment | kThirdArrayParameter}, {"everything", kThirdComment | kThirdOldStyleCast | kThirdConversions | kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdMissingPrototypes | kThirdShadowField | kThirdArrayCompare | kThirdArrayParameter},
-        {"float-conversion", kThirdFloatToInt}, {"implicit-float-conversion", kThirdFloatPrecision | kThirdIntToFloat}, {"implicit-int-float-conversion", kThirdIntToFloat}, {"conversion", kThirdConversions}, {"sign-conversion", kThirdSignConversion}, {"old-style-cast", kThirdOldStyleCast}, {"implicit-int-conversion", kThirdIntPrecision | kThirdShorten}, {"shorten-64-to-32", kThirdShorten},
+        {"float-conversion", kThirdFloatToInt}, {"implicit-float-conversion", kThirdFloatPrecision | kThirdIntToFloat}, {"implicit-int-float-conversion", kThirdIntToFloat}, {"conversion", kThirdConversions}, {"sign-conversion", kThirdSignConversion}, {"old-style-cast", kThirdOldStyleCast}, {"suggest-override", kThirdSuggestOverride}, {"suggest-destructor-override", kThirdSuggestDtorOverride}, {"inconsistent-missing-destructor-override", kThirdInconsistentDtorOverride},
+        {"float-equal", kThirdFloatEqual}, {"switch-enum", kThirdSwitchEnum}, {"switch-default", kThirdSwitchDefault}, {"covered-switch-default", kThirdCoveredSwitchDefault}, {"non-virtual-dtor", kThirdNonVirtualDtor}, {"implicit-int-conversion", kThirdIntPrecision | kThirdShorten}, {"shorten-64-to-32", kThirdShorten},
         {"incompatible-library-redeclaration", kThirdLibraryRedeclaration},
         {"string-plus-char", kThirdStringPlusChar}, {"array-compare", kThirdArrayCompare}, {"array-parameter", kThirdArrayParameter},
         {"missing-prototypes", kThirdMissingPrototypes}, {"shadow-field", kThirdShadowField}, {"shadow-all", kThirdShadowField},

@@ -45090,6 +45090,19 @@ static bool field_to_shadow(Sema* s, Entity direct, Entity cls, u32 name, u32 de
     return false;
 }
 
+// -Wnon-virtual-dtor: a class with virtual functions whose destructor anyone may call and is not virtual.
+static void check_non_virtual_destructor(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Class || !(d.flags & kDeclDefinition) || (d.flags & (kDeclSpecialization | kDeclDependent)) || decl_is_dependent(s, decl)) return;
+    if (!class_deletes_without_virtual_destructor(s, decl, 0)) return;
+    for (u32 child = d.first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& member = p->decls.data[child];
+        if (member.kind == DeclKind::Function && member.name == kNameDestructor && (member.reserved & kDeclAccessMask) != kDeclPublic) return;
+    }
+    sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::NonVirtualDestructor);
+}
+
 // -Wshadow-field: a member variable has the name of one the class inherits.
 static void check_shadow_field(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -49027,6 +49040,9 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     if ((s->options.warnings.words[2] & kThirdOldStyleCast) && !p->lang_c) check_old_style_casts(s);
     if (s->options.warnings.words[2] & kThirdMissingPrototypes) {
         for (u32 decl : checked.decls) check_missing_prototype(s, decl);
+    }
+    if ((s->options.warnings.words[2] & kThirdNonVirtualDtor) && !p->lang_c) {
+        for (u32 decl : checked.decls) check_non_virtual_destructor(s, decl);
     }
     if ((s->options.warnings.words[2] & kThirdShadowField) && !p->lang_c) {
         for (u32 decl : checked.decls) check_shadow_field(s, decl);

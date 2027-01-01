@@ -1,0 +1,20 @@
+struct Made {
+    int a;
+    short b;
+    int : 0;
+    constexpr Made(int x) : a(x), b(static_cast<short>(x + 1)) {}
+};
+constexpr Made one(4);
+constexpr Made few[2] = {1, 2};
+struct Around {
+    Made m;
+    int : 0;
+};
+const Around around = {7};
+const Made* const kept[] = {&one, &few[0], &few[1], &around.m};
+
+int run() {
+    int sum = 0;
+    for (const Made* m : kept) sum = sum * 7 + m->a * 3 + m->b;
+    return sum;
+}

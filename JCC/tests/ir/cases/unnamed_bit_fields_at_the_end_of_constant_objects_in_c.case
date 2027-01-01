@@ -1,0 +1,17 @@
+struct Row { int x[3]; int : 0; };
+static struct Row row = {5};
+struct Pair { int a; long long b; int : 0; };
+struct Pairs { struct Pair x[2]; int : 0; int c; };
+static struct Pairs none = {0};
+static struct Pairs some = {5, 6, 7};
+static struct Pairs all = {1, 2, 3, 4, 5};
+struct Bits { int a : 29; long long b : 37; long long : 0; };
+struct Three { struct Bits x[3]; };
+static struct Three bits = {1, 2, 3};
+
+int sum(const struct Pairs* p) { return p->x[0].a + (int)p->x[0].b * 2 + p->x[1].a * 3 + (int)p->x[1].b * 4 + p->c * 5; }
+
+int run(void) {
+    int total = row.x[0] + row.x[1] + sum(&none) * 3 + sum(&some) * 7 + sum(&all) * 11;
+    return total + bits.x[0].a + (int)bits.x[0].b * 2 + bits.x[1].a * 3 + bits.x[2].a;
+}

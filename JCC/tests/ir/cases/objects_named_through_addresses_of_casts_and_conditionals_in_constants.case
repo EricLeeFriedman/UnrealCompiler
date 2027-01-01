@@ -1,0 +1,114 @@
+// Objects named through "&" and "*" of a cast or a conditional, and the base part of an object as an operand of a conditional, in constants.
+struct Q {
+    int n;
+    constexpr Q(int n) : n(n) {}
+    constexpr Q(const Q& o) : n(o.n * 3 % 1009 + 1) {}
+    constexpr Q(Q&& o) : n(o.n * 5 % 1009 + 2) { o.n = 77; }
+    constexpr Q& operator=(const Q& o) {
+        n = o.n * 7 % 1009 + 3;
+        return *this;
+    }
+};
+struct D : Q {
+    Q e;
+    constexpr D(int n) : Q(n), e(n + 1) {}
+};
+constexpr int take(Q& q) { return q.n + 11; }
+constexpr int take(const Q& q) { return q.n + 12; }
+constexpr int take(Q&& q) { return q.n + 13; }
+constexpr int val(Q q) { return q.n; }
+constexpr Q&& mv(Q& q) { return static_cast<Q&&>(q); }
+
+constexpr int q14c2(bool b) {
+    D z(3);
+    Q v = *&z;
+    return v.n;
+}
+constexpr int q14c3(bool b) {
+    D z(3);
+    Q v = *&static_cast<Q&>(z);
+    return v.n;
+}
+constexpr int q14c7(bool b) {
+    D z(3);
+    return val(*&static_cast<Q&>(z)) * 100 + take(*&static_cast<Q&>(z));
+}
+constexpr int q14c9(bool b) {
+    D z(3);
+    Q v(4);
+    v = *&static_cast<Q&>(z);
+    return v.n;
+}
+constexpr int q14d1(bool b) {
+    Q z(3), y(5);
+    Q v = *&(b ? z : y);
+    return v.n;
+}
+constexpr int q14d2(bool b) {
+    Q z(3), y(5);
+    Q v = (&(b ? y : z))[0];
+    return v.n * 10 + (*&(b ? z : y)).n;
+}
+constexpr int q14d3(bool b) {
+    Q z(3), y(5);
+    Q v = *&(b, y);
+    return v.n * 10 + (&(b, z))->n;
+}
+constexpr int q14d4(bool b) {
+    Q z(3), y(5);
+    Q v = *&(z = y);
+    return v.n * 10 + (&(y = 9))->n;
+}
+constexpr int q14d5(bool b) {
+    int z = 3, y = 5;
+    int v = *&(b ? z : y) + *&static_cast<int&>(y) * 10;
+    *&(b ? z : y) = 7;
+    return v * 100 + z;
+}
+constexpr int q14d6(bool b) {
+    int a[2][2] = {{1, 2}, {3, 4}};
+    int* p = *&static_cast<int(&)[2]>(a[1]);
+    return p[1] * 10 + (*&(b ? a[0] : a[1]))[1];
+}
+constexpr int q14d7(bool b) {
+    D z(3);
+    Q* p = &static_cast<Q&>(z.e);
+    Q v = *p;
+    Q u = p[0];
+    return v.n * 100 + u.n + (static_cast<Q&>(z.e)).n;
+}
+constexpr int q17a1(bool b) {
+    Q z(3);
+    D d(5);
+    int r = take(b ? static_cast<Q&&>(d) : z);
+    return r * 10000 + d.n * 100 + d.e.n;
+}
+constexpr int q17a2(bool b) {
+    Q z(3);
+    D d(5);
+    Q r = b ? static_cast<Q&&>(d) : z;
+    return r.n * 10000 + d.n * 100 + d.e.n;
+}
+constexpr int q17a3(bool b) {
+    Q z(3);
+    D d(5);
+    const Q& r = b ? static_cast<Q&&>(d) : z;
+    return r.n * 10000 + d.n * 100 + d.e.n;
+}
+constexpr int q17a4(bool b) {
+    Q z(3);
+    D d(5);
+    Q& q = d;
+    Q r = b ? q : Q(8);
+    auto w = !b ? Q(8) : mv(q);
+    return r.n * 10000 + d.n * 100 + d.e.n + w.n;
+}
+
+constexpr int all[] = {q14c2(true), q14c3(true), q14c7(true), q14c9(true), q14d1(true), q14d2(true), q14d3(true), q14d4(true), q14d5(true), q14d6(true), q14d7(true), q17a1(true), q17a2(true), q17a3(true), q17a4(true)};
+const int* const kept = all;
+
+int run() {
+    int sum = 0;
+    for (int i = 0; i < 15; ++i) sum = (sum * 7 + kept[i]) & 0xffff;
+    return sum;
+}

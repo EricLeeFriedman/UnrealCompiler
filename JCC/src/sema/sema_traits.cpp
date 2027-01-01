@@ -8796,6 +8796,14 @@ bool ends_trivially(Sema* s, QualType type) {
     return class_facts(s, c.a, c.d, &facts, &why, 0) && !(facts & (kClassUnknown | kClassNonTrivialDtor | kClassDeletedDtor));
 }
 
+// Whether a closure is copied and ended as the bytes it is, and no call of it changes it.
+bool closure_is_plain(Sema* s, QualType closure) {
+    const Type c = canonical_type(s, closure);
+    if (lambda_captures_nothing(s, c.a)) return true;
+    return !lambda_is_mutable(s, c.a) &&
+           !(closure_facts(s, closure, 0) & (kClassUnknown | kClassNonTrivialCopy | kClassNonTrivialMove | kClassNonTrivialDtor | kClassDeletedDtor));
+}
+
 // Whether ending an object of `type` may throw: 0 if its destructor, and its members' and bases',
 // certainly throw nothing, 1 if one is noexcept(false), -1 if not told.
 int ending_throws(Sema* s, QualType type) {

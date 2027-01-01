@@ -241,6 +241,9 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::OrderedFunctionPointers: return "functions have no order: compare their pointers only with == and !=";
         case DiagCode::NoreturnReturns: return "a function declared never to return, returns";
         case DiagCode::ClassReturnedToC: return "extern \"C\" function returns a class that C code cannot take";
+        case DiagCode::DllAttributeDropped: return "'%' is declared again without 'dllimport', so it is no longer only imported";
+        case DiagCode::DllAttributeAdded: return "'%' was first declared with no 'dllimport' or 'dllexport', which a later declaration should not add";
+        case DiagCode::ConversionNeverUsed: return "this conversion function is never used: the class itself or its base needs none";
         case DiagCode::GlobalConstructor: return "declaration requires a global constructor";
         case DiagCode::GlobalDestructor: return "declaration requires a global destructor";
         case DiagCode::ExitTimeDestructor: return "declaration requires an exit-time destructor";
@@ -257,7 +260,7 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::OverloadedVirtual: return "'%' hides a virtual function of a base class of the same name";
         case DiagCode::ReorderCtor: return "'%' is initialized after what is written next here, which the class declares first";
         case DiagCode::LoopConditionNotModified: return "nothing in the loop changes '%', which its condition reads";
-        case DiagCode::UninitializedLocal: return "variable '%' is uninitialized when used here";
+        case DiagCode::UninitializedLocal: return "variable '%' is uninitialized when used here: give it a value where it is declared";
         case DiagCode::UninitializedSelf: return "'%' is used within its own initialization, before it has a value";
         case DiagCode::UninitializedMember: return "the member '%' is used before it has a value";
         case DiagCode::DesignatorOutOfOrder: return "the member '%' is named out of the order the class declares it in";
@@ -280,6 +283,11 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::MemberInTwoBases: return "a member named '%' is in two base classes of the object's class";
         case DiagCode::DefinesNoMember: return "'%' is defined here, but its class or namespace does not declare it so";
         case DiagCode::FunctionRedefined: return "the function '%' is defined twice with the same type";
+        case DiagCode::NeedsCompareHeader: return "a defaulted operator<=> needs std::strong_ordering: include <compare>";
+        case DiagCode::SpaceshipSigns: return "'<=>' of a signed and an unsigned number: convert one of them";
+        case DiagCode::ComparisonNotFriend: return "a defaulted comparison has to be a member or a friend of the class";
+        case DiagCode::PlaceholderConstraint: return "the type deduced for this 'auto' does not satisfy its concept";
+        case DiagCode::FriendDefaultArgument: return "a friend declaration with a default argument has to define the function";
         case DiagCode::VariableRedefined: return "the variable '%' is defined twice";
         case DiagCode::LocalRedefined: return "'%' is declared twice in one block";
         case DiagCode::ClassRedefined: return "'%' is defined twice in one scope";
@@ -307,6 +315,8 @@ const char* note_text(DiagCode code) {
     switch (code) {
         case DiagCode::DeprecatedDeclaration: return "it is marked deprecated here";
         case DiagCode::MismatchedNewDelete: return "it is made here";
+        case DiagCode::DeletedFunction: return "it is declared deleted here";
+        case DiagCode::MemberNotAccessible: return "it is declared here, not as a public member";
         case DiagCode::OverloadedVirtual: return "the hidden function is declared here";
         case DiagCode::ShadowedLocal: case DiagCode::ShadowedMember: case DiagCode::ShadowedGlobal: return "the hidden one is declared here";
         case DiagCode::FunctionRedefined: case DiagCode::VariableRedefined: case DiagCode::LocalRedefined: case DiagCode::ClassRedefined:
@@ -455,6 +465,12 @@ void put_text(Writer* w, const SemaDiag& diag) {
         else w->text.push(*c);
     }
     if (code == DiagCode::StaticAssertFailed) put_assert_message(w, diag.tok);
+    // (Which class the member was looked for in.)
+    if (code == DiagCode::NoMember && diag.among != 0 && w->p->decls.data[diag.among].name != 0) {
+        put(w, str_lit(" in '"));
+        put(w, strtab_get(&w->p->pp->session->idents, StrId{w->p->decls.data[diag.among].name}));
+        put(w, str_lit("'"));
+    }
     const Str meant = meant_name(w->p, diag, code);
     if (meant.len != 0) {
         put(w, str_lit("; did you mean '"));
@@ -630,6 +646,11 @@ void write_sema_message(Writer* w, const SemaDiag& diag) {
         put_head(w, candidate.loc, Kind::Note);
         const u32 number = (diag.considered_why[k] >> 4) & 0xFFF;
         const u32 given = diag.considered_why[k] >> 16;
+        if (code == DiagCode::AmbiguousCall) {
+            put(w, str_lit("it could be this one"));
+            put_tail(w, candidate.loc, candidate.length, Str{}, false);
+            continue;
+        }
         switch (static_cast<CandidateRefused>(diag.considered_why[k] & 0xF)) {
             case CandidateRefused::Count:
             case CandidateRefused::TooFew:
@@ -644,6 +665,10 @@ void write_sema_message(Writer* w, const SemaDiag& diag) {
                 put(w, str_lit("not taken: argument "));
                 put_number(w, number);
                 put(w, str_lit(" does not convert to its parameter"));
+                if (diag.unfit[k].len != 0) {
+                    put(w, str_lit(": "));
+                    put(w, diag.unfit[k]);
+                }
                 break;
             case CandidateRefused::Template:
                 if (diag.unmet[k].how == UnmetPart::None) {
@@ -659,6 +684,33 @@ void write_sema_message(Writer* w, const SemaDiag& diag) {
     }
 }
 
+// Clang says nothing of a variable that is not used in a block with an error, nor of a function not used in a file with one:
+// the error may be why, and is the one mistake.
+bool unused_beside_error(Sema* s, const SemaDiag& diag) {
+    const DiagCode code = static_cast<DiagCode>(diag.code);
+    if (code == DiagCode::UnusedFunction) return true;
+    if (code != DiagCode::UnusedVariable && code != DiagCode::UnusedButSetVariable) return false;
+    const Array<PpToken>& toks = s->p->toks;
+    // The braces of the block the variable is in.
+    u32 open = diag.tok;
+    for (u32 depth = 0; open != 0; --open) {
+        const Tok kind = toks.data[open].kind;
+        if (kind == Tok::RBrace) ++depth;
+        if (kind == Tok::LBrace && depth-- == 0) break;
+    }
+    u32 close = diag.tok;
+    for (u32 depth = 0; close + 1 < toks.count; ++close) {
+        const Tok kind = toks.data[close].kind;
+        if (kind == Tok::LBrace) ++depth;
+        if (kind == Tok::RBrace && depth-- == 0) break;
+    }
+    for (u32 i = 0; i < s->diags.count; ++i) {
+        const SemaDiag& other = s->diags.data[i];
+        if (other.severity == static_cast<u8>(DiagSeverity::Error) && other.tok > open && other.tok <= close) return true;
+    }
+    return false;
+}
+
 // What `s` found, in the order of the code, whichever check found it: the warnings, and with `errors` the errors.
 void write_sema_messages(Writer* w, Sema* s, bool errors) {
     u32* order = push_array<u32>(&s->scratch, s->diags.count);
@@ -666,6 +718,7 @@ void write_sema_messages(Writer* w, Sema* s, bool errors) {
     for (u32 i = 0; i < s->diags.count; ++i) {
         const SemaDiag& diag = s->diags.data[i];
         if (diag.severity == static_cast<u8>(DiagSeverity::Error) ? !errors : !is_on(s, diag)) continue;
+        if (s->error_count != 0 && unused_beside_error(s, diag)) continue;
         u32 at = count++;
         for (; at != 0 && s->diags.data[order[at - 1]].tok > diag.tok; --at) order[at] = order[at - 1];
         order[at] = i;
@@ -741,6 +794,9 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::OrderedFunctionPointers: return str_lit("ordered-compare-function-pointers");
         case DiagCode::NoreturnReturns: return str_lit("invalid-noreturn");
         case DiagCode::ClassReturnedToC: return str_lit("return-type-c-linkage");
+        case DiagCode::DllAttributeDropped: return str_lit("inconsistent-dllimport");
+        case DiagCode::DllAttributeAdded: return str_lit("dll-attribute-on-redeclaration");
+        case DiagCode::ConversionNeverUsed: return str_lit("class-conversion");
         case DiagCode::UnusedButSetVariable: return str_lit("unused-but-set-variable");
         case DiagCode::UnusedButSetParameter: return str_lit("unused-but-set-parameter");
         case DiagCode::UnusedParameter: return str_lit("unused-parameter");

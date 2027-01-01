@@ -1668,6 +1668,7 @@ void skip_group(Pp* pp, PpContext* c, u32 index) {
         if (d.kind == Dir::Elif) {
             taken = eval_line(pp, c, d);
         } else if (d.kind == Dir::Elifdef || d.kind == Dir::Elifndef) {
+            if (d.flags & kDirBad) pp_error(pp, c->loc_base + c->file->tokens[d.hash_tok].loc, "macro name missing");
             taken = pp_is_macro(pp, d.name) == (d.kind == Dir::Elifdef);
         }
         if (taken) {
@@ -1874,7 +1875,8 @@ bool run_directive(Pp* pp, PpContext* c, PpToken* out) {
         case Dir::Elifdef:
         case Dir::Elifndef:
         case Dir::Else:
-            if (d.flags & kDirBad) {
+            // ("#elifdef" with no name after a group that was taken is not looked at.)
+            if ((d.flags & kDirBad) && (d.next_branch == 0 || (d.kind != Dir::Elifdef && d.kind != Dir::Elifndef))) {
                 pp_error(pp, loc, "#else or #elif without #if");
             } else {
                 check_extra_tokens(pp, c, d);

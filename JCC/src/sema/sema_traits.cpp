@@ -9687,6 +9687,14 @@ bool class_is_aggregate(Sema* s, QualType type) {
     return count == 1 && bases[0].access == kBaseSpecPublic;
 }
 
+bool copied_or_ended_by_code(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    u32 facts = 0;
+    Why why = Why::None;
+    return c.kind == TypeKind::Record && class_facts(s, c.a, c.d, &facts, &why, 0) && !(facts & kClassUnknown) &&
+           (facts & (kClassNonTrivialCopy | kClassNonTrivialMove | kClassNonTrivialDtor)) != 0;
+}
+
 bool copies_trivially(Sema* s, QualType type) {
     if (type == 0 || is_unresolved(s, type)) return false;
     const Type c = canonical_type(s, type);

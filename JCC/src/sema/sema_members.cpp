@@ -612,6 +612,8 @@ void check_bit_field(Sema* s, u32 decl, const DeclSyntax& x) {
     Value width = {};
     Why why = Why::None;
     bool wrong = !(c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)));
+    // ("int b : 2.5;")
+    wrong = wrong || (s->p->nodes.data[x.extra].kind == NodeKind::Number && not_a_whole_number_literal(s, s->p->nodes.data[x.extra].tok));
     if (!wrong && eval_number_node(s, x.extra, Env{0, decl}, &width, &why)) {
         u64 size = 0;
         u32 align = 0;
@@ -709,7 +711,7 @@ bool main_is_wrong(Sema* s, u32 fn, const Type& type, const Specifiers& spec) {
         if (result.kind != TypeKind::Builtin || result.builtin != Builtin::Int) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::MainReturnType);
         return false;
     }
-    if (result.kind != TypeKind::Builtin || result.builtin != Builtin::Int || type.c > 3) return true;
+    if (result.kind != TypeKind::Builtin || result.builtin != Builtin::Int || qt_quals(canonical(s, type.a)) != 0 || type.c > 3) return true;  // ("const int main()" too)
     if (type.c == 0) return false;
     const QualType first = s->type_lists.data[type.b];
     const Type count = canonical_type(s, first);
@@ -825,12 +827,12 @@ static bool is_bare_template_name(Sema* s, u32 t, u32 scope, bool qualifier = fa
         if (in == 0) break;
     }
     if (named == 0 || p->decls.data[named].name != word.ident) return false;
+    // (A friend's declaration is not seen by name: one before it may be.)
+    while (named != 0 && p->decls.data[named].tok >= 2 && kw_at(s, p->decls.data[named].tok - 2) == Kw::friend_) named = p->decls.data[named].prev_named;
+    if (named == 0) return false;
     const DeclKind kind = p->decls.data[named].kind;
     // (An alias template is no more a type than a class template is.)
     if (kind != DeclKind::ClassTemplate && (qualifier || kind != DeclKind::AliasTemplate)) return false;
-    // (A friend's declaration is not seen by name.)
-    const u32 declared = p->decls.data[named].tok;
-    if (declared >= 2 && kw_at(s, declared - 2) == Kw::friend_) return false;
     if (t > 0 && (tok_is(s, t - 1, Tok::Tilde) || tok_is(s, t - 1, Tok::Period) || tok_is(s, t - 1, Tok::Arrow) || kw_at(s, t - 1) == Kw::template_)) return false;
     for (; scope != 0; scope = p->scopes.data[scope].parent) {
         // (In a class template its own name stands for it, and names of a dependent base may be found.)
@@ -861,8 +863,54 @@ static void check_bases_defined(Sema* s, u32 cls) {
         u32 end = t;
         const QualType base = end < sx->spec_end ? read_type_name_at(s, &end, sx->spec_end, Env{}) : 0;
         if (end == t || base == 0 || is_unresolved(s, base)) continue;
-        if (never_defined_class(s, base)) sema_report(s, t, DiagSeverity::Error, DiagCode::NoBaseClass);
+        const Type c = canonical_type(s, base);
+        const bool templated = (d.flags & kDeclTemplated) || decl_is_dependent(s, cls);
+        // (In a template only a class that depends on nothing: no instance can define it.)
+        if (never_defined_class(s, base) && (!templated || (c.kind == TypeKind::Record && c.d == 0 && c.a != 0 && !decl_is_dependent(s, c.a)))) sema_report(s, t, DiagSeverity::Error, DiagCode::NoBaseClass);
+        if (templated) continue;
         report_ambiguous_class(s, canonical_type(s, base), t);
+    }
+}
+
+// "struct B0 : A0 { };" inside "A0", and "struct B : B { };": the class named is not yet complete there, in a template too.
+static void check_base_is_complete_here(Sema* s, u32 cls, u32 at) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[cls];
+    const PpToken& word = tok_at(s, at);
+    if (word.kind != Tok::Identifier || word.reserved != 0 || !(tok_is(s, at + 1, Tok::Comma) || tok_is(s, at + 1, Tok::LBrace))) return;
+    // (One defined outside its class, "struct A::B : A", stands where "A" is complete.)
+    if (d.tok == 0 || tok_is(s, d.tok - 1, Tok::ColonColon)) return;
+    if (d.name == word.ident) return sema_report(s, at, DiagSeverity::Error, DiagCode::NoBaseClass);
+    for (u32 scope = d.scope, steps = 0; scope > 1 && steps < 64; scope = p->scopes.data[scope].parent, ++steps) {
+        const Scope& around = p->scopes.data[scope];
+        if (around.kind == ScopeKind::TemplateParams) continue;
+        if (around.kind != ScopeKind::Class || around.owner == 0) return;
+        const Decl& owner = p->decls.data[around.owner];
+        if (owner.name == word.ident) {
+            if (owner.tok != 0 && !tok_is(s, owner.tok - 1, Tok::ColonColon)) sema_report(s, at, DiagSeverity::Error, DiagCode::NoBaseClass);
+            return;
+        }
+        // (A member of the name in a class on the way out is what it means there.)
+        if (p->names.find((u64{scope} << 32) | word.ident) != nullptr) return;
+    }
+}
+
+static void check_bases_are_complete_here(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const DeclSyntax* sx = syntax_or_null(s, cls);
+    const Decl d = p->decls.data[cls];
+    if (p->lang_c || sx == nullptr || (d.flags & kDeclUnion) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    bool list = false;
+    u32 depth = 0;
+    for (u32 t = sx->spec_first; t < sx->spec_end;) {
+        if (tok_is(s, t, Tok::Less) || tok_is(s, t, Tok::LParen)) ++depth;
+        if ((tok_is(s, t, Tok::Greater) || tok_is(s, t, Tok::RParen)) && depth != 0) --depth;
+        const bool starts = depth == 0 && (tok_is(s, t, Tok::Colon) || (list && tok_is(s, t, Tok::Comma)));
+        list = list || starts;
+        ++t;
+        if (!starts) continue;
+        while (t < sx->spec_end && (kw_at(s, t) == Kw::public_ || kw_at(s, t) == Kw::private_ || kw_at(s, t) == Kw::protected_ || kw_at(s, t) == Kw::virtual_)) ++t;
+        check_base_is_complete_here(s, cls, t);
     }
 }
 
@@ -934,6 +982,8 @@ static void check_bases_have_arguments(Sema* s, u32 cls) {
 void check_bases(Sema* s, u32 cls) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[cls];
+    if ((d.flags & kDeclDefinition) && !(d.flags & (kDeclSpecialization | kDeclHidden))) check_bases_are_complete_here(s, cls);
+    if (!p->before_cxx20 && (d.flags & kDeclDefinition) && !(d.flags & (kDeclSpecialization | kDeclHidden)) && ((d.flags & kDeclTemplated) || decl_is_dependent(s, cls))) check_bases_defined(s, cls);
     if (!(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || decl_is_dependent(s, cls)) return;
     check_bases_have_arguments(s, cls);
     check_bases_are_classes(s, cls);
@@ -1147,6 +1197,32 @@ static void check_member_defined_as_declared(Sema* s, u32 decl) {
     }
 }
 
+static bool is_comparison_name(u32 name) {
+    const Tok ops[] = {Tok::EqualEqual, Tok::ExclaimEqual, Tok::Less, Tok::Greater, Tok::LessEqual, Tok::GreaterEqual, Tok::Spaceship};
+    for (const Tok op : ops) {
+        if (name == kNameOperatorTok + static_cast<u32>(op)) return true;
+    }
+    return false;
+}
+
+// Whether the class `cls` has no base, and each member of its own is a number, an enumerator or a pointer, which "<=>" compares.
+static bool compares_numbers_alone(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (cls == 0 || (p->decls.data[cls].flags & kDeclUnion) || !class_bases(s, cls, 0, &bases, &count, &why) || count != 0) return false;
+    for (u32 c = p->decls.data[cls].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::Class && p->decls.data[c].name == 0) return false;  // (an unnamed struct's or union's)
+        if (p->decls.data[c].kind != DeclKind::Field) continue;
+        const QualType type = decl_type(s, c, 0);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        const TypeKind kind = canonical_type(s, type).kind;
+        if (kind != TypeKind::Builtin && kind != TypeKind::Enum && kind != TypeKind::Pointer) return false;
+    }
+    return true;
+}
+
 static void check_defined_again(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -1156,7 +1232,39 @@ static void check_defined_again(Sema* s, u32 decl) {
     const Scope& home = p->scopes.data[d.scope];
     if (d.kind == DeclKind::Function && d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate) return;
     if (d.kind == DeclKind::Function) {
+        // ("auto operator<=>(const A&) const = default;" with no <compare>: there is no category for it to return.)
+        const DeclSyntax* fx = d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship) ? syntax_or_null(s, decl) : nullptr;
+        // (A template's is made, and says so, only when it is used. A deleted one, as of a class with a reference, returns none.)
+        if (fx != nullptr && (fx->extra & kSyntaxDefaulted) && !(d.flags & kDeclTemplated) && !(home.flags & kScopeTemplated) &&
+            fx->spec_first < s->p->toks.count && has_specifier(s, decl, Kw::auto_) && std_ordering(s, str_lit("strong_ordering")) == 0 &&
+            compares_numbers_alone(s, class_around(s, decl))) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NeedsCompareHeader);
+        }
         if (!(d.flags & kDeclFriend)) check_default_argument_again(s, decl);
+        // ("friend void g(int = 1);": only a definition may say so, which "= delete" is too.)
+        const DeclSyntax* gx = (d.flags & kDeclFriend) ? syntax_or_null(s, decl) : nullptr;
+        if ((d.flags & kDeclFriend) && !(d.flags & kDeclSpecialization) && !has_body(p, d) && !(gx != nullptr && (gx->extra & kSyntaxDeleted))) {
+            for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
+                if (p->decls.data[c].kind != DeclKind::Param || p->decls.data[c].init == 0) continue;
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FriendDefaultArgument);
+                break;
+            }
+        }
+        // ("bool operator==(const A&, const A&) = default;" of a namespace: only one that A declares a friend.)
+        if (home.kind == ScopeKind::Namespace && !(d.flags & kDeclFriend) && d.name >= kNameOperatorTok && is_comparison_name(d.name)) {
+            const DeclSyntax* dx = syntax_or_null(s, decl);
+            if (dx != nullptr && (dx->extra & kSyntaxDefaulted)) {
+                bool befriended = false;
+                const QualType own = decl_type(s, decl, 0);
+                const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
+                for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+                    if (!(p->decls.data[x].flags & kDeclFriend)) continue;
+                    const QualType theirs = decl_type(s, x, 0);
+                    befriended = befriended || theirs == 0 || own == 0 || is_unresolved(s, theirs) || is_unresolved(s, own) || canonical(s, theirs) == canonical(s, own);
+                }
+                if (!befriended) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ComparisonNotFriend);
+            }
+        }
         if (home.kind == ScopeKind::Namespace) check_friend_defined_again(s, decl);
     }
     if (home.kind == ScopeKind::Class && d.parent != home.owner && !(d.flags & (kDeclFriend | kDeclHidden | kDeclLocal))) {

@@ -835,6 +835,17 @@ u32 local_of(BugWalk* w, u32 node, u32 depth) {
     return kind == TypeKind::LValueRef || kind == TypeKind::RValueRef ? 0 : n.ref;
 }
 
+// "'name'" of the local `decl`, for a message; empty where it has no name.
+static Str quoted_local(Sema* s, u32 decl) {
+    const u32 name = decl != 0 && decl < s->p->decls.count ? s->p->decls.data[decl].name : 0;
+    if (name == 0 || name >= kNameSpecial) return Str{};
+    const Str text = ident_text(s, name);
+    char* out = static_cast<char*>(arena_push(&s->scratch, text.len + 2, 1));
+    out[0] = out[text.len + 1] = '\'';
+    memcpy(out + 1, text.data, text.len);
+    return Str{out, text.len + 2};
+}
+
 // Whether `node` names, or is a part of, a parameter taken by value, whose class does not own what it holds.
 bool own_parameter(BugWalk* w, u32 node) {
     Sema* s = w->s;
@@ -922,6 +933,7 @@ void check_left_behind(BugWalk* w, u32 node, TypeKind kind) {
         return;
     }
     bool dangles = false;
+    bool temporary = false;  // (a reference bound to one is ill-formed from C++26 on)
     if (reference) {
         // ("return make();" from a function that returns a reference to what that makes.)
         const Expr given = body_expr(w->t, node);
@@ -939,8 +951,9 @@ void check_left_behind(BugWalk* w, u32 node, TypeKind kind) {
         dangles = dangles || (to.kind == TypeKind::Builtin && from.kind == TypeKind::Builtin && given.category == kPrvalue);
         const u32 part = unparenthesized(p, node);
         dangles = dangles || (part != 0 && p->nodes.data[part].kind == NodeKind::Member && temporary_object(w, part, 0));
+        temporary = dangles && given.category == kPrvalue;
     }
-    if (dangles || value_dangles(w, node, w->result, reference)) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress);
+    if (dangles || value_dangles(w, node, w->result, reference)) sema_report(s, p->nodes.data[node].tok, temporary && p->cxx26 ? DiagSeverity::Error : DiagSeverity::Warning, DiagCode::ReturnStackAddress);
 }
 
 // (What is returned outlives the locals too.)
@@ -1054,12 +1067,14 @@ void check_returned_address(BugWalk* w, u32 value) {
             Why why = Why::None;
             if (wanted.kind != TypeKind::Record || !is_base_of(s, Entity{wanted.a, wanted.d}, Entity{given.a, given.d}, &derived, &why, 0) || !derived) return;
         }
-        sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress);
+        const u32 local = local_of(w, node, 0);
+        sema_report_more(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress, 0, local != 0 ? quoted_local(s, local) : Str{});
     } else if (kind == TypeKind::Pointer) {
         const Node& n = p->nodes.data[node];
         const bool address = n.kind == NodeKind::Unary && tok_is(s, n.tok, Tok::Amp) && local_of(w, n.first, 0) != 0;
         const bool decays = (n.kind == NodeKind::Name || n.kind == NodeKind::Member) && local_of(w, node, 0) != 0 && value_type(w, node).kind == TypeKind::Array;
-        if (address || decays) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress);
+        // (Which local: "&x" and an array by its name.)
+        if (address || decays) sema_report_more(s, n.tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress, 0, quoted_local(s, local_of(w, address ? n.first : node, 0)));
         else check_returned_temporary(w, node, kind);
     }
 }
@@ -5658,11 +5673,11 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::New: if ((s->options.warnings.words[0] & kWarnDangling) && written_here(p, n.tok)) check_new_pointer(w, n); break;
         case NodeKind::Delete:
             if (s->options.warnings.words[0] & kWarnMismatchedNewDelete) check_delete(w, n);
-            if ((s->options.warnings.words[0] & kWarnDeleteIncomplete) && written_here(p, n.tok) && n.first != 0) {
+            if (((s->options.warnings.words[0] & kWarnDeleteIncomplete) || p->cxx26) && written_here(p, n.tok) && n.first != 0) {
                 const Type type = value_type(w, n.first);
                 if (type.kind == TypeKind::Pointer && type.a != 0 && !is_unresolved(s, type.a)) {
                     const Type pointee = canonical_type(s, type.a);
-                    if ((pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) || never_defined_class(s, type.a)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::DeleteIncomplete);
+                    if ((pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) || never_defined_class(s, type.a)) sema_report(s, n.tok, p->cxx26 && pointee.kind != TypeKind::Builtin ? DiagSeverity::Error : DiagSeverity::Warning, DiagCode::DeleteIncomplete);
                 }
             }
             break;

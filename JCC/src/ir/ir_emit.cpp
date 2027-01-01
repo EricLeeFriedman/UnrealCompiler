@@ -3890,19 +3890,24 @@ Str temp_slot(Emit* e, u32 size, u32 align) {
 // In Emit::slot_aligns: the slot is a byte that is 0 when the function starts.
 inline constexpr u32 kSlotZeroed = 0x80000000u;
 
+// Puts what was written on the scratch arena from `mark` on into the function's text at `at`, before what is there.
+static void insert_written(Emit* e, u64 at, u64 mark) {
+    const u64 len = arena_pos(e->scratch) - mark;
+    const u64 tail = arena_pos(e->out) - at;
+    arena_push(e->out, len, 1);
+    std::memmove(e->out->base + at + len, e->out->base + at, tail);
+    std::memcpy(e->out->base + at, e->scratch->base + mark, len);
+}
+
 // The slots temp_slot gave out, put where the function's slots go (Emit::slots_at).
-void put_temp_slots(Emit* e) {
+static void insert_slots(Emit* e) {
     if (e->why != nullptr || e->slot_count == 0) return;
     u64 mark = arena_pos(e->scratch);
     for (u32 i = 0; i < e->slot_count; ++i) {
         putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i] & ~kSlotZeroed);
         if (e->slot_aligns[i] & kSlotZeroed) putf(e->scratch, "  store i8 0, ptr %%m%u, align 1\n", i);
     }
-    u64 len = arena_pos(e->scratch) - mark;
-    u64 tail = arena_pos(e->out) - e->slots_at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
-    std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
+    insert_written(e, e->slots_at, mark);
 }
 
 // A cleanup or a handler must not be what alone keeps an address from being formed once: LLVM's
@@ -4007,7 +4012,6 @@ static void put_entry_addresses(Emit* e) {
         const ConstantAddress& a = e->m->entry_addresses.data[k];
         putf(e->scratch, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %s%llu\n", S(made_name(a)), S(made_base(a)), a.down ? "-" : "", static_cast<unsigned long long>(a.offset));
     }
-    const u64 len = arena_pos(e->scratch) - mark;
     // After the last alloca of the first block, found by its lines: eh_end has taken its marks
     // out of them, so an offset kept from before is not where it was.
     const char* text = reinterpret_cast<const char*>(e->out->base);
@@ -4021,10 +4025,7 @@ static void put_entry_addresses(Emit* e) {
         }
         from = end + 1;
     }
-    const u64 tail = arena_pos(e->out) - at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + at + len, e->out->base + at, tail);
-    std::memcpy(e->out->base + at, e->scratch->base + mark, len);
+    insert_written(e, at, mark);
     arena_reset_to(e->scratch, mark);
 }
 
@@ -4806,7 +4807,6 @@ bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
 u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function);
 static void emit_binding_reference(Module* m, u32 whole, u32 name);
 static Str constant_binding(Emit* e, const BindingOf& b);
-static void insert_slots(Emit* e);
 void emit_variable(Module* m, u32 var);
 Val load(Emit* e, Val lvalue);
 void store(Emit* e, Val v, Str address);
@@ -11259,11 +11259,7 @@ static void seh_put_escaped(Emit* e) {
         }
     }
     put(e->scratch, str_lit(")\n"));
-    u64 len = arena_pos(e->scratch) - mark;
-    u64 tail = arena_pos(e->out) - e->escape_at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + e->escape_at + len, e->out->base + e->escape_at, tail);
-    std::memcpy(e->out->base + e->escape_at, e->scratch->base + mark, len);
+    insert_written(e, e->escape_at, mark);
 }
 
 // A filter's or a "__finally" block's function is done: at its start, where each slot it names is.
@@ -11298,11 +11294,7 @@ static void seh_put_named(Emit* e) {
         frame = depth == 1 ? str_lit("%seh.f1") : depth == 2 ? str_lit("%seh.f2") : str_lit("%seh.f3");
         if (depth > 3) return (void)fail(e, "__finally blocks nested this deep");
     }
-    u64 len = arena_pos(e->scratch) - mark;
-    u64 tail = arena_pos(e->out) - e->slots_at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
-    std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
+    insert_written(e, e->slots_at, mark);
 }
 
 // The variable `decl`, of the declared type `declared`, of a function around a filter's or a "__finally" block's.
@@ -12509,22 +12501,6 @@ Val binary_expr(Emit* e, u32 node) {
 
 static Val changed_place(Emit* e, u32 node, Tok op, u32 other);
 
-Tok compound_operator(Tok op) {
-    switch (op) {
-        case Tok::PlusEqual: return Tok::Plus;
-        case Tok::MinusEqual: return Tok::Minus;
-        case Tok::StarEqual: return Tok::Star;
-        case Tok::SlashEqual: return Tok::Slash;
-        case Tok::PercentEqual: return Tok::Percent;
-        case Tok::AmpEqual: return Tok::Amp;
-        case Tok::PipeEqual: return Tok::Pipe;
-        case Tok::CaretEqual: return Tok::Caret;
-        case Tok::LessLessEqual: return Tok::LessLess;
-        case Tok::GreaterGreaterEqual: return Tok::GreaterGreater;
-        default: return Tok::Eof;
-    }
-}
-
 // Whether `op` is "=", "+=" or another assignment.
 static bool is_assignment(Tok op) { return op == Tok::Equal || compound_operator(op) != Tok::Eof; }
 
@@ -13069,6 +13045,26 @@ static void pointer_through_cast(Emit* e, u32 node, QualType type, Str address) 
     e->m->under_aligned.put(address_key(e, address), known);
 }
 
+// The closure type F where `node` is "&decltype(f)::operator()", the address of a lambda's function; else 0.
+static QualType operator_address_of_closure(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Node& amp = s->p->nodes.data[node];
+    if (amp.kind != NodeKind::Unary || static_cast<Tok>(amp.op) != Tok::Amp) return 0;
+    const Node& name = s->p->nodes.data[amp.first];
+    if (name.kind != NodeKind::Name || name.ref != 0 || name.extra == 0 || name.tok < name.extra + 2 || !tok_is(s, name.tok - 1, Tok::ColonColon) ||
+        operator_function_name(s, name.tok) != kNameOperatorCall) {
+        return 0;
+    }
+    QualType qualifier = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, name.extra, name.tok - 1, e->typer.env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0 || is_unresolved(s, qualifier) ||
+        canonical_type(s, qualifier).kind != TypeKind::Closure) {
+        return 0;
+    }
+    return canonical(s, qualifier) & ~kQualMask;
+}
+
 Val unary_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -13138,6 +13134,10 @@ Val unary_expr(Emit* e, u32 node) {
                     Val member = member_pointer_value(e, node, whole.type);
                     member.is_lvalue = false;
                     return member;
+                }
+                // (A "static" lambda's function is a plain one.)
+                if (whole.type != 0 && canonical_type(e->s, whole.type).kind == TypeKind::Pointer) {
+                    if (const QualType closure = operator_address_of_closure(e, node); closure != 0) return closure_pointer(e, 0, whole.type, closure);
                 }
             }
             u32 outer_place = e->place_of;
@@ -24749,20 +24749,8 @@ Val cast_expr(Emit* e, u32 node) {
         // the instance the type chooses, a plain function.
         u32 inner = operand_node;
         while (inner != 0 && s->p->nodes.data[inner].kind == NodeKind::Paren) inner = s->p->nodes.data[inner].first;
-        const Node& amp = s->p->nodes.data[inner];
-        if (inner != 0 && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && amp.kind == NodeKind::Unary && static_cast<Tok>(amp.op) == Tok::Amp &&
-            canonical_type(s, typed.type).kind == TypeKind::Pointer) {
-            const Node& name = s->p->nodes.data[amp.first];
-            if (name.kind == NodeKind::Name && name.ref == 0 && name.extra != 0 && name.tok >= name.extra + 2 && tok_is(s, name.tok - 1, Tok::ColonColon) &&
-                operator_function_name(s, name.tok) == kNameOperatorCall) {
-                QualType qualifier = 0;
-                bool is_namespace = false;
-                Why why = Why::None;
-                if (read_qualifier(s, name.extra, name.tok - 1, e->typer.env, &qualifier, &is_namespace, &why) && !is_namespace && qualifier != 0 &&
-                    !is_unresolved(s, qualifier) && canonical_type(s, qualifier).kind == TypeKind::Closure) {
-                    return closure_pointer(e, 0, typed.type, canonical(s, qualifier) & ~kQualMask);
-                }
-            }
+        if (inner != 0 && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && canonical_type(s, typed.type).kind == TypeKind::Pointer) {
+            if (const QualType closure = operator_address_of_closure(e, inner); closure != 0) return closure_pointer(e, 0, typed.type, closure);
         }
     }
     {
@@ -26354,7 +26342,7 @@ static Val expr_here(Emit* e, u32 node) {
                 if (operand != 0 && !packed && p->nodes.data[operand].kind == NodeKind::InitList) {
                     const Node& list = p->nodes.data[operand];
                     if (scalar.kind == kVector && p->nodes.data[operand].next == 0 && lists_elements(e, operand)) return vector_from_list(e, typed.type, operand);
-                    if (list.first != list.last || p->nodes.data[operand].next != 0) return fail(e, "a number made from a list of several");
+                    if ((list.first != 0 && list.first != list.last) || p->nodes.data[operand].next != 0) return fail(e, "a number made from a list of several");
                     operand = list.first;
                     // ("T{args...}" of no arguments: zero.)
                     PackUse none = {};
@@ -26506,10 +26494,18 @@ static Val expr_here(Emit* e, u32 node) {
             if (scalar.kind == kVector) return vector_from_list(e, typed.type, list);
             if (scalar.kind != kNone && scalar.kind != kVoid && !is_reference(s, typed.type)) {
                 const Node& items = p->nodes.data[list];
-                if (items.first == 0 || items.first != items.last) return fail(e, "a number made from a list of several");
-                Val value = rvalue(e, items.first);
-                if (e->why != nullptr) return Val{};
-                Val made = convert(e, value, typed.type & ~kQualMask, true);
+                if (items.first != 0 && items.first != items.last) return fail(e, "a number made from a list of several");
+                Val made = {};
+                if (items.first == 0) {
+                    // (C23's "(int){}": zero.)
+                    made.type = typed.type & ~kQualMask;
+                    made.scalar = scalar;
+                    made.text = zero_text(s, typed.type, scalar);
+                } else {
+                    Val value = rvalue(e, items.first);
+                    if (e->why != nullptr) return Val{};
+                    made = convert(e, value, typed.type & ~kQualMask, true);
+                }
                 if (typed.category != kLvalue || e->why != nullptr) return made;
                 // (C's is an object, whose address may be taken, "&(int){ 5 }".)
                 u64 size = 0;
@@ -28310,7 +28306,9 @@ void params_variable_bounds(Emit* e, const u32* params, u32 count) {
 void variable_array(Emit* e, u32 decl, QualType type) {
     Sema* s = e->s;
     const Type c = canonical_type(s, type);
-    if (s->p->decls.data[decl].init != 0) {
+    // (C23 lets one be "= {}", all zeros, and nothing else.)
+    const u32 init = s->p->decls.data[decl].init;
+    if (init != 0 && (s->p->nodes.data[init].kind != NodeKind::InitList || s->p->nodes.data[init].first != 0)) {
         fail(e, "a variable-length array with an initializer");
         return;
     }
@@ -28330,7 +28328,7 @@ void variable_array(Emit* e, u32 decl, QualType type) {
             return;
         }
     }
-    if (objects || !is_variable_array(s, type) || contains_variable_array(s, element)) {
+    if (objects || init != 0 || !is_variable_array(s, type) || contains_variable_array(s, element)) {
         // "double work[x][y][z]": every bound is evaluated here, outermost first, and the whole is one allocation of
         // bytes (a subscript steps by the size of one element, variable_bytes, from the bounds kept here).
         evaluate_bounds(e, type);
@@ -28352,6 +28350,10 @@ void variable_array(Emit* e, u32 decl, QualType type) {
         note_address(e, 'v', decl, Str{}, 0);
         e->m->uses_stacksave = true;
         push_stack_restore(e, saved);
+        if (init != 0) {
+            e->m->uses_memset = true;
+            putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 16 %%v%u, i8 0, i64 %.*s, i1 false)\n", decl, S(total));
+        }
         if (!objects) return;
         Str count = temp_name(e);
         putf(e->out, "  %.*s = udiv i64 %.*s, %llu\n", S(count), S(total), static_cast<unsigned long long>(one));
@@ -36337,11 +36339,7 @@ static void put_needed_features(Emit* e) {
         if (e->features & (1ull << i)) putf(e->scratch, ",+%s", kFeatureNames[i]);
     }
     put(e->scratch, str_lit("\""));
-    u64 len = arena_pos(e->scratch) - mark;
-    u64 tail = arena_pos(e->out) - e->features_at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + e->features_at + len, e->out->base + e->features_at, tail);
-    std::memcpy(e->out->base + e->features_at, e->scratch->base + mark, len);
+    insert_written(e, e->features_at, mark);
 }
 
 // The function of the lambda Module::lambdas has at `index`, written before the function it
@@ -36624,6 +36622,20 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         find_named_returns(e, ln.last);
         put_local_slots(e, ln.last, 0);
         e->escape_at = arena_pos(e->out);
+        // (The closure taken by value, "[n](this auto self) { n += 1; }": what it holds is the parameter's copy, not the object
+        // the call is made on.)
+        char* own_closure = static_cast<char*>(arena_push(e->scratch, 16, 1));
+        std::snprintf(own_closure, 16, "%%closure");
+        if (count != 0 && p->decls.data[params[0] < p->decls.count ? params[0] : 0].reserved & kParamExplicitObject &&
+            canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::Closure && passed[0].how != kPassScalar) {
+            if (passed[0].how == kPassAddress) std::snprintf(own_closure, 16, "%%a0");
+            else {
+                std::snprintf(own_closure, 16, "%%v%u", params[0]);
+                // (Stored now: "this" is read from it before the other parameters are stored.)
+                putf(e->out, "  store %s %%a0, ptr %%v%u, align %u\n", reg_type(passed[0].scalar), params[0], passed[0].align);
+            }
+        }
+        const Str closure_at = str_from_cstr(own_closure);
         // What it captures: each slot is given the address of the variable, which the closure
         // holds or holds a copy at.
         for (u32 i = 0; i < info.capture_count && e->why == nullptr; ++i) {
@@ -36632,8 +36644,8 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
             for (u32 h = 0; c.element != 0 && h < e->held_packs; ++h) {
                 if (e->held[h].param == c.decl) slot = e->held[h].first_slot + c.element - 1;
             }
-            putf(e->out, "  %%c%u = getelementptr inbounds i8, ptr %%closure, i64 %u\n", i, c.offset);
-            note_address(e, 'c', i, str_lit("%closure"), c.offset);
+            putf(e->out, "  %%c%u = getelementptr inbounds i8, ptr %s, i64 %u\n", i, own_closure, c.offset);
+            note_address(e, 'c', i, closure_at, c.offset);
             if (c.bound != 0) {
                 char* held = static_cast<char*>(arena_push(e->scratch, 16, 1));
                 const int length = std::snprintf(held, 16, "%%b%u", i);
@@ -36655,10 +36667,10 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         if (e->this_class != 0 && e->why == nullptr) {
             if (info.copy_this) {
                 // (The copy in the closure is the object "this" points to.)
-                putf(e->out, "  %%this = getelementptr inbounds i8, ptr %%closure, i64 %u\n", info.this_offset);
-                note_address(e, 0, 0, str_lit("%closure"), info.this_offset);
+                putf(e->out, "  %%this = getelementptr inbounds i8, ptr %s, i64 %u\n", own_closure, info.this_offset);
+                note_address(e, 0, 0, closure_at, info.this_offset);
             } else {
-                putf(e->out, "  %%this.at = getelementptr inbounds i8, ptr %%closure, i64 %u\n  %%this = load ptr, ptr %%this.at, align 8\n", info.this_offset);
+                putf(e->out, "  %%this.at = getelementptr inbounds i8, ptr %s, i64 %u\n  %%this = load ptr, ptr %%this.at, align 8\n", own_closure, info.this_offset);
                 note_address(e, 0, 0, Str{}, 0);
             }
             put(e->out, str_lit("  store ptr %this, ptr %this.addr, align 8\n"));
@@ -41406,21 +41418,6 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst, bool speciali
     definition_per_thread(m, from, Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
 }
 
-// The stack slots a function made here wants, put before its body.
-static void insert_slots(Emit* e) {
-    if (e->why != nullptr || e->slot_count == 0) return;
-    u64 mark = arena_pos(e->scratch);
-    for (u32 i = 0; i < e->slot_count; ++i) {
-        putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i] & ~kSlotZeroed);
-        if (e->slot_aligns[i] & kSlotZeroed) putf(e->scratch, "  store i8 0, ptr %%m%u, align 1\n", i);
-    }
-    u64 len = arena_pos(e->scratch) - mark;
-    u64 tail = arena_pos(e->out) - e->slots_at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
-    std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
-}
-
 // Whether `var` has template parameters of its own: a variable template's partial
 // specialization, "template <class T> int v<T*>", whose specializations are each object file's.
 static bool has_template_parameters(const Parser* p, u32 var) {
@@ -42433,7 +42430,7 @@ static void emit_deleter(Module* m, QualType type) {
         ensure_block(e);
         putf(m->out, "  ret ptr %s\nL1:\n", self);
     }
-    put_temp_slots(e);  // (the count of an array member ended in a loop)
+    insert_slots(e);  // (the count of an array member ended in a loop)
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
         putf(m->out, "; not generated: %.*s: %s\n\ndeclare dso_local ptr @\"%.*s\"(ptr, i32)\n\n", S(name), e->why, S(name));
@@ -42514,7 +42511,7 @@ static void emit_static_end(Module* m, u32 index) {
     putf(m->out, "define internal void @\"static.end.%u\"() {\nL0:\n", index);
     e->slots_at = arena_pos(m->out);
     destroy_object(e, m->static_end_names.data[index], m->static_end_types.data[index], 0);
-    put_temp_slots(e);  // (the count of an array ended in a loop)
+    insert_slots(e);  // (the count of an array ended in a loop)
     if (e->why != nullptr) {
         // (Still defined, so that the module is whole: the object is then not ended.)
         arena_reset_to(m->out, start);
@@ -43487,18 +43484,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
         eh_end(e);
         put_entry_addresses(e);
     }
-    if (e->why == nullptr && e->slot_count != 0) {
-        u64 mark = arena_pos(e->scratch);
-        for (u32 i = 0; i < e->slot_count; ++i) {
-            putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i] & ~kSlotZeroed);
-            if (e->slot_aligns[i] & kSlotZeroed) putf(e->scratch, "  store i8 0, ptr %%m%u, align 1\n", i);
-        }
-        u64 len = arena_pos(e->scratch) - mark;
-        u64 tail = arena_pos(e->out) - e->slots_at;
-        arena_push(e->out, len, 1);
-        std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
-        std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
-    }
+    insert_slots(e);
     if (e->eh_begun) eh_give_back(e);
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
@@ -45271,7 +45257,7 @@ static bool emit_seh_helper(Emit* outer, u32 filter, u32 block, Str name) {
         eh_end(e);
         put_entry_addresses(e);
     }
-    put_temp_slots(e);
+    insert_slots(e);
     seh_put_named(e);
     if (e->eh_begun) eh_give_back(e);
     bool ok = e->why == nullptr;
@@ -45345,7 +45331,7 @@ static Str co_suspend_function(Emit* outer, u32 node, const CoAwait& a, const Va
     }
     eh_end(e);
     put_entry_addresses(e);
-    put_temp_slots(e);
+    insert_slots(e);
     eh_give_back(e);
     if (e->why == nullptr) {
         put(e->out, str_lit("}\n\n"));
@@ -45613,7 +45599,7 @@ static void emit_constructor_closure(Module* m, u32 decl, IrStats* stats) {
         ensure_block(e);
         put(m->out, str_lit("  ret void\n}\n\n"));
     }
-    put_temp_slots(e);
+    insert_slots(e);
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
         putf(m->out, "; not generated: %.*s: %s\n\n", S(name), e->why);

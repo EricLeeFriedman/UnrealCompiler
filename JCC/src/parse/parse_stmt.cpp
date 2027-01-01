@@ -26,9 +26,9 @@ bool parse_declaration_statement(Parser* p) {
 
 // After "(" of if, switch or while: [init-statement] condition, up to the ")". Both become
 // children of `parent`; *has_init says whether there was an init-statement.
-// An alias, or "using enum", may stand in an init-statement; "using N::x;" may not. (Reads on.)
+// An alias may stand in an init-statement; "using N::x;" and, as clang has it, "using enum E;" may not. (Reads on.)
 static void refuse_using_declaration(Parser* p) {
-    if (at_kw(p, Kw::using_) && kw_of(peek(p)) != Kw::enum_ && p->tentative == 0 && p->pos + 2 < p->toks.count && p->toks.data[p->pos + 2].kind != Tok::Equal && p->toks.data[p->pos + 2].kind != Tok::LSquare)
+    if (at_kw(p, Kw::using_) && p->tentative == 0 && p->pos + 2 < p->toks.count && p->toks.data[p->pos + 2].kind != Tok::Equal && p->toks.data[p->pos + 2].kind != Tok::LSquare)
         fail(p, "expected '=': only a declaration of an alias can stand here");
 }
 

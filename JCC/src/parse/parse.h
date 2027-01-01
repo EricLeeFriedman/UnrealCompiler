@@ -531,6 +531,10 @@ struct PackChange {
 UC_ASSERT_PLAIN_DATA(PackChange);
 // The sema warnings that are off from token `tok` on.
 // A body written with no braces, which what comes after it may be indented to look part of (-Wmisleading-indentation).
+inline constexpr u32 kExtraSemiOutside = 0;
+inline constexpr u32 kExtraSemiClass = 1;
+inline constexpr u32 kExtraSemiStatement = 2;
+
 struct BareBody {
     u32 statement;  // the "if", "else", "for" or "while"
     u32 body;       // the body's first token
@@ -593,6 +597,8 @@ struct Parser {
     Array<NameRival> rivals;
     Array<TagUse> tag_uses;
     Array<BareBody> bare_bodies;
+    // The ";" that end nothing, for -Wextra-semi and -Wextra-semi-stmt: the token times 4, and what it stands in (kExtraSemi...).
+    Array<u32> extra_semis;
     u32 else_of_if;                 // while "else if" is parsed: the "else", which the indentation of the "if" is judged by
     Array<u32> odd_forms;           // the first tokens of what may be written wrongly (check_written_forms); one may be noted twice
     Array<u32> trait_nodes;         // the TypeTrait nodes read to their ")"; `op` is how many operands each has, 0xFFFF with a "..."

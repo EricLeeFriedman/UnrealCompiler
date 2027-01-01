@@ -227,6 +227,12 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::UnusedLambdaCapture: return "lambda capture '%' is not used";
         case DiagCode::UnusedLocalTypedef: return "unused typedef '%'";
         case DiagCode::UnusedPrivateField: return "private field '%' is not used";
+        case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qualifier";
+        case DiagCode::ExtraSemiOutside: return "extra ';' outside of a function is incompatible with C++98";
+        case DiagCode::ExtraSemiInClass: return "extra ';' inside a class";
+        case DiagCode::ExtraSemiAfterFunction: return "extra ';' after member function definition";
+        case DiagCode::ExtraSemiStatement: return "empty statement has no effect; remove the ';'";
+        case DiagCode::StringConvertedToBool: return "a string literal converted to bool is always true";
         case DiagCode::UnusedConstVariable: return "the variable '%' is never used";
         case DiagCode::UnusedParameter: return "the parameter '%' is never used";
         case DiagCode::UnusedLabel: return "the label '%' is never used";
@@ -706,6 +712,11 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::UnusedLocalTypedef: return str_lit("unused-local-typedef");
         case DiagCode::UnusedPrivateField: return str_lit("unused-private-field");
         case DiagCode::UnusedConstVariable: return str_lit("unused-const-variable");
+        case DiagCode::CastDropsQualifier: return str_lit("cast-qual");
+        case DiagCode::ExtraSemiOutside: return str_lit("c++98-compat-extra-semi");
+        case DiagCode::ExtraSemiInClass: case DiagCode::ExtraSemiAfterFunction: return str_lit("extra-semi");
+        case DiagCode::ExtraSemiStatement: return str_lit("extra-semi-stmt");
+        case DiagCode::StringConvertedToBool: return str_lit("string-conversion");
         case DiagCode::UnusedButSetVariable: return str_lit("unused-but-set-variable");
         case DiagCode::UnusedButSetParameter: return str_lit("unused-but-set-parameter");
         case DiagCode::UnusedParameter: return str_lit("unused-parameter");

@@ -49004,6 +49004,33 @@ static void check_old_style_casts(Sema* s) {
     }
 }
 
+// -Wextra-semi, -Wc++98-compat-extra-semi and -Wextra-semi-stmt: the ";" the parser noted that end nothing, where written.
+static void check_extra_semis(Sema* s) {
+    const Parser* p = s->p;
+    const u64 third = s->options.warnings.words[2];
+    SourceFile in = {};
+    for (u32 i = 0; i < p->extra_semis.count; ++i) {
+        const u32 tok = p->extra_semis.data[i] / 4;
+        const u32 where = p->extra_semis.data[i] % 4;
+        const PpToken& at = p->toks.data[tok];
+        if (!(at.flags & kPpFileLoc) || pp_in_system_header(p->pp, at.loc) || (s->options.source_files_only && !in_source_file(s, tok, &in))) continue;
+        DiagCode code = DiagCode::ExtraSemiStatement;
+        // (One report for ";;;", as clang says.)
+        if (i > 0 && p->extra_semis.data[i - 1] / 4 + 1 == tok && (p->toks.data[tok - 1].flags & kPpFileLoc)) continue;
+        if (where == kExtraSemiOutside) {
+            code = DiagCode::ExtraSemiOutside;
+            if (!(third & kThirdExtraSemiOutside)) continue;
+        } else if (where == kExtraSemiClass) {
+            // (After the "}" of a member function's body, or of anything else.)
+            code = tok > 0 && tok_is(s, tok - 1, Tok::RBrace) ? DiagCode::ExtraSemiAfterFunction : DiagCode::ExtraSemiInClass;
+            if (!(third & kThirdExtraSemi)) continue;
+        } else if (!(third & kThirdExtraSemiStatement)) {
+            continue;
+        }
+        sema_report(s, tok, DiagSeverity::Warning, code);
+    }
+}
+
 // The column a place is at as an editor shows it, a tab reaching the next eighth.
 static u32 shown_column(Sema* s, u32 loc) {
     const Str line = pp_line_text(s->p->pp, loc);
@@ -49393,6 +49420,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     if ((s->options.warnings.words[0] & kWarnIgnoredAttributes) && !p->lang_c) check_class_only_declspecs(s);
     if ((s->options.warnings.words[2] & kThirdOldStyleCast) && !p->lang_c) check_old_style_casts(s);
     if (s->options.warnings.words[2] & kThirdMisleadingIndentation) check_misleading_indentation(s);
+    if (s->options.warnings.words[2] & (kThirdExtraSemi | kThirdExtraSemiOutside | kThirdExtraSemiStatement)) check_extra_semis(s);
     if (s->options.warnings.words[2] & kThirdMissingPrototypes) {
         for (u32 decl : checked.decls) check_missing_prototype(s, decl);
     }

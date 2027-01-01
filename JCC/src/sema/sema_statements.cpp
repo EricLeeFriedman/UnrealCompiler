@@ -3166,6 +3166,41 @@ void check_local_typedefs(BugWalk* w, const Node& block) {
     }
 }
 
+// -Wcast-qual: a C cast that drops a "const" or "volatile" of what a pointer or reference leads to.
+void check_cast_qualifiers(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (!(s->options.warnings.words[2] & kThirdCastQual) || p->lang_c || n.kind != NodeKind::CStyleCast || n.last == 0 || !written_here(p, n.tok)) return;
+    const Expr made = body_expr(w->t, node);
+    const Expr given = body_expr(w->t, n.last);
+    if (made.type == 0 || given.type == 0 || is_unresolved(s, made.type) || is_unresolved(s, given.type)) return;
+    QualType to = made.type;
+    QualType from = given.type;
+    if (made.category == kPrvalue) {
+        // (A pointer itself is copied, and an array is a pointer to its first.)
+        const Type object = canonical_type(s, from);
+        if (canonical_type(s, to).kind != TypeKind::Pointer || (object.kind != TypeKind::Pointer && object.kind != TypeKind::Array)) return;
+        from = object.a;
+        to = canonical_type(s, to).a;
+    } else if (made.category != kLvalue) {
+        return;
+    }
+    // (Nothing is said of a "void*" made of a pointer to what is not changed.)
+    if (to == 0 || is_unresolved(s, to) || (canonical_type(s, to).kind == TypeKind::Builtin && canonical_type(s, to).builtin == Builtin::Void)) return;
+    for (u32 depth = 0; depth < 16 && from != 0 && to != 0 && !is_unresolved(s, from) && !is_unresolved(s, to); ++depth) {
+        if (canonical(s, from) & ~canonical(s, to) & (kQualConst | kQualVolatile)) {
+            sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::CastDropsQualifier);
+            return;
+        }
+        const Type inner = canonical_type(s, from);
+        const Type outer = canonical_type(s, to);
+        if (inner.kind != TypeKind::Pointer || outer.kind != TypeKind::Pointer) return;
+        from = inner.a;
+        to = outer.a;
+    }
+}
+
 // Whether the class `decl` says it has bases.
 bool has_bases(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -4478,11 +4513,16 @@ void check_throw(BugWalk* w, const Node& n) {
 void check_truth(BugWalk* w, u32 node) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if (node == 0 || !(s->options.warnings.words[1] & (kMorePointerBool | kMoreUndefinedBool))) return;
+    if (node == 0 || (!(s->options.warnings.words[1] & (kMorePointerBool | kMoreUndefinedBool)) && !(s->options.warnings.words[2] & kThirdStringConversion))) return;
     node = unparenthesized(p, node);
     if (node == 0) return;
     const Node& n = p->nodes.data[node];
     if (!written_here(p, n.tok)) return;
+    if (n.kind == NodeKind::String) {
+        if (s->options.warnings.words[2] & kThirdStringConversion) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::StringConvertedToBool);
+        return;
+    }
+    if (!(s->options.warnings.words[1] & (kMorePointerBool | kMoreUndefinedBool))) return;
     if (n.kind == NodeKind::This) {
         sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ThisAlwaysTrue);
         return;
@@ -4582,8 +4622,10 @@ void check_truth_values(BugWalk* w, u32 node) {
             break;
         case NodeKind::Binary:
             if (tok_is(s, n.tok, Tok::AmpAmp) || tok_is(s, n.tok, Tok::PipePipe)) {
-                check_truth(w, n.first);
-                check_truth(w, n.last);
+                // (A literal beside "&&" is how a message is written: "assert(x && "why")".)
+                const bool message = tok_is(s, n.tok, Tok::AmpAmp);
+                if (!message || p->nodes.data[unparenthesized(p, n.first)].kind != NodeKind::String) check_truth(w, n.first);
+                if (!message || p->nodes.data[unparenthesized(p, n.last)].kind != NodeKind::String) check_truth(w, n.last);
                 check_floating_truth(w, n.first);
                 check_floating_truth(w, n.last);
             }
@@ -5432,6 +5474,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                 const Type made = value_type(w, node);
                 if (made.kind == TypeKind::Builtin && made.builtin == Builtin::Void) w->unread = unparenthesized(p, n.last);
             }
+            check_cast_qualifiers(w, node);
             break;
         case NodeKind::Unary: case NodeKind::Subscript:
             if (n.kind == NodeKind::Subscript) { check_array_index(w, node); check_operator_arguments(w, node); }
@@ -5951,7 +5994,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
             check_operator_arguments(w, node);
             break;
         case NodeKind::Subscript: check_operator_arguments(w, node); break;
-        case NodeKind::CStyleCast: case NodeKind::NamedCast: check_pointer_cast(w, node); break;
+        case NodeKind::CStyleCast: case NodeKind::NamedCast: check_pointer_cast(w, node); check_cast_qualifiers(w, node); break;
         case NodeKind::Call:
             check_library_call(w, node);
             if (w->t->body_inst == 0) break;

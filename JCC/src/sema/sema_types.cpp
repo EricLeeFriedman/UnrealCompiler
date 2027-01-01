@@ -814,6 +814,11 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::UnusedLocalTypedef: return kThirdUnusedLocalTypedef;
         case DiagCode::UnusedPrivateField: return kThirdUnusedPrivateField;
         case DiagCode::UnusedConstVariable: return kThirdUnusedConstVariable;
+        case DiagCode::CastDropsQualifier: return kThirdCastQual;
+        case DiagCode::ExtraSemiOutside: return kThirdExtraSemiOutside;
+        case DiagCode::ExtraSemiInClass: case DiagCode::ExtraSemiAfterFunction: return kThirdExtraSemi;
+        case DiagCode::ExtraSemiStatement: return kThirdExtraSemiStatement;
+        case DiagCode::StringConvertedToBool: return kThirdStringConversion;
         case DiagCode::SuggestOverride: return kThirdSuggestOverride;
         case DiagCode::SuggestDestructorOverride: return kThirdSuggestDtorOverride;
         case DiagCode::InconsistentDestructorOverride: return kThirdInconsistentDtorOverride;
@@ -1540,6 +1545,12 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UnusedLambdaCapture: return "a lambda capture is not used";
         case DiagCode::UnusedLocalTypedef: return "a local typedef is never used";
         case DiagCode::UnusedPrivateField: return "a private field is never used";
+case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qualifier";
+        case DiagCode::ExtraSemiOutside: return "extra ';' outside of a function is incompatible with C++98";
+        case DiagCode::ExtraSemiInClass: return "extra ';' inside a class";
+        case DiagCode::ExtraSemiAfterFunction: return "extra ';' after member function definition";
+        case DiagCode::ExtraSemiStatement: return "empty statement has no effect; remove the ';'";
+        case DiagCode::StringConvertedToBool: return "a string literal converted to bool is always true";
         case DiagCode::UnusedConstVariable: return "a variable of the file is never used";
         case DiagCode::UnusedResult: return "the result is thrown away, and the function or its type says it must be used";
         case DiagCode::DeprecatedCopy: return "the implicit copy constructor of this class is deprecated: it declares a copy assignment operator or a destructor";

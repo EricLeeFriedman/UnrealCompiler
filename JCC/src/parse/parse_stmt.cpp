@@ -505,6 +505,10 @@ bool parse_statement(Parser* p) {
     switch (t.kind) {
         case Tok::LBrace: return parse_compound_statement(p);
         case Tok::Semi:
+            // (One after ")", "else", "do" or a label is a body, or may be.)
+            if (p->tentative == 0 && p->pos > 0 && (p->toks.data[p->pos - 1].kind == Tok::Semi || p->toks.data[p->pos - 1].kind == Tok::LBrace || p->toks.data[p->pos - 1].kind == Tok::RBrace)) {
+                p->extra_semis.push(p->pos * 4 + kExtraSemiStatement);
+            }
             p->node = node_new(p, NodeKind::Null, p->pos);
             bump(p);
             return true;

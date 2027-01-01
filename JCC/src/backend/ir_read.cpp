@@ -942,9 +942,8 @@ u64 parse_fp_bits(Reader* r, TypeId type) {
 bool parse_rel(Reader* r, Rel* out);
 
 // `type value` inside a constant expression, as a Rel.
-bool parse_typed_rel(Reader* r, Rel* out, TypeId* type_out = nullptr) {
-    TypeId type = parse_type(r);
-    if (type_out) *type_out = type;
+bool parse_typed_rel(Reader* r, Rel* out) {
+    parse_type(r);
     skip(r);
     return parse_rel(r, out);
 }

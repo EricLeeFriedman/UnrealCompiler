@@ -1,0 +1,55 @@
+// What holds an object is passed in a register only where the copy it is given copies that trivially: a const one, or one that is not.
+struct Two {
+    int v;
+    Two(int n) : v(n) {}
+    Two(const Two& o) : v(o.v + 100) {}
+    Two(Two&) = default;
+};
+struct HoldsTwo {
+    Two t;
+    HoldsTwo(int n) : t(n) {}
+};
+struct Taking {
+    int v;
+    Taking(int n) : v(n) {}
+    template <class T> Taking(T&&) : v(77) {}
+};
+struct Plain {
+    Taking t;
+    Plain(int n) : t(n) {}
+    Plain(Plain&) = default;
+};
+struct Const {
+    Taking t;
+    Const(int n) : t(n) {}
+    Const(const Const&) = default;
+};
+struct Only {
+    char c;
+    Only(int n) : c(static_cast<char>(n)) {}
+    Only(Only&) = default;
+};
+struct Mixed {
+    char c;
+    Mixed(int n) : c(static_cast<char>(n)) {}
+    Mixed(const Mixed&) = default;
+    Mixed(Mixed& o) : c(o.c) { ++c; }
+};
+struct Both : Only, Mixed {
+    Both(int n) : Only(n), Mixed(n + 1) {}
+};
+int two(Two a) { return a.v; }
+int holds_two(HoldsTwo a) { return a.t.v; }
+int plain(Plain a) { return a.t.v; }
+int of_const(Const a) { return a.t.v; }
+int only(Only a) { return a.c; }
+int mixed(Mixed a) { return a.c; }
+int both(Both a) { return a.Only::c * 10 + a.Mixed::c; }
+int run() {
+    HoldsTwo h(2);
+    Plain p(3);
+    Const c(4);
+    Both b(5);
+    Mixed m(1);
+    return two(1) + holds_two(h) * 2 + plain(p) * 3 + of_const(c) * 5 + only(6) * 7 + mixed(m) * 11 + both(b) * 1000;
+}

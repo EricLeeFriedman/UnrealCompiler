@@ -15,20 +15,9 @@
 #  endif
 #endif
 
-// ThreadSanitizer's runtime defines operator new itself and does not allow a replacement, so
-// under TSan we leave it alone and observe its allocations through the sanitizer malloc hook.
-#if defined(__SANITIZE_THREAD__)
-#  define UC_TSAN 1
-#elif defined(__has_feature)
-#  if __has_feature(thread_sanitizer)
-#    define UC_TSAN 1
-#  endif
-#endif
-#if !defined(UC_TSAN)
-#  define UC_TSAN 0
-#endif
-
 // Sanitizer runtimes own malloc and report each allocation through a hook instead.
+// ThreadSanitizer's defines operator new itself too and does not allow a replacement, so
+// under TSan we leave it alone and observe its allocations through that hook.
 #define UC_SANITIZER_HOOKS (UC_ASAN || UC_TSAN)
 
 namespace {

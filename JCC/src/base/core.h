@@ -34,6 +34,17 @@
 #  define UC_ASAN 0
 #endif
 
+#if defined(__SANITIZE_THREAD__)
+#  define UC_TSAN 1
+#elif defined(__has_feature)
+#  if __has_feature(thread_sanitizer)
+#    define UC_TSAN 1
+#  endif
+#endif
+#if !defined(UC_TSAN)
+#  define UC_TSAN 0
+#endif
+
 namespace uc {
 
 using u8 = std::uint8_t;

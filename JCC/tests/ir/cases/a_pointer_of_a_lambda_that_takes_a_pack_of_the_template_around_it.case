@@ -1,0 +1,16 @@
+// "+[](Any&, Args...) {...}" in a template: a lambda that takes a pack of the template around it converts to a function
+// pointer, whether the pack is empty or not (entt::poly's table).
+struct box { int v; };
+template <class Ret, class Any, class... Args>
+void fill(Ret (*&entry)(Any&, Args...)) {
+    entry = +[](Any& b, Args... args) -> Ret { return static_cast<Ret>((b.v + ... + args)); };
+}
+template <class... Args> int unnamed() { auto p = +[](Args...) { return static_cast<int>(sizeof...(Args)); }; return p(Args{}...); }
+int run() {
+    box b{7};
+    int (*none)(box&) = nullptr;
+    int (*two)(box&, int, int) = nullptr;
+    fill(none);
+    fill(two);
+    return none(b) * 1000 + two(b, 2, 3) * 100 + unnamed<>() + unnamed<int, int, char>() * 10;
+}

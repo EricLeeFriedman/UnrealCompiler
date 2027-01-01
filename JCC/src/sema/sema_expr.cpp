@@ -41564,6 +41564,8 @@ bool expr_says_noreturn(Sema* s, u32 decl) {
     const Parser* p = s->p;
     for (u32 d = decl, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
         if (p->decls.data[d].kind != DeclKind::Function) continue;
+        // (Another of the name, of other parameters, says nothing of this one.)
+        if (d != decl && canonical(s, decl_type(s, d, 0)) != canonical(s, decl_type(s, decl, 0))) continue;
         const DeclSyntax* x = syntax_or_null(s, d);
         if (x == nullptr) continue;
         u32 first = x->spec_first;

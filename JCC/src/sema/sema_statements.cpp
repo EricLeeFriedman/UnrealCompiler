@@ -4726,6 +4726,12 @@ void check_truth(BugWalk* w, u32 node, bool compared) {
     if (address) {
         if (d.kind == DeclKind::Function) return;  // ("&f" is how one says it is meant.)
         if (d.kind == DeclKind::Field && operand.kind == NodeKind::Name && value_type(w, node).kind != TypeKind::Pointer) return;  // ("&S::m", a pointer to member)
+        if (compared && (kind == TypeKind::Record || kind == TypeKind::Enum || reference)) {
+            // (A class can have an "operator&" of its own, which gives what it likes.)
+            u32 chosen = 0;
+            u32 chosen_inst = 0;
+            if (body_chosen(w->t, node, &chosen, &chosen_inst) && chosen != 0) return;
+        }
         const DiagCode code = reference ? (compared ? DiagCode::ReferenceComparedToNull : DiagCode::ReferenceAlwaysTrue) : compared ? DiagCode::AddressComparedToNull : DiagCode::AddressAlwaysTrue;
         sema_report(s, n.tok, DiagSeverity::Warning, code);
     } else if (kind == TypeKind::Function || (kind == TypeKind::Array && d.kind != DeclKind::Param)) {
@@ -6082,8 +6088,8 @@ void check_statement_mistakes(Sema* s, u32 decl) {
         for (u32 child = body.first; child != 0; child = p->nodes.data[child].next) bug_walk(&bugs, child, false, 0);
         check_recursion(&bugs, body.last);
     }
-    // -Winvalid-noreturn: the end of a function declared never to return is reached. ("return" in it: the walk's.)
-    if ((s->options.warnings.words[2] & kThirdInvalidNoreturn) && !p->lang_c && expr_says_noreturn(s, decl) && surely_completes(&t, d.init, 0, false) && !is_coroutine(s, d.init)) {
+    // -Winvalid-noreturn: the end of a function declared never to return is reached. ("return" in it: the walk's. A template is judged by clang only where it is used: not here.)
+    if ((s->options.warnings.words[2] & kThirdInvalidNoreturn) && !p->lang_c && (d.flags & kDeclTemplated) == 0 && expr_says_noreturn(s, decl) && surely_completes(&t, d.init, 0, false) && !is_coroutine(s, d.init)) {
         sema_report(s, closing_brace(p, d.init, d.tok), DiagSeverity::Warning, DiagCode::NoreturnReturns);
     }
     // -Wreturn-type: the end of a function that returns a value is reached.

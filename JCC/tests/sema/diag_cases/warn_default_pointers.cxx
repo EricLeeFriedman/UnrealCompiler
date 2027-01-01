@@ -26,3 +26,9 @@ typedef void (*FP)();
 bool f(FP x, FP y) { return x < y; }  // error
 bool g(int* x, int* y) { return x < y; }
 bool h(FP x, FP y) { return x == y && x != nullptr; }
+[[noreturn]] void stop(int);
+void stop() {}
+struct Own { Own* operator&(); };
+Own own;
+bool i() { return &own == nullptr; }
+template <class T> [[noreturn]] void never_used(T) {}

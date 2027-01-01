@@ -46428,6 +46428,20 @@ static void check_unknown_type(Sema* s, u32 decl) {
     sema_report(s, name, DiagSeverity::Error, DiagCode::UnknownTypeName);
 }
 
+// "A a;" in a template, of a class that nothing in the file defines and that depends on nothing: no instance can make it one.
+static void check_undefined_class_in_template(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || p->before_cxx20 || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || (d.flags & (kDeclHidden | kDeclSpecialization | kDeclPack))) return;
+    if (!(d.flags & kDeclTemplated) && !(p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    if (d.tok == 0 || has_specifier(s, decl, Kw::extern_) || (d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Class)) return;
+    const QualType type = decl_type_written(s, decl);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0 || decl_is_dependent(s, c.a) || (p->decls.data[c.a].flags & (kDeclTemplated | kDeclSpecialization)) || !never_defined_class(s, type)) return;
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteType);
+}
+
 // "static const int v = T{};" in a template too: a class with no conversion function and no base is no number. By the tokens, and of
 // a type written with its keywords alone.
 static void check_class_given_to_a_number(Sema* s, u32 decl) {
@@ -50303,6 +50317,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_unknown_type(s, decl);
     for (u32 decl : checked.decls) check_template_name_reached(s, decl);
     for (u32 decl : checked.decls) check_class_given_to_a_number(s, decl);
+    for (u32 decl : checked.decls) check_undefined_class_in_template(s, decl);
     for (u32 decl : checked.decls) check_written_types_in_scope(s, decl);
     for (u32 decl : checked.decls) check_union_initializers(s, decl);
     if (s->options.warnings.words[0] & kWarnInaccessibleBase) {

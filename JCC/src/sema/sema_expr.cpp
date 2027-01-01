@@ -22252,6 +22252,10 @@ static bool report_main_forms(Sema* s, u32 decl) {
 static void check_declaration_forms(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    // ("template<> void S<int>::f() requires true {}": a specialization is no template.)
+    if (d.kind == DeclKind::Function && (d.flags & kDeclSpecialization) && !(d.flags & (kDeclHidden | kDeclLambda)) && !p->lang_c && has_trailing_requires(s, decl)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::RequiresClauseNotTemplated);
+    }
     if (d.flags & (kDeclSpecialization | kDeclHidden | kDeclLambda)) return;
     if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class) {
         const DeclSyntax* sx = syntax_or_null(s, d.target);
@@ -22270,7 +22274,7 @@ static void check_declaration_forms(Sema* s, u32 decl) {
         const DeclSyntax* sx = syntax_or_null(s, decl);
         if (p->scopes.data[d.scope].kind == ScopeKind::Class && ((sx != nullptr && (sx->extra & kSyntaxVirtual)) || member_is_virtual(s, decl, 0))) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::RequiresClauseVirtual);
-        } else if (!(d.flags & (kDeclTemplated | kDeclFriend)) && !decl_is_dependent(s, decl)) {
+        } else if ((d.flags & kDeclFriend) ? d.parent != 0 && p->decls.data[d.parent].kind != DeclKind::FunctionTemplate && (d.init == 0 || !(p->decls.data[d.parent].flags & (kDeclTemplated | kDeclSpecialization))) : !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::RequiresClauseNotTemplated);
         }
     }

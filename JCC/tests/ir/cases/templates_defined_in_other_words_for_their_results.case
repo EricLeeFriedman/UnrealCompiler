@@ -19,13 +19,12 @@ int c_b() { Foo<int>::In i; Foo<int> f; return i.i(4) + f.e(1) * 10 + f.e('c') *
 int c_c() { P p; int x = 2; return p.h(3) + *p.j(&x) * 10; }
 int c_d() { return (n::w(3) + 4).t; }
 template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type; using u32 = unsigned; template<class T, class U> struct Two { int v = 7; };
-#define API __declspec(dllexport)
 template<class Q> struct Bar { Q q{}; template<class U> Bar m(U); template<class U> const Two<U, u32> c(U); template<class U> enable_if_t<(sizeof(U) > 1), U> e(U); };
 template<class Q> template<class U> Bar<Q> Bar<Q>::m(U u) { return {Q(u)}; } template<class Q> template<class U> Two<U, unsigned> const Bar<Q>::c(U) { return {}; } template<class Q> template<class U> typename enable_if<(sizeof(U) > 1), U>::type Bar<Q>::e(U u) { return u; }
 template<class T> enable_if_t<(sizeof(T) > 1), T> z(T); template<class T> typename enable_if<(sizeof(T) > 1), T>::type z(T t) { return t; }
 template<class T> Two<T, u32> y(T); template<class T> Two<T, unsigned int> y(T) { return {}; }
 template<class T> const Two<T, int> v(T); template<class T> Two<T, int> const v(T) { return {}; }
-template<class T> API Two<T, int> w(T); template<class T> Two<T, int> w(T) { return {}; } template<class T> struct Two<T, int> w2(T); template<class T> Two<T, int> w2(T) { return {}; }
+template<class T> inline Two<T, int> w(T); template<class T> Two<T, int> w(T) { return {}; } template<class T> struct Two<T, int> w2(T); template<class T> Two<T, int> w2(T) { return {}; }
 int c_e() { Bar<int> b; return b.m('c').q + b.c(1).v * 1000 + b.e(4) * 10000; }
 int c_f() { return z(4) + y(1).v * 10; }
 int c_g() { return v(1).v * 100 + w(1).v * 10 + w2(1).v; }

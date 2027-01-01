@@ -47126,6 +47126,33 @@ static void check_bases_are_classes(Sema* s, u32 cls, u32 inst) {
     }
 }
 
+// "template <class T> struct C : B { using T::x; }; C<int> c;": what the using-declaration names a member of is no class here.
+static void check_instance_usings(Sema* s, u32 cls, u32 inst) {
+    const Parser* p = s->p;
+    for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        if (d.kind != DeclKind::UsingDecl || d.tok < 3 || !tok_is(s, d.tok - 1, Tok::ColonColon)) continue;
+        u32 at = d.tok - 2;
+        if (tok_is(s, at, Tok::RParen)) {
+            // ("decltype(...)::x")
+            for (u32 depth = 0; at > cls; --at) {
+                if (tok_is(s, at, Tok::RParen)) ++depth;
+                if (tok_is(s, at, Tok::LParen) && --depth == 0) break;
+            }
+            --at;
+            if (kw_at(s, at) != Kw::decltype_) continue;
+        } else if (p->tok_ref.data[at] == 0 || p->decls.data[p->tok_ref.data[at]].kind != DeclKind::TemplateTypeParam) {
+            continue;
+        }
+        if (kw_at(s, at - 1) != Kw::using_ && kw_at(s, at - 1) != Kw::typename_) continue;
+        const QualType type = read_type_name_at(s, &at, d.tok - 1, Env{inst, cls});
+        if (type == 0 || at != d.tok - 1 || is_unresolved(s, type)) continue;
+        // (An enumeration's enumerator is taken into the class.)
+        if (certainly_no_class(s, type) && canonical_type(s, type).kind != TypeKind::Enum)
+            return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNotABase);
+    }
+}
+
 // "template <class T> struct C : T {}; C<F> c;" where F is final or a union.
 static void check_instance_bases(Sema* s, u32 cls, u32 inst) {
     const Parser* p = s->p;
@@ -47276,6 +47303,7 @@ static void check_made_names_once(Sema* s, HashMap<u32, u32>* names, Array<MadeN
     made->find_or_add(inst, 0, &added);
     if (!added) return;
     check_instance_bases(s, cls, inst);
+    check_instance_usings(s, cls, inst);
     check_instance_members(s, cls, inst);
     check_friends_defined_twice(s, friends, cls, inst);
     if (names->find(cls) == nullptr) gather_made_names(s, names, kept, cls);

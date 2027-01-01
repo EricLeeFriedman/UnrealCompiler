@@ -21817,6 +21817,8 @@ bool takes_elided(Emit* e, u32 item, QualType type) {
     const RecordLayout* layout = plain_layout(s, type);
     if (layout == nullptr || (layout->flags & kLayoutPolymorphic) || layout->vbase_count != 0) return false;
     if ((layout->flags & kLayoutUserCtor) && !aggregate_declaring_constructors(s, type)) return false;
+    // (Nor one that takes its base's constructors: one of those makes it of the item, and its members are made by their own initializers.)
+    if (class_not_aggregate(s, type)) return false;
     // (A union takes one of them, for its first member: "{ 5, 6 }" for "struct { union { float
     // a; int b; }; float c; }".)
     if ((layout->flags & kLayoutUnion) && layout->field_count == 0) return false;

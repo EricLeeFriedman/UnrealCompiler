@@ -2310,7 +2310,8 @@ bool parse_lambda(Parser* p) {
     }
     ok = ok && expect(p, Tok::RSquare, "expected ']' after the lambda's captures");
 
-    if (ok && at(p, Tok::Less)) {
+    const bool templated = ok && at(p, Tok::Less);
+    if (templated) {
         TemplateHead head = {};
         ok = parse_template_parameter_list(p, &head);
         if (ok && head.empty) fail(p, "a lambda's template parameter list cannot be empty");
@@ -2322,7 +2323,11 @@ bool parse_lambda(Parser* p) {
     }
     if (ok) skip_attributes(p);
     Declarator d = {};
-    if (ok && at(p, Tok::LParen)) {
+    const bool passed_over = ok && templated && p->tentative != 0 && at(p, Tok::LParen);
+    if (passed_over) {
+        // (A look ahead declares no template parameter: it would take the T of "(T(&)[3])" for the name of what is declared.)
+        ok = skip_balanced(p);
+    } else if (ok && at(p, Tok::LParen)) {
         ok = parse_parameter_clause(p, &d, true);
         if (ok) refuse_star_bound(p, &d);
         if (ok) {
@@ -2344,7 +2349,7 @@ bool parse_lambda(Parser* p) {
         }
     }
     // What may follow the parameters, in any order we find it.
-    const bool parenthesized = d.proto_scope != 0 || (made != 0 && p->nodes.data[made].ref != 0);
+    const bool parenthesized = passed_over || d.proto_scope != 0 || (made != 0 && p->nodes.data[made].ref != 0);
     u32 written = 0;  // bit 0 "mutable", 1 "constexpr" or "consteval", 2 "static"
     while (ok) {
         if (skip_attributes(p)) continue;
@@ -2375,6 +2380,13 @@ bool parse_lambda(Parser* p) {
         } else if (at_kw(p, Kw::throw_)) {
             bump(p);
             if (at(p, Tok::LParen)) ok = skip_balanced(p);
+        } else if (passed_over && at(p, Tok::Arrow)) {
+            while (ok && !at(p, Tok::LBrace) && !at(p, Tok::Eof) && !at_kw(p, Kw::requires_)) {
+                if (at(p, Tok::LParen) || at(p, Tok::LSquare))
+                    ok = skip_balanced(p);
+                else
+                    bump(p);
+            }
         } else if (at(p, Tok::Arrow)) {
             bump(p);
             u32 saved_scope = p->scope;

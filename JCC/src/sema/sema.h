@@ -1352,6 +1352,7 @@ struct Sema {
     bool through_virtual;                       // the member lookup_in_class found was reached through a virtual base
     u32 operator_tok;                   // for the next resolve_operator: the operator's token, for the
                                         //   using-directives of the blocks open there. 0: none counted
+    bool lookup_alone;                  // for the next resolve_call: of the member's declarations only the one it is given
     bool lookup_no_adl;                 // for the next resolve_call: the name is in parentheses, so they are not
     bool operator_adl_all;              // with operator_tok: the operands' namespaces are looked in whole, as in a template's instance
     u32 operator_node;                  //   and the expression, if known: not where it does not depend on the template

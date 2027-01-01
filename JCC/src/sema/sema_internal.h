@@ -264,8 +264,16 @@ enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as 
 // other one.
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false);
 int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
-// The same of the call operators of two generic lambdas, their closures `a` and `b`; of two alike, the more constrained.
-int lambda_template_order(Sema* s, QualType a, QualType b, u32 argc);
+// A template that a call of an object may mean: the call operator of a generic lambda, `closure` its type, or else the member template `tmpl`
+// of the class in instance `inst`.
+struct CallTemplate {
+    QualType closure;
+    u32 tmpl;
+    u32 inst;
+};
+UC_ASSERT_PLAIN_DATA(CallTemplate);
+// The same of two of these; of two alike, the more constrained.
+int call_template_order(Sema* s, const CallTemplate& a, const CallTemplate& b, u32 argc);
 void lambda_clauses(Sema* s, u32 lambda, u32* out);
 // `type`, of a parameter of a lambda, with `named` for the "auto" in it.
 QualType with_auto_named(Sema* s, QualType type, QualType named, u32 depth);
@@ -954,6 +962,8 @@ bool expr_is_scoped_enum(Sema* s, const Type& c);
 // The type of a variable declared as an array without a bound, with the bound its initializer
 // gives it; `type` as it is if the initializer does not say.
 QualType array_from_initializer(Sema* s, u32 decl, u32 inst, QualType type);
+// An array of unknown bound, `type`, given its bound by the initializer at Node `init`, read in `env`.
+QualType array_from_list(Sema* s, u32 init, Env env, QualType type);
 
 // What the typing of one function body keeps as it goes.
 struct Typer {

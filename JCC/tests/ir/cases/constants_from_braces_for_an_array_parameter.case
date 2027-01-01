@@ -1,0 +1,46 @@
+// Objects made as constants by a constructor whose parameter refers to an array that braces give: of bases, members and delegating constructors.
+struct A { int s; constexpr A(const int (&a)[3]) : s(a[0] * 100 + a[1] * 10 + a[2]) {} };
+struct B : A { constexpr B() : A({4, 5, 6}) {} };
+struct C : A { constexpr C(int n) : A({n, 5}) {} };
+struct D { A m; constexpr D() : m({1, 2, 3}) {} };
+struct E { int s; template <int N> constexpr E(const int (&a)[N]) : s(N * 10 + a[N - 1]) {} };
+struct F : E { constexpr F() : E({4, 5, 6}) {} };
+struct G { int s; constexpr G(int (&&a)[2]) : s(a[1]) { a[1] = 3; s += a[1]; } };
+struct H : G { constexpr H() : G({4, 5}) {} };
+struct P { int x, y; }; struct I { int s; constexpr I(const P (&a)[2]) : s(a[1].y) {} }; struct J : I { constexpr J() : I({{1, 2}, {3, 4}}) {} };
+template <int N> struct K { static constexpr int v = N; };
+int c_b() { return K<B{}.s>::v; } int c_c() { return K<C{3}.s>::v; } int c_d() { return K<D{}.m.s>::v; } int c_f() { return K<F{}.s>::v; } int c_h() { return K<H{}.s>::v; } int c_j() { return K<J{}.s>::v; }
+constexpr A a({7, 8, 9}); int c_k() { return K<a.s>::v; } constexpr B b; int c_l() { return b.s; } int c_m() { C c(8); return c.s; } int c_n() { return K<A({1, 2, 3}).s>::v; }
+constexpr int g(const int (&a)[3]) { return a[0] * 100 + a[2]; } constexpr int g2(const P (&a)[2]) { return a[1].y; } constexpr int g3(int n) { return g({n, 5}); }
+int c_o() { return K<g3(4)>::v; } int c_p() { return K<g2({{1, 2}, {3, 4}})>::v; }
+struct L : A { constexpr L(int) : L({1, 2, 4}) {} constexpr L(const int (&a)[3]) : A(a) {} }; int c_q() { return K<L{1}.s>::v; }
+struct V2 { int x, y; constexpr V2(int a, int b) : x(a), y(b) {} }; struct M : V2 { V2 m; constexpr M() : V2({1, 2}), m({3, 4}) {} }; int c_r() { return K<M{}.x * 1000 + M{}.y * 100 + M{}.m.x * 10 + M{}.m.y>::v; }
+struct P2 : P { P q; constexpr P2() : P({1, 2}), q({3, 4}) {} }; int c_s() { return K<P2{}.x * 1000 + P2{}.y * 100 + P2{}.q.x * 10 + P2{}.q.y>::v; }
+struct S1 { int s; constexpr S1(const S1&) = default; constexpr S1(int (&&a)[4], int k) : s(a[k] + a[3]) {} template <class T> constexpr S1(const T (&a)[2]) : s(int(a[1] * 2) + sizeof(T) * 100) {} };
+int c_t() { return K<S1({1, 2, 3}, 1).s>::v; } int c_u() { return K<S1({1.5, 2.5}).s>::v; } struct S2 { S1 a, b; constexpr S2(int q) : a({q, 2, 3, 9}, 0), b({'a', 'b'}) {} }; int c_v() { return K<S2{4}.a.s * 1000 + S2{4}.b.s>::v; }
+struct S3 { int s; constexpr S3(const char* const (&a)[2]) : s(a[1][0]) {} }; struct S4 : S3 { constexpr S4() : S3({"ab", "cd"}) {} }; int c_w() { return K<S4{}.s>::v; }
+struct S5 { int s; constexpr S5(const int (&a)[2][2]) : s(a[0][1] * 10 + a[1][0]) {} }; struct S6 { S5 m{{{1, 2}, {3, 4}}}; S5 n = S5({{5, 6}, {7}}); }; int c_x() { return K<S6{}.m.s * 100 + S6{}.n.s>::v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    h = h * 31 + static_cast<unsigned>(c_j());
+    h = h * 31 + static_cast<unsigned>(c_k());
+    h = h * 31 + static_cast<unsigned>(c_l());
+    h = h * 31 + static_cast<unsigned>(c_m());
+    h = h * 31 + static_cast<unsigned>(c_n());
+    h = h * 31 + static_cast<unsigned>(c_o());
+    h = h * 31 + static_cast<unsigned>(c_p());
+    h = h * 31 + static_cast<unsigned>(c_q());
+    h = h * 31 + static_cast<unsigned>(c_r());
+    h = h * 31 + static_cast<unsigned>(c_s());
+    h = h * 31 + static_cast<unsigned>(c_t());
+    h = h * 31 + static_cast<unsigned>(c_u());
+    h = h * 31 + static_cast<unsigned>(c_v());
+    h = h * 31 + static_cast<unsigned>(c_w());
+    h = h * 31 + static_cast<unsigned>(c_x());
+    return static_cast<int>(h & 0x7fffffff);
+}

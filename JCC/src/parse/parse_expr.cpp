@@ -9,6 +9,14 @@ bool parse_cast_expression(Parser* p);
 bool parse_lambda(Parser* p);
 bool parse_requires_expression(Parser* p);
 
+// The lambdas among the Nodes made from `first_node` on: written in the pattern of an expansion.
+static void mark_pattern_lambdas(Parser* p, u32 first_node) {
+    if (p->tentative != 0) return;
+    for (u32 n = first_node; n < p->nodes.count; ++n) {
+        if (p->nodes.data[n].kind == NodeKind::Lambda) p->nodes.data[n].reserved |= kLambdaInPattern;
+    }
+}
+
 bool is_builtin_type_keyword(Kw k) {
     switch (k) {
         case Kw::void_:
@@ -456,8 +464,11 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                 // A::operator T: T is looked up in A first.
                 u32 saved_scope = p->scope;
                 if (qualified && !dependent && ctx != 0) {
+                    // (Of a specialization, "C<int>::operator Num()": in that one, where the template has no Num or another.)
+                    const u32 written =
+                        (mode & kNameDeclarator) != 0 && out->template_qualifiers != 0 ? written_member_scope(p, p->pos, ctx, *out) : 0;
                     u32 redirect = scope_push(p, ScopeKind::Redirect, 0);
-                    p->scopes.data[redirect].parent = ctx;
+                    p->scopes.data[redirect].parent = written != 0 ? written : ctx;
                     p->scopes.data[redirect].lexical = saved_scope;
                 }
                 bool ok = parse_operator_id(p, out);
@@ -1323,6 +1334,7 @@ bool parse_primary(Parser* p) {
         }
         case Tok::LParen: {
             u32 open = p->pos;
+            const u32 first_node = p->nodes.count;
             bump(p);
             u32 saved = nest_begin(p);
             bool ok = true;
@@ -1379,6 +1391,7 @@ bool parse_primary(Parser* p) {
                     made = node_wrap(p, NodeKind::Paren, open, inner);
                 }
             }
+            if (made != 0 && p->nodes.data[made].kind == NodeKind::Fold) mark_pattern_lambdas(p, first_node);
             nest_end(p, saved);
             p->node = made;
             return ok && expect(p, Tok::RParen, "expected ')'");
@@ -1529,6 +1542,14 @@ bool parse_primary(Parser* p) {
             u32 type_first = p->pos;
             bool ok = parse_type_id(p, DeclCtx::TypeOnly);
             p->no_greater = saved;
+            // ("static_cast<auto*>(p)": told by nothing. "static_cast<auto (*)(int) -> int>(f)" tells it.)
+            if (ok && !p->lang_c && p->tentative == 0) {
+                u32 word = type_first;
+                while (kw_of(p->toks.data[word]) == Kw::const_ || kw_of(p->toks.data[word]) == Kw::volatile_) ++word;
+                bool told = kw_of(p->toks.data[word]) != Kw::auto_;
+                for (u32 k = word; k < p->pos && !told; ++k) told = p->toks.data[k].kind == Tok::Arrow;
+                if (!told) fail(p, "'auto' is not allowed here");  // (and read on)
+            }
             if (ok) node_add(p, made, node_type(p, type_first));
             if (!ok || !close_angle(p)) return false;
             if (!expect(p, Tok::LParen, "expected '(' after a cast's type")) return false;
@@ -1736,7 +1757,17 @@ static constexpr CLibraryFunction kCMath[] = {
     {"atan2", "ddd"},          {"atan2f", "fff"},         {"atan2l", "eee"},         {"hypot", "ddd"},
     {"hypotf", "fff"},         {"hypotl", "eee"},         {"fdim", "ddd"},           {"fdimf", "fff"},
     {"fdiml", "eee"},          {"remainder", "ddd"},      {"remainderf", "fff"},     {"remainderl", "eee"},
-    {"nextafter", "ddd"},      {"nextafterf", "fff"},     {"nextafterl", "eee"},
+    {"nextafter", "ddd"},      {"nextafterf", "fff"},     {"nextafterl", "eee"},     {"nexttoward", "dde"},
+    {"nexttowardf", "ffe"},    {"nexttowardl", "eee"},    {"frexp", "ddi*"},         {"frexpf", "ffi*"},
+    {"frexpl", "eei*"},        {"modf", "ddd*"},          {"modff", "fff*"},         {"modfl", "eee*"},
+    {"ldexpf", "ffi"},         {"ldexpl", "eei"},         {"scalbn", "ddi"},         {"scalbnf", "ffi"},
+    {"scalbnl", "eei"},        {"scalbln", "ddl"},        {"scalblnf", "ffl"},       {"scalblnl", "eel"},
+    {"ilogb", "id"},           {"ilogbf", "if"},          {"ilogbl", "ie"},          {"lround", "ld"},
+    {"lroundf", "lf"},         {"lroundl", "le"},         {"llround", "Ld"},         {"llroundf", "Lf"},
+    {"llroundl", "Le"},        {"lrint", "ld"},           {"lrintf", "lf"},          {"lrintl", "le"},
+    {"llrint", "Ld"},          {"llrintf", "Lf"},         {"llrintl", "Le"},         {"remquo", "dddi*"},
+    {"remquof", "fffi*"},      {"remquol", "eeei*"},      {"vprintf", "icC*c*"},     {"vsprintf", "ic*cC*c*"},
+    {"vsnprintf", "ic*zcC*c*"},
 };
 
 static constexpr auto kCLibraryLengths = name_lengths(kCLibrary);
@@ -1755,7 +1786,7 @@ namespace {
 // declared in the translation unit's scope, so later calls find it too. And in C or C++,
 // "__builtin_abort()" and the like call the C library's function: the one declared, or one
 // declared here with its type (kCLibrary), which lookup does not find. The other built-ins are
-// typed where they are called.
+// typed where they are called, "_alloca" among them.
 static void implicit_c_declaration(Parser* p, u32 callee) {
     if (p->tentative != 0 || callee == 0) return;
     const Node& n = p->nodes.data[callee];
@@ -1783,7 +1814,7 @@ static void implicit_c_declaration(Parser* p, u32 callee) {
             p->nodes.data[callee].ref = declared;
             return;
         }
-    } else if (!p->lang_c || (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') || (text.len > 4 && std::memcmp(text.data, "_mm_", 4) == 0) ||
+    } else if (!p->lang_c || str_eq(text, str_lit("_alloca")) || (text.len >= 2 && text.data[0] == '_' && text.data[1] == '_') || (text.len > 4 && std::memcmp(text.data, "_mm_", 4) == 0) ||
                (text.len > 12 && std::memcmp(text.data, "_Interlocked", 12) == 0)) {
         return;
     } else {
@@ -1885,17 +1916,28 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 u32 made = node_wrap(p, NodeKind::Member, p->pos, left);
                 if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
                 bump(p);
+                // ("p->N::A::f()" with N a namespace, or "p->::N::A::f()": a member of no class, so the names are looked up as they are
+                // anywhere else.)
+                bool from_namespace = at(p, Tok::ColonColon);
                 if (at_ident(p) && peek(p, 1).kind == Tok::ColonColon) {
                     // A qualifier the function itself gives a name, "using Base = Redeclarable<T>; Prev->Base::Common": for semantic
                     // analysis, which looks in the object's class first.
+                    // (And a template's parameter, "this->T::v" of a base T.)
                     const u32 found = lookup_unqualified(p, cur(p).ident);
-                    if (p->decls.data[found].kind == DeclKind::Typedef && (p->decls.data[found].flags & kDeclLocal)) p->tok_ref.data[p->pos] = found;
+                    const DeclKind kind = p->decls.data[found].kind;
+                    if ((kind == DeclKind::Typedef && (p->decls.data[found].flags & kDeclLocal)) || kind == DeclKind::TemplateTypeParam)
+                        p->tok_ref.data[p->pos] = found;
+                    from_namespace = kind == DeclKind::Namespace || kind == DeclKind::NamespaceAlias;
                 }
                 NameInfo n = {};
                 u32 saved_object = p->member_object;
                 p->member_object = made;
-                bool named = parse_name(p, &n, kNameMember);
+                bool named = parse_name(p, &n, from_namespace ? u32{0} : u32{kNameMember});
                 p->member_object = saved_object;
+                // (What is found there must be a class's: "p->N::f" with f the namespace's own is an error. The member itself is what
+                // semantic analysis finds in the class.)
+                if (from_namespace && n.decl != 0 && p->scopes.data[p->decls.data[n.decl].scope].kind == ScopeKind::Namespace) return fail(p, "not a class member");
+                if (from_namespace) n.decl = 0;
                 if (!named) return false;
                 if (made != 0) {
                     p->nodes.data[made].extra = p->nodes.data[made].tok;
@@ -2692,6 +2734,7 @@ bool parse_braced_init_list(Parser* p) {
                 if (!ok) break;
             }
         }
+        const u32 first_node = p->nodes.count;
         ok = parse_initializer_clause(p);
         u32 element = p->node;
         if (designator != 0) {
@@ -2699,6 +2742,7 @@ bool parse_braced_init_list(Parser* p) {
             element = designator;
         }
         if (at(p, Tok::Ellipsis)) {
+            mark_pattern_lambdas(p, first_node);
             element = node_wrap(p, NodeKind::Pack, p->pos, element);
             bump(p);
         }
@@ -2716,9 +2760,11 @@ bool parse_expression_list(Parser* p, Tok closer) {
     u32 first = 0;
     u32 last = 0;
     for (;;) {
+        const u32 first_node = p->nodes.count;
         if (!parse_initializer_clause(p)) return false;
         u32 element = p->node;
         if (at(p, Tok::Ellipsis)) {
+            mark_pattern_lambdas(p, first_node);
             element = node_wrap(p, NodeKind::Pack, p->pos, element);
             bump(p);
         }

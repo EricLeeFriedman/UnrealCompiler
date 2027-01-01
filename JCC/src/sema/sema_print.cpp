@@ -1095,6 +1095,13 @@ void put_unresolved(Sema* s, Buf* out, u32 tok) {
         put(out, "<unresolved>");
         return;
     }
+    // (With "typename" before it, where one is written, as clang keeps it; and where none need be, "T::type n(int);" in a class,
+    // which clang reads as if it were.)
+    const u32 first = tok < s->p->tok_ref.count ? s->p->tok_ref.data[tok] : 0;
+    if (s->printing_cxx && ((tok > 0 && kw_at(s, tok - 1) == Kw::typename_) ||
+                            (first != 0 && s->p->decls.data[first].kind == DeclKind::TemplateTypeParam && tok_is(s, tok + 1, Tok::ColonColon)))) {
+        put(out, "typename ");
+    }
     put_written(s, out, tok, end, 0, 0);
 }
 
@@ -1234,6 +1241,11 @@ void put_type_inner(Sema* s, Buf* out, QualType t, Str declarator, u8 brief) {
                 put_quals(out, quals);
             }
             break;
+        case TypeKind::DependentVector: {
+            put(out, "__attribute__((__ext_vector_type__)) ");
+            put_type(s, out, ty.a, Str{}, brief);
+            break;
+        }
         case TypeKind::Vector: {
             // A GNU vector, as clang spells one: the element count is of its size in bytes.
             u64 element = 0;

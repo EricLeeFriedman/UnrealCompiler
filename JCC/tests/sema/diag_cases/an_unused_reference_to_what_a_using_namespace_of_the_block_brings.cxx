@@ -1,5 +1,5 @@
 // flags: -Wall -Wunused-value
-// An unused reference is typed again for its warning, where the "using namespace" of its block is not seen: no error is said for that.
+// An unused reference is typed again for its warning, which sees the "using namespace" of its block too (not that of a lambda outside of functions).
 struct A {};
 struct B {};
 int get(const A& a);
@@ -10,12 +10,12 @@ B& get(B& b);
 }
 void by_const(B& b) {
     using namespace inner;
-    const B& unused = get(b);
+    const B& unused = get(b);  // error
 }
 void in_a_block(B& b) {
     using namespace inner;
     {
-        B& unused = get(b);
+        B& unused = get(b);  // error
     }
 }
 auto in_a_lambda = [](const B& b) {

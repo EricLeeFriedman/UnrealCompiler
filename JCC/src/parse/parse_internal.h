@@ -207,6 +207,9 @@ UC_ASSERT_PLAIN_DATA(NameInfo);
 // A possibly qualified name: [::] (name [<args>] ::)* name [<args>], also operator names and
 // destructor names. Does not move on failure while looking ahead.
 bool parse_name(Parser* p, NameInfo* out, u32 mode);
+// The scope of the explicit or partial specialization that the qualifier before the member name `name_tok` is written as, "C<int>::" or
+// "C<T*>::", in a definition outside it; `qualifier_scope` is what the qualifier leads to, the template's own class. 0 if it is none's.
+u32 written_member_scope(Parser* p, u32 name_tok, u32 qualifier_scope, const NameInfo& n);
 // parse_name without moving.
 bool peek_name(Parser* p, NameInfo* out, u32 mode, u32* end_pos);
 bool parse_template_args(Parser* p);
@@ -249,6 +252,7 @@ struct DeclSpec {
     bool defines_tag;    // a class or enum with a body
     bool is_alias_target;     // set by the caller: the type after "using A ="
     bool is_virtual;
+    bool is_consteval;
     bool named_type;     // the type is one that a name says
     u32 type_decl;       // the declaration the type's name refers to, if it is a single name
     u32 tag_decl;        // the class or enum declared or defined in the specifiers

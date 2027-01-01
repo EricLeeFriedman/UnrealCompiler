@@ -15,7 +15,7 @@ void f() {
     int* e = mv().data();  // error
     int& g = mv().front();  // error
     int* h = mv().begin();  // error
-    std::string_view i; i = ms();
+    std::string_view i; i = ms();  // error
     const char* j; j = ms().c_str();  // error
 }
 std::string_view r1() { std::string s; return s; }  // error

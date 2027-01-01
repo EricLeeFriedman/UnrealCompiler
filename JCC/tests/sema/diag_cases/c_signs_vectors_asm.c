@@ -18,3 +18,7 @@ void g(int a) {
     asm("nop" : "=r"((unsigned)a));                                 // error
     asm("nop" : "+m"(((int)a)));                                    // error
 }
+void h(int a) {
+    asm("nop" : : "o"((int)a));
+    _Bool unsigned y;                                               // error
+}

@@ -743,6 +743,15 @@ static u32 specialization_member_scope(Parser* p, u32 name_tok, u32 name, u32 qu
     return *whole ? written : written_partial_specialization_scope(p, name_tok, qualifier_scope, template_qualifiers);
 }
 
+}  // namespace
+
+u32 written_member_scope(Parser* p, u32 name_tok, u32 qualifier_scope, const NameInfo& n) {
+    const u32 written = n.fixed_qualifiers == n.template_qualifiers ? written_specialization_scope(p, name_tok, qualifier_scope) : 0;
+    return written != 0 || p->head_count == 0 ? written : written_partial_specialization_scope(p, name_tok, qualifier_scope, n.template_qualifiers);
+}
+
+namespace {
+
 // ---- template heads -------------------------------------------------------------------------
 
 struct Claim {
@@ -1102,6 +1111,12 @@ static void check_qualifier_enclosed(Parser* p, u32 qualifier) {
     for (u32 steps = 0; around != 0 && steps < 64; ++steps, around = p->scopes.data[around].parent) {
         if (around == scope) return;
     }
+    // ("namespace N { inline namespace v { template <> int N::f<char>(char) { ... } } }" of v's f: N's names are those of v too.)
+    for (u32 inner = scope; inner != 0 && p->scopes.data[inner].kind == ScopeKind::Namespace; inner = p->scopes.data[inner].parent) {
+        if (inner == qualifier) return;
+        const u32 owner = p->scopes.data[inner].owner;
+        if (owner == 0 || !(p->decls.data[owner].flags & kDeclInline)) break;
+    }
     fail(p, "a member is defined in a namespace that does not enclose it");  // (and read on)
 }
 
@@ -1323,7 +1338,8 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         // scope leads to (one of the partial specializations of a template that only they
         // define, which "A<T>::" finds through the first of them).
         u32 inside = n.scope;
-        if (!has_args && n.template_qualifiers != 0) {
+        if (n.template_qualifiers != 0) {
+            // (Or a partial specialization of a template in it, "template <class T> template <class A> struct C<T*>::M<A*> { ... };".)
             u32 declared_in = 0;
             u32 declared = declared_in_written_specialization(p, n, false, &declared_in);
             if (declared != 0) {
@@ -1522,7 +1538,9 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     bool qualified = (n.flags & kNameQualified) != 0;
     u32 under_first = 0;
     u32 under_end = 0;
-    if (at(p, Tok::Colon) && named) {
+    // (In a structure of C "enum E : 3;" is a bit-field without a name.)
+    const bool bits = p->lang_c && p->scopes.data[p->scope].kind == ScopeKind::Class && (peek(p).kind == Tok::Number || peek(p).kind == Tok::LParen);
+    if (at(p, Tok::Colon) && named && !bits) {
         bump(p);
         DeclSpec underlying = {};
         if (!parse_decl_specifiers(p, &underlying, DeclCtx::TypeOnly)) return false;
@@ -1618,6 +1636,14 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     }
 
     u32 outer_scope = p->scope;
+    if (qualified && n.scope != 0) {
+        // (Its enumerators' values name what the qualifying scope declares first, as a class's body does, "enum class A::E : int { a = size };".)
+        const u32 redirect = scope_push(p, ScopeKind::Redirect, 0);
+        Scope* r = &p->scopes.data[redirect];
+        r->parent = scope;
+        r->lexical = outer_scope;
+        if (p->scopes.data[scope].flags & kScopeTemplated) r->flags |= kScopeTemplated;
+    }
     u32 enum_scope = scope_push(p, ScopeKind::Enum, e);
     p->decls.data[e].own_scope = enum_scope;
     // "enum class A::E : T { ... }" for an "enum class E : T;" declared in A: what is looked up
@@ -2035,6 +2061,10 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                     // ("using RI = R<int>; template <class T> int RI::f(T)": a member template of a specialization, its head its own.)
                     u32 specialization = written_specialization_scope(p, n.name_tok, n.scope);
                     if (specialization != 0) p->scopes.data[redirect].parent = specialization;
+                } else if (n.template_qualifiers != 0 && d->has_template_args) {
+                    // ("template <class A> int R<int>::w<A*> = size;": a specialization of a template that specialization declares.)
+                    const u32 specialization = written_member_scope(p, n.name_tok, n.scope, n);
+                    if (specialization != 0) p->scopes.data[redirect].parent = specialization;
                 }
             }
             skip_attributes(p);
@@ -2362,6 +2392,19 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
                 scope = spec_scope;
                 --d->template_qualifiers;
                 --d->fixed_qualifiers;
+                // ("template <class A> int A<char>::v<A*> = 1;": of the v declared there, not of the class template's own.)
+                const u32 of = kind == DeclKind::Var ? lookup_local(p, spec_scope, d->name) : 0;
+                if (of != 0 && p->decls.data[of].kind == DeclKind::VarTemplate) d->name_decl = of;
+            }
+        } else if (kind == DeclKind::Var && p->head_count != 0 && d->template_qualifiers != 0 && d->has_template_args) {
+            // (A partial specialization of a variable template of the class's specialization written so,
+            // "template <class T> template <class A> int C<T*>::w<A*> = 3;": it is of the template declared there.)
+            const u32 written = d->fixed_qualifiers == d->template_qualifiers ? written_specialization_scope(p, d->name_tok, scope) : 0;
+            const u32 spec_scope = written != 0 ? written : written_partial_specialization_scope(p, d->name_tok, scope, d->template_qualifiers);
+            const u32 of = spec_scope != 0 ? lookup_local(p, spec_scope, d->name) : 0;
+            if (of != 0 && p->decls.data[of].kind == DeclKind::VarTemplate) {
+                scope = spec_scope;
+                d->name_decl = of;
             }
         }
     } else if (ds->is_friend) {
@@ -2399,6 +2442,8 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
                 heads_scope = scope_push(p, ScopeKind::TemplateParams, tmpl);
                 scope_pop(p);
             }
+            // (Its body is a template's too: a class declared there is one for each instance.)
+            if (d->proto_scope != 0) p->scopes.data[d->proto_scope].flags |= kScopeTemplated;
             for (u32 param = d->params.first; param != 0; param = p->decls.data[param].next) {
                 const Decl& pd = p->decls.data[param];
                 if (pd.kind == DeclKind::Param) {
@@ -2435,6 +2480,10 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         syntax->extra |= kSyntaxVirtual;
         p->virtual_names.push(name);
     }
+    // (A constructor is called by its class's name.)
+    if (ds->is_consteval)
+        p->consteval_names.push(
+            name == kNameConstructor && p->scopes.data[scope].kind == ScopeKind::Class ? p->decls.data[p->scopes.data[scope].owner].name : name);
     if (ds->is_static) syntax->extra |= kSyntaxStatic;
     // A function whose first parameter is "this T self" takes its object as that parameter, as a
     // static member does.
@@ -3053,6 +3102,8 @@ bool parse_type_id(Parser* p, DeclCtx ctx) {
     if (ds.defines_tag && !p->lang_c && p->tentative == 0) p->odd_forms.push(ds.first_tok);
     Declarator d = {};
     bool ok = parse_declarator(p, &d, kDeclaratorAbstract);
+    // ("sizeof(auto)", "(auto*)p", "U<auto>": nothing is there for "auto" to be told from. "F<auto(int) -> int>" tells it.)
+    if (ok && ds.is_auto && !d.has_trailing_return && ctx == DeclCtx::TypeId && !p->lang_c && p->tentative == 0) fail(p, "'auto' is not allowed here");  // (and read on)
     give(p, &ds.orphans);
     give(p, &d.params);
     return ok;
@@ -3257,11 +3308,18 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     continue;
                 case Kw::constexpr_: ds->is_constexpr = true; bump(p); continue;
                 case Kw::virtual_: ds->is_virtual = true; bump(p); continue;
+                case Kw::consteval_:
+                    ds->is_consteval = true;
+                    bump(p);
+                    continue;
                 case Kw::mutable_: case Kw::register_: case Kw::thread_local_: case Kw::thread:
                     friend_storage(p, ds);
                     bump(p);
                     continue;
-                case Kw::inline_: case Kw::consteval_: case Kw::constinit_: case Kw::forceinline: case Kw::noreturn_:
+                case Kw::inline_:
+                case Kw::constinit_:
+                case Kw::forceinline:
+                case Kw::noreturn_:
                 case Kw::extension: case Kw::const_: case Kw::volatile_: case Kw::restrict_: case Kw::unaligned:
                 case Kw::w64: case Kw::ptr32: case Kw::ptr64: case Kw::sptr: case Kw::uptr:
                 // (A calling convention first, "__stdcall int f();": it names the function's, as it does after the type.)
@@ -4422,6 +4480,12 @@ static bool group_is_operand(Parser* p) {
 static bool later_declarators_declare(Parser* p) {
     bool listed = false;
     for (u32 steps = 0; steps < 4096; ++steps) {
+        // (Nothing follows an initializer in parentheses or braces: "T(a), f(0).b;" is an expression.)
+        if (at(p, Tok::LParen) || at(p, Tok::LBrace)) {
+            if (!skip_balanced(p)) return true;
+            const Tok k = tk(p);
+            if (k != Tok::Eof && k != Tok::Semi && k != Tok::Comma && k != Tok::RParen && k != Tok::RBrace && k != Tok::RSquare && k != Tok::Colon) return false;
+        }
         // To the "," or ";" that ends this declarator's initializer.
         for (u32 depth = 0;; bump(p)) {
             const Tok k = tk(p);

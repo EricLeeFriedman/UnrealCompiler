@@ -1,0 +1,47 @@
+// A class that inherits constructors has the default one of its base, given, defaulted or protected, though it
+// declares others: what the traits and requires say of it, and what runs.
+namespace n0 {
+static unsigned said;
+static void say(const char*) {}
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+int made;
+struct A {};
+struct A1 { A1() { ++made; } A1(int); };
+struct A2 { A2(int = 0) { ++made; } };
+class A3 { protected: A3() { ++made; } public: A3(int); };
+struct A4 { A4() = default; int v = 3; };
+struct A5 { A5(int); };
+struct A6 { template <class... T> A6(T...) { ++made; } };
+template <class T> struct B : T { using T::T; B(const char*); };
+template <class T> struct C : T { using T::T; C(const C&) = default; };
+template <class T> struct D : T { using T::T; D(D&&) = default; int m = 4; };
+template <class T> struct E : T { using T::T; template <class U, class V> E(U, V); };
+struct F : A { using A::A; F(const F&) = default; };
+struct G : A1 { using A1::A1; G(const char*); };
+struct H : A3 { using A3::A3; H(char, char); };
+template <class T> constexpr int q() { return __is_constructible(T) + 2 * __is_nothrow_constructible(T) + 4 * __is_trivially_constructible(T) + 8 * requires { T(); } + 16 * requires { new T; } + 32 * requires { T{}; } + 64 * __is_aggregate(T) + 128 * __has_trivial_constructor(T) + 256 * __is_trivial(T); }
+template <class T> void p() { printf("%d ", q<T>()); if constexpr (__is_constructible(T)) { made = 0; T t; T* n = new T(); printf("m%d ", made); } }
+int run() { p<B<A>>(); p<B<A1>>(); p<B<A2>>(); p<B<A3>>(); p<B<A4>>(); p<B<A5>>(); p<B<A6>>(); printf("\n"); p<C<A>>(); p<C<A1>>(); p<C<A2>>(); p<C<A3>>(); p<C<A4>>(); p<C<A5>>(); p<C<A6>>(); printf("\n"); p<D<A>>(); p<D<A1>>(); p<D<A2>>(); p<D<A3>>(); p<D<A4>>(); p<D<A6>>(); printf("\n"); p<E<A>>(); p<E<A1>>(); p<E<A2>>(); p<E<A4>>(); printf("\n"); p<F>(); p<G>(); p<H>(); return 0; }
+}
+namespace n1 {
+static unsigned said;
+static void say(const char*) {}
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct A { int v = 7; A() {} A(int x) : v(x) {} };
+struct B : A { using A::A; B(const char*); };
+struct C { B b; };
+struct D { B b[2]; int c = 1; };
+B g;
+struct E : B { };
+int run() { B b; B c{}; B* n = new B; C d; D e; E f; printf("%d %d %d %d %d %d %d", b.v, c.v, n->v, d.b.v, e.b[1].v, f.v, g.v); return 0; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n0::said;
+    h = h * 31 + n1::run();
+    h = h * 31 + n1::said;
+    return static_cast<int>(h);
+}

@@ -3,7 +3,7 @@ target triple = "x86_64-pc-windows-msvc"
 
 @"?log_v@@3HA" = dso_local global i32 0, align 4
 
-define internal i32 @"lambda.1"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.0"(ptr %closure, i32 %a0) {
 L0:
   %v46 = alloca ptr, align 8
   %v48 = alloca ptr, align 8
@@ -25,7 +25,7 @@ L0:
   ret i32 %t8
 }
 
-define internal i32 @"lambda.0"(ptr %closure) {
+define internal i32 @"lambda.1"(ptr %closure) {
 L0:
   %v52 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -82,7 +82,7 @@ L2:
   call void @llvm.memset.p0.i64(ptr align 8 %v54, i8 0, i64 8, i1 false)
   %t19 = call ptr @"??0Ref@@QEAA@AEBU0@@Z"(ptr %v54, ptr %v53)
   %t20 = call ptr @"??0Ref@@QEAA@AEBU0@@Z"(ptr %v55, ptr %v54)
-  %t21 = call i32 @"lambda.0"(ptr %v55)
+  %t21 = call i32 @"lambda.1"(ptr %v55)
   %t22 = mul nsw i32 %t21, 1000
   %t23 = load i32, ptr @"?log_v@@3HA", align 4
   %t24 = add nsw i32 %t23, %t22
@@ -251,7 +251,7 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 16
   %t2 = load i32, ptr %v32, align 4
-  %t3 = call i32 @"lambda.1"(ptr %t1, i32 %t2)
+  %t3 = call i32 @"lambda.0"(ptr %t1, i32 %t2)
   ret i32 %t3
 }
 

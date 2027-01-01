@@ -245,6 +245,10 @@ struct Node {
 };
 UC_ASSERT_PLAIN_DATA(Node);
 
+enum : u8 {
+    kLambdaInPattern = 1 << 0,  // Node::reserved of a Lambda: written in the pattern of an expansion or in a fold
+};
+
 // Redirect: what follows a qualified declarator-id ("void A::f() ..."); its parent is the
 // scope the qualifier names.
 enum class ScopeKind : u8 { None, Namespace, Class, Enum, TemplateParams, Function, Block, Redirect };
@@ -583,6 +587,7 @@ struct Parser {
     Array<u32> odd_forms;           // the first tokens of what may be written wrongly (check_written_forms); one may be noted twice
     Array<u32> trait_nodes;         // the TypeTrait nodes read to their ")"; `op` is how many operands each has, 0xFFFF with a "..."
     Array<u32> virtual_names;       // the names of functions written "virtual", each as often as it is
+    Array<u32> consteval_names;     // the names of functions written "consteval" (a constructor's is its class's), each as often as it is
     Array<u32> typedefs;            // every declaration that is a Typedef or an AliasTemplate, in order
     Array<OutsideName> outside_names;
     Array<UnfoundName> unfound_names;  // (not one that a base which depends on a template's parameters may have; may hold one twice)

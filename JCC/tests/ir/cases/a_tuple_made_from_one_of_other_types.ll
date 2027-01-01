@@ -123,6 +123,7 @@ L11:
   %t37 = icmp ult i64 %t36, 16
   %t41 = load i8, ptr %m5, align 1
   %t40 = icmp ne i8 %t41, 0
+  store i8 0, ptr %m5, align 1
   %t42 = and i1 %t40, %t37
   %t43 = xor i1 %t37, true
   %t44 = and i1 %t40, %t43

@@ -163,21 +163,23 @@ L0:
   %v54 = alloca ptr, align 8
   store i32 %a0, ptr %v51, align 4
   store ptr %a1, ptr %v52, align 8
-  %t0 = load ptr, ptr %v52, align 8
-  %t1 = load i32, ptr %v51, align 4
-  %t2 = sext i32 %t1 to i64
-  %t3 = mul i64 %t2, 4
-  %t4 = sext i32 2 to i64
-  %t5 = mul i64 %t4, %t3
-  %t6 = getelementptr inbounds i8, ptr %t0, i64 %t5
-  store ptr %t6, ptr %v54, align 8
-  %t7 = load ptr, ptr %v54, align 8
-  %t8 = load ptr, ptr %v52, align 8
-  %t9 = ptrtoint ptr %t7 to i64
-  %t10 = ptrtoint ptr %t8 to i64
-  %t11 = sub i64 %t9, %t10
-  %t12 = trunc i64 %t11 to i32
-  ret i32 %t12
+  %t0 = load i32, ptr %v51, align 4
+  %t1 = sext i32 %t0 to i64
+  %t2 = load i32, ptr %v51, align 4
+  %t3 = sext i32 %t2 to i64
+  %t4 = load ptr, ptr %v52, align 8
+  %t5 = mul i64 %t1, 4
+  %t6 = sext i32 2 to i64
+  %t7 = mul i64 %t6, %t5
+  %t8 = getelementptr inbounds i8, ptr %t4, i64 %t7
+  store ptr %t8, ptr %v54, align 8
+  %t9 = load ptr, ptr %v54, align 8
+  %t10 = load ptr, ptr %v52, align 8
+  %t11 = ptrtoint ptr %t9 to i64
+  %t12 = ptrtoint ptr %t10 to i64
+  %t13 = sub i64 %t11, %t12
+  %t14 = trunc i64 %t13 to i32
+  ret i32 %t14
 }
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"ctor", ptr null }]

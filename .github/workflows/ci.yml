@@ -288,6 +288,11 @@ jobs:
         run: |
           python3 tests/conformance/conformance.py run libcxx --cache ~/conformance-cache --jcc-frontend build/bin/jcc-frontend --out libcxx.json
           python3 tests/conformance/conformance.py check libcxx.json
+      - name: libc++'s tests of wrong uses
+        if: always() && matrix.part == 'C++'
+        run: |
+          python3 tests/conformance/conformance.py run libcxx-verify --cache ~/conformance-cache --jcc-frontend build/bin/jcc-frontend --out libcxx-verify.json
+          python3 tests/conformance/conformance.py check libcxx-verify.json
       - name: GCC g++.dg, programs that run
         if: always() && matrix.part == 'C++'
         run: |

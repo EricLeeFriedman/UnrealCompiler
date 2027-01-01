@@ -605,6 +605,7 @@ Sema/c11-typedef-redef.c
 Sema/c2x-maybe_unused-errors.c
 Sema/c2x-nodiscard.c
 Sema/c2x-warn-strict-prototypes.c
+Sema/call-with-static-chain.c
 Sema/check-increment.c
 Sema/complex-imag.c
 Sema/complex-promotion.c
@@ -615,6 +616,7 @@ Sema/constant-builtins-fmax.cpp
 Sema/constant-builtins-fmaximum-num.cpp
 Sema/constant-builtins-fmin.cpp
 Sema/constant-builtins-fminimum-num.cpp
+Sema/count-builtins.c
 Sema/crash-invalid-array.c
 Sema/default.c
 Sema/default1.c
@@ -661,6 +663,7 @@ Sema/memset-invalid.c
 Sema/mingw-macro-qualified-type.c
 Sema/mips16_attr_not_allowed.c
 Sema/mms-bitfields.c
+Sema/ms-annotation.c
 Sema/negative-shift-wrapv.c
 Sema/nested-redef.c
 Sema/no-format-y2k-turnsoff-format.c
@@ -691,6 +694,7 @@ Sema/self-comparison.c
 Sema/sign-compare-enum.c
 Sema/source_location.c
 Sema/static-init.c
+Sema/stmt-expr-in-default-arg.cpp
 Sema/stmtexpr-init.c
 Sema/string-plus-char.c
 Sema/struct-cast.c
@@ -750,6 +754,7 @@ SemaCXX/PR20110.cpp
 SemaCXX/PR22637.cpp
 SemaCXX/PR23334.cpp
 SemaCXX/PR27037.cpp
+SemaCXX/PR28101.cpp
 SemaCXX/PR29152.cpp
 SemaCXX/PR31422.cpp
 SemaCXX/PR35832.cpp
@@ -807,6 +812,7 @@ SemaCXX/builtin_objc_msgSend.cpp
 SemaCXX/builtins-elementwise-math.cpp
 SemaCXX/builtins-overflow.cpp
 SemaCXX/c99-variable-length-array-cxx11.cpp
+SemaCXX/call-with-static-chain.cpp
 SemaCXX/cast-explicit-ctor.cpp
 SemaCXX/cast-lvalue-to-rvalue-reference.cpp
 SemaCXX/class-names.cpp
@@ -842,6 +848,7 @@ SemaCXX/ctad-copy-init-list-narrowing.cpp
 SemaCXX/ctad.cpp
 SemaCXX/cv-unqual-rvalues.cpp
 SemaCXX/cxx0x-constexpr-const.cpp
+SemaCXX/cxx0x-delegating-ctors.cpp
 SemaCXX/cxx11-default-member-initializers.cpp
 SemaCXX/cxx11-inheriting-ctors.cpp
 SemaCXX/cxx11-unused.cpp

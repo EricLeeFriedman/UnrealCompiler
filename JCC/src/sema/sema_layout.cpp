@@ -556,9 +556,9 @@ bool field_says_packed(const Sema* s, u32 field) {
 
 // Whether the class or enumeration `def` says "__attribute__((packed))" between its class-key and its name, or
 // just after its body, "union u { int a; } __attribute__((__packed__));": its fields are
-// aligned to 1, as #pragma pack(1) has them.
-static bool packed_in_text(const Sema* s, u32 def) {
-    if (says_after_class_key(s, def, str_lit("packed")) || says_after_class_key(s, def, str_lit("__packed__"))) return true;
+// aligned to 1, as #pragma pack(1) has them. Or another attribute, `word` or `spelled` with underscores.
+static bool class_says(const Sema* s, u32 def, Str word, Str spelled) {
+    if (says_after_class_key(s, def, word) || says_after_class_key(s, def, spelled)) return true;
     const Parser* p = s->p;
     u32 tok = p->decls.data[def].tok;
     u32 count = p->toks.count;
@@ -568,8 +568,8 @@ static bool packed_in_text(const Sema* s, u32 def) {
     while (tok < count && !tok_is(s, tok, Tok::LBrace)) {
         if (tok_is(s, tok, Tok::Semi)) return false;
         if (unnamed && tok != 0 && tok_at(s, tok).kind == Tok::Identifier && (tok_is(s, tok - 1, Tok::LParen) || tok_is(s, tok - 1, Tok::Comma) || tok_is(s, tok - 1, Tok::ColonColon))) {
-            const Str word = ident_text(s, tok_at(s, tok).ident);
-            if (str_eq(word, str_lit("packed")) || str_eq(word, str_lit("__packed__"))) return true;
+            const Str said = ident_text(s, tok_at(s, tok).ident);
+            if (str_eq(said, word) || str_eq(said, spelled)) return true;
         }
         ++tok;
     }
@@ -586,8 +586,8 @@ static bool packed_in_text(const Sema* s, u32 def) {
             if (tok_is(s, tok, Tok::RParen) && --parens == 0) break;
             const PpToken& at = tok_at(s, tok);
             if (at.kind == Tok::Identifier && parens == 2) {
-                Str word = ident_text(s, at.ident);
-                if (str_eq(word, str_lit("packed")) || str_eq(word, str_lit("__packed__"))) return true;
+                const Str said = ident_text(s, at.ident);
+                if (str_eq(said, word) || str_eq(said, spelled)) return true;
             }
         }
         ++tok;
@@ -600,9 +600,36 @@ static bool packed_in_text(const Sema* s, u32 def) {
 // (Asked for each instance of a class template, and it goes over the whole class.)
 bool says_packed(Sema* s, u32 def) {
     u32* known = s->class_words.find_or_add(def, 0);
-    if ((*known & kClassWordsPackedAsked) == 0) *known |= kClassWordsPackedAsked | (packed_in_text(s, def) ? kClassWordsPacked : 0);
+    if ((*known & kClassWordsPackedAsked) == 0)
+        *known |= kClassWordsPackedAsked | (class_says(s, def, str_lit("packed"), str_lit("__packed__")) ? kClassWordsPacked : 0);
     return (*known & kClassWordsPacked) != 0;
 }
+
+// The class the vbptr of an object of `layout`'s class was made for: the class itself, or the base it shares it with, whose own
+// place for it is what the vbtable's entry 0 says. Null if that base's layout is not known.
+const RecordLayout* vbptr_maker(Sema* s, const RecordLayout* layout) {
+    for (u32 steps = 0; layout != nullptr && layout->shared_vbptr_base.decl != 0; ++steps) {
+        Why why = Why::None;
+        layout = steps == 300 ? nullptr : layout_of(s, layout->shared_vbptr_base.decl, layout->shared_vbptr_base.inst, &why);
+    }
+    return layout;
+}
+
+// How far into an object of class `cls`, of the virtual inheritance model, entry 0 of its vbtable leads: to the class its vbptr
+// was made for, not to the object's start. A pointer to a member that is in no virtual base is kept from there.
+bool vbptr_maker_place(Sema* s, QualType cls, u32* at) {
+    const Type c = canonical_type(s, cls);
+    Why why = Why::None;
+    const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
+    if (layout == nullptr || !(layout->flags & kLayoutVbptr)) return false;
+    const RecordLayout* maker = vbptr_maker(s, layout);
+    if (maker == nullptr || maker->vbptr_offset > layout->vbptr_offset) return false;
+    *at = static_cast<u32>(layout->vbptr_offset - maker->vbptr_offset);
+    return true;
+}
+
+// Whether class `def` is written with clang's attribute trivial_abi, "struct [[clang::trivial_abi]] P".
+bool says_trivial_abi(const Sema* s, u32 def) { return class_says(s, def, str_lit("trivial_abi"), str_lit("__trivial_abi__")); }
 
 namespace {
 

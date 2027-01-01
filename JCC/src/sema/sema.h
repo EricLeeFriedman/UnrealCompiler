@@ -59,6 +59,8 @@ enum class TypeKind : u8 {
                     // call of that one), or 0. Nothing is known of it but how it is called.
     Complex,        // C's "_Complex T": a: T, a floating (or GNU's integer) type. Two of T, the
                     // real part first.
+    DependentVector,  // a: the element, b: the template parameter that says how many elements (with kTypeCountsBytes: bytes):
+                      // "__attribute__((ext_vector_type(N)))", deduced from a vector
 };
 
 enum class Builtin : u8 {
@@ -69,6 +71,7 @@ enum class Builtin : u8 {
 
 enum : u16 {
     kTypeIncomplete = 1 << 0,  // Array: no bound
+    kTypeCountsBytes = 1 << 0,  // DependentVector: of "vector_size(N)"
     kTypeVariadic = 1 << 1,    // Function
     kTypeConst = 1 << 2,       // Function: a const member function
     kTypeVolatile = 1 << 3,
@@ -526,6 +529,7 @@ struct ClosureBind {
     u64 variants[kMaxAutoBound];
     u64 variant;
     u32 pack_at;  // written in "pattern...": the element it is made for, + 1 (each its own class)
+    u32 element;  // Typer::element there
     u32 pack_param;  // the "auto... xs" of a lambda around it that it names, 0 for none:
     u32 pack_types;  //   where its elements' types are in Sema::type_lists, and how many
     u32 pack_count;
@@ -537,6 +541,14 @@ struct ClosureBind {
     bool own_mark;  //   with the file's mark: another file cannot tell that it is the same
 };
 UC_ASSERT_PLAIN_DATA(ClosureBind);
+
+// The body of a lambda written in "pattern...", for one element of the expansion: what is declared there is that element's own.
+struct ClosureElement {
+    u32 lambda;
+    u32 pack_at;  // the element, + 1
+    u32 outer;    // 1 + that of such a lambda around it in Sema::closure_elements, or 0
+};
+UC_ASSERT_PLAIN_DATA(ClosureElement);
 
 enum : u32 { kMaxReturnsDeducing = 256 };
 // How many template arguments a call of a lambda's own template parameters may write,
@@ -852,6 +864,9 @@ enum class DiagCode : u16 {
     FallthroughOnDeclaration,
     AttributeNotOfDeclaration,
     BuiltinRedeclared,
+    OffsetOfBitField,
+    NoPrototypeConvention,
+    AutoCannotBeWritten,
     FlexibleArrayInitialized,
     AlignasTooSmall,
     AlignasCannotBeWritten,
@@ -889,6 +904,7 @@ enum class DiagCode : u16 {
     SehInCoroutine,
     AwaitNotAllowed,
     TypedefTakesClassName,
+    MemberWithTemplateArguments,
     EnumDefinedInType,
     ClassDefinedInType,
     TypeDefinedInExpression,
@@ -947,9 +963,7 @@ enum class DiagCode : u16 {
     ConstexprNoLiteral,
     OverloadedNameUnused,  // "f;" of several functions: nothing tells which, and none is called
     ConditionalPrecedence,
-    OffsetOfBitField,
-    NoPrototypeConvention,
-    AutoCannotBeWritten,
+    UsingConflicts,  // "int x; using N::x;": the scope already has another thing by the name
     BuiltinArgument,
     ArrayTooLarge,
     CStorageAtFileScope,
@@ -1119,6 +1133,8 @@ struct Sema {
                                   //   expr_types, expr_info and expr_bits hold for a body outside every instance
     HashMap<u32, u32> closure_layouts;  // a lambda's closure type to its layout as a base in `layouts`, + 1: that one has no `decl`,
                                         //   and its type as its `inst`
+    HashMap<u64, u64> closure_told;     // the same key to size | alignment << 32 as told from the captures before the generator
+                                        // laid the closure out (closure_told_size), 0 while being told and for one not told
     HashMap<u64, u64> closure_sizes;    // a Lambda node | instance << 32 to its closure's size | alignment << 32,
                                         //   as the generator lays the closure out (| kClosureHasObjects, | kClosureEndsObjects, | kClosureHoldsNothing)
     HashMap<u64, u32> plain_classes;    // a class definition | instance << 32 the generator has found plain
@@ -1163,6 +1179,9 @@ struct Sema {
                                         //   read it (a constexpr function, one whose return type is deduced)
     HashMap<u64, u8> branch_values;  // the condition of an "if constexpr" << 32 | the instance whose body it is in, to 1 if it holds, 2 if not, 0 if that is not told
     HashMap<u64, u8> branches_run;   // the same key to the same 1 or 2, of those that constant evaluation ran into
+    HashMap<u32, u8> immediate_names;  // the names of consteval functions, and of constexpr ones and lambdas that name one of these in turn: gathered when
+    bool immediate_names_gathered;     //   first asked for
+    HashMap<u64, u8> immediate_known;  // a constexpr function << 32 | its instance, or a lambda's node | 1 << 31 << 32 and its instance, to 1 if it is immediate, 2 if not
     HashMap<u32, u8> moves_fine;     // the class types whose move constructor, or the copy that stands for it, was found usable where it was first asked
     Array<u32> virtual_asked;    // the members of class templates with a base clause that say "override", or "final" without "virtual"
     Array<Entity> never_values;   // the variables whose values are worked out by what no constant expression does (kInfoValueNever)
@@ -1249,6 +1268,7 @@ struct Sema {
                                         //   cl.exe and clang-cl leave such a call for the instance. Taken and cleared by it
     QualType adl_extra[8];              // for the next unqualified call's lookup: more types whose namespaces are looked in too (the
     u32 adl_extra_count;                //   function types of an overloaded name given as an argument), taken and cleared by it
+    u8 unrelated_object;                // a call of a member function on "*this", which is no object of its class: 1 once one was met, 2 to leave such out
     bool contrived_object;              // a call with no object, "T::f(x)" where there is no "this": a member function that takes one fits it as any
     u8 local_operator_usings;           // whether any using-declaration of an operator is written in a block: 0 not known yet,
                                         // 1 none, 2 some
@@ -1294,6 +1314,8 @@ struct Sema {
     u32 taken_depth;                    // how many taken_without_throwing ask one another: two classes made of each other never end
     u32 access_inside;                  // inside constructing_throws: a private constructor may be reachable (the code's own
                                         //   class or friends), not the outside's
+    DefaultSite call_site;              // while the generator has a call worked out in a default argument or a default member initializer: what
+                                        // that is written in (Env::of, in `member`), and where the outermost call or object is that takes it
     DefaultSite default_site;           // the default member initializer the generator puts in an object's image
     // Whether "__builtin_is_constant_evaluated()" was asked for in a value worked out since this was cleared.
     bool asked_whether_constant;
@@ -1314,6 +1336,8 @@ struct Sema {
     bool instances_too_deep;            // more than may be: reported, and nothing after it is
     u64 instances_stack;                // where the stack was at the outermost of them
     u32 depth_cuts;                     // how many times the limit on that nesting cut an operand short
+    u32 local_addresses;                // inside the value of a constant that can hold no address (an integer, a bool): a
+                                        // block's own array has one there, "constexpr auto n = (a + 3) - a;"
     HashMap<u64, u64> argument_lambdas;  // the Lambda nodes whose closures are template arguments (closure_value_arg), and how: ArgumentLambda
     HashMap<u64, u64> lambda_functions;  // a Lambda node to the function its expression is written in, and
                                          //   << 32 the Lambda whose body it is in, if any
@@ -1342,6 +1366,7 @@ struct Sema {
                                          //   instance it is typed in and the types they had (hashed), to 1 + its
                                          //   ClosureBind in closure_bind_list
     Array<ClosureBind> closure_bind_list;
+    Array<ClosureElement> closure_elements;
     Array<OuterPack> outer_packs;
     Array<Value> const_cells;     // objects of classes and arrays that constants hold, past the call that
                                   //   made them: each a cell holding its length and type, then its slots
@@ -1353,6 +1378,9 @@ struct Sema {
                                        //   are always the same (sema_const.cpp keeps_result)
     Array<LambdaSpan> lambda_spans;  // the lambdas among the first lambda_nodes_seen nodes, in the nodes' order
     u32 lambda_nodes_seen;           //   (sema_expr.cpp lambdas_around)
+    u32 no_lambda_first;             // tokens that are in none of the first no_lambda_seen of them: from here
+    u32 no_lambda_end;               //   up to here (sema_expr.cpp in_a_lambda)
+    u32 no_lambda_seen;
     HashMap<u64, u32> lambdas_around_lambdas;  // a function's body << 32 | a Lambda node to the lambda in that body it is
                                                //   written in, + 1 (0: not in the body), as lambda_around finds it
     Array<u8> declared_once;      // by declaration: 1 for a function sema_redeclarations found no other declaration of

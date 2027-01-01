@@ -22,9 +22,9 @@ L0:
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %t0 = call i32 @"??$call@$MP6AHH@Z1?one@@YAHH@Z@@YAHH@Z"(i32 1)
-  %t1 = call i32 @"??$call_pointer@$MP6AHH@Z1?one@@YAHH@Z@@YAHH@Z"(i32 1)
+  %t1 = call i32 @"??$call_pointer@$1?one@@YAHH@Z@@YAHH@Z"(i32 1)
   %t2 = add nsw i32 %t0, %t1
-  %t3 = call i32 @"??$call_reference@$MP6AHH@Z1?one@@YAHH@Z@@YAHH@Z"(i32 1)
+  %t3 = call i32 @"??$call_reference@$1?one@@YAHH@Z@@YAHH@Z"(i32 1)
   %t4 = add nsw i32 %t2, %t3
   %t5 = call i32 @"??$call@$MP6AHH@Z1?two@n@@YAHH@Z@@YAHH@Z"(i32 1)
   %t6 = mul nsw i32 %t5, 1000
@@ -45,7 +45,7 @@ L0:
 
 $"??$call@$MP6AHH@Z1?one@@YAHH@Z@@YAHH@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call_pointer@$MP6AHH@Z1?one@@YAHH@Z@@YAHH@Z"(i32 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call_pointer@$1?one@@YAHH@Z@@YAHH@Z"(i32 %a0) comdat {
 L0:
   %v26 = alloca i32, align 4
   store i32 %a0, ptr %v26, align 4
@@ -55,9 +55,9 @@ L0:
   ret i32 %t2
 }
 
-$"??$call_pointer@$MP6AHH@Z1?one@@YAHH@Z@@YAHH@Z" = comdat any
+$"??$call_pointer@$1?one@@YAHH@Z@@YAHH@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call_reference@$MP6AHH@Z1?one@@YAHH@Z@@YAHH@Z"(i32 %a0) comdat {
+define linkonce_odr dso_local i32 @"??$call_reference@$1?one@@YAHH@Z@@YAHH@Z"(i32 %a0) comdat {
 L0:
   %v30 = alloca i32, align 4
   store i32 %a0, ptr %v30, align 4
@@ -67,7 +67,7 @@ L0:
   ret i32 %t2
 }
 
-$"??$call_reference@$MP6AHH@Z1?one@@YAHH@Z@@YAHH@Z" = comdat any
+$"??$call_reference@$1?one@@YAHH@Z@@YAHH@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$call@$MP6AHH@Z1?two@n@@YAHH@Z@@YAHH@Z"(i32 %a0) comdat {
 L0:

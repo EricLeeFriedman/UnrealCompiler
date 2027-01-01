@@ -11,7 +11,7 @@ L0:
   store i32 1, ptr %v52, align 4
   store i32 2, ptr %v53, align 4
   %t0 = load i8, ptr %m0, align 1
-  call void @"??$call@$0A@$00HH@@YAXU?$Seq@$0A@$00@@AEAH1@Z"(i8 %t0, ptr %v52, ptr %v53)
+  call void @"??$call@$0A@$00$$ZHH@@YAXU?$Seq@$0A@$00@@AEAH1@Z"(i8 %t0, ptr %v52, ptr %v53)
   %t1 = getelementptr inbounds i8, ptr %v54, i64 4
   %t2 = getelementptr inbounds i8, ptr %v54, i64 4
   store i32 7, ptr %t2, align 4
@@ -28,7 +28,7 @@ L0:
   ret i32 %t10
 }
 
-define linkonce_odr dso_local void @"??$call@$0A@$00HH@@YAXU?$Seq@$0A@$00@@AEAH1@Z"(i8 %a0, ptr %a1, ptr %a2) comdat {
+define linkonce_odr dso_local void @"??$call@$0A@$00$$ZHH@@YAXU?$Seq@$0A@$00@@AEAH1@Z"(i8 %a0, ptr %a1, ptr %a2) comdat {
 L0:
   %v41 = alloca [1 x i8], align 1
   %v57 = alloca ptr, align 8
@@ -51,7 +51,7 @@ L0:
   ret void
 }
 
-$"??$call@$0A@$00HH@@YAXU?$Seq@$0A@$00@@AEAH1@Z" = comdat any
+$"??$call@$0A@$00$$ZHH@@YAXU?$Seq@$0A@$00@@AEAH1@Z" = comdat any
 
 define linkonce_odr dso_local void @"??$MoveOut@$00@?$ParmBase@H$00@@QEAAXAEBH@Z"(ptr %this, ptr %a0) comdat {
 L0:

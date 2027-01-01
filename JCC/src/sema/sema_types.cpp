@@ -61,7 +61,7 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
         case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::Vector: case TypeKind::Complex:
             unresolved = part_unresolved(s, a);
             break;
-        case TypeKind::Param: case TypeKind::DependentArray: case TypeKind::PackExpansion: unresolved = true; break;
+        case TypeKind::Param: case TypeKind::DependentArray: case TypeKind::DependentVector: case TypeKind::PackExpansion: unresolved = true; break;
         case TypeKind::Record:
         case TypeKind::Enum: unresolved = d != 0 && (s->insts.data[d].flags & kInstDependent) != 0; break;
         case TypeKind::MemberPointer: unresolved = part_unresolved(s, a) || part_unresolved(s, b); break;
@@ -185,6 +185,12 @@ QualType type_dependent_array(Sema* s, QualType element, u32 param) {
     return make(s, TypeKind::DependentArray, Builtin::None, 0, element, param, 0, nullptr, 0, c);
 }
 
+QualType type_dependent_vector(Sema* s, QualType element, u32 param, bool counts_bytes) {
+    QualType canon = canonical(s, element);
+    QualType c = canon == element ? 0 : type_dependent_vector(s, canon, param, counts_bytes);
+    return make(s, TypeKind::DependentVector, Builtin::None, counts_bytes ? kTypeCountsBytes : 0, element, param, 0, nullptr, 0, c);
+}
+
 QualType type_pack_expansion(Sema* s, QualType pattern) {
     QualType canon = canonical(s, pattern);
     QualType c = canon == pattern ? 0 : type_pack_expansion(s, canon);
@@ -264,9 +270,9 @@ Why unresolved_why(const Sema* s, QualType t) {
                 }
                 return Why::None;
             }
-            case TypeKind::DependentArray: case TypeKind::PackExpansion:
+            case TypeKind::DependentArray: case TypeKind::DependentVector: case TypeKind::PackExpansion:
             case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::Vector: case TypeKind::Complex:
-                if ((ty.kind == TypeKind::DependentArray || ty.kind == TypeKind::PackExpansion) && !part_unresolved(s, ty.a)) return Why::Dependent;
+                if ((ty.kind == TypeKind::DependentArray || ty.kind == TypeKind::DependentVector || ty.kind == TypeKind::PackExpansion) && !part_unresolved(s, ty.a)) return Why::Dependent;
                 t = ty.a;
                 break;
             case TypeKind::MemberPointer: t = part_unresolved(s, ty.a) ? ty.a : ty.b; break;
@@ -643,6 +649,7 @@ static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, W
                 return true;
             }
             if (known == nullptr) {
+                if (closure_told_size(s, type_closure(s, ty.a, ty.d, ty.b), size, align)) return true;
                 *why = Why::Closure;
                 return false;
             }
@@ -675,6 +682,7 @@ static bool size_align_unqualified(Sema* s, QualType t, u64* size, u32* align, W
         }
         case TypeKind::Param:
         case TypeKind::DependentArray:
+        case TypeKind::DependentVector:
         case TypeKind::PackExpansion:
             *why = Why::Dependent;
             return false;
@@ -1251,6 +1259,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::CaseOutsideSwitch: return "case or default is not in a switch";
         case DiagCode::TypeTraitArguments: return "this type trait does not take that number of operands";
         case DiagCode::TemplateTooDeep: return "instances of templates need one another without end, or too many levels deep";
+        case DiagCode::UsingConflicts: return "a using-declaration names what the scope already declares otherwise";
         case DiagCode::UsingNotABase: return "a using-declaration in a class names a member of a class that is not its base";
         case DiagCode::UnqualifiedUsing: return "a using-declaration names its member with what it is a member of, \"using N::name;\"";
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
@@ -1564,7 +1573,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ReferenceToReference: return "a reference to a reference is declared";
         case DiagCode::AutoInOwnInitializer: return "a variable declared \"auto\" is used in its own initializer";
         case DiagCode::JumpIntoHandler: return "a jump into a try block or a handler";
-        case DiagCode::BoolSigned: return "\"bool\" cannot be signed or unsigned";
+        case DiagCode::BoolSigned: return "\"bool\", or a type that is named, cannot be signed or unsigned";
         case DiagCode::LeaveOutsideTry: return "\"__leave\" outside a \"__try\" block";
         case DiagCode::TypeDefinedInAlias: return "a class cannot be defined in an alias template";
         case DiagCode::NamespaceAsValue: return "a namespace is named where a value is needed";
@@ -1595,6 +1604,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ThisNotCaptured: return "'this' is used in a lambda that does not capture it";
         case DiagCode::DeducedVoid: return "a variable cannot take its type from a value of type void";
         case DiagCode::TypedefTakesClassName: return "a typedef gives the name of a class to another type";
+        case DiagCode::MemberWithTemplateArguments: return "a data member cannot have template arguments";
         case DiagCode::MemberIsType: return "a member that is a type cannot be named after '.' or '->'";
         case DiagCode::CatchRValueReference: return "an exception cannot be caught by rvalue reference";
         case DiagCode::NoexceptMissing: return "this function is declared again without the \"noexcept\" it was declared with";
@@ -1726,6 +1736,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->pack_subs.init(&s->arena);
     s->closure_binds.init(&s->arena, 1 << 4);
     s->closure_bind_list.init(&s->arena);
+    s->closure_elements.init(&s->arena);
     s->outer_packs.init(&s->arena);
     s->call_params.init(&s->arena);
     s->const_cells.init(&s->arena);
@@ -1757,6 +1768,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->no_conversions.init(&s->arena, 1 << 8);
     s->closure_results.init(&s->arena, 1 << 8);
     s->closure_sizes.init(&s->arena, 1 << 6);
+    s->closure_told.init(&s->arena, 1 << 6);
     s->closure_layouts.init(&s->arena, 1 << 6);
     s->plain_classes.init(&s->arena, 1 << 8);
     s->vtables_kept.init(&s->arena, 1 << 8);
@@ -1769,6 +1781,8 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->static_templates.init(&s->arena, 1 << 8);
     s->branch_values.init(&s->arena);
     s->branches_run.init(&s->arena);
+    s->immediate_names.init(&s->arena);
+    s->immediate_known.init(&s->arena);
     s->moves_fine.init(&s->arena);
     s->virtual_asked.init(&s->arena, 16);
     s->looked_into.init(&s->arena, 64);
@@ -1816,6 +1830,12 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->types.push(none);
     for (u32 b = 1; b <= static_cast<u32>(Builtin::NullPtr); ++b) {
         s->builtin[b] = make(s, TypeKind::Builtin, static_cast<Builtin>(b), 0, 0, 0, 0, nullptr, 0, 0);
+    }
+    if (p->lang_c) {
+        // (C has no types of their own for these: "wchar_t" and "char16_t" name unsigned short, "char32_t" unsigned int.)
+        s->builtin[static_cast<u32>(Builtin::WChar)] = s->builtin[static_cast<u32>(Builtin::Char16)] = type_builtin(s, Builtin::UShort);
+        s->builtin[static_cast<u32>(Builtin::Char32)] = type_builtin(s, Builtin::UInt);
+        s->builtin[static_cast<u32>(Builtin::Char8)] = type_builtin(s, Builtin::Char);
     }
     templates_begin(s);
     if (p->lang_c || p->cxx_designator_chains) c_designated_inits(s);

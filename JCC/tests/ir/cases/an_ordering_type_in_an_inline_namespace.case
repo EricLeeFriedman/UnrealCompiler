@@ -1,0 +1,17 @@
+namespace std {
+inline namespace __1 {
+struct strong_ordering {
+    signed char v;
+    constexpr explicit strong_ordering(int x) : v(static_cast<signed char>(x)) {}
+    static const strong_ordering less, equal, greater;
+};
+inline constexpr strong_ordering strong_ordering::less{-1};
+inline constexpr strong_ordering strong_ordering::equal{0};
+inline constexpr strong_ordering strong_ordering::greater{1};
+struct unspecified { consteval unspecified(int unspecified::*) {} };
+constexpr bool operator<(strong_ordering o, unspecified) { return o.v < 0; }
+constexpr bool operator>(strong_ordering o, unspecified) { return o.v > 0; }
+}
+}
+struct S { int a; std::strong_ordering operator<=>(const S& o) const { return a < o.a ? std::strong_ordering::less : a > o.a ? std::strong_ordering::greater : std::strong_ordering::equal; } };
+int run() { S a{1}, b{2}; return (a < b) + (a > b) * 10 + (b > a) * 100; }

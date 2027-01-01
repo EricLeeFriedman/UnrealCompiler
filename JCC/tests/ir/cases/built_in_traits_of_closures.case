@@ -1,0 +1,114 @@
+// Built-in type traits of lambdas that capture something and of the classes that hold them, unique object
+// representations and bytewise comparison of all kinds of types.
+namespace n0 {
+static unsigned said;
+static void say(const char*) {}
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+struct A { int v; };
+int g;
+inline auto l = [x = 1](int) { return x; };
+using L = decltype(l);
+auto l2 = [&r = g] { return r; };
+using L2 = decltype(l2);
+auto l3 = [x = 1, c = 'a'] { return x + c; };
+using L3 = decltype(l3);
+auto l4 = [a = A{3}
+, b = 2.0] { return a.v + b; };
+using L4 = decltype(l4);
+struct R { int* p; R(const R&) {} R(int*) {} };
+auto l5 = [r = R(&g)] { return *r.p; };
+using L5 = decltype(l5);
+auto l6 = [] {};
+using L6 = decltype(l6);
+auto l7 = [x = 1]() mutable { return ++x; };
+using L7 = decltype(l7);
+auto l8 = [a = A{1}
+, b = A{2}
+] { return a.v + b.v; };
+using L8 = decltype(l8);
+struct P { virtual int f() { return 1; } };
+auto l9 = [p = P()] { return 1; };
+using L9 = decltype(l9);
+struct F1 { L m; };
+struct F2 { const L m; };
+struct F3 { L2 m; };
+struct F4 : L { };
+struct F5 { L3 m; };
+struct F6 : L6 { int a; };
+struct F7 { L6 m; int a; };
+struct F8 { L9 m; };
+template <class T> void p() { printf("%d%d%d%d%d%d%d%d%d%d ", __is_standard_layout(T), __has_unique_object_representations(T), __has_trivial_assign(T), __has_trivial_copy(T), __is_pod(T), __is_trivial(T), __is_trivially_copyable(T), __has_trivial_constructor(T), __is_literal_type(T), __is_aggregate(T));
+  printf("%d%d%d%d%d%d%d%d%d ", __is_constructible(T, volatile T&), __is_constructible(T, volatile T), __is_constructible(T, const volatile T&&), __is_nothrow_constructible(T, volatile T&), __is_trivially_constructible(T, volatile T&), __is_assignable(T&, volatile T&), __is_assignable(T&, T), __is_convertible(volatile T&, T), __is_convertible(T, T)); }
+template <class... T> void ps() { (p<T>(), ...); }
+int run() { ps<L, L2, L3, L4, L5, L6, L7, L8, L9>(); printf("\n"); ps<F1, F2, F3, F4, F5, F6, F7, F8, A>(); return 0; }
+}
+namespace n1 {
+static unsigned said;
+static void say(const char*) {}
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+auto l = [x = 1] { return x; };
+using L = decltype(l);
+auto l0 = [] {};
+using L0 = decltype(l0);
+struct A { L m; };
+class B { protected: L m; };
+class C { L0 m; };
+struct D { private: int v; };
+struct E { const L m; };
+struct F { F(); L m; };
+struct G : private A {};
+class H { A a; };
+class I { int v; public: constexpr I() : v(1) {} L m = l; };
+struct J { virtual void f(); };
+struct K { private: const int v; };
+struct M { private: int v = 1; };
+template <class... T> void ps() { (printf("%d%d%d ", __is_literal_type(T), __is_aggregate(T), __is_literal_type(const T[2])), ...); }
+int run() { ps<L, L0, A, B, C, D, E, F, G, H, I, J, K, M>(); return 0; }
+}
+namespace n2 {
+static unsigned said;
+static void say(const char*) {}
+static void say(int x) { said = said * 31 + static_cast<unsigned>(x); }
+template <class... Given> int printf(const char* s, Given... given) { while (*s != 0) say(*s++); (say(given), ...); return 0; }
+union A { int v : 5; };
+union B { int v : 32; };
+union C { int v; unsigned w : 32; };
+struct D { int a : 16; int b : 16; };
+struct E { int a : 16; };
+union F { char c : 8; };
+union G { bool b : 1; };
+struct H { A a; };
+struct I { B a; int c; };
+union J { int : 5; int a; };
+union K { int : 5; };
+struct EQ { int v; bool operator==(const EQ&) const = default; };
+struct EF { float v; bool operator==(const EF&) const = default; };
+struct EN { int v; };
+struct EP { char c; int v; bool operator==(const EP&) const = default; };
+struct EB : EQ { int w; bool operator==(const EB&) const = default; };
+struct EU { EN e; bool operator==(const EU&) const = default; };
+struct EC { EQ a[3]; bool operator==(const EC&) const = default; };
+struct EE { friend bool operator==(EE, EE) = default; int v; };
+enum X { x };
+struct EX { X e; bool operator==(const EX&) const = default; };
+struct EO { int v; bool operator==(const EO&) const; };
+struct ER { int& r; };
+struct EM { EO a; bool operator==(const EM&) const = default; };
+template <class T> void p() { printf("%d%d%d%d ", __has_unique_object_representations(T), __is_trivially_equality_comparable(T), __is_trivially_equality_comparable(T[2]), __is_trivially_equality_comparable(const T)); }
+template <class... T> void ps() { (p<T>(), ...); }
+auto l = [x = 1] { return x; };
+auto l0 = [] {};
+int run() { ps<A, B, C, D, E, F, G, H, I, J, K>(); printf("\n"); ps<EQ, EF, EN, EP, EB, EU, EC, EE, EX, EO, ER, EM, X, int, int*, decltype(l), decltype(l0), bool, decltype(nullptr), int EQ::*, void (EQ::*)()>(); return 0; }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n0::said;
+    h = h * 31 + n1::run();
+    h = h * 31 + n1::said;
+    h = h * 31 + n2::run();
+    h = h * 31 + n2::said;
+    return static_cast<int>(h);
+}

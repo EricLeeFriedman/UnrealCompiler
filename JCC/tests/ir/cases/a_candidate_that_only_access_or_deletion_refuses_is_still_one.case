@@ -1,0 +1,9 @@
+// An "auto" function template is a candidate where its class parameter is made in a way that only access or a deleted copy would refuse:
+// a friend may use the private constructor, a class its private base, and "A(3)" is made in place.
+struct B; struct A { A(int x) : v(x) {} int v; private: A(const B&); friend struct F; };
+struct B {}; A::A(const B&) : v(7) {}
+struct F { template<class T> static auto g(A a, T t) { return a.v + t; } static int run() { B b; return g(b, 1); } };
+struct D : private A { D() : A(5) {} template<class T> static auto g(const A& a, T t) { return a.v + t; } int run() { return g(*this, 1); } };
+struct C { C(int x) : v(x) {} C(const C&) = delete; int v; };
+template<class T> auto g(C c, T t) { return c.v + t; }
+int run() { D d; return F::run() + d.run() * 10 + g(C(3), 2) * 100; }

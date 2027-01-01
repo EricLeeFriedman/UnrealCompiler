@@ -1,0 +1,48 @@
+// An array of a class with no bound, made from a pack: each argument that is a whole object, or converts to one, is
+// an element.
+namespace n0 {
+struct V { int a; int b; };
+template <class... T> int f(T... t) { V ls[] = {t...}; return sizeof(ls) / sizeof(V) * 100 + ls[1].b; }
+int run() { return f(V{1, 2}, V{3, 4}, V{5, 6}); }
+}
+namespace n1 {
+struct V { int a; int b; };
+template <class... T> int f(const T&... t) { V ls[] = {{0, 1}, t..., {8, 9}, t...}; int r = 0; for (V& v : ls) r = r * 7 + v.a * 2 + v.b; return r + sizeof(ls) * 1000; }
+int run() { return f(V{1, 2}) + f() + f(V{2, 1}, V{3, 4}); }
+}
+namespace n2 {
+struct V { int a; int b; };
+template <class... T> int f(T&&... t) { V ls[] = {static_cast<T&&>(t)...}; int r = 0; for (V& v : ls) r = r * 7 + v.a * 2 + v.b; return r + sizeof(ls) * 1000; }
+int run() { V v{3, 1}; const V w{4, 4}; return f(V{1, 2}, v, w) + f(v); }
+}
+namespace n3 {
+struct V { int a; int b; };
+V mk(int i) { return {i, i + 1}; }
+V mk(V v) { return {v.b, v.a}; }
+template <class... T> int f(T... t) { V ls[] = {mk(t)...}; int r = 0; for (V& v : ls) r = r * 7 + v.a * 2 + v.b; return r + sizeof(ls) * 1000; }
+int run() { return f(1, V{2, 3}, 4); }
+}
+namespace n4 {
+struct V { int a; int b; };
+struct D : V { int c; };
+struct C { operator V() const { return {7, 8}; } };
+template <class... T> int f(T... t) { V ls[] = {t...}; int r = 0; for (V& v : ls) r = r * 7 + v.a * 2 + v.b; return r + sizeof(ls) * 1000; }
+int run() { return f(D{{1, 2}, 3}, V{4, 5}, C{}) ; }
+}
+namespace n5 {
+struct V { int a; int b; };
+template <class... T> constexpr int f(T... t) { V ls[] = {t...}; int r = 0; for (V& v : ls) r = r * 7 + v.a * 2 + v.b; return r + sizeof(ls) * 1000; }
+static_assert(f(V{1, 2}, V{3, 4}) == 16000 + 4 * 7 + 10);
+static_assert(f(1, 2, 3) == 16000 + 4 * 7 + 6);
+int run() { return f(V{1, 2}, V{3, 4}); }
+}
+int run() {
+    unsigned h = 7;
+    h = h * 31 + n0::run();
+    h = h * 31 + n1::run();
+    h = h * 31 + n2::run();
+    h = h * 31 + n3::run();
+    h = h * 31 + n4::run();
+    h = h * 31 + n5::run();
+    return static_cast<int>(h);
+}

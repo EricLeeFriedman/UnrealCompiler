@@ -1,0 +1,23 @@
+// An unnamed bit-field takes no value from the parentheses an aggregate is made with.
+struct Given { Given(const char*); };
+struct Made { Made(); };
+struct Padding { int : 3; };
+struct Padded { int : 3; Given g; int : 2; int k; };
+struct Derived : Padding { int : 4; short c; };
+template <class T> struct Template { T : 3; T k; int : 0; };
+union PaddedUnion { int : 3; float f; };
+// So is one that derives from a class whose private constructor is written "= default", and an unnamed union takes no value either.
+class Closed { template <class W> Closed(W&&) noexcept; Closed() = default; friend struct Friend; };
+struct Open : Closed {};
+struct Friend : Closed {};
+struct Holding { int a; union { int b; float c; }; volatile int d; };
+struct Bits { int a : 5; struct { int b; char c; }; };
+template <class T, class... A> constexpr int can = __is_constructible(T, A...) + 2 * __is_nothrow_constructible(T, A...) + 4 * __is_trivially_constructible(T, A...);
+int run() {
+    int sum = can<Padding, float> + can<const Padding, float> * 3 + can<Padded, const char*> * 5 + can<Padded, const char*, int> * 7;
+    sum = sum * 3 + can<Padded, const char*, int, int> * 11 + can<Padded, int> * 13 + can<Derived, Padding, short> * 17 + can<Derived, Padding, short, int> * 19;
+    sum = sum * 3 + can<Template<int>, float> + can<Template<int>, float, int> * 3 + can<PaddedUnion, float> * 5 + can<PaddedUnion, Made> * 7;
+    sum = sum * 3 + can<Open> + can<Friend> * 3 + can<Holding, char&> * 5 + can<Holding, int, int> * 7 + can<Bits, const unsigned> * 11;
+    Holding made(5);
+    return sum + made.a + made.d;
+}

@@ -15,7 +15,7 @@ L0:
   ret void
 }
 
-define internal void @"lambda.0"(ptr %closure, ptr %a0) {
+define internal void @"lambda.1"(ptr %closure, ptr %a0) {
 L0:
   %v44 = alloca ptr, align 8
   store ptr %a0, ptr %v44, align 8
@@ -24,7 +24,7 @@ L0:
   ret void
 }
 
-define internal void @"lambda.1"(ptr %closure, ptr %a0) {
+define internal void @"lambda.0"(ptr %closure, ptr %a0) {
 L0:
   %v43 = alloca ptr, align 8
   %v45 = alloca ptr, align 8
@@ -96,7 +96,7 @@ L0:
   %t4 = getelementptr inbounds i8, ptr %t3, i64 8
   %t5 = load ptr, ptr %this.addr, align 8
   %t6 = load ptr, ptr %t5, align 8
-  call void @"lambda.0"(ptr %t4, ptr %t6)
+  call void @"lambda.1"(ptr %t4, ptr %t6)
   %t7 = load ptr, ptr %this.addr, align 8
   ret ptr %t7
 }
@@ -131,7 +131,7 @@ L0:
   %t4 = getelementptr inbounds i8, ptr %t3, i64 8
   %t5 = load ptr, ptr %this.addr, align 8
   %t6 = load ptr, ptr %t5, align 8
-  call void @"lambda.1"(ptr %t4, ptr %t6)
+  call void @"lambda.0"(ptr %t4, ptr %t6)
   %t7 = load ptr, ptr %this.addr, align 8
   ret ptr %t7
 }

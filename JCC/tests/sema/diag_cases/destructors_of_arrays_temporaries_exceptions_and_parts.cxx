@@ -35,3 +35,6 @@ void fine() {
     const Fine& r = Fine();
     throw Fine();
 }
+struct FromGone : Gone {    // error
+    ~FromGone() {}
+};

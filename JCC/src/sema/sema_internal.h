@@ -47,6 +47,7 @@ QualType type_bit_int(Sema* s, u32 width, bool is_signed);
 QualType type_unresolved(Sema* s, Why why, u32 tok);
 QualType type_param(Sema* s, u32 param);
 QualType type_dependent_array(Sema* s, QualType element, u32 param);
+QualType type_dependent_vector(Sema* s, QualType element, u32 param, bool counts_bytes);
 QualType type_variable_array(Sema* s, QualType element, u32 bound_node);
 QualType type_pack_expansion(Sema* s, QualType pattern);
 QualType type_closure(Sema* s, u32 lambda, u32 inst, u32 bind = 0);
@@ -89,7 +90,14 @@ QualType enum_number_type(Sema* s, u32 decl, u32 inst);
 bool enum_type_is_fixed(Sema* s, u32 decl, u32 inst);
 bool enum_type_written(const Sema* s, u32 decl);  // "enum E : int"
 bool says_packed(Sema* s, u32 def);
+bool says_trivial_abi(const Sema* s, u32 def);
+const RecordLayout* vbptr_maker(Sema* s, const RecordLayout* layout);
+bool vbptr_maker_place(Sema* s, QualType cls, u32* at);
 QualType member_class_type(Sema* s, u32 cls, u32 inst);
+// Class `decl` of instance `inst` as types name it: its first declaration, "template <class T>
+// struct TVector2;" before the definition a member is in, and a class template's own class
+// for an instance a partial specialization makes.
+Entity class_as_named(Sema* s, u32 decl, u32 inst);
 u32 specialized_member_class(Sema* s, u32 cls, u32 inst);
 QualType enumerator_type(Sema* s, u32 enumeration, u32 inst);
 // Inside a template: what is declared there depends on its parameters.
@@ -187,6 +195,10 @@ u32 owner_inst(Sema* s, u32 decl, u32 inst, bool* outside);
 // The instance of a generic lambda's body, inside `inst`, for the call whose types pack_subs has bound, made if it is
 // not there; `decl` is something the body declares. 0 if no generic lambda is around it.
 u32 lambda_call_instance(Sema* s, u32 decl, u32 inst);
+// The lambdas whose bodies token `tok` is in, outermost first, into out[kMaxLambdaDepth]: how many.
+u32 lambdas_around(Sema* s, u32 tok, u32* out);
+// The instance the lambda at Node `lambda` is written in: `inst`, or in generic lambdas that of the body around it for the call being typed.
+u32 lambda_written_inst(Sema* s, u32 lambda, u32 inst);
 // The arguments between "<" at `less` and its ">", as written and read in `env`, appended to
 // `out`: a pack expansion of a known pack is expanded. False with *why if they cannot be read.
 bool read_template_args(Sema* s, u32 less, Env env, Array<TArg>* out, Why* why);
@@ -324,6 +336,9 @@ void check_instance_override(Sema* s, u32 fn, u32 inst);
 // A member `name` of a class, looked for in its definition and then in its bases. With Yes,
 // *decl is the latest declaration of the name and *member_inst the instance it is in.
 Found lookup_in_class(Sema* s, u32 class_decl, u32 inst, u32 name, u32* decl, u32* member_inst, Why* why, u32 depth);
+// The type of the lambda whose operator() is the one that class `type` has: `type` itself, or a base of it where no other
+// operator() is found. 0 if there is none.
+QualType closure_called_by(Sema* s, QualType type);
 // Whether the lookup of a member `name` in a class is certainly ambiguous, [class.member.lookup]: it is declared in two of
 // the class's base subobjects, neither hiding the other, and the declarations differ or are of a member that is not static.
 bool member_in_unrelated_bases(Sema* s, u32 class_decl, u32 inst, u32 name);
@@ -352,6 +367,8 @@ Found lookup_super(Sema* s, Env env, u32 name, Entity* found, u32 cap, u32* coun
 // not among them.
 constexpr u32 kMostNamespaces = 32;
 u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out);
+// Whether using-declaration `decl` is a pack, "using Bases::f...;".
+bool using_is_pack(const Sema* s, u32 decl);
 // The chains of declarations that make up what a function's name stands for, `decl` what was found and `place` where the
 // name is (see name_place): a head for each scope, the ones using-declarations name among them. Walk a head by prev_named, taking
 // the declarations of its scope. How many, 0 where `decl` is no member of a namespace or a class. Of a namespace only what is
@@ -633,6 +650,12 @@ QualType given_equality_class(Sema* s, QualType type);
 // *by: the function that is called for it, an operator<=> where one stands for "op"; 0 if none is.
 int part_compares(Sema* s, u32 fn, u32 inst, Tok op, QualType part, QualType* gives, u32* by = nullptr, u32* by_inst = nullptr);
 bool never_constant_initializer(Sema* s, u32 node, Env env, bool pointer);
+// Whether the function `fn` of instance `inst` is an immediate function: one written consteval, or a constexpr template's (or a class template's
+// member) that calls an immediate function in what is no constant expression, "template <class T> constexpr int twice(T a) { return f(a) * 2; }"
+// of a consteval f ([expr.const]).
+bool is_immediate_function(Sema* s, u32 fn, u32 inst);
+// The same of the lambda at `lambda`, in instance `inst`.
+bool is_immediate_lambda(Sema* s, u32 lambda, u32 inst);
 // Whether the number, enumerator or pointer that `node` gives is read from an object or an array that is not constexpr, "s.b" and "a[1]" (const or not):
 // no constant expression, though its value may be known, so that a bound of an array takes it as an extension.
 bool reads_runtime_object(Sema* s, u32 node, Env env, u32 depth = 0);
@@ -926,6 +949,7 @@ struct Typer {
                           //   found in the class template's own class are looked up again in its class
     QualType this_type; // in an instance: the class "this" points to; 0 where it is tag_key(cls)
     u32 pack_at;        // inside "pattern...": which element is being typed, + 1; 0 outside one
+    u32 element;        // in the body of a lambda written in one: 1 + that in Sema::closure_elements, or 0
     u64 op_key;         // the operator expression being typed, as Sema::callees names a call: what
                         // operator_expr decides is kept under it. 0 where nothing is kept
     u32 op_tok;         // that expression's operator token, or 0
@@ -976,6 +1000,11 @@ Str unnamed_enum_variable_name(Sema* s, u32 cls);
 // Sema::type_lists, and how many.
 // Whether the lambda at `node` names a pack that an expansion around it would step.
 bool lambda_names_unexpanded_pack(Sema* s, u32 node);
+// `t`, a typer where the lambda of class `bind` (Type::b, or 0) is written, as it is in the lambda's body: each element of an
+// expansion around the lambda has a body of its own.
+void enter_closure_element(Typer* t, u32 bind);
+// Typer::element for what is declared at token `tok`: that of the innermost lambda it is in.
+u32 element_around(const Sema* s, u32 element, u32 tok);
 u32 lambda_unexpanded_packs(Sema* s, u32 node, u32* packs, u32 cap);  // those packs, up to `cap` (8 at most)
 // The pack an init-capture pack "[...x = a]" or "[...x = a * 2]" steps with; else `decl`.
 u32 made_pack_source(Sema* s, u32 decl);
@@ -1126,6 +1155,11 @@ bool body_closure_site(Sema* s, Typer* t, QualType closure);
 // The types of the objects (classes, arrays and other closures) the closure `closure` holds copies of, up to `cap` in `types`: what
 // decides how it is copied and ended. False if not known. (It is asked before the generator lays the closure out.)
 bool body_closure_copies(Sema* s, QualType closure, QualType* types, u32 cap, u32* count);
+// The size and alignment of a closure the generator has not laid out, told from its captures: only for one all of whose
+// captures are the local variables it names, by copy or by reference. False for any other.
+bool closure_told_size(Sema* s, QualType closure, u64* size, u32* align);
+// The types of all the closure holds, a reference for what it captures by reference. False if not known, as of "[=]" and "[&]".
+bool body_closure_members(Sema* s, QualType closure, QualType* types, u32 cap, u32* count);
 // The typer for the body of the lambda `closure` is the class of, called as `function`
 // (body_closure_function's): where the lambda is written, inside it, its "auto" parameters
 // standing for that call's types. False if where it is written is not known.
@@ -1188,8 +1222,12 @@ u32 bind_call_subs(Sema* s, u32 inst);
 // before the function it is in was typed, or in a declaration: a template parameter's default, a
 // constraint.
 void note_lambda_site(Sema* s, u32 node, Env env);
+// Notes where lambda `node` is written: in function `fn`, or, where that is 0, in the initializer of the variable or member env.of, or in that of
+// a variable of a lambda in one's.
+void note_in_initializer(Sema* s, u32 node, Env env, u32 fn);
 // The lambda's parameter pack, or 0.
 u32 lambda_pack_param(Sema* s, u32 lambda);
+u32 lambda_required(const Parser* p, u32 lambda);
 // The name the operator at `tok`, "operator()", is declared under (kNameOperatorCall); 0 if there is none.
 u32 operator_name_at(Sema* s, u32 tok);
 // "__FUNCTION__", "__func__" or "L__FUNCTION__", token `tok` of the literal at `node`: the name it is, on `arena`; empty if
@@ -1205,6 +1243,8 @@ Str evaluated_function_text(Sema* s, const Node& n, Env env, Arena* arena);
 // __FUNCTION__ as cl.exe writes it (sema_print.cpp): the name with its scopes, without a function
 // template's arguments. Empty where it is not followed.
 Str cl_function_full_name(Sema* s, u32 fn, u32 inst, Arena* arena);
+// The function that `decl` is, or that it is a variable of; 0 for any other.
+u32 function_of_local(const Parser* p, u32 decl);
 // A requires-expression in the body of function env.of (in instance env.inst), as that body's
 // typer judges it: 1 it holds, 0 it does not, -1 not decided.
 int function_requires(Sema* s, u32 node, Env env);
@@ -1309,6 +1349,8 @@ u32 hides_virtual(Sema* s, u32 cls, u32 method);
 
 // The class whose arguments local variable `decl`'s initializer, which `node` stands in, deduces in `env`, "pair p{1, 2};". 0 if that is not told.
 QualType unevaluated_class_variable(Sema* s, u32 decl, u32 node, Env env);
+// The type "decltype(auto) x = init;" declares for `decl`; 0 if not told.
+QualType unevaluated_decltype_auto(Sema* s, u32 decl, u32 node, Env env);
 
 // A range-based for, "for (T x : r) body", as the statements it stands for:
 //   auto&& range = r; auto it = begin; auto end = end;
@@ -1519,6 +1561,9 @@ u32 body_capture_mode(Sema* s, u32 lambda, u32 name);
 bool body_variable_instance(Typer* t, u32 node, u32* pattern, u32* inst);
 QualType body_closure_result(Typer* t, u32 lambda);
 bool body_is_init_capture(Sema* s, u32 decl);
+bool body_copies_const(Typer* t, u32 decl);  // whether a lambda here that copies the variable holds a const one, though it is not declared so
+QualType body_init_capture_declared(Typer* t,
+                                    u32 decl);  // the type it is declared with, where `t` is in the lambda whose list declares it; 0 elsewhere
 // Whether "*this" is a const object where the typer is: in a const member function.
 bool body_this_is_const(const Typer* t);
 // Whether local `decl`, of `type`, is const where it is named here: in a lambda that holds a copy of it and is not mutable.
@@ -1558,6 +1603,8 @@ bool expr_param_says_lifetimebound(Sema* s, u32 decl, u32 index);
 bool expr_says_noreturn(Sema* s, u32 decl);
 bool expr_says_own_return(Sema* s, u32 decl);
 bool expr_owner_class(Sema* s, u32 decl);
+bool expr_class_marked(Sema* s, u32 d, Str name);
+bool expr_says_no_effects(Sema* s, u32 decl);
 bool expr_says_weak(Sema* s, u32 decl);
 // Whether `type` is std::align_val_t.
 bool is_alignment_type(Sema* s, QualType type);
@@ -1671,11 +1718,11 @@ enum class Overload : u8 {
 // Instances of templates that need one another, "A<I>" its "A<I - 1>": a type, a class's bases or layout, or a constant of one worked
 // out for another's. False, and reported, where they go too deep, which is most often without end; else instance_end follows.
 // (clang's limit is 1024 instances. One may count here for its type, its layout and a constant. And of the stack, where the
-// compiler has 160 megabytes, build.py's BIG_STACK: a frame with arguments has room for kMaxCallArgs of them.)
+// compiler has 224 megabytes, build.py's BIG_STACK: a frame with arguments has room for kMaxCallArgs of them.)
 enum : u32 { kMaxNestedInstances = 4096 };
 enum : u32 { kMostLevels = 1100 };         // of bases or of members in members, one class in the next, and of the walks through them
 enum : u32 { kMostChainedBodies = 1024 };  // and of function bodies, checked one after another, each asking for the next
-// (Under AddressSanitizer each frame is several times its size, and the tests' compiler has 600.)
+// (Under AddressSanitizer each frame is several times its size, and the tests' compiler has 760.)
 enum : u64 { kInstanceStackBytes = u64{UC_ASAN ? 560 : 140} << 20 };
 bool instance_begin(Sema* s, u32 decl);
 void instance_too_deep(Sema* s, u32 decl);  // reports it
@@ -2043,6 +2090,7 @@ u32 class_pointer_function(Sema* s, QualType cls, u32* inst);
 bool class_converts_to_no_pointer(Sema* s, QualType cls);
 // The same of numbers: false where it converts to one, or to a bool, or that is not known.
 bool class_converts_to_no_number(Sema* s, QualType cls);
+bool class_converts_to_values_only(Sema* s, QualType cls);
 // Whether every conversion function of the class that is not explicit is a template's, of which there is one at least.
 bool class_converts_by_templates_only(Sema* s, QualType cls);
 // The conversion function to a pointer or reference to function whose function takes these arguments, a surrogate call

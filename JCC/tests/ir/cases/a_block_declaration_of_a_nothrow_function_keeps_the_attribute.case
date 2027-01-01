@@ -1,0 +1,23 @@
+// "void k();" in a block declares the function the file already has: where that one is
+// "__declspec(nothrow)", noexcept of a call says so there too, and the attribute written only in
+// a block holds only in it.
+void f();
+__declspec(nothrow) void k();
+namespace n { __declspec(nothrow) void m(); }
+int inside() {
+    extern __declspec(nothrow) void f();
+    extern void k();
+    return noexcept(f()) + noexcept(k()) * 2;
+}
+namespace n { int other() { void m(); return noexcept(m()); } }
+int run() { return inside() * 100 + noexcept(f()) * 10 + noexcept(k()) + n::other() * 1000; }
+void f() {}
+void k() {}
+void n::m() {}
+// A member of the same name is another function, and "noexcept(false)" says otherwise.
+struct S { void k(); };
+int others() {
+    void k() noexcept(false);
+    struct L { void k() {} };
+    return noexcept(S().k()) * 4 + noexcept(L().k()) * 2 + noexcept(k());
+}

@@ -530,6 +530,13 @@ struct InheritedBase {
 UC_ASSERT_PLAIN_DATA(InheritedBase);
 enum : u32 { kMaxInheritedBases = 16 };
 
+static bool inherited_from(Sema* s, const BaseSpec& base, InheritedBase* out, Why* why) {
+    const BaseSpec of = base;
+    if (!class_pattern(s, of.decl, of.inst, &out->def, &out->env, why)) return false;
+    out->self = canonical(s, type_record(s, of.decl, of.inst)) & ~kQualMask;
+    return s->p->decls.data[out->def].own_scope != 0;
+}
+
 // The base that using-declaration `use` of class definition `def` (of `env`) inherits the constructors of: its one
 // base, or of several the one the declaration names. False where that is not known.
 static bool inherited_base(Sema* s, u32 def, u32 env, u32 use, InheritedBase* out, Why* why) {
@@ -571,11 +578,10 @@ static bool inherited_base(Sema* s, u32 def, u32 env, u32 use, InheritedBase* ou
             if (matches != 1) return false;
         }
     }
-    const BaseSpec base = bases[which];
-    if (!class_pattern(s, base.decl, base.inst, &out->def, &out->env, why)) return false;
-    out->self = canonical(s, type_record(s, base.decl, base.inst)) & ~kQualMask;
-    return p->decls.data[out->def].own_scope != 0;
+    return inherited_from(s, bases[which], out, why);
 }
+
+static bool pack_names_base(Sema* s, u32 first, u32 end, Env env, const BaseSpec& base);
 
 // Whether the class whose scope is `scope` (of `env`) declares a constructor, no template, of function type `type`.
 static bool declares_constructor(Sema* s, u32 scope, u32 env, QualType type) {
@@ -615,19 +621,57 @@ static bool inherited_bases(Sema* s, u32 def, u32 env, InheritedBase* out, u32* 
         const u32 of = from == 0 ? def : out[from - 1].def;
         const u32 of_env = from == 0 ? env : out[from - 1].env;
         for (u32 use = inheriting_using(s, of); use != 0; use = inheriting_using(s, of, use)) {
-            InheritedBase base = {};
-            if (*count == kMaxInheritedBases || !inherited_base(s, of, of_env, use, &base, why)) return false;
-            base.through = from;
-            // (One base written twice, or a base two bases have in common: its constructors are the same ones.)
-            bool again = false;
-            for (u32 i = 0; i < *count && !again; ++i) again = out[i].def == base.def && out[i].env == base.env;
-            if (!again) out[(*count)++] = base;
+            // ("using B<T>::B...;": each base the pack names.)
+            const bool pack = using_is_pack(s, use);
+            const u32 at = s->p->decls.data[use].tok;
+            const BaseSpec* bases = nullptr;
+            u32 base_count = 1;
+            if (pack && !class_bases(s, of, of_env, &bases, &base_count, why)) return false;
+            for (u32 k = 0; k < base_count; ++k) {
+                InheritedBase base = {};
+                if (*count == kMaxInheritedBases) return false;
+                if (pack) {
+                    // (Read again: reading a name may have read other classes' bases.)
+                    if (!class_bases(s, of, of_env, &bases, &base_count, why)) return false;
+                    const BaseSpec one = bases[k];
+                    if (!pack_names_base(s, using_qualifier_start(s, at), at - 1, Env{of_env, use}, one)) continue;
+                    if (!inherited_from(s, one, &base, why)) return false;
+                } else if (!inherited_base(s, of, of_env, use, &base, why)) {
+                    return false;
+                }
+                base.through = from;
+                // (One base written twice, or a base two bases have in common: its constructors are the same ones.)
+                bool again = false;
+                for (u32 i = 0; i < *count && !again; ++i) again = out[i].def == base.def && out[i].env == base.env;
+                if (!again) out[(*count)++] = base;
+            }
         }
     }
     return true;
 }
 
 }  // namespace
+
+bool using_is_pack(const Sema* s, u32 decl) {
+    const u32 at = s->p->decls.data[decl].tok + 1;
+    // (Of an operator, "using Bases::operator()...;", the "..." is not the token after the name, but the last of the declaration.)
+    for (u32 look = at; look < at + 7 && !tok_is(s, look, Tok::Semi) && !tok_is(s, look, Tok::Comma); ++look) {
+        if (tok_is(s, look, Tok::Ellipsis) && (tok_is(s, look + 1, Tok::Semi) || tok_is(s, look + 1, Tok::Comma))) return true;
+    }
+    return false;
+}
+
+Entity class_as_named(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    if (decl == 0) return Entity{0, inst};
+    Entity named = Entity{tag_key(s, decl), inst};
+    if (inst != 0) {
+        const Inst& in = s->insts.data[inst];
+        const Decl& td = p->decls.data[in.tmpl];
+        if (in.tmpl != 0 && td.kind == DeclKind::ClassTemplate && td.target != 0 && in.pattern == decl) named.decl = tag_key(s, td.target);
+    }
+    return named;
+}
 
 u32 params_needed(Sema* s, u32 fn, u32* count, bool* pack) { return required_params(s, fn, count, pack); }
 
@@ -4480,7 +4524,7 @@ bool type_names_deducible(Sema* s, QualType t, u32 depth) {
     switch (c.kind) {
         case TypeKind::Param: return true;
         case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array:
-        case TypeKind::DependentArray: case TypeKind::PackExpansion:
+        case TypeKind::DependentArray: case TypeKind::DependentVector: case TypeKind::PackExpansion:
             return type_names_deducible(s, c.a, depth + 1);
         case TypeKind::Unresolved: return false;
         case TypeKind::Record: {
@@ -4511,7 +4555,7 @@ bool type_expands_pack(Sema* s, QualType t, u32 depth) {
     const Type c = type_of(s, type_of(s, t).canonical);
     switch (c.kind) {
         case TypeKind::PackExpansion: return true;
-        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::DependentArray:
+        case TypeKind::Pointer: case TypeKind::LValueRef: case TypeKind::RValueRef: case TypeKind::Array: case TypeKind::DependentArray: case TypeKind::DependentVector:
             return type_expands_pack(s, c.a, depth + 1);
         case TypeKind::MemberPointer: return type_expands_pack(s, c.a, depth + 1) || type_expands_pack(s, c.b, depth + 1);
         case TypeKind::Record: {
@@ -4676,21 +4720,6 @@ bool null_not_deduced(Sema* s, QualType param, const Expr& arg) {
     Type pt = type_of(s, type_of(s, param).canonical);
     if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) return false;
     return pt.kind == TypeKind::Pointer && type_names_deducible(s, param, 0);
-}
-
-// Class `decl` of instance `inst` as types name it: its first declaration, "template <class T>
-// struct TVector2;" before the definition a member is in, and a class template's own class
-// for an instance a partial specialization makes.
-static Entity class_as_named(Sema* s, u32 decl, u32 inst) {
-    const Parser* p = s->p;
-    if (decl == 0) return Entity{0, inst};
-    Entity named = Entity{tag_key(s, decl), inst};
-    if (inst != 0) {
-        const Inst& in = s->insts.data[inst];
-        const Decl& td = p->decls.data[in.tmpl];
-        if (in.tmpl != 0 && td.kind == DeclKind::ClassTemplate && td.target != 0 && in.pattern == decl) named.decl = tag_key(s, td.target);
-    }
-    return named;
 }
 
 // Whether operator function `ft` takes one of its operands, of an enumeration, as that
@@ -5096,6 +5125,10 @@ void add_candidate(Set* set, u32 decl, u32 inst, const Expr* object, const Expr*
         Entity owner = set->using_depth != 0 ? set->using_class : class_as_named(s, member_class, owner_inst);
         if (ot.kind == TypeKind::Record && owner.decl != 0 && !(ot.a == owner.decl && ot.d == owner.inst)) {
             int distance = base_distance(s, Entity{ot.a, ot.d}, owner, 0);
+            if (distance == -1) {
+                if (s->unrelated_object == 2) return;
+                s->unrelated_object = 1;
+            }
             if (distance > 0) {
                 oc.rank = Rank::Conversion;
                 oc.depth = static_cast<u8>(min_of(distance, 255));
@@ -5238,6 +5271,15 @@ static int hides_brought(Sema* s, u32 first, u32 scope, u32 inst, u32 brought, u
     return hides;
 }
 
+// Whether function `fn` is written with a result that depends on more than its class's arguments say at once: "auto", "decltype(auto)" or a decltype.
+static bool result_not_written(Sema* s, u32 fn) {
+    const QualType written = decl_type_written(s, fn);
+    const Type ft = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
+    if (ft.kind != TypeKind::Function || ft.a == 0 || !is_unresolved(s, ft.a)) return false;
+    const Why why = unresolved_why(s, ft.a);
+    return why == Why::Auto || why == Why::Decltype;
+}
+
 void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, const Expr* args, u32 argc, bool reversed, bool friends_too,
                           const u32* friend_defs, u32 friend_def_count) {
     Sema* s = set->s;
@@ -5330,6 +5372,12 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 continue;
             }
         }
+        if (d.kind == DeclKind::Function && inst != 0 && result_not_written(s, x) && has_trailing_requires(s, x) && trailing_clause_holds(s, x, inst) == 0) {
+            // (No candidate, and its body is not read for what it returns: that may be wrong where the clause does not hold.)
+            ++set->declared;
+            if (!is_friend || friends_too) ++set->visible;
+            continue;
+        }
         if (d.kind == DeclKind::Function) {
             // Declared before in this scope with the same type? (Not a base's function a
             // using-declaration written further down brought in: the one declared here hides
@@ -5369,12 +5417,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
                 const u32 head = using_qualifier_start(s, d.tok);
                 QualType named_base = 0;
                 bool is_namespace = false;
-                // (A pack, "using Bases::f...;" or of an operator, "using Bases::operator()...;": the
-                // "..." is the last token of the declaration.)
-                bool pack = tok_is(s, d.tok + 1, Tok::Ellipsis);
-                for (u32 look = d.tok + 1; !pack && look < d.tok + 8 && !tok_is(s, look, Tok::Semi) && !tok_is(s, look, Tok::Comma); ++look) {
-                    pack = tok_is(s, look, Tok::Ellipsis) && (tok_is(s, look + 1, Tok::Semi) || tok_is(s, look + 1, Tok::Comma));
-                }
+                const bool pack = using_is_pack(s, x);
                 if (!pack && head < d.tok && tok_is(s, d.tok - 1, Tok::ColonColon) && read_qualifier(s, head, d.tok - 1, Env{inst, x}, &named_base, &is_namespace, &why) &&
                     named_base != 0 && !is_unresolved(s, named_base) && canonical_type(s, named_base).kind == TypeKind::Record) {
                     const Type nb = canonical_type(s, named_base);
@@ -5892,7 +5935,8 @@ static u32 block_directives(Sema* s, u32 from, u32 before, u32* out, u32 cap) {
     // (Few, where `from` may have the whole translation unit's declarations.)
     for (u32 i = 0; i < s->using_directives.count && count < cap; ++i) {
         const Decl& d = p->decls.data[s->using_directives.data[i].decl];
-        if (d.parent != from || d.target == 0 || d.tok >= before) continue;
+        // (Not asked whose body it is in, a lambda's in the function or its own: the block it is written in tells where it reaches.)
+        if (d.target == 0 || d.tok >= before) continue;
         if (using_reaches(s, &s->using_directives.data[i], before)) out[count++] = d.target;
     }
     return count;
@@ -5937,7 +5981,7 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 limit, u32 n
     u32 count = 0;
     for (u32 i = 0; i < s->operator_usings.count && count < cap; ++i) {
         const Decl& d = p->decls.data[s->operator_usings.data[i].decl];
-        if (d.parent != from || d.name != name || d.tok >= before) continue;
+        if (d.name != name || d.tok >= before) continue;
         if (suffix.len != 0 && !has_literal_suffix(s, s->operator_usings.data[i].decl, suffix)) continue;
         if (!using_reaches(s, &s->operator_usings.data[i], before)) continue;
         if (d.kind != DeclKind::Function) {
@@ -6614,17 +6658,17 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
             return b_object ? order : -order;
         }
         const u32 given = a.conv_count - (a.has_object && !a_object ? 1u : 0u);
+        // (Two of one class template's instance: read in the instance, where what the class names is told, "typedef pair<T*, bool> nb;
+        // template <class S> int f(const nb&, S&)" beside "template <class A, class S> int f(const pair<T*, A>&, S&)", and a parameter's
+        // type the class gives is one type, "const AssignOpType&" of Eigen's Assignment beside "const AssignFunc&", the more general.)
+        if (a.tmpl_of_instance && b.tmpl_of_instance && a.tmpl_owner != 0 && a.tmpl_owner == b.tmpl_owner) {
+            const int in_instance = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, given);
+            if (in_instance != 0) return in_instance;
+        }
         // (Friends defined in two class templates, "friend int g(T)" of each: read in their instances.)
         int order = apart ? function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, a.conv_count)
                           : function_template_order(s, a.tmpl, b.tmpl, given);
         if (order != 0) return order;
-        // (Two of one class template's instance, alike as written: read in the instance, where a
-        // parameter's type the class gives is one type, "const AssignOpType&" of Eigen's
-        // Assignment beside "const AssignFunc&", which is then the more general.)
-        if (a.tmpl_of_instance && b.tmpl_of_instance && a.tmpl_owner != 0 && a.tmpl_owner == b.tmpl_owner) {
-            order = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, given);
-            if (order != 0) return order;
-        }
         // (A friend template that names its class, "friend T conv(const W<Elem>&)", beside a
         // namespace's "template <class T, class E> T conv(const W<E>&)": the class's own
         // parameters, as types of their own, leave the friend's "W<Elem>" the class template
@@ -8204,9 +8248,9 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
         if (all.count == sizeof(all.types) / sizeof(all.types[0])) return false;
         add_operand_type(&all, canonical(s, type_pointer(s, canonical(s, t.a) | pointee_quals)));
     }
-    // (No order of a pointer and a std::nullptr_t.)
+    // (No order of a pointer and a std::nullptr_t or 0: the built-in operator is weighed, and is no valid one where it is chosen.)
     const auto only_null = [&](const OperandTypes& side) { return side.count == 1 && type_of(s, side.types[0]).kind == TypeKind::Builtin && type_of(s, side.types[0]).builtin == Builtin::NullPtr; };
-    const bool no_order = compares && !equal && (only_null(sides[0]) || only_null(sides[1]));
+    const bool no_order = compares && !equal && (only_null(sides[0]) || only_null(sides[1]) || operands[0].is_null || operands[1].is_null);
     // (A number of no class keeps its type when the built-in operator is chosen, [over.match.oper]/11: a floating one counts
     // no pointer on, though the candidate is weighed. What a class gives is converted.)
     const auto counts = [&](u32 i) {
@@ -8230,7 +8274,10 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
         }
         if (only_functions && to.kind == TypeKind::Builtin && to.builtin == Builtin::Void) continue;
         if (compares && t.kind == TypeKind::Enum && compared_by_function(set, type)) continue;
-        if (compares && !(no_order && t.kind == TypeKind::Pointer) && (t.kind == TypeKind::Pointer || t.kind == TypeKind::Enum || (equal && (null || t.kind == TypeKind::MemberPointer)))) add_built_in(set, operands, type, type, false);
+        const u32 first = set->list.count;
+        if (compares && (t.kind == TypeKind::Pointer || t.kind == TypeKind::Enum || (equal && (null || t.kind == TypeKind::MemberPointer))))
+            add_built_in(set, operands, type, type, false);
+        if (set->list.count != first && no_order && t.kind == TypeKind::Pointer) set->list.data[set->list.count - 1].uncounted = true;
         if (op == Tok::Minus && objects(type)) add_built_in(set, operands, type, type, false);
         // (A pointer that the operand itself is or is made, as clang-cl has it: not the 0 of "k[0]".)
         const u32 before = set->list.count;
@@ -8453,16 +8500,33 @@ u32 member_chains(Sema* s, u32 decl, u32 inst, u32* heads, u32* insts) {
         const u32 scope = p->decls.data[heads[h]].scope;
         for (u32 x = heads[h], steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
             if (p->decls.data[x].scope != scope || p->decls.data[x].kind != DeclKind::UsingDecl) continue;
-            u32 found = 0;
-            u32 found_inst = 0;
-            if (used_base_member(s, x, insts[h], &found, &found_inst) != Found::Yes) return 0;
-            const u32* latest = p->names.find((u64{p->decls.data[found].scope} << 32) | d.name);
-            bool have = latest == nullptr || *latest == 0;
-            for (u32 k = 0; k < count && !have; ++k) have = heads[k] == *latest && insts[k] == found_inst;
-            if (have) continue;
-            if (count == kMostNamespaces) return 0;
-            heads[count] = *latest;
-            insts[count++] = found_inst;
+            // ("using T::f...;": what each base that the pack names has of that name.)
+            const bool pack = using_is_pack(s, x);
+            const u32 tok = p->decls.data[x].tok;
+            const BaseSpec* bases = nullptr;
+            u32 base_count = 1;
+            Why why = Why::None;
+            if (pack && !class_bases(s, p->scopes.data[scope].owner, insts[h], &bases, &base_count, &why)) return 0;
+            for (u32 b = 0; b < base_count; ++b) {
+                u32 found = 0;
+                u32 found_inst = 0;
+                if (pack) {
+                    // (Read again: reading a name may have read other classes' bases.)
+                    if (!class_bases(s, p->scopes.data[scope].owner, insts[h], &bases, &base_count, &why)) return 0;
+                    const BaseSpec one = bases[b];
+                    if (!pack_names_base(s, using_qualifier_start(s, tok), tok - 1, Env{insts[h], x}, one)) continue;
+                    if (lookup_in_class(s, one.decl, one.inst, d.name, &found, &found_inst, &why, 0) != Found::Yes) return 0;
+                } else if (used_base_member(s, x, insts[h], &found, &found_inst) != Found::Yes) {
+                    return 0;
+                }
+                const u32* latest = p->names.find((u64{p->decls.data[found].scope} << 32) | d.name);
+                bool have = latest == nullptr || *latest == 0;
+                for (u32 k = 0; k < count && !have; ++k) have = heads[k] == *latest && insts[k] == found_inst;
+                if (have) continue;
+                if (count == kMostNamespaces) return 0;
+                heads[count] = *latest;
+                insts[count++] = found_inst;
+            }
         }
     }
     return count;
@@ -10831,6 +10895,10 @@ bool conversion_binds_better(Sema* s, QualType cls, u32 a, u32 a_inst, u32 b, u3
 }
 
 int class_scalar_conversion_to(Sema* s, const Expr& object, QualType to) {
+    // (To a scoped enumeration, only by a conversion function to itself.)
+    const Type wanted = canonical_type(s, to);
+    Expr value = {};
+    if (wanted.kind == TypeKind::Enum && expr_is_scoped_enum(s, wanted)) return class_makes_value(s, object, to, true, &value);
     u32 fn = 0;
     u32 inst = 0;
     bool by_closure = false;
@@ -11002,6 +11070,38 @@ bool class_converts_by_templates_only(Sema* s, QualType cls) {
     bool templates = false;
     const Type c = canonical_type(s, cls);
     return c.kind == TypeKind::Record && gather_conversions(s, c, 0, false, list, &count, &templates) && templates && count == 0;
+}
+
+// Whether each conversion function that class `cls` or a base of it has, templates too, gives a value: no reference to an lvalue,
+// through which a built-in "+=" or "++" would change something. False where that is not told.
+static bool converts_to_values(Sema* s, Entity cls, u32 depth) {
+    const Parser* p = s->p;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 64 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
+    const u32 scope = p->decls.data[def].own_scope;
+    const u32* named = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConversion) : nullptr;
+    for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope) continue;
+        const u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
+        if (++steps > 128 || fn == 0 || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) return false;
+        const QualType to = conversion_target(s, fn, env);
+        if (to == 0 || canonical_type(s, to).kind == TypeKind::LValueRef) return false;
+    }
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].decl == 0 || !converts_to_values(s, Entity{bases[i].decl, bases[i].inst}, depth + 1)) return false;
+    }
+    return true;
+}
+
+bool class_converts_to_values_only(Sema* s, QualType cls) {
+    const Type c = canonical_type(s, cls);
+    return c.kind == TypeKind::Record && converts_to_values(s, Entity{c.a, c.d}, 0);
 }
 
 u32 class_pointer_function(Sema* s, QualType cls, u32* inst) {
@@ -11593,11 +11693,17 @@ static bool conversions_with_template_tied(Sema* s, const Expr& object, QualType
     bool known = gather_conversions(s, canonical_type(s, object.type), canonical(s, to) & ~kQualMask, direct, list, &count, nullptr,
                                     type_reference(s, object.type, object.category != kLvalue));
     u32 templates = 0;
-    for (u32 i = 0; i < count && known; ++i) templates += list[i].is_template;
+    bool constrained = false;  // (which the more constrained is, is not looked at)
+    for (u32 i = 0; i < count && known; ++i) {
+        templates += list[i].is_template;
+        constrained = constrained || (list[i].is_template && function_template_constrained(s, s->p->decls.data[list[i].fn].parent));
+    }
     Conv after = {};
     const bool lvalue = object.category == kLvalue;
-    const bool tied = known && templates <= 1 ? pick_conversion(s, list, count, object.type, !lvalue, lvalue, canonical(s, to) & ~kQualMask, direct, &known, &after) == ~0u && known
-                                              : known && templates_alike(s, list, count);
+    const bool tied =
+        known && (templates <= 1 || !constrained)
+            ? pick_conversion(s, list, count, object.type, !lvalue, lvalue, canonical(s, to) & ~kQualMask, direct, &known, &after) == ~0u && known
+            : known && templates_alike(s, list, count);
     temp_end(temp);
     return tied;
 }
@@ -11609,7 +11715,8 @@ int closure_is_base(Sema* s, const Type& cls, QualType closure) {
     return d > 0 ? 1 : d == -1 ? 0 : -1;
 }
 
-bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct) {
+// class_conversion_tied, and *chosen the one that is best, where none is tied with it (its `decl` 0 where that is not told).
+static bool conversion_tied(Sema* s, const Expr& object, QualType to, bool direct, ConversionFound* chosen) {
     const Type c = canonical_type(s, object.type);
     const u32 quals = qt_quals(canonical(s, object.type));
     if (c.kind != TypeKind::Record) return false;
@@ -11619,13 +11726,18 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
     if (value.kind != TypeKind::Builtin && value.kind != TypeKind::Enum && value.kind != TypeKind::Pointer) return false;
     ConversionFound found[kConversionsKept] = {};
     u32 count = 0;
-    if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) return !refers && conversions_with_template_tied(s, object, to, direct);
+    if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) {
+        // (One that is deleted is chosen among the others all the same.)
+        count = 0;
+        if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count, true))
+            return !refers && conversions_with_template_tied(s, object, to, direct);
+    }
     // (A reference that none gives an object of its type for is bound to a value made of it, "const long long& r = a;".)
     bool binds = false;
     if (refers) {
         const QualType held = canonical(s, wanted.a);
         for (u32 i = 0; i < count; ++i) {
-            if (!takes_object(found[i], quals, object.category)) continue;
+            if ((found[i].is_explicit && !direct) || !takes_object(found[i], quals, object.category)) continue;
             const Expr given = expr_of_declared(s, found[i].target, false);
             if (given.type == 0) return false;
             binds = binds || ((canonical(s, given.type) ^ held) & ~kQualMask) == 0;
@@ -11689,9 +11801,17 @@ bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct
             if (order == 0 && after[i].to_void && after[j].to_void) order = nearer_to_void(s, found[i].target, found[j].target);
             best = order < 0;
         }
-        if (best) return found[i].repeated;
+        if (best) {
+            *chosen = found[i];
+            return found[i].repeated;
+        }
     }
     return true;
+}
+
+bool class_conversion_tied(Sema* s, const Expr& object, QualType to, bool direct) {
+    ConversionFound chosen = {};
+    return conversion_tied(s, object, to, direct, &chosen);
 }
 
 u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to) {
@@ -12266,21 +12386,29 @@ u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too,
         // (Nor does a constructor make anything where a reference is bound to what a conversion function refers to: "T&" of a T that is not copied.)
         const bool bound = refers && oc.kind == TypeKind::Record && reference_from_temporary(s, value, to, explicit_too) == 0;
         if (made.kind == Overload::Chosen && !made.tied && made.implicit == kImplicitNone && made.worst != 3 && !bound) maker = made.decl;
+        // (Whatever constructor it is by: no object of an abstract class is made.)
+        if (made.kind == Overload::Chosen && !bound && class_is_abstract(s, target)) {
+            *deleted = true;
+            return made.decl;
+        }
     }
     if (maker == 0) {
         if (oc.kind != TypeKind::Record) return 0;
         // (To a number, an enumeration or a pointer, by two conversion functions that are equally good.)
-        if (tc.kind != TypeKind::Record && class_conversion_tied(s, value, to, explicit_too)) {
+        ConversionFound chosen = {};
+        if (tc.kind != TypeKind::Record && conversion_tied(s, value, to, explicit_too, &chosen)) {
             *ambiguous = true;
             return 0;
         }
-        if (class_conversion_deleted(s, object, target, explicit_too)) {
+        if (chosen.decl == 0 && class_conversion_deleted(s, object, target, explicit_too)) {
             *deleted = true;
             return 0;
         }
         u32 inst = 0;
         const QualType given = type_reference(s, object, value.category != kLvalue);
-        if (tc.kind == TypeKind::Record) {
+        if (chosen.decl != 0) {
+            maker = chosen.decl;
+        } else if (tc.kind == TypeKind::Record) {
             maker = class_converter(s, given, target, &inst, explicit_too, Bound::Value);
         } else {
             maker = class_conversion_to(s, given, target, &inst, explicit_too);
@@ -12435,7 +12563,10 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst) {
         u32 after = tok_is(s, end, Tok::Less) ? skip_template_args(s, end) : 0;
         // ("operator __attribute__((vector_size(16))) short ()": the attribute's parentheses
         // are part of the type.)
-        if (after == 0 && (kw_at(s, end) == Kw::attribute || kw_at(s, end) == Kw::declspec || kw_at(s, end) == Kw::decltype_) && tok_is(s, end + 1, Tok::LParen)) {
+        if (after == 0 &&
+            (kw_at(s, end) == Kw::attribute || kw_at(s, end) == Kw::declspec || kw_at(s, end) == Kw::decltype_ || kw_at(s, end) == Kw::typeof_ ||
+             kw_at(s, end) == Kw::underlying_type) &&
+            tok_is(s, end + 1, Tok::LParen)) {
             u32 close = skip_group(s, end + 1, limit);
             after = close > end + 1 ? close : 0;
         }

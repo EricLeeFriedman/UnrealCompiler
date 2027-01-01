@@ -29,3 +29,4 @@ _Alignas(16) int A5;
 extern int A6;
 _Alignas(16) int A6 = 1;
 _Alignas(8) char buf[8];
+_Alignas(32) int A7; _Alignas(8) extern int A8; _Alignas(8) int A8;

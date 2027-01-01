@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal i32 @"lambda.0"(ptr %closure) {
+define internal i32 @"lambda.1"(ptr %closure) {
 L0:
   %v21 = alloca ptr, align 8
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
@@ -22,7 +22,7 @@ L3:
   ret i32 %t5
 }
 
-define internal zeroext i1 @"lambda.1"(ptr %closure, ptr %a0) {
+define internal zeroext i1 @"lambda.0"(ptr %closure, ptr %a0) {
 L0:
   %v24 = alloca ptr, align 8
   %v25 = alloca ptr, align 8
@@ -52,7 +52,7 @@ L0:
   %t0 = zext i1 %a1 to i8
   store i8 %t0, ptr %v22, align 1
   store ptr %v21, ptr %m0, align 8
-  %t1 = call i32 @"lambda.0"(ptr %m0)
+  %t1 = call i32 @"lambda.1"(ptr %m0)
   store i32 %t1, ptr %v24, align 4
   %t2 = load i8, ptr %v22, align 1
   %t3 = trunc i8 %t2 to i1
@@ -91,7 +91,7 @@ L0:
   %v13 = alloca [8 x i8], align 8
   store i32 %a0, ptr %v12, align 4
   store i64 %a1, ptr %v13, align 8
-  %t0 = call zeroext i1 @"lambda.1"(ptr %v13, ptr %v12)
+  %t0 = call zeroext i1 @"lambda.0"(ptr %v13, ptr %v12)
   br i1 %t0, label %L1, label %L2
 L1:
   %t1 = load i32, ptr %v12, align 4

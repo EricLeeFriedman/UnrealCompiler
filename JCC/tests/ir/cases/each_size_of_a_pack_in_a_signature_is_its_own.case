@@ -1,0 +1,25 @@
+// "values<sizeof(get<I>(0))...>": each element's expression has its own type, in a signature, an alias, a default argument and a class.
+template <int... N> struct V { static constexpr int s = (0 + ... + N) + 100 * sizeof...(N); };
+template <class... T> struct L { static constexpr int s = (0 + ... + (int)sizeof(T)) + 100 * sizeof...(T); };
+template <int... I> struct Q {};
+template <int I> constexpr auto get(int) noexcept(I == 1) {
+    if constexpr (I == 0) return (char)1;
+    else if constexpr (I == 1) return 2.0;
+    else return (short)3;
+}
+template <int... I> auto arrays(Q<I...>) -> L<char[sizeof(get<I>(0))]...>;
+template <int... I> auto sizes(Q<I...>) -> V<sizeof(get<I>(0))...>;
+template <int... I> V<sizeof(get<I>(0))...> sizes_first(Q<I...>);
+template <int... I> auto casts(Q<I...>) -> V<int(get<I>(0) + I)...>;
+template <int... I> struct M {
+    using T = V<sizeof(get<I>(0))...>;
+};
+template <int... I, class X = V<sizeof(get<I>(0))...>> int by_default(Q<I...>) { return X::s; }
+int run() {
+    int r = decltype(arrays(Q<0, 1, 2>()))::s;
+    r = r * 7 + decltype(sizes(Q<0, 1, 2>()))::s;
+    r = r * 7 + decltype(sizes_first(Q<2, 1, 0>()))::s;
+    r = r * 7 + decltype(casts(Q<0, 1, 2>()))::s;
+    r = r * 7 + M<0, 1, 2>::T::s;
+    return r * 7 + by_default(Q<0, 1>());
+}

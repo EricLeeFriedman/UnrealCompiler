@@ -9,6 +9,7 @@ void f(nullptr_t n, int i, float x, int *p) {
     (void)(n == nullptr);
     (void)(n != p);
     (void)(n == 0);
+    (void)(n == false);
     (void)(1 ? n : p);
     (void)(int *)n;
     (void)(_Bool)n;

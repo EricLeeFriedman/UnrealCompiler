@@ -25,7 +25,7 @@ template <class C, class A> int meml(C& c, A a, int (C::*m)(A)) { return (c.*m)(
 '''
 TY=['int','long','char','double','unsigned','S*','const S*','const S&','S','E','D*','int*','const int&','const char*','bool','short','float']
 class P:
-    def __init__(s,r): s.r=r; s.n=0; s.sets=[]; s.uses=[]; s.out=[]
+    def __init__(s,r): s.r=r; s.n=0; s.sets=[]; s.uses=[]; s.out=[]; s.plain={}
     def k(s): s.n+=1; return s.n
     def ty(s): return s.r.choice(TY[:8] if s.r.random()<.75 else TY)
     def fn(s,name,kind):  # one declaration of a set; kind: free, static, member
@@ -38,6 +38,9 @@ class P:
             elif e<.1: ps+=(', ' if ps else '')+'...'
             return f'{pre}{ret} {name}({ps}){con}{ne} {{ printf("f{i} "); {"" if ret=="void" else f"return {i};"} }}'
         t=r.choice([('class T','T'),('class T','T'),('class T','T*'),('class T','const T&'),('class T','T, T'),('class T, class U','T, U'),('class T, int N = 4','T'),('class T, class U = long','T'),('Small T','T'),('Num T','T'),('class... T','T...'),('class T, class... U','T, U...'),('class T','const T*'),('class T','typename Id<T>::type'),('int N','int'),('class R, class T','T'),('class T','T&&'),('class T','T(*)(T)')])
+        # g(T) and g(typename Id<T>::type) have one symbol for the same T: clang refuses a program that makes both, or, where a template
+        # uses one of them, silently keeps the first.
+        if t[1] in('T','typename Id<T>::type') and t[0] in('class T','Small T','Num T') and s.plain.setdefault(name,t[1])!=t[1]: t=('class T','const T*')
         ret='R' if 'class R' in t[0] else r.choice(['int']*8+['T'] if 'T' in t[1] and '...' not in t[1] and t[0][:3] not in('int',) else ['int'])
         body={'R':'return R();','T':'return T();'}.get(ret,f'return {i};'); tn='sizeof...(T)' if t[0].startswith('class... T') else 'N' if t[0].startswith('int N') else 'Tag<T>::id'
         req=r.choice([' requires (sizeof(T) > 2)',' requires Num<T>']) if r.random()<.1 and 'T' in t[0] and '...' not in t[0] else ''

@@ -1,7 +1,7 @@
 target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
 target triple = "x86_64-pc-windows-msvc"
 
-define internal i32 @"lambda.0"(ptr %closure, ptr %a0) {
+define internal i32 @"lambda.1"(ptr %closure, ptr %a0) {
 L0:
   %v59 = alloca ptr, align 8
   store ptr %a0, ptr %v59, align 8
@@ -10,7 +10,7 @@ L0:
   ret i32 %t1
 }
 
-define internal i32 @"lambda.2"(ptr %closure, ptr %a0) {
+define internal i32 @"lambda.0"(ptr %closure, ptr %a0) {
 L0:
   %v58 = alloca ptr, align 8
   %v61 = alloca ptr, align 8
@@ -148,7 +148,7 @@ L0:
   store ptr %a0, ptr %v19, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v19, align 8
-  %t2 = call i32 @"lambda.0"(ptr %t0, ptr %t1)
+  %t2 = call i32 @"lambda.1"(ptr %t0, ptr %t1)
   ret i32 %t2
 }
 
@@ -163,7 +163,7 @@ L0:
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = getelementptr inbounds i8, ptr %t0, i64 0
   %t2 = load ptr, ptr %v23, align 8
-  %t3 = call i32 @"lambda.0"(ptr %t1, ptr %t2)
+  %t3 = call i32 @"lambda.1"(ptr %t1, ptr %t2)
   ret i32 %t3
 }
 
@@ -177,7 +177,7 @@ L0:
   store ptr %a0, ptr %v27, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v27, align 8
-  %t2 = call i32 @"lambda.0"(ptr %t0, ptr %t1)
+  %t2 = call i32 @"lambda.1"(ptr %t0, ptr %t1)
   ret i32 %t2
 }
 
@@ -275,7 +275,7 @@ L0:
   store ptr %a0, ptr %v39, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v39, align 8
-  %t2 = call i32 @"lambda.2"(ptr %t0, ptr %t1)
+  %t2 = call i32 @"lambda.0"(ptr %t0, ptr %t1)
   ret i32 %t2
 }
 
@@ -289,7 +289,7 @@ L0:
   store ptr %a0, ptr %v43, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v43, align 8
-  %t2 = call i32 @"lambda.2"(ptr %t0, ptr %t1)
+  %t2 = call i32 @"lambda.0"(ptr %t0, ptr %t1)
   %t3 = mul nsw i32 %t2, 2
   ret i32 %t3
 }
@@ -304,7 +304,7 @@ L0:
   store ptr %a0, ptr %v47, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %v47, align 8
-  %t2 = call i32 @"lambda.2"(ptr %t0, ptr %t1)
+  %t2 = call i32 @"lambda.0"(ptr %t0, ptr %t1)
   %t3 = mul nsw i32 %t2, 3
   ret i32 %t3
 }

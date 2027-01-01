@@ -32,5 +32,5 @@ void count(unsigned u, __int128 w, short s) {
     __builtin_clzg(u, s);
     __builtin_clzg(u, w);                                           // error
 }
-void __vectorcall named_first(void);
-void __vectorcall named_first();
+void __vectorcall given_before(void);
+void __vectorcall given_before();

@@ -100,9 +100,13 @@ each compiled by `jcc-frontend --check` against libc++'s headers (`tests/conform
 `REQUIRES`, `UNSUPPORTED` and `ADDITIONAL_COMPILE_FLAGS` lines pick the newest standard it allows (one needing
 a feature the runner does not model is not counted; locales and `long_tests` are taken as there, as a test is only compiled; the experimental library is on, as libc++'s lit configuration has it). The machine is read as Linux, with its C library's
 headers and clang's own, because libc++ is the library for that target. The data model and the ABI stay Windows's
-(a long of 4 bytes), and 82 tests that cannot hold with those headers (clang refuses them at the same lines) are not
-counted: `LIBCXX_NOT_COUNTED_LIKE` in `conformance.py` says why for each. Not run: the `.verify.cpp`,
+(a long of 4 bytes), and 83 tests that cannot hold with those headers (clang refuses them at the same lines) are not
+counted: `LIBCXX_NOT_COUNTED_LIKE` in `conformance.py` says why for each. Not run: the
 `.fail.cpp` and `.sh.cpp` tests, and the module tests.
+
+**libc++'s tests of wrong uses** (`libcxx-verify`). Its `.verify.cpp` files, compiled the same way: wrong uses of the standard
+library, which has to refuse them or warn of them. A test passes when every error and warning it expects is given at its line (or in the header it
+names) and there is no other error. The wording is not compared. Tests that need a hardening mode or modules are not counted.
 
 **Test programs of other LLVM projects** (`programs`). The C and C++ test programs of lldb (`test/API`),
 compiler-rt (`test`) and libc++abi (`test`), each compiled by `jcc-frontend --check` (C++ against libc++'s
@@ -193,19 +197,20 @@ For the code on `main` on 2026-12-31 (MSVC STL, `SingleSource` C++ and the rows 
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
 | llvm-test-suite `MultiSource`, C | 154 | 132 | 132 | 100% |
 | llvm-test-suite `MultiSource`, C++ | 25 | 22 | 22 | 100% |
-| MSVC STL `tests/std` (Windows) | 822 | 802 | 796 | 99.3% |
-| clang `-verify`, C and C++ | 4,963 | 3,496 | 1,038 | 29.7% |
-| clang, valid code compiled (`clang-accept`) | 4,963 | 566 | 565 | 99.8% |
-| clang, more valid code checked (`clang-valid`) | 8,985 | 2,650 | 2,642 | 99.7% |
+| MSVC STL `tests/std` (Windows) | 822 | 801 | 795 | 99.3% |
+| clang `-verify`, C and C++ | 4,963 | 3,496 | 1,167 | 33.4% |
+| clang, valid code compiled (`clang-accept`) | 4,963 | 565 | 564 | 99.8% |
+| clang, more valid code checked (`clang-valid`) | 8,985 | 2,649 | 2,642 | 99.7% |
 | lldb, compiler-rt and libc++abi test programs (`programs`) | 3,506 | 2,149 | 2,149 | 100% |
-| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,756 | 7,756 | 100% |
-| GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,321 | 602 | 599 | 99.5% |
-| The same on Windows | 1,321 | 852 | 840 | 98.6% |
-| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,960 | 7,046 | 7,019 | 99.6% |
-| GCC 14 `g++.dg`, errors (`gxx-errors`) | 11,960 | 2,558 | 1,293 | 50.5% |
+| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,755 | 7,755 | 100% |
+| libc++, wrong uses of the library (`libcxx-verify`) | 487 | 472 | 299 | 63.3% |
+| GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,321 | 602 | 600 | 99.7% |
+| The same on Windows | 1,321 | 851 | 840 | 98.7% |
+| GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,960 | 7,046 | 7,021 | 99.6% |
+| GCC 14 `g++.dg`, errors (`gxx-errors`) | 11,960 | 2,558 | 1,347 | 52.7% |
 
 A percentage is of the counted tests only. **Tests** is what the suite's folders hold that the runner looks at
-(`libcxx` looks only at `.pass.cpp` files).
+(`libcxx` looks only at `.pass.cpp` files, `libcxx-verify` only at `.verify.cpp`).
 
 ### What is left out, and why
 
@@ -224,16 +229,17 @@ which `conformance.py` prints after a run, with the most common reasons in each:
 | GCC torture (Windows) | 120 | 0 | 68 | 0 | 52 |
 | `SingleSource`, C | 99 | 3 | 90 | 0 | 6 |
 | `SingleSource`, C++ (Windows) | 21 | 0 | 17 | 0 | 4 |
-| MSVC STL (Windows) | 20 | 0 | 5 | 0 | 15 |
+| MSVC STL (Windows) | 21 | 0 | 6 | 0 | 15 |
 | `MultiSource`, C | 22 | 0 | 8 | 0 | 14 |
 | `MultiSource`, C++ | 3 | 0 | 3 | 0 | 0 |
 | clang `-verify` | 1,467 | 493 | 6 | 967 | 1 |
-| `clang-accept` | 4,397 | 103 | 12 | 4,275 | 7 |
-| `clang-valid` | 6,335 | 4,422 | 15 | 1,301 | 597 |
+| `clang-accept` | 4,398 | 103 | 12 | 4,275 | 8 |
+| `clang-valid` | 6,336 | 4,422 | 16 | 1,301 | 597 |
 | `programs` | 1,357 | 610 | 221 | 0 | 526 |
-| `libcxx` | 383 | 165 | 92 | 0 | 126 |
+| `libcxx` | 384 | 165 | 93 | 0 | 126 |
+| `libcxx-verify` | 15 | 14 | 0 | 0 | 1 |
 | `gxx-run` | 719 | 7 | 340 | 0 | 372 |
-| `gxx-run` (Windows) | 469 | 7 | 335 | 0 | 127 |
+| `gxx-run` (Windows) | 470 | 7 | 336 | 0 | 127 |
 | `gxx-accept` | 4,914 | 5 | 766 | 0 | 4,143 |
 | `gxx-errors` | 9,402 | 1 | 1,293 | 7,951 | 157 |
 
@@ -255,7 +261,7 @@ at random, and the `weak_ptr::expired()` one discards a plain load, which optimi
 death test then exits cleanly, so it fails. A third, P0980R1_constexpr_strings, wants exactly 1 or -1 from
 `basic_string::compare`, which may return any number of the right sign. It fails with clang-cl too.
 
-Of clang's `-verify` tests that fail, 1,718 expect an error we do not give and 707 a
+Of clang's `-verify` tests that fail, 1,578 expect an error we do not give and 710 a
 warning. The frontend's errors are being added most common first (#595; warnings are #167 and
 #174). It now reports parse errors on the line clang does and keeps parsing after one, and sema
 reports an undeclared identifier, an unknown type name, a name a namespace or class does not have,
@@ -265,7 +271,9 @@ a member function, a cast that is not allowed, a member declared twice, a specia
 overriding function of the wrong form, a specialization that matches no template or comes after its use, a type used before it is
 declared, more template arguments than there are parameters, a value
 that is no constant where one is needed, a coroutine where none may be, a lambda that uses a variable it does not capture,
-a constructor that delegates to itself, an operator found in two bases, and more. Where it cannot be sure the code is wrong it still says
+a constructor that delegates to itself, an operator found in two bases, a type used as a value, a qualifier that nothing
+declares, a template that is not defined for its arguments, a built-in function given what it cannot take, the marks a merge left,
+and more. Where it cannot be sure the code is wrong it still says
 nothing. `jcc-frontend`, which the suites run, gives a warning only if a `-W` flag turns it on (see
 [frontend.md](frontend.md#diagnostics)); the clang-verify harness passes each test's own `-W` flags.
 

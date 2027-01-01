@@ -1,0 +1,21 @@
+// An array parameter is a pointer to its element as written: what qualifies the parameters of a
+// function the element points to stays in the name, "P6AXQEAH@Z" for "void (*)(int* const)".
+typedef void (*F)(int* const);
+struct S { void m(int) const {} };
+int a(void (*p[3])(int* const)) { return p != nullptr; }
+int b(void (*p[])(int* const)) { return p != nullptr; }
+int c(void (*const p[3])(int* const)) { return p != nullptr; }
+int d(F p[3]) { return p != nullptr; }
+int f(int (*const a[3])(int* const, const int)) { return a != nullptr; }
+int g(int (*a[2][3])(int* const)) { return a != nullptr; }
+int h(void (S::*a[3])(int* const), void (*(*b[2]))(void (*)(int* const))) { return a != nullptr && b != nullptr; }
+template<class T> int t(T (*p[3])(T* const), T q[][3]) { return p != nullptr && q == nullptr; }
+int run() {
+    void (*v[3])(int* const) = {};
+    void (S::*m[3])(int* const) = {};
+    void (**w[2])(void (*)(int* const)) = {};
+    int (*x[3])(int* const, int) = {};
+    int (*y[2][3])(int* const) = {};
+    int (*z[3])(int* const) = {};
+    return a(v) + b(v) * 2 + c(v) * 4 + d(v) * 8 + f(x) * 16 + g(y) * 32 + h(m, w) * 64 + t<int>(z, nullptr) * 128;
+}

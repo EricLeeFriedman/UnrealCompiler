@@ -13,13 +13,12 @@ A program calls each function several times and prints what it returns, and at t
 The exit status is 1 when a program did something else, or was refused.
 """
 
-import argparse
-import concurrent.futures
 import os
 import random
 import subprocess
 import sys
-import time
+
+import seeds
 
 TARGET = "--target=x86_64-pc-windows-msvc"
 HEAD = """target datalayout = "e-m:w-p270:32:32-p271:32:32-p272:64:64-i64:64-i128:128-f80:128-n8:16:32:64-S128"
@@ -631,27 +630,11 @@ def check(args, seed):
 
 
 def main():
-    p = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
-    p.add_argument("backend")
-    p.add_argument("objrun")
-    p.add_argument("--seeds", type=int, nargs=2, default=(1, 1001), metavar=("A", "B"))
-    p.add_argument("--seconds", type=float, default=0, help="go on past B for so long")
-    p.add_argument("-j", type=int, default=os.cpu_count())
-    p.add_argument("--clang", default="clang")
-    p.add_argument("--work", default="ir-fuzz-work")
+    p = seeds.options(__doc__, 1001, "ir-fuzz-work")
     p.add_argument("--keep", action="store_true", help="keep the modules that were the same too")
     args = p.parse_args()
     os.makedirs(args.work, exist_ok=True)
-    counts, seed, end, deadline = {}, args.seeds[0], args.seeds[1], time.monotonic() + args.seconds
-    with concurrent.futures.ThreadPoolExecutor(args.j) as pool:
-        while seed < end or time.monotonic() < deadline:
-            some = range(seed, seed + 8 * args.j if args.seconds else min(end, seed + 8 * args.j))
-            for s, (verdict, why) in zip(some, pool.map(lambda s: check(args, s), some)):
-                counts[verdict] = counts.get(verdict, 0) + 1
-                if verdict != "same":
-                    print(f"seed {s}: {verdict}: {why}".rstrip(), flush=True)
-            seed = some.stop
-    print(f"seeds {args.seeds[0]} to {seed - 1}: " + ", ".join(f"{n} {v}" for v, n in sorted(counts.items())))
+    counts = seeds.run(args, check)
     return 1 if counts.get("different") or counts.get("refused") else 0
 
 

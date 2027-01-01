@@ -28359,7 +28359,10 @@ static int throw_valid(Typer* t, const Expr& value, u32 operand) {
     const Node& n = s->p->nodes.data[operand];
     const DeclKind named = n.kind == NodeKind::Name && n.ref != 0 ? s->p->decls.data[n.ref].kind : DeclKind::None;
     const QualType declared = named == DeclKind::Param || named == DeclKind::Var ? expr_decl_type(s, n.ref, t->body_inst != 0 ? t->env.inst : 0) : 0;
-    if (declared != 0 && value.category == kLvalue && canonical_type(s, declared).kind == TypeKind::Record && s->p->scopes.data[s->p->decls.data[n.ref].scope].kind != ScopeKind::Namespace) moved.category = kXvalue;
+    // (Or one that is an rvalue reference to an object that is not volatile, C++20.)
+    const Type dt = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
+    const bool object = dt.kind == TypeKind::Record || (dt.kind == TypeKind::RValueRef && (object_qualifiers(s, dt.a) & kQualVolatile) == 0);
+    if (object && value.category == kLvalue && s->p->scopes.data[s->p->decls.data[n.ref].scope].kind != ScopeKind::Namespace) moved.category = kXvalue;
     return class_constructible_from(s, canonical(s, value.type) & ~kQualMask, moved);
 }
 

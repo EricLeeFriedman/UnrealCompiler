@@ -7220,7 +7220,8 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
         return written.len != 0 && written.data[0] != '_' && !sema_name_is_declared_outside_blocks(s, named.ident) && name_place(s, n.tok).dependent_base;
     }
     const PpToken& word = tok_at(s, n.tok);
-    if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, n.tok + 1, Tok::Less) || tok_is(s, n.tok + 1, Tok::ColonColon)) return false;
+    // (Before "<" it may be a template, unless no ">" closes that: "while (Flots < End)" is a comparison.)
+    if (word.kind != Tok::Identifier || word.reserved != 0 || (tok_is(s, n.tok + 1, Tok::Less) && skip_template_args(s, n.tok + 1) != 0) || tok_is(s, n.tok + 1, Tok::ColonColon)) return false;
     Str text = ident_text(s, word.ident);
     if (text.len == 0 || text.data[0] == '_') return false;
     // (Nor "&&label", the address of a label.)

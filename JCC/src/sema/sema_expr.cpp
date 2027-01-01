@@ -35318,7 +35318,8 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
         // "auto&" and "const auto&" refer to the value as it is, qualifiers kept; "auto&&" too,
         // as an rvalue reference unless the value is an lvalue.
         bool rvalue = around.kind == TypeKind::RValueRef && e.category != kLvalue;
-        return type_reference(s, type | qt_quals(around.a), rvalue);
+        // (An array takes them on its element, "const auto&" of a "char[4]".)
+        return type_reference(s, add_quals(s, type, qt_quals(around.a)), rvalue);
     }
     if (around.kind == TypeKind::Pointer) {
         // "auto*" and "const auto*": a pointer the value decays to, what it points at qualified as written.

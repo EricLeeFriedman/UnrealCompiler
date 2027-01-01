@@ -74,7 +74,7 @@ class Gen:
     def num(self, d=0):
         """An expression of type int or bool."""
         r = self.r
-        k = r.randrange(30) if d < 4 else r.randrange(4)
+        k = r.randrange(32) if d < 4 else r.randrange(4)
         c = r.choice(self.classes)
         a = lambda: self.obj(c, d + 1)
         n = lambda: self.num(d + 1)
@@ -102,6 +102,10 @@ class Gen:
         if k == 22: return r.choice([f'ref<Loud>()({n()})', f'ref<Quiet>()({n()})', f'(*ref<Quiet>())({n()})'])
         if k == 23: return f'sized({r.choice(["1", "(short)1", a()])})'
         if k == 24: return f'[]{r.choice([f"({c})", f"(const {c}&)", "(auto&&)", "(auto)"])}{r.choice(["", " noexcept", " mutable noexcept"])} {{ return 1; }}({a()})'
+        if k == 30: return f'[x = {a()}, n = {n()}]{r.choice(["()", "() noexcept", "() mutable noexcept"])} {{ return n; }}()'
+        if k == 31:
+            first = r.choice([f'&x = {self.plain(c)}', f'x{{{a()}}}', f'x({a()})', f'x = [y = {a()}] {{}}'])
+            return f'[{first}{r.choice(["", ", &n = ref<int>()", ", n = " + n()])}]() noexcept {{ return 1; }}()'
         if k == 25: return f'(delete &{self.plain(c)}, {n()})'
         if k == 26: return f'int(new {c}{r.choice(["", "()", "(1)", "[2]"])} != nullptr)'
         if k == 27: return f'int(*static_cast<long long*>({a()}))'

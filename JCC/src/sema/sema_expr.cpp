@@ -30657,6 +30657,8 @@ static int arrows_throw(Typer* t, u32 node, u32 depth) {
     return -1;
 }
 
+static int capturing_throws(Typer* t, u32 node, QualType closure);
+
 static int expression_throws(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -30738,14 +30740,8 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             return 0;
         case NodeKind::Throw: return 1;
         case NodeKind::Lambda: {
-            // (What it captures by copy is copied. One declared in the captures, "[x = f()]": not followed.)
-            const u32 end = skip_group(s, n.tok, p->toks.count);
-            for (u32 tok = n.tok + 1; tok + 2 < end; ++tok) {
-                const Tok after = tok_at(s, tok + 1).kind;
-                if (tok_at(s, tok).kind == Tok::Identifier && (after == Tok::Equal || after == Tok::LBrace || after == Tok::LParen)) return -1;
-            }
-            const int r = lambda_captures_nothing(s, node) ? 0 : closure_copy_throws(s, typed.type, false);
-            return r == 1 || (r < 0 && result == 0) ? r : result;
+            take(capturing_throws(t, node, typed.type));
+            return result;
         }
         case NodeKind::Paren:
         case NodeKind::Comma:
@@ -37519,6 +37515,7 @@ struct ClosureCopies {
     QualType types[16];  // the type of the copy the closure holds of each, 0 for one that is a number, a pointer or held by reference
     u32 count;
     bool every;  // of a number or a pointer the type too, and a reference to one held by reference
+    bool plain;  // of a variable from outside the lambda alone, with its const, and nothing of "[x = f()]"
 };
 UC_ASSERT_PLAIN_DATA(ClosureCopies);
 
@@ -37531,6 +37528,7 @@ static bool closure_copy_of(ClosureCopies* found, u32 decl) {
     const Node ln = p->nodes.data[found->lambda];
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Param && !(d.kind == DeclKind::Binding && (d.flags & kDeclLocal))) return true;
     const bool own_init = d.kind == DeclKind::Var && d.tok > ln.tok && d.tok < p->nodes.data[ln.last].tok && is_init_capture(s, decl);
+    if (own_init && found->plain) return true;
     if (!own_init) {
         if (d.tok >= ln.tok) return true;  // (declared inside the lambda)
         if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal)) return true;
@@ -37551,6 +37549,7 @@ static bool closure_copy_of(ClosureCopies* found, u32 decl) {
     const bool object = kind == TypeKind::Record || kind == TypeKind::Array || kind == TypeKind::Closure;
     found->decls[found->count] = decl;
     found->types[found->count++] = refers                   ? type_reference(s, canonical(s, held.type), false)
+                                   : object && found->plain ? canonical(s, held.type)
                                    : object || found->every ? canonical(s, held.type) & ~kQualMask
                                                             : 0;
     return true;
@@ -37579,7 +37578,7 @@ static bool closure_copies_under(ClosureCopies* found, u32 node, u32 depth) {
     return true;
 }
 
-static bool closure_holds(Sema* s, QualType closure, QualType* types, u32 cap, u32* count, bool every) {
+static bool closure_holds(Sema* s, QualType closure, QualType* types, u32 cap, u32* count, bool every, bool plain = false) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, closure);
     ClosureCopies found = {};
@@ -37587,6 +37586,7 @@ static bool closure_holds(Sema* s, QualType closure, QualType* types, u32 cap, u
     if (c.kind != TypeKind::Closure || !closure_site(s, &found.there, closure)) return false;
     found.lambda = c.a;
     found.every = every;
+    found.plain = plain;
     const Node& n = p->nodes.data[c.a];
     const u32 end = skip_group(s, n.tok, p->toks.count);
     bool by_copy = false;
@@ -37604,11 +37604,20 @@ static bool closure_holds(Sema* s, QualType closure, QualType* types, u32 cap, u
                 if (after != 0 && after < end) tok = after - 1;
             }
         }
-        if (tok_is(s, first, Tok::Star)) return false;  // ("*this")
+        if (tok_is(s, first, Tok::Star) && plain) continue;
+        if (tok_is(s, first, Tok::Star)) {  // ("*this")
+            const Typer* there = &found.there;
+            if (every || there->cls == 0 || !there->this_known || found.count == 16) return false;
+            found.decls[found.count] = 0;
+            found.types[found.count++] =
+                canonical(s, there->this_type != 0 ? there->this_type : type_record(s, tag_key(s, there->cls), 0)) & ~kQualMask;
+            continue;
+        }
         if (tok_is(s, first, Tok::Equal)) by_copy = true;
         // (All of what "[=]" and "[&]" capture is only asked of one that names each: `this` among it may be named by a member's name alone.)
         if (every && (kw_at(s, first) == Kw::this_ || (tok_is(s, first, Tok::Equal) || (tok_is(s, first, Tok::Amp) && name == 0)))) return false;
         if ((tok_is(s, first, Tok::Amp) && !every) || tok_is(s, first, Tok::Equal) || kw_at(s, first) == Kw::this_) continue;
+        if (plain && tok_is(s, first, Tok::Amp)) continue;
         if ((name != first && !(every && tok_is(s, first, Tok::Amp) && name == first + 1)) || p->tok_ref.data[name] == 0 ||
             !closure_copy_of(&found, p->tok_ref.data[name]))
             return false;
@@ -37632,6 +37641,70 @@ static bool closure_holds_aside(Sema* s, QualType closure, QualType* types, u32 
 
 bool body_closure_copies(Sema* s, QualType closure, QualType* types, u32 cap, u32* count) {
     return closure_holds_aside(s, closure, types, cap, count, false);
+}
+
+// Whether making the closure of the lambda at `node` may throw: what it captures is copied, and "[x = f()]" is made from its initializer.
+static int capturing_throws(Typer* t, u32 node, QualType closure) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (lambda_captures_nothing(s, node)) return 0;
+    int result = 0;
+    bool initialized = false;
+    auto copied = [&](QualType made, u32 quals) -> int {
+        const QualType types[2] = {made, type_reference(s, add_quals(s, made, quals), false)};
+        return canonical_type(s, made).kind == TypeKind::Closure ? closure_copy_throws(s, made, false) : constructing_throws(s, types, 2);
+    };
+    const u32 end = skip_group(s, p->nodes.data[node].tok, p->toks.count);
+    for (u32 tok = p->nodes.data[node].tok + 1; tok + 1 < end; ++tok) {
+        const Tok kind = tok_at(s, tok).kind;
+        if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) {
+            tok = skip_group(s, tok, end) - 1;
+            continue;
+        }
+        if (kind == Tok::Star && kw_at(s, tok + 1) == Kw::this_) {
+            if (t->cls == 0 || !t->this_known || t->is_volatile) return -1;
+            const QualType self = t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0);
+            const int one = copied(canonical(s, self) & ~kQualMask, this_is_const(t) ? u32{kQualConst} : 0u);
+            if (one == 1) return 1;
+            if (one < 0) result = -1;
+        }
+        const u32 var = p->tok_ref.data[tok];
+        if (kind != Tok::Identifier || var == 0 || p->decls.data[var].tok != tok || !is_init_capture(s, var)) continue;
+        if (p->decls.data[var].flags & kDeclPack) return -1;
+        initialized = true;
+        u32 init = p->decls.data[var].init;
+        const Node in = p->nodes.data[init];
+        if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
+            if (in.first == 0 || in.first != in.last) return -1;
+            init = in.first;
+        }
+        Expr given = type_expr(t, init, 0);
+        if (given.type == 0 || is_unresolved(s, given.type)) return -1;
+        const bool object = !init_capture_by_reference(s, var) && canonical_type(s, given.type).kind != TypeKind::Array;
+        const int one = object ? one_throws(t, canonical(s, given.type) & ~kQualMask, init, given) : expression_throws(t, init, 0);
+        if (one == 1) return 1;
+        if (one < 0) result = -1;
+    }
+    QualType held[16] = {};
+    u32 count = 0;
+    PacksAside kept = packs_aside_begin(s);
+    const bool told = closure_holds(s, closure, held, 16, &count, false, true);
+    packs_aside_end(s, kept);
+    if (!told) {
+        const int whole = initialized ? -1 : closure_copy_throws(s, closure, false);
+        return whole != 0 ? whole : result;
+    }
+    for (u32 i = 0; i < count; ++i) {
+        QualType from = held[i];
+        u32 quals = qt_quals(from);
+        while (canonical_type(s, from).kind == TypeKind::Array) quals |= qt_quals(from = canonical(s, canonical_type(s, from).a));
+        const Type c = canonical_type(s, from);
+        if (c.kind != TypeKind::Record && c.kind != TypeKind::Closure) continue;
+        const int one = copied(canonical(s, from) & ~kQualMask, quals);
+        if (one == 1) return 1;
+        if (one < 0) result = -1;
+    }
+    return result;
 }
 
 bool body_closure_members(Sema* s, QualType closure, QualType* types, u32 cap, u32* count) {

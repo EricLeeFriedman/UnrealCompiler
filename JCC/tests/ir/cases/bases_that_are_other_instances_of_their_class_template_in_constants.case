@@ -1,0 +1,112 @@
+// "struct Tuple<H, T...> : Tuple<T...>": in a constant each function, cast, lambda and pointer to a member is on the part of the object its class is of, and
+// "&X::h" in a member function is a pointer to a member.
+template<int N> inline constexpr int constant = N;
+namespace n0 {
+template<class... T> struct Tu { constexpr int total() const { return 0; } }; template<class H, class... T> struct Tu<H, T...> : Tu<T...> { H head; constexpr Tu(H h, T... t) : Tu<T...>(t...), head(h) {}  constexpr int total() const { return head + 2 * static_cast<const Tu<T...>&>(*this).total(); } };
+constexpr int f(bool b) { return Tu<int, int, int>(0, 1, 2).total(); }
+}
+namespace n1 {
+template<int N> struct Tu : Tu<N - 1> { int head = N; constexpr int total() const { return head + 2 * static_cast<const Tu<N - 1>&>(*this).total(); } }; template<> struct Tu<0> { constexpr int total() const { return 9; } };
+constexpr int f(bool b) { return Tu<3>{}.total(); }
+}
+namespace n2 {
+template<int N> struct Tu : Tu<N - 1> { int head = N; constexpr virtual int id() const { return head; } constexpr int all() const { return id() + 10 * static_cast<const Tu<N - 1>&>(*this).all(); } }; template<> struct Tu<0> { int head = 9; constexpr virtual int id() const { return head; } constexpr int all() const { return id(); } };
+constexpr int f(bool b) { return Tu<3>{}.all(); }
+}
+namespace n3 {
+template<int N> struct Tu : Tu<N - 1> { int head = N; constexpr const Tu<N - 1>& up() const { return *this; } constexpr int h() const { return head; } }; template<> struct Tu<0> { int head = 9; constexpr int h() const { return head; } };
+constexpr int f(bool b) { Tu<3> t; const Tu<2>& u = t.up(); return static_cast<const Tu<3>&>(u).h() * 100 + u.h() * 10 + u.up().h(); }
+}
+namespace n4 {
+template<int N> struct Tu : Tu<N - 1> { int head = N; constexpr int operator()(int k) const { return k == 0 ? head : static_cast<const Tu<N - 1>&>(*this)(k - 1); } }; template<> struct Tu<0> { int head = 9; constexpr int operator()(int) const { return head; } };
+constexpr int f(bool b) { Tu<3> t; return t(0) * 1000 + t(1) * 100 + t(2) * 10 + t(3); }
+}
+namespace n5 {
+template<int N> struct Tu : Tu<N - 1> { int head = N; constexpr void set(int k, int v) { if (k == 0) head = v; else static_cast<Tu<N - 1>&>(*this).set(k - 1, v); } constexpr int sum() const { return head + 10 * Tu<N - 1>::sum(); } }; template<> struct Tu<0> { int head = 9; constexpr void set(int, int v) { head = v; } constexpr int sum() const { return head; } };
+constexpr int f(bool b) { Tu<3> t; t.set(1, 7); t.set(3, 4); return t.sum(); }
+}
+namespace n6 {
+template<int N> struct Tu : Tu<N - 1> { int head = N; constexpr int lam() const { return [this] { return head; }() + 10 * [*this] { return head; }(); } }; template<> struct Tu<0> { int head = 9; constexpr int lam() const { return 0; } };
+constexpr int f(bool b) { Tu<3> t; const Tu<2>& u = t; return u.lam() * 100 + t.lam(); }
+}
+namespace n7 {
+template<int N> struct Tu : Tu<N - 1> { int head = N; constexpr operator int() const { return head; } }; template<> struct Tu<0> { int head = 9; constexpr operator int() const { return head; } };
+constexpr int f(bool b) { Tu<3> t; const Tu<2>& u = t; const Tu<1>& w = t; return int(u) * 100 + int(t) * 10 + w; }
+}
+namespace n8 {
+template<int N> struct Tu : Tu<N - 1> { int head = N; constexpr Tu& add(int n) { head += n; return *this; } }; template<> struct Tu<0> { int head = 9; constexpr Tu& add(int n) { head += n; return *this; } };
+constexpr int f(bool b) { Tu<3> t; Tu<1>& w = t; w.add(3).add(1); Tu<2>& u = t; u.add(4); return t.head * 100 + u.head * 10 + w.head; }
+}
+namespace n9 {
+template<int N> struct Tu : Tu<N - 1> { int head = N; constexpr Tu& operator=(const Tu& o) { Tu<N - 1>::operator=(o); head = o.head * 2; return *this; } constexpr Tu() = default; constexpr Tu(const Tu&) = default; }; template<> struct Tu<0> { int head = 9;  };
+constexpr int f(bool b) { Tu<3> t, o; t = o; static_cast<Tu<2>&>(t) = o; return t.head * 100 + static_cast<Tu<2>&>(t).head * 10 + static_cast<Tu<1>&>(t).head; }
+}
+namespace n10 {
+template<class... T> struct Tu; template<> struct Tu<> { }; template<class H, class... T> struct Tu<H, T...> : private Tu<T...> { H head; constexpr Tu(H h, T... t) : Tu<T...>(t...), head(h) {} constexpr H& first() { return head; } constexpr Tu<T...>& rest() { return *this; } }; template<int I, class H, class... T> constexpr auto& get(Tu<H, T...>& t) { if constexpr (I == 0) return t.first(); else return get<I - 1>(t.rest()); }
+constexpr int f(bool b) { Tu<int, long long, char> t(1, 2, 3); get<1>(t) += 5; get<2>(t) = 9; return get<0>(t) * 100 + static_cast<int>(get<1>(t)) * 10 + get<2>(t); }
+}
+namespace n11 {
+template<int N> struct Tu : Tu<N - 1> { int head = N; constexpr int by(int Tu::*m) const { return this->*m; } constexpr int own() const { return by(&Tu::head); } }; template<> struct Tu<0> { int head = 9; constexpr int own() const { return 0; } };
+constexpr int f(bool b) { Tu<3> t; const Tu<2>& u = t; return u.own() * 10 + t.own(); }
+}
+namespace n12 {
+template<int N> struct Tu : Tu<N - 1> { int head = N; constexpr virtual int id() const { return N; } constexpr int ask() const { return id(); } }; template<> struct Tu<0> { int head = 9; constexpr virtual int id() const { return 0; } constexpr int ask() const { return id(); } }; struct D : Tu<3> { constexpr int id() const override { return 7; } };
+constexpr int f(bool b) { D d; const Tu<1>& w = d; const Tu<0>* z = &d; return w.ask() * 100 + z->ask() * 10 + static_cast<const Tu<3>&>(w).head; }
+}
+namespace n13 {
+template<class T, int N> struct B { int v = N; constexpr const T& self() const { return static_cast<const T&>(*this); } constexpr int k() const { return self().n * 10 + v; } }; struct D : B<D, 1>, B<D, 2> { int n = 5; };
+constexpr int f(bool b) { D d; return d.B<D, 2>::k() * 100 + d.B<D, 1>::k(); }
+}
+namespace n14 {
+template<int N> struct B { int v = N; }; struct D : B<1>, B<2> { int k = 5; }; struct E { int z = 1; D d[2]; };
+constexpr int f(bool b) { E x; x.d[1].k = 7; B<2>& w = x.d[1]; return static_cast<D&&>(w).k * 10 + static_cast<const D&>(w).B<1>::v; }
+}
+namespace n15 {
+template<int N> struct Tu : Tu<N - 1> { int head = N; template<int M> constexpr const Tu<M>& down() const { return static_cast<const Tu<M>&>(*this); } }; template<> struct Tu<0> { int head = 9; template<int M> constexpr const Tu<M>& down() const { return static_cast<const Tu<M>&>(*this); } };
+constexpr int f(bool b) { Tu<3> t; const Tu<0>& w = t; const Tu<1>& y = t; return w.down<2>().head * 10 + y.down<3>().head; }
+}
+namespace n16 {
+struct X { int h = 3; constexpr int by(int X::*m) const { return 4; } constexpr int own() const { return this->by(&X::h); } };
+constexpr int f(bool b) { return X{}.own(); }
+}
+namespace n17 {
+struct X { int h = 3; constexpr int own() const { return this->*&X::h; } };
+constexpr int f(bool b) { return X{}.own(); }
+}
+namespace n18 {
+struct A { int u = 1; int h = 3; }; struct X : A { int k = 5; constexpr int own() const { int X::*m = &X::h; int A::*a = &A::h; int A::*c = &X::u; return this->*m * 100 + this->*a * 10 + this->*c; } };
+constexpr int f(bool b) { return X{}.own(); }
+}
+namespace n19 {
+struct X { int h = 3; int f; constexpr X() : f(this->*(&X::h) + 1) {} constexpr int l() const { return [this] { auto m = &X::f; return this->*m; }(); } };
+constexpr int f(bool b) { return X{}.l(); }
+}
+namespace n20 {
+struct M { int q = 6; }; struct X { M h; constexpr int own() const { auto m = &X::h; auto n = &M::q; return (this->*m).*n; } };
+constexpr int f(bool b) { return X{}.own(); }
+}
+int run() {
+    int same = 0, all = 0;
+    same += constant<(n0::f(true))> == n0::f(true); all = (all * 31 + constant<(n0::f(true))>) & 0xffff;
+    same += constant<(n1::f(true))> == n1::f(true); all = (all * 31 + constant<(n1::f(true))>) & 0xffff;
+    same += constant<(n2::f(true))> == n2::f(true); all = (all * 31 + constant<(n2::f(true))>) & 0xffff;
+    same += constant<(n3::f(true))> == n3::f(true); all = (all * 31 + constant<(n3::f(true))>) & 0xffff;
+    same += constant<(n4::f(true))> == n4::f(true); all = (all * 31 + constant<(n4::f(true))>) & 0xffff;
+    same += constant<(n5::f(true))> == n5::f(true); all = (all * 31 + constant<(n5::f(true))>) & 0xffff;
+    same += constant<(n6::f(true))> == n6::f(true); all = (all * 31 + constant<(n6::f(true))>) & 0xffff;
+    same += constant<(n7::f(true))> == n7::f(true); all = (all * 31 + constant<(n7::f(true))>) & 0xffff;
+    same += constant<(n8::f(true))> == n8::f(true); all = (all * 31 + constant<(n8::f(true))>) & 0xffff;
+    same += constant<(n9::f(true))> == n9::f(true); all = (all * 31 + constant<(n9::f(true))>) & 0xffff;
+    same += constant<(n10::f(true))> == n10::f(true); all = (all * 31 + constant<(n10::f(true))>) & 0xffff;
+    same += constant<(n11::f(true))> == n11::f(true); all = (all * 31 + constant<(n11::f(true))>) & 0xffff;
+    same += constant<(n12::f(true))> == n12::f(true); all = (all * 31 + constant<(n12::f(true))>) & 0xffff;
+    same += constant<(n13::f(true))> == n13::f(true); all = (all * 31 + constant<(n13::f(true))>) & 0xffff;
+    same += constant<(n14::f(true))> == n14::f(true); all = (all * 31 + constant<(n14::f(true))>) & 0xffff;
+    same += constant<(n15::f(true))> == n15::f(true); all = (all * 31 + constant<(n15::f(true))>) & 0xffff;
+    same += constant<(n16::f(true))> == n16::f(true); all = (all * 31 + constant<(n16::f(true))>) & 0xffff;
+    same += constant<(n17::f(true))> == n17::f(true); all = (all * 31 + constant<(n17::f(true))>) & 0xffff;
+    same += constant<(n18::f(true))> == n18::f(true); all = (all * 31 + constant<(n18::f(true))>) & 0xffff;
+    same += constant<(n19::f(true))> == n19::f(true); all = (all * 31 + constant<(n19::f(true))>) & 0xffff;
+    same += constant<(n20::f(true))> == n20::f(true); all = (all * 31 + constant<(n20::f(true))>) & 0xffff;
+    return same * 1000 + (all & 511);
+}

@@ -1,0 +1,14 @@
+// A function declared after the template that calls it, found by the arguments' namespace, in a constant evaluation too.
+struct S {};
+constexpr int ev(long, S) { return 0; }
+template <class X> constexpr int go(X x) { return ev(1, x); }
+constexpr int ev(int, S) { return 1; }
+static_assert(go(S()) == 1);
+template <class... T> struct list {};
+struct ch {};
+struct mk {};
+constexpr int step(int, ...) { return 0; }
+template <class... Tail> constexpr int step(int, list<mk, Tail...>) { return step(1, list<Tail...>()) * 10 + 2; }
+template <class Ch, class... Tail> constexpr int step(int, list<Ch, Tail...>) { return 3; }
+static_assert(step(1, list<mk, ch>()) == 32);
+int run() { constexpr int c = go(S()); constexpr int d = step(1, list<mk, mk, ch>()); return c * 1000 + d; }

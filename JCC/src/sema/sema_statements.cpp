@@ -933,6 +933,7 @@ void check_left_behind(BugWalk* w, u32 node, TypeKind kind) {
         return;
     }
     bool dangles = false;
+    bool temporary = false;  // (a reference bound to one is ill-formed from C++26 on)
     if (reference) {
         // ("return make();" from a function that returns a reference to what that makes.)
         const Expr given = body_expr(w->t, node);
@@ -950,8 +951,9 @@ void check_left_behind(BugWalk* w, u32 node, TypeKind kind) {
         dangles = dangles || (to.kind == TypeKind::Builtin && from.kind == TypeKind::Builtin && given.category == kPrvalue);
         const u32 part = unparenthesized(p, node);
         dangles = dangles || (part != 0 && p->nodes.data[part].kind == NodeKind::Member && temporary_object(w, part, 0));
+        temporary = dangles && given.category == kPrvalue;
     }
-    if (dangles || value_dangles(w, node, w->result, reference)) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::ReturnStackAddress);
+    if (dangles || value_dangles(w, node, w->result, reference)) sema_report(s, p->nodes.data[node].tok, temporary && p->cxx26 ? DiagSeverity::Error : DiagSeverity::Warning, DiagCode::ReturnStackAddress);
 }
 
 // (What is returned outlives the locals too.)
@@ -5671,11 +5673,11 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::New: if ((s->options.warnings.words[0] & kWarnDangling) && written_here(p, n.tok)) check_new_pointer(w, n); break;
         case NodeKind::Delete:
             if (s->options.warnings.words[0] & kWarnMismatchedNewDelete) check_delete(w, n);
-            if ((s->options.warnings.words[0] & kWarnDeleteIncomplete) && written_here(p, n.tok) && n.first != 0) {
+            if (((s->options.warnings.words[0] & kWarnDeleteIncomplete) || p->cxx26) && written_here(p, n.tok) && n.first != 0) {
                 const Type type = value_type(w, n.first);
                 if (type.kind == TypeKind::Pointer && type.a != 0 && !is_unresolved(s, type.a)) {
                     const Type pointee = canonical_type(s, type.a);
-                    if ((pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) || never_defined_class(s, type.a)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::DeleteIncomplete);
+                    if ((pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) || never_defined_class(s, type.a)) sema_report(s, n.tok, p->cxx26 && pointee.kind != TypeKind::Builtin ? DiagSeverity::Error : DiagSeverity::Warning, DiagCode::DeleteIncomplete);
                 }
             }
             break;

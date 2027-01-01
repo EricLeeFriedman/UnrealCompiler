@@ -18579,7 +18579,14 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
     if ((s->options.warnings.words[0] & kWarnSignCompare) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) check_sign_compare(t, n, operands);
     if (s->p->lang_c && !t->judging && s->unevaluated == 0) check_pointer_integer(t, n, operands);
     if (op == Tok::Spaceship && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) check_spaceship_signs(t, n, operands);
-    if (!s->p->lang_c && (s->options.warnings.words[1] & (kMoreEnumCompare | kMoreAnonEnumConversion | kMoreEnumEnumConversion | kMoreEnumFloatConversion)) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0)
+    const bool checked_as_written = !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0;
+    if (s->p->cxx26 && checked_as_written && operands[0].type != 0 && operands[1].type != 0 &&
+        (op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual) &&
+        canonical_type(s, operands[0].type).kind == TypeKind::Array && canonical_type(s, operands[1].type).kind == TypeKind::Array) {
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::Cxx26Removed);
+    }
+    if (checked_as_written && !s->p->lang_c &&
+        (s->p->cxx26 || (s->options.warnings.words[1] & (kMoreEnumCompare | kMoreAnonEnumConversion | kMoreEnumEnumConversion | kMoreEnumFloatConversion))))
         check_enum_operator(t, n, operands);
     if (operands[0].type != 0 && operands[1].type == 0 && op != Tok::ArrowStar && op != Tok::PeriodStar && canonical_type(s, operands[0].type).kind == TypeKind::Record) {
         // "os << std::endl": function templates named with no arguments, which have no type of
@@ -45576,6 +45583,10 @@ void check_enum_mix(Sema* s, u32 at, const Expr& left, const Expr& right, bool c
     const bool floating = other.kind == TypeKind::Builtin && (other.builtin == Builtin::Float || other.builtin == Builtin::Double || other.builtin == Builtin::LongDouble);
     // (Asked last: it reads the predefines.)
     if (((first == 0 || second == 0) && !floating) || p->before_cxx20) return;
+    if (p->cxx26) {
+        sema_report(s, at, DiagSeverity::Error, DiagCode::Cxx26Removed);
+        return;
+    }
     if (first != 0 && second != 0) {
         const bool unnamed = (p->decls.data[first].name == 0 && !(p->decls.data[first].flags & kDeclTypedefName)) || (p->decls.data[second].name == 0 && !(p->decls.data[second].flags & kDeclTypedefName));
         const u64 bit = unnamed ? kMoreAnonEnumConversion : conditional ? kMoreEnumCompareConditional : compares ? kMoreEnumCompare : kMoreEnumEnumConversion;

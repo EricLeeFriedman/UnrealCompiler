@@ -1665,6 +1665,7 @@ void skip_group(Pp* pp, PpContext* c, u32 index) {
         if (d.kind == Dir::Elif) {
             taken = eval_line(pp, c, d);
         } else if (d.kind == Dir::Elifdef || d.kind == Dir::Elifndef) {
+            if (d.flags & kDirBad) pp_error(pp, c->loc_base + c->file->tokens[d.hash_tok].loc, "macro name missing");
             taken = pp_is_macro(pp, d.name) == (d.kind == Dir::Elifdef);
         }
         if (taken) {

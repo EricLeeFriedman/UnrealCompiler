@@ -973,7 +973,7 @@ static constexpr auto kAttrArityLengths = name_lengths(kAttrArity);
 // Whether every argument of the attribute is a string literal in Attr.td.
 static bool attribute_takes_strings(Str name) {
     return str_eq(name, str_lit("alias")) || str_eq(name, str_lit("section")) || str_eq(name, str_lit("visibility")) ||
-           str_eq(name, str_lit("tls_model")) || str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("unavailable")) || str_eq(name, str_lit("warning")) || str_eq(name, str_lit("error"));
+           str_eq(name, str_lit("tls_model")) || str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("nodiscard")) || str_eq(name, str_lit("unavailable")) || str_eq(name, str_lit("warning")) || str_eq(name, str_lit("error"));
 }
 
 // Whether a number written as an alignment is one: a power of two no larger than `most` (0 is left
@@ -1156,6 +1156,12 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
                         str_eq(name, str_lit("likely")) || str_eq(name, str_lit("unlikely")) || str_eq(name, str_lit("carries_dependency")) ||
                         str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("nodiscard"));
         bool replacement = !brackets && str_eq(name, str_lit("deprecated"));
+        if (brackets && !scoped && count > 1 && str_eq(name, str_lit("assume"))) {
+            const u32 saved = p->pos;
+            p->pos = name_tok;
+            fail(p, "use of this expression in an 'assume' attribute requires parentheses");
+            p->pos = saved;
+        }
         if (scoped ? known_scope : (!brackets || standard)) {
             for (u32 at = 0; at < sizeof(kAttrArity) / sizeof(kAttrArity[0]); ++at) {
                 const AttrArity& a = kAttrArity[at];

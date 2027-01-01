@@ -4570,6 +4570,12 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                         break;
                     }
                 }
+                // (C++26: the message is read as text, not evaluated, and says no encoding.)
+                if (ok && p->cxx26 && p->tentative == 0 && p->pos >= 3) {
+                    const Tok message = p->toks.data[p->pos - 2].kind;
+                    const Tok before = p->toks.data[p->pos - 3].kind;
+                    if (message > Tok::StringLiteral && message <= Tok::Utf32StringLiteral && before == Tok::Comma) fail(p, "an unevaluated string literal cannot have an encoding prefix");
+                }
                 // (The condition is the first of the list; the message after it is not kept.)
                 if (ok && p->tentative == 0 && p->node != 0) {
                     StaticAssertNote note = {p->node, p->scope};

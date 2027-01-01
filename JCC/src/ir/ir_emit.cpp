@@ -4058,7 +4058,11 @@ Str offset_address(Emit* e, Str address, u64 offset) {
     ensure_block(e);
     bool write = false;
     const Str made = constant_address(e, address, offset, false, &write);
-    if (write) putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %llu\n", S(made), S(address), static_cast<unsigned long long>(offset));
+    // (Nothing is "inbounds" of a null pointer: LLVM makes poison of it, and "__builtin_offsetof" and "&((T*)0)->m" are that offset.)
+    if (write) {
+        const char* within = str_eq(address, str_lit("null")) ? "" : "inbounds ";
+        putf(e->out, "  %.*s = getelementptr %si8, ptr %.*s, i64 %llu\n", S(made), within, S(address), static_cast<unsigned long long>(offset));
+    }
     return made;
 }
 

@@ -30,27 +30,27 @@ L0:
   %t12 = zext i1 true to i32
   store i32 %t12, ptr %t11, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v72, i8 0, i64 36, i1 false)
-  %t13 = getelementptr inbounds i8, ptr null, i64 2
+  %t13 = getelementptr i8, ptr null, i64 2
   %t14 = ptrtoint ptr %t13 to i64
   %t15 = trunc i64 %t14 to i32
   store i32 %t15, ptr %v72, align 4
   %t16 = getelementptr inbounds i8, ptr %v72, i64 4
-  %t17 = getelementptr inbounds i8, ptr null, i64 1
+  %t17 = getelementptr i8, ptr null, i64 1
   %t18 = ptrtoint ptr %t17 to i64
   %t19 = trunc i64 %t18 to i32
   store i32 %t19, ptr %t16, align 4
   %t20 = getelementptr inbounds i8, ptr %v72, i64 8
-  %t21 = getelementptr inbounds i8, ptr null, i64 3
+  %t21 = getelementptr i8, ptr null, i64 3
   %t22 = ptrtoint ptr %t21 to i64
   %t23 = trunc i64 %t22 to i32
   store i32 %t23, ptr %t20, align 4
   %t24 = getelementptr inbounds i8, ptr %v72, i64 12
-  %t25 = getelementptr inbounds i8, ptr null, i64 2
+  %t25 = getelementptr i8, ptr null, i64 2
   %t26 = ptrtoint ptr %t25 to i64
   %t27 = trunc i64 %t26 to i32
   store i32 %t27, ptr %t24, align 4
   %t28 = getelementptr inbounds i8, ptr %v72, i64 16
-  %t29 = getelementptr inbounds i8, ptr null, i64 1
+  %t29 = getelementptr i8, ptr null, i64 1
   %t30 = ptrtoint ptr %t29 to i64
   %t31 = trunc i64 %t30 to i32
   store i32 %t31, ptr %t28, align 4

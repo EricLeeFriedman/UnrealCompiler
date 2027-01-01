@@ -47,7 +47,7 @@ L0:
   %v38 = alloca i32, align 4
   store ptr %this, ptr %this.addr, align 8
   store ptr %a0, ptr %v33, align 8
-  %t0 = getelementptr inbounds i8, ptr null, i64 4
+  %t0 = getelementptr i8, ptr null, i64 4
   %t1 = ptrtoint ptr %t0 to i64
   store i64 %t1, ptr %v37, align 8
   %t2 = load ptr, ptr %this.addr, align 8

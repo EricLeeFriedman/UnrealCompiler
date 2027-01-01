@@ -15,7 +15,7 @@ L0:
   %t6 = mul nsw i32 %t5, 31
   %t7 = trunc i64 8 to i32
   %t8 = add nsw i32 %t6, %t7
-  %t9 = getelementptr inbounds i8, ptr null, i64 4
+  %t9 = getelementptr i8, ptr null, i64 4
   %t10 = ptrtoint ptr %t9 to i64
   %t11 = trunc i64 %t10 to i32
   %t12 = mul nsw i32 %t11, 3
@@ -36,7 +36,7 @@ L0:
   %t25 = trunc i64 13 to i32
   %t26 = mul nsw i32 %t25, 3
   %t27 = add nsw i32 %t24, %t26
-  %t28 = getelementptr inbounds i8, ptr null, i64 5
+  %t28 = getelementptr i8, ptr null, i64 5
   %t29 = ptrtoint ptr %t28 to i64
   %t30 = trunc i64 %t29 to i32
   %t31 = mul nsw i32 %t30, 5
@@ -49,7 +49,7 @@ L0:
   %t37 = trunc i64 8 to i32
   %t38 = mul nsw i32 %t37, 3
   %t39 = add nsw i32 %t36, %t38
-  %t40 = getelementptr inbounds i8, ptr null, i64 4
+  %t40 = getelementptr i8, ptr null, i64 4
   %t41 = ptrtoint ptr %t40 to i64
   %t42 = trunc i64 %t41 to i32
   %t43 = mul nsw i32 %t42, 5

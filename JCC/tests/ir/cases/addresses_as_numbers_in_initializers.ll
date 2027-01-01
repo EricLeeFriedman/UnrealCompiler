@@ -39,7 +39,7 @@ L0:
 
 define internal void @"global.init.1"() {
 L0:
-  %t0 = getelementptr inbounds i8, ptr null, i64 4
+  %t0 = getelementptr i8, ptr null, i64 4
   %t1 = ptrtoint ptr %t0 to i64
   store i64 %t1, ptr @"?field@@3_KA", align 8
   ret void

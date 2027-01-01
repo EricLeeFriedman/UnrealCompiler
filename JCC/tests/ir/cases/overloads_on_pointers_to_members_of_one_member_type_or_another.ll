@@ -9,12 +9,12 @@ L0:
   %t1 = trunc i64 %t0 to i32
   call void @"??$MakeMember@UC@@PEAUUObject@@@@YA?AU?$TMemberDeclaration@UC@@@@PEBDIPEQC@@PEAUUObject@@@Z"(ptr sret([16 x i8]) align 8 %m1, ptr @.str.0, i32 %t1, i32 0)
   %t2 = getelementptr inbounds i8, ptr %m1, i64 16
-  %t3 = getelementptr inbounds i8, ptr null, i64 8
+  %t3 = getelementptr i8, ptr null, i64 8
   %t4 = ptrtoint ptr %t3 to i64
   %t5 = trunc i64 %t4 to i32
   call void @"??$MakeMember@UC@@PEAUUObject@@@@YA?AU?$TMemberDeclaration@UC@@@@PEBDIPEQC@@U?$TArray@PEAUUObject@@@@@Z"(ptr sret([16 x i8]) align 8 %t2, ptr @.str.1, i32 %t5, i32 8)
   %t6 = getelementptr inbounds i8, ptr %m1, i64 32
-  %t7 = getelementptr inbounds i8, ptr null, i64 16
+  %t7 = getelementptr i8, ptr null, i64 16
   %t8 = ptrtoint ptr %t7 to i64
   %t9 = trunc i64 %t8 to i32
   call void @"??$MakeMember@UC@@UUObject@@@@YA?AU?$TMemberDeclaration@UC@@@@PEBDIPEQC@@U?$TObjectPtr@UUObject@@@@@Z"(ptr sret([16 x i8]) align 8 %t6, ptr @.str.2, i32 %t9, i32 16)

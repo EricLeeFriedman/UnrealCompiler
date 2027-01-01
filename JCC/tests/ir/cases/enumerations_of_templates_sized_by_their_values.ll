@@ -163,7 +163,7 @@ L0:
   %t95 = sext i32 %t94 to i64
   %t96 = add i64 %t92, %t95
   %t97 = add i64 %t96, 10
-  %t98 = getelementptr inbounds i8, ptr null, i64 1
+  %t98 = getelementptr i8, ptr null, i64 1
   %t99 = ptrtoint ptr %t98 to i64
   %t100 = add i64 %t97, %t99
   %t101 = trunc i64 %t100 to i32

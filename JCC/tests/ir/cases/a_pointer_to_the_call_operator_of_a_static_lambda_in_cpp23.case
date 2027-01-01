@@ -1,0 +1,19 @@
+struct B {
+  int f() {
+    auto n = [](int x) static noexcept -> int { return x - 1; };
+    int (*p)(int) noexcept = &decltype(n)::operator();
+    auto q = static_cast<int (*)(int)>(&decltype(n)::operator());
+    return p(10) + q(20);
+  }
+};
+auto at_file_scope = [](int x) static { return x + 1; };
+template <class T> T twice(T v) {
+  auto n = [](T x) static { return x + x; };
+  auto p = &decltype(n)::operator();
+  return p(v);
+}
+int run() {
+  B b;
+  auto r = &decltype(at_file_scope)::operator();
+  return b.f() + r(4) + twice(21) + static_cast<int>(twice(1.5));
+}

@@ -13034,6 +13034,26 @@ static void pointer_through_cast(Emit* e, u32 node, QualType type, Str address) 
     e->m->under_aligned.put(address_key(e, address), known);
 }
 
+// The closure type F where `node` is "&decltype(f)::operator()", the address of a lambda's function; else 0.
+static QualType operator_address_of_closure(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Node& amp = s->p->nodes.data[node];
+    if (amp.kind != NodeKind::Unary || static_cast<Tok>(amp.op) != Tok::Amp) return 0;
+    const Node& name = s->p->nodes.data[amp.first];
+    if (name.kind != NodeKind::Name || name.ref != 0 || name.extra == 0 || name.tok < name.extra + 2 || !tok_is(s, name.tok - 1, Tok::ColonColon) ||
+        operator_function_name(s, name.tok) != kNameOperatorCall) {
+        return 0;
+    }
+    QualType qualifier = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, name.extra, name.tok - 1, e->typer.env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0 || is_unresolved(s, qualifier) ||
+        canonical_type(s, qualifier).kind != TypeKind::Closure) {
+        return 0;
+    }
+    return canonical(s, qualifier) & ~kQualMask;
+}
+
 Val unary_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -13103,6 +13123,10 @@ Val unary_expr(Emit* e, u32 node) {
                     Val member = member_pointer_value(e, node, whole.type);
                     member.is_lvalue = false;
                     return member;
+                }
+                // (A "static" lambda's function is a plain one.)
+                if (whole.type != 0 && canonical_type(e->s, whole.type).kind == TypeKind::Pointer) {
+                    if (const QualType closure = operator_address_of_closure(e, node); closure != 0) return closure_pointer(e, 0, whole.type, closure);
                 }
             }
             u32 outer_place = e->place_of;
@@ -24836,20 +24860,8 @@ Val cast_expr(Emit* e, u32 node) {
         // the instance the type chooses, a plain function.
         u32 inner = operand_node;
         while (inner != 0 && s->p->nodes.data[inner].kind == NodeKind::Paren) inner = s->p->nodes.data[inner].first;
-        const Node& amp = s->p->nodes.data[inner];
-        if (inner != 0 && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && amp.kind == NodeKind::Unary && static_cast<Tok>(amp.op) == Tok::Amp &&
-            canonical_type(s, typed.type).kind == TypeKind::Pointer) {
-            const Node& name = s->p->nodes.data[amp.first];
-            if (name.kind == NodeKind::Name && name.ref == 0 && name.extra != 0 && name.tok >= name.extra + 2 && tok_is(s, name.tok - 1, Tok::ColonColon) &&
-                operator_function_name(s, name.tok) == kNameOperatorCall) {
-                QualType qualifier = 0;
-                bool is_namespace = false;
-                Why why = Why::None;
-                if (read_qualifier(s, name.extra, name.tok - 1, e->typer.env, &qualifier, &is_namespace, &why) && !is_namespace && qualifier != 0 &&
-                    !is_unresolved(s, qualifier) && canonical_type(s, qualifier).kind == TypeKind::Closure) {
-                    return closure_pointer(e, 0, typed.type, canonical(s, qualifier) & ~kQualMask);
-                }
-            }
+        if (inner != 0 && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && canonical_type(s, typed.type).kind == TypeKind::Pointer) {
+            if (const QualType closure = operator_address_of_closure(e, inner); closure != 0) return closure_pointer(e, 0, typed.type, closure);
         }
     }
     {

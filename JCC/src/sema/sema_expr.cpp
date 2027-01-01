@@ -17927,7 +17927,12 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                 const QualType* params = &s->type_lists.data[ft.b];
                 QualType copied[kMaxCallArgs] = {};
                 for (u32 i = 0; i < ft.c && i < kMaxCallArgs; ++i) copied[i] = params[i];
-                QualType member = type_function(s, ft.a, copied, ft.c, static_cast<u16>(ft.flags | (lambda_is_mutable(s, qc.a) ? 0 : kTypeConst) | (closure_noexcept(s, qualifier) == 1 ? kTypeNoexcept : 0)));
+                const u16 no_throw = closure_noexcept(s, qualifier) == 1 ? kTypeNoexcept : 0;
+                // (Of one written "static": a plain function, which takes no closure.)
+                if (lambda_says(s, qc.a, Kw::static_)) {
+                    return prvalue(type_pointer(s, type_function(s, ft.a, copied, ft.c, static_cast<u16>(ft.flags | no_throw))));
+                }
+                QualType member = type_function(s, ft.a, copied, ft.c, static_cast<u16>(ft.flags | (lambda_is_mutable(s, qc.a) ? 0 : kTypeConst) | no_throw));
                 return prvalue(type_member_pointer(s, member, canonical(s, qualifier) & ~kQualMask));
             }
         }

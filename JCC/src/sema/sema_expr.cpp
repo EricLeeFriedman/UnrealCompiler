@@ -44029,7 +44029,7 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
             if (n.first == 0 || !c_prototype(t, n.first, &function)) break;
             u32 count = 0;
             for (u32 arg = p->nodes.data[n.first].next; arg != 0; arg = p->nodes.data[arg].next, ++count) {
-                if (count < function.c && c_never_converts(t, s->type_lists.data[function.b + count], arg)) {
+                if (count < function.c && c_never_converts(t, s->type_lists.data[function.b + count], arg, true)) {  // (each argument, not the last alone)
                     sema_report(s, p->nodes.data[arg].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
                 }
                 // ("junk(1, (void)0)": "..." takes objects.)

@@ -1,0 +1,18 @@
+// "__attribute__((used))" members of a partial specialization and of a class in a class template are made with their class too.
+static int total;
+static int count(int n) { total = total * 10 + n; return n; }
+template <class T> struct Made { static int made; };
+template <class T> int Made<T>::made = count(static_cast<int>(sizeof(T)));
+template <class T> struct Reg;
+template <class T> struct Reg<T*> {
+    __attribute__((used)) void force() { (void)Made<T>::made; }
+};
+template <class T> struct Around {
+    struct In {
+        __attribute__((used)) static void force() { (void)Made<T>::made; }
+    };
+};
+struct S { char c[3]; };
+Reg<S*> reg;
+Around<short>::In in;
+int run() { return total; }

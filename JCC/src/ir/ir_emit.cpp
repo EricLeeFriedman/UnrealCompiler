@@ -354,6 +354,7 @@ struct Module {
     bool declspec_instances_built;
     HashMap<u32, u32> exported_names;      // the names of the classes and class templates written "__declspec(dllexport)"
                                            //   (export_instance_specials)
+    HashMap<u32, u32> used_patterns;       // a class template's definition: 2 if a member function of it is "used", else 1
     bool too_deep;                 // the function being generated was asked for by a chain of more than 1024
                                    //   others: not generated (a template that instantiates itself without end)
     Array<Entity> deferred;        // functions that needed the closure of a lambda in a function not generated
@@ -33362,6 +33363,9 @@ const char* linkage_of(Sema* s, u32 decl, u32 inst, bool is_function, bool* comd
         *comdat = false;
         return "weak dso_local ";
     }
+    // (An inline one written "__attribute__((used))" is made though nothing names it, as clang
+    // does: weak_odr, which is kept.)
+    if (is_function && plain[0] == 'l' && (gnu_attribute(s, decl, str_lit("used")) || gnu_attribute(s, member_declaration(s, decl, inst), str_lit("used")))) return "weak_odr dso_local ";
     // (A member of a class template's instance that an exported class derives from is exported
     // with it.)
     if (inst != 0 && is_function && plain[0] == 'l' && sema_exported_base(s, inst)) return "weak_odr dso_local dllexport ";
@@ -45803,6 +45807,41 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
     }
 }
 
+// The members written "__attribute__((used))" of the class templates' instances that are complete here, and of the classes in them:
+// each is made with its class, named or not, as clang does (cereal binds a type to an archive in such a member).
+// True where one more is wanted: making a body looks into more instances, so this is asked again after each round.
+static bool emit_used_members(Module* m, u32* scanned) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    if (m->pch_object) return false;
+    bool more = false;
+    // (In the order they were completed: laid out, or looked into, "X<int>::type".)
+    for (; *scanned < s->completed.count; ++*scanned) {
+        const Entity made = s->completed.data[*scanned];
+        if (made.inst == 0 || (s->insts.data[made.inst].flags & (kInstDependent | kInstRaw))) continue;
+        u32 decl = 0;
+        u32 inst = 0;
+        Why why = Why::None;
+        if (!class_pattern(s, made.decl, made.inst, &decl, &inst, &why)) continue;
+        bool first = false;
+        u32* has = m->used_patterns.find_or_add(decl, 1, &first);
+        if (!first && *has == 1) continue;
+        for (u32 child = p->decls.data[decl].first_child; child != 0; child = p->decls.data[child].next) {
+            const Decl& cd = p->decls.data[child];
+            if (cd.kind != DeclKind::Function || (cd.flags & (kDeclTemplated | kDeclFriend | kDeclLocal | kDeclLambda))) continue;
+            const u32 definition = definition_of(s, child, inst);
+            if (!has_body(s, definition) || !(gnu_attribute(s, child, str_lit("used")) || gnu_attribute(s, definition, str_lit("used")))) continue;
+            *m->used_patterns.find(decl) = 2;
+            if (has_trailing_requires(s, child) && trailing_clause_holds(s, child, inst) != 1) continue;
+            bool added = false;
+            m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
+            if (added) m->wanted.push(Entity{definition, inst});
+            more = more || added;
+        }
+    }
+    return more;
+}
+
 // ---- which declarations a module goes over ---------------------------------------------------
 
 // While the prefix is gone over for its image: what the module holds, as one number that only
@@ -46416,6 +46455,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->given_back_by.init(scratch, 8);
     m->is_wanted.init(scratch, 64);
     m->exported_names.init(scratch, 64);
+    m->used_patterns.init(scratch, 64);
     m->instantiated_names.init(scratch, 16);
     m->bound_references.init(scratch, 16);
     m->declspec_instances.init(scratch, 8);
@@ -46723,6 +46763,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     u32 round_lambdas = ~0u;
     u32 used_scanned = 0;
     u32 insts_scanned = 0;
+    u32 completed_scanned = 0;
     for (;;) {
         while (wanted_done < m->wanted.count || tables_done < m->tables.count || deleters_done < m->deleters.count || ends_done < m->static_end_names.count ||
                specials_done < m->specials.count) {
@@ -46770,6 +46811,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         }
         if (more_specials) continue;
         if (export_instance_specials(m, stats, &insts_scanned)) continue;
+        if (emit_used_members(m, &completed_scanned)) continue;
         // Those that needed a closure from a function not generated then, tried again: while one
         // more is generated each time, or a lambda of one is or is laid out, and at last without deferring again.
         if (deferred_done == m->deferred.count) break;

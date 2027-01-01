@@ -2302,7 +2302,11 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
     }
     u32 inst = function_template_inst(s, decl, 0, args, arg_count);
     Why inner = Why::None;
-    if (!eval_constraint(s, init, Env{inst, decl}, out, &inner, 0)) return fail(e, inner == Why::None ? Why::Constraint : inner);
+    if (s->concept_depth == 256) return fail(e, Why::Cycle);
+    ++s->concept_depth;
+    const bool told = eval_constraint(s, init, Env{inst, decl}, out, &inner, 0);
+    --s->concept_depth;
+    if (!told) return fail(e, inner == Why::None ? Why::Constraint : inner);
     return true;
 }
 

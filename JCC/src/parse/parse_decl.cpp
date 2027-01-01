@@ -3052,7 +3052,19 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
             adopt(p, &c.own, concept_decl);
             claim_set_owner(p, c, concept_decl);
             ParentSave saved = parent_begin(p, concept_decl);
-            ok = expect(p, Tok::Equal, "expected '=' after the concept's name") && parse_assignment_expression(p);
+            ok = expect(p, Tok::Equal, "expected '=' after the concept's name");
+            const u32 from = p->pos;
+            ok = ok && parse_assignment_expression(p);
+            // ("concept C = C<T*>;": the name with arguments, not as another scope's or an object's.)
+            for (u32 t = from; ok && p->tentative == 0 && t + 1 < p->pos; ++t) {
+                const PpToken& word = p->toks.data[t];
+                if (word.kind != Tok::Identifier || word.ident != name || p->toks.data[t + 1].kind != Tok::Less) continue;
+                const Tok before = p->toks.data[t - 1].kind;
+                if (before == Tok::ColonColon || before == Tok::Period || before == Tok::Arrow) continue;
+                fail(p, "a concept cannot refer to itself");  // (and read on)
+                if (concept_decl != 0) p->node = 0;
+                break;
+            }
             if (ok && concept_decl != 0) p->decls.data[concept_decl].init = p->node;
             ok = ok && expect(p, Tok::Semi, "expected ';' after the concept");
             parent_end(p, saved);

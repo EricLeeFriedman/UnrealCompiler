@@ -17194,7 +17194,12 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                 }
             }
             // (And a reversed "a <=> b" gives what "0 <=> (b <=> a)" does.)
-            if (r.reversed && op == Tok::Spaceship && r.value.type != 0 && other_class_than_ordering(s, r.value.type)) {
+            // (Of a number that operator needs the ordering the standard library declares.)
+            if (r.reversed && op == Tok::Spaceship && r.value.type != 0 &&
+                (other_class_than_ordering(s, r.value.type) ||
+                 (!is_unresolved(s, r.value.type) && canonical_type(s, r.value.type).kind == TypeKind::Builtin && is_arithmetic(canonical_type(s, r.value.type)) &&
+                  std_ordering(s, str_lit("strong_ordering")) == 0))) {
+                if (!other_class_than_ordering(s, r.value.type)) t->invalid = true;
                 note_operator(t, 0, 0, r.why);
                 return unknown();
             }

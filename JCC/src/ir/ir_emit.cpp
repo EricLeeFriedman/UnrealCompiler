@@ -5982,39 +5982,32 @@ const LambdaInfo* closure_with_objects(const Module* m, Sema* s, QualType type) 
 }
 
 
-// Notes that the variable or parameter of `type` at `address` is alive and is to be destroyed
-// when its block is left.
-void push_clean(Emit* e, Str address, QualType type) {
-    if (e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
+// Lists what is to be done when the block is left, in the fields of Emit's clean_ arrays. (eh_mark is the caller's.) False if there is no room.
+static bool list_clean(Emit* e, Str at, QualType type, Str fn, Str flag, Str held) {
     if (e->clean_count == 128) {
         fail(e, "this many objects with destructors alive at once");
-        return;
+        return false;
     }
-    e->clean_at[e->clean_count] = address;
-    e->clean_made_as[e->clean_count] = ++e->clean_made;
-    e->clean_fn[e->clean_count] = Str{};
-    e->clean_flag[e->clean_count] = Str{};
-    e->clean_held[e->clean_count] = Str{};
-    e->clean_type[e->clean_count++] = type;
-    eh_mark(e);
+    const u32 i = e->clean_count++;
+    e->clean_at[i] = at;
+    e->clean_made_as[i] = ++e->clean_made;
+    e->clean_fn[i] = fn;
+    e->clean_flag[i] = flag;
+    e->clean_held[i] = held;
+    e->clean_type[i] = type;
+    return true;
 }
 
 // Notes that the temporary at `address` (made only where `flag`'s byte says) is alive until its block is left, as a reference
 // that extends it keeps it: destroyed there only if it was made.
 void push_clean_flagged(Emit* e, Str address, QualType type, Str flag, Str held) {
     if (e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
-    if (e->clean_count == 128) {
-        fail(e, "this many objects with destructors alive at once");
-        return;
-    }
-    e->clean_at[e->clean_count] = address;
-    e->clean_made_as[e->clean_count] = ++e->clean_made;
-    e->clean_fn[e->clean_count] = Str{};
-    e->clean_flag[e->clean_count] = flag;
-    e->clean_held[e->clean_count] = held;
-    e->clean_type[e->clean_count++] = type;
-    eh_mark(e);
+    if (list_clean(e, address, type, Str{}, flag, held)) eh_mark(e);
 }
+
+// Notes that the variable or parameter of `type` at `address` is alive and is to be destroyed
+// when its block is left.
+void push_clean(Emit* e, Str address, QualType type) { push_clean_flagged(e, address, type, Str{}, Str{}); }
 
 // (In `clean_held`: the entry is an array's elements, as many as the slot in `clean_flag` says.)
 static const char kCleanElements[] = "*elements";
@@ -6028,17 +6021,7 @@ static void push_clean_elements(Emit* e, Str first, QualType type, Str count) {
 // Notes that the stack kept in the slot `saved` is to be restored when the block is left: what
 // a variable-length array was allocated from. (Listed as an object with no type.)
 void push_stack_restore(Emit* e, Str saved) {
-    if (e->why != nullptr) return;
-    if (e->clean_count == 128) {
-        fail(e, "this many objects with destructors alive at once");
-        return;
-    }
-    e->clean_at[e->clean_count] = saved;
-    e->clean_made_as[e->clean_count] = ++e->clean_made;
-    e->clean_fn[e->clean_count] = Str{};
-    e->clean_flag[e->clean_count] = Str{};
-    e->clean_held[e->clean_count] = Str{};
-    e->clean_type[e->clean_count++] = 0;
+    if (e->why == nullptr) list_clean(e, saved, 0, Str{}, Str{}, Str{});
 }
 
 // Ends the objects of class `type` from `first` on, as many as the slot `count` says, the last one first.
@@ -6077,17 +6060,7 @@ static void end_elements(Emit* e, Str first, QualType type, Str count) {
 // Notes that `fn` (a mangled name) is to be called with the address of the variable at `address`
 // when its block is left: "int x __attribute__((cleanup(f)));".
 void push_cleanup_call(Emit* e, Str address, Str fn) {
-    if (e->why != nullptr) return;
-    if (e->clean_count == 128) {
-        fail(e, "this many objects with destructors alive at once");
-        return;
-    }
-    e->clean_at[e->clean_count] = address;
-    e->clean_made_as[e->clean_count] = ++e->clean_made;
-    e->clean_fn[e->clean_count] = fn;
-    e->clean_flag[e->clean_count] = Str{};
-    e->clean_held[e->clean_count] = Str{};
-    e->clean_type[e->clean_count++] = 0;
+    if (e->why == nullptr) list_clean(e, address, 0, fn, Str{}, Str{});
 }
 
 void use_intrinsic(Emit* e, const char* declaration);

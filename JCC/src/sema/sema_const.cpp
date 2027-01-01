@@ -3696,6 +3696,12 @@ static bool fill_slots_of(Eval* e, QualType type, u32 object, u32 at, u32 list, 
 // Whether it matters which object of class `type` one is: a class with a copy or a move constructor of its own, or a destructor.
 static bool has_own_life(Sema* s, QualType type) { return copies_by_constructor(s, type) || !ends_trivially(s, type); }
 
+// The declaration of function `fn` that has its body (definition_of), or `fn` itself where none has.
+static u32 definition_with_body(Sema* s, u32 fn, u32 inst) {
+    const u32 defined = definition_of(s, fn, inst);
+    return defined != 0 && s->p->decls.data[defined].init != 0 ? defined : fn;
+}
+
 // Function type `ft` of `fn`, called on an object that is told apart from its arguments: with the parameters those are for, all but the
 // first of a function that takes its object as that, "int get(this const S& s, int i)".
 static Type after_object(const Parser* p, u32 fn, Type ft) {
@@ -7734,8 +7740,7 @@ static bool has_tuple_size(Sema* s, QualType cls) {
 static bool call_evaluated(Eval* e, u32 fn, u32 inst, const Value* operands, const u8* categories, u32 count, Value* out, u32 depth) {
     Sema* s = e->s;
     const Parser* p = s->p;
-    const u32 defined = definition_of(s, fn, inst);
-    if (defined != 0 && p->decls.data[defined].init != 0) fn = defined;
+    fn = definition_with_body(s, fn, inst);
     const QualType fn_type = decl_type(s, fn, inst);
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? conversion_gives(s, fn, inst, canonical_type(s, fn_type)) : Type{};
     if (count > 2 || ft.kind != TypeKind::Function || is_unresolved(s, ft.a) || p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return false;
@@ -9672,8 +9677,7 @@ static bool made_by_conversion(Eval* e, QualType record, const Value& v, const E
         if (any == 0 || (fn != 0 && (fn != any || inst != other_inst))) return fail(e, Why::Call);
         fn = any;
     }
-    const u32 defined = definition_of(s, fn, inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    fn = definition_with_body(s, fn, inst);
     const QualType fn_type = decl_type(s, fn, inst);
     if (fn_type == 0 || is_unresolved(s, fn_type) || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
     const QualType gives = conversion_target(s, fn, inst);
@@ -11754,21 +11758,29 @@ static QualType class_of_parameter(Sema* s, QualType param) {
     return canonical(s, param) & ~kQualMask;
 }
 
+// The arguments from `first` on, each by its type alone, in s->scratch (the caller's to end); null if one is not told.
+static const Expr* typed_arguments(Eval* e, u32 first, u32* argc) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Expr* typed = push_array_zero<Expr>(&s->scratch, kMaxCallArgs);
+    u32 count = 0;
+    for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next, ++count) {
+        if (count == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::Pack) return nullptr;
+        bool invalid = false;
+        typed[count] = p->nodes.data[arg].kind == NodeKind::InitList ? list_expr(s, arg, e->env) : unevaluated_expr(s, arg, e->env, &invalid);
+        if (invalid || typed[count].type == 0) return nullptr;
+    }
+    *argc = count;
+    return typed;
+}
+
 // The type of the constructor of class `type` that takes the arguments from `first` on, chosen by their types alone; 0 if not told.
 static QualType constructor_by_types(Eval* e, QualType type, u32 first) {
     Sema* s = e->s;
-    const Parser* p = s->p;
     Temp temp = temp_begin(&s->scratch);
-    Expr* typed = push_array_zero<Expr>(&s->scratch, kMaxCallArgs);
     u32 argc = 0;
-    bool told = true;
-    for (u32 arg = first; arg != 0 && told; arg = p->nodes.data[arg].next, ++argc) {
-        bool invalid = false;
-        told = argc < kMaxCallArgs && p->nodes.data[arg].kind != NodeKind::Pack;
-        if (told) typed[argc] = p->nodes.data[arg].kind == NodeKind::InitList ? list_expr(s, arg, e->env) : unevaluated_expr(s, arg, e->env, &invalid);
-        told = told && !invalid && typed[argc].type != 0;
-    }
-    const OverloadResult r = told ? resolve_constructor(s, type, typed, argc, false, false) : OverloadResult{};
+    const Expr* typed = typed_arguments(e, first, &argc);
+    const OverloadResult r = typed != nullptr ? resolve_constructor(s, type, typed, argc, false, false) : OverloadResult{};
     temp_end(temp);
     const QualType chosen = r.kind == Overload::Chosen && r.implicit == kImplicitNone ? decl_type(s, r.decl, r.inst) : 0;
     return chosen != 0 && !is_unresolved(s, chosen) && canonical_type(s, chosen).kind == TypeKind::Function ? chosen : 0;
@@ -11791,16 +11803,9 @@ static QualType function_by_types(Eval* e, u32 found, u32 inst, const Expr* obje
         temp_end(temp);
         return 0;
     }
-    Expr* typed = push_array_zero<Expr>(&s->scratch, kMaxCallArgs);
     u32 argc = 0;
-    bool told = true;
-    for (u32 arg = first; arg != 0 && told; arg = p->nodes.data[arg].next, ++argc) {
-        bool invalid = false;
-        told = argc < kMaxCallArgs && p->nodes.data[arg].kind != NodeKind::Pack;
-        if (told) typed[argc] = p->nodes.data[arg].kind == NodeKind::InitList ? list_expr(s, arg, e->env) : unevaluated_expr(s, arg, e->env, &invalid);
-        told = told && !invalid && typed[argc].type != 0;
-    }
-    const OverloadResult r = told ? resolve_call(s, e->env.of, found, p->decls.data[found].name, inst, object, typed, argc, false, written.count != 0 ? written.data : nullptr, written.count) : OverloadResult{};
+    const Expr* typed = typed_arguments(e, first, &argc);
+    const OverloadResult r = typed != nullptr ? resolve_call(s, e->env.of, found, p->decls.data[found].name, inst, object, typed, argc, false, written.count != 0 ? written.data : nullptr, written.count) : OverloadResult{};
     temp_end(temp);
     const QualType chosen = r.kind == Overload::Chosen && r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
     if (chosen == 0 || is_unresolved(s, chosen) || canonical_type(s, chosen).kind != TypeKind::Function) return 0;
@@ -13431,6 +13436,21 @@ static int string_length_call(Eval* e, const Node& callee, u32 first_arg, Value*
     return -1;  // (no zero: past its end)
 }
 
+// The type of what argument `arg` points to, or of the elements of the array it is ("__builtin_memcpy(a, r, N)" of a member
+// a[N]), and its size; 0 if not told.
+static QualType pointed_element(Eval* e, u32 arg, u64* size, u32 depth) {
+    Sema* s = e->s;
+    const QualType type = expression_type(e, arg, depth + 1);
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    Type pointed = canonical_type(s, type);
+    if (pointed.kind == TypeKind::LValueRef || pointed.kind == TypeKind::RValueRef) pointed = canonical_type(s, pointed.a);
+    if (pointed.kind != TypeKind::Pointer && pointed.kind != TypeKind::Array) return 0;
+    const QualType element = canonical(s, pointed.a) & ~kQualMask;
+    u32 align = 0;
+    Why why = Why::None;
+    return sema_size_align(s, element, size, &align, &why) ? element : 0;
+}
+
 // "__builtin_memcmp(a, b, n)", "__builtin_wmemcmp(a, b, n)", "__builtin_char_memchr(p, c, n)" and
 // "__builtin_wmemchr(p, c, n)" (std::char_traits' compare() and find() in MSVC's library, as they are
 // constant evaluated), of characters the evaluator holds. memcmp also takes other integers of one
@@ -13459,16 +13479,9 @@ static int characters_call(Eval* e, const Node& callee, u32 first_arg, Value* ou
             if (held[i].object != 0 || is_record_value(s, held[i])) return -1;
             continue;
         }
-        QualType type = expression_type(e, args[i], depth + 1);
-        if (type == 0 || is_unresolved(s, type)) return -1;
-        Type pointed = canonical_type(s, type);
-        if (pointed.kind == TypeKind::LValueRef || pointed.kind == TypeKind::RValueRef) pointed = canonical_type(s, pointed.a);
-        if (pointed.kind != TypeKind::Pointer && pointed.kind != TypeKind::Array) return -1;
-        QualType element = canonical(s, pointed.a) & ~kQualMask;
         u64 size = 0;
-        u32 align = 0;
-        Why why = Why::None;
-        if (!sema_size_align(s, element, &size, &align, &why) || size != (wide ? 2u : 1u) || slot_count(s, element, 0) != 1) return -1;
+        const QualType element = pointed_element(e, args[i], &size, depth);
+        if (element == 0 || size != (wide ? 2u : 1u) || slot_count(s, element, 0) != 1) return -1;
         if (held[i].object != 0) slots[i] = block_slots(e, held[i].object, &lengths[i]);
     }
     *out = make_value(0, finds ? 64 : 32, finds);
@@ -13515,17 +13528,9 @@ static int copy_bytes_call(Eval* e, const Node& callee, u32 first_arg, Value* ou
     if (!eval(e, first_arg, &to, depth + 1) || !eval(e, from_node, &from, depth + 1) || !eval(e, count_node, &bytes, depth + 1)) return -1;
     if (to.object == 0 || from.object == 0 || is_record_value(s, to) || is_record_value(s, from) || bytes.object != 0) return -1;
     // (Each slot an element, of the type the destination points to.)
-    // (Or an array itself, "__builtin_memcpy(a, r, N)" of a member a[N].)
-    QualType pointer = expression_type(e, first_arg, depth + 1);
-    if (pointer == 0 || is_unresolved(s, pointer)) return -1;
-    Type pointed = canonical_type(s, pointer);
-    if (pointed.kind == TypeKind::LValueRef || pointed.kind == TypeKind::RValueRef) pointed = canonical_type(s, pointed.a);
-    if (pointed.kind != TypeKind::Pointer && pointed.kind != TypeKind::Array) return -1;
-    QualType element = canonical(s, pointed.a) & ~kQualMask;
     u64 size = 0;
-    u32 align = 0;
-    Why why = Why::None;
-    if (!sema_size_align(s, element, &size, &align, &why) || size == 0 || bytes.bits % size != 0 || slot_count(s, element, 0) != 1) return -1;
+    const QualType element = pointed_element(e, first_arg, &size, depth);
+    if (element == 0 || size == 0 || bytes.bits % size != 0 || slot_count(s, element, 0) != 1) return -1;
     u64 count = bytes.bits / size;
     u64 to_length = 0;
     u64 from_length = 0;
@@ -15157,8 +15162,7 @@ static bool named_conversion_call(Eval* e, const Node& callee, Value* out, u32 d
     if (!conversion_written(s, e->env, callee.tok, Entity{c.a, c.d}, &fn, &inst)) return fail(e, Why::Call);
     fn = conversion_named(s, fn, inst, qt_quals(canonical(s, of.type)), of.category != kLvalue);
     const QualType fn_type = decl_type(s, fn, inst);
-    const u32 defined = definition_of(s, fn, inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    fn = definition_with_body(s, fn, inst);
     if (fn_type == 0 || is_unresolved(s, fn_type) || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
     e->returned_place = wanted;
     object_told(e, fn, object, category_of(of));
@@ -16797,8 +16801,7 @@ static bool subscript_operator(Sema* s, u32 found, u32* inst, bool reading, u32 
     u32 fn = 0;
     u32 fn_inst = 0;
     if (node == 0 || !operator_function(s, node, env, &fn, &fn_inst, nullptr) || s->p->decls.data[fn].name != kNameOperatorSubscript) return own;
-    const u32 defined = definition_of(s, fn, fn_inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    fn = definition_with_body(s, fn, fn_inst);
     const QualType type = decl_type(s, fn, fn_inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? after_object(s->p, fn, canonical_type(s, type)) : Type{};
     if (ft.kind != TypeKind::Function || ft.c != 1 || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return false;
@@ -17542,8 +17545,7 @@ static bool compare_parts(Eval* e, u32 fn, u32 inst, Tok op, QualType cls, Value
 // "a `op` b" by the function `by` that was chosen for it, objects of the class it takes or of one made from that. *answer: as compare_parts gives.
 static bool compare_by(Eval* e, u32 by, u32 by_inst, Tok op, Value a, Value b, int* answer, u32 depth) {
     Sema* s = e->s;
-    const u32 defined = definition_of(s, by, by_inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) by = defined;
+    by = definition_with_body(s, by, by_inst);
     const Tok own = static_cast<Tok>(s->p->decls.data[by].name - kNameOperatorTok);
     const QualType fn_type = decl_type(s, by, by_inst);
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
@@ -17696,8 +17698,7 @@ static bool assign_part(Eval* e, QualType type, const Value& from, u8 category, 
     operands[1].category = category & ~kNamedConst;
     const OverloadResult r = resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
     if (r.kind != Overload::Chosen || r.decl == 0) return assign_members(e, cls, place, one, category, 0, 0, depth + 1);
-    u32 fn = definition_of(s, r.decl, r.inst);
-    if (fn == 0 || s->p->decls.data[fn].init == 0) fn = r.decl;
+    const u32 fn = definition_with_body(s, r.decl, r.inst);
     const DeclSyntax* fx = syntax_or_null(s, fn);
     if (fx != nullptr && (fx->extra & kSyntaxDefaulted)) return assign_members(e, cls, place, one, category, fn, r.inst, depth + 1);
     const QualType fn_type = decl_type(s, fn, r.inst);
@@ -17770,8 +17771,7 @@ static bool class_increment(Eval* e, u32 node, const Node& n, Value* out, u32 de
     u32 fn = 0;
     u32 fn_inst = 0;
     if (!operator_function(s, node, e->env, &fn, &fn_inst, nullptr)) return fail(e, Why::Constant);
-    u32 defined = definition_of(s, fn, fn_inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    fn = definition_with_body(s, fn, fn_inst);
     QualType fn_type = decl_type(s, fn, fn_inst);
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
     if (ft.kind != TypeKind::Function || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
@@ -17810,8 +17810,7 @@ static bool run_operator(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Value* 
 // Operator function `fn` of one operand, run on `operand`, what the expression `node` gave (0 if that is not kept).
 static bool unary_operator(Eval* e, u32 fn, u32 fn_inst, const Value& operand, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
-    u32 defined = definition_of(s, fn, fn_inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    fn = definition_with_body(s, fn, fn_inst);
     QualType fn_type = decl_type(s, fn, fn_inst);
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
     if (ft.kind != TypeKind::Function || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);
@@ -17962,9 +17961,7 @@ static bool fold_step(Eval* e, Tok op, const FoldSide& left, const FoldSide& rig
     if (r.kind == Overload::Chosen) {
         // (With an operand converted for it, the language's own may be as good.)
         const bool sure = r.worst == 1 || (is_record_value(s, left.value) && is_record_value(s, right.value) && r.worst == 2);
-        u32 fn = r.decl;
-        const u32 defined = definition_of(s, fn, r.inst);
-        if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+        const u32 fn = definition_with_body(s, r.decl, r.inst);
         const QualType fn_type = decl_type(s, fn, r.inst);
         const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
         const DeclSyntax* syntax = syntax_or_null(s, fn);
@@ -17997,8 +17994,7 @@ static bool fold_step(Eval* e, Tok op, const FoldSide& left, const FoldSide& rig
         const Expr& object = sides[i].typed;
         u32 fn = class_operand_function(s, type_reference(s, object.type, object.category != kLvalue), false, &inst,
                                         operand_wanted(s, op, object, sides[1 - i].typed, i == 0));
-        const u32 defined = fn != 0 ? definition_of(s, fn, inst) : 0;
-        if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+        if (fn != 0) fn = definition_with_body(s, fn, inst);
         const QualType fn_type = fn != 0 ? decl_type(s, fn, inst) : 0;
         if (fn_type == 0 || is_unresolved(s, fn_type) || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn))
             return fail(e, Why::Constant);
@@ -18487,8 +18483,7 @@ static bool cast_by_function(Eval* e, const Value& v, u32 conv, u32 conv_inst, O
         const QualType own = decl_type(s, conv, conv_inst);
         if (own != 0 && !is_unresolved(s, own) && (canonical_type(s, own).flags & (kTypeRefLValue | kTypeRefRValue))) return fail(e, Why::Constant);
     }
-    u32 defined = definition_of(s, conv, conv_inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) conv = defined;
+    conv = definition_with_body(s, conv, conv_inst);
     QualType conv_type = decl_type(s, conv, conv_inst);
     if (conv_type == 0 || is_unresolved(s, conv_type) || s->p->decls.data[conv].init == 0 || !is_constexpr_function(s, conv)) return fail(e, Why::Call);
     Value given = {};
@@ -19254,9 +19249,7 @@ static bool opaque_place_address(Eval* e, u32 node, bool decays, Value* out, u32
 static bool run_literal(Eval* e, const LiteralCall& call, Value* args, u32 argc, Value* out, u32 depth) {
     Sema* s = e->s;
     if (call.r.kind != Overload::Chosen || call.r.decl == 0) return fail(e, Why::Call);
-    u32 fn = call.r.decl;
-    u32 defined = definition_of(s, fn, call.r.inst);
-    if (defined != 0 && s->p->decls.data[defined].init != 0) fn = defined;
+    const u32 fn = definition_with_body(s, call.r.decl, call.r.inst);
     QualType fn_type = decl_type(s, fn, call.r.inst);
     const Type ft = fn_type != 0 && !is_unresolved(s, fn_type) ? canonical_type(s, fn_type) : Type{};
     if (ft.kind != TypeKind::Function || ft.c != argc || s->p->decls.data[fn].init == 0 || !is_constexpr_function(s, fn)) return fail(e, Why::Call);

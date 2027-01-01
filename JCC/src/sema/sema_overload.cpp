@@ -2438,11 +2438,13 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         if (refers && arg.takes_address && canonical_type(s, tc.a).kind == TypeKind::Function) return conv_of(Rank::None);
         if (function == 0 || !template_argument_for(s, arg, function, &decl, &inst)) return conv_of(Rank::None);
         // (A pointer to one that is noexcept is converted to one that need not be, which is the worse of two.)
-        const QualType given = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer ? expr_decl_type(s, decl, inst) : 0;
+        // (One bound to a reference, "F&&", likewise, after which that is made.)
+        const TypeKind made = refers ? canonical_type(s, tc.a).kind : tc.kind;
+        const QualType given = made == TypeKind::Pointer || made == TypeKind::MemberPointer ? expr_decl_type(s, decl, inst) : 0;
         if (given == 0 || is_unresolved(s, given)) return conv_of(Rank::Exact);
         Expr pointer = {};
         pointer.type = type_pointer(s, canonical(s, given) & ~kQualMask);
-        if (tc.kind == TypeKind::MemberPointer) {
+        if (made == TypeKind::MemberPointer) {
             // (Of the class that declares it, which the pointer's is or is derived from.)
             const u32 owner = s->p->scopes.data[s->p->decls.data[decl].scope].owner;
             bool outside = false;
@@ -2451,7 +2453,7 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
             pointer.type = type_member_pointer(s, canonical(s, given) & ~kQualMask, type_record(s, class_key_in(s, owner, of), of));
         }
         pointer.category = kPrvalue;
-        return convert_value(s, pointer, to, false, false, depth);
+        return refers ? convert(s, pointer, to, false, false, depth) : convert_value(s, pointer, to, false, false, depth);
     }
     if (arg.type == 0 || to == 0 || is_unresolved(s, to) || is_unresolved(s, arg.type)) return conv_of(Rank::Unknown);
     const Type tc = canonical_type(s, to);

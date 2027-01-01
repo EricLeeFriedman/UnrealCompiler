@@ -1,0 +1,66 @@
+// The name of a function template, or of several functions, given to a reference to a pointer to a function: the pointer's type picks the one, and a temporary holds it.
+template <class T> int g1(T) { return 5; }
+template <class T> int g2(T) { return 6; } inline int g2(char, int) { return 7;}
+inline int h(int) { return 8; } inline int h(char) { return 9; }
+using F = int (*)(int);
+template <class T> int a(T&& f) { return f(1); }
+int b(F&& f) { return f(1); }
+int c(const F& f) { return f(1); }
+template <class T> int d(T& f) { return f(1); }
+struct S { F f; S(F&& x) : f(x) {} }; struct S2 { F f; S2(const F& x) : f(x) {} };
+int e(F f) { return 1 + f(1); } int e2(F&& f) { return 100 + f(1); } int e2(const F& f) { return 200 + f(1); }
+int i(F&&) { return 1; } int i(int (&)(int)) { return 2; }
+int j(F) { return 1; } int j(int (&&)(int)) { return 2; }
+int c_0() { return a<F>(g1) + b(g1) * 10 + c(g1) * 100 + d<const F>(g1) * 1000; }
+int c_1() { return a<F>(&g1) + b(&g1) * 10 + c(&g1) * 100 + d<const F>(&g1) * 1000; }
+int c_2() { return a<F>(g2) + b(&g2) * 10 + c(g2) * 100 + d<const F>(&g2) * 1000; }
+int c_3() { return a<F>(h) + b(&h) * 10 + c(h) * 100 + d<const F>(&h) * 1000; }
+int c_4() { S s(g1); S2 t(g1); S u(&g1); S2 v(&g2); return s.f(1) + t.f(1) + u.f(1) + v.f(1); }
+int c_5() { return e2(g1) + e2(&g1) * 1000; } int c_6() { return e2(h) + e2(&h) * 1000; }
+int c_7() { return i(&g1) + i(&h) * 10; } int c_8() { return j(&g1) + j(&h) * 10; }
+int c_9() { F&& r = g1; const F& q = &g1; F&& v = h; return r(1) + q(1) + v(1); }
+int c_10() { return b(g1<int>) + c(&g1<int>) + a<F>(g1<int>); }
+int c_20() { F&& r = g1; return r(1); }
+int c_21() { const F& r = g1; return r(1); }
+int c_22() { const F& r = &g1; return r(1); }
+int c_23() { const F& r = h; return r(1); }
+int c_24() { F&& r = &h; return r(1); }
+F&& gr = g1; const F& gq = &g1; int c_25() { return gr(1) + gq(1); }
+struct S3 { const F& r; int i; }; int c_26() { S3 s{g1, 2}; return s.r(1); }
+const F& rf() { static F f = g1; return f; } F rg() { return g1; } int c_27() { return rf()(1) + rg()(1); }
+int c_29() { F a[2] = {g1, &g1}; F&& q{g1}; return a[1](1) + q(1); }
+int c_30() { return static_cast<const F&>(g1)(1); }
+int c_31() { return static_cast<F&&>(g1)(1); }
+int c_32() { return static_cast<F&&>(&g1)(1); }
+int c_33() { return F(g1)(1); }
+int c_34() { return ((F)g1)(1); } int c_35() { return ((const F&)g1)(1); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_24());
+    h = h * 31 + static_cast<unsigned>(c_25());
+    h = h * 31 + static_cast<unsigned>(c_26());
+    h = h * 31 + static_cast<unsigned>(c_27());
+    h = h * 31 + static_cast<unsigned>(c_29());
+    h = h * 31 + static_cast<unsigned>(c_30());
+    h = h * 31 + static_cast<unsigned>(c_31());
+    h = h * 31 + static_cast<unsigned>(c_32());
+    h = h * 31 + static_cast<unsigned>(c_33());
+    h = h * 31 + static_cast<unsigned>(c_34());
+    h = h * 31 + static_cast<unsigned>(c_35());
+    return static_cast<int>(h & 0x7fffffff);
+}

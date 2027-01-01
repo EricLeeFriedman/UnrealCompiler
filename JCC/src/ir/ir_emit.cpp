@@ -14134,12 +14134,13 @@ static bool reference_takes_value(Sema* s, Val v, QualType referred) {
     return held.kind != kNone && held.kind != kVoid;
 }
 
-// Whether `node` is a lambda that a reference to a pointer, `referred`, is bound to: not to the lambda, but to a
-// temporary with the pointer to its function.
-static bool lambda_for_pointer(Emit* e, u32 node, QualType referred) {
+// Whether `node` is a lambda, or a name that more than one function goes by, "f" or "&f", that a reference to a pointer, `referred`, is
+// bound to: not to the lambda, but to a temporary with the pointer to its function, or to the one the pointer's type picks.
+static bool function_for_pointer(Emit* e, u32 node, QualType referred) {
     Sema* s = e->s;
     if (is_unresolved(s, referred) || canonical_type(s, referred).kind != TypeKind::Pointer) return false;
     const Expr given = body_expr(&e->typer, node);
+    if (untyped_function(given)) return canonical_type(s, canonical_type(s, referred).a).kind == TypeKind::Function;
     return given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind == TypeKind::Closure;
 }
 
@@ -14313,7 +14314,7 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to, bool rvalue, bool cas
         if (held.kind == kBool) {
             const Expr given = body_expr(&e->typer, arg);
             if (given.type == 0 || canonical_type(s, given.type).kind != TypeKind::Closure) return Str{};
-        } else if (!lambda_for_pointer(e, arg, to)) {
+        } else if (!function_for_pointer(e, arg, to)) {
             return Str{};
         }
         Val made = rvalue_for(e, arg, canonical(s, to) & ~kQualMask);
@@ -22524,9 +22525,9 @@ void bind_member(Emit* e, QualType field_type, u32 init, Str address) {
     e->extended_at = Str{};
     const QualType bound_type = canonical(s, canonical_type(s, field_type).a) & ~kQualMask;
     const bool names_function = canonical_type(s, bound_type).kind == TypeKind::Function;
-    Val object = names_function                            ? function_bound(e, init, bound_type, direct)
-                 : lambda_for_pointer(e, init, bound_type) ? rvalue_for(e, init, bound_type)
-                                                           : expr(e, init);
+    Val object = names_function                              ? function_bound(e, init, bound_type, direct)
+                 : function_for_pointer(e, init, bound_type) ? rvalue_for(e, init, bound_type)
+                                                             : expr(e, init);
     const Str extended_at = e->extended_at;
     e->extend_node = outer_node;
     e->extended_at = outer_at;
@@ -24824,7 +24825,8 @@ Val cast_expr(Emit* e, u32 node) {
         // (A constant is that object too, "static_cast<const int&>(M)", also as one of another type.)
         const u32 outer_place = e->place_of;
         e->place_of = bound_name(e, operand_node, by_static_cast ? typed.type : body_expr(&e->typer, operand_node).type);
-        Val object = expr(e, operand_node);
+        Val object = function_for_pointer(e, operand_node, typed.type) ? rvalue_for(e, operand_node, canonical(s, typed.type) & ~kQualMask)
+                                                                       : expr(e, operand_node);
         e->place_of = outer_place;
         if (e->why != nullptr) return Val{};
         if (!object.is_lvalue) {
@@ -29351,7 +29353,7 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
         // (A reference to a function is given its address, as a pointer to it would be: which of a
         // template's instances, and a noexcept one for a type that may throw.)
         const bool names_function = canonical_type(s, referred).kind == TypeKind::Function;
-        const bool by_pointer = !names_function && lambda_for_pointer(e, init, referred);
+        const bool by_pointer = !names_function && function_for_pointer(e, init, referred);
         const NodeKind written = p->nodes.data[d.init].kind;
         const bool direct = written == NodeKind::ParenInit || written == NodeKind::InitList;
         Val object = names_function ? function_bound(e, init, referred, direct)

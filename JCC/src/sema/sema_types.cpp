@@ -821,6 +821,7 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::StringConvertedToBool: return kThirdStringConversion;
         case DiagCode::GlobalConstructor: case DiagCode::GlobalDestructor: return kThirdGlobalConstructors;
         case DiagCode::ExitTimeDestructor: return kThirdExitTimeDestructors;
+        case DiagCode::ZeroAsNull: return kThirdZeroNull;
         case DiagCode::SuggestOverride: return kThirdSuggestOverride;
         case DiagCode::SuggestDestructorOverride: return kThirdSuggestDtorOverride;
         case DiagCode::InconsistentDestructorOverride: return kThirdInconsistentDtorOverride;
@@ -1552,6 +1553,7 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::ExtraSemiInClass: return "extra ';' inside a class";
         case DiagCode::ExtraSemiAfterFunction: return "extra ';' after member function definition";
         case DiagCode::ExtraSemiStatement: return "empty statement has no effect; remove the ';'";
+        case DiagCode::ZeroAsNull: return "zero as null pointer constant";
         case DiagCode::GlobalConstructor: return "declaration requires a global constructor";
         case DiagCode::GlobalDestructor: return "declaration requires a global destructor";
         case DiagCode::ExitTimeDestructor: return "declaration requires an exit-time destructor";

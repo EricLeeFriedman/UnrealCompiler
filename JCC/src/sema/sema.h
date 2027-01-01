@@ -764,6 +764,7 @@ enum class DiagCode : u16 {
     ExtraSemiStatement,
     StringConvertedToBool,
     GlobalConstructor,
+    ZeroAsNull,
     GlobalDestructor,
     ExitTimeDestructor,
     UninitializedMember,

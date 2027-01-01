@@ -3437,7 +3437,7 @@ static u32 floating_rank(const Type& t) {
 static void check_float_value(BugWalk* w, u32 node, QualType to) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if (!(s->options.warnings.words[2] & kThirdConversions) || to == 0 || is_unresolved(s, to)) return;
+    if (!(s->options.warnings.words[2] & (kThirdConversions | kThirdZeroNull)) || to == 0 || is_unresolved(s, to)) return;
     const u32 from = floating_rank(value_type(w, node));
     if (from == 0) return;
     Type wanted = canonical_type(s, to);
@@ -3791,7 +3791,43 @@ static void check_float_equal(BugWalk* w, const Node& n) {
 }
 
 // A value put in the type `to`, of the numbers that lose something on the way.
+// -Wzero-as-null-pointer-constant: a literal 0 where a pointer is wanted.
+static void check_zero_as_null(BugWalk* w, u32 node, QualType to) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (node != 0 && p->nodes.data[node].kind == NodeKind::InitList && p->nodes.data[node].first == p->nodes.data[node].last) node = p->nodes.data[node].first;
+    if (!(s->options.warnings.words[2] & kThirdZeroNull) || p->lang_c || to == 0 || is_unresolved(s, to)) return;
+    Type wanted = canonical_type(s, to);
+    if (wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef) wanted = canonical_type(s, wanted.a);
+    if (wanted.kind != TypeKind::Pointer && wanted.kind != TypeKind::MemberPointer) return;
+    const u32 given = unparenthesized(p, node);
+    u64 value = 1;
+    if (given != 0 && own_code(p, p->nodes.data[given].tok) && integer_literal(w, given, &value) && value == 0) sema_report(s, p->nodes.data[given].tok, DiagSeverity::Warning, DiagCode::ZeroAsNull);
+}
+
+// The same of the operands of a comparison, an assignment, a "?:" and a cast.
+static void check_zero_operands(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (!(s->options.warnings.words[2] & kThirdZeroNull) || n.first == 0 || n.last == 0) return;
+    if (n.kind == NodeKind::Binary) {
+        if (!tok_is(s, n.tok, Tok::EqualEqual) && !tok_is(s, n.tok, Tok::ExclaimEqual)) return;
+        check_zero_as_null(w, n.first, body_expr(w->t, n.last).type);
+        check_zero_as_null(w, n.last, body_expr(w->t, n.first).type);
+    } else if (n.kind == NodeKind::Assign) {
+        if (tok_is(s, n.tok, Tok::Equal)) check_zero_as_null(w, n.last, body_expr(w->t, n.first).type);
+    } else if (n.kind == NodeKind::Conditional) {
+        const QualType type = body_expr(w->t, node).type;
+        check_zero_as_null(w, p->nodes.data[n.first].next, type);
+        check_zero_as_null(w, n.last, type);
+    } else {
+        check_zero_as_null(w, n.last, body_expr(w->t, node).type);
+    }
+}
+
 static void check_number_value(BugWalk* w, u32 node, QualType to) {
+    check_zero_as_null(w, node, to);
     check_float_value(w, node, to);
     check_integer_value(w, node, to);
     check_int_to_float(w, node, to);
@@ -3800,7 +3836,7 @@ static void check_number_value(BugWalk* w, u32 node, QualType to) {
 // "F f = d;" and "g(d)" where "g" takes an "F": the value goes into the parameter of the constructor that makes the object.
 static void check_converting_constructor(BugWalk* w, u32 node, QualType to) {
     Sema* s = w->s;
-    if (!(s->options.warnings.words[2] & kThirdConversions) || to == 0 || is_unresolved(s, to)) return;
+    if (!(s->options.warnings.words[2] & (kThirdConversions | kThirdZeroNull)) || to == 0 || is_unresolved(s, to)) return;
     Type wanted = canonical_type(s, to);
     QualType made_of = canonical(s, to);
     if (wanted.kind == TypeKind::LValueRef || wanted.kind == TypeKind::RValueRef) {
@@ -3829,7 +3865,7 @@ void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
     Sema* s = w->s;
     const Parser* p = s->p;
     check_writable_string(w, value, to);
-    if ((!(s->options.warnings.words[1] & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat)) && !(s->options.warnings.words[2] & kThirdConversions)) || value == 0) return;
+    if ((!(s->options.warnings.words[1] & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat)) && !(s->options.warnings.words[2] & (kThirdConversions | kThirdZeroNull))) || value == 0) return;
     const u32 node = unparenthesized(p, value);
     if (node == 0 || !own_code(p, p->nodes.data[node].tok)) return;
     const Node& chosen = p->nodes.data[node];
@@ -3985,7 +4021,7 @@ static void check_constant_assigned(BugWalk* w, const Node& n) {
     }
     if ((tok_is(s, n.tok, Tok::PlusEqual) || tok_is(s, n.tok, Tok::MinusEqual) || tok_is(s, n.tok, Tok::StarEqual) || tok_is(s, n.tok, Tok::SlashEqual)) && own_code(p, p->nodes.data[n.last].tok)) {
         // (What is worked out in the wider of the two types goes back into the left one.)
-        if (s->options.warnings.words[2] & kThirdConversions) {
+        if (s->options.warnings.words[2] & (kThirdConversions | kThirdZeroNull)) {
             const u32 from = floating_rank(value_type(w, n.last));
             const Type to = value_type(w, n.first);
             if (from != 0 && to.kind == TypeKind::Builtin) {
@@ -4033,7 +4069,7 @@ static void check_constructed_arguments(BugWalk* w, QualType type, u32 value, u3
     Sema* s = w->s;
     const Parser* p = s->p;
     const bool strings = (s->options.warnings.words[1] & kMoreWritableStrings) != 0;
-    const bool numbers = (s->options.warnings.words[2] & kThirdConversions) != 0;
+    const bool numbers = (s->options.warnings.words[2] & (kThirdConversions | kThirdZeroNull)) != 0;
     if ((!strings && !numbers) || type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return;
     bool wanted = false;
     for (u32 arg = first; arg != 0 && !wanted; arg = p->nodes.data[arg].next) wanted = (strings && p->nodes.data[arg].kind == NodeKind::String) || (numbers && value_type(w, arg).kind != TypeKind::Record);
@@ -4073,7 +4109,7 @@ void check_listed_initializer(BugWalk* w, u32 node) {
     const Node& n = p->nodes.data[node];
     if (!(s->options.warnings.words[1] & (kMoreMissingFieldInitializers | kMoreMissingDesignated | kMoreMissingBraces | kMoreWritableStrings)) || n.first == 0 || n.extra <= n.tok || n.extra >= p->toks.count) return;
     const bool braces = tok_is(s, n.extra, Tok::LBrace);
-    if (!braces && ((s->options.warnings.words[1] & kMoreWritableStrings) || (s->options.warnings.words[2] & kThirdConversions)) && n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field) check_constructed_arguments(w, decl_type(s, n.ref, 0), node, n.first, true);
+    if (!braces && ((s->options.warnings.words[1] & kMoreWritableStrings) || (s->options.warnings.words[2] & (kThirdConversions | kThirdZeroNull))) && n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field) check_constructed_arguments(w, decl_type(s, n.ref, 0), node, n.first, true);
     // (In parentheses, only a list among the arguments is one to look at.)
     if (braces ? p->nodes.data[n.first].kind != NodeKind::InitList : !any_list(p, n.first)) return;
     const bool field = n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field;
@@ -4112,7 +4148,7 @@ void check_converted_arguments(BugWalk* w, u32 node) {
     const u32 callee = p->nodes.data[node].first;
     u32 decl = 0;
     u32 inst = 0;
-    if ((!(s->options.warnings.words[1] & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat | kMoreWritableStrings)) && !(s->options.warnings.words[2] & kThirdConversions)) || callee == 0 || p->nodes.data[callee].next == 0) return;
+    if ((!(s->options.warnings.words[1] & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat | kMoreWritableStrings)) && !(s->options.warnings.words[2] & (kThirdConversions | kThirdZeroNull))) || callee == 0 || p->nodes.data[callee].next == 0) return;
     QualType made = 0;
     if (body_callee(w->t, node, &decl, &inst)) {
         if (decl == 0 || decl >= p->decls.count) return;
@@ -4155,7 +4191,7 @@ static void check_operator_arguments(BugWalk* w, u32 node) {
     const Node& n = p->nodes.data[node];
     u32 decl = 0;
     u32 inst = 0;
-    if (!(s->options.warnings.words[2] & kThirdConversions) || n.first == 0 || n.last == 0 || n.first == n.last || !own_code(p, n.tok) || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count || body_operator_reversed(w->t, node)) return;
+    if (!(s->options.warnings.words[2] & (kThirdConversions | kThirdZeroNull)) || n.first == 0 || n.last == 0 || n.first == n.last || !own_code(p, n.tok) || !body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count || body_operator_reversed(w->t, node)) return;
     const QualType made = decl_type(s, decl, inst);
     const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
     const u32 right = unparenthesized(p, n.last);
@@ -4606,6 +4642,7 @@ void check_truth_values(BugWalk* w, u32 node) {
             break;
         }
         case NodeKind::Conditional:
+            check_zero_operands(w, node);
             // ("&a ?: b" gives the address itself.)
             if (w->s->p->nodes.data[n.first].next != n.last) check_truth(w, n.first);
             check_floating_truth(w, n.first); check_constant_beside_float(w, node); check_conditional_precedence(w, n);
@@ -5319,9 +5356,9 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         else check_listed(w, list, body_expr(w->t, node).type);
     }
     // ("C("x")".)
-    if (n.kind == NodeKind::Construct && n.first != 0 && ((s->options.warnings.words[1] & kMoreWritableStrings) || (s->options.warnings.words[2] & kThirdConversions)) && body_expr(w->t, node).category == kPrvalue) check_constructed_arguments(w, body_expr(w->t, node).type, node, p->nodes.data[n.first].next, false);
+    if (n.kind == NodeKind::Construct && n.first != 0 && ((s->options.warnings.words[1] & kMoreWritableStrings) || (s->options.warnings.words[2] & (kThirdConversions | kThirdZeroNull))) && body_expr(w->t, node).category == kPrvalue) check_constructed_arguments(w, body_expr(w->t, node).type, node, p->nodes.data[n.first].next, false);
     // (The same where the type is written as a name is, "C("x")".)
-    if (n.kind == NodeKind::Call && n.first != 0 && ((s->options.warnings.words[1] & kMoreWritableStrings) || (s->options.warnings.words[2] & kThirdConversions))) {
+    if (n.kind == NodeKind::Call && n.first != 0 && ((s->options.warnings.words[1] & kMoreWritableStrings) || (s->options.warnings.words[2] & (kThirdConversions | kThirdZeroNull)))) {
         u32 decl = 0;
         u32 inst = 0;
         const Expr made = body_expr(w->t, node);
@@ -5475,6 +5512,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
                 if (made.kind == TypeKind::Builtin && made.builtin == Builtin::Void) w->unread = unparenthesized(p, n.last);
             }
             check_cast_qualifiers(w, node);
+            check_zero_operands(w, node);
             break;
         case NodeKind::Unary: case NodeKind::Subscript:
             if (n.kind == NodeKind::Subscript) { check_array_index(w, node); check_operator_arguments(w, node); }
@@ -5492,11 +5530,13 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             check_bitwise_of_truths(w, n); check_constant_beside_float(w, node); check_int_beside_float(w, n); check_sign_of_operands(w, n, node); check_float_equal(w, n); check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n);
             check_binary_types(w, node);
+            check_zero_operands(w, node);
             check_null_dereference(w, n.first); check_null_dereference(w, n.last);
             break;
         case NodeKind::Assign:
             if (tok_is(s, n.tok, Tok::Equal) && value_type(w, n.first).kind == TypeKind::Builtin && value_type(w, n.first).builtin == Builtin::Bool) check_truth(w, n.last);
             if (tok_is(s, n.tok, Tok::Equal)) check_volatile_value(w, n.last);
+            check_zero_operands(w, node);
             check_arithmetic(w, n); check_self_assignment(w, n); check_self_move(w, n); check_self_assignment_of_class(w, n); check_changed_parameter(w, n.first, n.tok);
             check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last);
             check_constant_assigned(w, n);
@@ -5874,7 +5914,7 @@ void check_statement_mistakes(Sema* s, u32 decl) {
     if (t.in_template && d.name == kNameConstructor && !p->lang_c) check_scalar_member_initializers(&t, d.init);
     statements(&w, d.init, nullptr, false, 0);
     if (t.in_template && !p->lang_c) check_templated_captures(&t, d.init, 0);
-    if (t.in_template && !p->lang_c && ((s->options.warnings.words[1] & (kMoreConstantToFloat | kMoreConstantConversion | kMoreLiteralConversion | kMoreWritableStrings)) || (s->options.warnings.words[2] & kThirdConversions))) check_templated_locals(s, d.init, 0);
+    if (t.in_template && !p->lang_c && ((s->options.warnings.words[1] & (kMoreConstantToFloat | kMoreConstantConversion | kMoreLiteralConversion | kMoreWritableStrings)) || (s->options.warnings.words[2] & (kThirdConversions | kThirdZeroNull)))) check_templated_locals(s, d.init, 0);
     if ((s->options.warnings.words[0] & (kWarnStatementDefaults | kWarnStatementAll | kWarnReturnType | kWarnUnreachableCode | kWarnUnreachableJump | kWarnBitfieldEnum | kWarnShadow) || s->options.warnings.words[1] != 0 || (s->options.warnings.words[2] & kThirdWalked)) && !t.in_template && !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
         BugWalk bugs = {};
         bugs.s = s;
@@ -5933,7 +5973,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
         case NodeKind::Lambda: {
             // (A lambda's body is looked into for a division or shift that may be wrong, as an "if constexpr" is, or where
             // conversion warnings are on. Not a generic one's.)
-            if (n.last == 0 || w->t->body_inst == 0 || w->t->lambda_count >= kMaxLambdaDepth || (!(w->s->options.warnings.words[2] & kThirdConversions) && !may_be_wrong_arithmetic(w, n.last, 0))) return;
+            if (n.last == 0 || w->t->body_inst == 0 || w->t->lambda_count >= kMaxLambdaDepth || (!(w->s->options.warnings.words[2] & (kThirdConversions | kThirdZeroNull)) && !may_be_wrong_arithmetic(w, n.last, 0))) return;
             const u32 captures_end = skip_group(w->s, n.tok, p->toks.count);
             if (captures_end < p->toks.count && tok_is(w->s, captures_end, Tok::Less)) return;
             for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
@@ -6001,7 +6041,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
             check_listed_arguments(w, node);
             check_converted_arguments(w, node);
             // ("C(x)": a constructor's arguments.)
-            if (n.first != 0 && (w->s->options.warnings.words[2] & kThirdConversions)) {
+            if (n.first != 0 && (w->s->options.warnings.words[2] & (kThirdConversions | kThirdZeroNull))) {
                 u32 decl = 0;
                 u32 inst = 0;
                 const Expr made = body_expr(w->t, node);
@@ -6009,7 +6049,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
             }
             break;
         case NodeKind::Construct:
-            if (w->t->body_inst != 0 && n.first != 0 && (w->s->options.warnings.words[2] & kThirdConversions) && body_expr(w->t, node).category == kPrvalue) check_constructed_arguments(w, body_expr(w->t, node).type, node, p->nodes.data[n.first].next, false);
+            if (w->t->body_inst != 0 && n.first != 0 && (w->s->options.warnings.words[2] & (kThirdConversions | kThirdZeroNull)) && body_expr(w->t, node).category == kPrvalue) check_constructed_arguments(w, body_expr(w->t, node).type, node, p->nodes.data[n.first].next, false);
             break;
         default: break;
     }
@@ -6099,7 +6139,7 @@ void check_initializer_moves(Sema* s, u32 decl) {
             instance_walk(&w, d.init, 0);
         }
         // (And for a constant that its type does not hold.)
-        if (((s->options.warnings.words[1] & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat | kMoreWritableStrings)) || (s->options.warnings.words[2] & kThirdConversions)) && !decl_is_dependent(s, decl) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
+        if (((s->options.warnings.words[1] & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat | kMoreWritableStrings)) || (s->options.warnings.words[2] & (kThirdConversions | kThirdZeroNull))) && !decl_is_dependent(s, decl) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
             body_begin_variable(s, &t, decl);
             const QualType type = decl_type(s, decl, 0);
             if (type != 0 && !is_unresolved(s, type)) check_constant_conversion(&w, d.init, type);
@@ -6122,7 +6162,7 @@ void check_initializer_moves(Sema* s, u32 decl) {
         check_member_value(&w, decl, d.init);
     }
     // ("uint8 g = 300;" at namespace scope, and of a static member.)
-    if (d.kind == DeclKind::Var && ((s->options.warnings.words[1] & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat | kMoreWritableStrings)) || (s->options.warnings.words[2] & kThirdConversions)) && !decl_is_dependent(s, decl) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
+    if (d.kind == DeclKind::Var && ((s->options.warnings.words[1] & (kMoreConstantConversion | kMoreLiteralConversion | kMoreConstantToFloat | kMoreWritableStrings)) || (s->options.warnings.words[2] & (kThirdConversions | kThirdZeroNull))) && !decl_is_dependent(s, decl) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
         body_begin_variable(s, &t, decl);
         const QualType type = decl_type(s, decl, 0);
         const Node& given = p->nodes.data[d.init];

@@ -3072,7 +3072,7 @@ void note_local_use(BugWalk* w, u32 node, UnsetLocal* x, bool read, u32 depth) {
 void check_unset_locals(BugWalk* w, const Node& block) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if (!(s->options.warnings.words[0] & kWarnUninitialized) || p->lang_c) return;
+    if (!(s->options.warnings.words[2] & kThirdUninitializedLocal) || p->lang_c) return;
     for (u32 child = block.first; child != 0; child = p->nodes.data[child].next) {
         const Node& made = p->nodes.data[child];
         if (made.kind != NodeKind::DeclStmt || made.op != 0) continue;

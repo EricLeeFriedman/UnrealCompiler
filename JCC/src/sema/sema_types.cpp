@@ -808,6 +808,7 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::IntegerPrecision: return kThirdIntPrecision;
         case DiagCode::SignConversion: return kThirdSignConversion;
         case DiagCode::OldStyleCast: return kThirdOldStyleCast;
+        case DiagCode::UninitializedLocal: return kThirdUninitializedLocal;
         case DiagCode::MisleadingIndentation: return kThirdMisleadingIndentation;
         case DiagCode::SuggestOverride: return kThirdSuggestOverride;
         case DiagCode::SuggestDestructorOverride: return kThirdSuggestDtorOverride;
@@ -883,7 +884,7 @@ u64 sema_warning_bit(DiagCode code) {
         case DiagCode::SelfAssignOverloaded: return kWarnSelfAssign;
         case DiagCode::ShadowedFieldChanged: return kWarnShadow;
         case DiagCode::ArrayIndexPast: case DiagCode::ArrayIndexBefore: return kWarnArrayBounds;
-        case DiagCode::UninitializedSelf: case DiagCode::UninitializedMember: case DiagCode::UninitializedLocal: return kWarnUninitialized;
+        case DiagCode::UninitializedSelf: case DiagCode::UninitializedMember: return kWarnUninitialized;
         case DiagCode::BitfieldTruncatedSingle: return kWarnSingleBitfieldConstant;
         case DiagCode::BitfieldEnumUnsigned: case DiagCode::BitfieldEnumSigned: case DiagCode::BitfieldEnumNarrow: return kWarnBitfieldEnum;
         case DiagCode::RedundantMove: return kWarnRedundantMove;

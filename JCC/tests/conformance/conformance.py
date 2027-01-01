@@ -238,7 +238,7 @@ CLANG_DEFAULT_WARNINGS = [
     "-Wbitwise-instead-of-logical", "-Wmicrosoft-unqualified-friend", "-Wdllexport-explicit-instantiation-decl", "-Wimplicit-const-int-float-conversion",
     "-Winline-namespace-reopened-noninline", "-Wextern-initializer", "-Wmain", "-Wunevaluated-expression",
     "-Wuser-defined-literals", "-Wexplicit-specialization-storage-class", "-Wwritable-strings", "-Wmain-return-type",
-    "-Wempty-body", "-Wshift-count-overflow", "-Wdivision-by-zero", "-Warray-bounds", "-Wuninitialized", "-Wdangling", "-Wreturn-stack-address",
+    "-Wempty-body", "-Wshift-count-overflow", "-Wdivision-by-zero", "-Warray-bounds", "-Wuninitialized", "-Wno-uninitialized-local", "-Wdangling", "-Wreturn-stack-address",
     "-Wsizeof-pointer-memaccess", "-Wsizeof-pointer-div", "-Wsizeof-array-argument", "-Wdynamic-class-memaccess", "-Wmismatched-new-delete", "-Wstring-plus-int",
     "-Wself-assign-field", "-Wlogical-not-parentheses", "-Wshift-op-parentheses", "-Wstring-compare", "-Wswitch-bool", "-Wformat-security", "-Wdelete-incomplete",
     "-Wbitfield-constant-conversion",

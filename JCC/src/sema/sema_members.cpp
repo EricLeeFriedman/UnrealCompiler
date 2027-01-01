@@ -1206,7 +1206,10 @@ static void check_defined_again(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Function) {
         // ("auto operator<=>(const A&) const = default;" with no <compare>: there is no category for it to return.)
         const DeclSyntax* fx = d.name == kNameOperatorTok + static_cast<u32>(Tok::Spaceship) ? syntax_or_null(s, decl) : nullptr;
-        if (fx != nullptr && (fx->extra & kSyntaxDefaulted) && fx->spec_first < s->p->toks.count && has_specifier(s, decl, Kw::auto_) && std_ordering(s, str_lit("strong_ordering")) == 0) {
+        // (A template's is made, and says so, only when it is used. A deleted one, as of a class with a reference, returns none.)
+        if (fx != nullptr && (fx->extra & kSyntaxDefaulted) && !(d.flags & kDeclTemplated) && !(home.flags & kScopeTemplated) &&
+            fx->spec_first < s->p->toks.count && has_specifier(s, decl, Kw::auto_) && std_ordering(s, str_lit("strong_ordering")) == 0 &&
+            comparison_deleted(s, decl, 0, false) != Answer::Yes) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NeedsCompareHeader);
         }
         if (!(d.flags & kDeclFriend)) check_default_argument_again(s, decl);

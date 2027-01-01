@@ -1642,6 +1642,11 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
             fail(p, "an enumeration cannot be declared ahead by a qualified name");  // (and read on)
         }
         ds->type_decl = found != 0 ? found : n.decl;
+        // ("typedef int E; enum E a;": "enum" names an enumeration by its own name only.)
+        const u32 named_by = found != 0 ? found : n.decl;
+        if (!at(p, Tok::Semi) && !qualified && !p->lang_c && p->tentative == 0 && named_by != 0 && p->decls.data[named_by].kind == DeclKind::Typedef && tag_behind(p, n.name, true) == 0) {
+            fail(p, "a type alias cannot be named with 'enum'");  // (and read on)
+        }
         bool declares = at(p, Tok::Semi) ? !qualified : (found == 0 && !qualified && n.kind == NameKind::Unknown);
         // ("enum S e;" of a class.)
         if (!declares && found == 0 && p->tentative == 0 && !p->lang_c && n.decl != 0 && (p->decls.data[n.decl].kind == DeclKind::Class || p->decls.data[n.decl].kind == DeclKind::ClassTemplate)) {
@@ -4048,6 +4053,7 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                 }
                 if (ok && !ds.has_type) ok = fail(p, "expected a template parameter");
                 if (!ok) break;
+                if (ds.is_typedef && p->tentative == 0 && !p->lang_c) fail(p, "a template parameter cannot be declared 'typedef'");  // (and read on)
                 Declarator d = {};
                 ok = parse_declarator(p, &d, 0);
                 if (!ok) break;

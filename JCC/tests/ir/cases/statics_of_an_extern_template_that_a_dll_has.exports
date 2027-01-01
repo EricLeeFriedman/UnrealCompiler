@@ -1,0 +1,8 @@
+template <class T> struct S {
+    static int id;
+    static inline int in = 6;
+    static constexpr int fixed = 4;
+};
+template <class T> int S<T>::id = 5;
+template struct S<char>;
+int* kept() { return &S<char>::in; }

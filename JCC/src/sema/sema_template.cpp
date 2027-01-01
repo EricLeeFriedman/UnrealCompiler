@@ -10090,21 +10090,21 @@ u32 sema_instantiated_here(Sema* s, u32 inst) {
     return 0;
 }
 
-bool sema_instantiated_extern(Sema* s, u32 inst) {
+u32 sema_instantiated_extern(Sema* s, u32 inst) {
     const Parser* p = s->p;
-    if (inst == 0) return false;
+    if (inst == 0) return 0;
     if (!s->extern_instances_built) {
         s->extern_instances_built = true;
         for (u32 x : noted_decls(s)) {
             const Decl& d = p->decls.data[x];
             if (d.kind != DeclKind::Class || !(d.reserved & kClassInstantiation) || !declared_extern(s, x)) continue;
-            if (u32 made = specialization_inst(s, x)) s->extern_instances.push(made);
+            if (u32 made = specialization_inst(s, x)) s->extern_instances.push(Entity{x, made});
         }
     }
     for (u32 i = 0; i < s->extern_instances.count; ++i) {
-        if (s->extern_instances.data[i] == inst) return true;
+        if (s->extern_instances.data[i].inst == inst) return s->extern_instances.data[i].decl;
     }
-    return false;
+    return 0;
 }
 
 bool sema_body_made_elsewhere(Sema* s, u32 decl, u32 inst) {
@@ -10112,7 +10112,7 @@ bool sema_body_made_elsewhere(Sema* s, u32 decl, u32 inst) {
     const Decl& d = p->decls.data[decl];
     if (inst == 0 || d.kind != DeclKind::Function || (d.flags & kDeclSpecialization) || d.parent == 0 || p->decls.data[d.parent].kind == DeclKind::FunctionTemplate) return false;
     const Scope& home = p->scopes.data[d.scope];
-    if (home.owner != s->insts.data[inst].pattern || d.parent == home.owner || !sema_instantiated_extern(s, inst) || sema_instantiated_here(s, inst) != 0) return false;
+    if (home.owner != s->insts.data[inst].pattern || d.parent == home.owner || sema_instantiated_extern(s, inst) == 0 || sema_instantiated_here(s, inst) != 0) return false;
     u32 all[16] = {};  // plain-data-ok: a function's redeclarations
     const u32 count = sema_redeclarations(s, decl, all, 16);
     for (u32 i = 0; i < count; ++i) {

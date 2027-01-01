@@ -4790,7 +4790,7 @@ bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
         const Decl& dd = s->p->decls.data[definition];
         const Scope& home = home_scope(s->p, definition);
         if (here == 0 && dd.kind == DeclKind::Function && home.owner == s->insts.data[inst].pattern && dd.parent != home.owner &&
-            !(dd.flags & kDeclSpecialization) && !declared_inline(s, definition) && !has_specifier(s, definition, Kw::constexpr_) && sema_instantiated_extern(s, inst)) {
+            !(dd.flags & kDeclSpecialization) && !declared_inline(s, definition) && !has_specifier(s, definition, Kw::constexpr_) && sema_instantiated_extern(s, inst) != 0) {
             return false;
         }
     }
@@ -8155,6 +8155,17 @@ u32 reference_target(Sema* s, u32 ref) {
 // Whether `decl` is declared "__declspec(dllimport)", or is a member of a class that is: what it
 // names is in another module's DLL.
 bool is_imported(Sema* s, u32 decl) { return sema_declspec(s, decl, str_lit("dllimport")); }
+// Whether static member `var` of instance `inst` is a DLL's: declared so, or the class's own member where an explicit instantiation
+// or an "extern template" imports the class, "template class __declspec(dllimport) time_put<char>;" in MSVC's <xloctime>. A copy
+// here would be another object than the DLL's, as a facet's "locale::id id".
+static bool variable_is_imported(Sema* s, u32 var, u32 inst) {
+    if (is_imported(s, var)) return true;
+    const Decl& d = s->p->decls.data[var];
+    if (inst == 0 || d.scope == 0 || s->p->scopes.data[d.scope].kind != ScopeKind::Class || s->p->scopes.data[d.scope].owner != s->insts.data[inst].pattern) return false;
+    const u32 here = sema_instantiated_here(s, inst);
+    const u32 declared = here != 0 ? here : sema_instantiated_extern(s, inst);
+    return declared != 0 && class_has_declspec(s, declared, str_lit("dllimport")) && !has_specifier(s, var, Kw::constexpr_);
+}
 
 // Whether the address of the function `fn` is read when the program starts, from the import table: another
 // DLL's in C++. (In C an initializer is constants, so it is the address of the import library's own function,
@@ -35373,6 +35384,12 @@ i32 lambda_info(Emit* e, u32 lambda) {
         fail(e, "a lambda whose size was told otherwise from its captures");
         return -1;
     }
+    bool ends_empty = false;
+    for (u32 i = 0; i < info.capture_count; ++i) {
+        const Capture& c = m->captures.data[info.first_capture + i];
+        if (!c.by_ref) capture_ends_empty(s, c.type, &ends_empty);
+    }
+    if (ends_empty) s->closure_ends_empty.put(closure_key(lambda, info.inst, info.bind), 1);
     // (Known to semantic analysis now: a class with a member of the closure's type is laid out.)
     s->closure_sizes.put(closure_key(lambda, info.inst, info.bind),
                          u64{info.size} | (u64{info.align} << 32) | (u64{required} << kClosureRequiredShift) | (info.has_objects ? kClosureHasObjects : 0) | (info.ends_objects ? kClosureEndsObjects : 0) |
@@ -38840,7 +38857,7 @@ static Str bound_reference(Emit* e, u32 var, u32 inst) {
 static Str instance_member_text(Emit* e, u32 var, u32 inst) {
     Sema* s = e->s;
     const QualType type = decl_type(s, var, inst);
-    if (type == 0 || is_unresolved(s, type) || is_reference(s, type) || is_imported(s, var) || static_member_specialized(s, var, inst) || s->p->decls.data[var].init == 0) return Str{};
+    if (type == 0 || is_unresolved(s, type) || is_reference(s, type) || variable_is_imported(s, var, inst) || static_member_specialized(s, var, inst) || s->p->decls.data[var].init == 0) return Str{};
     if (!made_at_start(e, var, inst, type)) return Str{};
     const Str name = mangled(e, var, inst);
     return name.len != 0 ? quoted_global(e, name) : Str{};
@@ -38854,7 +38871,7 @@ static Str static_member_address(Emit* e, u32 node) {
     if (e->why != nullptr || !static_member_named(e, node, &member, &inst) || member == 0) return Str{};
     if (p->decls.data[member].kind != DeclKind::Var || p->scopes.data[p->decls.data[member].scope].kind != ScopeKind::Class) return Str{};
     if (inst == 0) return variable_address_text(e, member);
-    if (is_imported(s, member) || has_specifier(s, member_declaration(s, member, 0), Kw::thread_local_)) return Str{};
+    if (variable_is_imported(s, member, inst) || has_specifier(s, member_declaration(s, member, 0), Kw::thread_local_)) return Str{};
     const QualType type = decl_type(s, member, inst);
     if (type == 0 || is_unresolved(s, type)) return Str{};
     const u64 written = arena_pos(e->out);
@@ -41467,7 +41484,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     // static locale::id id;" of numpunct<char>, even where it is explicitly instantiated: the
     // DLL has the one object, and a copy here would give the facet another id than the DLL's.)
     // (Nor one given its value in a class that does, "static inline int N = 1;".)
-    if (!explicit_member && p->scopes.data[d.scope].kind == ScopeKind::Class && is_imported(s, var)) return;
+    if (!explicit_member && p->scopes.data[d.scope].kind == ScopeKind::Class && variable_is_imported(s, var, inst)) return;
     bool is_inline = (inst != 0 && !explicit_member) || has_specifier(s, var, Kw::inline_);
     const char* shared_linkage = !specialized ? "linkonce_odr dso_local " : sema_declspec(s, var, str_lit("dllexport")) ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
     // (And a static member of an instance this translation unit instantiates explicitly.)
@@ -41960,7 +41977,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             if (used != nullptr && *used != 0 && str_eq(m->used.data[*used - 1].name, target)) {
                 // (Or to a thread_local variable: the starting thread's.)
                 const u32 named = m->used.data[*used - 1].decl;
-                computed = is_imported(s, named) || has_specifier(s, member_declaration(s, named, 0), Kw::thread_local_);
+                computed = variable_is_imported(s, named, m->used.data[*used - 1].inst) || has_specifier(s, member_declaration(s, named, 0), Kw::thread_local_);
             }
         }
         if (e->why == nullptr && temporary.len == 0 && !computed && bound.len > 1 && (bound_constant || bound.data[0] == '@') && arena_pos(m->out) == e->slots_at && e->slot_count == 0 && e->temp_count == 0) {
@@ -46967,7 +46984,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         u64 member_bits = 0;
         // (Not one of an imported class: that is the DLL's.)
         // (Nor one the program specializes and does not define here.)
-        const bool own_member = used.decl != 0 && !var_template && !is_imported(s, used.decl) &&
+        const bool own_member = used.decl != 0 && !var_template && !variable_is_imported(s, used.decl, used.inst) &&
                                 !(used.inst != 0 && s->p->scopes.data[s->p->decls.data[used.decl].scope].kind == ScopeKind::Class && static_member_specialized(s, used.decl, used.inst));
         bool inline_member = own_member && inline_member_value(s, used.decl, used.inst, &member_bits);
         inline_member = inline_member || (own_member && inline_zero_array_member(s, used.decl, used.inst));
@@ -47037,7 +47054,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         // that is not plain bytes (an object with a constructor) is named as a byte.
         // (One in another module's DLL is reached through the address the loader fills in.)
         // (A thread_local one is each thread's: "static thread_local T* ThreadSingleton;".)
-        putf(out, "@\"%.*s\" = external %s %sglobal ", S(used.name), is_imported(s, used.decl) ? "dllimport" : "dso_local",
+        putf(out, "@\"%.*s\" = external %s %sglobal ", S(used.name), variable_is_imported(s, used.decl, used.inst) ? "dllimport" : "dso_local",
              has_specifier(s, used.decl, Kw::thread_local_) ? "thread_local " : "");
         u64 type_at = arena_pos(out);
         u32 align = 1;

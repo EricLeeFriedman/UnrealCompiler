@@ -1,0 +1,14 @@
+// "constexpr auto t = f<P + 1>();" of a recursive "auto f()", then "if constexpr" on "decltype(t)": the local of each instance is its own.
+template <class A, class B> struct is_same { constexpr operator bool() const { return false; } };
+template <class A> struct is_same<A, A> { constexpr operator bool() const { return true; } };
+struct U {};
+template <int A> struct T { int v = A; };
+template <int P> constexpr auto fs() {
+  if constexpr (P == 4) {
+    return T<P>();
+  } else {
+    constexpr auto t = fs<P + 1>();
+    if constexpr (is_same<decltype(t), U>()) return t; else return T<t.v + 10>();
+  }
+}
+int run() { constexpr auto c = fs<0>(); return c.v; }

@@ -1,0 +1,11 @@
+// "extern template struct __declspec(dllimport) S<char>;": the DLL has the static members of S<char>, an inline one too, and their
+// addresses are read when the program starts. S<int> is this module's own.
+template <class T> struct S {
+    static int id;
+    static inline int in = 6;
+    static constexpr int fixed = 4;
+};
+template <class T> int S<T>::id = 1;
+extern template struct __declspec(dllimport) S<char>;
+int* address = &S<char>::id;
+int run() { return *address * 10 + S<int>::id + S<char>::in + S<char>::fixed; }

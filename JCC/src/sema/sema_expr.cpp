@@ -16467,7 +16467,7 @@ static void report_converted_by_deleted(Typer* t, u32 tok, const Expr& value, Qu
     const Type object = canonical_type(s, held);
     const Type from = canonical_type(s, value.type);
     // (A template's constructor is not reported: see report_deleted_constructor.)
-    if (object.kind != TypeKind::Record || object.d != 0 || from.kind == TypeKind::Array || from.kind == TypeKind::Function) return;
+    if (object.kind != TypeKind::Record || object.d != 0 || from.kind == TypeKind::Function) return;
     bool derived = false;
     Why why = Why::None;
     if (from.kind == TypeKind::Record && (tag_key(s, from.a) == tag_key(s, object.a) || !is_base_of(s, Entity{object.a, object.d}, Entity{from.a, from.d}, &derived, &why, 0) || derived)) return;
@@ -21592,6 +21592,7 @@ static void named_decls_fill(Sema* s, Arena* arena, Slice<u32> checked, NamedDec
 
 // "int A::f() {...}" or "int N::x = 1;" where the class or namespace declares nothing of that name, or, of a class that
 // is no template's, functions that all take other parameters.
+static bool variable_types_conflict(const Sema* s, QualType a, QualType b, bool lang_c, u32 depth);
 static void check_defined_member(Sema* s, Arena* arena, u32 decl, Slice<u32> checked, NamedDecls* named) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -21647,6 +21648,19 @@ static void check_defined_member(Sema* s, Arena* arena, u32 decl, Slice<u32> che
         found = !compared || o.kind != DeclKind::Function || !signatures_differ(s, type, decl_type(s, other, 0));
     }
     if (!found) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefinesNoMember);
+    // ("extern const FName V;" of a namespace, defined as "FName N::V;": one variable has one type.)
+    if (!found || d.kind != DeclKind::Var || type == 0 || is_unresolved(s, type)) return;
+    const u32* same = p->names.find((u64{d.scope} << 32) | d.name);
+    for (u32 other = same != nullptr ? *same : 0, steps = 0; other != 0 && steps < 256; other = p->decls.data[other].prev_named, ++steps) {
+        const Decl& o = p->decls.data[other];
+        if (other == decl || o.scope != d.scope || o.kind != DeclKind::Var || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclFriend)) || declarator_is_qualified(s, o)) continue;
+        const QualType declared = decl_type(s, other, 0);
+        if (declared == 0 || is_unresolved(s, declared)) continue;
+        // (A "constexpr" one is const without saying it, on either side.)
+        const bool said_constexpr = has_specifier(s, decl, Kw::constexpr_) || has_specifier(s, other, Kw::constexpr_);
+        if (!said_constexpr && variable_types_conflict(s, type, declared, false, 0)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableConflicting);
+        return;
+    }
 }
 
 // Whether "noexcept" or "throw" stands after the declarator whose name is at `tok`, before the declaration ends.

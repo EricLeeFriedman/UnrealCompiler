@@ -1927,8 +1927,14 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 p->node = 0;
                 // ("s[]" gives no argument to an "operator[]" before C++23, which first lets it take none.)
                 if (at(p, Tok::RSquare) && !p->cxx23 && !p->lang_c && p->tentative == 0) fail(p, "expected an expression between '[' and ']'");  // (and read on)
-                bool ok = at(p, Tok::RSquare) || parse_expression_list(p, Tok::RSquare);
-                if (ok && p->toks.data[p->pos - 1].kind != Tok::RSquare) ok = expect(p, Tok::RSquare, "expected ']'");
+                // (Before C++23 a comma there is the operator, "c[1, 2]": one argument.)
+                bool ok = true;
+                if (p->cxx23 || at(p, Tok::RSquare) || at(p, Tok::LBrace)) {
+                    ok = at(p, Tok::RSquare) || parse_expression_list(p, Tok::RSquare);
+                    if (ok && p->toks.data[p->pos - 1].kind != Tok::RSquare) ok = expect(p, Tok::RSquare, "expected ']'");
+                } else {
+                    ok = parse_expression(p) && expect(p, Tok::RSquare, "expected ']'");
+                }
                 nest_end(p, saved);
                 if (!ok) return false;
                 node_add(p, made, p->node);

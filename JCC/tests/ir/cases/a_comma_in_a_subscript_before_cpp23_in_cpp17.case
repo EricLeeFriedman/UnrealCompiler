@@ -1,0 +1,22 @@
+// Before C++23 "c[1, 2]" is one argument, the comma operator's: a class's operator[] and an array alike. A braced
+// list is an argument too, "c[{1, 2}]".
+struct C {
+    int operator[](int i) { return i * 10; }
+};
+struct P {
+    int a, b;
+};
+struct Q {
+    int operator[](P p) { return p.a * 100 + p.b; }
+};
+static int arr[3] = {1, 2, 3};
+static int seen = 0;
+static int note(int v) {
+    seen = seen * 10 + v;
+    return v;
+}
+int run() {
+    C c;
+    Q q;
+    return c[0, 1] + arr[note(0), note(2)] + q[{1, 2}] + seen;
+}

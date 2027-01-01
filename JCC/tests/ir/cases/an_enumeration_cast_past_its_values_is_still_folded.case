@@ -1,0 +1,11 @@
+// A cast past the values of an enumeration with no type written is no constant expression, but is folded all the same, as clang
+// folds it: globals and statics made with one are constants, not set at program start.
+enum E { A = 1, B = 4 };
+E f = (E)100; const E g = (E)-1; extern const E h; const E h = E(200); int w = (E)100 + 1;
+E operator|(E a, E b);
+struct S { E e; int k; }; S s = {(E)77, 2}; S arr[2] = {{(E)9, 1}, {A, 2}};
+static E st = static_cast<E>(99); E* p = &st;
+int fn() { static E q = (E)50; static const E r = (E)51; return q + r + *p; }
+constexpr E inv(E a) { return E(~int(a)); } E v = inv(A); const E cv = inv(B); const E* pcv = &cv;
+enum Flags { None }; Flags fl = Flags(0x80);
+int run() { return w + s.e * 3 + arr[0].e * 5 + fn() * 7 + v + fl + *pcv + f + g + h; }

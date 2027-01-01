@@ -45168,7 +45168,9 @@ static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note,
         !report_ambiguous_conversion(t, first_token(p, note.node, 0), stated_value, type_builtin(s, Builtin::Bool), true))
         report_no_condition(t, first_token(p, note.node, 0), stated_value, false);
     bool had = false;
-    if (!p->lang_c && (never_constant_node(s, note.node, t->env, 0, &had) || reads_runtime_object(s, note.node, t->env))) {
+    // (A cast past an enumeration's values is folded here, as clang folds it.)
+    const u8 no = p->lang_c ? u8{0} : never_constant_node(s, note.node, t->env, 0, &had);
+    if (!p->lang_c && ((no != 0 && no != kNeverEnum) || reads_runtime_object(s, note.node, t->env))) {
         sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
         return;
     }
@@ -46300,6 +46302,7 @@ static void check_constant_operands(Sema* s, u32 decl) {
         if (d.init == 0 || decl_is_dependent(s, decl)) return;
         bool scoped = d.parent != 0 && (p->decls.data[d.parent].flags & kDeclScoped);
         u8 found = never_constant_node(s, d.init, Env{0, decl});
+        if (found == kNeverEnum) found = 0;
         if (found == 0 && scoped && reads_runtime_object(s, d.init, Env{0, decl})) found = kNeverConstant;
         if (found == kNeverConstant || (found != 0 && (scoped || enum_type_written(s, d.parent)))) sema_report(s, first_token(p, d.init, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
         else if (found == 0) check_enumerator_type(s, decl);
@@ -46307,7 +46310,8 @@ static void check_constant_operands(Sema* s, u32 decl) {
     }
     if (d.kind == DeclKind::Field) {
         const DeclSyntax* sx = syntax_or_null(s, decl);
-        if (sx != nullptr && sx->extra != 0 && !decl_is_dependent(s, decl) && never_constant_node(s, sx->extra, Env{0, decl})) {
+        const u8 width_never = sx != nullptr && sx->extra != 0 && !decl_is_dependent(s, decl) ? never_constant_node(s, sx->extra, Env{0, decl}) : u8{0};
+        if (width_never != 0 && width_never != kNeverEnum) {
             sema_report(s, first_token(p, sx->extra, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
         }
     }

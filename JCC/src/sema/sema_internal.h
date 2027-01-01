@@ -633,6 +633,8 @@ bool floating_type(const Sema* s, QualType t);
 // overflow or a shift too far, which Microsoft's mode folds in an unscoped enumeration.
 constexpr u8 kNeverConstant = 1;
 constexpr u8 kNeverArithmetic = 2;
+// (A number cast past an enumeration's values: folded, as clang folds it, and refused where a constant expression is required.)
+constexpr u8 kNeverEnum = 3;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
 bool value_refused(Sema* s, u32 node, Env env, QualType want, u32 depth);  // whether an expression a template asks the value of certainly has none

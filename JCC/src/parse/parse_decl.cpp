@@ -3578,9 +3578,7 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                         break;
                     }
                     bump(p);
-                    // ("typename X" of a name alone: one is written before a qualified name only. And read on.)
-                    if (p->tentative == 0 && !p->lang_c && at_ident(p) && peek(p).kind != Tok::ColonColon && peek(p).kind != Tok::Less && peek(p).kind != Tok::Ellipsis)
-                        fail(p, "expected a qualified name after 'typename'");
+                    const bool alone = p->tentative == 0 && !p->lang_c && at_ident(p) && peek(p).kind != Tok::ColonColon && peek(p).kind != Tok::Less && peek(p).kind != Tok::Ellipsis;
                     NameInfo n = {};
                     ok = parse_name(p, &n, kNameWantType);
                     if (!ok) break;
@@ -3588,6 +3586,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     if (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate) {
                         ds->type_decl = n.decl;
                     } else {
+                        // ("typename x" of a name alone that is no type here. Of a type, "typename T a", clang-cl takes it, as cl.exe does. And read on.)
+                        if (alone) fail(p, "expected a qualified name after 'typename'");
                         ds->is_dependent = true;
                     }
                     continue;

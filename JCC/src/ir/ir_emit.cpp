@@ -1582,7 +1582,7 @@ bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth) {
     return true;
 }
 
-bool copy_trivial(Sema* s, QualType type, u32 depth);
+bool copy_trivial(Sema* s, QualType type, u32 depth, u32 holder = 0, u32* how = nullptr);
 
 // The name of "operator=".
 static constexpr u32 kAssigns = kNameOperatorTok + static_cast<u32>(Tok::Equal);
@@ -1666,23 +1666,47 @@ static bool holds_what_templates_copy(Sema* s, QualType type) {
 // "= default" in the class, or the implicit one, which a move constructor or move assignment
 // of its own deletes; with no virtual function or base, and the same of each base and member.
 // (A destructor does not count: a class of 8 bytes or less with one goes in a register too.)
-bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
+// `holder`: the class of which it is a member, or a base with `as_base`, 0 for none. Bits are set in `*how` of how it is copied from an object
+// that is not const: kCopyOfPlainOnly, by "C(C&) = default;" and no const one is taken, so what holds it is given a copy constructor that takes
+// none either; kCopyOfPlainWritten, by a "C(C&)" or a constructor template that is not trivial; and kCopyOfConstWritten, where it is a const
+// one that is not copied trivially, beside "C(C&) = default;".
+constexpr u32 kCopyOfPlainOnly = 1;
+constexpr u32 kCopyOfPlainWritten = 2;
+constexpr u32 kCopyOfConstWritten = 4;
+bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth, u32 holder = 0, bool as_base = false, u32* how = nullptr) {
     const Parser* p = s->p;
     if (depth > kClassDepth || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || layout->vbase_count != 0) return false;
     const RecordLayout copy = *layout;
     QualType self = type_record(s, tag_key(s, copy.name_decl != 0 ? copy.name_decl : copy.decl), copy.inst);
     bool copy_declared = false;
-    bool copy_defaulted = false;
+    bool const_defaulted = false;
+    bool plain_defaulted = false;
     bool copy_takes_const = false;
     bool move_declared = false;
+    u32 parts = 0;  // `how` of its bases and members
+    bool copy_takes_plain = false;
+    bool copy_hidden = false;  // no copy constructor of it is one that what holds it may see
+    bool copy_open = false;
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::Field) {
             QualType member = decl_type(s, child, copy.inst);
-            if (!copy_trivial(s, member, depth + 1)) return false;
+            u32 part = 0;
+            if (!copy_trivial(s, member, depth + 1, copy.decl, &part)) return false;
+            QualType held = canonical(s, member);
+            u32 quals = qt_quals(held);
+            while (type_of(s, held).kind == TypeKind::Array) {
+                held = canonical(s, type_of(s, held).a);
+                quals |= qt_quals(held);
+            }
+            // (A volatile object of a class is taken by no copy constructor that is trivial.)
+            if (type_of(s, held).kind == TypeKind::Record && ((quals & kQualVolatile) || ((part & kCopyOfPlainOnly) && (quals & kQualConst))))
+                return false;
+            parts |= part;
             // (A mutable member is copied from an object that is not const: by a constructor template
             // that takes it as it is, not by the copy constructor.)
             if (member != 0 && !is_unresolved(s, member) && has_specifier(s, child, Kw::mutable_)) {
+                if (part & kCopyOfPlainWritten) return false;
                 const Type mc = canonical_type(s, member);
                 Why inner_why = Why::None;
                 const RecordLayout* inner = mc.kind == TypeKind::Record ? sema_type_layout(s, member, &inner_why) : nullptr;
@@ -1696,7 +1720,8 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
         QualType ft = decl_type(s, child, copy.inst);
         if (ft == 0 || is_unresolved(s, ft)) return false;
         const Type fc = canonical_type(s, ft);
-        if (fc.kind != TypeKind::Function || fc.c != 1) continue;
+        // ("C(const C&, int = 0)" is a copy constructor too.)
+        if (fc.kind != TypeKind::Function || fc.c == 0 || (fc.c != 1 && needed_params(p, child) > 1)) continue;
         const Type taken = canonical_type(s, s->type_lists.data[fc.b]);
         if ((taken.kind != TypeKind::LValueRef && taken.kind != TypeKind::RValueRef) || (canonical(s, taken.a) & ~kQualMask) != (canonical(s, self) & ~kQualMask)) continue;
         if (taken.kind == TypeKind::RValueRef) {
@@ -1705,46 +1730,72 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
         }
         if (!constructor) continue;
         copy_declared = true;
-        if (qt_quals(canonical(s, taken.a)) & kQualConst) copy_takes_const = true;
+        // (One whose requires-clause does not hold, or that a stricter one beats, is not eligible: the class is not given one either.)
+        const int holds = has_trailing_requires(s, child) ? trailing_clause_holds(s, child, copy.inst) : 1;
+        if (holds == 0 || constructor_beaten(s, child, canonical_type(s, ft), copy.inst)) continue;
+        // (What holds one copies it as a const object, by one that takes that where there is any.)
+        const u32 access = d.reserved & kDeclAccessMask;
+        const bool hidden = access == kDeclPrivate || (access == kDeclProtected && !as_base);
+        const bool takes_const = (qt_quals(canonical(s, taken.a)) & kQualConst) != 0;
+        if (takes_const) {
+            if (!copy_takes_const) copy_hidden = copy_open = false;
+            copy_takes_const = true;
+            (hidden ? copy_hidden : copy_open) = true;
+        } else if (!copy_takes_const) {
+            (hidden ? copy_hidden : copy_open) = true;
+        }
         const DeclSyntax* sx = syntax_or_null(s, child);
-        if (sx != nullptr && (sx->extra & kSyntaxDefaulted) && !(sx->extra & kSyntaxDeleted)) copy_defaulted = true;
+        const bool defaulted = sx != nullptr && (sx->extra & kSyntaxDefaulted) && !(sx->extra & kSyntaxDeleted);
+        copy_takes_plain = copy_takes_plain || !takes_const;
+        (takes_const ? const_defaulted : plain_defaulted) |= defaulted;
     }
-    if (copy_declared ? !copy_defaulted : move_declared) return false;
-    // (Of a base or a member, copied from a const object: the copy constructors that are declared all take a
-    // non-const reference, so there is none to use, and the copy of what holds it is deleted.)
-    if (depth > 0 && copy_declared && !copy_takes_const) return false;
+    if (copy_declared ? !const_defaulted && !plain_defaulted : move_declared) return false;
+    // (Nor one that is private, unless the class that holds it, `holder`, is a friend: "class R { R(const R&) = default; };".)
+    if (holder != 0 && copy_hidden && !copy_open && !class_may_use(s, Entity{tag_key(s, copy.decl), copy.inst}, holder)) return false;
     for (u32 i = 0; i < copy.field_count; ++i) {
         // An unnamed struct or union that is a member: its own members.
         u32 field = s->field_decls.data[copy.first_field + i];
         if (p->decls.data[field].kind != DeclKind::Class) continue;
         Why why = Why::None;
         const RecordLayout* inner = layout_of(s, field, copy.inst, &why);
-        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1)) return false;
+        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1, 0, false, &parts)) return false;
     }
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         if (base.decl == 0) {
-            if (!copy_trivial(s, base.inst, depth + 1)) return false;
+            if (!copy_trivial(s, base.inst, depth + 1, copy.decl, &parts)) return false;
             continue;
         }
         const RecordLayout* inner = layout_of_base(s, base);
-        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1)) return false;
+        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1, copy.decl, true, &parts)) return false;
     }
+    // (It is copied as its parts are: "C(const C&) = default;" of parts that are copied only from one that is not const is deleted.)
+    if (!copy_declared) {
+        copy_takes_plain = plain_defaulted = (parts & kCopyOfPlainOnly) != 0;
+        copy_takes_const = const_defaulted = !copy_takes_plain;
+    }
+    const bool const_trivial = const_defaulted && !(parts & (kCopyOfPlainOnly | kCopyOfConstWritten));
+    const bool plain_trivial = plain_defaulted && !(parts & kCopyOfPlainWritten);
+    if (!const_trivial && !plain_trivial) return false;
+    if (how == nullptr) return true;
+    if (!copy_takes_const) *how |= kCopyOfPlainOnly;
+    if (copy_takes_const && !const_trivial) *how |= kCopyOfConstWritten;
+    if (copy_takes_plain ? !plain_trivial : has_forwarding_constructor_template(s, &copy)) *how |= kCopyOfPlainWritten;
     return true;
 }
 
 // The same of a member's type: a number, a pointer or a reference to an object is copied
 // trivially; a reference to something about to end deletes the copy.
-bool copy_trivial(Sema* s, QualType type, u32 depth) {
+bool copy_trivial(Sema* s, QualType type, u32 depth, u32 holder, u32* how) {
     if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
     const Type c = canonical_type(s, type);
-    if (c.kind == TypeKind::Array) return copy_trivial(s, c.a, depth + 1);
+    if (c.kind == TypeKind::Array) return copy_trivial(s, c.a, depth + 1, holder, how);
     if (c.kind == TypeKind::RValueRef) return false;
     if (c.kind == TypeKind::Closure) return bytes_type(s, type, depth + 1);
     if (c.kind != TypeKind::Record) return true;
     Why why = Why::None;
     const RecordLayout* layout = sema_type_layout(s, type, &why);
-    return layout != nullptr && copy_trivial_class(s, layout, depth + 1);
+    return layout != nullptr && copy_trivial_class(s, layout, depth + 1, holder, false, how);
 }
 
 static bool class_ends_with_destructor(Sema* s, const RecordLayout copy, u32 depth, bool* sure);
@@ -7415,6 +7466,10 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
                     case 'b': value = 8; break;
                     case 'f': value = 12; break;
                     case 'v': value = 11; break;
+                    case 'e':
+                    case 'E':
+                        value = 27;
+                        break;  // (GNU's)
                     case '\\': case '\'': case '"': case '?': value = static_cast<u8>(escape); break;
                     case 'x': case 'u': case 'U': {
                         u32 most = escape == 'x' ? 99u : escape == 'u' ? 4u : 8u;
@@ -7439,7 +7494,8 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
                                 value = value * 8 + static_cast<u32>(text.data[at++] - '0');
                             }
                         } else {
-                            ok = false;  // an escape not known here
+                            value = static_cast<u8>(escape);  // (one that means nothing, "\d": the character)
+                            if (value >= 0x80 && unit != 1) ok = false;
                         }
                         break;
                 }
@@ -21845,6 +21901,36 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
     u32 packed = 0;  // (the bases the elements of a pack at first_item have made)
     for (u32 b = 0; b < layout->base_count && e->why == nullptr; ++b) {
         const BasePlace base = s->bases.data[layout->first_base + b];
+        // "{{ts}...}", "{fs...}": the pattern once for each element of its packs, each for the next base.
+        const bool of_pack = first_item != 0 && p->nodes.data[first_item].kind == NodeKind::Pack;
+        PackUse use = {};
+        if (of_pack) {
+            if (!body_pack_use(&e->typer, first_item, &use)) {
+                fail(e, "an initializer that is a pack whose elements are not known");
+                return 0;
+            }
+            if (packed == use.count) {
+                first_item = p->nodes.data[first_item].next;
+                packed = 0;
+                --b;  // (this base again, from what follows the pack)
+                continue;
+            }
+        }
+        if (base.decl == 0 && of_pack) {
+            // (An element that is a lambda's closure.)
+            const u32 pattern = p->nodes.data[first_item].first;
+            const u32 before = body_pack_begin(&e->typer, use, packed++);
+            const bool by_default = p->nodes.data[pattern].kind == NodeKind::InitList && p->nodes.data[pattern].first == 0;
+            if (closure_is_empty(s, base.inst)) {
+                if (!by_default || !lambda_captures_nothing(s, canonical_type(s, base.inst).a)) expr(e, pattern);
+            } else {
+                const Str at = offset_address(e, to, base.offset);
+                closure_into(e, pattern, at, base.inst, true);
+                if (e->why == nullptr && needs_destruction(s, base.inst, 0)) made_part(e, at, 0, base.inst & ~kQualMask);
+            }
+            body_pack_end(&e->typer, use, before);
+            continue;
+        }
         if (base.decl == 0) {
             // A lambda's closure, "TOverloaded{[](int) {...}, [](float) {...}}": made from its
             // item, the lambda or a closure of its type.
@@ -21877,19 +21963,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             return 0;
         }
         QualType base_type = layout_type(s, bl);
-        if (first_item != 0 && p->nodes.data[first_item].kind == NodeKind::Pack) {
-            // "{{ts}...}": the pattern once for each element of its packs, each for the next base.
-            PackUse use = {};
-            if (!body_pack_use(&e->typer, first_item, &use)) {
-                fail(e, "an initializer that is a pack whose elements are not known");
-                return 0;
-            }
-            if (packed == use.count) {
-                first_item = p->nodes.data[first_item].next;
-                packed = 0;
-                --b;  // (this base again, from what follows the pack)
-                continue;
-            }
+        if (of_pack) {
             const u32 pattern = p->nodes.data[first_item].first;
             const Str at = offset_address(e, to, base.offset);
             const u32 before = body_pack_begin(&e->typer, use, packed++);
@@ -22268,6 +22342,10 @@ void closure_into(Emit* e, u32 init, Str address, QualType type, bool part) {
     if (init != 0) {
         const Node& in = p->nodes.data[init];
         if ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit || in.kind == NodeKind::MemInit) && in.first == in.last) init = in.first;
+    }
+    // ("F{f}" of a base: the braces in the initializer.)
+    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first != 0 && p->nodes.data[init].first == p->nodes.data[init].last) {
+        init = p->nodes.data[init].first;
     }
     if ((init == 0 || (p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first == 0)) && lambda_captures_nothing(s, canonical_type(s, type).a)) {
         return;  // ("M m{{}, 3};" with "decltype([] { ... }) l;" first: made by default, it has no bytes to set)
@@ -33833,7 +33911,11 @@ void member_initializers(Emit* e, u32 fn) {
             u32 pack_before = of_pack ? body_pack_begin(&e->typer, each, element) : 0;
             if (init != 0 && p->nodes.data[init].first != 0) {
                 if (empty) {
-                    expr(e, p->nodes.data[init].first);
+                    // (The closure given, which holds nothing: evaluated, from inside the braces of "F{f}".)
+                    u32 given = p->nodes.data[init].first;
+                    const Node& braces = p->nodes.data[given];
+                    if (braces.kind == NodeKind::InitList && braces.first != 0 && braces.first == braces.last) given = braces.first;
+                    expr(e, given);
                 } else {
                     closure_into(e, init, offset_address(e, self, base.offset), base.inst, true);
                 }
@@ -40648,7 +40730,7 @@ static bool image_record_items(Emit* e, ConstImage* image, QualType type, u32 no
         }
         // (Or of characters, a string literal: "{ "baseline", 0, nullptr, ... }" of Vulkan's
         // profiles for "char blockName[N]".)
-        if (fc.kind == TypeKind::Array && kind != NodeKind::InitList && kind != NodeKind::String) return false;
+        if (fc.kind == TypeKind::Array && kind != NodeKind::InitList && literal_for_array(e, value_node, field_type) == 0) return false;
         if (!image_value(e, image, field_type, value_node, offset + bits / 8, depth + 1)) return false;
         item = p->nodes.data[item].next;
     }
@@ -41124,7 +41206,7 @@ static bool constant_value_text_as_asked(Emit* e, QualType type, u32 var, u32 in
     // (A list of initializers, or one value of a number or a pointer: = L"0000".)
     Scalar held = scalar_of(s, type);
     // (Or a string literal, for an array of characters: = TEXT("TArray<").)
-    bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::String ||
+    bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || literal_for_array(e, init, type) != 0 ||
                                 (held.kind != kNone && held.kind != kVoid && held.kind != kVector) ||
                                 (held.kind == kVector && p->nodes.data[init].kind == NodeKind::CompoundLiteral));
     // (Or none, for an object, or an array of them, of a class with virtual functions that its

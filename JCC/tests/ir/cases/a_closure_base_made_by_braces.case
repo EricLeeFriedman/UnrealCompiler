@@ -1,0 +1,13 @@
+// A class derived from a lambda's closure, its base initialized by braces, "F{f}" (entt's forward_apply): of a lambda that
+// captures and of one that captures nothing.
+template <class F> struct fwd : private F {
+    template <class... A> constexpr fwd(A&&... a) : F{static_cast<A&&>(a)...} {}
+    int go(int x) { return (*this)(x); }
+private:
+    using F::operator();
+};
+template <class F> fwd(F&&) -> fwd<F>;
+int calls = 0;
+int held(int k) { fwd w{[k](auto x) { return x + k; }}; return w.go(2); }
+int none() { fwd w{(++calls, [](auto x) { return x * 3; })}; return w.go(5); }
+int run() { return held(40) * 1000 + none() * 10 + calls; }

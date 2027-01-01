@@ -1,0 +1,34 @@
+// "using Base::operator=;" brings in the assignment a base is given: whether it throws or is trivial is asked of the base.
+struct Base {};
+struct A : Base { using Base::operator=; A& operator=(const A&) &; };
+struct B : Base { int m; using Base::operator=; template<class... W> B(W...); B& operator=(const B&); };
+struct Written { Written& operator=(const Written&) { return *this; } };
+struct Holds { Written w; };
+struct C : Holds { using Holds::operator=; };
+struct FromInt { int n; FromInt(); FromInt(int); };
+struct D : FromInt { using FromInt::operator=; };
+struct Quiet { int n; Quiet(); Quiet(int) noexcept; };
+struct E : Quiet { using Quiet::operator=; };
+struct Copied { Copied& operator=(const Copied&) = default; private: Copied& operator=(Copied&&); };
+struct F { Copied c; };
+template<class V> struct G { Base b; G() requires (sizeof(V) == 4) = default; virtual void v(); G(const G&); };
+struct Plain { int a; };
+struct H : Plain { const Plain m; using Plain::Plain; H(H&&) = default; };
+int run() {
+    int r = 0;
+    r = r * 2 + __is_nothrow_assignable(A, Base&&);
+    r = r * 2 + __is_nothrow_assignable(A&, const Base&);
+    r = r * 2 + __is_trivially_assignable(A&, Base);
+    r = r * 2 + __is_nothrow_assignable(B&, Base);
+    r = r * 2 + __is_assignable(C&, Holds);
+    r = r * 2 + __is_nothrow_assignable(C&, Holds);
+    r = r * 2 + __is_trivially_assignable(C&, Holds);
+    r = r * 2 + __is_assignable(D&, int);
+    r = r * 2 + __is_nothrow_assignable(D&, int);
+    r = r * 2 + __is_nothrow_assignable(E&, int);
+    r = r * 2 + __is_trivially_assignable(E&, int);
+    r = r * 2 + __is_trivially_assignable(F, F&&);
+    r = r * 2 + __is_literal_type(G<int>);
+    r = r * 2 + __is_constructible(H);
+    return r;
+}

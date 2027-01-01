@@ -1,0 +1,70 @@
+// A base whose move is protected beside a copy that is private: the class made of it is moved. And what is asked of such classes.
+struct Moved {
+    int v;
+    Moved(int n) : v(n) {}
+protected:
+    Moved(Moved&& o) : v(o.v) { o.v = -1; }
+    Moved& operator=(Moved&& o) { v = o.v; o.v = -2; return *this; }
+private:
+    Moved(const Moved&);
+    Moved& operator=(const Moved&);
+};
+struct Derived : Moved {
+    Derived(int n) : Moved(n) {}
+};
+static int taken(Derived d) { return d.v; }
+struct Plain {
+protected:
+    Plain(Plain&&) = default;
+private:
+    Plain(const Plain&) = default;
+};
+struct Made : Plain {};
+template <bool B> struct Only {
+    int v;
+    Only(int n) : v(n) {}
+    Only(const Only&) = default;
+    Only(const Only& o) requires(!B) : v(o.v + 100) {}
+};
+struct Counted {
+    int v;
+    Counted(int n) : v(n) {}
+    Counted(const Counted& o, int more = 7) : v(o.v + more) {}
+};
+struct Changing {
+    int v;
+    Changing(int n) : v(n) {}
+    Changing(Changing&) = default;
+};
+static int first(Only<true> a) { return a.v; }
+static int second(Counted a) { return a.v; }
+static int third(Changing a) { return a.v; }
+struct Base {
+    Base(int);
+    Base();
+};
+struct Beside : Base {
+    char b[3];
+};
+// (No copy of a class made of Plain is had from a const one: the template is no better there than the copy that is deleted.)
+struct Taking : Plain {
+    template <class... T> Taking(T&&...);
+};
+int run() {
+    Derived a(5);
+    Derived b(static_cast<Derived&&>(a));
+    int r = a.v + b.v * 10;
+    r += taken(static_cast<Derived&&>(b)) * 100;
+    a = static_cast<Derived&&>(b);
+    r += b.v * 1000 + a.v;
+    Only<true> o(3);
+    Counted c(4);
+    Changing g(6);
+    r += first(o) + second(c) + third(g);
+    r += __is_constructible(Derived, Derived) * 10000 + __is_constructible(Derived, const Derived&) * 20000;
+    r += __is_assignable(Derived&, Derived) * 40000 + __is_assignable(Derived&, const Derived&) * 80000;
+    r += __is_trivially_constructible(Made, Made) * 100000 + __is_constructible(Made, const Made&) * 200000;
+    r += __is_constructible(Changing, const Changing&) * 400000 + __is_constructible(Beside) * 1000000;
+    r += __is_constructible(Taking, const Taking&) * 2000000 + __is_constructible(Taking, Taking&) * 4000000;
+    return r;
+}

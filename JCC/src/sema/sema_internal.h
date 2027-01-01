@@ -633,6 +633,8 @@ bool floating_type(const Sema* s, QualType t);
 // overflow or a shift too far, which Microsoft's mode folds in an unscoped enumeration.
 constexpr u8 kNeverConstant = 1;
 constexpr u8 kNeverArithmetic = 2;
+// (A number cast past an enumeration's values: folded, as clang folds it, and refused where a constant expression is required.)
+constexpr u8 kNeverEnum = 3;
 // Whether the expression at `node` is certainly not a constant one; false where it is one and
 // where this has no answer.
 bool value_refused(Sema* s, u32 node, Env env, QualType want, u32 depth);  // whether an expression a template asks the value of certainly has none
@@ -1334,6 +1336,7 @@ bool same_trailing_clause(Sema* s, u32 a_fn, u32 b_fn);
 enum class ClauseMatch : u8 { Differ, Unsure, Same };
 ClauseMatch compare_clauses(Sema* s, u32 a_fn, u32 b_fn);
 int trailing_clause_holds(Sema* s, u32 fn, u32 inst);
+bool constructor_beaten(Sema* s, u32 x, const Type& type, u32 inst);
 bool defined_later(Sema* s, QualType type, u32 depth);  // after the static_assert at Sema::assert_at
 // Of two functions' trailing requires-clauses, which subsumes the other, written as a conjunction
 // of parts token for token the same in each: -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither is seen

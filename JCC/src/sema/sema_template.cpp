@@ -4839,8 +4839,9 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     u32 guide_params = defined != 0 && p->decls.data[defined].kind == DeclKind::ClassTemplate ? defined : tmpl;
     if (defined != 0 && p->decls.data[defined].kind == DeclKind::ClassTemplate) defined = p->decls.data[defined].target;
     u32 scope = p->decls.data[defined != 0 ? defined : cls].own_scope;
-    if (scope == 0) return 0;
-    const u32* constructors = p->names.find((u64{scope} << 32) | kNameConstructor);
+    // (A template declared and never defined, "template <class> class delegate;" with specializations, has the written guides alone.)
+    if (scope == 0 && (names != nullptr || !has_written_guide(s, tmpl, guides_before))) return 0;
+    const u32* constructors = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
     if (names != nullptr && constructors != nullptr && *constructors != 0) return 0;
     // (A member template's guides are beside it in its class, read with the arguments of the instance it is taken from.)
     u32 steps = 0;
@@ -4857,9 +4858,9 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         if (known) {
             // (Where a constructor's guide is not known, the written ones that take the arguments decide.)
             const u32 written = guides.count;
-            known = constructor_guides(s, tmpl, parent, cls, scope, guide_params, args, argc, tok, preset, preset_count, converting_only, &guides, &steps);
+            known = scope == 0 || constructor_guides(s, tmpl, parent, cls, scope, guide_params, args, argc, tok, preset, preset_count, converting_only, &guides, &steps);
             // ("S s = x;" where only an explicit constructor takes x, which is then said of it.)
-            if (known && guides.count == 0 && converting_only && taken_by == nullptr) known = constructor_guides(s, tmpl, parent, cls, scope, guide_params, args, argc, tok, preset, preset_count, false, &guides, &steps);
+            if (known && scope != 0 && guides.count == 0 && converting_only && taken_by == nullptr) known = constructor_guides(s, tmpl, parent, cls, scope, guide_params, args, argc, tok, preset, preset_count, false, &guides, &steps);
             if (!known && written != 0) {
                 guides.truncate(written);
                 known = true;
@@ -5945,6 +5946,23 @@ static int subsumes(Sema* s, const Normalized* a, const Normalized* b, u32* step
     constexpr u32 kMostOperands = 16;
     u32 begins[kMostOperands] = {};
     u32 ends[kMostOperands] = {};
+    // (What of `b` a concept of `a` says as it stands, a whole disjunction too, needs no operand looked at: each disjunction of `a` taken
+    // apart for the sake of those would double the steps.)
+    bool splits = false;
+    for (u32 j = 0; j < a->count && !splits; ++j) splits = disjunction_operands(s, a, j, begins, ends, kMostOperands) != 0;
+    if (splits) {
+        Temp temp = temp_begin(&s->scratch);
+        Normalized rest = normalized_begin(s);
+        for (u32 i = 0; i < b->count; ++i) {
+            bool said = false;
+            for (u32 j = 0; j < a->count && !said && !b->written[i]; ++j) said = !a->written[j] && same_atom(s, a, j, b, i);
+            if (!said) append_normalized(s, b, i, 0, b->counts[i], &rest);
+        }
+        const bool fewer = !rest.failed && rest.count < b->count;
+        const int told = fewer && rest.count != 0 ? subsumes(s, a, &rest, steps) : 1;
+        temp_end(temp);
+        if (fewer) return told;
+    }
     for (u32 j = 0; j < a->count; ++j) {
         const u32 operands = disjunction_operands(s, a, j, begins, ends, kMostOperands);
         if (operands == 0) continue;
@@ -10516,6 +10534,9 @@ bool static_variable_arg(Sema* s, u32 node, Env env, TArg* out, bool any_type) {
     if (d.kind == DeclKind::VarTemplate) {
         // A variable template's instance, "vt<int>": the declaration that defines it.
         if (!tok_is(s, n.tok + 1, Tok::Less)) return false;
+        // (A member of a class template, "at<index_of<T>>()": the instance below would be of no class. Its value is read as any
+        // expression's.)
+        if (!address && p->scopes.data[d.scope].kind == ScopeKind::Class && (p->scopes.data[d.scope].flags & kScopeTemplated)) return false;
         Temp temp = temp_begin(&s->scratch);
         Array<TArg> written = {};
         written.init(&s->scratch, 8);

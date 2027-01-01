@@ -9648,6 +9648,28 @@ static u32 only_own_function(Sema* s, QualType object, u32 name) {
     return only;
 }
 
+// Of several "operator delete" that a class declares, the one a delete expression calls where there is one of "(void*)": it is
+// chosen over one that also takes the size, and the others are placement ones ([expr.delete]/10). 0 where there is none.
+static u32 plain_delete_of(Sema* s, QualType object, u32 name) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, object);
+    const u32 def = c.kind == TypeKind::Record ? definition_of(s, Entity{c.a, c.d}) : 0;
+    const u32 scope = def != 0 ? p->decls.data[def].own_scope : 0;
+    const u32* named = scope != 0 ? p->names.find((u64{scope} << 32) | name) : nullptr;
+    for (u32 x = named != nullptr ? *named : 0; x != 0; x = p->decls.data[x].prev_named) {
+        const Decl& d = p->decls.data[x];
+        if (d.scope != scope || d.parent != def || d.kind != DeclKind::Function) continue;
+        const QualType type = decl_type(s, x, 0);
+        if (type == 0 || is_unresolved(s, type)) continue;
+        const Type f = canonical_type(s, type);
+        if (f.kind != TypeKind::Function || f.c != 1 || (f.flags & kTypeVariadic)) continue;
+        const QualType taken = s->type_lists.data[f.b];
+        const Type one = taken != 0 && !is_unresolved(s, taken) ? canonical_type(s, taken) : Type{};
+        if (one.kind == TypeKind::Pointer && canonical_type(s, one.a).kind == TypeKind::Builtin && canonical_type(s, one.a).builtin == Builtin::Void) return x;
+    }
+    return 0;
+}
+
 // A virtual destructor that is defined calls its class's operator delete, which may not be a deleted one.
 static void check_virtual_destructor_frees(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -21803,6 +21825,15 @@ static void check_declaration_forms(Sema* s, u32 decl) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MainForm);
         return;
     }
+    // "void f() requires C" after the declarator: of a templated function alone, and never of a virtual one.
+    if (d.kind == DeclKind::Function && !p->lang_c && has_trailing_requires(s, decl)) {
+        const DeclSyntax* sx = syntax_or_null(s, decl);
+        if (p->scopes.data[d.scope].kind == ScopeKind::Class && ((sx != nullptr && (sx->extra & kSyntaxVirtual)) || member_is_virtual(s, decl, 0))) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::RequiresClauseVirtual);
+        } else if (!(d.flags & (kDeclTemplated | kDeclFriend)) && !decl_is_dependent(s, decl)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::RequiresClauseNotTemplated);
+        }
+    }
     if ((d.flags & kDeclTemplated) || decl_is_dependent(s, decl)) return;
     if (d.kind == DeclKind::UsingDecl && d.target != 0 && p->decls.data[d.target].kind == DeclKind::Namespace) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNamespaceDeclaration);
@@ -21812,6 +21843,15 @@ static void check_declaration_forms(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Param && d.name >= kNameOperatorTok) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::OperatorAsParameterName);
         return;
+    }
+    // "A<X> a = A<X>()" as a default argument or a member's own initializer makes an object, whether or not anything uses it: the
+    // virtual functions of A<X> are made, and their errors said, as clang has it.
+    if ((d.kind == DeclKind::Param || d.kind == DeclKind::Field) && d.init != 0 && !p->lang_c && p->nodes.data[d.init].kind == NodeKind::Construct) {
+        const QualType type = decl_type(s, decl, 0);
+        if (type != 0 && !is_unresolved(s, type)) {
+            const Type c = canonical_type(s, type);
+            if (c.kind == TypeKind::Record && c.d != 0) want_object(s, type, 0);
+        }
     }
     if (d.kind == DeclKind::Param) {
         if (p->lang_c && d.init != 0) {
@@ -24503,6 +24543,20 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
         const auto floating = [](const Type& x) { return x.kind == TypeKind::Builtin && is_arithmetic(x) && !builtin_is_integer(x.builtin); };
         if (((ca.kind == TypeKind::Record) != (cb.kind == TypeKind::Record) && !nothing(ca) && !nothing(cb)) || (pointer(a) && floating(cb)) || (pointer(b) && floating(ca))) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+        }
+    }
+    // ("c ? d : 1" of a class that converts to the number by two conversion functions as good as each other: the conversion
+    // that matches one operand to the other is ambiguous, which ends it ([expr.cond]/4).)
+    if (a.type != 0 && b.type != 0 && !s->p->lang_c && !t->in_template && !is_unresolved(s, a.type) && !is_unresolved(s, b.type) && checked_here(t)) {
+        const bool first = canonical_type(s, a.type).kind == TypeKind::Record;
+        const Expr& object = first ? a : b;
+        const Expr& other = first ? b : a;
+        const Type number = canonical_type(s, other.type);
+        if (canonical_type(s, object.type).kind == TypeKind::Record && number.kind == TypeKind::Builtin && is_arithmetic(number) &&
+            class_conversion_tied(s, object, canonical(s, other.type) & ~kQualMask, false)) {
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
+            t->invalid = true;
+            return unknown();
         }
     }
     bool invalid = false;
@@ -27508,7 +27562,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                         }
                     }
                     if (!report_destructor_access(t, n.tok, pc.a) && !allocation_is_global(s, node)) {
-                        const u32 frees = only_own_function(s, pc.a, array ? kNameOperatorDeleteArray : kNameOperatorDelete);
+                        u32 frees = only_own_function(s, pc.a, array ? kNameOperatorDeleteArray : kNameOperatorDelete);
+                        if (frees == 0) frees = plain_delete_of(s, pc.a, array ? kNameOperatorDeleteArray : kNameOperatorDelete);
                         report_function_access(t, n.tok, frees, pc.a);
                         const DeclSyntax* fx = frees != 0 ? syntax_or_null(s, frees) : nullptr;
                         if (fx != nullptr && (fx->extra & kSyntaxDeleted)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DeletedFunction);

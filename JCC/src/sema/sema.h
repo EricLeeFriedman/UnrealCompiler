@@ -874,6 +874,8 @@ enum class DiagCode : u16 {
     GuideForm,
     PartialSpecializesNothing,
     RequiresClauseDiffers,
+    RequiresClauseVirtual,
+    RequiresClauseNotTemplated,
     StaticInAnonymousUnion,
     UsingNotAType,
     FieldOfFunctionType,

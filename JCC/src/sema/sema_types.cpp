@@ -1634,6 +1634,8 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::GuideForm: return "a deduction guide is declared once, with its template, and every template parameter of it must be deducible";
         case DiagCode::PartialSpecializesNothing: return "this partial specialization takes the template's own arguments, and specializes nothing";
         case DiagCode::RequiresClauseDiffers: return "the requires clause differs from that of an earlier declaration of the template";
+        case DiagCode::RequiresClauseVirtual: return "a virtual function cannot have a requires clause";
+        case DiagCode::RequiresClauseNotTemplated: return "a function that is no template and in none cannot have a requires clause";
         case DiagCode::MemberTypeNotFormed: return "the template's argument makes no type of this member: a pointer to a reference, or a reference, array or object of void";
         case DiagCode::FieldOfFunctionType: return "a data member cannot have the type of a function";
         case DiagCode::UsingNotAType: return "'typename' is written for a member that is no type";

@@ -22,3 +22,10 @@ struct Text { int seen; Text& operator+=(const char* p) { return *this; } };
 template <class T> int in_template(T) { Text s = {5}; const int z = 0; s += z; return s.seen; }
 int outside() { return in_template(1); }
 }
+namespace friend_of_a_class_declared_further_down {
+struct Whole {
+    int f() { return Part{3} + 1 + twice(Part{3}); }
+    struct Part { int v; friend int operator+(Part p, int n) { return p.v + n; } friend int twice(Part p) { return p.v * 2; } };
+};
+int run() { Whole w; return w.f(); }
+}

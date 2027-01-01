@@ -7212,6 +7212,13 @@ static bool only_declared_after_class_member(Typer* t, const Node& n, u32 ident)
         u32 found_inst = 0;
         Why why = Why::None;
         if (lookup_in_class(s, sc.owner, 0, ident, &found, &found_inst, &why, 0) != Found::No) return false;
+        // (A friend written in a class declared in this one further down is found by a call's arguments of that class, which is complete there.)
+        for (u32 inner = tok_is(s, n.tok + 1, Tok::LParen) ? p->decls.data[sc.owner].first_child : 0; inner != 0; inner = p->decls.data[inner].next) {
+            if (p->decls.data[inner].kind != DeclKind::Class) continue;
+            for (u32 member = p->decls.data[inner].first_child; member != 0; member = p->decls.data[member].next) {
+                if (p->decls.data[member].name == ident && (p->decls.data[member].flags & kDeclFriend)) return false;
+            }
+        }
     }
     return true;
 }

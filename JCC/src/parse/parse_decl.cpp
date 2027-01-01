@@ -3792,6 +3792,46 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
     return ok;
 }
 
+// "A<x>::type N = 0" with its "typename" left out, which clang-cl takes in a template's parameter list: a qualified name
+// whose qualifier has template arguments, then what follows a parameter's type. The position after the type, or 0.
+static u32 typename_left_out(Parser* p, u32 at_tok) {
+    const u32 count = p->toks.count;
+    u32 t = at_tok;
+    bool arguments = false;  // a qualifier had some
+    bool had = false;        // and the part just read has
+    if (t >= count || p->toks.data[t].kind != Tok::Identifier || lookup_unqualified(p, p->toks.data[t].ident) == 0) return 0;  // (nothing is declared so)
+    for (u32 parts = 0; t < count && p->toks.data[t].kind == Tok::Identifier; ++parts) {
+        ++t;
+        had = false;
+        if (t < count && p->toks.data[t].kind == Tok::Less) {
+            u32 angles = 0;
+            u32 round = 0;
+            for (; t < count; ++t) {
+                const Tok k = p->toks.data[t].kind;
+                if (k == Tok::Semi || k == Tok::LBrace || k == Tok::RBrace) return 0;
+                if (k == Tok::LParen) ++round;
+                else if (k == Tok::RParen && round != 0) --round;
+                else if (round == 0 && k == Tok::Less) ++angles;
+                else if (round == 0 && k == Tok::Greater && --angles == 0) break;
+                else if (round == 0 && k == Tok::GreaterGreater && angles >= 2 && (angles -= 2) == 0) break;
+            }
+            if (t == count) return 0;
+            ++t;
+            had = true;
+        }
+        if (t + 1 < count && p->toks.data[t].kind == Tok::ColonColon) {
+            arguments = arguments || had;
+            ++t;
+            continue;
+        }
+        if (parts == 0 || !arguments) return 0;
+        const u32 next = t < count && p->toks.data[t].kind == Tok::Identifier ? t + 1 : t;
+        const Tok k = next < count ? p->toks.data[next].kind : Tok::Semi;
+        return k == Tok::Equal || k == Tok::Comma || k == Tok::Greater ? t : 0;
+    }
+    return 0;
+}
+
 bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
     if (!expect(p, Tok::Less, "expected '<' after template")) return false;
     if (at_greater(p)) {
@@ -3925,7 +3965,34 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                 }
             } else {
                 DeclSpec ds = {};
+                const u32 type_first = p->pos;
                 ok = parse_decl_specifiers(p, &ds, DeclCtx::TemplateParam);
+                if (ok && !ds.has_type && !p->lang_c) {
+                    const u32 after = typename_left_out(p, type_first);
+                    if (after != 0) {
+                        p->pos = after;
+                        const bool named = at_ident(p);
+                        const u32 name = named ? cur(p).ident : 0;
+                        const u32 name_tok = named ? p->pos : type_first;
+                        if (named) bump(p);
+                        u32 decl = declare(p, DeclKind::TemplateValueParam, name, name_tok, head->scope, 0);
+                        if (decl != 0) {
+                            DeclSyntax* syntax = syntax_of(p, decl);
+                            syntax->spec_first = type_first;
+                            syntax->spec_end = after;
+                        }
+                        if (eat(p, Tok::Equal)) {
+                            ParentSave inner = parent_begin(p, decl);
+                            p->node = 0;
+                            ok = parse_constant_expression(p);
+                            parent_end(p, inner);
+                            if (!ok) break;
+                            if (decl != 0) p->decls.data[decl].init = p->node;
+                        }
+                        if (!eat(p, Tok::Comma)) break;
+                        continue;
+                    }
+                }
                 if (ok && !ds.has_type) ok = fail(p, "expected a template parameter");
                 if (!ok) break;
                 Declarator d = {};

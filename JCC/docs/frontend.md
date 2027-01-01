@@ -105,8 +105,6 @@ has to rediscover them.
 - **`\u{...}` and `\N{...}`** in identifiers are not recognised; `\uXXXX` and `\UXXXXXXXX` are.
 - **A block comment closed by `*`, backslash-newline, `/`.** clang accepts it with a warning. We
   do not see that as the end of the comment.
-- **Version-control conflict markers** (`<<<<<<<`). clang skips them to recover; we lex them as
-  operators.
 - **The leading-space flag** is not compared with clang yet, because clang does not compute it
   in the mode its raw dump uses. Unit tests cover it, and the preprocessor comparison will.
 
@@ -311,7 +309,7 @@ output back into tokens, and requires our tokens to be the same ones in the same
 | The 72 quick-benchmark compiles | 207.2 million | 0 |
 
 `tests/pp` holds the unit tests that run everywhere, with no clang and no disk: `cases.txt` is
-38 small translation units, `tools/pp/gen_unit_cases.py` asks clang for the tokens of each, and
+40 small translation units, `tools/pp/gen_unit_cases.py` asks clang for the tokens of each, and
 the test requires the same from us, with the files held in memory. Hand-written tests cover
 diagnostics, locations and what a session keeps.
 
@@ -963,7 +961,7 @@ written by a macro, which clang names by the line the macro is used on and we by
 the macro's definition, and 30 are `TDelegate<void (bool)>`, which clang prints with its default
 second argument in one translation unit.
 
-`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 28 small translation units
+`tests/sema` holds the unit tests that run everywhere: `cases.txt` is 29 small translation units
 covering each rule above (7 of them templates: instances, specializations, constants, packs,
 members and bases, traits, constexpr calls), `tools/sema/gen_unit_cases.py` asks clang for their
 layouts, and the test requires the same text from us. Hand-written tests cover the reasons a
@@ -1110,7 +1108,7 @@ function: a friend written in a class was taken for a member of it, and for visi
 lookup, which it is not; unqualified calls now look the name up themselves, from the function
 the call is in.
 
-`tests/sema/type_cases.txt` holds 39 small translation units for the unit tests (literals,
+`tests/sema/type_cases.txt` holds 46 small translation units for the unit tests (literals,
 arithmetic, enums, pointers and arrays, value categories, members and `this`, member operators,
 calls, casts and `new`, variables and `auto`, templates and lambdas, members defined outside
 their class, overloaded operators, overloaded calls, function templates, lambdas, resolved
@@ -1184,7 +1182,8 @@ clang-cl's levels: `/W1` to `/W3` are `-Wall`, `/W4` adds `-Wextra`, `/Wall` is 
 compiler's own include directory, and so the MSVC STL), or included by a relative name from such a
 header, gets no warnings, as in clang; errors there are still reported. The warnings so far:
 
-- **`-Wunused-variable`**: a local variable of scalar, enum, pointer or member-pointer type (or an array of one, or a reference
+- **`-Wunused-variable`**: a variable that only this file can name (`static`, or in an unnamed namespace) and nothing does, unless it is
+  `const`, and a local variable of scalar, enum, pointer or member-pointer type (or an array of one, or a reference
   to what is named) that is never used, unless its own type is marked unused
   (lambdas, member functions and local classes included; not in templates). Not the variable of an `if`,
   `while`, `for` or `switch` condition; a range-for's is warned of.
@@ -1192,7 +1191,8 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 - **`-Wreturn-type`** also says that a function that returns a value can reach its end, where the statements' shape
   makes that certain. A `switch` at the end is warned of where it has no `default` and is not over an enumeration, or where
   its `default` breaks out of it. A call at the end is not.
-- **`-Wparentheses`**: an assignment as a condition without a second pair of parentheses, and a dangling `else`.
+- **`-Wparentheses`**: an assignment as a condition without a second pair of parentheses, a dangling `else`,
+  and `x + ok ? 1 : 2`, which adds before it chooses.
 - **The warnings that find bugs**, each only where it is certain: `-Winfinite-recursion` (a call of itself before any
   other call, jump or branch), `-Wreturn-stack-address`, `-Wsizeof-pointer-memaccess`, `-Wdynamic-class-memaccess`,
   `-Wself-assign`, `-Wmismatched-new-delete` (a local's own initializer), `-Wrange-loop-construct` (a `const` copy of
@@ -1215,7 +1215,7 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 - Also not in templates: `-Wconstant-logical-operand`, `-Wself-assign-overloaded`,
   `-Wshadow-field-in-constructor-modified` (with `-Wshadow`) and `-Wexceptions` (a handler after its base's, a `throw`
   out of a `noexcept` function).
-- Also not in templates: `-Wunknown-attributes` (in `[[ ]]`) and `-Wcall-to-pure-virtual-from-ctor-dtor`.
+- Also not in templates: `-Wunknown-attributes` (in `[[ ]]` and `__attribute__`) and `-Wcall-to-pure-virtual-from-ctor-dtor`.
 - On with no flag, not in templates: `-Wfortify-source` (`memcpy` or `strcpy` of more than the variable, or what is left of it from the member named, holds), `-Wnonnull` (null for a
   parameter, or from a function, declared not to take or give it) and
   `-Wtautological-constant-out-of-range-compare` (`c == 300` of an `unsigned char`, `flag < 2` of a `bool`, `(a < b) > 1`).
@@ -1241,13 +1241,20 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   outside), `-Wdllexport-explicit-instantiation-decl`, `-Wuser-defined-literals` (a suffix without `_`) and
   `-Wexplicit-specialization-storage-class` (`template <> static void f<int>()`).
 - On with no flag, not in templates: `-Wdeprecated-volatile` (`++v` of a volatile, a volatile parameter or result) and
-  `-Wbitwise-instead-of-logical` (`f() | g()` of two truth values).
+  `-Wbitwise-instead-of-logical` (`f() | g()` of two truth values, comparisons among them; in C too).
+- On with no flag: `-Wstring-plus-char` (`text + 'c'` of a pointer), `-Warray-compare` (`a == b` of two arrays),
+  `-Wvla-cxx-extension` (`int a[n];` in C++ where `n` is no constant), and in C `-Wincompatible-library-redeclaration` (a
+  function of the C library declared with other types).
+- **Declarations that disagree or hide**: `-Warray-parameter` (in `-Wall`; `f(int a[2])` declared before as `f(int a[3])`),
+  and only by name or with `-Weverything`, `-Wmissing-prototypes` (a function other files could call is defined, and nothing
+  declared it before) and `-Wshadow-field` (a member named as one its class inherits).
 - Pointers and references to temporaries: `-Wdangling` (on with no flag; an error in Unreal's newest build settings) for
   a pointer or reference left pointing into a temporary: its array member, or what a member function marked
   `[[clang::lifetimebound]]` gives of it (as `*FString`), a pointer made with `new` or captured by a lambda that is kept, what a `[[clang::lifetimebound]]` parameter of a function or constructor keeps (a string view made of a temporary string), what `return` gives of a local through them, and what
   `return` gives (`-Wreturn-stack-address`). Braced lists for aggregates and the parameters of operators are looked at too.
   So is what points into a string or container of the standard library (`make_name().c_str()`, a `string_view` of a local `string`).
-  Not yet: assignments to a view, other `gsl` types, templates. `-Wno-dangling` turns both off, as in clang.
+  So is what a view or another `[[gsl::Pointer]]` class is made from or assigned (`view = make_name();`).
+  Not yet: templates. `-Wno-dangling` turns both off, as in clang.
 - Bit-fields: `-Wbitfield-constant-conversion` (on with no flag) for a constant that does not fit, and `-Wbitfield-enum-conversion`
   (on in an Unreal build, as an error) for an enumeration whose values may not. Looked at where `=` assigns one, and where its
   declaration or a constructor initializes it; not in a braced list for the class, nor in templates.
@@ -1267,14 +1274,14 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   virtual functions, is not `final` and has no virtual destructor. The abstract-class part
   (`-Wdelete-abstract-non-virtual-dtor`) is on by default in clang, and the clang-verify harness
   passes it. Not in templates or lambdas, nor `delete[]`.
-- **`-Wshadow`** (also under `-Weverything`): a local variable or parameter with the name of one of an
+- **`-Wshadow`** (also under `-Weverything`): a local variable, parameter, structured binding or enumerator with the name of one of an
   enclosing block or function, of a member of the class its function is a member of, or of a variable of
   the namespace around it. What a lambda's body hides outside the lambda is told only where the lambda captures it (a field, where it
   captures `this`). Not a constructor's parameter, unless it hides a field and is changed
   (`-Wshadow-field-in-constructor-modified`), not a handler's variable, and not in templates.
 - **`-Wunused-parameter`**: a named parameter of a defined function (templates included) that is
-  never used; not a pack, or a parameter with attributes. `#pragma unused(a, b)` marks parameters
-  as used.
+  never used; not a pack, or a parameter with attributes. `#pragma unused(a, b)` marks the parameters
+  and variables of these names that it stands below as used, and no others in the file.
 - **`-Wunused-comparison`** (also under `-Wunused`, `-Wunused-value`, `-Wall` and
   `-Weverything`): a statement that compares and throws the answer away (`x == 1;`), built in or
   by an operator that returns a value. Not where a macro wrote the operator; not in templates or lambdas. The clang-verify harness passes it, as clang has it
@@ -1292,7 +1299,7 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   printf is told only under `-Wformat-pedantic`.
 - **`-Wignored-attributes`**: an attribute on a kind of declaration it does nothing for: a function-only one (`leaf`,
   `noduplicate`, `returns_twice`, `no_stack_protector`, `noinline`, `force_align_arg_pointer`, `malloc`) on a variable,
-  `[[nodiscard]]` of a function that returns nothing, and others.
+  `[[nodiscard]]` of a function that returns nothing, `__declspec(novtable)` on what is no class, and others.
   Part of `-Weverything` only; the clang-verify harness passes it, as clang has it on by default.
 - **`-Wunused-value`** (also under `-Wunused` and `-Weverything`): an expression
   statement made of names, literals and operators with no effect (`x + 1;`, `box->i;`, and in C `a ? : b;` and
@@ -1324,7 +1331,8 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   outside a deprecated function. `#pragma clang diagnostic` / `#pragma GCC diagnostic`
   `push`, `pop`, `ignored` and `warning`, and MSVC's `#pragma warning(push | pop | disable |
   default : 4996)`, turn it off and on in a region. Members, enumerators, the function a call or an operator
-  chooses, a function whose address is taken, and a class, typedef, alias or enumeration named in a declaration are covered.
+  chooses, a function whose address is taken, and a class, typedef, alias or enumeration
+  named in a declaration are covered, class templates, their specializations and alias templates among them.
 
 One check is an error rather than a warning, as in clang: a list initializer of a number
 (`T x{e}`, `T x = {e}`, an array's elements) that narrows a variable, parameter or member of a
@@ -1513,7 +1521,7 @@ clang does and ours leaves out, so the two numbers say little yet.
   operators that a function template with a parameter pack could take have no type (above).
 - **Overload resolution** takes a function declared only as a friend for visible to a call whose
   name the parser resolved to it.
-- **`__ptr32`, `__sptr`, `__uptr` and `__unaligned`** on a pointer are not part of its type.
+- **`__unaligned`** on a pointer is not part of its type.
 - **An unnamed class written by a macro** is named by the line in the macro's definition, not
   the line the macro is used on.
 

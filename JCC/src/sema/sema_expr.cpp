@@ -35644,7 +35644,13 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
             }
             const u32 var = s->p->tok_ref.data[tok];
             if (var == 0 || s->p->decls.data[var].tok != tok || s->p->decls.data[var].kind != DeclKind::Var || (s->p->decls.data[var].flags & kDeclPack)) continue;
-            type_written_operand(&a->typer, s->p->decls.data[var].init, 0);
+            // ("[b = T{a}]": its constructor is chosen as anywhere else.)
+            const u32 init = s->p->decls.data[var].init;
+            if (init != 0 && s->p->nodes.data[init].kind == NodeKind::Construct) {
+                annotate_construction(s, &a->typer, init, a->quiet, scratch);
+            } else {
+                type_written_operand(&a->typer, init, 0);
+            }
         }
         return Str{};
     }

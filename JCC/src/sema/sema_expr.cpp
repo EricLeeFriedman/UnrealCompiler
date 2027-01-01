@@ -3840,26 +3840,40 @@ bool lambda_is_mutable(Sema* s, u32 lambda) { return lambda_says(s, lambda, Kw::
 
 namespace {
 
-// Whether the copies a lambda holds are not const inside it: it is "mutable", or its call operator takes the closure itself by
-// value, "[n](this auto self) { n = 1; }", and so works on its own copy.
-bool copies_writable(Sema* s, u32 lambda) {
+// Whether the copies a lambda holds are not const inside it: it is "mutable", or its call operator takes the closure itself as
+// something that may be written, "[n](this auto self)" its own copy, "(this auto&& self)" the object called on if that is not
+// const. The type the parameter has in this call tells, where it is typed for one.
+bool copies_writable(const Typer* t, u32 lambda) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
     if (lambda_is_mutable(s, lambda)) return true;
-    const u32 limit = s->p->toks.count;
-    u32 tok = skip_group(s, s->p->nodes.data[lambda].tok, limit);
+    const Node& n = p->nodes.data[lambda];
+    const u32 first = n.ref;
+    if (first == 0 || n.op == 0 || !(p->decls.data[first].reserved & kParamExplicitObject)) return false;
+    for (u32 i = 0; i < t->auto_count; ++i) {
+        if (t->auto_params[i] != first || t->auto_types[i] == 0 || is_unresolved(s, t->auto_types[i])) continue;
+        const Type type = canonical_type(s, t->auto_types[i]);
+        if (type.kind == TypeKind::LValueRef || type.kind == TypeKind::RValueRef) return !(qt_quals(canonical(s, type.a)) & kQualConst);
+        break;  // (taken by value, or only what "auto" stands for is told: what is written decides)
+    }
+    // (As written: a "const" anywhere makes it one that is only read. A reference with none is what the call makes it: where that is
+    // not told, no error is given.)
+    const u32 limit = p->toks.count;
+    u32 tok = skip_group(s, n.tok, limit);
     if (tok < limit && tok_is(s, tok, Tok::Less)) {
         const u32 after = skip_template_args(s, tok);
         if (after != 0) tok = after;
     }
-    if (tok + 1 >= limit || !tok_is(s, tok, Tok::LParen) || kw_at(s, tok + 1) != Kw::this_) return false;
-    for (u32 i = tok + 2, steps = 0; i < limit && steps < 64; ++i, ++steps) {
-        if (tok_is(s, i, Tok::Comma) || tok_is(s, i, Tok::RParen)) return true;
-        if (tok_is(s, i, Tok::Amp) || tok_is(s, i, Tok::AmpAmp) || tok_is(s, i, Tok::Star) || kw_at(s, i) == Kw::const_) return false;
+    if (tok + 1 >= limit || !tok_is(s, tok, Tok::LParen)) return false;
+    for (u32 i = tok + 1, steps = 0; i < limit && steps < 64; ++i, ++steps) {
+        if (tok_is(s, i, Tok::Comma) || tok_is(s, i, Tok::RParen)) break;
+        if (kw_at(s, i) == Kw::const_) return false;
         if (tok_is(s, i, Tok::Less)) {
             const u32 after = skip_template_args(s, i);
             if (after != 0) i = after - 1;
         }
     }
-    return false;
+    return true;
 }
 
 // The innermost lambda being typed with "[*this]", which has a copy of the object; 0 if there is none.
@@ -3879,7 +3893,7 @@ u32 lambda_with_this_copy(const Typer* t) {
 // Whether "*this" is const here: a const member function's, or the copy a lambda that is not mutable has.
 bool this_is_const(const Typer* t) {
     const u32 copier = lambda_with_this_copy(t);
-    return copier != 0 && !copies_writable(t->s, copier) ? true : t->is_const;
+    return copier != 0 && !copies_writable(t, copier) ? true : t->is_const;
 }
 
 // The token after the operand of "sizeof" and its like that begins at `first`: the parentheses, or an unparenthesized operand,
@@ -3923,7 +3937,7 @@ static bool copies_const(Typer* t, u32 inside, u32 name, u32 from, bool made) {
         const u32 mode = made && i - 1 == from ? 1 : capture_mode(s, t->lambdas[i - 1], name);
         if (mode == 2) referred = true;
         if (mode != 1) continue;
-        if (referred && !copies_writable(s, t->lambdas[i - 1])) return true;
+        if (referred && !copies_writable(t, t->lambdas[i - 1])) return true;
         referred = false;
     }
     return false;
@@ -3931,7 +3945,7 @@ static bool copies_const(Typer* t, u32 inside, u32 name, u32 from, bool made) {
 
 // Whether the copy that lambda `copier` (of Typer::lambdas) holds is const inside it: so, or because the lambda is not mutable.
 static bool copy_is_const(Typer* t, u32 copier, u32 name, u32 from, bool made) {
-    return !copies_writable(t->s, t->lambdas[copier]) || copies_const(t, copier, name, from, made);
+    return !copies_writable(t, t->lambdas[copier]) || copies_const(t, copier, name, from, made);
 }
 
 // Whether the name at token `tok` is in an operand that is not evaluated, "decltype(f(a))", "sizeof(a)", "noexcept(f(a))" or an expression

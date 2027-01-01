@@ -7092,6 +7092,25 @@ static bool only_elsewhere(Typer* t, u32 ident, bool qualifier) {
     return declared;
 }
 
+static bool only_declared_after_class_member(Typer* t, const Node& n, u32 ident) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (p->module_imported || !sema_name_declared_only_after(s, ident, n.tok)) return false;
+    if (t->function != 0 && (p->decls.data[t->function].flags & (kDeclTemplated | kDeclLambda | kDeclFriend))) return false;
+    const Decl& cls = p->decls.data[t->cls];
+    if (cls.own_scope == 0) return false;
+    for (u32 at = cls.own_scope; at != 0; at = p->scopes.data[at].parent) {
+        const Scope& sc = p->scopes.data[at];
+        if ((sc.flags & kScopeTemplated) || (sc.kind != ScopeKind::Namespace && sc.kind != ScopeKind::Class)) return false;
+        if (sc.kind != ScopeKind::Class || sc.owner == 0) continue;
+        u32 found = 0;
+        u32 found_inst = 0;
+        Why why = Why::None;
+        if (lookup_in_class(s, sc.owner, 0, ident, &found, &found_inst, &why, 0) != Found::No) return false;
+    }
+    return true;
+}
+
 // Whether the unqualified name at `n` is certainly declared nowhere: the parser found no declaration
 // for it, no declaration in the program has the name at all (so no base class, namespace or
 // argument-dependent lookup can find one), and it is not a name the compiler provides ("__builtin_FILE",
@@ -7142,6 +7161,9 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
     const Parser* p = s->p;
     if (left_out_scope(t, n, word.ident)) return true;
     if (!tok_is(s, n.tok + 1, Tok::LParen) && only_elsewhere(t, word.ident, false)) return true;
+    // (In a class that is no template, its members' bodies and initializers see all of its members and what is declared before
+    // them, and nothing of the namespace declared further down.)
+    if (t->cls != 0 && only_declared_after_class_member(t, n, word.ident)) return true;
     if (t->cls != 0 || t->function == 0 || t->this_known) return false;
     const Decl& fn = p->decls.data[t->function];
     if (fn.kind != DeclKind::Function || p->scopes.data[fn.scope].kind != ScopeKind::Namespace || (fn.flags & (kDeclTemplated | kDeclLambda | kDeclFriend)) || (p->scopes.data[fn.scope].flags & kScopeTemplated)) return false;

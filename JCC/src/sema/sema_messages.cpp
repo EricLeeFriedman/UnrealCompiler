@@ -883,6 +883,19 @@ static u32 says_much(DiagCode code) {
     }
 }
 
+// Whether an error of `code` says again, about the same line, what one of `other` there says.
+static bool said_again_by(DiagCode code, DiagCode other) {
+    switch (code) {
+        case DiagCode::MemberOfNonClass: return other == DiagCode::ArrowOnObject || other == DiagCode::MemberOfFunction;
+        case DiagCode::CastNotAllowed: return other == DiagCode::BaseInTwoPlaces;
+        case DiagCode::NotACondition: return other == DiagCode::SwitchNotOnInteger;
+        case DiagCode::AmbiguousOperator: return other == DiagCode::AmbiguousConversion;
+        case DiagCode::NoMatchingConstructor: return other == DiagCode::TooManyInitializers;
+        case DiagCode::StringTooLong: return other == DiagCode::TooManyInitializers;
+        default: return false;
+    }
+}
+
 // What `s` found, in the order of the code, whichever check found it: the warnings, and with `errors` the errors.
 void write_sema_messages(Writer* w, Sema* s, bool errors) {
     u32* order = push_array<u32>(&s->scratch, s->diags.count);
@@ -904,7 +917,10 @@ void write_sema_messages(Writer* w, Sema* s, bool errors) {
     for (u32 i = 0; i < count; ++i) {
         bool said = false;
         for (u32 j = 0; j < count && told_at[i] != 0 && !said; ++j) {
-            if (j == i || told_at[j] != told_at[i]) continue;
+            if (j == i || told_at[j] == 0) continue;
+            if (said_again_by(static_cast<DiagCode>(s->diags.data[order[i]].code), static_cast<DiagCode>(s->diags.data[order[j]].code)) &&
+                pp_line_text(w->p->pp, place_of(w->p, told_at[i]).loc).data == pp_line_text(w->p->pp, place_of(w->p, told_at[j]).loc).data) said = true;
+            if (said || told_at[j] != told_at[i]) continue;
             const u32 mine = says_much(static_cast<DiagCode>(s->diags.data[order[i]].code));
             const u32 other = says_much(static_cast<DiagCode>(s->diags.data[order[j]].code));
             said = other > mine || (other == mine && j < i);

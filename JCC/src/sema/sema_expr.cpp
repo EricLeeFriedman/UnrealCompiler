@@ -456,7 +456,7 @@ static bool maker_hidden(Typer* t, u32 maker, QualType from) {
            (t->s->p->decls.data[maker].name == kNameConstructor && constructor_hidden(t, maker));
 }
 
-static bool temporary_barred(Typer* t, const Expr& value, QualType to);
+static bool temporary_barred(Typer* t, const Expr& value, QualType to, bool may_reinterpret = false);
 static bool value_barred(Typer* t, QualType type);
 static bool class_reaches_base(Sema* s, u32 decl, u32 inst, u32 target, u32 target_inst, bool public_only, u32 depth);
 static bool makes_no_temporary(Typer* t, const Expr& value, QualType to);
@@ -13956,7 +13956,8 @@ static bool makes_no_temporary(Typer* t, const Expr& value, QualType to) {
 }
 
 // Whether a cast of `value` to the reference `to` binds it to an object of a class that is certainly not made here.
-static bool temporary_barred(Typer* t, const Expr& value, QualType to) {
+// (`may_reinterpret`: "(T&&)x", which where the function that would make a T is deleted takes a glvalue x itself for a T.)
+static bool temporary_barred(Typer* t, const Expr& value, QualType to, bool may_reinterpret) {
     Sema* s = t->s;
     if (value.type == 0 || value.is_list || is_unresolved(s, value.type) || to == 0 || is_unresolved(s, to)) return false;
     const Type tc = canonical_type(s, to);
@@ -13967,8 +13968,12 @@ static bool temporary_barred(Typer* t, const Expr& value, QualType to) {
     bool deleted = false;
     bool ambiguous = false;
     const u32 maker = conversion_maker(s, value, to, false, &deleted, &ambiguous);
-    return deleted || (maker != 0 && s->p->decls.data[maker].name == kNameConstructor &&
-                       (value_barred(t, canonical(s, tc.a) & ~kQualMask) || member_access_denied(t, maker, 0) || constructor_hidden(t, maker)));
+    if (deleted) {
+        return !may_reinterpret || value.category == kPrvalue || canonical_type(s, value.type).kind != TypeKind::Record ||
+               class_is_abstract(s, canonical(s, tc.a) & ~kQualMask);
+    }
+    return maker != 0 && s->p->decls.data[maker].name == kNameConstructor &&
+           (value_barred(t, canonical(s, tc.a) & ~kQualMask) || member_access_denied(t, maker, 0) || constructor_hidden(t, maker));
 }
 
 // Whether a parameter by value of a function of type `ft` cannot be made of its argument in `args`, a copy that is deleted for one.
@@ -28288,8 +28293,13 @@ static int reference_cast(Typer* t, const Expr& from, QualType to, bool any) {
     const bool same = records && target.a == fc.a && target.d == fc.d;
     if (records && !same && up == 0 && down == 0 && (!to_lvalue || (object_qualifiers(s, tc.a) & (kQualConst | kQualVolatile)) == kQualConst)) {
         // (Made by a constructor that takes a base of the object's class: one that is not accessible, or in it twice.)
-        // (By one that is explicit nothing is made: a reinterpret_cast then, below.)
-        if (takes_barred_base(t, from, to, true) && (!any || expr_converts(s, from, to) != 0)) return 0;
+        // (By one that is explicit or deleted nothing is made: a reinterpret_cast then, below.)
+        bool deleted = false;
+        bool ambiguous = false;
+        if (any) conversion_maker(s, from, to, false, &deleted, &ambiguous);
+        // (No object of an abstract class is "deleted" to make: that stays an error.)
+        deleted = deleted && !class_is_abstract(s, canonical(s, tc.a) & ~kQualMask);
+        if (takes_barred_base(t, from, to, true) && (!any || (!deleted && expr_converts(s, from, to) != 0))) return 0;
     }
     if (from.category == kLvalue || (from.category == kXvalue && (any || !to_lvalue))) {
         // (What no static_cast does, a reinterpret_cast does: the object read as one of the type.
@@ -30047,7 +30057,7 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
             if (inner <= 0) return inner;
             Expr from = type_expr(t, operand, 0);
             if (!p->lang_c && (n.kind == NodeKind::CStyleCast || kw_at(s, n.tok) == Kw::static_cast_) &&
-                temporary_barred(t, from, node_type(t, n.first)))
+                temporary_barred(t, from, node_type(t, n.first), n.kind == NodeKind::CStyleCast))
                 return 0;
             if (n.kind == NodeKind::NamedCast && from.type != 0 && !is_unresolved(s, from.type)) {
                 const QualType named = node_type(t, n.first);
@@ -30273,7 +30283,7 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                     if (reference || (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void)) {
                         const int inner = expr_valid(t, operand, depth + 1);
                         if (inner <= 0 || !reference) return inner;
-                        if (temporary_barred(t, type_expr(t, operand, 0), target)) return 0;
+                        if (temporary_barred(t, type_expr(t, operand, 0), target, true)) return 0;
                         const Expr from = type_expr(t, operand, 0);
                         if (from.type != 0 && !is_unresolved(s, from.type)) {
                             if (cast_by_unusable(t, from, target, true)) return 0;

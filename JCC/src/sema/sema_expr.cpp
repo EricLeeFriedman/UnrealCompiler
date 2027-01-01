@@ -46232,7 +46232,9 @@ static bool only_out_of_reach(Sema* s, u32 ident, u32 scope) {
         const Scope& home = p->scopes.data[d.scope];
         if (home.kind == ScopeKind::Class && home.owner != 0 && p->decls.data[home.owner].name == ident) continue;  // (a class's own name, in it)
         const u32 space = home.kind == ScopeKind::Namespace ? home.owner : 0;
-        if ((d.kind != DeclKind::Class && d.kind != DeclKind::Typedef) || space == 0 || space == p->global_decl || p->decls.data[space].name == 0) return false;
+        if ((d.kind != DeclKind::Class && d.kind != DeclKind::Typedef && d.kind != DeclKind::ClassTemplate && d.kind != DeclKind::AliasTemplate) || space == 0 || space == p->global_decl ||
+            p->decls.data[space].name == 0)
+            return false;
         const u32 at = p->decls.data[space].tok;
         for (u32 back = 1; back <= 3 && at >= back; ++back) {
             if (kw_at(s, at - back) == Kw::inline_) return false;
@@ -46424,6 +46426,22 @@ static void check_unknown_type(Sema* s, u32 decl) {
         if (tok_at(s, i).kind == Tok::Identifier && tok_at(s, i).ident == type.ident && (before == Kw::struct_ || before == Kw::class_ || before == Kw::union_ || before == Kw::enum_ || before == Kw::using_)) return;
     }
     sema_report(s, name, DiagSeverity::Error, DiagCode::UnknownTypeName);
+}
+
+// "void f(vector<int>);" where only a namespace has the template: by the tokens of a declaration's type.
+static void check_template_name_reached(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || p->module_unit != 0 || (d.kind != DeclKind::Param && d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Function) || (d.flags & (kDeclHidden | kDeclSpecialization))) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr) return;
+    for (u32 at = x->spec_first != 0 ? x->spec_first : 1; at < x->spec_end && at + 1 < p->toks.count; ++at) {
+        const PpToken& word = tok_at(s, at);
+        if (word.kind != Tok::Identifier || word.reserved != 0 || !tok_is(s, at + 1, Tok::Less) || p->tok_ref.data[at] != 0) continue;
+        if (tok_is(s, at - 1, Tok::ColonColon) || tok_is(s, at - 1, Tok::Period) || tok_is(s, at - 1, Tok::Arrow) || kw_at(s, at - 1) == Kw::template_) continue;
+        const Str text = ident_text(s, word.ident);
+        if (text.len != 0 && text.data[0] != '_' && only_out_of_reach(s, word.ident, d.scope)) sema_report(s, at, DiagSeverity::Error, DiagCode::UnknownTypeName);
+    }
 }
 
 // "char a[1] = "f";": a string that does not fit the array of characters it initializes, in C++ (C only
@@ -50244,6 +50262,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_attribute_places(s, decl);
     for (u32 decl : checked.decls) check_array_size(s, decl);
     for (u32 decl : checked.decls) check_unknown_type(s, decl);
+    for (u32 decl : checked.decls) check_template_name_reached(s, decl);
     for (u32 decl : checked.decls) check_written_types_in_scope(s, decl);
     for (u32 decl : checked.decls) check_union_initializers(s, decl);
     if (s->options.warnings.words[0] & kWarnInaccessibleBase) {

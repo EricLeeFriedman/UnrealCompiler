@@ -1,0 +1,21 @@
+// Of two conversion function templates that return the same, the one whose constraints subsume the other's, whichever is declared first.
+template <class T> constexpr T&& mv(T& t) { return static_cast<T&&>(t); } template <class T> concept HasId = requires(T t) { t.id; }; template <class T> concept HasBoth = HasId<T> && requires(T t) { t.b; };
+struct R { int id; int b = 0; }; struct Q { int id; }; enum class En { a = 3 };
+struct S1 { template <HasBoth U> constexpr operator U() const& { return U{1}; } template <HasId U> constexpr operator U() const& { return U{2}; } template <class U> constexpr operator U() const& { return U{3}; } };
+struct S2 { template <class U> constexpr operator U() const& { return U{3}; } template <HasId U> constexpr operator U() const& { return U{2}; } template <HasBoth U> constexpr operator U() const& { return U{1}; } };
+struct S3 { template <HasBoth U> constexpr operator U() { return U{1}; } template <class U> requires HasId<U> constexpr operator U() { return U{2}; } template <class U> constexpr operator U() const { return U{3}; } };
+struct S4 { template <HasId U> operator U&() { static U u{4}; return u; } template <class U> operator U&() { static U u{5}; return u; } };
+struct S5 { template <class U> explicit operator U() const requires HasId<U> { return U{6}; } template <class U> explicit operator U() const { return U{7}; } };
+struct S6 { template <class U> operator U*() const requires HasId<U> { return nullptr; } template <class U> operator U*() const { static U u{}; return &u; } };
+struct S7 : S1 {}; struct S8 { template <HasId U> operator U&&() { static U u{4}; return static_cast<U&&>(u); } template <class U> operator U&&() { static U u{5}; return static_cast<U&&>(u); } };
+int by(R r) { return r.id; } int bq(const Q& r) { return r.id; } int br(R&& r) { return r.id; } int bl(Q& r) { return r.id; }
+#define A(S) int u_##S##1(S s) { return by(s); } int u_##S##2(S s) { return bq(s); } int u_##S##3(S s) { R r = mv(s); return r.id; } int u_##S##4(S s) { Q q(s); return q.id; } int u_##S##5(S s) { return static_cast<R>(mv(s)).id; } int u_##S##6() { const S s{}; Q q = s; return q.id; }
+#define B(S) int u_##S##7(S s) { return br(mv(s)); } int u_##S##8(S s) { Q&& q = mv(s); return q.id; }
+A(S1) A(S2) A(S3) A(S7) B(S1) B(S2) B(S3) B(S7) B(S8)
+int u_z1(S4 s) { return bl(s); } int u_z2(S4 s) { Q q = s; return q.id; } int u_z3(S5 s) { return Q(s).id; } int u_z4(S5 s) { return ((R)s).id; } int u_z5(S6 s) { R* p = s; int* q = s; return (p == nullptr) + 2 * (q == nullptr); } int u_z6(S1 s) { return (int)static_cast<En>(s); } int u_z7(S4 s) { int& x = s; return x; }
+constexpr int k1 = R(S1{}).id, k2 = Q(S1{}).id, k3 = (int)S1{}; int c_k() { return k1 * 100 + k2 * 10 + k3; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_k());
+    return static_cast<int>(h & 0x7fffffff);
+}

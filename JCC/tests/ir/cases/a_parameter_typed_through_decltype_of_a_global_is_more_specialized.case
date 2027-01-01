@@ -1,0 +1,19 @@
+// "rid<decltype(m)::id>" is no deduced parameter: the template that writes it is the more specialized one
+// (boost::spirit's BOOST_SPIRIT_DEFINE beside its default parse_rule).
+namespace n {
+template <class T> struct rid {};
+template <class ID, class It, class A> int f(rid<ID>, It&, A&) { return 1; }
+}
+class r1;
+struct M {
+    typedef r1 id;
+    typedef int attribute_type;
+};
+M m;
+template <class It> int f(n::rid<decltype(m)::id>, It&, decltype(m)::attribute_type&) { return 2; }
+
+int run() {
+    int a = 0;
+    int it = 0;
+    return f(n::rid<class r1>{}, it, a);
+}

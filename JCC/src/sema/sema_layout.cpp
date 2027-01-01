@@ -628,6 +628,75 @@ bool vbptr_maker_place(Sema* s, QualType cls, u32* at) {
     return true;
 }
 
+constexpr u32 kVbaseDepth = 1100;  // (clang goes 1024 instances deep)
+
+// The virtual bases of `layout`'s class in the order clang's CXXRecordDecl::vbases() has them:
+// for each direct base, its own virtual bases, then the base itself if it is virtual. Each
+// class once, as its layout. False if the bases are not known or there are more than `cap`.
+bool collect_vbases(Sema* s, const RecordLayout* layout, const RecordLayout** out, u32* count, u32 cap, u32 depth) {
+    if (depth > kVbaseDepth) return false;
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, layout->decl, layout->inst, &def, &env, &why)) return false;
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (!class_bases(s, def, env, &bases, &base_count, &why)) return false;
+    for (u32 i = 0; i < base_count; ++i) {
+        const BaseSpec b = bases[i];
+        const RecordLayout* inner = layout_of_base(s, BasePlace{b.decl, b.inst});
+        if (inner == nullptr) return false;
+        const RecordLayout* own[kMaxVbases] = {};
+        u32 own_count = 0;
+        if (inner->vbase_count != 0 && !collect_vbases(s, inner, own, &own_count, kMaxVbases, depth + 1)) return false;
+        if (b.is_virtual) {
+            if (own_count == kMaxVbases) return false;
+            own[own_count++] = inner;
+        }
+        for (u32 k = 0; k < own_count; ++k) {
+            bool have = false;
+            for (u32 j = 0; j < *count && !have; ++j) have = out[j] == own[k];
+            if (have) continue;
+            if (*count == cap) return false;
+            out[(*count)++] = own[k];
+        }
+    }
+    return true;
+}
+
+// The entry of virtual base `vbase` in the vbtable of an object of `layout`'s class, as clang
+// numbers them: 0 is the vbptr's own place, then those of the base the vbptr is shared with,
+// then the rest in vbases() order. False if that cannot be told.
+bool vbtable_index(Sema* s, const RecordLayout* layout, const RecordLayout* vbase, u32* index, u32 depth) {
+    if (depth > kVbaseDepth) return false;
+    const RecordLayout* order[kMaxVbases] = {};
+    u32 count = 0;
+    if (layout->shared_vbptr_base.decl != 0) {
+        Why why = Why::None;
+        const RecordLayout* shared = layout_of(s, layout->shared_vbptr_base.decl, layout->shared_vbptr_base.inst, &why);
+        if (shared == nullptr || !collect_vbases(s, shared, order, &count, kMaxVbases, 0)) return false;
+        // (The shared base's own numbering, which this class keeps: worked out the same way.)
+        for (u32 i = 0; i < count; ++i) {
+            if (order[i] == vbase) return vbtable_index(s, shared, vbase, index, depth + 1);
+        }
+    }
+    const RecordLayout* all[kMaxVbases] = {};
+    u32 all_count = 0;
+    if (!collect_vbases(s, layout, all, &all_count, kMaxVbases, 0)) return false;
+    u32 next = 1 + count;
+    for (u32 i = 0; i < all_count; ++i) {
+        bool before = false;
+        for (u32 j = 0; j < count && !before; ++j) before = order[j] == all[i];
+        if (before) continue;
+        if (all[i] == vbase) {
+            *index = next;
+            return true;
+        }
+        ++next;
+    }
+    return false;
+}
+
 // Whether class `def` is written with clang's attribute trivial_abi, "struct [[clang::trivial_abi]] P".
 bool says_trivial_abi(const Sema* s, u32 def) { return class_says(s, def, str_lit("trivial_abi"), str_lit("__trivial_abi__")); }
 

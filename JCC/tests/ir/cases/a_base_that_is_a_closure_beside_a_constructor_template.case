@@ -1,0 +1,19 @@
+// folly's invocable_to: "using T::T;" where T is a lambda's closure, beside a constructor template that makes it.
+template <class T> struct Inh : T {
+    using T::T;
+    template <class... A> Inh(A&&... a) : T(static_cast<A&&>(a)...) {}
+};
+template <class F> struct Conv : private Inh<F> {
+    template <class G> explicit Conv(G&& g) : Inh<F>(static_cast<G&&>(g)) {}
+    int go() { return (*static_cast<F*>(static_cast<Inh<F>*>(this)))(); }
+};
+template <class F> int use(F f) {
+    Conv<F> c(static_cast<F&&>(f));
+    Conv<F> again(f);
+    return c.go() * 100 + again.go();
+}
+
+int run() {
+    int x = 4;
+    return use([x] { return x * 2; });
+}

@@ -338,7 +338,11 @@ int explicit_in(Sema* s, u32 fn, u32 inst) {
         Value v = {};
         Why why = Why::None;
         if (condition == nullptr || *condition == 0) return -1;
-        if (!eval_truth_node(s, *condition, Env{inst, fn}, &v, &why)) return why == Why::Substitution || never_constant_node(s, *condition, Env{inst, fn}) == kNeverConstant ? -2 : -1;
+        // (Of a template, what is ill-formed with its arguments in it is a failure to substitute them: "explicit(noexcept(T()))".)
+        if (inst != 0) ++s->judged_operands;
+        const bool told = eval_truth_node(s, *condition, Env{inst, fn}, &v, &why);
+        if (inst != 0) --s->judged_operands;
+        if (!told) return why == Why::Substitution || never_constant_node(s, *condition, Env{inst, fn}) == kNeverConstant ? -2 : -1;
         return v.bits != 0 ? 1 : 0;
     }
 }
@@ -3521,6 +3525,26 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 }
             }
         }
+        // ("B (&&)[1]" given "{make_a()}": objects of one class, each converted to the element's as a parameter of that class is.)
+        if (arg.list_items == 0 && arg.list_count != 0 && arg.list_nested == 0 && arg.list_lists == 0 && arg.designated == 0 && target_kind == TypeKind::Array &&
+            !(type_of(s, target).flags & kTypeIncomplete) && arg.list_count <= type_of(s, target).b && arg.type != 0 && !is_unresolved(s, arg.type) && canonical_type(s, arg.type).kind == TypeKind::Record) {
+            const QualType element = canonical(s, type_of(s, target).a) & ~kQualMask;
+            if (!is_unresolved(s, element) && canonical_type(s, element).kind == TypeKind::Record) {
+                const Conv one = convert_argument(s, list_element(s, arg), element);
+                if (one.rank == Rank::None) return one;
+                if (one.rank != Rank::Unknown && !one.list_not_judged && arg.list_count == type_of(s, target).b) {
+                    Conv c = one;
+                    c.perfect = false;
+                    c.is_ref = is_ref;
+                    c.rref = tc.kind == TypeKind::RValueRef;
+                    c.list_array_count = static_cast<u8>(min_of<u64>(type_of(s, target).b, 255));
+                    c.ref_quals = static_cast<u8>(is_ref ? target_quals : 0);
+                    c.list_element = element;
+                    c.to_initializer_list = false;
+                    return c;
+                }
+            }
+        }
         if (arg.list_count == 0 && (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer || target_kind == TypeKind::Enum)) {
             Conv c = conv_of(Rank::Exact);
             c.is_ref = is_ref;
@@ -4208,7 +4232,11 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if (constructors_for(s, target, elements, arg.list_count, false, true, true).kind == Overload::None) return conv_of(Rank::None);
             }
         }
-        if (arg.list_count == 0 && constructors_for(s, target, nullptr, 0, true, true, true).kind == Overload::None) {
+        const OverloadResult of_none = arg.list_count == 0 ? constructors_for(s, target, nullptr, 0, true, true, true) : OverloadResult{};
+        // (Nor by an explicit constructor that takes an empty std::initializer_list, the class having no default constructor.)
+        if (arg.list_count == 0 && of_none.kind == Overload::Chosen && of_none.list_element != 0 && explicit_in(s, of_none.decl, of_none.inst) == 1)
+            return conv_of(Rank::None);
+        if (arg.list_count == 0 && of_none.kind == Overload::None) {
             // (No initializer: not for a class that nothing makes from "{}", one with no default
             // constructor, "FChaosDDFrameWriter({})" by its copy constructor. An argument is
             // copy-list-initialized: a default constructor that is explicit makes no conversion,
@@ -4339,6 +4367,7 @@ struct Candidate {
     bool has_object;   // the first conversion is the object's a member is called on, not an argument's
     bool clause_untold;  // a template, its arguments deduced, whose constraints are not told
     bool static_object;  // and the member is static: that conversion is neither better nor worse than any
+    QualType called;     // the function's type, for a lambda's, where `decl` is 0
     u32 conv_count;
     Conv conv[kMaxArgs + 1];  // last, and read only below conv_count: add_candidate leaves it unzeroed
 };
@@ -4362,6 +4391,7 @@ struct Set {
     bool shifted;      // the explicit object function being added is given its object as its first argument
     u8 phase;          // which declarations are added now: 0 all, 1 those before `before`, 2 those from it on
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
+    bool alone;        // of the declarations of a member's name only the one given: who asks looks at each
     bool no_adl;       // a name in parentheses, "(f)(x)": the arguments' namespaces are not looked in
     u32 block_using;   // the using-declaration in the function's body that unqualified lookup stops at, 0 for none
     u32 latest;        // while `before` is 0: OverloadResult::latest
@@ -4578,7 +4608,7 @@ bool type_expands_pack(Sema* s, QualType t, u32 depth) {
             const Inst& in = s->insts.data[c.d];
             for (u32 i = 0; i < in.arg_count; ++i) {
                 const TArg arg = s->targs.data[in.first_arg + i];
-                if (arg.kind == ArgKind::Value || arg.kind == ArgKind::Template || arg.kind == ArgKind::Dependent) continue;
+                if (arg.kind == ArgKind::Value || arg.kind == ArgKind::ValueParam || arg.kind == ArgKind::Template || arg.kind == ArgKind::Dependent) continue;
                 if (arg.kind != ArgKind::Type || type_expands_pack(s, arg.type, depth + 1)) return true;
             }
             return false;
@@ -5327,7 +5357,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
     u32 from = set->list.count;
     u32 steps = 0;
     bool any_inherited = false;
-    for (u32 x = first; x != 0; x = p->decls.data[x].prev_named) {
+    for (u32 x = first; x != 0; x = set->alone ? 0 : p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
         if (++steps > 4096) {
@@ -6734,9 +6764,9 @@ static QualType converted_to(Sema* s, const Candidate& c, u32 i) {
     if (c.has_object && i == 1 && c.decl == 0 && (c.implicit == kImplicitCopy || c.implicit == kImplicitMove)) {
         return canonical(s, canonical_type(s, c.result).a) & ~kQualMask;  // (an assignment the class is given)
     }
-    if (c.decl == 0 || (c.has_object && i == 0)) return 0;
+    if ((c.decl == 0 && c.called == 0) || (c.has_object && i == 0)) return 0;
     if (c.has_object) --i;
-    const QualType type = decl_type(s, c.decl, c.inst);
+    const QualType type = c.called != 0 ? c.called : decl_type(s, c.decl, c.inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
     if (ft.kind != TypeKind::Function || i >= ft.c) return 0;
     const Type param = canonical_type(s, s->type_lists.data[ft.b + i]);
@@ -8628,6 +8658,8 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     s->lookup_no_adl = false;
     s->lookup_before = 0;
     s->lookup_block_using = 0;
+    set.alone = s->lookup_alone;
+    s->lookup_alone = false;
     if (unqualified) {
         // The name is looked up again from the function the call is in: the parser's lookup
         // takes a function declared only as a friend for visible, which it is not, and stops
@@ -8765,6 +8797,45 @@ int expr_converts(Sema* s, const Expr& value, QualType to) {
         if (from.kind == TypeKind::Record && copy_never_made(s, value, from.a, from.d, canonical(s, to) & ~kQualMask)) return 0;
     }
     return c.rank == Rank::None ? 0 : c.rank == Rank::Unknown ? -1 : 1;
+}
+
+int called_functions_order(Sema* s, const Expr& object, const Expr* args, u32 argc, const CalledFunction& a, const CalledFunction& b, bool* crossed) {
+    Temp temp = temp_begin(&s->scratch);
+    Candidate* two = push_array<Candidate>(&s->scratch, 2);
+    const CalledFunction* of[2] = {&a, &b};
+    for (u32 i = 0; i < 2; ++i) {
+        Candidate& c = two[i];
+        c = Candidate{};
+        c.called = of[i]->type;
+        c.has_object = true;
+        c.conv_count = argc + 1;
+        const Type ft = canonical_type(s, of[i]->type);
+        const u32 takes = of[i]->takes_object ? 1 : 0;
+        if (takes != 0) {
+            c.conv[0] = convert_argument(s, object, s->type_lists.data[ft.b]);
+        } else {
+            c.conv[0] = conv_of(of[i]->by_pointer ? Rank::User : Rank::Exact);
+            c.conv[0].is_ref = !of[i]->by_pointer;
+            c.conv[0].rref = (ft.flags & kTypeRefRValue) != 0;
+            c.conv[0].implicit_object = (ft.flags & (kTypeRefLValue | kTypeRefRValue)) == 0;
+            c.conv[0].ref_quals = static_cast<u8>(of[i]->object_quals);
+        }
+        for (u32 k = 0; k < argc; ++k) {
+            c.conv[k + 1] = takes + k >= ft.c   ? conv_of(Rank::Ellipsis)
+                            : args[k].type != 0 ? convert_argument(s, args[k], s->type_lists.data[ft.b + takes + k])
+                                                : conv_of(Rank::Exact);
+        }
+        // (The object is no parameter of the type `converted_to` reads.)
+        if (takes != 0) c.called = type_function(s, ft.a, s->type_lists.data + ft.b + 1, ft.c - 1, 0);
+    }
+    bool better[2] = {};
+    for (u32 k = 0; k <= argc; ++k) {
+        const int order = compare_conversions(s, two[0], k, two[1], k);
+        if (order != 0) better[order < 0 ? 0 : 1] = true;
+    }
+    temp_end(temp);
+    *crossed = better[0] && better[1];
+    return better[0] == better[1] ? 0 : better[0] ? -1 : 1;
 }
 
 int expr_conversion_order(Sema* s, const Expr& value, QualType a, QualType b) {
@@ -8951,6 +9022,109 @@ static bool template_takes_list(Sema* s, u32 tmpl) {
     return name.len == 16 && std::memcmp(name.data, "initializer_list", 16) == 0;
 }
 
+// The list in braces that `args`, none of them a list, are the initializers of. False for what is not kept of one.
+static bool list_of_arguments(Sema* s, const Expr* args, u32 argc, Expr* list) {
+    list->type = canonical(s, args[0].type) & ~kQualMask;
+    list->category = kPrvalue;
+    list->is_list = true;
+    list->list_count = static_cast<u8>(argc);
+    list->list_category = args[0].category;
+    bool uniform = true;
+    for (u32 i = 0; i < argc; ++i) {
+        if (args[i].is_list || (args[i].is_null && argc > 8) || args[i].address_set != 0) return false;
+        if (args[i].is_null && argc > 1) list->list_nulls |= u64{1} << i;
+        uniform = uniform && (canonical(s, args[i].type) & ~kQualMask) == list->type;
+    }
+    list->list_uniform = uniform && canonical_type(s, list->type).builtin != Builtin::Void;
+    list->list_zero = argc == 1 && args[0].is_null && canonical_type(s, list->type).builtin != Builtin::NullPtr;
+    list->list_bits = argc == 1 ? args[0].bit_width : u8{0};
+    // (Each one's type for no more than 8, as list_argument records them: "Out = {X, Y, Z, ...}"
+    // of nine numbers is given whole too.)
+    if (argc >= 2 && argc <= 8) {
+        list->list_elems = s->type_lists.count + 1;
+        for (u32 i = 0; i < argc; ++i) {
+            QualType held = canonical(s, args[i].type);
+            s->type_lists.push(args[i].category != kPrvalue ? type_reference(s, held, args[i].category == kXvalue) : held);
+        }
+    }
+    return true;
+}
+
+// A constructor from a std::initializer_list, `alone`: alone or with defaults after it.
+struct ListConstructor {
+    u32 fn;
+    u32 env;
+    QualType element;  // ~0 where it is not known
+    bool alone;
+};
+UC_ASSERT_PLAIN_DATA(ListConstructor);
+constexpr u32 kListConstructors = 8;
+
+// Which of the class's constructors from lists, of several element types, "T{args}" calls: None where certainly none takes them, and the
+// others are looked at then ([over.match.list]).
+static OverloadResult among_list_constructors(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, const ListConstructor* lists,
+                                              u32 count) {
+    OverloadResult out = {};
+    out.kind = Overload::Unknown;
+    out.why = kWhyList;
+    const ListConstructor* only = nullptr;
+    u32 may = 0;
+    bool sure = false;
+    for (u32 k = 0; k < count; ++k) {
+        if (!lists[k].alone) continue;
+        if (lists[k].element == ~QualType{0}) return out;
+        bool none = false;
+        bool all = true;
+        for (u32 i = 0; i < argc && !none; ++i) {
+            const int fits = expr_converts(s, args[i], lists[k].element);
+            none = fits == 0;
+            all = all && fits == 1;
+        }
+        if (none) continue;
+        ++may;
+        only = &lists[k];
+        sure = all;
+    }
+    if (may == 0) out.kind = Overload::None;
+    if (may > 1) {
+        Expr list = {};
+        if (argc <= 254 && list_of_arguments(s, args, argc, &list)) return best_list_constructor(s, cls, list, copy_init);
+        if (argc != 1) return out;
+        // (A list in the braces, "T{{x}}": the one whose element it is converted to best.)
+        Conv convs[kListConstructors] = {};
+        bool known = true;
+        for (u32 k = 0; k < count; ++k) {
+            if (lists[k].alone) convs[k] = convert_argument(s, args[0], lists[k].element);
+            known = known && convs[k].rank != Rank::Unknown && !convs[k].user_several;
+        }
+        only = nullptr;
+        for (u32 k = 0; k < count && known && only == nullptr; ++k) {
+            bool best = convs[k].rank != Rank::None;
+            for (u32 other = 0; other < count && best; ++other)
+                best = other == k || convs[other].rank == Rank::None || compare_conv(convs[k], convs[other]) < 0;
+            if (best) only = &lists[k];
+        }
+        if (!known) return out;
+        if (only == nullptr) {
+            out.why = kWhyAmbiguous;
+            out.surely_ambiguous = true;
+            return out;
+        }
+        may = 1;
+        sure = true;
+    }
+    if (may != 1 || !sure) return out;
+    out.kind = Overload::Chosen;
+    out.why = kWhyNone;
+    out.worst = 3;
+    out.value.type = canonical(s, cls) & ~kQualMask;
+    out.value.category = kPrvalue;
+    out.decl = only->fn;
+    out.inst = only->env;
+    out.list_element = only->element;
+    return out;
+}
+
 // The braces `args` given whole, as one list, to the class's constructors: Chosen only where
 // the one chosen takes a std::initializer_list, its element type then `list_element`.
 static OverloadResult list_template_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init) {
@@ -8958,29 +9132,7 @@ static OverloadResult list_template_constructor(Sema* s, QualType cls, const Exp
     out.kind = Overload::Unknown;
     if (argc > 254 || s->list_whole) return out;
     Expr list = {};
-    list.type = canonical(s, args[0].type) & ~kQualMask;
-    list.category = kPrvalue;
-    list.is_list = true;
-    list.list_count = static_cast<u8>(argc);
-    list.list_category = args[0].category;
-    bool uniform = true;
-    for (u32 i = 0; i < argc; ++i) {
-        if (args[i].is_list || (args[i].is_null && argc > 8) || args[i].address_set != 0) return out;
-        if (args[i].is_null && argc > 1) list.list_nulls |= u64{1} << i;
-        uniform = uniform && (canonical(s, args[i].type) & ~kQualMask) == list.type;
-    }
-    list.list_uniform = uniform && canonical_type(s, list.type).builtin != Builtin::Void;
-    list.list_zero = argc == 1 && args[0].is_null && canonical_type(s, list.type).builtin != Builtin::NullPtr;
-    list.list_bits = argc == 1 ? args[0].bit_width : u8{0};
-    // (Each one's type for no more than 8, as list_argument records them: "Out = {X, Y, Z, ...}"
-    // of nine numbers is given whole too.)
-    if (argc >= 2 && argc <= 8) {
-        list.list_elems = s->type_lists.count + 1;
-        for (u32 i = 0; i < argc; ++i) {
-            QualType held = canonical(s, args[i].type);
-            s->type_lists.push(args[i].category != kPrvalue ? type_reference(s, held, args[i].category == kXvalue) : held);
-        }
-    }
+    if (!list_of_arguments(s, args, argc, &list)) return out;
     // (Not inside itself: the class's copy constructor, given the list, would make its argument
     // from the same braces.)
     s->list_whole = true;
@@ -9080,6 +9232,10 @@ OverloadResult best_list_constructor(Sema* s, QualType cls, const Expr& list, bo
         out.list_element = elements[i];
     }
     if (fitting == 0) out.kind = Overload::None;
+    if (fitting > 1 && out.decl == 0) {
+        out.why = kWhyAmbiguous;
+        out.surely_ambiguous = true;
+    }
     if (out.decl == 0) return out;
     if (copy_init && explicit_in(s, out.decl, out.inst) != 0) {
         out.decl = 0;
@@ -9105,7 +9261,7 @@ bool copied_list_takes_explicit(Sema* s, QualType cls, const Expr* args, u32 arg
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
-    if (argc == 0 || c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
     const u32 scope = s->p->decls.data[def].own_scope;
     const u32* found = s->p->names.find((u64{scope} << 32) | kNameConstructor);
     bool any_explicit = false;
@@ -9152,7 +9308,16 @@ enum class Weighed : u8 {
     RRefExplicit,  // ... with "explicit" functions too, "static_cast<T&&>(x)"; and so the next
     LRefExplicit,
     LRefOnlyExplicit,
+    RRefToConstExplicit,
+    RRefToConst,  // a "const T&&", which a "const T" that is returned is bound to as well
 };
+static bool binds_rvalue(Weighed w) {
+    return w == Weighed::RRef || w == Weighed::RRefExplicit || w == Weighed::RRefToConst || w == Weighed::RRefToConstExplicit;
+}
+static Weighed weighed_for_rvalue(QualType referred, bool explicit_too) {
+    if (qt_quals(referred) & kQualConst) return explicit_too ? Weighed::RRefToConstExplicit : Weighed::RRefToConst;
+    return explicit_too ? Weighed::RRefExplicit : Weighed::RRef;
+}
 
 // Adds the conversion functions of `arg`'s class that make a `self` to the candidates, in the place of the copy and the move constructor,
 // which take what a function makes ([over.match.copy]). For direct-initialization and a list they are candidates too, as cl.exe and
@@ -9168,10 +9333,11 @@ static int add_conversions(Set* set, const Expr& arg, QualType self, bool copy_i
     if (up != -1) return -1;
     ConversionChoice* list = push_array<ConversionChoice>(&s->scratch, kMostConversions);
     u32 count = 0;
-    const bool explicit_too = !copy_init || weighed >= Weighed::RRefExplicit;
+    const bool explicit_too = !copy_init || (weighed >= Weighed::RRefExplicit && weighed != Weighed::RRefToConst);
     const bool lvalue_only = weighed == Weighed::LRefOnly || weighed == Weighed::LRefOnlyExplicit;
     const bool value_only = weighed == Weighed::Value && (!copy_init || braces);
-    const bool rvalue_only = weighed == Weighed::RRef || weighed == Weighed::RRefExplicit;
+    const bool to_const = weighed == Weighed::RRefToConst || weighed == Weighed::RRefToConstExplicit;
+    const bool rvalue_only = binds_rvalue(weighed);
     const bool part_too = !value_only && !lvalue_only;
     if (!gather_conversions(s, from, self, explicit_too, list, &count, nullptr, type_reference(s, arg.type, arg.category != kLvalue))) return -1;
     const u32 quals = qt_quals(canonical(s, arg.type));
@@ -9192,7 +9358,8 @@ static int add_conversions(Set* set, const Expr& arg, QualType self, bool copy_i
         }
         if (value_only && refers) continue;
         // (A "const T" is not what a "T&&" is bound to.)
-        if (rvalue_only && (gives.kind == TypeKind::LValueRef || (qt_quals(canonical(s, refers ? gives.a : f.gives)) & kQualConst))) continue;
+        if (rvalue_only && (gives.kind == TypeKind::LValueRef || (!to_const && (qt_quals(canonical(s, refers ? gives.a : f.gives)) & kQualConst))))
+            continue;
         if (lvalue_only && gives.kind != TypeKind::LValueRef) continue;
         const u32 takes = ((f.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((f.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u);
         if ((quals & ~takes) != 0 || ((f.flags & kTypeRefLValue) && !lvalue && takes != kQualConst) || ((f.flags & kTypeRefRValue) && lvalue)) continue;
@@ -9270,15 +9437,24 @@ static bool no_element_takes(Sema* s, Entity cls, const Expr& x) {
     return first.kind != TypeKind::None && first.kind != TypeKind::Array && expr_converts(s, x, element) == 0;
 }
 
-// Whether, of the constructors that take one list in braces, "T a({1});", each is given an object of a class that the list makes,
-// and two are given objects of different classes: no such conversion is better than another.
-static bool lists_made_two_ways(const Array<Candidate>& list) {
+// Whether, of the constructors that take one list in braces, "T a({1});", each is given an object of a class that the list makes, or what an object
+// in it is converted to, and two are given objects of different classes: no such conversion is better than another.
+static bool lists_made_two_ways(Sema* s, const Array<Candidate>& list) {
     const Candidate* one = nullptr;
     bool two = false;
     for (const Candidate& c : list) {
         const bool copies = c.implicit == kImplicitCopy || c.implicit == kImplicitMove;
-        if (c.state != kViable || c.conv_count != 1 || c.conv[0].rank != Rank::User || c.conv[0].list_class == 0 || c.conv[0].list_not_judged) return false;
+        if (c.state != kViable || c.conv_count != 1 || c.conv[0].rank != Rank::User || c.conv[0].list_not_judged) return false;
         if (!copies && (c.is_template || c.tmpl != 0 || c.implicit != kImplicitNone || c.maybe_hidden || c.decl == 0)) return false;
+        if (c.conv[0].list_class == 0) {
+            // ("T(int)" given "{x}" of an x that converts to a number.)
+            const QualType type = copies ? 0 : decl_type(s, c.decl, c.inst);
+            const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+            if (ft.kind != TypeKind::Function || ft.c == 0) return false;
+            Type param = canonical_type(s, s->type_lists.data[ft.b]);
+            if (param.kind == TypeKind::LValueRef || param.kind == TypeKind::RValueRef) param = canonical_type(s, param.a);
+            if (param.kind != TypeKind::Builtin && param.kind != TypeKind::Enum && param.kind != TypeKind::Pointer) return false;
+        }
         if (one == nullptr) one = &c;
         two = two || c.conv[0].list_class != one->conv[0].list_class;
     }
@@ -9308,7 +9484,70 @@ static bool of_the_class(Sema* s, QualType given, QualType cls) {
     return from.kind == TypeKind::Record && to.kind == TypeKind::Record && base_distance(s, Entity{from.a, from.d}, Entity{to.a, to.d}, 0) != -1;
 }
 
+// Whether a conversion function of `arg`'s class may make a `self` of it, or refer to one: one that is explicit only where `explicit_too`, and then
+// the class itself and none derived from it.
+static bool may_give_class(Sema* s, const Expr& arg, QualType self, bool explicit_too) {
+    const Type from = canonical_type(s, arg.type);
+    if (never_converts_to_class(s, Entity{from.a, from.d})) return false;
+    Temp temp = temp_begin(&s->scratch);
+    ConversionChoice* list = push_array<ConversionChoice>(&s->scratch, kMostConversions);
+    u32 count = 0;
+    bool may = !gather_conversions(s, from, self, explicit_too, list, &count, nullptr, type_reference(s, arg.type, arg.category != kLvalue));
+    for (u32 i = 0; i < count && !may; ++i) {
+        ConversionFound one = {};
+        one.quals = list[i].flags;
+        if ((list[i].is_explicit && !explicit_too) || !takes_object(one, qt_quals(canonical(s, arg.type)), arg.category)) continue;
+        const Type gives = canonical_type(s, list[i].gives);
+        const bool refers = gives.kind == TypeKind::LValueRef || gives.kind == TypeKind::RValueRef;
+        const QualType whole = canonical(s, refers ? gives.a : list[i].gives) & ~kQualMask;
+        may = whole == self || (!list[i].is_explicit && of_the_class(s, whole, self));
+    }
+    temp_end(temp);
+    return may;
+}
+
+// "T(x)" by "explicit operator const T&()" of x's class: the copy and the move constructor are given what an explicit function refers to as
+// well, [over.match.copy]/1.2. Those that are not in the set already are added; `given`: the class declares neither.
+static void add_explicitly_converted(Set* set, u32 scope, u32 env, const Expr& arg, QualType self, bool given) {
+    Sema* s = set->s;
+    const Parser* p = s->p;
+    for (const Candidate& c : set->list) {
+        if (takes_the_class(s, c, self)) return;
+    }
+    const auto add = [&](u32 decl, u8 implicit, QualType param) {
+        if (explicit_reference_conversions(s, arg, param) != 1) return;
+        Candidate made = {};
+        made.decl = decl;
+        made.inst = decl != 0 ? env : 0;
+        made.implicit = implicit;
+        made.result = type_builtin(s, Builtin::Void);
+        made.state = kViable;
+        Conv conv = conv_of(Rank::User);
+        conv.is_ref = true;
+        conv.rref = canonical_type(s, param).kind == TypeKind::RValueRef;
+        conv.ref_quals = static_cast<u8>(qt_quals(canonical(s, canonical_type(s, param).a)));
+        made.conv[made.conv_count++] = conv;
+        set->list.push(made);
+    };
+    const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope != scope || p->decls.data[x].kind != DeclKind::Function || has_trailing_requires(s, x)) continue;
+        Candidate one = {};
+        one.decl = x;
+        one.inst = env;
+        u32 count = 0;
+        bool pack = false;
+        if (!takes_the_class(s, one, self) || required_params(s, x, &count, &pack) > 1) continue;
+        add(x, kImplicitNone, s->type_lists.data[canonical_type(s, decl_type(s, x, env)).b]);
+    }
+    if (!given) return;
+    add(0, kImplicitCopy, type_reference(s, self | kQualConst, false));
+    add(0, kImplicitMove, type_reference(s, self, true));
+}
+
 static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure, bool standard_only, Weighed weighed) {
+    const bool direct_list = s->direct_list;
+    s->direct_list = false;
     // (A list makes an aggregate member by member before any constructor is looked at, [dcl.init.list]/3: under C++17 one
     // may declare constructors, "C(int) = delete; C c{3};". One object of the class itself, or of one derived, copies it.)
     if (braces && cls != 0 && aggregate_declaring_constructors(s, cls) && !(argc == 1 && !args[0].is_list && args[0].type != 0 && of_the_class(s, args[0].type, cls))) {
@@ -9349,7 +9588,10 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     u32 list_any_alone = 0;       // the same, of any element type, known or not
     QualType any_element = 0;     // the element type every constructor from a list takes, or kAnyElements if they differ
     const QualType kAnyElements = ~QualType{0};
+    bool own_template = false;  // the class's own constructor template
+    ListConstructor lists[kListConstructors];  // plain-data-ok: the first list_constructors of them are written
     bool default_ctor = false;  // one that takes no arguments, or a template that may
+    bool default_plain = false;  // ... that is no template
     bool default_told = false;  // one that certainly does
     bool template_lists = false;  // a constructor template from "std::initializer_list<E>", E deduced
     bool list_untold = false;     // and whether it takes the braces is not told
@@ -9361,21 +9603,23 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         if (d.scope != scope) continue;
         if (++steps > 256) return out;
         any_declared = true;
+        own_template = own_template || d.kind == DeclKind::FunctionTemplate;
         if (d.kind != DeclKind::Function) {
             u32 taken = 0;
             bool rest = false;
-            default_ctor = default_ctor || d.kind != DeclKind::FunctionTemplate || d.target == 0 || required_params(s, d.target, &taken, &rest) == 0;
+            default_plain = default_plain || d.kind != DeclKind::FunctionTemplate || d.target == 0;
+            default_ctor = default_ctor || default_plain || required_params(s, d.target, &taken, &rest) == 0;
             template_lists = template_lists || (d.kind == DeclKind::FunctionTemplate && template_takes_list(s, x));
             continue;
         }
         QualType type = decl_type(s, x, env);
         if (type == 0 || is_unresolved(s, type)) {
-            default_ctor = true;
+            default_ctor = default_plain = true;
             continue;
         }
         const Type ft = canonical_type(s, type);
         if (ft.kind == TypeKind::Function && ft.c == 0) {
-            default_ctor = true;
+            default_ctor = default_plain = true;
             default_told = default_told || !has_trailing_requires(s, x);
         }
         if (ft.kind != TypeKind::Function || ft.c == 0) continue;
@@ -9383,7 +9627,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         u32 count = 0;
         bool pack = false;
         u32 needed = required_params(s, x, &count, &pack);
-        if (needed == 0) default_ctor = true;
+        if (needed == 0) default_ctor = default_plain = true;
         if ((first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == self && needed <= 1) {
             declares_copy = declares_copy || first.kind == TypeKind::LValueRef;
             declares_move = declares_move || first.kind == TypeKind::RValueRef;
@@ -9404,8 +9648,9 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                               decl_type(s, other, env) != 0 && canonical(s, decl_type(s, other, env)) == canonical(s, type) && other > x;
                 }
                 if (defined) continue;  // (declared again where it is defined: counted there)
-                ++list_constructors;
                 QualType element_type = element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) ? canonical(s, element.type) : kAnyElements;
+                if (list_constructors < kListConstructors) lists[list_constructors] = {x, env, element_type, needed <= 1};
+                ++list_constructors;
                 any_element = any_element == 0 || any_element == element_type ? element_type : kAnyElements;
                 if (needed <= 1) ++list_any_alone;
                 if (element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) && needed <= 1) {
@@ -9419,6 +9664,14 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     // A using-declaration that inherits a base's constructors: they are candidates too, and the
     // ones that base inherits in the same way.
     bool inherits = inherits_constructors(s, def);
+    // (A lambda's closure has only the copy and move it was given: beside a constructor template of
+    // the class's own they are not looked at, folly's "inheritable_inherit_<F>".)
+    if (inherits && own_template) {
+        const BaseSpec* own = nullptr;
+        u32 own_count = 0;
+        Why told = Why::None;
+        if (class_bases(s, def, env, &own, &own_count, &told) && own_count == 1 && own[0].decl == 0) inherits = false;
+    }
     InheritedBase bases[kMaxInheritedBases];  // plain-data-ok: inherited_bases fills `levels`
     u32 levels = 0;
     if (inherits) {
@@ -9459,7 +9712,6 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 }
                 if (hidden || (has_trailing_requires(s, x) && trailing_clause_holds(s, x, bases[level].env) == 0)) continue;
                 takes_list = true;
-                ++list_constructors;
                 const Inst& list = s->insts.data[by_value.d];
                 const TArg element = list.arg_count == 1 ? s->targs.data[list.first_arg] : TArg{};
                 QualType element_type = element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) ? canonical(s, element.type) : kAnyElements;
@@ -9467,6 +9719,8 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                 u32 count = 0;
                 bool pack = false;
                 u32 needed = required_params(s, x, &count, &pack);
+                if (list_constructors < kListConstructors) lists[list_constructors] = {x, bases[level].env, element_type, needed <= 1};
+                ++list_constructors;
                 if (needed <= 1) ++list_any_alone;
                 if (element.kind == ArgKind::Type && element.type != 0 && !is_unresolved(s, element.type) && needed <= 1) {
                     ++list_alone;
@@ -9535,6 +9789,12 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                     out.inst = list_env;
                     out.list_element = list_element;
                     return out;
+                }
+                if (!none && list_constructors > 1 && list_constructors <= kListConstructors && any_element == kAnyElements && !template_lists) {
+                    // (Of several element types: the one of them that can take the arguments, or the better of those that can.)
+                    const OverloadResult best = among_list_constructors(s, cls, args, argc, copy_init, lists, list_constructors);
+                    if (best.kind == Overload::Chosen || best.surely_ambiguous) return best;
+                    none = best.kind == Overload::None;
                 }
                 if (!none) return out;
             } else {
@@ -9641,8 +9901,10 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         }
         if (!again) add_candidate(&set, x, env, nullptr, args, argc, false);
     }
+    bool base_given = false;
     // (A base that declares no constructor has its default one inherited too, which makes the object as an implicit one would.)
-    if (argc == 0 && any_declared && !default_ctor && levels == 1) {
+    // (Beside a template of the class's own that may take nothing too, and is preferred to it by nothing. Not beside its own default constructor.)
+    if (argc == 0 && any_declared && !default_plain && (levels == 1 || (levels > 1 && bases[1].through != 0))) {
         const u32 base_scope = p->decls.data[bases[0].def].own_scope;
         if (base_scope == 0 || p->names.find((u64{base_scope} << 32) | kNameConstructor) == nullptr) {
             Candidate made = {};
@@ -9650,6 +9912,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             made.result = type_builtin(s, Builtin::Void);
             made.state = kViable;
             set.list.push(made);
+            base_given = true;
         }
     }
     // The base's constructors it inherits: all but the ones that copy or move the base.
@@ -9683,9 +9946,10 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                     u32 needed = required_params(s, x, &count, &pack);
                     if (needed <= 1 && argc == 1 && copies_the_class(s, s->type_lists.data[ft.b], base_self, self)) continue;
                     // (Nor its default constructor where the class is given its own.)
-                    if (needed == 0 && argc == 0 && !any_declared) continue;
+                    if (needed == 0 && argc == 0 && (!any_declared || base_given)) continue;
                 }
-                if (ft.kind == TypeKind::Function && ft.c == 0 && !any_declared && (argc == 0 || !(ft.flags & kTypeVariadic))) continue;
+                if (ft.kind == TypeKind::Function && ft.c == 0 && (!any_declared || base_given) && (argc == 0 || !(ft.flags & kTypeVariadic)))
+                    continue;
                 // (Hidden by one with the same parameters of the class, or of a base it is inherited through. Two
                 // bases side by side each give theirs.)
                 // (Also by one that is no candidate here: explicit, deleted, or with fewer default arguments.)
@@ -9775,6 +10039,10 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             set.list.push(made);
         }
     }
+    if (!copy_init && (!braces || direct_list) && !standard_only && argc == 1 && !args[0].is_list && !same_class_argument &&
+        weighed == Weighed::Value && canonical_type(s, args[0].type).kind == TypeKind::Record) {
+        add_explicitly_converted(&set, scope, env, args[0], self, !declares_copy && !declares_move);
+    }
     Array<Candidate> stand_ins = {};
     stand_ins.init(&s->scratch, 4);
     const bool weigh = argc == 1 && !same_class_argument && weighed != Weighed::Not && (!standard_only || weighed != Weighed::Value) &&
@@ -9804,7 +10072,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         // (Asked for the constructor alone: no function is set against it.)
         if (standard_only) converter = 0;
         // (Nor one that returns an lvalue reference, for the temporary an rvalue reference is bound to, [over.match.ref]/1.1.)
-        if (converter != 0 && (weighed == Weighed::RRef || weighed == Weighed::RRefExplicit) &&
+        if (converter != 0 && binds_rvalue(weighed) &&
             canonical_type(s, conversion_target(s, converter, converter_inst)).kind == TypeKind::LValueRef) {
             converter = 0;
         }
@@ -9829,7 +10097,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                     to_self = (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == self;
                 }
             }
-            if (!to_self && cand.conv_count != 0 && cand.conv[0].rank == Rank::User) continue;
+            if ((!to_self || functions == 0) && cand.conv_count != 0 && cand.conv[0].rank == Rank::User) continue;
             if (lvalue_given && to_self && cand.conv_count != 0 && cand.conv[0].rank == Rank::User && cand.conv[0].rref) continue;
             if (!to_self && converter != 0 && cand.is_template && cand.state == kViable && cand.conv_count != 0) {
                 // (A constructor template no better for s than the conversion function, a
@@ -9876,7 +10144,7 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         bool ellipsis = false;
         for (const Candidate& cand : set.list) ellipsis = ellipsis || (cand.conv_count == 1 && cand.conv[0].rank == Rank::Ellipsis);
         const Type given = ellipsis ? canonical_type(s, args[0].type) : Type{};
-        if (ellipsis && (given.kind != TypeKind::Record || never_converts_to_class(s, Entity{given.a, given.d}))) {
+        if (ellipsis && (given.kind != TypeKind::Record || !may_give_class(s, args[0], self, !copy_init))) {
             u32 kept = 0;
             for (u32 i = 0; i < set.list.count; ++i) {
                 const Candidate& cand = set.list.data[i];
@@ -9887,7 +10155,8 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
         }
     }
     out = choose(&set);
-    if (argc == 1 && args[0].is_list && out.kind != Overload::Chosen && out.why == kWhyAmbiguous && !out.surely_ambiguous) out.surely_ambiguous = lists_made_two_ways(set.list);
+    if (argc == 1 && args[0].is_list && out.kind != Overload::Chosen && out.why == kWhyAmbiguous && !out.surely_ambiguous)
+        out.surely_ambiguous = lists_made_two_ways(s, set.list);
     if (!copy_init) find_makers(s, &out, args, argc, 0);
     if (!copy_init && argc == 1 && out.kind == Overload::Chosen && out.worst == 3 && (out.implicit == kImplicitCopy || out.implicit == kImplicitMove)) {
         // (The same of the copy or the move constructor that the class does not declare.)
@@ -10095,6 +10364,7 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
     // or a set of templates, which the key does not tell from another of its type.
     bool remembered = cls != 0;
     u64 key = hash_u64((u64{cls} << 32) | (u64{argc} << 3) | (u64{copy_init} << 2) | (u64{braces} << 1) | u64{sure});
+    if (s->direct_list) key = hash_u64(key);
     for (u32 i = 0; i < argc && remembered; ++i) {
         const Expr& a = args[i];
         remembered = !a.is_list && a.address_set == 0;
@@ -10105,6 +10375,7 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
         OverloadResult out = {};
         std::memcpy(static_cast<void*>(&out), s->operator_result_words.data + *known, sizeof(OverloadResult));
         s->numbers_to_pointers += out.number_to_pointer ? 1 : 0;
+        s->direct_list = false;
         return out;
     }
     const u32 cut_before = s->models_cut;
@@ -11273,7 +11544,10 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
                     continue;
                 }
                 // (Of two, the one that binds the object better: "operator T()" before "operator T() const" for an object that is not const.)
-                if (by_template == 0 || converts_better(made_flags, by_template_flags, is_const, rvalue)) {
+                // (Else the more specialized or the more constrained.)
+                if (by_template == 0 || converts_better(made_flags, by_template_flags, is_const, rvalue) ||
+                    (!converts_better(by_template_flags, made_flags, is_const, rvalue) &&
+                     conversion_template_order(s, x, env, p->decls.data[by_template].parent, env) < 0)) {
                     by_template = d.target;
                     by_template_inst = made;
                     by_template_flags = made_flags;
@@ -11600,13 +11874,14 @@ static u32 converter_for(Sema* s, QualType from, QualType to, u32* inst, bool ex
         QualType holder = 0;
         if (value_conversion(s, type_reference(s, value.type, value.category != kLvalue), type_reference(s, canonical(s, to), bound == Bound::RRef), explicit_too, &fn, inst, &holder) == 1) return fn;
     }
+    const Weighed as_rvalue = weighed_for_rvalue(canonical(s, to), explicit_too);
     to = canonical(s, to) & ~kQualMask;
     if (canonical_type(s, value.type).kind == TypeKind::Record && canonical_type(s, to).kind == TypeKind::Record) {
         OverloadResult r = {};
         if (bound == Bound::Value) {
             r = constructors_for(s, to, &value, 1, !explicit_too, false, false);
         } else if (bound == Bound::RRef) {
-            r = constructors_in(s, to, &value, 1, true, false, false, true, explicit_too ? Weighed::RRefExplicit : Weighed::RRef);
+            r = constructors_in(s, to, &value, 1, true, false, false, true, as_rvalue);
             // (None: an object made as "T t = x;" makes it, by a function that returns a "T&" too.)
             if (!r.weighed) r = constructors_for(s, to, &value, 1, true, false, false);
         } else {
@@ -11916,9 +12191,26 @@ u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to) {
     if (c.kind != TypeKind::Record || (wanted.kind != TypeKind::LValueRef && wanted.kind != TypeKind::RValueRef)) return 0;
     ConversionFound found[kConversionsKept] = {};
     u32 count = 0;
-    if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) return 0;
     const QualType held = canonical(s, wanted.a);
     u32 fits = 0;
+    if (!all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) {
+        // (Templates among them: as they are where the class itself is wanted.)
+        count = 0;
+        if (canonical_type(s, held).kind != TypeKind::Record) return 0;
+        Temp temp = temp_begin(&s->scratch);
+        ConversionChoice* list = push_array<ConversionChoice>(&s->scratch, kMostConversions);
+        u32 all = 0;
+        if (gather_conversions(s, c, held & ~kQualMask, true, list, &all, nullptr, type_reference(s, object.type, object.category != kLvalue)) &&
+            all <= kConversionsKept) {
+            for (u32 i = 0; i < all; ++i) {
+                if (list[i].is_template) continue;
+                found[count].target = canonical(s, list[i].gives);
+                found[count].quals = list[i].flags;
+                found[count++].is_explicit = list[i].is_explicit;
+            }
+        }
+        temp_end(temp);
+    }
     for (u32 i = 0; i < count; ++i) {
         const Type given = canonical_type(s, found[i].target);
         if (given.kind != TypeKind::LValueRef && given.kind != TypeKind::RValueRef) continue;
@@ -12255,7 +12547,8 @@ static bool class_makers_tied(Sema* s, const Expr& object, QualType made, Bound 
         u32 inst = 0;
         if (conversion_to_base(s, object.type, self, (qt_quals(canonical(s, object.type)) & kQualConst) != 0, object.category != kLvalue, kGivesLRef, &inst) != 0) return false;
     }
-    return tied(constructors_in(s, self, &object, 1, true, false, false, true, bound == Bound::RRef ? Weighed::RRef : Weighed::LRef));
+    return tied(constructors_in(s, self, &object, 1, true, false, false, true,
+                                bound == Bound::RRef ? weighed_for_rvalue(canonical(s, made), false) : Weighed::LRef));
 }
 
 bool class_made_two_ways(Sema* s, const Expr& object, QualType to) {
@@ -12472,7 +12765,9 @@ u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too,
             // ("operator const T&()" beside "operator T&&()": a T is made of the object two ways, and either reference is bound one.)
             // (Nor are functions that return a "T&" weighed for a "T&&": the one best of the others, where that is told.)
             if (refers && oc.kind == TypeKind::Record && !explicit_too) {
-                const OverloadResult best = constructors_in(s, target, &value, 1, true, false, false, true, tt.kind == TypeKind::RValueRef ? Weighed::RRef : Weighed::LRef);
+                const OverloadResult best =
+                    constructors_in(s, target, &value, 1, true, false, false, true,
+                                    tt.kind == TypeKind::RValueRef ? weighed_for_rvalue(canonical(s, tt.a), false) : Weighed::LRef);
                 if (best.weighed && best.kind == Overload::Chosen) return 0;
             }
             *ambiguous = (gives == 0 || canonical_type(s, gives).kind != TypeKind::LValueRef) && !(refers && oc.kind == TypeKind::Record && reference_from_temporary(s, value, to, explicit_too) == 0);
@@ -12508,6 +12803,8 @@ u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too,
             maker = class_converter(s, given, target, &inst, explicit_too, Bound::Value);
         } else {
             maker = class_conversion_to(s, given, target, &inst, explicit_too);
+            QualType holder = 0;
+            if (maker == 0 && value_conversion(s, given, target, explicit_too, &maker, &inst, &holder) != 1) maker = 0;
             if (maker == 0) maker = class_scalar_function(s, object, false, &inst);
         }
         if (maker == 0) return 0;

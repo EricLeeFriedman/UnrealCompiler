@@ -107,6 +107,12 @@ class Test:
             self.check(code == 0 and llvm(obj), "JCC_BACKEND %r: LLVM makes the object: %d %s" % (value, code, err))
             self.check([l[0] for l in log] == ["ours"] and log[0][3] == "", "JCC_BACKEND %r: the log line is as ever: %s" % (value, log))
 
+        print("- /Gy and /Gw, for LLVM", flush=True)
+        for flags, functions, data in ((["/Od"], False, False), (["/O2"], True, False), (["/Od", "/Gy", "/Gw"], True, True), (["/O2", "/Gy-"], False, False)):
+            code, err, obj, _ = self.compile("off", GOOD, *flags, backend="llvm")
+            got = (code == 0 and llvm(obj), b"-ffunction-sections" in (obj or b""), b"-fdata-sections" in (obj or b""))
+            self.check(got == (True, functions, data), "%s: -ffunction-sections and -fdata-sections as asked: %s %s" % (flags, got, err))
+
         print("- ours", flush=True)
         code, err, first, log = self.compile("ours", GOOD, "/Ox", "/clang:-MD", "/clang:-MFunit.d", backend="ours")
         self.check(code == 0 and ours(first), "our backend makes the object: %d %s" % (code, err))

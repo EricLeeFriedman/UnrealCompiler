@@ -342,92 +342,85 @@ L0:
   %t8 = sext i32 16 to i64
   %t9 = getelementptr inbounds i8, ptr %t7, i64 %t8
   %t10 = load i32, ptr %t9, align 4
-  %t11 = insertvalue { ptr, i32 } zeroinitializer, ptr @"?f@A@members@@QEBAHH@Z", 0
-  %t12 = extractvalue { ptr, i32 } %t11, 0
-  %t13 = extractvalue { ptr, i32 } %t11, 1
-  %t14 = add i32 %t13, 16
-  %t15 = insertvalue { ptr, i32 } %t11, i32 %t14, 1
-  %t16 = icmp eq ptr %t12, null
-  %t17 = select i1 %t16, { ptr, i32 } zeroinitializer, { ptr, i32 } %t15
-  %t18 = extractvalue { ptr, i32 } %t17, 0
-  %t19 = extractvalue { ptr, i32 } %t17, 1
-  %t20 = sext i32 %t19 to i64
-  %t21 = getelementptr inbounds i8, ptr %v264, i64 %t20
-  %t22 = call i32 %t18(ptr %t21, i32 4)
-  %t23 = extractvalue { ptr, i32 } { ptr @"??_9C@members@@$BA@AA", i32 16 }, 0
-  %t24 = extractvalue { ptr, i32 } { ptr @"??_9C@members@@$BA@AA", i32 16 }, 1
-  %t25 = sext i32 %t24 to i64
-  %t26 = getelementptr inbounds i8, ptr %v264, i64 %t25
-  %t27 = call i32 %t23(ptr %t26, i32 3)
-  %t28 = load ptr, ptr %v266, align 8
-  %t29 = call i32 @"??_9A@members@@$BA@AA"(ptr %t28, i32 2)
-  %t30 = load ptr, ptr %v265, align 8
-  %t31 = call i32 @"?f@A@members@@QEBAHH@Z"(ptr %t30, i32 1)
-  call void @"??$out@HHHHH@@YAXHHHHH@Z"(i32 %t31, i32 %t29, i32 %t27, i32 %t22, i32 %t10)
-  %t32 = load ptr, ptr %v265, align 8
-  %t33 = call i32 @"??$tm@$1?f@A@members@@QEBAHH@Z@members@@YAHAEAUA@0@@Z"(ptr %t32)
-  %t34 = load ptr, ptr %v265, align 8
-  %t35 = sext i32 0 to i64
-  %t36 = mul i64 %t35, 8
-  %t37 = getelementptr inbounds i8, ptr @"?tb@members@@3QBP8A@1@EAAHH@ZB", i64 %t36
-  %t38 = load ptr, ptr %t37, align 8
-  %t39 = call i32 %t38(ptr %t34, i32 2)
-  %t40 = load ptr, ptr %v265, align 8
-  %t41 = load ptr, ptr @"?cf@members@@3Q8A@1@EBAHH@ZEQ21@", align 8
-  %t42 = call i32 %t41(ptr %t40, i32 1)
-  call void @"??$out@HHH@@YAXHHH@Z"(i32 %t42, i32 %t39, i32 %t33)
-  %t43 = call zeroext i1 @"?isn@members@@YA_NP8A@1@EAAHH@Z@Z"(ptr @"??_9A@members@@$BA@AA")
-  %t44 = call zeroext i1 @"?isn@members@@YA_NP8A@1@EAAHH@Z@Z"(ptr null)
-  %t45 = icmp ne ptr @"?f@A@members@@QEBAHH@Z", null
-  %t46 = icmp eq ptr null, null
-  call void @"??$out@_N_N_N_N@@YAX_N000@Z"(i1 zeroext %t46, i1 zeroext %t45, i1 zeroext %t44, i1 zeroext %t43)
-  %t47 = sext i32 2 to i64
-  %t48 = mul i64 %t47, 8
-  %t49 = getelementptr inbounds i8, ptr @"?names@members@@3QBQEBDB", i64 %t48
-  %t50 = load ptr, ptr %t49, align 8
-  %t51 = icmp eq ptr %t50, null
-  %t52 = sext i32 1 to i64
-  %t53 = mul i64 %t52, 8
-  %t54 = getelementptr inbounds i8, ptr @"?names@members@@3QBQEBDB", i64 %t53
-  %t55 = load ptr, ptr %t54, align 8
-  %t56 = sext i32 0 to i64
-  %t57 = mul i64 %t56, 8
-  %t58 = getelementptr inbounds i8, ptr @"?names@members@@3QBQEBDB", i64 %t57
-  %t59 = load ptr, ptr %t58, align 8
-  %t60 = sext i32 1 to i64
-  %t61 = mul i64 %t60, 8
-  %t62 = getelementptr inbounds i8, ptr @"?arr@members@@3QBQ6AHPEBD@ZB", i64 %t61
-  %t63 = load ptr, ptr %t62, align 8
-  %t64 = icmp eq ptr %t63, null
-  %t65 = sext i32 0 to i64
-  %t66 = mul i64 %t65, 8
-  %t67 = getelementptr inbounds i8, ptr @"?arr@members@@3QBQ6AHPEBD@ZB", i64 %t66
-  %t68 = load ptr, ptr %t67, align 8
-  %t69 = icmp eq ptr %t68, @"?pf@@YAHPEBD@Z"
-  call void @"??$out@_N_NPEBDPEBD_N@@YAX_N0PEBD10@Z"(i1 zeroext %t69, i1 zeroext %t64, ptr %t59, ptr %t55, i1 zeroext %t51)
-  %t70 = sext i32 1 to i64
-  %t71 = mul i64 %t70, 8
-  %t72 = getelementptr inbounds i8, ptr @"?ps@members@@3QBQEAHB", i64 %t71
-  %t73 = load ptr, ptr %t72, align 8
-  store i32 4, ptr %t73, align 4
-  %t74 = load i32, ptr @"?x2@members@@3HA", align 4
-  %t75 = load i32, ptr @"?x1@members@@3HA", align 4
-  call void @"??$out@HH@@YAXHH@Z"(i32 %t75, i32 %t74)
+  %t11 = extractvalue { ptr, i32 } { ptr @"?f@A@members@@QEBAHH@Z", i32 16 }, 0
+  %t12 = extractvalue { ptr, i32 } { ptr @"?f@A@members@@QEBAHH@Z", i32 16 }, 1
+  %t13 = sext i32 %t12 to i64
+  %t14 = getelementptr inbounds i8, ptr %v264, i64 %t13
+  %t15 = call i32 %t11(ptr %t14, i32 4)
+  %t16 = extractvalue { ptr, i32 } { ptr @"??_9C@members@@$BA@AA", i32 16 }, 0
+  %t17 = extractvalue { ptr, i32 } { ptr @"??_9C@members@@$BA@AA", i32 16 }, 1
+  %t18 = sext i32 %t17 to i64
+  %t19 = getelementptr inbounds i8, ptr %v264, i64 %t18
+  %t20 = call i32 %t16(ptr %t19, i32 3)
+  %t21 = load ptr, ptr %v266, align 8
+  %t22 = call i32 @"??_9A@members@@$BA@AA"(ptr %t21, i32 2)
+  %t23 = load ptr, ptr %v265, align 8
+  %t24 = call i32 @"?f@A@members@@QEBAHH@Z"(ptr %t23, i32 1)
+  call void @"??$out@HHHHH@@YAXHHHHH@Z"(i32 %t24, i32 %t22, i32 %t20, i32 %t15, i32 %t10)
+  %t25 = load ptr, ptr %v265, align 8
+  %t26 = call i32 @"??$tm@$1?f@A@members@@QEBAHH@Z@members@@YAHAEAUA@0@@Z"(ptr %t25)
+  %t27 = load ptr, ptr %v265, align 8
+  %t28 = sext i32 0 to i64
+  %t29 = mul i64 %t28, 8
+  %t30 = getelementptr inbounds i8, ptr @"?tb@members@@3QBP8A@1@EAAHH@ZB", i64 %t29
+  %t31 = load ptr, ptr %t30, align 8
+  %t32 = call i32 %t31(ptr %t27, i32 2)
+  %t33 = load ptr, ptr %v265, align 8
+  %t34 = load ptr, ptr @"?cf@members@@3Q8A@1@EBAHH@ZEQ21@", align 8
+  %t35 = call i32 %t34(ptr %t33, i32 1)
+  call void @"??$out@HHH@@YAXHHH@Z"(i32 %t35, i32 %t32, i32 %t26)
+  %t36 = call zeroext i1 @"?isn@members@@YA_NP8A@1@EAAHH@Z@Z"(ptr @"??_9A@members@@$BA@AA")
+  %t37 = call zeroext i1 @"?isn@members@@YA_NP8A@1@EAAHH@Z@Z"(ptr null)
+  %t38 = icmp ne ptr @"?f@A@members@@QEBAHH@Z", null
+  %t39 = icmp eq ptr null, null
+  call void @"??$out@_N_N_N_N@@YAX_N000@Z"(i1 zeroext %t39, i1 zeroext %t38, i1 zeroext %t37, i1 zeroext %t36)
+  %t40 = sext i32 2 to i64
+  %t41 = mul i64 %t40, 8
+  %t42 = getelementptr inbounds i8, ptr @"?names@members@@3QBQEBDB", i64 %t41
+  %t43 = load ptr, ptr %t42, align 8
+  %t44 = icmp eq ptr %t43, null
+  %t45 = sext i32 1 to i64
+  %t46 = mul i64 %t45, 8
+  %t47 = getelementptr inbounds i8, ptr @"?names@members@@3QBQEBDB", i64 %t46
+  %t48 = load ptr, ptr %t47, align 8
+  %t49 = sext i32 0 to i64
+  %t50 = mul i64 %t49, 8
+  %t51 = getelementptr inbounds i8, ptr @"?names@members@@3QBQEBDB", i64 %t50
+  %t52 = load ptr, ptr %t51, align 8
+  %t53 = sext i32 1 to i64
+  %t54 = mul i64 %t53, 8
+  %t55 = getelementptr inbounds i8, ptr @"?arr@members@@3QBQ6AHPEBD@ZB", i64 %t54
+  %t56 = load ptr, ptr %t55, align 8
+  %t57 = icmp eq ptr %t56, null
+  %t58 = sext i32 0 to i64
+  %t59 = mul i64 %t58, 8
+  %t60 = getelementptr inbounds i8, ptr @"?arr@members@@3QBQ6AHPEBD@ZB", i64 %t59
+  %t61 = load ptr, ptr %t60, align 8
+  %t62 = icmp eq ptr %t61, @"?pf@@YAHPEBD@Z"
+  call void @"??$out@_N_NPEBDPEBD_N@@YAX_N0PEBD10@Z"(i1 zeroext %t62, i1 zeroext %t57, ptr %t52, ptr %t48, i1 zeroext %t44)
+  %t63 = sext i32 1 to i64
+  %t64 = mul i64 %t63, 8
+  %t65 = getelementptr inbounds i8, ptr @"?ps@members@@3QBQEAHB", i64 %t64
+  %t66 = load ptr, ptr %t65, align 8
+  store i32 4, ptr %t66, align 4
+  %t67 = load i32, ptr @"?x2@members@@3HA", align 4
+  %t68 = load i32, ptr @"?x1@members@@3HA", align 4
+  call void @"??$out@HH@@YAXHH@Z"(i32 %t68, i32 %t67)
   store ptr @"?f@A@members@@QEBAHH@Z", ptr %v267, align 8
   store ptr @"?f@A@members@@QEBAHH@Z", ptr %v268, align 8
-  %t76 = load ptr, ptr %v265, align 8
-  %t77 = call i32 @"?f@A@members@@QEBAHH@Z"(ptr %t76, i32 9)
-  %t78 = load ptr, ptr %v265, align 8
-  %t79 = load ptr, ptr %v268, align 8
-  %t80 = call i32 %t79(ptr %t78, i32 8)
-  %t81 = load ptr, ptr %v265, align 8
-  %t82 = load ptr, ptr %v267, align 8
-  %t83 = call i32 %t82(ptr %t81, i32 7)
-  call void @"??$out@HHH@@YAXHHH@Z"(i32 %t83, i32 %t80, i32 %t77)
-  %t84 = trunc i64 16 to i32
-  %t85 = getelementptr inbounds i8, ptr %v264, i64 16
+  %t69 = load ptr, ptr %v265, align 8
+  %t70 = call i32 @"?f@A@members@@QEBAHH@Z"(ptr %t69, i32 9)
+  %t71 = load ptr, ptr %v265, align 8
+  %t72 = load ptr, ptr %v268, align 8
+  %t73 = call i32 %t72(ptr %t71, i32 8)
+  %t74 = load ptr, ptr %v265, align 8
+  %t75 = load ptr, ptr %v267, align 8
+  %t76 = call i32 %t75(ptr %t74, i32 7)
+  call void @"??$out@HHH@@YAXHHH@Z"(i32 %t76, i32 %t73, i32 %t70)
+  %t77 = trunc i64 16 to i32
+  %t78 = getelementptr inbounds i8, ptr %v264, i64 16
   call void @"??1B@members@@UEAA@XZ"(ptr %v264)
-  ret i32 %t84
+  ret i32 %t77
 }
 
 define dso_local i32 @"?a1@templates@@YAHXZ"() {

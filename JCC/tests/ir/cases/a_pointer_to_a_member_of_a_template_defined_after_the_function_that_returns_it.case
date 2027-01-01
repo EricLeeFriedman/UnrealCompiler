@@ -1,0 +1,10 @@
+// "return P<S>::kP;" in a function written above P's definition, and its address as a template argument.
+struct AP { unsigned a; };
+template <unsigned S> struct P;
+struct Tables {
+    template <unsigned S> static constexpr const AP& get() { return P<S>::kP; }
+};
+template <unsigned S> struct P { static constexpr AP kP = { S }; };
+struct PF { template <const AP* A> static int ref() { return static_cast<int>(A->a); } };
+template <class T> int go() { return PF::ref<&Tables::get<sizeof(T)>()>(); }
+int run() { return go<long long>() * 100 + go<int>(); }

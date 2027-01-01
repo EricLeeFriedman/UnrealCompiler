@@ -773,6 +773,9 @@ enum class DiagCode : u16 {
     OrderedFunctionPointers,
     NoreturnReturns,
     ClassReturnedToC,
+    DllAttributeDropped,
+    DllAttributeAdded,
+    ConversionNeverUsed,
     GlobalDestructor,
     ExitTimeDestructor,
     UninitializedMember,
@@ -853,6 +856,7 @@ enum class DiagCode : u16 {
     TemplateDefaultRepeated,
     TemplateParamsDiffer,
     FloatingTemplateParameter,
+    TemplateParameterIncomplete,
     InterfaceBase,
     TemplateKindRedeclared,
     TemplateArgumentsNeeded,
@@ -893,6 +897,9 @@ enum class DiagCode : u16 {
     DecrementOfBool,
     StringTooLong,
     OperatorNeedsClassParameter,
+    LiteralOperatorParameters,
+    LiteralOperatorPlace,
+    AutoCastValues,
     TypedefRedefined,
     AnonymousBitFieldInit,
     FunctionRedefined,
@@ -1352,6 +1359,7 @@ struct Sema {
     bool through_virtual;                       // the member lookup_in_class found was reached through a virtual base
     u32 operator_tok;                   // for the next resolve_operator: the operator's token, for the
                                         //   using-directives of the blocks open there. 0: none counted
+    bool lookup_alone;                  // for the next resolve_call: of the member's declarations only the one it is given
     bool lookup_no_adl;                 // for the next resolve_call: the name is in parentheses, so they are not
     bool operator_adl_all;              // with operator_tok: the operands' namespaces are looked in whole, as in a template's instance
     u32 operator_node;                  //   and the expression, if known: not where it does not depend on the template
@@ -1401,6 +1409,7 @@ struct Sema {
     QualType value_copied;       // the class by_value_copy_impossible asks about
     QualType end_let;            // the class class_constructible_from asks about without how an object of it is ended; 0 for none
     u32 copied_depth;             // while it is being answered (a constructor that takes the class by value) has no answer
+    bool direct_list;            // the list that constructors_in is given next is "T{x}" or "T t{x}", and no "T t = {x}": explicit conversion functions count
     bool makers_judged;           // whether a constructor or a conversion function makes an object for a "T&&" is being told: not told again within
     u32 copied_cut;               // how many had none: a conversion judged by one is not kept
     u32 taken_depth;                    // how many taken_without_throwing ask one another: two classes made of each other never end
@@ -1413,6 +1422,7 @@ struct Sema {
     bool asked_whether_constant;
     u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none
     u32 judged_operands;                // inside this many nested requirements of a function body: a "decltype" or "sizeof" operand is judged by the rules for calls
+    u32 requirement;                    // the token where the requirement being judged begins, 0 in none
     bool types_default_argument;        // while a default argument is typed for a call of its function, whose type is known
     HashMap<u64, u32> unequal_told;     // instance << 32 | operator== at namespace scope: whether an operator!= is beside it (unequal_beside)
     HashMap<u64, u32> no_conversions;   // instance << 32 | class: those with no conversion function (all_conversion_functions)

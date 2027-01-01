@@ -1,4 +1,5 @@
 // Names, template arguments and expressions.
+#include "lex/lexer.h"
 #include "parse/parse_internal.h"
 
 namespace uc {
@@ -82,15 +83,23 @@ bool parse_operator_id(Parser* p, NameInfo* out) {
             if (!expect(p, Tok::RSquare, "expected ']' in operator[]")) return false;
             out->name = kNameOperatorSubscript;
             return true;
-        case Tok::StringLiteral:
+        case Tok::StringLiteral: {
             // operator"" _x, or operator""_x where the suffix is part of the string token.
+            const Str written = pp_spelling(p->pp, &p->arena, cur(p));
+            bool suffixed = written.len != 0 && written.data[written.len - 1] != '"';
             bump(p);
             // (More empty strings join it, CWG 1473: operator"" "" _x.)
-            while (tk(p) == Tok::StringLiteral) bump(p);
+            while (tk(p) == Tok::StringLiteral) {
+                const Str more = pp_spelling(p->pp, &p->arena, cur(p));
+                suffixed = suffixed || (more.len != 0 && more.data[more.len - 1] != '"');
+                bump(p);
+            }
             // (The suffix may be a keyword's spelling: operator""if.)
             if (tk(p) == Tok::Identifier) bump(p);
+            else if (!suffixed && p->tentative == 0) fail(p, "expected the suffix's name after operator\"\"");  // (and read on)
             out->name = kNameLiteralOperator;
             return true;
+        }
         case Tok::Plus: case Tok::Minus: case Tok::Star: case Tok::Slash: case Tok::Percent: case Tok::Caret:
         case Tok::Amp: case Tok::Pipe: case Tok::Tilde: case Tok::Exclaim: case Tok::Equal: case Tok::Less:
         case Tok::Greater: case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual:
@@ -1224,6 +1233,25 @@ static const char* quoted_error(const char* text, u64 length, u32 bits, u64* uni
         }
         const char e = text[i + 1];
         i += 2;
+        if (e == 'N') {
+            if (i >= length || text[i] != '{') return "'\\N' is followed by a character's name in braces";
+            u64 brace = i;
+            u64 close = i + 1;
+            for (; close < length && text[close] != '}'; ++close) {
+                const char in = text[close];
+                const bool of_names = (in >= 'A' && in <= 'Z') || (in >= '0' && in <= '9') || in == ' ' || in == '-' || in == '(' || in == ')';
+                if (!of_names) return "no character has this name";
+            }
+            if (close >= length || close == i + 1) return "an escape written with braces is empty, or has no '}'";
+            u32 point = 0;
+            // (A name that is not known here is refused where its value is wanted.)
+            if (read_braced_escape(e, text, length, &brace, &point)) {
+                if (point > 0x7f) *wide = true;
+                if (point > 0xffff) *astral = true;
+            }
+            i = close + 1;
+            continue;
+        }
         u32 radix = e == 'x' || e == 'u' || e == 'U' ? 16 : 8;
         const bool braced = i < length && text[i] == '{' && (e == 'x' || e == 'u' || e == 'o');
         u64 digits = e == 'u' ? 4 : e == 'U' ? 8 : e == 'x' ? length : 3;
@@ -2283,7 +2311,8 @@ bool parse_lambda(Parser* p) {
     }
     ok = ok && expect(p, Tok::RSquare, "expected ']' after the lambda's captures");
 
-    if (ok && at(p, Tok::Less)) {
+    const bool templated = ok && at(p, Tok::Less);
+    if (templated) {
         TemplateHead head = {};
         ok = parse_template_parameter_list(p, &head);
         if (ok && head.empty) fail(p, "a lambda's template parameter list cannot be empty");
@@ -2295,7 +2324,11 @@ bool parse_lambda(Parser* p) {
     }
     if (ok) skip_attributes(p);
     Declarator d = {};
-    if (ok && at(p, Tok::LParen)) {
+    const bool passed_over = ok && templated && p->tentative != 0 && at(p, Tok::LParen);
+    if (passed_over) {
+        // (A look ahead declares no template parameter: it would take the T of "(T(&)[3])" for the name of what is declared.)
+        ok = skip_balanced(p);
+    } else if (ok && at(p, Tok::LParen)) {
         ok = parse_parameter_clause(p, &d, true);
         if (ok) refuse_star_bound(p, &d);
         if (ok) {
@@ -2317,7 +2350,7 @@ bool parse_lambda(Parser* p) {
         }
     }
     // What may follow the parameters, in any order we find it.
-    const bool parenthesized = d.proto_scope != 0 || (made != 0 && p->nodes.data[made].ref != 0);
+    const bool parenthesized = passed_over || d.proto_scope != 0 || (made != 0 && p->nodes.data[made].ref != 0);
     u32 written = 0;  // bit 0 "mutable", 1 "constexpr" or "consteval", 2 "static"
     while (ok) {
         if (skip_attributes(p)) continue;
@@ -2348,6 +2381,13 @@ bool parse_lambda(Parser* p) {
         } else if (at_kw(p, Kw::throw_)) {
             bump(p);
             if (at(p, Tok::LParen)) ok = skip_balanced(p);
+        } else if (passed_over && at(p, Tok::Arrow)) {
+            while (ok && !at(p, Tok::LBrace) && !at(p, Tok::Eof) && !at_kw(p, Kw::requires_)) {
+                if (at(p, Tok::LParen) || at(p, Tok::LSquare))
+                    ok = skip_balanced(p);
+                else
+                    bump(p);
+            }
         } else if (at(p, Tok::Arrow)) {
             bump(p);
             u32 saved_scope = p->scope;

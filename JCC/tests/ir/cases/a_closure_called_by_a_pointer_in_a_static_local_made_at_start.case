@@ -1,0 +1,15 @@
+// folly's "static constinit Function<int()> func{[] { return 3; }};": the closure's function is wanted only by the
+// template instance whose address the constant holds.
+struct Fn {
+    int (*call)(void*) = nullptr;
+    char tiny[8] = {};
+    template <class F> static int call_(void* p) { auto& fn = *static_cast<F*>(p); return fn(); }
+    template <class F> constexpr Fn(F f) : call(&call_<F>) {}
+    int operator()() { return call(tiny); }
+};
+
+int run() {
+    static constinit Fn func{[] { return 3; }};
+    static Fn other{[] { return 40; }};
+    return func() + other();
+}

@@ -1,0 +1,12 @@
+struct B { int b; };
+struct D : B {};
+
+// A trait asked of a reference to a pointer judges the pointer it refers to: a pointer to
+// an array of arrays does not become a pointer to an array of unknown bound of another type.
+template<class F, class T> constexpr int to = __is_convertible_to(F, T) ? 1 : 0;
+
+int run() {
+    return to<int(*&&)[][3], int(*)[]> + 2 * to<int(*&)[][3], int(*)[]> + 4 * to<int(*&&)[], int(*)[]> +
+           8 * to<int*&, const int*> + 16 * to<const int*&, int*> + 32 * to<D*&&, B*> + 64 * to<B*&, D*> +
+           128 * to<int**&, int*> + 256 * to<int*&&, void*> + 512 * to<int*&, bool>;
+}

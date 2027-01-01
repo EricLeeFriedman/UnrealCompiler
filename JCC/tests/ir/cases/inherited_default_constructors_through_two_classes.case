@@ -1,0 +1,77 @@
+// The default constructor a base is given or declares, inherited through two classes beside a constructor template, and deleted where a base or member is not made from nothing.
+namespace values {
+struct A0 { int a = 3; }; struct D0 : A0 { using A0::A0; int d = 5; }; struct C0 : D0 { using D0::D0; C0(int) {} int c = 2; }; struct C1 : D0 { using D0::D0; template <class... W> C1(W...) { a = 9; } int c = 2; };
+struct A1 { int a; A1(int x) : a(x) {} A1() : a(4) {} }; struct D1 : A1 { using A1::A1; int d = 5; }; struct C2 : D1 { using D1::D1; C2(int) {} int c = 2; }; struct C3 : D1 { using D1::D1; template <class... W> C3(W...) { a = 9; } int c = 2; };
+struct D2 : virtual A1 { using A1::A1; int d = 6; }; struct C4 : D2 { using D2::D2; C4(int) {} int c = 2; }; struct C5 : D2 { using D2::D2; template <class... W> C5(W...) { a = 9; } int c = 2; }; 
+struct D3 : A1 { using A1::A1; D3(int) {} int d = 7; }; struct C6 : D3 { using D3::D3; C6(int, int) {} int c = 2; }; struct C7 : D3 { using D3::D3; template <class... W> C7(W...) { a = 9; } int c = 2; };
+#define T(N) int u_##N##a() { N x; return x.a * 100 + x.d * 10 + x.c; } int u_##N##b() { N x{}; return x.a * 100 + x.d * 10 + x.c; } int u_##N##c() { return __is_constructible(N) | __is_nothrow_constructible(N) * 2 | __is_trivially_constructible(N) * 4; } int u_##N##d() { N x[2]; return x[1].a * 100 + x[1].d * 10 + x[1].c; } 
+T(C0) T(C1) T(C2) T(C3) T(C4) T(C5) T(C6) T(C7)
+}
+#undef T
+namespace asked {
+struct A { int a; A(int x) : a(x) {} A() = default; }; struct B { int b; B(int x) : b(x) {} }; struct D : A { using A::A; }; struct C : D, virtual B { C(int x) : D(x), B(x) {} using D::D; int c = 2; };
+struct C1 : D, B { C1(int x) : D(x), B(x) {} using D::D; int c = 2; }; struct C2 : D { B b; C2(int x) : D(x), b(x) {} using D::D; int c = 2; };
+template <class T> int o1() { return requires { T(); }; } template <class T> int o2() { return requires { T{}; }; } template <class T> int o3() { return requires { new T(); }; } template <class T> int o4() { return requires { new T{}; }; } template <class T> int o5() { return requires { new T; }; } template <class T> int o6() { return requires { new T[2]; }; } template <class T> int o7() { return __is_constructible(T); } template <class T> int o8() { return requires (T& x) { x = {}; }; }
+#define T(N) int u_##N##1() { return o1<N>(); } int u_##N##2() { return o2<N>(); } int u_##N##3() { return o3<N>(); } int u_##N##4() { return o4<N>(); } int u_##N##5() { return o5<N>(); } int u_##N##6() { return o6<N>(); } int u_##N##7() { return o7<N>(); } int u_##N##8() { return o8<N>(); } 
+T(C) T(C1) T(C2)
+}
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(values::u_C0a());
+    h = h * 31 + static_cast<unsigned>(values::u_C0b());
+    h = h * 31 + static_cast<unsigned>(values::u_C0c());
+    h = h * 31 + static_cast<unsigned>(values::u_C0d());
+    h = h * 31 + static_cast<unsigned>(values::u_C1a());
+    h = h * 31 + static_cast<unsigned>(values::u_C1b());
+    h = h * 31 + static_cast<unsigned>(values::u_C1c());
+    h = h * 31 + static_cast<unsigned>(values::u_C1d());
+    h = h * 31 + static_cast<unsigned>(values::u_C2a());
+    h = h * 31 + static_cast<unsigned>(values::u_C2b());
+    h = h * 31 + static_cast<unsigned>(values::u_C2c());
+    h = h * 31 + static_cast<unsigned>(values::u_C2d());
+    h = h * 31 + static_cast<unsigned>(values::u_C3a());
+    h = h * 31 + static_cast<unsigned>(values::u_C3b());
+    h = h * 31 + static_cast<unsigned>(values::u_C3c());
+    h = h * 31 + static_cast<unsigned>(values::u_C3d());
+    h = h * 31 + static_cast<unsigned>(values::u_C4a());
+    h = h * 31 + static_cast<unsigned>(values::u_C4b());
+    h = h * 31 + static_cast<unsigned>(values::u_C4c());
+    h = h * 31 + static_cast<unsigned>(values::u_C4d());
+    h = h * 31 + static_cast<unsigned>(values::u_C5a());
+    h = h * 31 + static_cast<unsigned>(values::u_C5b());
+    h = h * 31 + static_cast<unsigned>(values::u_C5c());
+    h = h * 31 + static_cast<unsigned>(values::u_C5d());
+    h = h * 31 + static_cast<unsigned>(values::u_C6a());
+    h = h * 31 + static_cast<unsigned>(values::u_C6b());
+    h = h * 31 + static_cast<unsigned>(values::u_C6c());
+    h = h * 31 + static_cast<unsigned>(values::u_C6d());
+    h = h * 31 + static_cast<unsigned>(values::u_C7a());
+    h = h * 31 + static_cast<unsigned>(values::u_C7b());
+    h = h * 31 + static_cast<unsigned>(values::u_C7c());
+    h = h * 31 + static_cast<unsigned>(values::u_C7d());
+    h = h * 31 + static_cast<unsigned>(asked::u_C1());
+    h = h * 31 + static_cast<unsigned>(asked::u_C2());
+    h = h * 31 + static_cast<unsigned>(asked::u_C3());
+    h = h * 31 + static_cast<unsigned>(asked::u_C4());
+    h = h * 31 + static_cast<unsigned>(asked::u_C5());
+    h = h * 31 + static_cast<unsigned>(asked::u_C6());
+    h = h * 31 + static_cast<unsigned>(asked::u_C7());
+    h = h * 31 + static_cast<unsigned>(asked::u_C8());
+    h = h * 31 + static_cast<unsigned>(asked::u_C11());
+    h = h * 31 + static_cast<unsigned>(asked::u_C12());
+    h = h * 31 + static_cast<unsigned>(asked::u_C13());
+    h = h * 31 + static_cast<unsigned>(asked::u_C14());
+    h = h * 31 + static_cast<unsigned>(asked::u_C15());
+    h = h * 31 + static_cast<unsigned>(asked::u_C16());
+    h = h * 31 + static_cast<unsigned>(asked::u_C17());
+    h = h * 31 + static_cast<unsigned>(asked::u_C18());
+    h = h * 31 + static_cast<unsigned>(asked::u_C21());
+    h = h * 31 + static_cast<unsigned>(asked::u_C22());
+    h = h * 31 + static_cast<unsigned>(asked::u_C23());
+    h = h * 31 + static_cast<unsigned>(asked::u_C24());
+    h = h * 31 + static_cast<unsigned>(asked::u_C25());
+    h = h * 31 + static_cast<unsigned>(asked::u_C26());
+    h = h * 31 + static_cast<unsigned>(asked::u_C27());
+    h = h * 31 + static_cast<unsigned>(asked::u_C28());
+    return static_cast<int>(h & 0x7fffffff);
+}

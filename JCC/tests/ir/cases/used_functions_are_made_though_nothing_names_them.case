@@ -1,0 +1,23 @@
+// "__attribute__((used))" functions, members of class templates that are only looked into among them: made, as what
+// they name is ("template <class T> int Reg<T>::made = count(sizeof(T));" starts before run()).
+static int total;
+static int count(int n) { total = total * 10 + n; return n; }
+template <class T> struct Reg {
+    static int made;
+    __attribute__((used)) static void force() { (void)made; }
+};
+template <class T> int Reg<T>::made = count(static_cast<int>(sizeof(T)));
+template <class A, class T> struct Looked {
+    virtual void bind() __attribute__((used));
+};
+template <class T> int lengths = static_cast<int>(sizeof(T));
+template <class A, class T> void Looked<A, T>::bind() { total += lengths<T>; }
+template <class T> int pick(T*, int) { return 0; }
+template <class T> typename Looked<char, T>::type pick(T*, char*);
+__attribute__((used)) inline void alone() {}
+struct S { char c[3]; };
+int run() {
+    (void)sizeof(Reg<S>);
+    pick(static_cast<S*>(nullptr), 0);
+    return total;
+}

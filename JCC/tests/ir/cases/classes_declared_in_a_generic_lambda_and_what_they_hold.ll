@@ -3108,7 +3108,7 @@ L0:
 
 $"??$?RD@?$Fn@V<lambda_1_8d2e32824d274ce3>@?1??k@S@?1???$?RH@<lambda_1>@?1??t1@?A0x74C3D617@n1@@YAHXZ@QEBA@H@Z@QEAA@XZ@@n1@@QEAA?A_PD@Z" = comdat any
 
-define internal i32 @"lambda.123"(ptr %closure, i32 %a0) {
+define internal i32 @"lambda.122"(ptr %closure, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v252 = alloca i32, align 4
@@ -3134,7 +3134,7 @@ L0:
   ret void
 }
 
-define internal i32 @"lambda.122"(ptr %closure, i8 %a0) {
+define internal i32 @"lambda.121"(ptr %closure, i8 %a0) {
 L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [8 x i8], align 8
@@ -3146,7 +3146,7 @@ L0:
   %t1 = sext i8 %t0 to i32
   store i32 %t1, ptr %v254, align 4
   call void @"?h@S@?1???$?RD@<lambda_1>@?1??t1@?A0x74C3D617@n1@@YAHXZ@QEBA@D@Z@QEAA@XZ"(ptr %v254, ptr sret([8 x i8]) align 8 %m0)
-  %t2 = call i32 @"lambda.123"(ptr %m0, i32 1)
+  %t2 = call i32 @"lambda.122"(ptr %m0, i32 1)
   call void @"?k@S@?1???$?RD@<lambda_1>@?1??t1@?A0x74C3D617@n1@@YAHXZ@QEBA@D@Z@QEAA@XZ"(ptr %v254, ptr sret([8 x i8]) align 8 %m1)
   %t3 = call i32 @"??$?RD@?$Fn@V<lambda_1_7fa3b3f2c5cfc10f>@?1??k@S@?1???$?RD@<lambda_1>@?1??t1@?A0x74C3D617@n1@@YAHXZ@QEBA@D@Z@QEAA@XZ@@n1@@QEAA?A_PD@Z"(ptr %m1, i8 98)
   %t4 = add nsw i32 %t2, %t3
@@ -3160,7 +3160,7 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %v245, ptr align 1 %m0, i64 1, i1 false)
   %t0 = call i32 @"lambda.63"(ptr %v245, i32 1)
   %t1 = mul nsw i32 %t0, 1000
-  %t2 = call i32 @"lambda.122"(ptr %v245, i8 97)
+  %t2 = call i32 @"lambda.121"(ptr %v245, i8 97)
   %t3 = add nsw i32 %t1, %t2
   ret i32 %t3
 }

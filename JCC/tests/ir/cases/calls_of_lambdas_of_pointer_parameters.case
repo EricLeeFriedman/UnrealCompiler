@@ -1,0 +1,25 @@
+// Lambdas whose "auto" stands in a pointer, an array or a function: which arguments they take, and which of several is called.
+int c_a() { auto o = [](auto**){return 3;}; int x = 0; int* p = &x; return o(&p); }
+template<class F, class T> concept C = requires(F f, T t) { f(t); };
+int c_b() { auto o = [](auto**){return 3;}; return C<decltype(o), int*> * 10 + C<decltype(o), int**>; }
+int c_c() { auto o = [](const auto*){return sizeof(int);}; return C<decltype(o), int*> * 10 + C<decltype(o), int**>; }
+template<class... T> struct Ov : T... { using T::operator()...; };
+template<class... T> Ov(T...) -> Ov<T...>;
+int c_d() { auto o = Ov{[](auto (*)(int)) { return 1; }, [](auto) { return 3; }, [](auto (&)[3]) { return 4; }}; int a[3] = {}; long (*f)(int) = nullptr; return o(f) * 1000 + o(1.) * 100 + o(1) * 10 + C<decltype(o), int(&)[3]>; }
+struct S { int a; long f(char) { return 0; } };
+int c_e() { auto o = Ov{[](auto S::*) { return 1; }, [](auto (S::*)(char)) { return 2; }, [](auto) { return 3; }}; return o(&S::a) * 100 + o(&S::f) * 10 + o(1); }
+int c_f() { auto o = Ov{[](auto&) { return 1; }, [](auto*&) { return 2; }}; int* p = nullptr; int i = 0; return o(p) * 10 + o(i); }
+int c_g() { auto o = Ov{[](auto* const&) { return 1; }, [](auto&&) { return 2; }}; int* const p = nullptr; int* q = nullptr; int i = 0; return o(p) * 100 + o(q) * 10 + o(i); }
+int c_h() { auto o = Ov{[](const auto* const*) { return 1; }, [](auto*) { return 2; }}; const int* p = nullptr; int* q = nullptr; return o(&p) * 10 + o(&q); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_g());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    return static_cast<int>(h & 0x7fffffff);
+}

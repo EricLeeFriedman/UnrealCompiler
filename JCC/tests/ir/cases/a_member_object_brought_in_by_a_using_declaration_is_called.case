@@ -1,0 +1,15 @@
+// "using Base::object;" and "object(x)": a call of the member's operator(), not of a function of that name (EASTL's hashtable).
+struct Twice { int operator()(int x) const { return 2 * x; } };
+struct Plain { Twice first; };
+struct FromPlain : Plain { using Plain::first; int call(int v) { return first(v); } };
+template <class E> struct Base { E held; };
+template <class E> struct FromBase : Base<E> {
+    typedef Base<E> B;
+    using B::held;
+    template <class T> int call(T v) { return held(v); }
+};
+int run() {
+    FromPlain a = {};
+    FromBase<Twice> b = {};
+    return a.call(3) * 100 + b.call(4);
+}

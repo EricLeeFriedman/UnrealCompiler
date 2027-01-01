@@ -1016,7 +1016,9 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
                 u32 base_scope = qualifier_scope(p, n.decl, &dependent);
                 if (base_scope != 0) {
                     seen = true;
-                    const bool depends = (n.flags & kNameHasTemplateArgs) && tokens_depend(p, name_first, p->pos);
+                    // ("A<T>::type" is whatever member the specialization it turns out to be has: not the class found by that name in one.)
+                    const bool qualified_dependent = (n.flags & kNameQualified) && tokens_depend(p, name_first, p->pos);
+                    const bool depends = qualified_dependent || ((n.flags & kNameHasTemplateArgs) && tokens_depend(p, name_first, p->pos));
                     // (The explicit specialization these arguments name, where there is one: the scope of the template itself
                     // finds the members of every one, the last declared first.)
                     if ((n.flags & kNameHasTemplateArgs) && !depends && p->toks.data[p->pos - 1].kind == Tok::Greater) {
@@ -1024,14 +1026,14 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
                         if (written != 0) base_scope = written;
                     }
                     // ("struct B : A, A": one class is a direct base once.)
-                    const u32 named = !(n.flags & kNameHasTemplateArgs) && p->decls.data[n.decl].kind == DeclKind::Class ? n.decl : 0;
+                    const u32 named = !(n.flags & kNameHasTemplateArgs) && !qualified_dependent && p->decls.data[n.decl].kind == DeclKind::Class ? n.decl : 0;
                     for (u32 i = 0; named != 0 && i < linked_count && p->tentative == 0; ++i) {
                         if (linked[i].named == named) fail(p, "a class is named twice among the bases");  // (and read on)
                     }
                     if (linked_count < 32) linked[linked_count++] = Linked{base_scope, named, depends, is_virtual};
                     else scope_link(p, class_scope, base_scope, depends, is_virtual);
                     // With template arguments, a specialization may be what is inherited.
-                    known = !(n.flags & kNameHasTemplateArgs);
+                    known = !(n.flags & kNameHasTemplateArgs) && !qualified_dependent;
                 }
             }
         }
@@ -2702,6 +2704,14 @@ static u32 namespace_in_inline_one(Parser* p, u32 scope, u32 name, u32 depth) {
     return 0;
 }
 
+// "int x asm(L"y");" and "asm("")" after a declarator, at the "(": the name is a string of bytes, and not empty. (And read on.)
+static void check_asm_label(Parser* p) {
+    if (!at(p, Tok::LParen) || p->tentative != 0 || peek(p).kind < Tok::StringLiteral || peek(p).kind > Tok::Utf32StringLiteral) return;
+    const Str written = pp_spelling(p->pp, &p->arena, peek(p));
+    if (written.len != 0 && written.data[0] != '"') fail(p, "the name after asm is not a wide string");
+    else if (written.len == 2 && !(p->pos + 2 < p->toks.count && p->toks.data[p->pos + 2].kind == Tok::StringLiteral)) fail(p, "the name after asm is not empty");  // (glibc: asm("" "name").)
+}
+
 bool parse_namespace(Parser* p) {
     bool is_inline = eat_kw(p, Kw::inline_);
     u32 key_tok = p->pos;
@@ -2782,6 +2792,8 @@ bool parse_using(Parser* p) {
         fail(p, "'template' cannot follow 'using'");  // (and read on)
         bump(p);
     }
+    // ("using operator()...;" of no class: the name is written with one. And read on.)
+    if (at_kw(p, Kw::operator_) && p->tentative == 0 && !p->lang_c) fail(p, "a using-declaration names a member of a class or namespace: 'using X::name'");
     if (eat_kw(p, Kw::namespace_)) {
         skip_attributes(p);
         NameInfo n = {};
@@ -2886,7 +2898,8 @@ bool parse_using(Parser* p) {
         ChildList late = {};
         ChildList* saved_orphans = p->orphans;
         if (p->tentative == 0) p->orphans = &late;
-        bool name_ok = parse_name(p, &n, kNameNoGuess);
+        // ("using decltype(f)::operator();")
+        bool name_ok = parse_name(p, &n, at_kw(p, Kw::decltype_) ? kNameNoGuess | kNameWantType : kNameNoGuess);
         if ((n.flags & kNameIsDestructor) && !p->lang_c && p->tentative == 0) fail(p, "a using-declaration cannot name a destructor");  // (and read on)
         p->orphans = saved_orphans;
         if (!name_ok) return false;
@@ -2938,6 +2951,7 @@ bool parse_using(Parser* p) {
             p->decls.data[decl].target = alias && (kind == DeclKind::Class || kind == DeclKind::ClassTemplate) ? named : 0;
         }
         give(p, &late);
+        skip_attributes(p);  // ("using std::optional [[deprecated]];")
         if (!eat(p, Tok::Comma)) break;
     }
     return expect(p, Tok::Semi, "expected ';' after the using declaration");
@@ -3568,6 +3582,7 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                         break;
                     }
                     bump(p);
+                    const bool alone = p->tentative == 0 && !p->lang_c && at_ident(p) && peek(p).kind != Tok::ColonColon && peek(p).kind != Tok::Less && peek(p).kind != Tok::Ellipsis;
                     NameInfo n = {};
                     ok = parse_name(p, &n, kNameWantType);
                     if (!ok) break;
@@ -3575,6 +3590,8 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     if (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate) {
                         ds->type_decl = n.decl;
                     } else {
+                        // ("typename x" of a name alone that is no type here. Of a type, "typename T a", clang-cl takes it, as cl.exe does. And read on.)
+                        if (alone) fail(p, "expected a qualified name after 'typename'");
                         ds->is_dependent = true;
                     }
                     continue;
@@ -4022,6 +4039,8 @@ static bool unnamed_member(Parser* p, u32 type_decl) {
 bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
     DeclSpec ds = {};
     if (!parse_decl_specifiers(p, &ds, ctx)) return false;
+        // ("friend T...;" of each type of a pack: C++26's, which clang takes before it.)
+        if (!p->lang_c && ds.is_friend && at(p, Tok::Ellipsis)) bump(p);
     if (at(p, Tok::Semi) && end != kEndCondition) {
         // Only a type: "struct S { ... };", "friend class X;".
         give(p, &ds.orphans);
@@ -4217,6 +4236,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                         if (!ok) break;
                     } else if (at_kw(p, Kw::asm_)) {
                         bump(p);
+                        check_asm_label(p);
                         if (!at(p, Tok::LParen) || !skip_balanced(p)) ok = fail(p, "expected '(' after asm");
                         if (!ok) break;
                     } else {
@@ -4276,6 +4296,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     skip_attributes(p);
                     if (at_kw(p, Kw::asm_)) {
                         bump(p);
+                        check_asm_label(p);
                         if (!at(p, Tok::LParen) || !skip_balanced(p)) ok = fail(p, "expected '(' after asm");
                         skip_attributes(p);
                     }

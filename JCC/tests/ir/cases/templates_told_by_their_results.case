@@ -1,0 +1,53 @@
+// Function templates alike in their parameters whose results are written apart are two templates: each may take the call, and a call that both take is ambiguous.
+namespace std { using size_t = decltype(sizeof(0)); template<class...> using void_t = void; template<bool B, class T = void> struct enable_if {}; template<class T> struct enable_if<true, T> { using type = T; }; template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+struct false_type { static constexpr bool value = false; }; struct true_type { static constexpr bool value = true; };
+template<class T> T&& declval() noexcept; template<class T> struct rr { using type = T; }; template<class T> struct rr<T&> { using type = T; }; template<class T> struct rr<T&&> { using type = T; }; template<class T> using remove_reference_t = typename rr<T>::type;
+template<class T> using add_lvalue_reference_t = T&; template<class T> struct is_array : false_type {}; template<class T, size_t N> struct is_array<T[N]> : true_type {}; template<class T> struct is_array<T[]> : true_type {};
+template<class T> struct remove_extent { using type = T; }; template<class T, size_t N> struct remove_extent<T[N]> { using type = T; }; template<class T> using remove_extent_t = typename remove_extent<T>::type;
+template<class T> using decay_t = __decay(T); template<bool B, class T, class U> struct conditional { using type = T; }; template<class T, class U> struct conditional<false, T, U> { using type = U; }; template<bool B, class T, class U> using conditional_t = typename conditional<B, T, U>::type;
+template<class T> constexpr bool is_lvalue_reference_v = __is_lvalue_reference(T);
+template<class C> constexpr auto begin(C& c) -> decltype(c.begin()) { return c.begin(); } template<class C> constexpr auto end(C& c) -> decltype(c.end()) { return c.end(); } template<class T, size_t N> T* begin(T (&a)[N]) { return a; } template<class T, size_t N> T* end(T (&a)[N]) { return a + N; }
+struct input_iterator_tag {}; template<class T, class = void> struct itb {}; template<class T> struct itb<T, void_t<typename T::iterator_category, typename T::value_type>> { using iterator_category = typename T::iterator_category; }; template<class T> struct iterator_traits : itb<T> {}; template<class T> struct iterator_traits<T*> { using iterator_category = input_iterator_tag; };
+template<class T> struct vector { using iterator = T*; T* begin(); T* end(); const T* begin() const; const T* end() const; }; }
+namespace absl { namespace ci { using std::begin; using std::end;
+template<class T, class = void> struct HasBeginEnd : std::false_type {};
+template<class T> struct HasBeginEnd<T, std::void_t<decltype(ci::begin(std::declval<T (*)()>()())), decltype(ci::end(std::declval<T (*)()>()()))>> : std::true_type {};
+template<class T> using IsMulti = std::is_array<std::remove_extent_t<T>>;
+template<class I, class = void> struct IsIterator : std::false_type {}; template<class I> struct IsIterator<I, std::void_t<typename std::iterator_traits<I>::iterator_category>> : std::true_type {};
+template<class C, class O> using ToIt = std::enable_if_t<ci::IsIterator<__remove_cvref(O)>::value && !ci::IsMulti<std::remove_reference_t<C>>::value, std::decay_t<O>>;
+template<class C> using Borrowed = std::conditional_t<std::is_lvalue_reference_v<C>, std::true_type, std::false_type>;
+template<class C, class O> using ToRange = std::enable_if_t<ci::HasBeginEnd<std::add_lvalue_reference_t<O>>::value && !ci::IsMulti<std::remove_reference_t<O>>::value && !ci::IsMulti<std::remove_reference_t<C>>::value && ci::Borrowed<O>::value, void>; }
+template<class S, class O> constexpr ci::ToIt<S, O> c_copy(const S& in, O&& out) { return static_cast<O&&>(out); }
+template<class S, class R> constexpr ci::ToRange<S, R> c_copy(const S& in, R&& out) { }
+template<class S, class O> constexpr ci::ToIt<S, O> c_move(S&& in, O&& out) { return static_cast<O&&>(out); }
+template<class S, class R> constexpr ci::ToRange<S, R> c_move(S&& in, R&& out) { } }
+struct Amb { int* begin(); int* end(); using iterator_category = std::input_iterator_tag; using value_type = int; int& operator*(); };
+template<class C, class O, class = void> struct CanCopy : std::false_type {}; template<class C, class O> struct CanCopy<C, O, std::void_t<decltype(absl::c_copy(std::declval<C>(), std::declval<O>()))>> : std::true_type {};
+template<class C, class O, class = void> struct CanMove : std::false_type {}; template<class C, class O> struct CanMove<C, O, std::void_t<decltype(absl::c_move(std::declval<C>(), std::declval<O>()))>> : std::true_type {};
+using V = std::vector<int>;
+int c_a() { return CanCopy<V, Amb&>::value; }
+int c_b() { return CanMove<V, Amb&>::value; }
+int c_c() { return CanCopy<V, V&>::value * 10 + CanCopy<V, int*>::value; }
+int c_d() { return CanMove<V, V&>::value * 10 + CanMove<V, int*>::value; }
+namespace n3 { template<class T> constexpr bool small = sizeof(T) < 8; template<class T> constexpr bool num = __is_arithmetic(T);
+template<class T> std::enable_if_t<small<T>, int> f(T) { return 1; } template<class T> std::enable_if_t<num<T>, int> f(T) { return 2; }
+template<class T> std::enable_if_t<small<T>, int> g(T); template<class U> inline typename ::std::enable_if_t<small<U>, int> g(U) { return 3; }
+template<class T> std::enable_if_t<small<T>, int> h(T) ; template<class T> std::enable_if_t<!small<T>, int> h(T) { return 2; } template<class U> [[nodiscard]] std::enable_if_t<small<U>, int> h(U) { return 5; }
+template<class T> concept F = requires(T t) { f(t); }; 
+struct M { template<class T> std::enable_if_t<small<T>, int> f(T); template<class T> std::enable_if_t<!small<T>, int> f(T) { return 4; } }; template<class Q> std::enable_if_t<small<Q>, int> M::f(Q) { return 6; } }
+int c_e() { return n3::F<int> * 100 + n3::F<double> * 10 + n3::F<void(*)()>; }
+int c_f() { return n3::f(2.5) * 100 + n3::g(1) * 10; }
+int c_g() { return n3::h(1) * 100 + n3::h(2.5) * 10 + n3::M().f(1); }
+int c_h() { return n3::M().f(2.5); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_g());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    return static_cast<int>(h & 0x7fffffff);
+}

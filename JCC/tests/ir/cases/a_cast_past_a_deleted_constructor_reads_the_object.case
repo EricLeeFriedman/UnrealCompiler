@@ -1,0 +1,16 @@
+// "(C&&)x", "(const C&)x" and "R(x)" of an object of another class, where what would make a C of it is deleted: x itself, read as a C.
+struct E { int a; };
+struct C { int z; template <class U> C(U) = delete; C(const C&) = default; };
+struct G { int b; operator E() = delete; };
+using R = C&&;
+int run() {
+    E e{5};
+    G g{6};
+    C&& moved = (C&&)e;
+    const C& kept = (const C&)e;
+    E&& converted = (E&&)g;
+    R called = R(e);
+    e.a = 7;
+    g.b = 8;
+    return moved.z * 1000 + kept.z * 100 + converted.a * 10 + called.z;
+}

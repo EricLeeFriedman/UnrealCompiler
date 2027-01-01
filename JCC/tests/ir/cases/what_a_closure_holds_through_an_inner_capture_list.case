@@ -1,0 +1,48 @@
+// A lambda that holds copies only because one inside lists them, "[&n]" or "[k = n]" in a
+// "[=]": a trait asked of the closure has its value, and the copies are made and ended.
+struct Counted {
+    int* ends;
+    int v;
+    Counted(int* e, int x) : ends(e), v(x) {}  // plain-data-ok: the copy into the closure is what is tested
+    Counted(const Counted& o) noexcept : ends(o.ends), v(o.v + 1) {}  // plain-data-ok: counts the copies
+    ~Counted() { ++*ends; }  // plain-data-ok: counts the ends
+};
+
+template<class F> int which(F f) {
+    if constexpr (__is_nothrow_constructible(F, F&&)) {
+        return f() + 1000 * static_cast<int>(__is_trivially_copyable(F));
+    } else {
+        return -1;
+    }
+}
+
+template<class T> auto by_reference(const Counted& c, T) {
+    return [=]() mutable {
+        Counted own = c;
+        int sum = own.v;
+        if constexpr (sizeof(T) == 1) {
+            [&c]() {}();
+        }
+        [&c, &sum]() { sum += 10 * c.v; }();
+        return sum;
+    };
+}
+
+template<class T> auto by_initializer(const Counted& c, int n, T) {
+    return [=]() mutable {
+        int sum = 0;
+        [&sum, k = n + 1, j{c.v}]() { sum = k + 100 * j; }();
+        [=, &sum]() { sum += n; }();
+        return sum;
+    };
+}
+
+int run() {
+    int ends = 0;
+    int total = 0;
+    {
+        Counted c(&ends, 3);
+        total = which(by_reference(c, 0.0)) + 7 * which(by_initializer(c, 4, 0));
+    }
+    return total * 100 + ends;
+}

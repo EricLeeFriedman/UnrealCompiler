@@ -19021,6 +19021,12 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
         // named can only be called, and is typed as the function it is.
         const Type mc = canonical_type(s, operands[1].type);
         Type oc = canonical_type(s, operands[0].type);
+        // ("this.*m": "o.*m" takes an object.)
+        if (op == Tok::PeriodStar && mc.kind == TypeKind::MemberPointer && (oc.kind == TypeKind::Pointer || oc.kind == TypeKind::Builtin || oc.kind == TypeKind::Enum)) {
+            t->invalid = true;
+            if (!t->judging && typed_for_code(t)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+            return unknown();
+        }
         if (mc.kind != TypeKind::MemberPointer) {
             if (mc.kind == TypeKind::Builtin || mc.kind == TypeKind::Enum || mc.kind == TypeKind::Pointer) {
                 t->invalid = true;
@@ -20364,7 +20370,7 @@ static void report_several_values(Sema* s, Typer* t, QualType type, u32 first) {
     const Parser* p = s->p;
     if (p->lang_c || t->in_template || t->judging || s->unevaluated != 0 || (p->nodes.data[first].next == 0 && p->nodes.data[first].kind != NodeKind::Pack)) return;
     const TypeKind kind = canonical_type(s, type).kind;
-    if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum && kind != TypeKind::MemberPointer) return;
+    if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum && kind != TypeKind::MemberPointer && kind != TypeKind::LValueRef && kind != TypeKind::RValueRef) return;
     // ("new T(a...)" in an instance: as many as the pack has there.)
     u32 values = 0;
     for (u32 item = first; item != 0; item = p->nodes.data[item].next) {
@@ -23520,13 +23526,14 @@ static void check_redefinition(Sema* s, u32 decl) {
         // definition, unless "extern" and with no initializer). Only the plain cases.
         if (d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) return;
         const Scope& vhome = p->scopes.data[d.scope];
-        if ((vhome.flags & kScopeTemplated) || vhome.kind != ScopeKind::Namespace || declared_with_attributes(s, decl) || decl_is_dependent(s, decl)) return;
+        // (A weak or "selectany" one may be defined in other files, and once in this one.)
+        if ((vhome.flags & kScopeTemplated) || vhome.kind != ScopeKind::Namespace || (declared_with_attributes(s, decl) && !expr_says_weak(s, decl)) || decl_is_dependent(s, decl)) return;
         if (d.init == 0 && variable_is_extern(s, decl)) return;
         if (has_specifier(s, decl, Kw::typedef_)) return;
         for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
             const Decl& o = p->decls.data[before];
             if (o.scope != d.scope || o.kind != DeclKind::Var || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
-            if ((o.init == 0 && variable_is_extern(s, before)) || declared_with_attributes(s, before) || has_specifier(s, before, Kw::typedef_)) continue;
+            if ((o.init == 0 && variable_is_extern(s, before)) || (declared_with_attributes(s, before) && !expr_says_weak(s, before)) || has_specifier(s, before, Kw::typedef_)) continue;
             QualType mine = decl_type(s, decl, 0);
             QualType theirs = decl_type(s, before, 0);
             if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs) || canonical(s, mine) != canonical(s, theirs)) continue;

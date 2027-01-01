@@ -450,7 +450,14 @@ static u32 boxed(Eval* e, const Value* place) {
     while (frame != nullptr && (place < frame->values || place >= frame->values + frame->count)) frame = frame->caller;
     if (frame == nullptr || frame->depth > 0xFFFFu) return 0;
     const u32 index = static_cast<u32>(place - frame->values);
-    if (index > 0xFF || frame->own[index] != frame->decls[index]) return 0;
+    if (index > 0xFF) return 0;
+    if (frame->own[index] != frame->decls[index]) {
+        // (A "T&&" with no place of its own to refer to, as one given a literal has: the temporary is what the entry holds.)
+        const u32 param = frame->decls[index];
+        if (param == 0 || e->s->p->decls.data[param].kind != DeclKind::Param || frame->values[index].width == kWidthPlace || frame->values[index].object != 0) return 0;
+        const QualType type = decl_type(e->s, param, e->env.inst);
+        if (type == 0 || is_unresolved(e->s, type) || canonical_type(e->s, type).kind != TypeKind::RValueRef) return 0;
+    }
     end_reclaim(e);
     if (cells->count + 2 > cells->cap) return 0;
     cells->cap -= 2;
@@ -19550,9 +19557,17 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 return true;
             if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_ && !casts_up(e, operand, type, depth)) return fail(e, Why::Call);
             TypeKind made = canonical_type(s, type).kind;
+            // ("T{}" with T "X&&", "decltype(*opt){}" of boost::hana: a temporary X, made from nothing.)
+            u32 made_from = node;
+            if (n.kind == NodeKind::Construct && (made == TypeKind::LValueRef || made == TypeKind::RValueRef) && operand != 0 &&
+                s->p->nodes.data[operand].kind == NodeKind::InitList && s->p->nodes.data[operand].first == 0) {
+                type = canonical_type(s, type).a;
+                made = canonical_type(s, type).kind;
+                made_from = operand;  // (the braces: the node itself would be read as the reference again)
+            }
             if (n.kind == NodeKind::Construct && e->cells != nullptr && (made == TypeKind::Record || made == TypeKind::Vector)) {
                 // An object of a class, made in the call's cells.
-                return local_object(e, type, node, out, depth);
+                return local_object(e, type, made_from, out, depth);
             }
             if (n.kind == NodeKind::Construct && made == TypeKind::Record) {
                 // (Outside a call, "!std::is_same<V, ESkip>()" in an if constexpr: made in cells of
@@ -19561,7 +19576,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 Cells own = {};
                 cells_make(&own, &s->scratch, eval_cells(s));
                 e->cells = &own;
-                bool ok = local_object(e, type, node, out, depth);
+                bool ok = local_object(e, type, made_from, out, depth);
                 if (ok && !keep_result(e, out, ~0u)) ok = fail(e, Why::Call);
                 e->cells = nullptr;
                 temp_end(temp);

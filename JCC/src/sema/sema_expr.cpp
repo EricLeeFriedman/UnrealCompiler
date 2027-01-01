@@ -41619,7 +41619,7 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
         }
         default: return;
     }
-    if (warn && (s->options.warnings.words[0] & kWarnUnusedResult) && !(parse_warnings_off_at(s->p, n.tok).words[0] & kWarnUnusedResult)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::UnusedResult);
+    if (warn && (s->options.warnings.words[0] & kWarnUnusedResult) && !(parse_warnings_off_at(s->p, n.tok).words[0] & kWarnUnusedResult)) sema_report(s, first_token(s->p, node, 0), DiagSeverity::Warning, DiagCode::UnusedResult);
 }
 
 // Counts in `sets` the variable or parameter that the expression statement `node` only gives a value: "x = 1;",
@@ -47977,6 +47977,7 @@ static void check_initializer_order(Sema* s, u32 decl) {
     if (owner == 0 || decl_is_dependent(s, decl)) return;  // (clang says it of a template only where it is used)
     // Where each comes: the bases as the class lists them, then the fields, whose declarations are numbered in order.
     u64 last = 0;
+    u32 last_tok = 0;  // the initializer written before
     bool have_bases = false;
     const BaseSpec* bases = nullptr;
     u32 base_count = 0;
@@ -48006,10 +48007,12 @@ static void check_initializer_order(Sema* s, u32 decl) {
             if (at == 0) continue;
         }
         if (at < last) {
-            sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ReorderCtor);
+            // (At the one written first, as clang.)
+            sema_report(s, last_tok != 0 ? last_tok : n.tok, DiagSeverity::Warning, DiagCode::ReorderCtor);
             return;  // (one per constructor, as clang)
         }
         last = at;
+        last_tok = n.tok;
     }
 }
 

@@ -1511,6 +1511,8 @@ void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u3
 // An error whose text ends in the types it is about: what is converted and to what, or the operands of an operator. `second`
 // may be 0.
 void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType second);
+// The same of a warning.
+void sema_report_types_as(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, QualType first, QualType second);
 // Whether any declaration in the program has the name `ident` (an identifier), in any scope.
 bool sema_name_is_declared(Sema* s, u32 ident);
 // Whether the file writes "__attribute__((word))" (or "__word__") anywhere, for the words that

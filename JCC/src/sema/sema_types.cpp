@@ -958,8 +958,10 @@ static u64 tag_word(Str text) {
     return 0;
 }
 
-void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType second) {
-    if (s->report_muted != 0 || s->warnings_only != 0) return;
+void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType second) { sema_report_types_as(s, tok, DiagSeverity::Error, code, first, second); }
+
+void sema_report_types_as(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, QualType first, QualType second) {
+    if (s->report_muted != 0 || (s->warnings_only != 0 && severity == DiagSeverity::Error)) return;
     char text[512];  // plain-data-ok: filled up to `length`
     u32 length = 0;
     const auto add = [&](Str part) {
@@ -988,7 +990,7 @@ void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType
         add({name.data, shown});
         add(shown < name.len ? str_lit("...'") : str_lit("'"));
     }
-    sema_report_more(s, tok, DiagSeverity::Error, code, 0, Str{text, length});
+    sema_report_more(s, tok, severity, code, 0, Str{text, length});
 }
 
 void instance_too_deep(Sema* s, u32 decl) {

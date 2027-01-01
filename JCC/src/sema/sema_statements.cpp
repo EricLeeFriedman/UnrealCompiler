@@ -2,6 +2,8 @@
 // two equal case labels, one that jumps past a variable's initializer, a handler after "catch (...)".
 //
 // Each check reports only what is certain, and leaves alone what depends on a template parameter.
+#include <stdio.h>
+
 #include "sema/sema_internal.h"
 
 namespace uc {
@@ -285,6 +287,34 @@ bool takes_other_values(Sema* s, u32 decl) {
     return false;
 }
 
+// The "}" of the body `node` (a Body or a Compound), where the end of a function is; `otherwise` if that is not known.
+u32 closing_brace(const Parser* p, u32 node, u32 otherwise) {
+    if (node != 0 && p->nodes.data[node].kind == NodeKind::Body) node = p->nodes.data[node].last;
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Compound) return otherwise;
+    const u32 brace = p->nodes.data[node].extra;
+    return brace != 0 && brace < p->toks.count ? brace : otherwise;
+}
+
+// "... no case for some value of its enumeration, and no default: 'B', 'C' and 2 more".
+void report_missed_cases(Sema* s, u32 tok, const u32* missed, u32 count) {
+    const Parser* p = s->p;
+    char text[256];  // plain-data-ok: filled up to `length`
+    u32 length = 0;
+    const auto add = [&](Str part) {
+        for (u64 i = 0; i < part.len && length < sizeof(text); ++i) text[length++] = part.data[i];
+    };
+    const u32 shown = count < 3 ? count : 3;
+    for (u32 i = 0; i < shown; ++i) {
+        const u32 name = p->decls.data[missed[i]].tok;
+        if (name >= p->toks.count || p->toks.data[name].kind != Tok::Identifier) return;
+        add(i == 0 ? str_lit("'") : i + 1 == count ? str_lit(" and '") : str_lit(", '"));
+        add(ident_text(s, p->toks.data[name].ident));
+        add(str_lit("'"));
+    }
+    if (count > shown) add(str_lit(" and others"));
+    sema_report_more(s, tok, DiagSeverity::Warning, DiagCode::SwitchMissesValue, 0, Str{text, length});
+}
+
 // -Wswitch, of a switch on an enumeration: a value of it that no "case" has where there is no "default", and a
 // "case" whose value no enumerator has.
 void check_switch_values(StatementWalk* w, const Node& n, u32 condition, const SwitchLabels* labels) {
@@ -302,6 +332,8 @@ void check_switch_values(StatementWalk* w, const Node& n, u32 condition, const S
     u64 listed[kMaxCases];  // plain-data-ok: filled below up to `count`
     u32 count = 0;
     bool missing = false;
+    u32 missed[3] = {};  // the first enumerators no "case" has
+    u32 missed_count = 0;
     for (u32 child = p->decls.data[c.a].first_child; child != 0; child = p->decls.data[child].next) {
         if (p->decls.data[child].kind != DeclKind::Enumerator) continue;
         Value one = {};
@@ -311,7 +343,11 @@ void check_switch_values(StatementWalk* w, const Node& n, u32 condition, const S
         bool handled = false;
         for (u32 i = 0; i < labels->count && !handled; ++i) handled = labels->values[i] == bits;
         // (A deprecated one may be left out.)
-        if (!handled && !enumerator_deprecated(s, child)) missing = true;
+        if (!handled && !enumerator_deprecated(s, child)) {
+            missing = true;
+            if (missed_count < 3) missed[missed_count] = child;
+            ++missed_count;
+        }
     }
     if (count == 0) return;
     const bool open = takes_other_values(s, c.a);
@@ -326,7 +362,7 @@ void check_switch_values(StatementWalk* w, const Node& n, u32 condition, const S
     }
     // (Every "case" written has been met: none is where the statements are not walked.)
     if (cases_written(s, n.tok) != labels->cases) return;
-    if (missing && !labels->has_default && (s->options.warnings.words[1] & kMoreSwitch)) sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Warning, DiagCode::SwitchMissesValue);
+    if (missing && !labels->has_default && (s->options.warnings.words[1] & kMoreSwitch)) report_missed_cases(s, p->nodes.data[condition].tok, missed, missed_count);
     if (missing && labels->has_default && (s->options.warnings.words[2] & kThirdSwitchEnum)) sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Warning, DiagCode::SwitchEnum);
     if (!missing && !open && labels->has_default && (s->options.warnings.words[2] & kThirdCoveredSwitchDefault)) sema_report(s, labels->default_tok, DiagSeverity::Warning, DiagCode::CoveredSwitchDefault);
 }
@@ -2692,7 +2728,7 @@ bool check_lambda_end(BugWalk* w, const Node& lambda) {
     const Kw word = kw_at(s, arrow + 1);
     if (word != Kw::int_ && word != Kw::bool_ && word != Kw::float_ && word != Kw::double_ && word != Kw::char_ && word != Kw::long_ && word != Kw::unsigned_ && word != Kw::short_) return false;
     if (!surely_completes(w->t, lambda.last, 0, false) || is_coroutine(s, lambda.last)) return false;
-    sema_report(s, lambda.tok, DiagSeverity::Warning, DiagCode::FallsOffEnd);
+    sema_report(s, closing_brace(p, lambda.last, lambda.tok), DiagSeverity::Warning, DiagCode::FallsOffEnd);
     return true;
 }
 
@@ -2721,7 +2757,7 @@ void check_lambda_body(BugWalk* w, u32 node, u32 depth, bool said_falls_off) {
     }
     // -Wreturn-type, of one whose result only what it returns says.
     if (b.result != 0 && !said_falls_off && (s->options.warnings.words[0] & kWarnReturnType) && surely_completes(&inside, n.last, 0, false) && !is_coroutine(s, n.last)) {
-        sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::FallsOffEnd);
+        sema_report(s, closing_brace(p, n.last, n.tok), DiagSeverity::Warning, DiagCode::FallsOffEnd);
     }
     bug_walk(&b, n.last, false, depth + 1);
 }
@@ -2767,7 +2803,7 @@ void check_array_index(BugWalk* w, u32 node) {
         }
         if (!followed) return;
     }
-    sema_report(s, p->nodes.data[base].tok, DiagSeverity::Warning, negative ? DiagCode::ArrayIndexBefore : DiagCode::ArrayIndexPast);
+    sema_report_types_as(s, p->nodes.data[base].tok, DiagSeverity::Warning, negative ? DiagCode::ArrayIndexBefore : DiagCode::ArrayIndexPast, body_expr(w->t, of).type, 0);
 }
 
 // What is looked for in an initializer: a variable in its own, or in a member's the members that have no value yet.
@@ -3448,7 +3484,7 @@ static void check_float_value(BugWalk* w, u32 node, QualType to) {
     if (builtin_is_integer(wanted.builtin)) {
         const u32 number = n.kind == NodeKind::Unary && tok_is(s, n.tok, Tok::Minus) ? unparenthesized(p, n.first) : node;
         if (number != 0 && p->nodes.data[number].kind == NodeKind::Number) return;
-        if (s->options.warnings.words[2] & kThirdFloatToInt) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::FloatToInteger);
+        if (s->options.warnings.words[2] & kThirdFloatToInt) sema_report_types_as(s, n.tok, DiagSeverity::Warning, DiagCode::FloatToInteger, body_expr(w->t, node).type, to);
         return;
     }
     const u32 rank = floating_rank(wanted);
@@ -3457,7 +3493,7 @@ static void check_float_value(BugWalk* w, u32 node, QualType to) {
     if (!never_constant(w, node, 0) && eval_floating_node(s, node, w->t->env, &v) && (static_cast<double>(static_cast<float>(v)) == v || v != v)) return;
     // ("1.0 / 0.0" is no constant expression, and yet an infinity, which a "float" holds.)
     if (n.kind == NodeKind::Binary && tok_is(s, n.tok, Tok::Slash) && eval_floating_node(s, n.last, w->t->env, &v) && v == 0 && eval_floating_node(s, n.first, w->t->env, &v)) return;
-    sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::FloatPrecision);
+    sema_report_types_as(s, n.tok, DiagSeverity::Warning, DiagCode::FloatPrecision, body_expr(w->t, node).type, to);
 }
 
 // The bits that hold the integer `bits`, its sign among them where it is negative.
@@ -3642,7 +3678,7 @@ static void check_integer_value(BugWalk* w, u32 node, QualType to) {
             if (integer_width(w, node, 0, &positive) > room) {
                 const bool halved = size == 64 && room == 32;
                 if (s->options.warnings.words[2] & (halved ? kThirdShorten : kThirdIntPrecision)) {
-                    sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, halved ? DiagCode::Shorten64 : DiagCode::IntegerPrecision);
+                    sema_report_types_as(s, p->nodes.data[node].tok, DiagSeverity::Warning, halved ? DiagCode::Shorten64 : DiagCode::IntegerPrecision, given.type, held);
                 }
                 return;
             }
@@ -3654,7 +3690,7 @@ static void check_integer_value(BugWalk* w, u32 node, QualType to) {
     bool positive = false;
     const u32 width = integer_width(w, node, 0, &positive);
     if (width == 0 || (to_signed ? !positive || width != room : positive)) return;
-    sema_report(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::SignConversion);
+    sema_report_types_as(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::SignConversion, given.type, held);
 }
 
 // "u + i": the signed side is made unsigned.
@@ -3948,7 +3984,14 @@ void check_constant_conversion(BugWalk* w, u32 value, QualType to) {
             s->scratch.pos = mark;
         }
     }
-    if (changes) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ConstantChanged);
+    if (!changes) return;
+    // "200 becomes -56": what the constant is, and what is left of it.
+    u64 left = width < 64 ? bits & ((u64{1} << width) - 1) : bits;
+    if (to_signed && width < 64 && width != 0 && (left >> (width - 1))) left |= ~((u64{1} << width) - 1);
+    char text[64];  // plain-data-ok: snprintf fills it
+    const int length = snprintf(text, sizeof(text), from_signed ? "%lld becomes " : "%llu becomes ", static_cast<long long>(bits));
+    const int more = snprintf(text + length, sizeof(text) - static_cast<u64>(length), to_signed ? "%lld" : "%llu", static_cast<long long>(left));
+    sema_report_more(s, n.tok, DiagSeverity::Warning, DiagCode::ConstantChanged, 0, Str{text, static_cast<u64>(length + more)});
 }
 
 // "sizeof(x++)": the operand is not evaluated (-Wunevaluated-expression). Only of what changes a value of a built-in type:
@@ -4026,9 +4069,9 @@ static void check_constant_assigned(BugWalk* w, const Node& n) {
             const Type to = value_type(w, n.first);
             if (from != 0 && to.kind == TypeKind::Builtin) {
                 if (builtin_is_integer(to.builtin)) {
-                    if (s->options.warnings.words[2] & kThirdFloatToInt) sema_report(s, p->nodes.data[n.last].tok, DiagSeverity::Warning, DiagCode::FloatToInteger);
+                    if (s->options.warnings.words[2] & kThirdFloatToInt) sema_report_types_as(s, p->nodes.data[n.last].tok, DiagSeverity::Warning, DiagCode::FloatToInteger, body_expr(w->t, n.last).type, body_expr(w->t, n.first).type);
                 } else if (floating_rank(to) != 0 && floating_rank(to) < from && (s->options.warnings.words[2] & kThirdFloatPrecision)) {
-                    sema_report(s, p->nodes.data[n.last].tok, DiagSeverity::Warning, DiagCode::FloatPrecision);
+                    sema_report_types_as(s, p->nodes.data[n.last].tok, DiagSeverity::Warning, DiagCode::FloatPrecision, body_expr(w->t, n.last).type, body_expr(w->t, n.first).type);
                 }
             }
         }
@@ -4801,6 +4844,18 @@ u32 stepped_variable(BugWalk* w, u32 node, bool* up) {
     return operand.kind == NodeKind::Name ? operand.ref : 0;
 }
 
+// The token of the first name in `node` of the variable `decl`; 0 if none.
+u32 first_name_of(const Parser* p, u32 node, u32 decl, u32 depth) {
+    if (node == 0 || depth > 32) return 0;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Name) return n.ref == decl ? n.tok : 0;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (const u32 found = first_name_of(p, child, decl, depth + 1); found != 0) return found;
+        if (child == n.last) break;
+    }
+    return 0;
+}
+
 void check_for_loop(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -4813,7 +4868,8 @@ void check_for_loop(BugWalk* w, const Node& n) {
     u32 count = 0;
     if (p->nodes.data[condition].kind != NodeKind::None && plain_condition(w, condition, vars, &count, 0) && count != 0 && !loop_may_change(w, condition, vars, count, true, 0) &&
         !loop_may_change(w, step, vars, count, false, 0) && !loop_may_change(w, body, vars, count, false, 0)) {
-        sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Warning, DiagCode::LoopConditionNotModified);
+        const u32 first = first_name_of(p, condition, vars[0], 0);
+        sema_report(s, first != 0 ? first : p->nodes.data[condition].tok, DiagSeverity::Warning, DiagCode::LoopConditionNotModified);
     }
     const Node& block = p->nodes.data[body];
     if (block.kind != NodeKind::Compound || block.first == 0) return;
@@ -5935,7 +5991,7 @@ void check_statement_mistakes(Sema* s, u32 decl) {
     }
     // -Wreturn-type: the end of a function that returns a value is reached.
     if (w.gives_value && (s->options.warnings.words[0] & kWarnReturnType) && !p->lang_c && surely_completes(&t, d.init, 0, false) && !is_entry_point(p, d.name) && !is_coroutine(s, d.init) && !expr_says_noreturn(s, decl) && !expr_says_own_return(s, decl)) {
-        sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::FallsOffEnd);
+        sema_report(s, closing_brace(p, d.init, d.tok), DiagSeverity::Warning, DiagCode::FallsOffEnd);
     }
 }
 

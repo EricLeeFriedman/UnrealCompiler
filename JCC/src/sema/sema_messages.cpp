@@ -247,7 +247,8 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::ShadowedMember: return "'%' hides a member of the class of the same name";
         case DiagCode::ShadowedGlobal: return "'%' hides a variable of a namespace of the same name";
         case DiagCode::OverloadedVirtual: return "'%' hides a virtual function of a base class of the same name";
-        case DiagCode::ReorderCtor: return "'%' is initialized before what is written ahead of it here: members are initialized in the order the class declares them";
+        case DiagCode::ReorderCtor: return "'%' is initialized after what is written next here, which the class declares first";
+        case DiagCode::LoopConditionNotModified: return "nothing in the loop changes '%', which its condition reads";
         case DiagCode::UninitializedLocal: return "variable '%' is uninitialized when used here";
         case DiagCode::UninitializedSelf: return "'%' is used within its own initialization, before it has a value";
         case DiagCode::UninitializedMember: return "the member '%' is used before it has a value";

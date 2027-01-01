@@ -29939,7 +29939,16 @@ static bool qualified_name_refused(Typer* t, const Node& n, bool address, bool a
     if (named.decl != 0 && wanted != 0 && member_in_unrelated_bases(t->s, named.decl, named.inst, wanted)) return true;
     if (member == 0) return names_no_member_of_a_lambda(t, n);
     const Decl& d = p->decls.data[member];
-    if (is_type_member(t->s, member, t->env.inst)) return true;
+    // (The instance that the class with the member is, which may be a base of the one named.)
+    u32 inst = t->env.inst;
+    if (named.decl != 0 && (d.kind == DeclKind::UsingDecl || d.kind == DeclKind::Function)) {
+        u32 at = 0;
+        u32 at_inst = 0;
+        Why why = Why::None;
+        if (lookup_in_class(t->s, named.decl, named.inst, d.name, &at, &at_inst, &why, 0) == Found::Yes && p->decls.data[at].scope == d.scope)
+            inst = at_inst;
+    }
+    if (is_type_member(t->s, member, inst)) return true;
     if (judged_through_hidden_base(t, member, named)) return true;
     // ("T::template x<int>" of an x that is no template.)
     if ((d.kind == DeclKind::Field || d.kind == DeclKind::Var || d.kind == DeclKind::Enumerator) && kw_at(t->s, n.tok - 1) == Kw::template_ &&
@@ -29960,13 +29969,13 @@ static bool qualified_name_refused(Typer* t, const Node& n, bool address, bool a
     if (d.kind == DeclKind::FunctionTemplate && address && alone && !tok_is(t->s, n.tok + 1, Tok::Less)) return true;
     if (d.kind != DeclKind::Function) return member_access_denied(t, member, 0);
     // (One defined outside the class is there twice.)
-    const QualType own = decl_type(t->s, member, t->env.inst);
+    const QualType own = decl_type(t->s, member, inst);
     if (own == 0 || is_unresolved(t->s, own)) return false;
     bool several = false;
     for (u32 x = d.prev_named; x != 0 && !several; x = p->decls.data[x].prev_named) {
         const Decl& other = p->decls.data[x];
         if (other.scope != d.scope || (other.kind != DeclKind::FunctionTemplate && other.kind != DeclKind::Function)) continue;
-        const QualType type = other.kind == DeclKind::Function ? decl_type(t->s, x, t->env.inst) : 0;
+        const QualType type = other.kind == DeclKind::Function ? decl_type(t->s, x, inst) : 0;
         if (type != 0 && is_unresolved(t->s, type)) return false;
         several = type == 0 || canonical(t->s, type) != canonical(t->s, own);
     }

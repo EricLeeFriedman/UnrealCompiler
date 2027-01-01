@@ -43575,6 +43575,8 @@ struct CoroutineWords {
     u32 barred;    // the first "co_await" or "co_yield" in a handler or an operand that is not evaluated
     u32 lambdas;   // the first of the three in a lambda's body
     u32 tried;     // the first "__try" of the function's own
+    u32 count;     // of the function's own: the first kCoroutineNodes of its "co_await", "co_return" and "co_yield"
+    u32 nodes[64];
 };
 
 static void find_coroutine_words(CoroutineWords* w, u32 node, bool in_lambda, bool barred, u32 depth) {
@@ -43585,6 +43587,7 @@ static void find_coroutine_words(CoroutineWords* w, u32 node, bool in_lambda, bo
     if (awaits || n.kind == NodeKind::CoReturn) {
         u32* first = in_lambda ? &w->lambdas : &w->first;
         if (*first == 0) *first = n.tok;
+        if (!in_lambda && !barred && w->count < 64) w->nodes[w->count++] = node;
         if (awaits && barred && w->barred == 0) w->barred = n.tok;
     } else if (n.kind == NodeKind::Return && !in_lambda && w->returned == 0) {
         w->returned = n.tok;
@@ -43602,12 +43605,137 @@ static void find_coroutine_words(CoroutineWords* w, u32 node, bool in_lambda, bo
     for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) find_coroutine_words(w, child, in_lambda, barred, depth + 1);
 }
 
+// Reports at `tok` that the coroutine's promise type, or what is awaited (`code`), has no member `word`.
+static void report_no_coroutine_member(Sema* s, u32 tok, DiagCode code, Str word) {
+    sema_report_more(s, tok, DiagSeverity::Error, code, 0, word);
+}
+
+// Whether no member `word` of the promise can take `operand`: false where that is not told.
+static bool promise_refuses(Typer* t, const Coroutine& co, Str word, const Expr& operand) {
+    Sema* s = t->s;
+    const Type c = canonical_type(s, co.promise);
+    StrId id = {};
+    u32 found = 0;
+    u32 inst = 0;
+    Why why = Why::None;
+    if (!strtab_find(&s->p->pp->session->idents, word, &id) || lookup_in_class(s, c.a, c.d, id.value, &found, &inst, &why, 0) != Found::Yes) return false;
+    const Expr self = lvalue(co.promise);
+    return resolve_call(s, t->function, found, id.value, inst, &self, &operand, 1, false, nullptr, 0).kind == Overload::None;
+}
+
+// Whether a call of `call` may throw as far as its declaration says; false where that is not told.
+static bool coroutine_call_may_throw(Sema* s, const CoCall& call) {
+    const QualType type = decl_type(s, call.fn, call.inst);
+    return type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function && !(canonical_type(s, type).flags & kTypeNoexcept) && !declared_nothrow_spec(s, call.fn);
+}
+
+// What is awaited at `tok`: an object with "await_ready", "await_suspend" and "await_resume", which give what they must
+// ([expr.await]). `final`: after "final_suspend", where none of them may throw.
+static void check_awaited(Typer* t, const Coroutine& co, Expr value, u32 tok, bool final) {
+    Sema* s = t->s;
+    if (value.type == 0 || is_unresolved(s, value.type)) return;
+    const OverloadResult awaited = resolve_operator(s, t->function, kNameOperatorCoAwait, &value, 1, false);
+    if (awaited.kind == Overload::Chosen) {
+        if (awaited.value.type == 0 || is_unresolved(s, awaited.value.type)) return;
+        value = awaited.value;
+    } else if (awaited.kind != Overload::None) {
+        return;
+    }
+    const Type c = canonical_type(s, value.type);
+    if (c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum) {
+        return sema_report(s, tok, DiagSeverity::Error, DiagCode::NotAwaitable);
+    }
+    if (c.kind != TypeKind::Record || !class_defined(s, c.a, c.d) || (c.d != 0 && (s->insts.data[c.d].flags & (kInstDependent | kInstRaw)))) return;
+    const Str words[3] = {str_lit("await_ready"), str_lit("await_suspend"), str_lit("await_resume")};
+    const Expr self = lvalue(value.type);
+    Expr handle = prvalue(co.handle);
+    for (u32 i = 0; i < 3; ++i) {
+        u32 found = 0;
+        u32 inst = 0;
+        if (!class_member(s, value.type, words[i], &found, &inst)) return report_no_coroutine_member(s, tok, DiagCode::AwaiterMember, words[i]);
+        CoCall call = {};
+        Expr result = {};
+        if (!co_member_call(s, t->function, self, words[i], 0, i == 1 ? &handle : nullptr, i == 1 ? 1 : 0, &call, &result)) continue;
+        if (final && coroutine_call_may_throw(s, call)) sema_report(s, tok, DiagSeverity::Error, DiagCode::FinalSuspendThrows);
+        const Type r = canonical_type(s, result.type);
+        const bool nothing = r.kind == TypeKind::Builtin && r.builtin == Builtin::Void;
+        if ((i == 0 && nothing) || (i == 1 && !nothing && !(r.kind == TypeKind::Builtin && r.builtin == Builtin::Bool) && r.kind != TypeKind::Record)) {
+            sema_report(s, tok, DiagSeverity::Error, DiagCode::AwaiterResult);
+        }
+    }
+}
+
+// The members a coroutine's promise type must have, and what is given to it and awaited by the function's own "co_await",
+// "co_return" and "co_yield" ([dcl.fct.def.coroutine]).
+static void check_coroutine_promise(Typer* t, const Coroutine& co, const CoroutineWords& w, bool unwinding) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, co.promise);
+    if (c.kind != TypeKind::Record || !class_defined(s, c.a, c.d) || (c.d != 0 && (s->insts.data[c.d].flags & (kInstDependent | kInstRaw)))) return;
+    const Str needed[4] = {str_lit("get_return_object"), str_lit("initial_suspend"), str_lit("final_suspend"), str_lit("unhandled_exception")};
+    // ("unhandled_exception" is needed where exceptions are on: clang only warns without them.)
+    for (const Str& word : needed) {
+        if (!unwinding && &word == &needed[3]) break;
+        if (!co_has_member(s, co.promise, word)) report_no_coroutine_member(s, w.first, DiagCode::CoroutineMember, word);
+    }
+    const bool gives_value = co_has_member(s, co.promise, str_lit("return_value"));
+    const bool gives_none = co_has_member(s, co.promise, str_lit("return_void"));
+    if (gives_value && gives_none) sema_report(s, w.first, DiagSeverity::Error, DiagCode::CoroutineBothReturns);
+    const Expr self = lvalue(co.promise);
+    CoCall call = {};
+    Expr final = {};
+    if (co_member_call(s, t->function, self, str_lit("final_suspend"), 0, nullptr, 0, &call, &final)) {
+        if (coroutine_call_may_throw(s, call)) sema_report(s, w.first, DiagSeverity::Error, DiagCode::FinalSuspendThrows);
+        check_awaited(t, co, final, w.first, true);
+    }
+    for (u32 i = 0; i < w.count; ++i) {
+        const Node& n = p->nodes.data[w.nodes[i]];
+        // ("co_yield {a, b};": a list, which is not looked into.)
+        if (n.first != 0 && p->nodes.data[n.first].kind == NodeKind::InitList) continue;
+        Expr operand = n.first != 0 ? type_expr(t, n.first, 0) : Expr{};
+        if (n.first != 0 && (operand.type == 0 || is_unresolved(s, operand.type))) continue;
+        const Type oc = n.first != 0 ? canonical_type(s, operand.type) : Type{};
+        const bool nothing = n.first == 0 || (oc.kind == TypeKind::Builtin && oc.builtin == Builtin::Void);
+        if (n.kind == NodeKind::CoReturn) {
+            const Str word = nothing ? str_lit("return_void") : str_lit("return_value");
+            if (!(nothing ? gives_none : gives_value)) report_no_coroutine_member(s, n.tok, DiagCode::CoroutineMember, word);
+            else if (!nothing && promise_refuses(t, co, word, operand)) report_no_coroutine_member(s, n.tok, DiagCode::CoroutineCall, word);
+            continue;
+        }
+        if (n.kind == NodeKind::CoYield) {
+            const Str word = str_lit("yield_value");
+            if (!co_has_member(s, co.promise, word)) { report_no_coroutine_member(s, n.tok, DiagCode::CoroutineMember, word); continue; }
+            if (promise_refuses(t, co, word, operand)) { report_no_coroutine_member(s, n.tok, DiagCode::CoroutineCall, word); continue; }
+            CoCall yielded = {};
+            Expr result = {};
+            if (co_member_call(s, t->function, self, word, 0, &operand, 1, &yielded, &result)) check_awaited(t, co, result, n.tok, false);
+            continue;
+        }
+        if (co_has_member(s, co.promise, str_lit("await_transform"))) {
+            if (promise_refuses(t, co, str_lit("await_transform"), operand)) { report_no_coroutine_member(s, n.tok, DiagCode::CoroutineCall, str_lit("await_transform")); continue; }
+            CoCall changed = {};
+            Expr result = {};
+            if (co_member_call(s, t->function, self, str_lit("await_transform"), 0, &operand, 1, &changed, &result)) check_awaited(t, co, result, n.tok, false);
+            continue;
+        }
+        check_awaited(t, co, operand, n.tok, false);
+    }
+}
+
 // Where "co_await", "co_return" or "co_yield" cannot be: with no std::coroutine_traits, in "main", a constructor, a destructor, a
 // constexpr, consteval or variadic function, one whose return type is to be deduced or has no promise, beside a plain "return", in
 // a handler or in an operand that is not evaluated ([dcl.fct.def.coroutine], [expr.await]).
 static void check_coroutine_places(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    // ("int x = co_await a;" of a variable of no function, and a default argument: nothing there can be suspended.)
+    if ((d.kind == DeclKind::Var || d.kind == DeclKind::Param) && d.init != 0 && !p->lang_c && (d.kind == DeclKind::Param || p->scopes.data[d.scope].kind == ScopeKind::Namespace)) {
+        CoroutineWords given = {};
+        given.s = s;
+        find_coroutine_words(&given, d.init, false, false, 0);
+        if (given.first != 0 && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) sema_report(s, given.first, DiagSeverity::Error, DiagCode::AwaitNotAllowed);
+        return;
+    }
     if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || p->lang_c) return;
     if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
     // (Most files have none of the three words, and most bodies of those that do have none either.)
@@ -43664,9 +43792,11 @@ static void check_coroutine_places(Sema* s, u32 decl) {
         never = !t.in_template && f.c <= 30 && !made && (co.traits_undefined || (number && co.promise == 0));
         // ("__try" and C++ exceptions cannot share a coroutine's frame.)
         StrId unwinds = {};
-        if (strtab_find(&p->pp->session->idents, str_lit("_CPPUNWIND"), &unwinds) && unwinds.value < p->pp->macro_of.count && p->pp->macro_of.data[unwinds.value] != 0) {
+        const bool unwinding = strtab_find(&p->pp->session->idents, str_lit("_CPPUNWIND"), &unwinds) && unwinds.value < p->pp->macro_of.count && p->pp->macro_of.data[unwinds.value] != 0;
+        if (unwinding) {
             if (w.tried != 0) sema_report(s, w.tried, DiagSeverity::Error, DiagCode::SehInCoroutine);
         }
+        if (!t.in_template && f.c <= 30 && co.promise != 0) check_coroutine_promise(&t, co, w, unwinding);
     }
     if (never) sema_report(s, w.first, DiagSeverity::Error, DiagCode::NotACoroutine);
 }

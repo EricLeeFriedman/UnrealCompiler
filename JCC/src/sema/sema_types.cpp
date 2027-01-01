@@ -1422,6 +1422,13 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::SehInCoroutine: return "\"__try\" cannot be in a coroutine while C++ exceptions are enabled";
         case DiagCode::ReturnInCoroutine: return "a coroutine cannot use 'return'; use 'co_return'";
         case DiagCode::AwaitNotAllowed: return "'co_await' and 'co_yield' cannot be used here";
+        case DiagCode::CoroutineMember: return "the coroutine's promise type lacks a member";
+        case DiagCode::CoroutineBothReturns: return "a promise type cannot declare both 'return_value' and 'return_void'";
+        case DiagCode::CoroutineCall: return "the coroutine's promise type cannot take this";
+        case DiagCode::NotAwaitable: return "what is given to 'co_await' cannot be awaited";
+        case DiagCode::AwaiterMember: return "what is awaited lacks a member";
+        case DiagCode::AwaiterResult: return "'await_ready' must give a bool, and 'await_suspend' nothing, a bool or a coroutine handle";
+        case DiagCode::FinalSuspendThrows: return "what 'final_suspend' gives is awaited without exceptions: its calls must be 'noexcept'";
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
         case DiagCode::NoRange: return "there is no \"begin\" for a range-based for over this";
         case DiagCode::AutoArray: return "an array cannot be declared with 'auto'";

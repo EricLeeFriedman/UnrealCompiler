@@ -9614,9 +9614,13 @@ static void check_virtual_destructor_frees(Sema* s, u32 decl) {
     if (is != ClassDeletes::One) return;
     const DeclSyntax* x = syntax_or_null(s, by.fn);
     if (x != nullptr && (x->extra & kSyntaxDeleted)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
-    // (A base's private one, that no using-declaration here brings in, is not the destructor's to call.)
-    const Decl& one = p->decls.data[by.fn];
-    if (one.scope != d.scope && (one.reserved & kDeclAccessMask) == kDeclPrivate && p->names.find((u64{d.scope} << 32) | kNameOperatorDelete) == nullptr) {
+    // (A base's that the class may not use, and that no using-declaration here brings in, is not the destructor's to call.)
+    AccessContext from = {};
+    from.whole = true;
+    add_to_context(&from, decl);
+    add_around(p, &from);
+    const Entity cls = {home.owner, 0};
+    if (p->decls.data[by.fn].scope != d.scope && p->names.find((u64{d.scope} << 32) | kNameOperatorDelete) == nullptr && member_hidden(s, by.fn, cls, &cls, from)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
     }
 }
@@ -26733,6 +26737,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (kind == TypeKind::Pointer || kind == TypeKind::Array) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::SubscriptEmpty);
             }
             Expr comma_index = {};
+            if (index_node != 0 && p->nodes.data[index_node].kind == NodeKind::Comma && !p->lang_c &&
+                (s->options.warnings.words[2] & kThirdCommaSubscript) && !p->before_cxx20 && !p->cxx23 && !t->judging && t->body_inst == 0) {
+                sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::CommaSubscript);
+            }
             if (index_node != 0 && p->nodes.data[index_node].next != 0 && !p->lang_c) {
                 // "a[b, c]" of a pointer or an array: the comma operator, so the last index, as
                 // before C++23 ([expr.sub]; GCC and MSVC go on reading it so). The others are evaluated.
@@ -50414,7 +50422,8 @@ static void check_using_declaration(Sema* s, u32 decl) {
     if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclInheriting)) || (p->scopes.data[d.scope].flags & kScopeTemplated) || p->scopes.data[d.scope].kind == ScopeKind::TemplateParams) return;
     const PpToken& word = tok_at(s, d.tok);
     if (of_operator) {
-        if (d.tok < 2 || kw_at(s, d.tok) != Kw::operator_ || !tok_is(s, d.tok - 1, Tok::ColonColon)) return;
+        // ("using ::operator new;" names the one every program has.)
+        if (d.tok < 2 || kw_at(s, d.tok) != Kw::operator_ || !tok_is(s, d.tok - 1, Tok::ColonColon) || kw_at(s, d.tok - 2) == Kw::using_) return;
     } else if (word.kind != Tok::Identifier || word.reserved != 0 || d.tok < 2 || !tok_is(s, d.tok - 1, Tok::ColonColon) || tok_is(s, d.tok + 1, Tok::Less)) return;
     // ("using Base::Base;" inherits constructors, whatever Base is an alias of.)
     if (tok_at(s, d.tok - 2).kind == Tok::Identifier && tok_at(s, d.tok - 2).ident == word.ident) return;

@@ -832,6 +832,7 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::ReferenceComparedToNull: return kThirdUndefinedCompare;
         case DiagCode::ThisComparedToNull: return kThirdUndefinedCompare;
         case DiagCode::OrderedFunctionPointers: return kThirdOrderedFunctions;
+        case DiagCode::CommaSubscript: return kThirdCommaSubscript;
         case DiagCode::NoreturnReturns: return kThirdInvalidNoreturn;
         case DiagCode::ClassReturnedToC: return kThirdReturnCLinkage;
         case DiagCode::SwitchEnum: return kThirdSwitchEnum;
@@ -1398,6 +1399,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::VariableNamedMain: return "a variable named \"main\" that other files can see has undefined behavior";
         case DiagCode::BoolFromMain: return "a truth value is returned from \"main\"";
         case DiagCode::WritableString: return "a string literal is given to a pointer to characters that are not const";
+        case DiagCode::CommaSubscript: return "a comma in a subscript is deprecated: write the expression in parentheses";
         case DiagCode::ReservedLiteralSuffix: return "a literal's suffix that does not start with \"_\" is reserved";
         case DiagCode::SpecializationStorage: return "an explicit specialization cannot have a storage class";
         case DiagCode::UnevaluatedEffect: return "what this changes is never evaluated here";

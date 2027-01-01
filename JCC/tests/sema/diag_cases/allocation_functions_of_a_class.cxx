@@ -19,3 +19,9 @@ struct P : B1 { using B1::operator delete; };
 struct V { static void operator delete(void* p, int); virtual ~V() {} };  // error
 class Kept { static void operator delete(void* p); };
 struct W : Kept { virtual ~W() {} };  // error
+class Friendly { static void operator delete(void* p); friend struct X; };
+struct X : Friendly { virtual ~X() {} };
+class Closed : B1 {};
+struct Y : Closed { virtual ~Y() {} };  // error
+using ::operator new;
+using ::operator delete;

@@ -865,6 +865,7 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::LogicalOfConstant: return str_lit("constant-logical-operand");
         case DiagCode::MainReturnType: return str_lit("main-return-type");
         case DiagCode::WritableString: return str_lit("writable-strings");
+        case DiagCode::CommaSubscript: return str_lit("deprecated-comma-subscript");
         case DiagCode::MissingFieldInitializer: return str_lit("missing-field-initializers");
         case DiagCode::MissingDesignatedInitializer: return str_lit("missing-designated-field-initializers");
         case DiagCode::MissingBraces: return str_lit("missing-braces");

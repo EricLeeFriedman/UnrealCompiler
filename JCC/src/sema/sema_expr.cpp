@@ -23213,7 +23213,8 @@ static void check_redefinition(Sema* s, u32 decl) {
     const Scope& home = p->scopes.data[d.scope];
     // (C: a struct defined twice in one block is an error too.)
     if ((home.flags & kScopeTemplated) || (home.kind != ScopeKind::Namespace && home.kind != ScopeKind::Class && !(is_class && p->lang_c && home.kind == ScopeKind::Block))) return;
-    // (C too, "inline" and "extern" functions included: only gnu_inline lets one be defined again, and that is an attribute.)
+    // (C too, "inline" and "extern" functions included. Only an "extern inline" one may be defined again, by the GNU rules of
+    // -std=gnu89, which we are not told of.)
     if (is_function && d.name >= kNameSpecial) return;
     if (is_function) {
         const DeclSyntax* x = syntax_or_null(s, decl);
@@ -23232,6 +23233,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         }
         const DeclSyntax* ox = syntax_or_null(s, before);
         if (ox == nullptr || (ox->extra & kSyntaxDefaulted) || declared_with_attribute_list(s, before) || has_trailing_requires(s, before)) continue;
+        if (p->lang_c && has_specifier(s, before, Kw::extern_) && has_specifier(s, before, Kw::inline_)) continue;
         QualType mine = decl_type(s, decl, 0);
         QualType theirs = decl_type(s, before, 0);
         if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs) || canonical(s, mine) != canonical(s, theirs)) continue;

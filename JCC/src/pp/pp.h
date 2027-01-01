@@ -190,6 +190,7 @@ enum : u32 {
     kPpWarnDirective = 8,       // -W#warnings
     kPpWarnPragmaMessage = 16,  // -W#pragma-messages (told by the parser, which reads the pragmas that are not the preprocessor's own)
     kPpWarnComment = 32,        // -Wcomment
+    kPpNoPasteError = 64,       // -Wno-invalid-token-paste: a "##" that makes no token is no error
 };
 
 struct PpOptions {

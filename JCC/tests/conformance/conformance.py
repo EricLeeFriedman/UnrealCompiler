@@ -1096,6 +1096,9 @@ def run_verify_test(args, relative):
             undefines = "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
             extra += undefines
             extra = std_defines(run, cxx) + optimize_defines(run) + extra
+            # (A coroutine of a -cc1 run without exceptions needs no "unhandled_exception": the predefines are those of /EHsc.)
+            if "%clang_cc1" in run and not re.search(r"\s-f(?:cxx-)?exceptions", run) and re.search(r"\bco_(?:await|return|yield)\b", text):
+                extra += "#undef _CPPUNWIND\n"
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
                         for i in re.findall(r"\s-(?:I|isystem|iquote|idirafter)\s*(\S+)", run)] + [os.path.dirname(path)]
             if "-ffreestanding" in run:  # (clang's own float.h, stdatomic.h and the like, which that option uses)
@@ -1185,6 +1188,9 @@ def run_accept_test(args, relative):
             extra = run_defines(run)
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
             extra = std_defines(run, cxx) + optimize_defines(run) + extra
+            # (A coroutine of a -cc1 run without exceptions needs no "unhandled_exception": the predefines are those of /EHsc.)
+            if "%clang_cc1" in run and not re.search(r"\s-f(?:cxx-)?exceptions", run) and re.search(r"\bco_(?:await|return|yield)\b", text):
+                extra += "#undef _CPPUNWIND\n"
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
                         for i in re.findall(r"\s-(?:I|isystem|iquote|idirafter)\s*(\S+)", run)] + [os.path.dirname(path)]
             if "-ffreestanding" in run:  # (clang's own float.h, stdatomic.h and the like, which that option uses)
@@ -1282,6 +1288,9 @@ def run_valid_test(args, relative):
             extra = run_defines(run)
             extra += "".join(f"#undef {m.group(1)}\n" for m in re.finditer(r"\s-U\s*(\S+)", run))
             extra = std_defines(run, cxx) + optimize_defines(run) + extra
+            # (A coroutine of a -cc1 run without exceptions needs no "unhandled_exception": the predefines are those of /EHsc.)
+            if "%clang_cc1" in run and not re.search(r"\s-f(?:cxx-)?exceptions", run) and re.search(r"\bco_(?:await|return|yield)\b", text):
+                extra += "#undef _CPPUNWIND\n"
             includes = [os.path.normpath(os.path.join(os.path.dirname(path), i.replace("%S", ".").replace("%p", ".")))
                         for i in re.findall(r"\s-(?:I|isystem|iquote|idirafter)\s*(\S+)", run)] + [os.path.dirname(path)]
             if "-ffreestanding" in run:

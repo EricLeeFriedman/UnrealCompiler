@@ -12528,6 +12528,33 @@ bool named_in_angles(const Sema* s, u32 open, u32 name) {
     return false;
 }
 
+// Whether class `type` is certainly not structural, [temp.param]/7: a member or a base that is not public, or a member that
+// is mutable, in it or in a member or base of it.
+static bool certainly_not_structural(Sema* s, QualType type, u32 depth) {
+    const Parser* p = s->p;
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || depth > 16 || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& member = p->decls.data[child];
+        if (member.kind != DeclKind::Field) continue;
+        const u32 access = member.reserved & kDeclAccessMask;
+        if (access == kDeclPrivate || access == kDeclProtected || has_specifier(s, child, Kw::mutable_)) return true;
+        const QualType of = decl_type(s, child, env);
+        if (of != 0 && !is_unresolved(s, of) && certainly_not_structural(s, of, depth + 1)) return true;
+    }
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].access != kBaseSpecPublic || certainly_not_structural(s, type_record(s, bases[i].decl, bases[i].inst), depth + 1)) return true;
+    }
+    return false;
+}
+
 // A primary class, alias or variable template: its parameters, and beside its earlier declarations'.
 void check_template_parameters(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -12572,6 +12599,11 @@ void check_template_parameters(Sema* s, u32 decl) {
             return;
         }
         after_default = after_default || here || before;
+        // ("template <std::string_view S>": of a class written out, not one the template's own parameters make; an array is a pointer.)
+        if (param.kind == DeclKind::TemplateValueParam) {
+            const QualType of = decl_type_written(s, params[i]);
+            if (of != 0 && !is_unresolved(s, of) && canonical_type(s, of).kind == TypeKind::Record && certainly_not_structural(s, of, 0)) sema_report(s, param.tok, DiagSeverity::Error, DiagCode::ParameterNotStructural);
+        }
     }
 }
 
@@ -13449,7 +13481,7 @@ void check_template_declaration(Sema* s, u32 decl) {
     check_instantiated_undefined(s, decl);
     const Scope& home = p->scopes.data[d.scope];
     if (d.kind == DeclKind::Function && (d.flags & kDeclSpecialization) && !(d.flags & kDeclTemplated) && !(d.reserved & kFunctionInstantiation) && home.kind == ScopeKind::Namespace &&
-        !(home.flags & kScopeTemplated) && d.name != 0 && d.name < kNameSpecial && d.tok != 0 && specializes_no_template(s, decl)) {
+        !(home.flags & kScopeTemplated) && d.name != 0 && (d.name < kNameSpecial || d.name >= kNameOperatorTok) && d.tok != 0 && specializes_no_template(s, decl)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoTemplateToSpecialize);
         return;
     }

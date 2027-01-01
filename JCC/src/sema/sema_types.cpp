@@ -806,6 +806,8 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::ArrayCompare: return kThirdArrayCompare;
         case DiagCode::ArrayParameter: return kThirdArrayParameter;
         case DiagCode::IntegerPrecision: return kThirdIntPrecision;
+        case DiagCode::SignConversion: return kThirdSignConversion;
+        case DiagCode::OldStyleCast: return kThirdOldStyleCast;
         case DiagCode::Shorten64: return kThirdShorten;
         case DiagCode::IntToFloat: return kThirdIntToFloat;
         default: return 0;
@@ -904,10 +906,20 @@ void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u3
     // (Counted apart: an error is not lost for the warnings before it.)
     if ((severity == DiagSeverity::Error ? s->error_count : s->diags.count - s->error_count) >= kMaxDiags) return;
     for (u32 i = 0; i < s->diags.count; ++i) {
-        if (s->diags.data[i].tok == tok && s->diags.data[i].code == static_cast<u16>(code)) return;
+        SemaDiag& told = s->diags.data[i];
+        if (told.tok != tok) continue;
+        if (told.code == static_cast<u16>(code)) return;
+        // (One mistake: that nothing converts to the class says more than that the value cannot be converted.)
+        if (code == DiagCode::InvalidConversion && told.code == static_cast<u16>(DiagCode::ClassNotMade)) return;
+        if (code == DiagCode::ClassNotMade && told.code == static_cast<u16>(DiagCode::InvalidConversion) && severity == DiagSeverity::Error) {
+            told.code = static_cast<u16>(code);
+            told.detail = detail.len != 0 ? push_str(&s->arena, detail) : Str{};
+            return;
+        }
     }
     SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code), note, detail.len != 0 ? push_str(&s->arena, detail) : Str{}, 0, {}, {}, {}};
-    for (u32 a = severity == DiagSeverity::Error ? s->current_ask : 0, k = 0; a != 0 && k < 3; a = s->asks.data[a - 1].from, ++k) diag.asked[k] = s->asks.data[a - 1].tok;
+    // (Of a long chain of asks, the two nearest and the first of all, which is in the code the reader wrote.)
+    for (u32 a = severity == DiagSeverity::Error ? s->current_ask : 0, k = 0; a != 0; a = s->asks.data[a - 1].from, ++k) diag.asked[k < 2 ? k : 2] = s->asks.data[a - 1].tok;
     s->diags.push(diag);
     s->error_count += severity == DiagSeverity::Error;
 }
@@ -1332,6 +1344,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::LibraryRedeclared: return "this declares a function of the C library with another type than the library's";
         case DiagCode::FloatToInteger: return "this conversion turns a floating-point number into an integer";
         case DiagCode::IntegerPrecision: return "this conversion loses integer precision";
+        case DiagCode::SignConversion: return "this conversion changes signedness";
+        case DiagCode::OldStyleCast: return "use of an old-style cast";
         case DiagCode::Shorten64: return "this conversion loses the upper half of a 64-bit integer";
         case DiagCode::IntToFloat: return "this integer may lose precision as a floating-point number";
         case DiagCode::BitwiseOfTruths: return "both sides are evaluated: \"||\" or \"&&\" was likely meant";
@@ -1412,6 +1426,14 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::SehInCoroutine: return "\"__try\" cannot be in a coroutine while C++ exceptions are enabled";
         case DiagCode::ReturnInCoroutine: return "a coroutine cannot use 'return'; use 'co_return'";
         case DiagCode::AwaitNotAllowed: return "'co_await' and 'co_yield' cannot be used here";
+        case DiagCode::ParameterNotStructural: return "a class given as a template argument needs only public members and bases, none of them mutable";
+        case DiagCode::CoroutineMember: return "the coroutine's promise type lacks a member";
+        case DiagCode::CoroutineBothReturns: return "a promise type cannot declare both 'return_value' and 'return_void'";
+        case DiagCode::CoroutineCall: return "the coroutine's promise type cannot take this";
+        case DiagCode::NotAwaitable: return "what is given to 'co_await' cannot be awaited";
+        case DiagCode::AwaiterMember: return "what is awaited lacks a member";
+        case DiagCode::AwaiterResult: return "'await_ready' must give a bool, and 'await_suspend' nothing, a bool or a coroutine handle";
+        case DiagCode::FinalSuspendThrows: return "what 'final_suspend' gives is awaited without exceptions: its calls must be 'noexcept'";
         case DiagCode::NotCaptured: return "a local variable is used in a lambda that does not capture it";
         case DiagCode::NoRange: return "there is no \"begin\" for a range-based for over this";
         case DiagCode::AutoArray: return "an array cannot be declared with 'auto'";
@@ -1515,6 +1537,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::TemplateDefaultMissing: return "this template parameter needs a default argument, as one before it has";
         case DiagCode::TemplateDefaultRepeated: return "this template parameter's default argument is given twice";
         case DiagCode::TemplateParamsDiffer: return "the template parameters differ from those of an earlier declaration";
+        case DiagCode::FloatingTemplateParameter: return "a non-type template parameter cannot be of a floating type before C++20";
+        case DiagCode::InterfaceBase: return "an __interface cannot inherit from this class";
         case DiagCode::TemplateArgumentsNeeded: return "a class template is named without its template arguments, where nothing deduces them";
         case DiagCode::TemplateKindRedeclared: return "a class and a class template cannot share one name";
         case DiagCode::PartialDefaultArgument: return "a partial specialization's parameter cannot have a default argument";
@@ -1801,6 +1825,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->operator_usings.init(&s->arena);
     s->using_directives.init(&s->arena);
     s->outside_defs.init(&s->arena, 1 << 8);
+    s->static_definitions_typed.init(&s->arena, 1 << 6);
     s->outside_list.init(&s->arena, 64);
     s->member_class_next.init(&s->arena, 1 << 4);
     s->member_class_next_all.init(&s->arena, 1 << 4);

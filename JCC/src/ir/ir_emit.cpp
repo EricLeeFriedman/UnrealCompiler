@@ -11532,7 +11532,8 @@ static CastTo cast_refers_to(Emit* e, u32 node, u32 given, const Expr& typed) {
         bool derived = false;
         Why why = Why::None;
         if (!is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &derived, &why, 0) || derived) return CastTo::Operand;
-        if (!is_base_of(s, Entity{fc.a, fc.d}, Entity{tc.a, tc.d}, &derived, &why, 0) || derived) return CastTo::Operand;
+        // (From what is no lvalue no static_cast goes down to a "const D&": a D made of it, where a constructor takes one.)
+        if (!is_base_of(s, Entity{fc.a, fc.d}, Entity{tc.a, tc.d}, &derived, &why, 0) || (derived && (operand.category == kLvalue || typed.category != kLvalue))) return CastTo::Operand;
     }
     const u32 quals = qt_quals(canonical(s, typed.type));
     const bool takes_temporary = typed.category == kXvalue || (quals & (kQualConst | kQualVolatile)) == kQualConst;
@@ -24830,6 +24831,8 @@ Val cast_expr(Emit* e, u32 node) {
             Why why = Why::None;
             bool known = is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &up, &why, 0) && is_base_of(s, Entity{fc.a, fc.d}, Entity{tc.a, tc.d}, &down, &why, 0);
             bool related = !known || up || down;
+            // ("(const D&)x" of an x of a base of D that is no lvalue: no cast down goes to a D&, so a D is made of x where a constructor takes one.)
+            if (known && down && !up && typed.category == kLvalue && operand.category != kLvalue && expr_converts(s, operand, typed.type) == 1) related = false;
             // (A conversion function that returns a reference to the class binds it directly,
             // [dcl.init.ref]/5.1.2, an explicit one too: "static_cast<const FInstancedStruct&>(V)"
             // of TInstancedStruct's "explicit operator const FInstancedStruct&() const &".)

@@ -7289,7 +7289,7 @@ static void note_looked_in(Sema* s, u32 tok, u32 cls) {
     if (s->diags.count != 0 && s->diags.data[s->diags.count - 1].tok == tok) s->diags.data[s->diags.count - 1].among = cls;
 }
 
-// Whether `type` is a class, no specialization of a template, that has no member `name`, nor has a base of it.
+// Whether `type` is a class whose definition is at hand that has no member `name`, nor has a base of it.
 static bool class_has_no_member(Sema* s, QualType type, u32 name) {
     if (type == 0 || is_unresolved(s, type)) return false;
     const Type c = canonical_type(s, type);
@@ -7298,7 +7298,9 @@ static bool class_has_no_member(Sema* s, QualType type, u32 name) {
         const Decl& e = s->p->decls.data[c.a];
         return (e.flags & kDeclDefinition) != 0 && e.own_scope != 0 && s->p->names.find((u64{e.own_scope} << 32) | name) == nullptr;
     }
-    if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0 || decl_is_dependent(s, c.a)) return false;
+    if (c.kind != TypeKind::Record || c.a == 0 || (c.d == 0 && decl_is_dependent(s, c.a))) return false;
+    // ("M::FDelegate::Crete(f)" where M inherits the typedef from a template: a specialization, once it is made.)
+    if (c.d != 0 && (!class_defined(s, c.a, c.d) || (s->insts.data[c.d].flags & (kInstDependent | kInstRaw)))) return false;
     u32 found = 0;
     u32 found_inst = 0;
     Why why = Why::None;

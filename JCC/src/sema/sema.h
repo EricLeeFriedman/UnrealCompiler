@@ -1038,6 +1038,10 @@ enum class DiagCode : u16 {
     CAtomicType,
     ClassForEllipsis,  // "printf(s)" of a class with its own copy constructor or destructor
     NeedsCompareHeader,  // a defaulted "auto operator<=>" without std::strong_ordering declared
+    SpaceshipSigns,      // "i <=> u" of a signed and an unsigned number
+    ComparisonNotFriend, // a defaulted comparison that is no member and no friend
+    FriendDefaultArgument,
+    PlaceholderConstraint,  // "std::integral auto x = 1.5;"
     Count,
 };
 struct SemaDiag {

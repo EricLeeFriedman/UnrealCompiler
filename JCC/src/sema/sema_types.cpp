@@ -1278,6 +1278,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AmbiguousCall: return "more than one function of this name fits these arguments equally well";
         case DiagCode::StaticFunctionInBlock: return "a function declared in a block cannot be static";
         case DiagCode::NeedsCompareHeader: return "a defaulted operator<=> needs std::strong_ordering: include <compare>";
+        case DiagCode::SpaceshipSigns: return "'<=>' of a signed and an unsigned number: convert one of them";
+        case DiagCode::ComparisonNotFriend: return "a defaulted comparison has to be a member or a friend of the class";
+        case DiagCode::PlaceholderConstraint: return "the type deduced for this 'auto' does not satisfy its concept";
+        case DiagCode::FriendDefaultArgument: return "a friend declaration with a default argument has to define the function";
         case DiagCode::ClassForEllipsis: return "an object of a class with its own copy constructor or destructor cannot be given to \"...\"";
         case DiagCode::NoMatchingConstructor: return "no constructor of this class can take these arguments";
         case DiagCode::MemberOfNonClass: return "a member is named of something that is not a class, or through the wrong one of '.' and '->'";

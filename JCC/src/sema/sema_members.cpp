@@ -1195,6 +1195,14 @@ static void check_member_defined_as_declared(Sema* s, u32 decl) {
     }
 }
 
+static bool is_comparison_name(u32 name) {
+    const Tok ops[] = {Tok::EqualEqual, Tok::ExclaimEqual, Tok::Less, Tok::Greater, Tok::LessEqual, Tok::GreaterEqual, Tok::Spaceship};
+    for (const Tok op : ops) {
+        if (name == kNameOperatorTok + static_cast<u32>(op)) return true;
+    }
+    return false;
+}
+
 // Whether the class `cls` has no base, and each member of its own is a number, an enumerator or a pointer, which "<=>" compares.
 static bool compares_numbers_alone(Sema* s, u32 cls) {
     const Parser* p = s->p;
@@ -1231,6 +1239,29 @@ static void check_defined_again(Sema* s, u32 decl) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NeedsCompareHeader);
         }
         if (!(d.flags & kDeclFriend)) check_default_argument_again(s, decl);
+        // ("friend void g(int = 1);": only a definition may say so.)
+        if ((d.flags & kDeclFriend) && !(d.flags & kDeclSpecialization) && !has_body(p, d)) {
+            for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
+                if (p->decls.data[c].kind != DeclKind::Param || p->decls.data[c].init == 0) continue;
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FriendDefaultArgument);
+                break;
+            }
+        }
+        // ("bool operator==(const A&, const A&) = default;" of a namespace: only one that A declares a friend.)
+        if (home.kind == ScopeKind::Namespace && !(d.flags & kDeclFriend) && d.name >= kNameOperatorTok && is_comparison_name(d.name)) {
+            const DeclSyntax* dx = syntax_or_null(s, decl);
+            if (dx != nullptr && (dx->extra & kSyntaxDefaulted)) {
+                bool befriended = false;
+                const QualType own = decl_type(s, decl, 0);
+                const u32* named = p->names.find((u64{d.scope} << 32) | d.name);
+                for (u32 x = named != nullptr ? *named : 0, steps = 0; x != 0 && steps < 256; x = p->decls.data[x].prev_named, ++steps) {
+                    if (!(p->decls.data[x].flags & kDeclFriend)) continue;
+                    const QualType theirs = decl_type(s, x, 0);
+                    befriended = befriended || theirs == 0 || own == 0 || is_unresolved(s, theirs) || is_unresolved(s, own) || canonical(s, theirs) == canonical(s, own);
+                }
+                if (!befriended) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ComparisonNotFriend);
+            }
+        }
         if (home.kind == ScopeKind::Namespace) check_friend_defined_again(s, decl);
     }
     if (home.kind == ScopeKind::Class && d.parent != home.owner && !(d.flags & (kDeclFriend | kDeclHidden | kDeclLocal))) {

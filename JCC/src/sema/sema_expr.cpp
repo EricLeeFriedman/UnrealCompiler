@@ -18525,6 +18525,25 @@ static void report_vector_sizes(Typer* t, const Node& n, const Expr* operands) {
     if (many_a != many_b) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
 }
 
+// "a <=> b" of a signed and an unsigned whole number, where the signed one would be converted to the unsigned type: a
+// narrowing, which "<=>" does not do. Not of one that is never negative, as a constant may be.
+static void check_spaceship_signs(Typer* t, const Node& n, const Expr* operands) {
+    Sema* s = t->s;
+    if (operands[0].type == 0 || operands[1].type == 0 || is_unresolved(s, operands[0].type) || is_unresolved(s, operands[1].type)) return;
+    for (u32 i = 0; i < 2; ++i) {
+        const Type one = canonical_type(s, operands[i].type);
+        if (one.kind != TypeKind::Builtin || !builtin_is_integer(one.builtin)) return;
+    }
+    const Builtin pa = promoted(s, operands[0]);
+    const Builtin pb = promoted(s, operands[1]);
+    if (pa == Builtin::None || pb == Builtin::None || builtin_is_signed(pa) == builtin_is_signed(pb)) return;
+    const u32 at = builtin_is_signed(pa) ? 0 : 1;
+    if (builtin_size(at == 0 ? pa : pb) > builtin_size(at == 0 ? pb : pa)) return;
+    IntRange range = {};
+    if (!value_range(t, at == 0 ? n.first : s->p->nodes.data[n.first].next, operands[at], 0, &range) || range.never_negative) return;
+    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::SpaceshipSigns);
+}
+
 Expr binary_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     Tok op = static_cast<Tok>(n.op);
@@ -18533,6 +18552,7 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
     report_vector_sizes(t, n, operands);
     if ((s->options.warnings.words[0] & kWarnSignCompare) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) check_sign_compare(t, n, operands);
     if (s->p->lang_c && !t->judging && s->unevaluated == 0) check_pointer_integer(t, n, operands);
+    if (op == Tok::Spaceship && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) check_spaceship_signs(t, n, operands);
     if (!s->p->lang_c && (s->options.warnings.words[1] & (kMoreEnumCompare | kMoreAnonEnumConversion | kMoreEnumEnumConversion | kMoreEnumFloatConversion)) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0)
         check_enum_operator(t, n, operands);
     if (operands[0].type != 0 && operands[1].type == 0 && op != Tok::ArrowStar && op != Tok::PeriodStar && canonical_type(s, operands[0].type).kind == TypeKind::Record) {
@@ -23656,6 +23676,32 @@ static void check_unused_file_variables(Sema* s, const u8* here) {
         }
     }
     arena_reset_to(&s->scratch, mark);
+}
+
+// "std::integral auto x = 1.5;", "C auto f() { return v; }": what is deduced has to satisfy the concept. Where no template is
+// around, and for "auto" with the name right after it.
+static void check_placeholder_constraint(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Function) || d.tok < 3 || kw_at(s, d.tok - 1) != Kw::auto_ || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclPack))) return;
+    const Tok before = tok_at(s, d.tok - 2).kind;
+    if (before != Tok::Greater && (before != Tok::Identifier || named_concept(p, p->tok_ref.data[d.tok - 2]) == 0)) return;
+    if (d.kind == DeclKind::Var && d.init == 0) return;
+    if ((p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
+    QualType type = decl_type(s, decl, 0);
+    if (d.kind == DeclKind::Function && type != 0 && canonical_type(s, type).kind == TypeKind::Function) type = canonical_type(s, type).a;
+    if (d.kind == DeclKind::Var && (type == 0 || is_unresolved(s, type))) {
+        Typer typer = {};  // (a local: what it is deduced as)
+        typer.s = s;
+        type = auto_variable(&typer, decl, 0).type;
+    }
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) return;
+    TArg argument = {};
+    argument.kind = ArgKind::Type;
+    argument.type = canonical(s, type) & ~kQualMask;
+    if (constraint_before_holds(s, d.tok - 1, argument, Env{0, decl}) == 0) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::PlaceholderConstraint);
 }
 
 static void check_unused_variables(Sema* s, const VariableUses& uses, const u8* here) {
@@ -51067,6 +51113,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_decl_attributes(s, decl);
     for (u32 decl : checked.decls) check_declspec_storage(s, decl);
     for (u32 decl : checked.decls) check_function_statements(s, decl);
+    for (u32 decl : checked.decls) check_placeholder_constraint(s, decl);
     if ((s->options.warnings.words[1] & kMoreDeprecatedVolatile) && !p->lang_c) {
         for (u32 decl : checked.decls) check_volatile_signature(s, decl);
     }

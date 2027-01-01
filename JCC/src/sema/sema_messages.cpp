@@ -284,6 +284,10 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::DefinesNoMember: return "'%' is defined here, but its class or namespace does not declare it so";
         case DiagCode::FunctionRedefined: return "the function '%' is defined twice with the same type";
         case DiagCode::NeedsCompareHeader: return "a defaulted operator<=> needs std::strong_ordering: include <compare>";
+        case DiagCode::SpaceshipSigns: return "'<=>' of a signed and an unsigned number: convert one of them";
+        case DiagCode::ComparisonNotFriend: return "a defaulted comparison has to be a member or a friend of the class";
+        case DiagCode::PlaceholderConstraint: return "the type deduced for this 'auto' does not satisfy its concept";
+        case DiagCode::FriendDefaultArgument: return "a friend declaration with a default argument has to define the function";
         case DiagCode::VariableRedefined: return "the variable '%' is defined twice";
         case DiagCode::LocalRedefined: return "'%' is declared twice in one block";
         case DiagCode::ClassRedefined: return "'%' is defined twice in one scope";

@@ -799,9 +799,8 @@ Claim claim_heads(Parser* p, u32 template_qualifiers, u32 fixed_qualifiers, bool
     // (In "template <> template <class U> void A<int>::B<U>::f()" both are the qualifiers'.)
     u32 with_parameters = 0;
     for (u32 i = 0; i < c.count; ++i) with_parameters += heads[i].empty ? 0 : 1;
-    // ("template <class T> template <class U> void f();": nothing in the name is there for the first of them.
-    // One that is only a "template <>" is a warning in clang.)
-    if (template_qualifiers == 0 && c.count > 1 && with_parameters > (heads[c.count - 1].empty ? 0u : 1u)) fail(p, "extraneous template parameter list");
+    // ("template <class T> template <class U> void f();": nothing in the name is there for the first of them.)
+    if (template_qualifiers == 0 && c.count > 1 && with_parameters != 0) fail(p, "extraneous template parameter list");
     bool own = c.count > template_qualifiers || (!heads[c.count - 1].empty && with_parameters > template_qualifiers - fixed_qualifiers);
     c.own_count = own ? 1 : 0;
     for (u32 i = 0; i + c.own_count < c.count; ++i) append_list(p, &c.quals, &heads[i].params);
@@ -3877,6 +3876,18 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                     NameInfo n = {};
                     ok = parse_name(p, &n, kNameNoGuess);
                     if (!ok) break;
+                    // ("template <std::same_as T>": the concept's first parameter is T; another type of its has to be written.)
+                    if (p->tentative == 0 && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Concept && p->toks.data[p->pos - 1].kind != Tok::Greater && !(cur(p).flags & kPpSplitGreater)) {
+                        u32 index = 0;
+                        for (u32 c = p->decls.data[n.decl].first_child; c != 0; c = p->decls.data[c].next) {
+                            if (p->decls.data[c].kind != DeclKind::TemplateTypeParam) break;
+                            if (index++ == 0 || (p->decls.data[c].flags & kDeclPack)) continue;
+                            const DeclSyntax* sx = syntax_of(p, c);
+                            if (sx == nullptr || sx->spec_end > sx->spec_first) continue;
+                            fail(p, "the concept needs more template arguments than the parameter gives it");  // (and read on)
+                            break;
+                        }
+                    }
                     // (One with no name is declared at the last token of its constraint, "template <C<A>>": which is the current one
                     // where its '>' was split off a ">>".)
                     first_tok = (cur(p).flags & kPpSplitGreater) ? p->pos : p->pos - 1;
@@ -4476,9 +4487,22 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                 bump(p);
                 if (!expect(p, Tok::LParen, "expected '(' after static_assert")) return false;
                 if (at(p, Tok::RParen) && p->tentative == 0) fail(p, "static_assert needs a condition");  // (and read on)
+                const u32 condition = p->pos;
                 u32 saved = nest_begin(p);
                 bool ok = parse_expression_list(p, Tok::RParen);
                 nest_end(p, saved);
+                // ("static_assert(sizeof(A) == 4);" among A's own members: A is not complete there.)
+                const Scope& home = p->scopes.data[p->scope];
+                if (ctx == DeclCtx::Class && !p->lang_c && p->tentative == 0 && home.kind == ScopeKind::Class && home.owner != 0) {
+                    const u32 own = p->decls.data[home.owner].name;
+                    for (u32 at_tok = condition; own != 0 && at_tok + 3 < p->pos; ++at_tok) {
+                        const Kw word = kw_of(p->toks.data[at_tok]);
+                        if ((word != Kw::sizeof_ && word != Kw::alignof_) || p->toks.data[at_tok + 1].kind != Tok::LParen || p->toks.data[at_tok + 2].kind != Tok::Identifier ||
+                            p->toks.data[at_tok + 2].ident != own || p->toks.data[at_tok + 3].kind != Tok::RParen) continue;
+                        fail(p, "'sizeof' and 'alignof' need a complete class, which this one is not among its own members");  // (and read on)
+                        break;
+                    }
+                }
                 // (The condition is the first of the list; the message after it is not kept.)
                 if (ok && p->tentative == 0 && p->node != 0) {
                     StaticAssertNote note = {p->node, p->scope};

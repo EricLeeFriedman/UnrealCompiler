@@ -66,7 +66,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        library: [asio-1of3, asio-2of3, asio-3of3, cereal, range-v3-1of4, range-v3-2of4, range-v3-3of4, range-v3-4of4, taskflow-1of2, taskflow-2of2]
+        library: [asio-1of3, asio-2of3, asio-3of3, cereal, range-v3-1of4, range-v3-2of4, range-v3-3of4, range-v3-4of4, taskflow-1of2, taskflow-2of2, spdlog, immer-1of3, immer-2of3, immer-3of3, sol2]
     runs-on: windows-latest
     timeout-minutes: 180
     env:

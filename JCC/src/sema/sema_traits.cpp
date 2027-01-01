@@ -9545,6 +9545,7 @@ int const_default_inits(Sema* s, QualType type, u32 depth) {
     if (layout == nullptr) return -1;
     bool is_union = (layout->flags & kLayoutUnion) != 0;
     int all = 1;
+    bool some = false;  // (a member, which a bit-field with no name is not)
     for (u32 i = 0; i < layout->base_count; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
         int one = const_default_inits(s, type_record(s, base.decl, base.inst), depth + 1);
@@ -9555,6 +9556,7 @@ int const_default_inits(Sema* s, QualType type, u32 depth) {
         u32 field = s->field_decls.data[layout->first_field + i];
         // (Of an unnamed struct or union its members are asked; one in a union gives that no value, whatever its members' initializers.)
         if (s->p->decls.data[field].kind == DeclKind::Class) {
+            some = true;
             const int one = is_union ? 1 : const_default_inits(s, type_record(s, tag_key(s, field), layout->inst), depth + 1);
             if (one == 0) return 0;
             if (one < 0) all = -1;
@@ -9562,6 +9564,7 @@ int const_default_inits(Sema* s, QualType type, u32 depth) {
         }
         if (s->p->decls.data[field].kind != DeclKind::Field) return -1;
         if (s->p->decls.data[field].name == 0 && canonical_type(s, decl_type(s, field, layout->inst)).kind != TypeKind::Record) continue;  // ("int : 8;" is no member)
+        some = true;
         if (s->p->decls.data[field].init != 0) {
             if (is_union) return 1;
             continue;
@@ -9571,7 +9574,7 @@ int const_default_inits(Sema* s, QualType type, u32 depth) {
         if (one == 0) return 0;
         if (one < 0) all = -1;
     }
-    return is_union && layout->field_count != 0 ? 0 : all;
+    return is_union && some ? 0 : all;
 }
 
 // Whether a member of class type `member` that no initializer reaches, "{}" of an aggregate's list,

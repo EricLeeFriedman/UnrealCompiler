@@ -359,10 +359,7 @@ void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, con
     Asm* a = &c->a;
     Str flags = {}, body = {}, constraints = {};
     if (split_text(text, &flags, &body, &constraints) && gen_empty(c, i, inst, call, args, body, constraints)) {
-        if (inst.op == OP_INVOKE) {
-            gen_edge(c, call->normal);
-            jump_to_block(c, call->normal);
-        }
+        gen_invoke_end(c, inst, call);
         return;
     }
     Plan plan = {};
@@ -580,10 +577,7 @@ void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, con
             else def_from(c, i, via);
         }
     }
-    if (inst.op == OP_INVOKE) {
-        gen_edge(c, call->normal);
-        jump_to_block(c, call->normal);
-    }
+    gen_invoke_end(c, inst, call);
 }
 
 }  // namespace uc::be

@@ -330,7 +330,10 @@ PpToken stringify(Pp* pp, const PpToken* tokens, u32 count, bool charify) {
             u32 length = write_spelling(pp, token, out + start);
             for (u32 k = 0; k < length; ++k) {
                 char ch = out[start + k];
-                if (ch == '"' || ch == '\\') out[at++] = '\\';
+                // (A line's end inside a raw string literal is written "\n".)
+                if (ch == '\r' && k + 1 < length && out[start + k + 1] == '\n') continue;
+                if (ch == '\n') ch = 'n';
+                if (ch == '"' || ch == '\\' || ch != out[start + k]) out[at++] = '\\';
                 out[at++] = ch;
             }
         } else {

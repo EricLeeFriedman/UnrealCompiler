@@ -1026,7 +1026,9 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
                 u32 base_scope = qualifier_scope(p, n.decl, &dependent);
                 if (base_scope != 0) {
                     seen = true;
-                    const bool depends = (n.flags & kNameHasTemplateArgs) && tokens_depend(p, name_first, p->pos);
+                    // ("A<T>::type" is whatever member the specialization it turns out to be has: not the class found by that name in one.)
+                    const bool qualified_dependent = (n.flags & kNameQualified) && tokens_depend(p, name_first, p->pos);
+                    const bool depends = qualified_dependent || ((n.flags & kNameHasTemplateArgs) && tokens_depend(p, name_first, p->pos));
                     // (The explicit specialization these arguments name, where there is one: the scope of the template itself
                     // finds the members of every one, the last declared first.)
                     if ((n.flags & kNameHasTemplateArgs) && !depends && p->toks.data[p->pos - 1].kind == Tok::Greater) {
@@ -1034,14 +1036,14 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
                         if (written != 0) base_scope = written;
                     }
                     // ("struct B : A, A": one class is a direct base once.)
-                    const u32 named = !(n.flags & kNameHasTemplateArgs) && p->decls.data[n.decl].kind == DeclKind::Class ? n.decl : 0;
+                    const u32 named = !(n.flags & kNameHasTemplateArgs) && !qualified_dependent && p->decls.data[n.decl].kind == DeclKind::Class ? n.decl : 0;
                     for (u32 i = 0; named != 0 && i < linked_count && p->tentative == 0; ++i) {
                         if (linked[i].named == named) fail(p, "a class is named twice among the bases");  // (and read on)
                     }
                     if (linked_count < 32) linked[linked_count++] = Linked{base_scope, named, depends, is_virtual};
                     else scope_link(p, class_scope, base_scope, depends, is_virtual);
                     // With template arguments, a specialization may be what is inherited.
-                    known = !(n.flags & kNameHasTemplateArgs);
+                    known = !(n.flags & kNameHasTemplateArgs) && !qualified_dependent;
                 }
             }
         }
@@ -2914,7 +2916,8 @@ bool parse_using(Parser* p) {
         ChildList late = {};
         ChildList* saved_orphans = p->orphans;
         if (p->tentative == 0) p->orphans = &late;
-        bool name_ok = parse_name(p, &n, kNameNoGuess);
+        // ("using decltype(f)::operator();")
+        bool name_ok = parse_name(p, &n, at_kw(p, Kw::decltype_) ? kNameNoGuess | kNameWantType : kNameNoGuess);
         if ((n.flags & kNameIsDestructor) && !p->lang_c && p->tentative == 0) fail(p, "a using-declaration cannot name a destructor");  // (and read on)
         p->orphans = saved_orphans;
         if (!name_ok) return false;

@@ -1,0 +1,54 @@
+// noexcept of "new (p) T(object)" and "n = object" where the object's conversion function gives the value.
+template <class T> T&& val() noexcept; void* operator new(decltype(sizeof 0), void*) noexcept;
+struct C { operator int*() const; }; struct N { operator int*() const noexcept; }; struct D { operator int() const; }; struct R { operator const int&() const; }; struct M { M(int*) noexcept; }; struct B0 {}; struct B1 : B0 {}; struct P { operator B1*() const; };
+void tv(void*) noexcept; void tb(B0*) noexcept; void tl(long) noexcept; void td(const double&) noexcept; void tbo(bool) noexcept;
+int c_a() { return noexcept(::new (nullptr) (void*)(val<C>())); } int c_b() { return noexcept(::new (nullptr) (int*)(val<C>())) * 2 + noexcept(::new (nullptr) (void*)(val<N>())); } int c_c() { return noexcept(static_cast<void*>(val<C>())) * 2 + noexcept((void*)val<C>()); }
+int c_d() { return noexcept(tv(val<C>())) + 2 * noexcept(tb(val<P>())) + 4 * noexcept(tl(val<D>())) + 8 * noexcept(td(val<D>())) + 16 * noexcept(tbo(val<C>())) + 32 * noexcept(tv(val<N>())); }
+int c_e() { using V = void*; return noexcept(V(val<C>())) + 2 * noexcept(V{val<C>()}) + 4 * noexcept(::new (nullptr) V{val<C>()}) + 8 * noexcept(::new (nullptr) V(val<N>())); } int c_f() { using V = const void*; V v = nullptr; return noexcept(v = val<C>()) + 2 * noexcept(v == val<C>()) + 4 * noexcept(val<C>() ? 1 : 2) + 8 * noexcept(!val<C>()) + 16 * noexcept(*val<C>()); }
+int c_g() { using L = long; return noexcept(L(val<D>())) + 2 * noexcept(::new (nullptr) L(val<D>())) + 4 * noexcept(::new (nullptr) double(val<R>())) + 8 * noexcept(::new (nullptr) bool(val<C>())) + 16 * noexcept(::new (nullptr) (B0*)(val<P>())); }
+template <class T, class U> constexpr bool q = noexcept(::new (nullptr) T(val<U>())); int c_h() { return q<void*, C> + 2 * q<void*, N> + 4 * q<B0*, P> + 8 * q<long, D> + 16 * q<const void*, C>; }
+template <class T, class U> constexpr int qq() { if constexpr (requires { requires noexcept(::new (nullptr) T(val<U>())); }) return 2; else return 1; } int c_i() { return qq<void*, C>() * 10 + qq<B0*, P>(); }
+struct Cx { operator int*() const; }; struct Nx { operator int*() const noexcept; }; struct Dx { operator int() const; }; struct Rx { operator const int&() const; }; struct B0x {}; struct B1x : B0x {}; struct Px { operator B1x*() const; };
+using V = const void*; extern V v; using L = long;
+int c_2a() { return noexcept(v = val<Cx>()); } int c_2b() { return noexcept(v == val<Cx>()); } int c_2c() { return noexcept(val<Cx>() ? 1 : 2); } int c_2d() { return noexcept(!val<Cx>()); } int c_2e() { return noexcept(*val<Cx>()); }
+int c_2f() { return noexcept(v = val<Nx>()); } int c_2g() { return noexcept(v == val<Nx>()); } int c_2h() { return noexcept(val<Nx>() ? 1 : 2); } int c_2i() { return noexcept(!val<Nx>()); } int c_2j() { return noexcept(*val<Nx>()); }
+int c_2k() { return noexcept(::new (nullptr) double(val<Rx>())); } int c_2l() { return noexcept(::new (nullptr) bool(val<Cx>())); } int c_2m() { return noexcept(::new (nullptr) (B0x*)(val<Px>())); } int c_2q() { return noexcept(::new (nullptr) bool(val<Nx>())); } int c_2r() { return noexcept(v == val<Cx&>()); } int c_2s() { return noexcept(val<Dx>() + 1); } int c_2t() { return noexcept(val<Nx>() + 1); } int c_2u() { return noexcept(val<Nx>()[1]); } int c_2v() { return noexcept(val<Nx>() == val<Nx>()); } int c_2x() { return noexcept(val<Nx>() && val<Dx>()); }
+
+extern int n; extern double dd; extern bool bb; struct DN { operator int() const noexcept; }; struct RT { template <class T> operator T() const noexcept; }; struct TT { template <class T> operator T() const; };
+int c_2n() { return noexcept(n = val<Dx>()) + 2 * noexcept(n = val<DN>()) + 4 * noexcept(dd = val<DN>()) + 8 * noexcept(n += val<Dx>()) + 16 * noexcept(n += val<DN>()) + 32 * noexcept(n <<= val<DN>()) + 64 * noexcept(bb = val<Cx>()) + 128 * noexcept(bb = val<Nx>()); }
+int c_2o() { return noexcept(n = val<RT>()) + 2 * noexcept(n = val<TT>()) + 4 * noexcept(::new (nullptr) int(val<RT>())) + 8 * noexcept(::new (nullptr) int(val<TT>())) + 16 * noexcept(n = [] { return 1; }()); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_g());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    h = h * 31 + static_cast<unsigned>(c_i());
+    h = h * 31 + static_cast<unsigned>(c_2a());
+    h = h * 31 + static_cast<unsigned>(c_2b());
+    h = h * 31 + static_cast<unsigned>(c_2c());
+    h = h * 31 + static_cast<unsigned>(c_2d());
+    h = h * 31 + static_cast<unsigned>(c_2e());
+    h = h * 31 + static_cast<unsigned>(c_2f());
+    h = h * 31 + static_cast<unsigned>(c_2g());
+    h = h * 31 + static_cast<unsigned>(c_2h());
+    h = h * 31 + static_cast<unsigned>(c_2i());
+    h = h * 31 + static_cast<unsigned>(c_2j());
+    h = h * 31 + static_cast<unsigned>(c_2k());
+    h = h * 31 + static_cast<unsigned>(c_2l());
+    h = h * 31 + static_cast<unsigned>(c_2m());
+    h = h * 31 + static_cast<unsigned>(c_2q());
+    h = h * 31 + static_cast<unsigned>(c_2r());
+    h = h * 31 + static_cast<unsigned>(c_2s());
+    h = h * 31 + static_cast<unsigned>(c_2t());
+    h = h * 31 + static_cast<unsigned>(c_2u());
+    h = h * 31 + static_cast<unsigned>(c_2v());
+    h = h * 31 + static_cast<unsigned>(c_2x());
+    h = h * 31 + static_cast<unsigned>(c_2n());
+    h = h * 31 + static_cast<unsigned>(c_2o());
+    return static_cast<int>(h & 0x7fffffff);
+}

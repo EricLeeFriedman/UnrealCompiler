@@ -1,0 +1,20 @@
+// Lambdas with template parameters whose parameters have declarators in parentheses, in a template's argument; and one that ends in a pack beside one with a default.
+template <class T> concept W = true; template <class T> T&& val() noexcept;
+#define ASK(n, O, ...) template <class T> int a##n(int) requires requires(T o) { o(__VA_ARGS__); } { return 1; } template <class T> int a##n(...) { return 0; } int u_##n() { return a##n<O>(0); }
+struct A { template <class T> int operator()(T (&)[3], auto&&...) { return 1; } template <class T> int operator()(T (&)[3], int = 7) { return 2; } };
+struct B { template <class T, class... U> int operator()(T, U...) { return 1; } template <class T> int operator()(T, int = 7) { return 2; } };
+struct C { template <class T, class... U> int operator()(T, U...) { return 1; } template <W T> int operator()(T, int = 7) { return 2; } };
+struct D { template <class T, class... U> int operator()(T, U...) { return 1; } template <class T> int operator()(T, int) { return 2; } };
+struct E { template <class T, class... U> int operator()(T, U...) { return 1; } template <class T> int operator()(T, T* = 0) { return 2; } };
+struct F { template <class T, class... U> int operator()(T, U...) { return 1; } template <class T> int operator()(T) { return 2; } };
+struct G { template <class T, class... U> int operator()(T, U...) { return 1; } template <class T> int operator()(T*, int = 1) { return 2; } };
+struct H { template <class T, class... U> int operator()(T, U...) { return 1; } template <class T, class U = int> int operator()(T, U = 1) { return 2; } };
+struct L1 { template <class T> int operator()(T (&)[3], auto&&...) const { return 1; } }; struct L2 { template <class T> int operator()(T (&)[3], int = 7) const { return 2; } }; struct O1 : L1, L2 { using L1::operator(); using L2::operator(); }; template <class... T> struct Ov : T... { using T::operator()...; }; using O2 = Ov<L1, decltype([](auto (&)[3], int = 7) { return 2; })>; using O3 = Ov<decltype([](auto&, auto&&...) { return 2; }), decltype([](auto&, int = 7) { return 2; })>; using O4 = Ov<decltype([]<class T>(T(&)[3], auto&&...) { return 2; }), L2>;
+extern int arr[3];
+ASK(a, A, arr) ASK(b, B, 1) ASK(c, C, 1) ASK(d, D, 1, 2) ASK(e, E, 1) ASK(f, F, 1) ASK(g, G, (int*)0) ASK(h, H, 1) ASK(i, O1, arr) ASK(j, O2, arr) ASK(k, O3, arr) ASK(l, O4, arr) ASK(m, B, 1, 2) ASK(n, H, 1, 2)
+template <class T, class... U> int ff(T, U...) { return 1; } template <class T> int ff(T, int = 7) { return 2; } template <class T> int afn(int) requires requires(T t) { ff(t); } { return 1; } template <class T> int afn(...) { return 0; } int c_o() { return afn<int>(0); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_o());
+    return static_cast<int>(h & 0x7fffffff);
+}

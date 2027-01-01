@@ -1,0 +1,28 @@
+// dynamic_cast to a derived class, to one beside and to void* in a constant: by the class of the whole object.
+struct Side { int k = 4; constexpr virtual ~Side() {} constexpr virtual int w() const { return k; } }; struct Sh { int s = 1; constexpr virtual ~Sh() {} }; struct Sq : Sh { int q = 2; }; struct Re : Sq { int r = 3; }; struct Bo : Side, Re { int b = 5; }; struct Un { constexpr virtual ~Un() {} }; struct V1 : virtual Sh { int v1 = 6; }; struct V2 : virtual Sh { int v2 = 7; }; struct Vd : V1, V2 { int vd = 8; };
+template <int N> struct K { static constexpr int v = N; };
+constexpr int g1() { Side* p = new Bo; int r = 0; if (auto* b = dynamic_cast<Bo*>(p)) r = b->b * 10 + b->r; delete p; return r; } int c_a() { return K<g1()>::v; }
+constexpr int g2() { Bo o; Side* p = &o; Sh* h = dynamic_cast<Sh*>(p); Re* e = dynamic_cast<Re*>(h); Un* u = dynamic_cast<Un*>(p); return h->s * 10 + e->r + (u == nullptr) * 100; } int c_b() { return K<g2()>::v; }
+constexpr int g3() { Bo o; const Side& p = o; return dynamic_cast<const Re&>(p).q * 10 + dynamic_cast<const Bo&>(p).b; } int c_c() { return K<g3()>::v; }
+constexpr int g4() { Sq o; Sh* p = &o; return (dynamic_cast<Re*>(p) == nullptr) * 2 + (dynamic_cast<Sq*>(p) == &o); } int c_d() { return K<g4()>::v; }
+constexpr int g5() { Bo o; Side* p = &o; return dynamic_cast<void*>(p) == &o; } int c_e() { return K<g5()>::v; } constexpr int g6() { Bo o; Bo* p = &o; return dynamic_cast<Side*>(p)->k; } int c_f() { return K<g6()>::v; }
+constexpr Bo g; constexpr const Side* gp = &g; int c_g() { return K<dynamic_cast<const Bo*>(gp)->b>::v; } constexpr int g7() { Side* p = nullptr; return dynamic_cast<Bo*>(p) == nullptr; } int c_h() { return K<g7()>::v; }
+constexpr int g8() { Bo* a = new Bo[2]; a[1].b = 9; Side* p = &a[1]; int r = dynamic_cast<Bo*>(p)->b * 10 + (dynamic_cast<Bo*>(p) == a + 1); delete[] a; return r; } int c_i() { return K<g8()>::v; }
+struct Hb : private Side, Sh { int h = 3; constexpr const Side* s() const { return this; } }; constexpr int g9() { Hb o; Sh* p = &o; return dynamic_cast<Side*>(p) == nullptr; } int c_j() { return K<g9()>::v; } struct Two1 : Sq {}; struct Two2 : Sq {}; struct Two : Two1, Two2, Side {}; constexpr int g10() { Two o; Side* p = &o; return (dynamic_cast<Sq*>(p) == nullptr) + 2 * (dynamic_cast<Two2*>(p) == &o); } int c_k() { return K<g10()>::v; }
+struct Cd : Bo { int d; constexpr Cd() : d(0) { Side* p = this; d = (dynamic_cast<Bo*>(p) != nullptr) * 10 + (dynamic_cast<Cd*>(p) == this); } }; constexpr int g11() { Cd o; return o.d; } int c_l() { return K<g11()>::v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_g());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    h = h * 31 + static_cast<unsigned>(c_i());
+    h = h * 31 + static_cast<unsigned>(c_j());
+    h = h * 31 + static_cast<unsigned>(c_k());
+    h = h * 31 + static_cast<unsigned>(c_l());
+    return static_cast<int>(h & 0x7fffffff);
+}

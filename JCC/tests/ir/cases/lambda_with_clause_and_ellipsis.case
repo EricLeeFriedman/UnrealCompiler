@@ -1,0 +1,22 @@
+// A lambda whose requires-clause is before parameters that end in "...", called alone and beside others in an object.
+template <class T> concept Any = true; template <class T> struct A {};
+int c_a() { auto l = []<class T> requires Any<T>(T&& x, ...) { return 2; }; return l(1, 'c'); } int c_b() { auto l = []<class T = A<A<int>>> requires (Any<T> && sizeof(T) < 9)(int x, ...) { return 2; }; return l(1, 'c'); }
+struct F { template <class T> requires Any<T> int operator()(T&&, ...) const { return 2; } int operator()(...) const { return 3; } }; int c_c() { F f; return f(1, 'c'); }
+template <class... T> struct Ov : T... { using T::operator()...; }; template <class... T> Ov(T...) -> Ov<T...>;
+int c_d() { Ov o{[]<class T> requires Any<T>(T&& x, ...) { return 2; }, [](...) { return 3; }}; return o(1, 'c'); } int c_e() { Ov o{[]<class T>(T&& x, ...) requires Any<T> { return 2; }, [](...) { return 3; }}; return o(1, 'c'); }
+int c_f() { Ov o{[](auto&& x, ...) requires true { return 2; }, [](...) { return 3; }}; return o(1, 'c'); } int c_g() { Ov o{[](auto&& x, ...) { return 2; }, [](...) { return 3; }}; return o(1, 'c'); }
+int c_h() { Ov o{[](auto&& x, ...) requires true { return 2; }, [](...) { return 3; }}; return o(1); } int c_i() { auto l = []<class T, int N = (3 > 2)>(T&& x, ...) { return N; }; return l(1, 'c'); } int c_j() { auto l = []<class T, class U = A<A<T>>>(T&& x, ...) { return 7; }; return l(1, 'c', 3); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_g());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    h = h * 31 + static_cast<unsigned>(c_i());
+    h = h * 31 + static_cast<unsigned>(c_j());
+    return static_cast<int>(h & 0x7fffffff);
+}

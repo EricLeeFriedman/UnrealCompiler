@@ -1,0 +1,14 @@
+template <int N> struct Num { static constexpr int value = N; };
+template <class T> struct hold { T value; constexpr T&& operator()() && { return static_cast<T&&>(value); } };
+struct pair { int&& value; };
+constexpr int take(pair p) { return p.value; }
+constexpr int through(int&& t) { return take(pair{static_cast<int&&>(t)}); }
+constexpr int held(int&& t) { return hold<int&&>{static_cast<int&&>(t)}(); }
+
+int run() {
+    constexpr int a = through(5);
+    constexpr int b = held(37);
+    Num<a> x;
+    Num<b> y;
+    return x.value + y.value;
+}

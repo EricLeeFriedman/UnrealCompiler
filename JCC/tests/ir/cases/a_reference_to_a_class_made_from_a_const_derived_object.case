@@ -1,0 +1,13 @@
+// "T&&" of an object that converts to a const object of a class derived from T: a T that a constructor of its makes.
+template <class T> struct Id { using type = T; }; template <class T> int br(typename Id<T>::type&& t) { return t.id; } struct E {}; 
+struct T0 { int id; constexpr T0(int i, E, E) : id(i) {} template <class U> requires (sizeof(U) <= 4) constexpr T0(U u) : id(1000 + (int)sizeof(U)) {} constexpr T0(const T0& o) : id(4000 + o.id) {} };
+struct T1 : T0 { int id; constexpr T1(int i, E, E) : T0(i, E{}, E{}), id(i) {} }; struct T2 : T0 { constexpr T2(int i, E, E) : T0(i, E{}, E{}) {} };
+struct S0 { int tag = 0; constexpr operator const T1() const& { return T1(12, E{}, E{}); } }; struct S1 { int tag = 0; constexpr operator const T1() const { return T1(12, E{}, E{}); } }; struct S2 { int tag = 0; constexpr operator const T2() const& { return T2(12, E{}, E{}); } };
+struct T3; struct S3 { int tag = 0; constexpr operator const T3() const&; }; struct T3 : T0 { constexpr T3(int i, E, E) : T0(i, E{}, E{}) {} }; constexpr S3::operator const T3() const& { return T3(12, E{}, E{}); }
+struct S4 { int tag; constexpr S4(E, int i) : tag(i) {} constexpr operator const T2() const& { return T2(12, E{}, E{}); } };
+int u_a(S0 s) { return br<T0>(s); } int u_b(S1 s) { return br<T0>(s); } int u_c(S2 s) { return br<T0>(s); } int u_d(S3 s) { return br<T0>(s); } int u_e(S4 s) { return br<T0>(s); } int u_f(const S0 s) { return br<T0>(s); } int c_g() { S0 s; return br<T0>(s); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_g());
+    return static_cast<int>(h & 0x7fffffff);
+}

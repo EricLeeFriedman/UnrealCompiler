@@ -1,0 +1,35 @@
+// Elements of arrays and aggregates, given a number, of classes that take their base's constructors: made by one, and their own members by their initializers.
+int count; int f(int n) { return ++count + n; }
+struct C1 { int z; C1(int n) : z(n) {} }; struct I1 : C1 { using C1::C1; int extra = f(14); }; struct I2 : C1 { using C1::C1; int extra = 5; };
+struct C5 { I1 m1; I2 m2; }; struct C6 { I1 m1 = 3; I1 m2{4}; I2 m3 = 5; }; struct C7 { I1 a[2]; };
+int take(I1 a) { return a.z * 100 + a.extra; } int cref(const I1& a) { return a.z * 100 + a.extra; } I1 back(int k) { return k; }
+int c_a() { C5 c{1, 2}; return c.m1.z * 1000 + c.m1.extra * 10 + c.m2.extra; } int c_b() { C6 c; return c.m1.extra * 100 + c.m2.extra * 10 + c.m3.extra; } int c_c() { C7 c{{5, 6}}; return c.a[0].extra * 100 + c.a[1].extra; }
+int c_d() { return take(3) + cref(4); } int c_e() { return back(5).extra; } int c_f() { I1 a = 6; return a.extra + a.z; } int c_g() { I1 a[2] = {1, 2}; return a[1].extra; } int c_h() { C5 c = {.m1 = 1, .m2 = 3}; return c.m1.extra + c.m2.extra; }
+int c_i() { bool b = count > 0; I1 a = b ? I1(3) : 4; return a.extra; } int c_j() { I1 a(1); a = 5; return a.extra; } int c_k() { I1* p = new I1[2]{3, 4}; return p[1].extra; } int c_l() { C5 c{I1(1), I2(2)}; return c.m1.extra; } int c_m() { int n = 3; C5 c{n, 2}; return c.m1.extra; }
+constexpr int fc(int n) { return n + 1; } template <int N> struct K { static constexpr int v = N; };
+struct D1 { int z; constexpr D1(int n) : z(n) {} }; struct J1 : D1 { using D1::D1; int extra = fc(14); }; struct D5 { J1 m1; int q; J1 m2; }; struct D7 { J1 a[2]; int t; };
+constexpr D5 c{1, 2, 3}; constexpr D7 d{{5, 6}, 7}; constexpr J1 e[3] = {1, 2, 3}; 
+int c_ca() { return K<c.m1.z * 100 + c.m1.extra + c.q * 1000 + c.m2.z * 10000>::v; } int c_cb() { return K<d.a[1].z * 100 + d.a[1].extra + d.t * 1000>::v; } int c_cc() { return K<e[1].extra * 10 + e[2].z>::v; }
+D5 h{4, 5, 6}; int c_cd() { return h.m2.extra; } struct Pv { int a; Pv() : a(1) {} private: int b = 2; }; struct Q { int k; J1 i = 4; int w = i.extra; }; constexpr Q q1{3, 9}; int c_ce() { return K<q1.w * 100 + q1.i.z>::v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_g());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    h = h * 31 + static_cast<unsigned>(c_i());
+    h = h * 31 + static_cast<unsigned>(c_j());
+    h = h * 31 + static_cast<unsigned>(c_k());
+    h = h * 31 + static_cast<unsigned>(c_l());
+    h = h * 31 + static_cast<unsigned>(c_m());
+    h = h * 31 + static_cast<unsigned>(c_ca());
+    h = h * 31 + static_cast<unsigned>(c_cb());
+    h = h * 31 + static_cast<unsigned>(c_cc());
+    h = h * 31 + static_cast<unsigned>(c_cd());
+    h = h * 31 + static_cast<unsigned>(c_ce());
+    return static_cast<int>(h & 0x7fffffff);
+}

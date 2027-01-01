@@ -50,7 +50,7 @@ sys.path.insert(0, str(REPO / "tools" / "bench"))
 import clang_args  # noqa: E402
 import compile_suite  # noqa: E402
 from compare_with_clang import SOURCE_DATE_EPOCH  # noqa: E402
-from full_build import BACKEND_FLAGS, is_our_compile  # noqa: E402
+from full_build import BACKEND_FLAGS, is_our_compile, section_flags  # noqa: E402
 
 WINDOWS = os.name == "nt"
 EXE = ".exe" if WINDOWS else ""
@@ -108,7 +108,8 @@ def run_full_build(a: Dict[str, Any], name: str, work: Path, jcc_frontend: str, 
     obj = Path(f"{out}.obj")
     named = Path(f"{obj}.jcc.ll")
     ll.replace(named)
-    r = subprocess.run([clang, *BACKEND_FLAGS, "-c", "-x", "ir", str(named), "-o", str(obj)], capture_output=True, text=True, errors="replace")
+    sections = section_flags(clang_args.flatten(a["CommandArguments"], a["WorkingDirectory"]))
+    r = subprocess.run([clang, *BACKEND_FLAGS, *sections, "-c", "-x", "ir", str(named), "-o", str(obj)], capture_output=True, text=True, errors="replace")
     if r.returncode != 0:
         return {"object": None, "why": "LLVM rejected the module: " + r.stderr[-300:]}
     return {"object": str(obj)}

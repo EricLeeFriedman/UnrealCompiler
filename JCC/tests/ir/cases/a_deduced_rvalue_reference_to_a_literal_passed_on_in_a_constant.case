@@ -1,0 +1,12 @@
+// A "T&&" given a literal, passed on to a function that keeps it in a member reference (boost::hana::if_).
+template <bool B> struct BC { static constexpr int value = B ? 7 : 3; };
+struct hold { bool&& value; };
+constexpr bool read(hold h) { return h.value; }
+constexpr bool inner(bool&& t) { return read(hold{static_cast<bool&&>(t)}); }
+template <class T> constexpr bool outer(T&& t) { return inner(static_cast<T&&>(t)); }
+
+int run() {
+    constexpr bool v = outer(true);
+    BC<v> x;
+    return x.value;
+}

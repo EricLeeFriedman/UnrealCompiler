@@ -1,0 +1,22 @@
+// "int b[size(a)];" of an array of the block's own, in a template and of a static one: the bound is a constant.
+struct Begin { template<class T, int N> constexpr T* operator()(T (&a)[N]) const { return a; } };
+struct End { template<class T, int N> constexpr T* operator()(T (&a)[N]) const { return a + N; } };
+inline constexpr Begin first{};
+inline constexpr End last{};
+struct Size { template<class R> constexpr long long operator()(R&& r) const { return last(static_cast<R&&>(r)) - first(static_cast<R&&>(r)); } };
+inline constexpr Size count{};
+template<class T> int f() {
+    T a[] = {1, 2, 3};
+    constexpr auto n = count(a);
+    int b[n] = {4};
+    int c[count(a) + 1] = {};
+    return static_cast<int>(sizeof(b) / sizeof(b[0]) * 100 + sizeof(c) / sizeof(c[0]) * 10) + b[0];
+}
+int g() {
+    static short a[5];
+    constexpr auto n = (a + 5) - a;
+    int b[n] = {2};
+    int c[&a[3] - &a[0]] = {1};
+    return static_cast<int>(sizeof(b) / sizeof(b[0]) * 100 + sizeof(c) / sizeof(c[0]) * 10) + b[0] + c[0];
+}
+int run() { return f<int>() * 1000 + g(); }

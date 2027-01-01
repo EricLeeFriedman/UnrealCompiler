@@ -1,0 +1,16 @@
+// "#x" of a raw string literal that spans lines: the line's end is written "\n" in the
+// string made, and a suffix can be pasted on.
+struct Text { const char* p; unsigned long long n; };
+constexpr Text operator""_text(const char* p, unsigned long long n) { return {p, n}; }
+
+#define STR(...) #__VA_ARGS__
+#define TEXT(...) #__VA_ARGS__##_text
+
+int run() {
+    const char* s = STR(R"(a
+"b")");
+    int sum = 0;
+    for (const char* c = s; *c != 0; ++c) sum = sum * 31 + *c;
+    return sum * 100 + static_cast<int>(TEXT(R"(x
+y)").n);
+}

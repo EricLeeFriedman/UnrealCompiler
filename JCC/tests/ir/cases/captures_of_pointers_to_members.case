@@ -1,0 +1,25 @@
+// A pointer to a member written in the initializer of a capture is no member named without an object where the capture is used.
+struct C { int v; int f() { return v + 1; } };
+static C g{7}; static C& rg() { return g; }
+int c_a() { return [n = rg().*(&C::v)]() { return n; }(); }
+int c_b() { auto l = [] { return rg().*(&C::v); }; return l(); }
+int c_c() { return rg().*(&C::v); }
+int c_d() { return [n = &C::v]() { return rg().*n; }(); }
+int c_e() { return [n = sizeof(&C::v)]() { return n; }(); }
+int c_f() { return [n = (&C::v)]() { return rg().*n; }(); }
+int c_h() { return [n = (&C::f)]() { return 1; }(); }
+int c_i() { return [n = (&C::v == nullptr)]() { return 1; }(); }
+int c_j() { return [&n = rg().*&C::v]() { return 1; }(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    h = h * 31 + static_cast<unsigned>(c_i());
+    h = h * 31 + static_cast<unsigned>(c_j());
+    return static_cast<int>(h & 0x7fffffff);
+}

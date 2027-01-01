@@ -1,0 +1,22 @@
+// Pointers to members as those of a derived class or a base: kept in tables known while compiling, static, null, of several bases, virtual ones and classes known later
+struct Ma { int a = 1; virtual int f() { return a; } int g(int n) const { return n + a; } }; struct Mb { int b = 2; virtual int h() { return b * 3; } int k() { return b; } }; struct Mc : Ma, Mb { int c = 4; int h() override { return c * 5; } }; struct Md : virtual Mb { int d = 6; int e() { return d; } int h() override { return d * 7; } }; struct Me : Ma, Md { int z = 8; int h() override { return z * 9; } };
+struct Mu; struct Table { const char* name; int (Mu::*f)(); int Mu::*d; }; extern const Table table[]; struct Mu : Me { int u = 10; int w() { return u; } }; const Table table[] = {{"f", &Ma::f, &Mu::u}, {"h", &Mu::h, &Ma::a}, {"e", &Md::e, nullptr}, {"w", &Mu::w, &Md::d}, {"n", nullptr, 0}}; int u_a(int i) { Mu m; int s = 0; if (table[i].f) s = (m.*table[i].f)(); if (table[i].d) s += m.*table[i].d * 100; return s; }
+int (Mc::*gc)() = &Mb::k; int (Me::*ge)() = &Md::e; int Me::*gd = &Md::d; int (Mc::*const gh)() = &Mb::h; int (Ma::*gs)() = nullptr; inline int (Mc::*gi[3])() = {&Ma::f, &Mb::h, nullptr}; int c_b() { Mc c; Me e; return (c.*gc)() + (e.*ge)() * 10 + e.*gd * 100 + (c.*gh)() * 1000 + (gs == nullptr) + (gi[2] == nullptr) * 2 + (c.*gi[1])(); }
+int c_c() { static int (Mc::*s)() = gc; static int (Me::*t)() = ge; static int Me::*d = gd; static int (Me::*n)(); Mc c; Me e; return (c.*s)() + (e.*t)() * 10 + e.*d * 100 + (n == nullptr); }
+int back(int (Mc::*p)()) { auto q = static_cast<int (Mb::*)()>(p); Mc c; Mb& b = c; return q ? (b.*q)() : -1; } int c_d() { return back(&Mc::h) * 100 + back(&Mb::k) + back(nullptr); } int backv(int (Me::*p)()) { auto q = static_cast<int (Md::*)()>(p); Me e; Md& d = e; return q ? (d.*q)() : -1; } int c_e() { return backv(&Md::e) * 100 + backv(&Md::h) + backv(nullptr); } int backd(int Me::*p) { auto q = static_cast<int Md::*>(p); Me e; Md& d = e; return q ? d.*q : -1; } int c_f() { return backd(&Md::d) * 10 + backd(nullptr); }
+template <class T, class R, class... A> struct Del { T* o; R (T::*f)(A...); R operator()(A... a) const { return (o->*f)(a...); } }; template <class U, class T, class R, class... A> Del<U, R, A...> bind(U* o, R (T::*f)(A...)) { return {o, f}; } int c_g() { Me e; Mc c; return bind(&e, &Md::e)() * 100 + bind(&c, &Mb::k)() * 10 + bind(&c, &Mb::h)(); }
+using Raw = void (Mc::*)(); int c_h() { auto r = reinterpret_cast<Raw>(&Mc::h); auto b = reinterpret_cast<int (Mc::*)()>(r); Mc c; return (c.*b)(); } int u_i(int n) { int (Mc::*p)() = n ? gc : &Ma::f; int (Mc::*q)() = n > 1 ? nullptr : p; Mc c; return q == p ? (c.*q)() : 7; } int c_j() { return &Ma::a == static_cast<int Mc::*>(&Ma::a) && gd != nullptr && ge == &Md::e; }
+constexpr int (Mc::*cp)() = &Mb::k; static_assert(cp != nullptr);   struct Hold { int (Me::*p)() = &Md::e; int Me::*d = &Ma::a; int n = 3; }; Hold hold; Hold holds[2] = {{&Md::h}, {nullptr, nullptr, 9}}; int c_l() { Me e; return (e.*hold.p)() * 1000 + e.*hold.d * 100 + (e.*holds[0].p)() + (holds[1].p == nullptr) + (holds[1].d == nullptr) * holds[1].n; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_g());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    h = h * 31 + static_cast<unsigned>(c_j());
+    h = h * 31 + static_cast<unsigned>(c_l());
+    return static_cast<int>(h & 0x7fffffff);
+}

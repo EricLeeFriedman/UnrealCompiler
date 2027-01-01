@@ -18806,6 +18806,8 @@ static bool empty_variable_named(Eval* e, u32 node, Why was, Value* out, u32 dep
     return construct(e, type_record(s, c.a, c.d), nullptr, nullptr, 0, out, depth);
 }
 
+static bool past_enum_values(Sema* s, QualType type, const Value& v);
+
 static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     if (node == 0 || depth > 256) {
@@ -19609,6 +19611,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 temp_end(temp);
                 return ok;
             }
+            if (made == TypeKind::Enum && past_enum_values(s, type, v)) return fail(e, e->env.inst != 0 ? Why::Substitution : Why::Constant);
             return move_for_void(e, operand, type, &v, depth) && cast_number(e, v, type, out);
         }
         case NodeKind::InitList: {
@@ -19847,6 +19850,37 @@ static bool enum_may_be_wide(Sema* s, u32 decl) {
     }
     *known |= kClassWordsWideAsked | (wide ? kClassWordsWide : 0);
     return wide;
+}
+
+// Whether number `v` is past the values of enumeration `type`, which has no type of its own written: 0 to the 2^M-1 that holds the
+// enumerators, or -2^M to it where one is below zero. A cast to it is no constant then, [expr.static.cast]/10, so a template argument
+// "static_cast<E>(255)" does not substitute (magic_enum asks a type's range so).
+static bool past_enum_values(Sema* s, QualType type, const Value& v) {
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    if (p->lang_c || c.kind != TypeKind::Enum || v.object != 0) return false;
+    const u32 def = enum_definition_in(s, c.a, c.d);
+    if (def == 0 || enum_type_written(s, def)) return false;
+    i64 low = 0;
+    i64 high = 0;
+    for (u32 one = p->decls.data[def].first_child; one != 0; one = p->decls.data[one].next) {
+        if (p->decls.data[one].kind != DeclKind::Enumerator) continue;
+        Why why = Why::None;
+        if (!enumerator_bits(s, one, def, c.d, &why)) return false;
+        const DeclInfo* info = info_of(s, one, c.d);
+        if ((info->facts & kFactUnsignedValue) && (info->value >> 62) != 0) return false;  // (as wide as can be)
+        const i64 value = static_cast<i64>(info->value);
+        low = min_of(low, value);
+        high = max_of(high, value);
+    }
+    const u64 magnitude = max_of(static_cast<u64>(high), low < 0 ? static_cast<u64>(-(low + 1)) : u64{0});
+    // (At least 1, as clang has it for an enumeration of nothing but 0, or of nothing.)
+    const u64 most = magnitude == 0 ? 1 : ~u64{0} >> std::countl_zero(magnitude);
+    // (The number's sign is its highest bit, of as many as it has.)
+    const u32 unused = v.width != 0 && v.width < 64 ? 64 - v.width : 0;
+    const i64 number = static_cast<i64>(v.bits << unused) >> unused;
+    const bool negative = !v.is_unsigned && number < 0;
+    return negative ? low >= 0 || static_cast<u64>(-(number + 1)) > most : v.bits > most;
 }
 
 }  // namespace

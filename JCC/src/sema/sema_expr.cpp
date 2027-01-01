@@ -38539,10 +38539,23 @@ static bool put_instance_params(Sema* s, const u32* chain, u32 depth, Arena* are
                 const QualType own = decl_type(s, params[i], chain[c]);
                 if (own != 0 && !is_unresolved(s, own)) arg.type = own;
             }
-            const u32 len = sema_print_template_argument_cxx(s, arg, !of_class || deduced_value_param(s, params[i]), printed, sizeof(printed));
-            ok = len != 0 && len < kPrintedType;
-            for (u32 k = 0; k < len && ok; ++k) ok = printed[k] != '?' && printed[k] != '`';
-            if (ok) put(Str{printed, len});
+            const bool deduced = !of_class || deduced_value_param(s, params[i]);
+            // (A pack's elements one at a time, in "<" and ">": magic_enum reads the names of 256 values from one such list, which
+            // is past what is printed at once.)
+            const bool pack = arg.kind == ArgKind::Pack;
+            const u64 first = arg.value >> 32;
+            const u32 many = pack ? static_cast<u32>(arg.value) : 1;
+            if (pack) put(str_lit("<"));
+            for (u32 element = 0; element < many && ok; ++element) {
+                TArg one = pack ? s->targs.data[first + element] : arg;
+                if (pack && one.kind == ArgKind::Type) one.type = canonical(s, one.type);
+                if (element != 0) put(str_lit(", "));
+                const u32 len = sema_print_template_argument_cxx(s, one, deduced, printed, sizeof(printed));
+                ok = len != 0 && len < kPrintedType;
+                for (u32 k = 0; k < len && ok; ++k) ok = printed[k] != '?' && printed[k] != '`';
+                if (ok) put(Str{printed, len});
+            }
+            if (pack) put(str_lit(">"));
         }
     }
     if (any) put(str_lit("]"));

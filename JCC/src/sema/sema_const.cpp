@@ -22890,12 +22890,6 @@ bool constant_object_image(Sema* s, const Value& object, u8* out, u64 size, Aren
 
 bool constant_function_address(const Sema* s, const Value& v) { return function_address_value(s, v); }
 
-u32 constant_address_of_variable(const Sema* s, const Value& pointer) {
-    if (pointer.bits != 0 || !opaque_variable_block(s, pointer.object)) return 0;
-    const u32 base = (pointer.object & ~kValuePersist) - 1;
-    return variable_block_inst(s, base) == 0 ? s->const_cells.data[base].object : 0;
-}
-
 bool constant_address_named(const Sema* s, const Value& v, u32* decl, u32* inst, QualType* closure) {
     if (function_address_value(s, v) || member_function_value(s, v)) {
         *decl = static_cast<u32>(v.bits);

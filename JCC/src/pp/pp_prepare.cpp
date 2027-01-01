@@ -227,7 +227,7 @@ void prepare_define(PpToken* tokens, Directive* directive) {
 }
 
 // Finds the file's directives and links the conditionals.
-void make_directives(PpSession* session, Arena* tables, PpFile* file) {
+void make_directives(Arena* tables, PpFile* file) {
     PpToken* tokens = file->tokens;
     u32 count = file->token_count;
 
@@ -328,7 +328,6 @@ void make_directives(PpSession* session, Arena* tables, PpFile* file) {
         i = end - 1;
     }
     // Conditionals still open at the end of the file keep next_branch 0: "no partner".
-    (void)session;
 }
 
 }  // namespace
@@ -367,7 +366,7 @@ void pp_prepare_text(PpSession* session, Arena* tables, Str text, PpFile* out) {
     *out = {};
     out->text = text;
     make_tokens(session, tables, text, out);
-    make_directives(session, tables, out);
+    make_directives(tables, out);
 }
 
 void pp_session_add_file(PpSession* session, Str absolute_path, Str text) {

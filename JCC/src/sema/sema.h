@@ -1056,7 +1056,6 @@ struct Expr {
     u16 list_strings;   // bit i set: the i-th initializer, of the first 16, is a string literal, or a list with one in it (see is_string)
     u64 list_nulls;     // bit i set: the i-th initializer of `list_elems` is the literal 0 or nullptr, whose type there is int or nullptr_t
     bool list_zero;     // its only initializer is the literal 0 of a number's type: it fits any number, so it never narrows
-    bool list_literal;  // its only initializer is an integer literal, "{1}": it fits any integer type, so it never narrows to one
     u8 list_nested;     // its only initializer is itself a list in braces: how many that one has,
                         // + 1 (255 for more); 0 if it is not that
     u8 list_lists;      // every initializer is itself a list in braces: how many the shortest has,

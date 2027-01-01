@@ -588,7 +588,8 @@ void write_sema_message(Writer* w, const SemaDiag& diag) {
         put_tail(w, second.loc, second.length, Str{}, false);
     }
     for (u32 k = 0; k < 3 && diag.asked[k] != 0; ++k) {
-        if (diag.asked[k] == diag.tok) continue;
+        // (A template that needs itself asks at one place again and again: told once.)
+        if (diag.asked[k] == diag.tok || (k > 0 && diag.asked[k] == diag.asked[k - 1])) continue;
         const Place asked = place_of(w->p, diag.asked[k]);
         put_head(w, asked.loc, Kind::Note);
         put(w, str_lit("asked for here"));
@@ -645,7 +646,15 @@ void write_sema_messages(Writer* w, Sema* s, bool errors) {
         for (; at != 0 && s->diags.data[order[at - 1]].tok > diag.tok; --at) order[at] = order[at - 1];
         order[at] = i;
     }
-    for (u32 i = 0; i < count; ++i) write_sema_message(w, s->diags.data[order[i]]);
+    for (u32 i = 0; i < count; ++i) {
+        SemaDiag told = s->diags.data[order[i]];
+        // ("The first one is here" of a third of a name is not the second, which is itself refused: the one the second names.)
+        for (u32 j = i; j-- > 0 && told.note != 0;) {
+            const SemaDiag& before = s->diags.data[order[j]];
+            if (before.code == told.code && before.tok == told.note && before.note != 0 && before.note < before.tok) told.note = before.note;
+        }
+        write_sema_message(w, told);
+    }
 }
 
 // The options with what the file's own pragmas make errors: in the whole file, not from the pragma on.

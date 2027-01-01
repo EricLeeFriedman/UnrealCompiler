@@ -11335,6 +11335,10 @@ static void note_candidates(Sema* s, u32 tok, u32 found, u32 inst, const Expr* a
                     why = static_cast<u32>(CandidateRefused::Argument) | ((k + 1) << 4);
                     break;
                 }
+                // (One argument, of a function that has no object to be const and no clause to fail: it is the argument,
+                // a list that makes nothing or a value its reference does not bind to.)
+                const bool free_of_clauses = code == DiagCode::NoMatchingConstructor ? inst == 0 : p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+                if (why == static_cast<u32>(CandidateRefused::Other) && argc == 1 && have == 1 && ft.c != 0 && free_of_clauses) why = static_cast<u32>(CandidateRefused::Argument) | (1u << 4);
             }
         } else {
             continue;
@@ -48482,6 +48486,7 @@ static void want_instantiated(Sema* s, Slice<u32> decls) {
         any = true;
         u32 inst = 0;
         const u32 member = sema_instantiated_member(s, decl, &inst);
+        s->asking_tok = d.tok;  // (What is wrong in the body was asked for by this directive.)
         if (member != 0) want_body(s, member, inst);
     }
     if (!any) return;
@@ -48489,6 +48494,7 @@ static void want_instantiated(Sema* s, Slice<u32> decls) {
     for (u32 i = 0; i < s->instantiated_here.count; ++i) {
         const Entity here = s->instantiated_here.data[i];
         if (here.decl < checks_begin(s)) continue;
+        s->asking_tok = p->decls.data[here.decl].tok;
         if (p->decls.data[here.decl].kind == DeclKind::Function) {
             u32 made = 0;
             u32 fn = specialized_template(s, here.decl, &made);

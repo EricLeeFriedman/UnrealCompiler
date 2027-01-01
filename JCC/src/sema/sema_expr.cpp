@@ -51428,6 +51428,14 @@ static u32 member_named_alone(const Sema* s, u32 node, u32 owner, u32 depth) {
         const Decl& d = p->decls.data[n.ref];
         if (d.kind == DeclKind::Field && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && p->scopes.data[d.scope].owner == owner) return node;
     }
+    // ("void f(int a = y); int y;": a default argument is read with the whole class, whose members written later are found too.)
+    if (n.kind == NodeKind::Name && n.ref == 0 && (n.extra == 0 || n.extra == n.tok) && tok_is(s, n.tok, Tok::Identifier) && !tok_is(s, n.tok - 1, Tok::ColonColon) &&
+        !tok_is(s, n.tok - 1, Tok::Period) && !tok_is(s, n.tok - 1, Tok::Arrow)) {
+        const u32 ident = p->toks.data[n.tok].ident;
+        for (u32 member = p->decls.data[owner].first_child; member != 0; member = p->decls.data[member].next) {
+            if (p->decls.data[member].kind == DeclKind::Field && p->decls.data[member].name == ident) return node;
+        }
+    }
     if (n.kind == NodeKind::DeclStmt) {
         for (u32 decl = n.ref; decl < n.extra; ++decl) {
             const Decl& v = p->decls.data[decl];
@@ -51456,13 +51464,13 @@ static void check_member_without_object(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Var) {
         // ("static constexpr int k = m;", "int S::k = m;": a static member has no object.)
         if (d.init == 0) return;
-        if (const u32 found = member_named_alone(s, d.init, owner, 0); found != 0) sema_report(s, p->nodes.data[found].tok, DiagSeverity::Error, DiagCode::MemberWithoutObject);
+        if (const u32 found = member_named_alone(s, d.init, owner, 0); found != 0) sema_report(s, p->nodes.data[found].tok, DiagSeverity::Error, DiagCode::FieldWithoutObject);
         return;
     }
     for (u32 param = d.first_child; param != 0; param = p->decls.data[param].next) {
         if (p->decls.data[param].kind != DeclKind::Param || p->decls.data[param].init == 0) continue;
         if (const u32 found = member_named_alone(s, p->decls.data[param].init, owner, 0); found != 0) {
-            sema_report(s, p->nodes.data[found].tok, DiagSeverity::Error, DiagCode::MemberWithoutObject);
+            sema_report(s, p->nodes.data[found].tok, DiagSeverity::Error, DiagCode::FieldWithoutObject);
         }
     }
     if (!declared_static(s, decl)) return;
@@ -51492,7 +51500,7 @@ static void check_member_without_object(Sema* s, u32 decl) {
         }
         if (used != 0 && kw_at(s, used) == Kw::this_) sema_report(s, used, DiagSeverity::Error, DiagCode::ThisOutsideMember);
     }
-    if (const u32 found = member_named_alone(s, d.init, owner, 0); found != 0) sema_report(s, p->nodes.data[found].tok, DiagSeverity::Error, DiagCode::MemberWithoutObject);
+    if (const u32 found = member_named_alone(s, d.init, owner, 0); found != 0) sema_report(s, p->nodes.data[found].tok, DiagSeverity::Error, DiagCode::FieldWithoutObject);
 }
 
 // "C() : b(0)" in a class template that has no base class and no member "b": nothing an instance has can be named so.

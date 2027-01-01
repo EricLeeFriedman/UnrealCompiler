@@ -457,10 +457,22 @@ Str meant_name(const Parser* p, const SemaDiag& diag, DiagCode code) {
     return cls != 0 ? near_member(p, cls, written) : Str{};
 }
 
+// kDeclPrivate or kDeclProtected, as the member named at token `tok` is declared; 0 where that is not told.
+static u8 access_of_member_at(const Parser* p, u32 tok) {
+    for (u32 i = 1; tok != 0 && i < p->decls.count; ++i) {
+        const Decl& d = p->decls.data[i];
+        const u8 access = d.reserved & kDeclAccessMask;
+        if (d.tok == tok && (access == kDeclPrivate || access == kDeclProtected)) return access;
+    }
+    return 0;
+}
+
 void put_text(Writer* w, const SemaDiag& diag) {
     const DiagCode code = static_cast<DiagCode>(diag.code);
     const PpToken& tok = w->p->toks.data[diag.tok];
     const char* named = tok.kind == Tok::Identifier ? text_with_name(code) : nullptr;
+    const u8 access = code == DiagCode::MemberNotAccessible && named != nullptr ? access_of_member_at(w->p, diag.note) : 0;
+    if (access != 0) named = access == kDeclPrivate ? "'%' is a private member and not accessible here" : "'%' is a protected member and not accessible here";
     for (const char* c = named != nullptr ? named : sema_diag_text(code); *c != 0; ++c) {
         if (named != nullptr && *c == '%') put(w, strtab_get(&w->p->pp->session->idents, StrId{tok.ident}));
         else w->text.push(*c);
@@ -784,7 +796,8 @@ void write_sema_message(Writer* w, const SemaDiag& diag) {
     if (diag.note != 0) {
         const Place second = place_of(w->p, diag.note);
         put_head(w, second.loc, Kind::Note);
-        put(w, str_from_cstr(note_text(code)));
+        const u8 hidden = code == DiagCode::MemberNotAccessible ? access_of_member_at(w->p, diag.note) : 0;
+        put(w, str_from_cstr(hidden == kDeclPrivate ? "it is declared private here" : hidden == kDeclProtected ? "it is declared protected here" : note_text(code)));
         put_tail(w, second.loc, second.length, Str{}, false);
     }
     for (u32 k = 0; k < 3 && diag.asked[k] != 0; ++k) {

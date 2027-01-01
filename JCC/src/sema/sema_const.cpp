@@ -4014,10 +4014,12 @@ static bool variable_block(const Sema* s, u32 object) {
 // a namespace or a class's static member, in no template's instance, and not one each thread has.
 static bool addressable_array_var(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
-    if (inst != 0 || decl == 0 || p->decls.data[decl].kind != DeclKind::Var || (p->decls.data[decl].flags & kDeclTemplated)) return false;
+    // (One of a block's is each instance's own.)
+    const bool block = decl != 0 && (p->decls.data[decl].flags & kDeclLocal) != 0;
+    if ((inst != 0 && !block) || decl == 0 || p->decls.data[decl].kind != DeclKind::Var || ((p->decls.data[decl].flags & kDeclTemplated) && !block)) return false;
     ScopeKind where = p->scopes.data[p->decls.data[decl].scope].kind;
     if (p->decls.data[decl].flags & kDeclLocal) {
-        if (s->local_addresses == 0 || (where != ScopeKind::Block && where != ScopeKind::Function) || has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_)) return false;
+        if (s->local_addresses == 0 || (where != ScopeKind::Block && where != ScopeKind::Function) || has_specifier(s, decl, Kw::extern_)) return false;
     } else if (where != ScopeKind::Namespace && where != ScopeKind::Class) {
         return false;
     }
@@ -4155,7 +4157,7 @@ static bool opaque_array_name(Eval* e, u32 node, Value* out, QualType* whole) {
 // The same of variable `decl`, in instance `inst` of its class.
 static bool opaque_array(Sema* s, u32 decl, u32 inst, Value* out, QualType* whole) {
     if (!addressable_array_var(s, decl, inst)) return false;
-    QualType type = decl_type(s, decl, 0);
+    QualType type = decl_type(s, decl, inst);
     if (type == 0 || is_unresolved(s, type)) return false;
     const Type c = canonical_type(s, type);
     if (c.kind != TypeKind::Array || (c.flags & kTypeIncomplete) || is_unresolved(s, c.a)) return false;
@@ -4166,7 +4168,7 @@ static bool opaque_array(Sema* s, u32 decl, u32 inst, Value* out, QualType* whol
         if (has_specifier(s, decl, Kw::constexpr_) || decl_value_any(s, decl, inst, &held, &why) || why != Why::Constant) return false;
     }
     // (One whose elements the evaluator holds has a block of them: not this.)
-    u32 at = persist_variable_block(s, decl, canonical(s, type) & ~kQualMask, nullptr, 0);
+    u32 at = persist_variable_block(s, decl, canonical(s, type) & ~kQualMask, nullptr, 0, inst);
     if (at == 0 || !opaque_variable_block(s, at)) return false;
     *out = make_value(0, 64, true);
     out->object = at;

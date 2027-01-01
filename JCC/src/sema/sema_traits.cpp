@@ -8811,14 +8811,7 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             const Type from = canonical_type(s, object);
             // (A value of a type that is no class has no qualifiers of its own, [expr.type]/2: "const int&&" binds to a "volatile int" given.)
             const bool plain_value = !glvalue && from.kind != TypeKind::Record && from.kind != TypeKind::Array;
-            // (clang keeps them where the reference is to the same type: an "int&&" is not made from a "const int" there.)
-            const QualType source_quals = canonical(s, types[1]);
-            const bool same_value = plain_value && (source_quals & ~kQualMask) == (canonical(s, c0.a) & ~kQualMask);
-            if (same_value && (source_quals & kQualMask & ~canonical(s, c0.a)) != 0) {
-                result = Answer::No;
-                break;
-            }
-            const QualType given = plain_value ? source_quals & ~kQualMask : types[1];
+            const QualType given = plain_value ? canonical(s, types[1]) & ~kQualMask : types[1];
             Answer made = converts(s, given, types[0], why);
             const bool constructs = trait != Trait::ReferenceConvertsFromTemporary;
             // (clang's older __reference_binds_to_temporary: whether the value is converted to another first, not where it is a prvalue itself.)

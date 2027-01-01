@@ -22054,15 +22054,9 @@ static bool member_function_arg(Sema* s, u32 decl, u32 inst, TArg* out) {
     u32 owner_instance = owner_inst(s, decl, inst, &outside);
     if (outside) return false;
     bool unknown = false;
-    bool is_virtual = (function_facts(s, decl, owner_instance, &unknown) & kFactVirtual) != 0;
+    // (A virtual one's is the address of the function that calls what the object's table has at its slot, wherever that table is.)
+    function_facts(s, decl, owner_instance, &unknown);
     if (unknown) return false;
-    if (is_virtual) {
-        // (A virtual one: the address of the function that calls what the object's table
-        // has at its slot, a slot of the class's first table.)
-        u64 table = 0;
-        u32 slot = 0;
-        if (!sema_vtable_place(s, member_declaration(s, decl, owner_instance), owner_instance, &table, &slot) || table != 0) return false;
-    }
     QualType type = decl_type(s, decl, inst);
     if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return false;
     QualType cls = type_record(s, tag_key(s, owner), owner_instance);

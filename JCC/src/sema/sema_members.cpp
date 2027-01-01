@@ -825,12 +825,12 @@ static bool is_bare_template_name(Sema* s, u32 t, u32 scope, bool qualifier = fa
         if (in == 0) break;
     }
     if (named == 0 || p->decls.data[named].name != word.ident) return false;
+    // (A friend's declaration is not seen by name: one before it may be.)
+    while (named != 0 && p->decls.data[named].tok >= 2 && kw_at(s, p->decls.data[named].tok - 2) == Kw::friend_) named = p->decls.data[named].prev_named;
+    if (named == 0) return false;
     const DeclKind kind = p->decls.data[named].kind;
     // (An alias template is no more a type than a class template is.)
     if (kind != DeclKind::ClassTemplate && (qualifier || kind != DeclKind::AliasTemplate)) return false;
-    // (A friend's declaration is not seen by name.)
-    const u32 declared = p->decls.data[named].tok;
-    if (declared >= 2 && kw_at(s, declared - 2) == Kw::friend_) return false;
     if (t > 0 && (tok_is(s, t - 1, Tok::Tilde) || tok_is(s, t - 1, Tok::Period) || tok_is(s, t - 1, Tok::Arrow) || kw_at(s, t - 1) == Kw::template_)) return false;
     for (; scope != 0; scope = p->scopes.data[scope].parent) {
         // (In a class template its own name stands for it, and names of a dependent base may be found.)

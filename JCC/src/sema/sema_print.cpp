@@ -523,6 +523,7 @@ bool put_debug_value(Sema* s, Buf* out, const TArg& arg, const Type& type) {
 // A template argument that is a value, as clang's TemplateArgument::print writes it.
 void put_value(Sema* s, Buf* out, const TArg& arg, u8 brief) {
     const Parser* p = s->p;
+    const bool cxx = brief == 2 || brief == kPrintTagged;
     const Type c = arg.type != 0 ? canonical_type(s, arg.type) : Type{};
     if (brief == kPrintDebug && put_debug_value(s, out, arg, c)) return;
     if (arg.reserved == kArgFunction) {
@@ -536,8 +537,8 @@ void put_value(Sema* s, Buf* out, const TArg& arg, u8 brief) {
             return;
         }
     }
-    if (arg.reserved == kArgMember && brief == 2 && put_data_member(s, out, arg, c, 2)) return;
-    if (arg.reserved == kArgSubobject && brief == 2) {
+    if (arg.reserved == kArgMember && cxx && put_data_member(s, out, arg, c, brief)) return;
+    if (arg.reserved == kArgSubobject && cxx) {
         // "&om.x", "&arr[1]" for a pointer's, without the "&" for a reference's. (Not the place past an object.)
         const u32 head = static_cast<u32>(arg.value);
         const u32 count = s->targs.data[head].reserved2;
@@ -570,11 +571,12 @@ void put_value(Sema* s, Buf* out, const TArg& arg, u8 brief) {
             return;
         }
     }
-    if (brief == 2 && arg.reserved == 0 && (c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer || (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr))) {
+    if (cxx && arg.reserved == 0 &&
+        (c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer || (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr))) {
         put(out, "nullptr");
         return;
     }
-    if (brief == 2 && (arg.reserved == kArgObject || arg.reserved == kArgParamObject) && c.kind == TypeKind::Record) {
+    if (cxx && (arg.reserved == kArgObject || arg.reserved == kArgParamObject) && c.kind == TypeKind::Record) {
         // ("K{1, 2}"; "?" for one not followed, which no name is then composed with.)
         u32 length = 0;
         const Value* slots = constant_object_slots(s, static_cast<u32>(arg.value), &length);
@@ -583,7 +585,7 @@ void put_value(Sema* s, Buf* out, const TArg& arg, u8 brief) {
         if (slots == nullptr || !put_object_slots(s, out, arg.type, slots, length, &at, 0)) put(out, "?");
         return;
     }
-    if (arg.reserved == kArgFloating && brief == 2) {
+    if (arg.reserved == kArgFloating && cxx) {
         // (As "%e" writes it: "2.500000e+00".)
         double value = 0;
         std::memcpy(&value, &arg.value, sizeof(value));
@@ -608,7 +610,7 @@ void put_value(Sema* s, Buf* out, const TArg& arg, u8 brief) {
         if (single) put(out, "F");
         return;
     }
-    if (brief == 2 && arg.reserved == 0 && c.kind == TypeKind::Builtin) {
+    if (cxx && arg.reserved == 0 && c.kind == TypeKind::Builtin) {
         const char* prefix = c.builtin == Builtin::WChar    ? "L"
                              : c.builtin == Builtin::Char8  ? "u8"
                              : c.builtin == Builtin::Char16 ? "u"
@@ -649,12 +651,12 @@ void put_value(Sema* s, Buf* out, const TArg& arg, u8 brief) {
             return;
         }
         // No enumerator has the value: clang prints it as a number cast to the type.
-        if (brief == 2) {
+        if (cxx) {
             put(out, "(");
             put_type(s, out, arg.type, Str{}, brief);
             put(out, ")");
         }
-        if (brief == 2 && static_cast<i64>(arg.value) < 0) {
+        if (cxx && static_cast<i64>(arg.value) < 0) {
             put(out, "-");
             put_u64(out, 0 - arg.value);
         } else {
@@ -729,6 +731,8 @@ void put_arg(Sema* s, Buf* out, const TArg& arg, u8 brief, bool* first) {
     }
 }
 
+static u32 put_number_words(Sema* s, Buf* out, u32 first, u32 end);
+
 // An expression as clang prints it back: the tokens, with spaces around binary operators, a
 // class or enum in a qualifier with its keyword, and template parameters as their arguments.
 void put_expression(Sema* s, Buf* out, u32 first, u32 end, u32 inst) {
@@ -775,6 +779,11 @@ void put_expression(Sema* s, Buf* out, u32 first, u32 end, u32 inst) {
                 put(out, keyword);
                 put(out, " ");
             }
+        }
+        if (const u32 after = s->printing_cxx ? put_number_words(s, out, t, end) : t; after != t) {  // ("(unsigned char)200")
+            t = after - 1;
+            operand = false;
+            continue;
         }
         put_written(s, out, t, t + 1, inst, 1);
         operand = tok.kind == Tok::Identifier || tok.kind == Tok::Number || tok.kind == Tok::RParen || tok.kind == Tok::RSquare ||
@@ -824,15 +833,15 @@ void put_written_args(Sema* s, Buf* out, u32 spec, u32 parent) {
 
 // A value or a type of a template argument as clang writes it in "__PRETTY_FUNCTION__": an integer of another type than int with
 // its suffix or cast ("7U", "-9LL", "(short)3", "u8'a'"), a null pointer "nullptr". False if it would not be read back right.
-static bool put_pretty_argument(Sema* s, Buf* out, const TArg& arg) {
+static bool put_pretty_argument(Sema* s, Buf* out, const TArg& arg, u8 brief = 2) {
     bool first = true;
     if (arg.kind != ArgKind::Value || arg.type == 0 || arg.reserved == kArgFunction || arg.reserved == kArgVariable || arg.reserved == kArgMember || arg.reserved == kArgObject || arg.reserved == kArgParamObject || arg.reserved == kArgSubobject) {
-        put_arg(s, out, arg, 2, &first);
+        put_arg(s, out, arg, brief, &first);
         return true;
     }
     const Type c = canonical_type(s, arg.type);
     if (c.kind == TypeKind::Enum) {
-        put_value(s, out, arg, 2);
+        put_value(s, out, arg, brief);
         return true;
     }
     if (arg.reserved == 0 && (c.kind == TypeKind::Pointer || c.kind == TypeKind::MemberPointer || (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr))) {
@@ -855,24 +864,24 @@ static bool put_pretty_argument(Sema* s, Buf* out, const TArg& arg) {
         default: break;
     }
     if (cast != nullptr) put(out, cast);
-    put_value(s, out, arg, 2);
+    put_value(s, out, arg, brief);
     if (suffix != nullptr) put(out, suffix);
     return true;
 }
 
 // The argument of a parameter of a deduced type, or each of its pack's.
-static void put_typed_arg(Sema* s, Buf* out, const TArg& arg, bool* first) {
+static void put_typed_arg(Sema* s, Buf* out, const TArg& arg, u8 brief, bool* first) {
     if (arg.kind == ArgKind::Pack) {
-        for (u32 i = 0; i < pack_count(arg); ++i) put_typed_arg(s, out, s->targs.data[pack_first(arg) + i], first);
+        for (u32 i = 0; i < pack_count(arg); ++i) put_typed_arg(s, out, s->targs.data[pack_first(arg) + i], brief, first);
         return;
     }
     if (!*first) put(out, ", ");
     *first = false;
     const u32 from = out->len;
-    if (!put_pretty_argument(s, out, arg)) {
+    if (!put_pretty_argument(s, out, arg, brief)) {
         out->len = from;
         bool alone = true;
-        put_arg(s, out, arg, 2, &alone);
+        put_arg(s, out, arg, brief, &alone);
     }
 }
 
@@ -911,13 +920,13 @@ void put_args(Sema* s, Buf* out, u32 inst, u8 brief, bool own_name) {
     put(out, "<");
     bool first = true;
     u32 params[32];  // plain-data-ok: template_params fills `count`
-    const u32 count = brief == 2 ? template_params(s, in.tmpl, params, 32) : 0;
+    const u32 count = brief == 2 || brief == kPrintTagged ? template_params(s, in.tmpl, params, 32) : 0;
     const bool naming = s->printing_function_class;
     s->printing_function_class = false;  // (not the arguments' own classes)
     for (u32 i = 0; i < shown; ++i) {
         const TArg& arg = s->targs.data[in.first_arg + i];
         if (i < count && deduced_value_param(s, params[i])) {
-            put_typed_arg(s, out, arg, &first);
+            put_typed_arg(s, out, arg, brief, &first);
         } else {
             put_arg(s, out, arg, brief, &first);
         }
@@ -970,6 +979,62 @@ const char* qualifier_keyword(Sema* s, u32 tok, u32 end) {
     return nullptr;
 }
 
+// The integer at `tok` as clang prints one back: "0x10ull" as "16ULL". False where it is none.
+static bool put_integer(Sema* s, Buf* out, u32 tok) {
+    Value v = {};
+    if (tok_at(s, tok).kind != Tok::Number || (tok_at(s, tok).flags & kTokHasUdSuffix) || !eval_number(s, tok, &v)) return false;
+    const QualType type = number_type(s, tok).type;
+    if (type == 0) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin)) return false;
+    TArg arg = {};
+    arg.kind = ArgKind::Value;
+    arg.type = type;
+    arg.value = v.bits;
+    return put_pretty_argument(s, out, arg);
+}
+
+// The words of a number's type from `first`, "unsigned", "long int" or "__int64", as clang names that type: "unsigned int",
+// "long", "long long". The token after them; `first` where it is no such word.
+static u32 put_number_words(Sema* s, Buf* out, u32 first, u32 end) {
+    u32 longs = 0;
+    bool is_short = false;
+    bool is_signed = false;
+    bool is_unsigned = false;
+    bool is_char = false;
+    bool is_double = false;
+    u32 t = first;
+    for (; t < end; ++t) {
+        const Kw k = kw_at(s, t);
+        if (k == Kw::long_)
+            ++longs;
+        else if (k == Kw::int64)
+            longs += 2;
+        else if (k == Kw::short_ || k == Kw::int16)
+            is_short = true;
+        else if (k == Kw::char_ || k == Kw::int8)
+            is_char = true;
+        else if (k == Kw::unsigned_)
+            is_unsigned = true;
+        else if (k == Kw::signed_)
+            is_signed = true;
+        else if (k == Kw::double_)
+            is_double = true;
+        else if (k != Kw::int_ && k != Kw::int32)
+            break;
+    }
+    if (t == first) return t;
+    if (is_unsigned) put(out, "unsigned ");
+    if (is_signed && is_char) put(out, "signed ");
+    put(out, is_double    ? (longs != 0 ? "long double" : "double")
+             : is_char    ? "char"
+             : is_short   ? "short"
+             : longs == 1 ? "long"
+             : longs != 0 ? "long long"
+                          : "int");
+    return t;
+}
+
 // The tokens of a type as written, as clang prints them: ", " between template arguments,
 // "> >" for nested lists, a class in a qualifier with its keyword ("N::struct A::B"), and a
 // template parameter as the argument it stands for in `inst`.
@@ -977,6 +1042,17 @@ void put_written(Sema* s, Buf* out, u32 first, u32 end, u32 inst, u32 depth) {
     bool space = false;
     for (u32 t = first; t < end;) {
         const PpToken& tok = tok_at(s, t);
+        if (s->printing_cxx && tok.reserved != 0) {
+            const u32 from = out->len;
+            if (space || (t > first && tok_is(s, t - 1, Tok::RParen))) put(out, " ");
+            const u32 after = put_number_words(s, out, t, end);
+            if (after != t) {
+                t = after;
+                space = true;
+                continue;
+            }
+            out->len = from;
+        }
         if (tok.kind == Tok::Identifier && tok.reserved == 0) {
             u32 decl = s->p->tok_ref.data[t];
             if (decl != 0 && inst != 0 && is_template_param(s->p->decls.data[decl].kind)) {
@@ -1061,7 +1137,7 @@ void put_written(Sema* s, Buf* out, u32 first, u32 end, u32 inst, u32 depth) {
                     out->data[start] = ' ';
                     ++out->len;
                 }
-                put(out, out->len > 0 && out->data[out->len - 1] == '>' ? " >" : ">");
+                put(out, !s->printing_cxx && out->len > 0 && out->data[out->len - 1] == '>' ? " >" : ">");
                 t = after;
                 space = false;
                 continue;
@@ -1075,10 +1151,21 @@ void put_written(Sema* s, Buf* out, u32 first, u32 end, u32 inst, u32 depth) {
         }
         bool word = tok.kind == Tok::Identifier || tok.kind == Tok::Number;
         if (space && word) put(out, " ");
-        if (tok.kind == Tok::Star || tok.kind == Tok::Amp || tok.kind == Tok::AmpAmp) put(out, " ");
+        const Tok before = t > first ? tok_at(s, t - 1).kind : Tok::None;
+        if (s->printing_cxx) {
+            // ("int (S::*)(char) const": a space before the parentheses, and none within them or in "S::*".)
+            const bool in_type = tok.kind == Tok::LParen && before != Tok::None && before != Tok::RParen && before != Tok::Star &&
+                                 kw_at(s, t - 1) != Kw::decltype_ && kw_at(s, t - 1) != Kw::sizeof_ && kw_at(s, t - 1) != Kw::noexcept_;
+            const bool op = tok.kind == Tok::Star || tok.kind == Tok::Amp || tok.kind == Tok::AmpAmp;
+            if (in_type || (op && before != Tok::None && before != Tok::ColonColon && before != Tok::LParen && before != Tok::Star) ||
+                (word && (before == Tok::RParen || before == Tok::Greater)))
+                put(out, " ");
+        } else if (tok.kind == Tok::Star || tok.kind == Tok::Amp || tok.kind == Tok::AmpAmp) {
+            put(out, " ");
+        }
         if (kw_of(tok) == Kw::bool_) {
-            put(out, "_Bool");  // a type's name here, which clang's layout dump spells the C way
-        } else {
+            put(out, s->printing_cxx ? "bool" : "_Bool");  // a type's name here, which clang's layout dump spells the C way
+        } else if (!s->printing_cxx || !put_integer(s, out, t)) {
             Temp temp = temp_begin(&s->scratch);
             put(out, pp_spelling(s->p->pp, &s->scratch, tok));
             temp_end(temp);

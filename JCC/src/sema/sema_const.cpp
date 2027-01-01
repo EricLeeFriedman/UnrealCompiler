@@ -982,6 +982,8 @@ bool is_true(const Sema* s, Value v) {
     return is_floating(s, v) ? as_double(v) != 0 : v.bits != 0;
 }
 
+}  // namespace
+
 // An integer literal: its value and type (int, long long or their unsigned forms; long is
 // 32 bits here, as int is).
 bool eval_number(Sema* s, u32 tok, Value* out) {
@@ -1081,6 +1083,8 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
     if (longs == 1 && !wide) out->type = type_builtin(s, is_unsigned ? Builtin::ULong : Builtin::Long);  // (32 bits, but no int)
     return true;
 }
+
+namespace {
 
 // One character of a character literal's text at text[i], escapes read: its value, with i at its
 // last byte. False where it cannot be read.

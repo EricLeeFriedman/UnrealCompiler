@@ -1536,6 +1536,8 @@ Builtin common_type(Builtin a, Builtin b) {
 
 // ---- literals -------------------------------------------------------------------------------
 
+}  // namespace
+
 Expr number_type(Sema* s, u32 tok) {
     Temp temp = temp_begin(&s->scratch);
     Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok));
@@ -1699,6 +1701,8 @@ Expr number_type(Sema* s, u32 tok) {
     temp_end(temp);
     return result;
 }
+
+namespace {
 
 static bool hex_digit(char c) { return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F'); }
 
@@ -1921,9 +1925,11 @@ static Str allocation_function_name(u32 name) {
     return Str{};
 }
 
+}  // namespace
+
 // The name of function `fn` alone, as "__func__" is: its identifier, or its class's for a constructor
 // (with "~" for a destructor); empty for the other names.
-static Str own_function_name(Sema* s, u32 function, Arena* arena, u32 inst = 0) {
+Str own_function_name(Sema* s, u32 function, Arena* arena, u32 inst) {
     const Parser* p = s->p;
     const Decl& fn = p->decls.data[function];
     if (fn.kind != DeclKind::Function) return Str{};
@@ -1968,6 +1974,8 @@ static Str own_function_name(Sema* s, u32 function, Arena* arena, u32 inst = 0) 
     std::memcpy(arena_push(arena, name.len, 1), name.data, name.len);
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }
+
+namespace {
 
 // "__FUNCTION__" (qualified) or "__func__" in a member of a class template's instance.
 static Str instance_member_name(Typer* t, bool qualified, u32 owner, u32 owner_inst, Str prefix, Arena* arena) {
@@ -38159,8 +38167,9 @@ static bool put_around_parameters(Sema* s, u32 fn, u32 inst, FunctionText style,
     return true;
 }
 
-// The lambdas inside function scope `around` that token `tok` is written in, each "(anonymous class)::operator()(int)::".
-static bool put_lambdas_around(Sema* s, u32 around, u32 tok, Arena* arena) {
+// The lambdas inside function scope `around` that token `tok` is written in, each "(anonymous class)::operator()(int)::". `inst`: of the
+// template, or of the generic lambda for one call's types.
+static bool put_lambdas_around(Sema* s, u32 around, u32 tok, u32 inst, FunctionText style, Arena* arena) {
     const Parser* p = s->p;
     u32 written_in[8] = {};
     u32 lambdas = 0;
@@ -38182,8 +38191,19 @@ static bool put_lambdas_around(Sema* s, u32 around, u32 tok, Arena* arena) {
         u32 count = 0;
         for (u32 param = ln.ref; param != 0 && count < ln.op; param = p->decls.data[param].next, ++count) {
             if (count != 0) put_text(arena, str_lit(", "));
-            const QualType typed = decl_type(s, param, 0);
-            if (typed == 0 || is_unresolved(s, typed) || !put_local_type(s, typed, false, false, arena)) return false;
+            QualType typed = decl_type(s, param, inst);
+            TArg called = {};
+            if (inst != 0 && find_binding(s, inst, param, &called) && called.kind == ArgKind::Type)
+                typed = called.type;  // ("auto x" as it is in this call)
+            bool tagged = false;
+            if (inst != 0 && style == FunctionText::Name) {
+                const QualType written = decl_type_written(s, param);
+                Type w = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
+                while (w.kind == TypeKind::Pointer || w.kind == TypeKind::LValueRef || w.kind == TypeKind::RValueRef) w = type_of(s, w.a);
+                tagged = called.kind == ArgKind::Type || w.kind == TypeKind::Param;
+            }
+            if (typed == 0 || is_unresolved(s, typed) || !put_local_type(s, inst != 0 ? canonical(s, typed) : typed, false, tagged, arena))
+                return false;
         }
         put_text(arena, str_lit(")::"));
     }
@@ -38212,7 +38232,7 @@ static bool put_local_scopes(Sema* s, u32 fn, u32 inst, FunctionText style, Aren
         if (d.kind == DeclKind::Function) {
             if (i == 0 || !put_function_name(s, chain[i], inst, arena) || !put_around_parameters(s, chain[i], inst, style, arena)) return false;
             put_text(arena, str_lit("::"));
-            if (!put_lambdas_around(s, d.tok, p->decls.data[chain[i - 1]].tok, arena)) return false;
+            if (!put_lambdas_around(s, d.tok, p->decls.data[chain[i - 1]].tok, inst, style, arena)) return false;
             continue;
         }
         if (d.kind == DeclKind::Namespace) {
@@ -38418,13 +38438,6 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
             // (By its own names still, "I *" of "I a[]".)
             return canonical(s, one & ~u32{kQualConst}) == plain ? one & ~u32{kQualConst} : plain;
         }
-        char as_one[kPrintedType];  // plain-data-ok: filled up to `len`
-        const u32 len = sema_print_type_cxx(s, one, as_one, sizeof(as_one));
-        // (A function type in a template's arguments prints without clang's space, "TFunction<void(int)>".)
-        for (u32 c = 1; c < len && c < kPrintedType; ++c) {
-            const char before = as_one[c - 1];
-            if (as_one[c] == '(' && (before == '>' || before == '_' || (before >= 'a' && before <= 'z') || (before >= 'A' && before <= 'Z') || (before >= '0' && before <= '9'))) return plain;
-        }
         return one;
     };
     const Why result_why = !structor && is_unresolved(s, ft.a) ? unresolved_why(s, ft.a) : Why::None;
@@ -38499,7 +38512,7 @@ static Str plain_pretty_function_text(Sema* s, u32 fn, bool signature, Arena* ar
             put(ident_text(s, scope.name));
             put_parameters(chain[i]);
             put(str_lit("::"));
-            if (!put_lambdas_around(s, scope.tok, p->decls.data[chain[i - 1]].tok, arena)) return Str{};
+            if (!put_lambdas_around(s, scope.tok, p->decls.data[chain[i - 1]].tok, 0, FunctionText::Pretty, arena)) return Str{};
             continue;
         }
         put(scope.name == 0 || scope.name == kNameAnonNamespace ? str_lit("(anonymous namespace)") : ident_text(s, scope.name));
@@ -38935,7 +38948,11 @@ Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena, bool signature
             std::memcpy(after, result.data + inside, after_len);
             arena_reset_to(arena, from + inside);
         } else if (result.len == 8 && std::memcmp(result.data, "decltype", 8) == 0) {
-            put(str_lit("(auto) "));
+            // (Clang has "<dependent type>" for "decltype(t.f())".)
+            const Type written = type_of(s, ft.a);
+            const bool deduced = written.kind != TypeKind::Unresolved || kw_at(s, written.b) != Kw::decltype_ || kw_at(s, written.b + 2) == Kw::auto_;
+            if (!deduced) arena_reset_to(arena, from);
+            put(deduced ? str_lit("(auto) ") : str_lit("<dependent type> "));
         } else if (result.len != 0 && result.data[result.len - 1] != '*' && result.data[result.len - 1] != '&') {
             put(str_lit(" "));
         }

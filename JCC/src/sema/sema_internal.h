@@ -672,6 +672,8 @@ bool number_expression(Sema* s, u32 node);
 // The same where a number is wanted, an array's bound or a bit-field's width: of an object of a class, what its conversion
 // function that is not explicit gives.
 bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+bool eval_number(Sema* s, u32 tok, Value* out);  // the number token `tok` alone
+Expr number_type(Sema* s, u32 tok);              // and its type
 // The same of a condition, "if constexpr (c)" or "noexcept(c)": a bool, of an object by its explicit conversion function too.
 bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why);
 // Whether one of the arguments written from the "<" at `less` certainly cannot be formed in env.
@@ -1236,6 +1238,8 @@ u32 operator_name_at(Sema* s, u32 tok);
 // "__FUNCTION__", "__func__" or "L__FUNCTION__", token `tok` of the literal at `node`: the name it is, on `arena`; empty if
 // it has no type here.
 Str body_function_name(Typer* t, u32 node, u32 tok, Arena* arena);
+// The name of function `fn` alone, as "__func__" is: "f", "S", "~S", "operator int"; empty for a name that is none of these.
+Str own_function_name(Sema* s, u32 function, Arena* arena, u32 inst = 0);
 // "__PRETTY_FUNCTION__" in function `fn` of instance `inst`, as clang spells it, or "__FUNCSIG__" (`signature`); empty where
 // not followed.
 Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena, bool signature = false);

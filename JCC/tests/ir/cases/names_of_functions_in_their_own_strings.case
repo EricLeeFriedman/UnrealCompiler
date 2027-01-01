@@ -1,0 +1,56 @@
+// __FUNCSIG__, __PRETTY_FUNCTION__, __FUNCTION__ and __builtin_FUNCTION where types, numbers and enumerators are written in many ways.
+template <class T> using Id = T;
+template <class T> struct Box { T v; };
+template <class T, int N = 3> struct Arr { template <class U> struct In {}; };
+template <template <class> class C> struct Tpl {};
+template <auto V> struct Val {};
+struct Plain { int m; };
+enum class New : unsigned char { n0 };
+int bad = 0;
+void is(int at, const char* said, const char* due) {
+    for (; *said != 0 && *said == *due; ++said) ++due;
+    if (*said != *due) bad = at;
+}
+const char* caller(const char* s = __builtin_FUNCTION()) { return s; }
+struct O {
+    int operator()(int) const { is(1, caller(), "operator()"); return 1; }
+    O& operator+=(int) { is(2, caller(), "operator+="); return *this; }
+    operator const char*() { is(3, caller(), "operator const char *"); return nullptr; }
+};
+template <class T, class U> auto depends(T t, U) -> decltype(t) {
+    is(4, __FUNCSIG__, "<dependent type> __cdecl depends(T, U) [T = int, U = char]");
+    return t;
+}
+Id<Arr<Tpl<Box>>*>* one(const Id<unsigned Plain::*>*, Box<__int64>* = nullptr) {
+    is(5, __PRETTY_FUNCTION__, "Id<Arr<Tpl<Box>> *> *one(const Id<unsigned int Plain::*> *, Box<long long> *)");
+    return nullptr;
+}
+void two(Id<Box<bool> (Plain::*)(char) const>*, Arr<short, 0x10>::In<Val<7u>>*) {
+    is(6, __FUNCSIG__, "void __cdecl two(Id<Box<bool> (Plain::*)(char) const> *, Arr<short, 16>::In<Val<7U>> *)");
+}
+template <class T> struct M {
+    static void s() { is(7, __FUNCTION__, "static M<struct Val<(enum New)9>>::s"); }
+};
+template <class T> void around() {
+    auto l = [](auto x) {
+        struct In {
+            void f() { is(8, __FUNCSIG__, "void __cdecl around()::(anonymous class)::operator()(int)::In::f(void)"); }
+            void g() { is(9, __FUNCTION__, "around()::(anonymous class)::operator()(int)::In::g"); }
+        };
+        In().f();
+        In().g();
+    };
+    l(T());
+}
+int run() {
+    O o;
+    o(1);
+    o += 1;
+    (void)static_cast<const char*>(o);
+    depends(1, 'c');
+    one(nullptr);
+    two(nullptr, nullptr);
+    M<Val<New(9)>>::s();
+    around<int>();
+    return bad;
+}

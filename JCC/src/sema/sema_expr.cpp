@@ -35688,6 +35688,21 @@ static Str annotate_construction(Sema* s, Typer* t, u32 node, bool quiet, Arena*
 
 // An argument that "..." takes and that has no type of its own: a list in braces, or the name of an
 // overloaded function ([expr.call], [over.over]).
+// An object of a class that is copied, moved or destroyed by code of its own cannot be given to "...": clang-cl says so, and what is
+// called would get the object's bytes.
+static void report_class_for_ellipsis(Typer* t, u32 arg) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[arg];
+    if (p->lang_c || s->unevaluated != 0 || t->judging || t->in_template || n.kind == NodeKind::InitList || n.kind == NodeKind::Pack) return;
+    if (s->options.warnings.words[2] & kThirdNonPodVarargsOff) return;
+    const Expr given = type_expr(t, arg, 0);
+    if (given.type == 0 || is_unresolved(s, given.type)) return;
+    if (canonical_type(s, given.type).kind != TypeKind::Record || never_defined_class(s, given.type) || !copied_or_ended_by_code(s, given.type)) return;
+    if (may_be_unevaluated(s, n.tok)) return;  // (in "sizeof", or a branch that may be discarded)
+    sema_report_types(s, n.tok, DiagCode::ClassForEllipsis, given.type, 0);
+}
+
 static void report_argument_for_ellipsis(Sema* s, u32 call, u32 arg) {
     const Parser* p = s->p;
     if (p->lang_c) return;
@@ -35808,6 +35823,7 @@ static Str annotate_call(Sema* s, Typer* t, u32 node, bool quiet, Arena* scratch
     u32 argc = 0;
     for (u32 arg = p->nodes.data[p->nodes.data[node].first].next; arg != 0; arg = p->nodes.data[arg].next) {
         if (argc >= ft.c && (ft.flags & kTypeVariadic) && t->body_inst == 0) report_argument_for_ellipsis(s, node, arg);
+        if (argc >= ft.c && (ft.flags & kTypeVariadic) && typed_for_code(t)) report_class_for_ellipsis(t, arg);
         if (argc < ft.c && (t->body_inst == 0 || typed_for_code(t)) && p->nodes.data[arg].kind == NodeKind::InitList) report_narrowing_argument(t, p->nodes.data[p->nodes.data[node].first].next, arg, s->type_lists.data[ft.b + argc]);
         ++argc;
     }

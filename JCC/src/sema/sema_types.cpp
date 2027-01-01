@@ -1277,6 +1277,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ResultNotDeducedYet: return "this function's 'auto' result is used before a definition that says what it is";
         case DiagCode::AmbiguousCall: return "more than one function of this name fits these arguments equally well";
         case DiagCode::StaticFunctionInBlock: return "a function declared in a block cannot be static";
+        case DiagCode::ClassForEllipsis: return "an object of a class with its own copy constructor or destructor cannot be given to \"...\"";
         case DiagCode::NoMatchingConstructor: return "no constructor of this class can take these arguments";
         case DiagCode::MemberOfNonClass: return "a member is named of something that is not a class, or through the wrong one of '.' and '->'";
         case DiagCode::NotDeletable: return "what is deleted is not a pointer";

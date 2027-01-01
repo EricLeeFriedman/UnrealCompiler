@@ -1033,6 +1033,7 @@ enum class DiagCode : u16 {
     ArrayTooLarge,
     CStorageAtFileScope,
     CAtomicType,
+    ClassForEllipsis,  // "printf(s)" of a class with its own copy constructor or destructor
     Count,
 };
 struct SemaDiag {

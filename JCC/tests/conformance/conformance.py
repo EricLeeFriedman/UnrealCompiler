@@ -1211,7 +1211,7 @@ def run_accept_test(args, relative):
                 continue
             compiled = True
             only_pp = preprocesses_only(run)
-            rc, out = run_frontend(args.jcc_frontend, folder, ir=not only_pp, check=only_pp, warn_flags=re.findall(r"\s(-Wno-[\w+-]+)", run))
+            rc, out = run_frontend(args.jcc_frontend, folder, ir=not only_pp, check=only_pp, warn_flags=re.findall(r"\s(-Wno-[\w+=-]+)", run))
             if rc is None:
                 return "crash", out[-800:]
             errors = error_lines_of(out, run)
@@ -1220,7 +1220,7 @@ def run_accept_test(args, relative):
             if errors:
                 return "error", "\n".join(errors)[:800]
             # (And the errors sema reports anywhere in the translation unit, in bodies it does not generate.)
-            rc, out_check = run_frontend(args.jcc_frontend, folder, ir=False, check=True, warn_flags=re.findall(r"\s(-Wno-[\w+-]+)", run))
+            rc, out_check = run_frontend(args.jcc_frontend, folder, ir=False, check=True, warn_flags=re.findall(r"\s(-Wno-[\w+=-]+)", run))
             if rc is None:
                 return "crash", out_check[-800:]
             errors = error_lines_of(out_check, run)

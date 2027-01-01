@@ -33668,7 +33668,9 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
     bind_call_types(&t, fn, tok);
     // (A leading return type of a function template too: "list<decltype(get<I>(0))...> f(seq<I...>)", each element's operand its own.)
     if (s->pack_subs.count != 0) t.variant = pack_variant(s, t.variant);
-    if (t.lambda_count == 0 && in_a_lambda(s, tok) && is_of_its_lambda(s, *kept, 0)) {
+    // (Run at compile time in an expansion, "(sizeof(decltype((c))) + ...)" of "[...c = p]": a pack named is that element's.)
+    t.pack_at = s->const_pack_at;
+    if (t.lambda_count == 0 && in_a_lambda(s, tok) && (t.pack_at != 0 || is_of_its_lambda(s, *kept, 0))) {
         // Inside a lambda, of a variable its capture list declares, "decltype(Callback(T{}, 0))"
         // of "[Callback = Forward<Func>(InCallback)]": typed in that lambda, as its body is.
         t.lambda_count = lambdas_around(s, tok, t.lambdas);

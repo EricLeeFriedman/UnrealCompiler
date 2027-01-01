@@ -8847,6 +8847,25 @@ static void place_number(Eval* e, u32 node, const Value& v, Value* place, u32 de
     if (e->cells != nullptr && place->width == 0 && !is_record_value(e->s, v) && scalar_lvalue_type(e, node) != 0) *place = argument_place(e, node, v, depth);
 }
 
+// Whether the braces `list` of a member initializer are the one argument for what makes the class `made`, "V({1, 2, 3})" for a "const int (&)[3]"
+// perhaps, and not the whole, "V{1, 2, 3}", as they are for an aggregate too.
+static QualType constructor_by_types(Eval* e, QualType type, u32 first);
+static bool braces_as_argument(Eval* e, u32 list, QualType made) {
+    Sema* s = e->s;
+    const Node n = s->p->nodes.data[list];
+    if (n.first == 0 || n.next != 0 || n.tok == 0 || !tok_is(s, n.tok - 1, Tok::LParen) || canonical_type(s, made).kind != TypeKind::Record ||
+        filled_aggregate(s, made))
+        return false;
+    // (Nor "V({1, 2})" of a V(int, int), whose copy takes the V that the braces make.)
+    const QualType chosen = constructor_by_types(e, made, list);
+    const Type ct = chosen != 0 ? canonical_type(s, chosen) : Type{};
+    if (ct.kind != TypeKind::Function || ct.c == 0) return false;
+    QualType param = s->type_lists.data[ct.b];
+    const Type pt = canonical_type(s, param);
+    if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) param = pt.a;
+    return ((canonical(s, param) ^ canonical(s, made)) & ~kQualMask) != 0;
+}
+
 static bool members_in_parentheses(Eval* e, QualType type, u32 first);
 bool aggregate_object(Eval* e, QualType record, u32 list, u32 first, Value* out, u32 depth);
 static bool construct_base(Eval* e, QualType base_type, u32 mi, u32 base_slot, u32 depth) {
@@ -8874,7 +8893,7 @@ static bool construct_base(Eval* e, QualType base_type, u32 mi, u32 base_slot, u
             made_into(e, part);
             return (local_object(e, base_type, first, &made, depth + 1) && is_record_value(s, made) && move_slots(e, base_type, made, part)) || fail(e, Why::Call);
         }
-        first = p->nodes.data[first].first;
+        if (!braces_as_argument(e, first, base_type)) first = p->nodes.data[first].first;
     } else if (first != 0 && filled_aggregate(s, base_type) && members_in_parentheses(e, base_type, first)) {
         // ("V(k, 3)" of an aggregate, C++20: its members from those.)
         Value made = {};
@@ -9200,11 +9219,13 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
         }
         if (mi != 0) ++used;
         u32 init = mi != 0 ? mi : fd.init;
+        QualType type = decl_type(s, field, leaf_insts[i]);
         // ("m{...}": the braced list itself.)
-        if (mi != 0 && p->nodes.data[mi].first != 0 && p->nodes.data[mi].first == p->nodes.data[mi].last && p->nodes.data[p->nodes.data[mi].first].kind == NodeKind::InitList) {
+        if (mi != 0 && p->nodes.data[mi].first != 0 && p->nodes.data[mi].first == p->nodes.data[mi].last &&
+            p->nodes.data[p->nodes.data[mi].first].kind == NodeKind::InitList &&
+            (type == 0 || is_unresolved(s, type) || !braces_as_argument(e, p->nodes.data[mi].first, type))) {
             init = p->nodes.data[mi].first;
         }
-        QualType type = decl_type(s, field, leaf_insts[i]);
         if (type == 0 || is_unresolved(s, type)) return fail(e, Why::Call);
         TypeKind kind = canonical_type(s, type).kind;
         if (stand_ins & (u64{1} << i)) {
@@ -9432,7 +9453,15 @@ static bool construct_delegated(Eval* e, QualType record, u32 mi, u32 depth) {
     const Parser* p = s->p;
     const Node in = p->nodes.data[mi];
     u32 first = in.first;
-    if (first != 0 && first == in.last && p->nodes.data[first].kind == NodeKind::InitList) first = p->nodes.data[first].first;
+    if (first != 0 && first == in.last && p->nodes.data[first].kind == NodeKind::InitList) {
+        if (braces_as_argument(e, first, record)) {
+            Value made = {};
+            made_into(e, e->this_value);
+            return (local_object(e, record, mi, &made, depth + 1) && is_record_value(s, made) && move_slots(e, record, made, e->this_value)) ||
+                   fail(e, Why::Call);
+        }
+        first = p->nodes.data[first].first;
+    }
     Temp temp = temp_begin(&s->scratch);
     Value* args = push_array<Value>(&s->scratch, kMaxCallArgs);
     Value* places = push_array_zero<Value>(&s->scratch, kMaxCallArgs);
@@ -9462,7 +9491,7 @@ static bool construct_delegated(Eval* e, QualType record, u32 mi, u32 depth) {
     return move_slots(e, record, made, e->this_value) || fail(e, Why::Call);
 }
 
-static bool list_array(Eval* e, u32 node, Value* out, u32 depth);
+static bool listed_array(Eval* e, QualType array, u32 list, Value* out, u32 depth);
 
 static bool construct_inner(Eval* e, QualType type, const Value* args, const Expr* typed, const Value* places, u32 argc, u32 site, u32 into,
                             u32 into_at, Value* out, u32 depth);
@@ -9630,7 +9659,9 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
             } else if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) {
                 // (A reference to a class, or to an array: of what the list makes.)
                 const TypeKind of = is_unresolved(s, pc.a) ? TypeKind::None : canonical_type(s, pc.a).kind;
-                if (of == TypeKind::Record ? !local_object(e, canonical(s, pc.a) & ~kQualMask, list, &made[i], depth + 1) : of != TypeKind::Array || !list_array(e, list, &made[i], depth)) return fail(e, Why::Call);
+                if (of == TypeKind::Record ? !local_object(e, canonical(s, pc.a) & ~kQualMask, list, &made[i], depth + 1)
+                                           : of != TypeKind::Array || !listed_array(e, pc.a, list, &made[i], depth))
+                    return fail(e, Why::Call);
             } else if ((pc.kind == TypeKind::Builtin || pc.kind == TypeKind::Enum || pc.kind == TypeKind::Pointer) && first == 0) {
                 bool ok = false;
                 made[i] = convert_to(s, int_value(0), param, &ok);

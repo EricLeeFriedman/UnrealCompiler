@@ -7,4 +7,7 @@ void g() {
     h(1);
     auto v = [](auto... a) {};
     v();
+    auto w = [](auto x = 1) { return x; };
+    w.operator()<int>();
+    w();  // error
 }

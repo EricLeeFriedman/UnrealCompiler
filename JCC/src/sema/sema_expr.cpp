@@ -11469,9 +11469,10 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
             // substitution asks about, "can TUniqueFunction<void(A, B)> hold []() {}".)
             return no_such_call(t, callee);
         }
-        // (An "auto" parameter that is left out, default or not, has nothing to be deduced from, [temp.deduct.partial].)
+        // (An "auto" parameter that is left out, default or not, has nothing to be deduced from, [temp.deduct.partial].
+        // "f.operator()<int>()" can write its type, and is not looked at.)
         u32 left = s->p->nodes.data[c.a].ref;
-        for (u32 i = 0; left != 0 && i < s->p->nodes.data[c.a].op && !any_more; left = s->p->decls.data[left].next, ++i) {
+        for (u32 i = 0; left != 0 && i < s->p->nodes.data[c.a].op && !any_more && object_node == 0; left = s->p->decls.data[left].next, ++i) {
             if (i < argc || (s->p->decls.data[left].flags & kDeclPack)) continue;
             const QualType declared = expr_decl_type(s, left, c.d);
             if (declared != 0 && is_unresolved(s, declared) && unresolved_why(s, declared) == Why::Auto) return no_such_call(t, callee);
@@ -43710,9 +43711,10 @@ static void check_awaited(Typer* t, const Coroutine& co, Expr value, u32 tok, bo
         CoCall call = {};
         Expr result = {};
         if (!co_member_call(s, t->function, self, words[i], 0, i == 1 ? &handle : nullptr, i == 1 ? 1 : 0, &call, &result)) continue;
-        if (final && coroutine_call_may_throw(s, call)) sema_report(s, tok, DiagSeverity::Error, DiagCode::FinalSuspendThrows);
         const Type r = canonical_type(s, result.type);
         const bool nothing = r.kind == TypeKind::Builtin && r.builtin == Builtin::Void;
+        // (Clang does not ask it of an "await_suspend" that gives a handle.)
+        if (final && !(i == 1 && r.kind == TypeKind::Record) && coroutine_call_may_throw(s, call)) sema_report(s, tok, DiagSeverity::Error, DiagCode::FinalSuspendThrows);
         if ((i == 0 && nothing) || (i == 1 && !nothing && !(r.kind == TypeKind::Builtin && r.builtin == Builtin::Bool) && r.kind != TypeKind::Record)) {
             sema_report(s, tok, DiagSeverity::Error, DiagCode::AwaiterResult);
         }
@@ -43753,7 +43755,12 @@ static void check_coroutine_promise(Typer* t, const Coroutine& co, const Corouti
         if (n.kind == NodeKind::CoReturn) {
             const Str word = nothing ? str_lit("return_void") : str_lit("return_value");
             if (!(nothing ? gives_none : gives_value)) report_no_coroutine_member(s, n.tok, DiagCode::CoroutineMember, word);
-            else if (!nothing && promise_refuses(t, co, word, operand)) report_no_coroutine_member(s, n.tok, DiagCode::CoroutineCall, word);
+            else if (!nothing && promise_refuses(t, co, word, operand)) {
+                // ("co_return x;" takes x as an rvalue first, as "return x;" does, [class.copy.elision]/3.)
+                Expr ending = operand;
+                ending.category = kXvalue;
+                if (!moved_when_returned(t, n.first, operand, 0) || promise_refuses(t, co, word, ending)) report_no_coroutine_member(s, n.tok, DiagCode::CoroutineCall, word);
+            }
             continue;
         }
         if (n.kind == NodeKind::CoYield) {

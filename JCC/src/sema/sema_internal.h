@@ -1297,10 +1297,9 @@ QualType copied_specialization(Sema* s, u32 tmpl, QualType type);
 // written for it: "X x;" gives it no argument to deduce that parameter from.
 bool class_arguments_not_deducible_from_nothing(Sema* s, u32 tmpl);
 // The template parameters `params` of a lambda's own ("[]<typename C>(Base<C>& Line)"),
-// deduced from a parameter of type `pattern` given `arg` (or, with arg null, given a parameter
-// of type `given`), as a function template's are: into `slots`, which keep what other
-// parameters told. False if they do not fit.
-bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr* arg, QualType given, TArg* slots);
+// deduced from a parameter of type `pattern` given `arg`, as a function template's are: into `slots`,
+// which keep what other parameters told. False if they do not fit.
+bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr& arg, TArg* slots);
 // Whether a list in braces given to a parameter of type `param` that names what is to be deduced certainly deduces nothing.
 bool list_refused(Sema* s, QualType param, const Expr& list);
 

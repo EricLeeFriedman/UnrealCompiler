@@ -4018,7 +4018,7 @@ bool list_refused(Sema* s, QualType param, const Expr& list) {
     return type_of(s, canonical(s, element)).kind == TypeKind::Param && element_of_list(s, list) == 0 && list_elements_typed(s, list);
 }
 
-bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr* arg, QualType given, TArg* slots) {
+bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr& arg, TArg* slots) {
     if (count == 0 || count > kMaxParams) return false;
     Deduction d = {};
     d.s = s;
@@ -4029,17 +4029,17 @@ bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, 
         d.slots[i] = slots[i];
     }
     bool ok = false;
-    if (arg != nullptr && arg->is_list) {
+    if (arg.is_list) {
         // (A list in braces: given to a reference to an array, "[]<int N>(int (&&row)[N]) {...}({1, 2})", or to a std::initializer_list.)
         QualType to = canonical(s, pattern);
         const Type reference = type_of(s, to);
         const bool refers = reference.kind == TypeKind::LValueRef || reference.kind == TypeKind::RValueRef;
         if (refers) to = canonical(s, reference.a);
-        const QualType listed = refers ? array_of_list(s, to, *arg) : 0;
+        const QualType listed = refers ? array_of_list(s, to, arg) : 0;
         const QualType element = initializer_list_element(s, to & ~kQualMask);
-        ok = listed != 0 ? deduce_type(&d, to, listed, 0) : element != 0 && arg->list_count != 0 && deduce_list_elements(&d, element, *arg) > 0;
+        ok = listed != 0 ? deduce_type(&d, to, listed, 0) : element != 0 && arg.list_count != 0 && deduce_list_elements(&d, element, arg) > 0;
     } else {
-        ok = arg != nullptr ? deduce_from_argument(&d, pattern, *arg) : deduce_type(&d, pattern, given, 0);
+        ok = deduce_from_argument(&d, pattern, arg);
     }
     if (!ok) return false;
     for (u32 i = 0; i < count; ++i) slots[i] = d.slots[i];

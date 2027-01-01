@@ -1834,11 +1834,10 @@ static bool constrained_sibling_holds(Sema* s, u32 def, u32 fn, u32 inst) {
 
 // Whether function `fn` takes one argument and then only ones that have defaults, as
 // "_State_manager(_State_manager&&, bool _Get_once = false)" does: still a move constructor.
-// `ft` is its type. (`*extra` the parameters after the first.)
-static bool one_argument_then_defaults(Sema* s, u32 fn, const Type& ft, u32* extra = nullptr) {
+// `ft` is its type.
+static bool one_argument_then_defaults(Sema* s, u32 fn, const Type& ft) {
     const Parser* p = s->p;
     if (ft.kind != TypeKind::Function || ft.c == 0) return false;
-    if (extra != nullptr) *extra = ft.c - 1;
     if (ft.c == 1) return true;
     u32 seen = 0;
     for (u32 child = p->decls.data[fn].first_child; child != 0; child = p->decls.data[child].next) {
@@ -19308,11 +19307,11 @@ static QualType innermost_element(Sema* s, QualType type, u64* count) {
 // Whether an array's elements, however many arrays deep, are not numbers or pointers, nor plain
 // objects with nothing to end (which are made by their constructors, if they have any, and ended
 // by none).
-static bool is_array_of_objects(Sema* s, QualType type, bool ended_later = true) {
+static bool is_array_of_objects(Sema* s, QualType type) {
     u64 count = 0;
     QualType element = innermost_element(s, type, &count);
     TypeKind kind = canonical_type(s, element).kind;
-    if (kind == TypeKind::Record) return plain_layout(s, element) == nullptr || (ended_later && needs_destruction(s, element, 0)) || own_allocation(s, element, kNameOperatorNew) ||
+    if (kind == TypeKind::Record) return plain_layout(s, element) == nullptr || needs_destruction(s, element, 0) || own_allocation(s, element, kNameOperatorNew) ||
                                          own_allocation(s, element, kNameOperatorDelete);
     return kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum;
 }

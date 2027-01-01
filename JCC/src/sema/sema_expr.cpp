@@ -28369,7 +28369,10 @@ static int throw_valid(Typer* t, const Expr& value, u32 operand) {
     const Type dt = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
     const bool object = dt.kind == TypeKind::Record || (dt.kind == TypeKind::RValueRef && (object_qualifiers(s, dt.a) & kQualVolatile) == 0);
     if (object && value.category == kLvalue && s->p->scopes.data[s->p->decls.data[n.ref].scope].kind != ScopeKind::Namespace) moved.category = kXvalue;
-    return class_constructible_from(s, canonical(s, value.type) & ~kQualMask, moved);
+    const int made = class_constructible_from(s, canonical(s, value.type) & ~kQualMask, moved);
+    // (Before C++23 it is copied from as the lvalue it is where that finds nothing.)
+    if (made == 0 && !s->p->cxx23 && moved.category != value.category) return class_constructible_from(s, canonical(s, value.type) & ~kQualMask, value);
+    return made;
 }
 
 // Whether "x = {a, b}" is valid, whose operands are, x being `left`: 1, 0, or -1 where that is not told.

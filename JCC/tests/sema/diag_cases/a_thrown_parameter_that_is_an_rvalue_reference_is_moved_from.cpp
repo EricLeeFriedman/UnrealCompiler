@@ -7,4 +7,7 @@ static_assert(thrown_rvalue<Moved>);
 static_assert(thrown_object<Moved>);
 static_assert(!thrown_lvalue<Moved>);
 static_assert(!thrown_rvalue<volatile Moved>);
+// (Before C++23, where nothing moves it, it is copied from as an lvalue.)
+struct Taken { Taken() = default; Taken(Taken&) {} };  // plain-data-ok: what is tested
+static_assert(thrown_rvalue<Taken>);
 static_assert(thrown_lvalue<Moved>); // error

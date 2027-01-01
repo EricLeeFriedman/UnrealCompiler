@@ -142,6 +142,7 @@ def comparable(output):
     """What a program printed, less what differs between two runs of one program."""
     output = re.sub(r"\(\d+ ms( total)?\)", "", output)
     output = re.sub(r"0x[0-9a-fA-F]{6,}|\b[0-9A-F]{16}\b", "<address>", output)
+    output = re.sub(r"\bTime \d+ (microseconds|clocks|ms)\b", r"Time <n> \1", output)  # (glm prints how long it took)
     return output.replace("\r\n", "\n")
 
 

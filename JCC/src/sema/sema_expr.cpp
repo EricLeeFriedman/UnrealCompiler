@@ -48322,7 +48322,7 @@ static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool v
         if (never_defined_class(s, type)) {
             // (Not of an instance behind namespaces in a declaration: we look into instances that clang never makes, Eigen's
             // "DenseBase<evaluator<...>>", and "typename internal::traits<D>::Scalar" of one is no error.)
-            if (!in_body && start != tok && c.d != 0) break;
+            if (!in_body && env.inst != 0 && start != tok && c.d != 0) break;
             sema_report(s, name, DiagSeverity::Error, DiagCode::IncompleteType);
             break;
         }

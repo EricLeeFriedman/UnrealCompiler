@@ -9,3 +9,6 @@ struct Evaluator {};
 DenseBase<Evaluator>* pointer;
 void take(DenseBase<Evaluator>*);
 void f() { take(pointer); }
+// At namespace scope no instance is asked for it: an error.
+namespace detail { template <class T> struct never_defined; }
+using E = typename detail::never_defined<int>::type; // error

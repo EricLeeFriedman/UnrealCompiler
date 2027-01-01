@@ -19357,6 +19357,8 @@ static void give_back_if_thrown(Emit* e, QualType made, bool is_array, bool glob
     }
     Str args = {};
     const Type ft = canonical_type(s, decl_type(s, by.decl, by.inst));
+    // (The global operator new that was told the alignment: of the class's own ones, only the one told just that matches.)
+    if (allocator == 0 && align > 16 && !by_global_new && (ft.c != 2 || !is_alignment_type(s, s->type_lists.data[ft.b + 1]))) return;
     if (as_called) {
         // (The arguments the allocation function was called with after the size, as they are in that call: an object passed by value is
         // the same one, though the allocation function has ended it, as clang has it.)

@@ -77,6 +77,22 @@ L0:
   ret void
 }
 
+define internal void @"lambda.6"(ptr %closure) {
+L0:
+  %t0 = call noundef nonnull ptr @"??2@YAPEAX_KW4align_val_t@std@@@Z"(i64 32, i64 32)
+  %t1 = sub nsw i32 0, 1
+  %t2 = call ptr @"??0NotTold@@QEAA@H@Z"(ptr %t0, i32 %t1)
+  ret void
+}
+
+define internal void @"lambda.7"(ptr %closure) {
+L0:
+  %t0 = call noundef nonnull ptr @"??2@YAPEAX_KW4align_val_t@std@@@Z"(i64 32, i64 32)
+  %t1 = sub nsw i32 0, 1
+  %t2 = call ptr @"??0IsTold@@QEAA@H@Z"(ptr %t0, i32 %t1)
+  ret void
+}
+
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
   %m0 = alloca [1 x i8], align 1
@@ -91,6 +107,10 @@ L0:
   %m9 = alloca [1 x i8], align 1
   %m10 = alloca [1 x i8], align 1
   %m11 = alloca [1 x i8], align 1
+  %m12 = alloca [1 x i8], align 1
+  %m13 = alloca [1 x i8], align 1
+  %m14 = alloca [1 x i8], align 1
+  %m15 = alloca [1 x i8], align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m0, ptr align 1 %m1, i64 1, i1 false)
   %t0 = load i8, ptr %m0, align 1
   call void @"??$run_one@V<lambda_1>@?1??run@@YAHXZ@@@YAXV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %t0)
@@ -109,9 +129,15 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m10, ptr align 1 %m11, i64 1, i1 false)
   %t5 = load i8, ptr %m10, align 1
   call void @"??$run_one@V<lambda_6>@?1??run@@YAHXZ@@@YAXV<lambda_6>@?1??run@@YAHXZ@@Z"(i8 %t5)
-  %t6 = load i32, ptr @"?seen@@3IA", align 4
-  %t7 = and i32 %t6, 2147483647
-  ret i32 %t7
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m12, ptr align 1 %m13, i64 1, i1 false)
+  %t6 = load i8, ptr %m12, align 1
+  call void @"??$run_one@V<lambda_7>@?1??run@@YAHXZ@@@YAXV<lambda_7>@?1??run@@YAHXZ@@Z"(i8 %t6)
+  call void @llvm.memcpy.p0.p0.i64(ptr align 1 %m14, ptr align 1 %m15, i64 1, i1 false)
+  %t7 = load i8, ptr %m14, align 1
+  call void @"??$run_one@V<lambda_8>@?1??run@@YAHXZ@@@YAXV<lambda_8>@?1??run@@YAHXZ@@Z"(i8 %t7)
+  %t8 = load i32, ptr @"?seen@@3IA", align 4
+  %t9 = and i32 %t8, 2147483647
+  ret i32 %t9
 }
 
 define linkonce_odr dso_local ptr @"??$?2W4align_val_t@std@@@Template@@SAPEAX_KW4align_val_t@std@@@Z"(i64 %a0, i64 %a1) comdat {
@@ -154,10 +180,10 @@ $"??0Aligned@@QEAA@H@Z" = comdat any
 
 define linkonce_odr dso_local void @"??$run_one@V<lambda_1>@?1??run@@YAHXZ@@@YAXV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
 L0:
-  %v122 = alloca [1 x i8], align 1
-  %v125 = alloca i32, align 4
-  store i8 %a0, ptr %v122, align 1
-  invoke void @"lambda.0"(ptr %v122)
+  %v138 = alloca [1 x i8], align 1
+  %v141 = alloca i32, align 4
+  store i8 %a0, ptr %v138, align 1
+  invoke void @"lambda.0"(ptr %v138)
           to label %L4 unwind label %L1
 L4:
   br label %L2
@@ -214,10 +240,10 @@ $"??0Destroys@@QEAA@H@Z" = comdat any
 
 define linkonce_odr dso_local void @"??$run_one@V<lambda_2>@?1??run@@YAHXZ@@@YAXV<lambda_2>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
 L0:
-  %v122 = alloca [1 x i8], align 1
-  %v125 = alloca i32, align 4
-  store i8 %a0, ptr %v122, align 1
-  invoke void @"lambda.1"(ptr %v122)
+  %v138 = alloca [1 x i8], align 1
+  %v141 = alloca i32, align 4
+  store i8 %a0, ptr %v138, align 1
+  invoke void @"lambda.1"(ptr %v138)
           to label %L4 unwind label %L1
 L4:
   br label %L2
@@ -263,10 +289,10 @@ $"??0NoArray@@QEAA@H@Z" = comdat any
 
 define linkonce_odr dso_local void @"??$run_one@V<lambda_3>@?1??run@@YAHXZ@@@YAXV<lambda_3>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
 L0:
-  %v122 = alloca [1 x i8], align 1
-  %v125 = alloca i32, align 4
-  store i8 %a0, ptr %v122, align 1
-  invoke void @"lambda.2"(ptr %v122)
+  %v138 = alloca [1 x i8], align 1
+  %v141 = alloca i32, align 4
+  store i8 %a0, ptr %v138, align 1
+  invoke void @"lambda.2"(ptr %v138)
           to label %L4 unwind label %L1
 L4:
   br label %L2
@@ -325,10 +351,10 @@ $"??0Brings@@QEAA@H@Z" = comdat any
 
 define linkonce_odr dso_local void @"??$run_one@V<lambda_4>@?1??run@@YAHXZ@@@YAXV<lambda_4>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
 L0:
-  %v122 = alloca [1 x i8], align 1
-  %v125 = alloca i32, align 4
-  store i8 %a0, ptr %v122, align 1
-  invoke void @"lambda.3"(ptr %v122)
+  %v138 = alloca [1 x i8], align 1
+  %v141 = alloca i32, align 4
+  store i8 %a0, ptr %v138, align 1
+  invoke void @"lambda.3"(ptr %v138)
           to label %L4 unwind label %L1
 L4:
   br label %L2
@@ -387,10 +413,10 @@ $"??0Two@@QEAA@H@Z" = comdat any
 
 define linkonce_odr dso_local void @"??$run_one@V<lambda_5>@?1??run@@YAHXZ@@@YAXV<lambda_5>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
 L0:
-  %v122 = alloca [1 x i8], align 1
-  %v125 = alloca i32, align 4
-  store i8 %a0, ptr %v122, align 1
-  invoke void @"lambda.4"(ptr %v122)
+  %v138 = alloca [1 x i8], align 1
+  %v141 = alloca i32, align 4
+  store i8 %a0, ptr %v138, align 1
+  invoke void @"lambda.4"(ptr %v138)
           to label %L4 unwind label %L1
 L4:
   br label %L2
@@ -447,10 +473,10 @@ $"??0Told@@QEAA@H@Z" = comdat any
 
 define linkonce_odr dso_local void @"??$run_one@V<lambda_6>@?1??run@@YAHXZ@@@YAXV<lambda_6>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
 L0:
-  %v122 = alloca [1 x i8], align 1
-  %v125 = alloca i32, align 4
-  store i8 %a0, ptr %v122, align 1
-  invoke void @"lambda.5"(ptr %v122)
+  %v138 = alloca [1 x i8], align 1
+  %v141 = alloca i32, align 4
+  store i8 %a0, ptr %v138, align 1
+  invoke void @"lambda.5"(ptr %v138)
           to label %L4 unwind label %L1
 L4:
   br label %L2
@@ -468,6 +494,104 @@ L2:
 }
 
 $"??$run_one@V<lambda_6>@?1??run@@YAHXZ@@@YAXV<lambda_6>@?1??run@@YAHXZ@@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??0NotTold@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
+L0:
+  %m0 = alloca [4 x i8], align 4
+  %this.addr = alloca ptr, align 8
+  %v127 = alloca i32, align 4
+  store ptr %this, ptr %this.addr, align 8
+  store i32 %a0, ptr %v127, align 4
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = load i32, ptr %v127, align 4
+  store i32 %t2, ptr %t1, align 4
+  %t3 = load i32, ptr %v127, align 4
+  %t4 = icmp slt i32 %t3, 0
+  br i1 %t4, label %L1, label %L2
+L1:
+  store i32 1, ptr %m0, align 4
+  call void @_CxxThrowException(ptr %m0, ptr @"_TI1H")
+  unreachable
+L2:
+  %t5 = load ptr, ptr %this.addr, align 8
+  ret ptr %t5
+}
+
+$"??0NotTold@@QEAA@H@Z" = comdat any
+
+define linkonce_odr dso_local void @"??$run_one@V<lambda_7>@?1??run@@YAHXZ@@@YAXV<lambda_7>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
+L0:
+  %v138 = alloca [1 x i8], align 1
+  %v141 = alloca i32, align 4
+  store i8 %a0, ptr %v138, align 1
+  invoke void @"lambda.6"(ptr %v138)
+          to label %L4 unwind label %L1
+L4:
+  br label %L2
+L1:
+  %cs1 = catchswitch within none [label %L3] unwind to caller
+L3:
+  %cp3 = catchpad within %cs1 [ptr @"??_R0H@8", i32 0, ptr null]
+  %t0 = load i32, ptr @"?seen@@3IA", align 4
+  %t1 = mul i32 %t0, 31
+  %t2 = add i32 %t1, 77
+  store i32 %t2, ptr @"?seen@@3IA", align 4
+  catchret from %cp3 to label %L2
+L2:
+  ret void
+}
+
+$"??$run_one@V<lambda_7>@?1??run@@YAHXZ@@@YAXV<lambda_7>@?1??run@@YAHXZ@@Z" = comdat any
+
+define linkonce_odr dso_local ptr @"??0IsTold@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
+L0:
+  %m0 = alloca [4 x i8], align 4
+  %this.addr = alloca ptr, align 8
+  %v135 = alloca i32, align 4
+  store ptr %this, ptr %this.addr, align 8
+  store i32 %a0, ptr %v135, align 4
+  %t0 = load ptr, ptr %this.addr, align 8
+  %t1 = load ptr, ptr %this.addr, align 8
+  %t2 = load i32, ptr %v135, align 4
+  store i32 %t2, ptr %t1, align 4
+  %t3 = load i32, ptr %v135, align 4
+  %t4 = icmp slt i32 %t3, 0
+  br i1 %t4, label %L1, label %L2
+L1:
+  store i32 1, ptr %m0, align 4
+  call void @_CxxThrowException(ptr %m0, ptr @"_TI1H")
+  unreachable
+L2:
+  %t5 = load ptr, ptr %this.addr, align 8
+  ret ptr %t5
+}
+
+$"??0IsTold@@QEAA@H@Z" = comdat any
+
+define linkonce_odr dso_local void @"??$run_one@V<lambda_8>@?1??run@@YAHXZ@@@YAXV<lambda_8>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
+L0:
+  %v138 = alloca [1 x i8], align 1
+  %v141 = alloca i32, align 4
+  store i8 %a0, ptr %v138, align 1
+  invoke void @"lambda.7"(ptr %v138)
+          to label %L4 unwind label %L1
+L4:
+  br label %L2
+L1:
+  %cs1 = catchswitch within none [label %L3] unwind to caller
+L3:
+  %cp3 = catchpad within %cs1 [ptr @"??_R0H@8", i32 0, ptr null]
+  %t0 = load i32, ptr @"?seen@@3IA", align 4
+  %t1 = mul i32 %t0, 31
+  %t2 = add i32 %t1, 77
+  store i32 %t2, ptr @"?seen@@3IA", align 4
+  catchret from %cp3 to label %L2
+L2:
+  ret void
+}
+
+$"??$run_one@V<lambda_8>@?1??run@@YAHXZ@@@YAXV<lambda_8>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"?got@@YAPEAXI_K@Z"(i32 %a0, i64 %a1) comdat {
 L0:
@@ -508,6 +632,8 @@ $"?room@@YAPEADXZ" = comdat any
 declare void @_CxxThrowException(ptr, ptr)
 
 declare i32 @__CxxFrameHandler3(...)
+
+declare dso_local noundef nonnull ptr @"??2@YAPEAX_KW4align_val_t@std@@@Z"(i64, i64)
 
 declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 

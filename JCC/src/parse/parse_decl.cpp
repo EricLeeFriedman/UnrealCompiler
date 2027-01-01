@@ -799,6 +799,8 @@ Claim claim_heads(Parser* p, u32 template_qualifiers, u32 fixed_qualifiers, bool
     // (In "template <> template <class U> void A<int>::B<U>::f()" both are the qualifiers'.)
     u32 with_parameters = 0;
     for (u32 i = 0; i < c.count; ++i) with_parameters += heads[i].empty ? 0 : 1;
+    // ("template <class T> template <class U> void f();": nothing in the name is there for the first of them.)
+    if (template_qualifiers == 0 && c.count > 1 && with_parameters != 0) fail(p, "extraneous template parameter list");
     bool own = c.count > template_qualifiers || (!heads[c.count - 1].empty && with_parameters > template_qualifiers - fixed_qualifiers);
     c.own_count = own ? 1 : 0;
     for (u32 i = 0; i + c.own_count < c.count; ++i) append_list(p, &c.quals, &heads[i].params);
@@ -4082,6 +4084,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
         bump(p);
         return true;
     }
+    bool after_function = false;  // the last declarator is a function's, with nothing after it
     for (;;) {
         if (at_binding(p, &ds)) {
             u32 declarator_tok = p->pos;
@@ -4221,6 +4224,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             bool ok = true;
             // ("F f = 0;" of a typedef of a function type is a pure specifier as "f(int) = 0" is.)
             bool function_like = d.is_function || (decl != 0 && p->decls.data[decl].kind == DeclKind::Function && d.plain);
+            after_function = function_like;
             if (function_like && !ds.is_typedef) {
                 for (;;) {
                     if (skip_attributes(p)) continue;
@@ -4346,6 +4350,11 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
     // (In C the last member of a struct or union without its ";", "struct T { int a; char b } t;": clang takes it with a
     // warning. In C++ it is an error.)
     if (p->lang_c && ctx == DeclCtx::Class && at(p, Tok::RBrace)) return true;
+    // ("int main()" and a statement: a body that lost its '{', said at what is there as clang says it. Before what reads as
+    // another declaration it is the ';' that is missing.)
+    if (after_function && ctx == DeclCtx::Namespace && p->tentative == 0 && !at(p, Tok::Semi) && !at(p, Tok::Eof) && !starts_declaration(p)) {
+        return fail(p, "expected a function body after the declarator");
+    }
     return expect(p, Tok::Semi, "expected ';' after the declaration");
 }
 

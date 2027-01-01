@@ -5805,7 +5805,9 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
             cuts[cut_count++] = i;
         }
     }
-    const bool fold = !s->p->cxx26 && is_fold(s, seq, levels, n);
+    // (A fold, "(C<T> && ...)", is one constraint. From C++26 on two are ordered by what each repeats.)
+    const bool whole = cut_count == 1 && ((cuts[0] == n - 2 && tok_is(s, seq[n - 1], Tok::Ellipsis)) || (cuts[0] == 1 && tok_is(s, seq[0], Tok::Ellipsis)));
+    const bool fold = s->p->cxx26 ? whole : is_fold(s, seq, levels, n);
     if (cut_count != 0 && !disjunction && !fold) {
         u32 from = 0;
         for (u32 c = 0; c <= cut_count; ++c) {

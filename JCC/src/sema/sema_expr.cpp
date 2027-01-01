@@ -43451,7 +43451,7 @@ static void check_decltype_access(Sema* s, u32 decl, u32 tok) {
 static void check_types_accessible(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef) || (d.flags & (kDeclSpecialization | kDeclHidden))) return;
+    if (p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef && d.kind != DeclKind::TemplateTypeParam) || (d.flags & (kDeclSpecialization | kDeclHidden))) return;
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x == nullptr) return;
     // (A member specialized, "template <> Temp<K::Private> Temp<int>::make()", may name any type, as an explicit instantiation may.)

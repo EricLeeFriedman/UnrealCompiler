@@ -856,7 +856,8 @@ bool same_function_in(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
                     b = p->decls.data[b].next;
                     continue;
                 }
-                if (ta == 0 || tb == 0 || is_unresolved(s, ta) || is_unresolved(s, tb) || canonical(s, ta) != canonical(s, tb)) return false;
+                // (A parameter's own qualifiers are no part of the function's type: "f(const int a)" defines "f(int a)".)
+                if (ta == 0 || tb == 0 || is_unresolved(s, ta) || is_unresolved(s, tb) || (canonical(s, ta) & ~kQualMask) != (canonical(s, tb) & ~kQualMask)) return false;
                 a = p->decls.data[a].next;
                 b = p->decls.data[b].next;
             }

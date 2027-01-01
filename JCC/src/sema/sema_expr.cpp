@@ -19547,14 +19547,14 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
             return;
         }
     }
-    // (A u8 string is char8_t from C++20 and char before it; the standard is not known here, so
-    // "const char* p = u8\"x\";" is not called an error. Not a concatenation with another prefix's.)
+    // (A u8 string is char8_t, which "const char* p = u8\"x\";" cannot take. Not said where the predefines do not name char8_t,
+    // "/Zc:char8_t-" or a job of a test with few of them. Not of a concatenation with another prefix's.)
     if (from.kind == TypeKind::Pointer || from.kind == TypeKind::Array) {
         const Type element = canonical_type(s, from.a);
         const Node& literal = p->nodes.data[value_node];
         bool only_u8 = literal.kind == NodeKind::String && literal.extra > literal.tok;
         for (u32 k = literal.tok; only_u8 && k < literal.extra; ++k) only_u8 = tok_at(s, k).kind == Tok::Utf8StringLiteral;
-        if (only_u8 && element.kind == TypeKind::Builtin && element.builtin == Builtin::Char8) return;
+        if (only_u8 && element.kind == TypeKind::Builtin && element.builtin == Builtin::Char8 && !(p->pp != nullptr && pp_has_char8_t(p->pp->options))) return;
     }
     // ("void (*p)() noexcept = &f;" of overloads "f() noexcept" and "f()": [over.over]/4 takes the function whose type is
     // the target's, noexcept as part of it. The type of "&f" here is one of the overloads' and does not look at the target,

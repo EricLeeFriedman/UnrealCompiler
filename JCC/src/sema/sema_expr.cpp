@@ -7553,7 +7553,9 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
         // ("int* const p" is no constant: only a const number or enumeration may be one.)
         const bool number = c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin));
         if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || (number && (canonical(s, type) & kQualConst) != 0)) return;
-    } else if (unresolved_why(s, type) != Why::Auto || has_specifier(s, decl, Kw::decltype_) || tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp)) {
+    // (An init-capture, "[rc = this]", has no type of its own here: it is a variable, and no constant.)
+    } else if (!(unresolved_why(s, type) == Why::Syntax && tok_is(s, d.tok + 1, Tok::Equal) && (tok_is(s, d.tok - 1, Tok::LSquare) || tok_is(s, d.tok - 1, Tok::Comma))) &&
+               (unresolved_why(s, type) != Why::Auto || has_specifier(s, decl, Kw::decltype_) || tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp))) {
         return;
     }
     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured);
@@ -8154,6 +8156,8 @@ static bool brought_functions_differ(Sema* s, u32 decl, u32 place) {
     return brought && differ;
 }
 
+static bool none_deduced_yet(Sema* s, u32 found, u32 use);
+
 // Whether `decl` is a function of a namespace with no other of its name and another type: "&f" names it.
 static bool only_function_of_namespace(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -8285,6 +8289,11 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         (!qualified || (written_at != n.tok && t->s->unevaluated == 0 && !tok_is(t->s, written_at - 1, Tok::ColonColon) && !tok_is(t->s, written_at - 1, Tok::Greater)))) {
         const u32 home = t->s->p->decls.data[decl].scope;
         if (home != 0 && t->s->p->scopes.data[home].kind == ScopeKind::Class && !(t->s->p->decls.data[decl].flags & kDeclFriend)) report_uncalled_member(t, n, decl);
+    }
+    // ("auto h(); if (h && x)": named, before a definition says what it returns.)
+    if (named_kind == DeclKind::Function && n.kind == NodeKind::Name && t->env.inst == 0 && !t->in_template && !t->judging && t->body_inst == 0 && t->s->unevaluated == 0 && !t->s->p->lang_c &&
+        !tok_is(t->s, n.tok + 1, Tok::LParen) && none_deduced_yet(t->s, decl, n.tok)) {
+        sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::ResultNotDeducedYet);
     }
     if (named_kind == DeclKind::Var && inst != 0 && !t->judging && !t->in_template) check_used_static(t->s, decl, inst);
     const u32 use_around = t->use_tok;
@@ -46802,6 +46811,18 @@ static u32 template_name_before(Sema* s, u32 tok) {
     return 0;
 }
 
+// Whether nothing in the file declares a type or a template of this name.
+static bool no_type_named(Sema* s, u32 ident) {
+    const Parser* p = s->p;
+    if (p->module_unit != 0 || p->module_imported) return false;
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.name != ident) continue;
+        if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && d.kind != DeclKind::Function) return false;
+    }
+    return true;
+}
+
 // "Unknown x;", "typedef unknown<int> t;": a declaration that starts with a name nothing declares.
 static void check_unknown_type(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -46825,7 +46846,9 @@ static void check_unknown_type(Sema* s, u32 decl) {
         if (before.kind != Tok::Semi && before.kind != Tok::LBrace && before.kind != Tok::RBrace && before.kind != Tok::LParen && before.kind != Tok::Comma && kw_at(s, name - 1) != Kw::typedef_) return;
     }
     Str text = ident_text(s, type.ident);
-    if (text.len == 0 || text.data[0] == '_' || (!p->lang_c && sema_name_is_declared(s, type.ident) && !only_out_of_reach(s, type.ident, d.scope))) return;
+    if (text.len == 0 || text.data[0] == '_') return;
+    // ("for (Index Index = 0; ...)" of no type "Index": what declares the name is this declaration itself.)
+    if (!p->lang_c && sema_name_is_declared(s, type.ident) && !only_out_of_reach(s, type.ident, d.scope) && !(d.name == type.ident && no_type_named(s, type.ident))) return;
     // (Nor one whose own declaration, before it, could not be read: that error is told.)
     for (u32 i = 1; p->diags.count != 0 && i < name; ++i) {
         const Kw before = kw_at(s, i - 1);

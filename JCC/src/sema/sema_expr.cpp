@@ -28076,7 +28076,8 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         // (In braces one that converts to it is an initializer of the first member instead, [dcl.init.list]/3.2 and 3.4.)
         if (gc.kind == TypeKind::Record && (!braces || class_reaches_base(s, gc.a, gc.d, c.a, c.d, false, 0))) {
             if (base_hidden(t, gc, c)) return 0;
-            const int converts = braces ? expr_converts(s, given.values[0], self) : class_constructible_from(s, self, given.values[0]);
+            // (What ends the object is another matter here too: "new B(d)" of an aggregate whose destructor is deleted.)
+            const int converts = braces ? expr_converts(s, given.values[0], self) : class_constructible_from(s, self, given.values[0], true);
             if (converts != 0) return converts > 0 && !made_by_unusable(t, given.values[0], self) ? 1 : -1;
         }
         const int all = aggregate_from(t, self, &in, 0);

@@ -43,6 +43,11 @@ const TemplateInfo* info_or_null(const Sema* s, u32 key) {
 
 }  // namespace
 
+u32 template_definition(const Sema* s, u32 tmpl) {
+    const TemplateInfo* ti = info_or_null(s, tmpl);
+    return ti != nullptr && ti->definition != 0 && s->p->decls.data[ti->definition].kind == s->p->decls.data[tmpl].kind ? ti->definition : tmpl;
+}
+
 // Whether a specialization's class, or a variable's, has template parameters of its own: it
 // is partial, not explicit.
 bool has_own_params(const Sema* s, u32 decl) {

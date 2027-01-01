@@ -175,6 +175,8 @@ const char* operator_spelling(Tok tok);
 u32 template_of_class(Sema* s, u32 class_decl);
 // The template parameters a template declaration, or a specialization, declares, in order.
 u32 template_params(const Sema* s, u32 decl, u32* out, u32 cap);
+// The declaration of template `tmpl` that defines it, whose parameters its members are written with; `tmpl` itself where none does.
+u32 template_definition(const Sema* s, u32 tmpl);
 // Whether template `tmpl`'s parameter `param`, its `index`th, has a default argument on any of the template's declarations.
 bool template_param_has_default(Sema* s, u32 tmpl, u32 param, u32 index);
 // The rules of a template's declaration, a specialization's and a member's definition outside it that need only what is written.

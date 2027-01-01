@@ -23281,7 +23281,7 @@ static void check_shadowed_declaration(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Enumerator && p->scopes.data[d.scope].kind == ScopeKind::Enum) return;  // (a scoped one hides nothing)
     if (d.flags & (kDeclHidden | kDeclPack)) return;
     if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal)) return;
-    const bool delayed = !p->lang_c && pp_before_cxx20(p->pp->options);
+    const bool delayed = !p->lang_c && p->before_cxx20;
     if (delayed && (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclDependent))) return;
     u32 function = 0;
     for (u32 up = d.parent, steps = 0; up != 0 && steps < 64; up = p->decls.data[up].parent, ++steps) {
@@ -23355,11 +23355,28 @@ static void check_shadowed_declaration(Sema* s, u32 decl) {
     }
 }
 
-static void check_shadows(Sema* s, const VariableUses& uses, const u8* here) {
+// A mark for each variable a handler declares: "catch (const E& e)".
+static const u8* handler_declarations(Sema* s, Arena* arena) {
+    const Parser* p = s->p;
+    u8* declared = push_array_zero<u8>(arena, p->decls.count);
+    for (u32 n = checks_begin_nodes(s); n < p->nodes.count; ++n) {
+        const Node& node = p->nodes.data[n];
+        if (node.kind != NodeKind::Handler || node.first == 0 || p->nodes.data[node.first].kind != NodeKind::DeclStmt) continue;
+        for (u32 decl = p->nodes.data[node.first].ref; decl < p->nodes.data[node.first].extra && decl < p->decls.count; ++decl) declared[decl] = 1;
+    }
+    return declared;
+}
+
+static void check_shadows(Sema* s, Arena* arena, const u8* here) {
     if (!(s->options.warnings.words[0] & kWarnShadow)) return;
+    const u8* handled = nullptr;  // (looked for only once something was said: few files say anything)
     for (u32 decl = checks_begin(s); decl < s->p->decls.count; ++decl) {
         if (!here[decl]) continue;
-        if (!(uses.declared[decl] & kDeclaredByHandler)) check_shadowed_declaration(s, decl);  // (clang says nothing of a handler's variable)
+        const u32 said = s->diags.count;
+        check_shadowed_declaration(s, decl);
+        if (s->diags.count == said) continue;
+        if (handled == nullptr) handled = handler_declarations(s, arena);
+        if (handled[decl]) s->diags.count = said;  // (clang says nothing of a handler's variable)
     }
 }
 
@@ -44290,7 +44307,7 @@ void check_enum_mix(Sema* s, u32 at, const Expr& left, const Expr& right, bool c
     const Type other = first != 0 ? b : a;
     const bool floating = other.kind == TypeKind::Builtin && (other.builtin == Builtin::Float || other.builtin == Builtin::Double || other.builtin == Builtin::LongDouble);
     // (Asked last: it reads the predefines.)
-    if (((first == 0 || second == 0) && !floating) || pp_before_cxx20(p->pp->options)) return;
+    if (((first == 0 || second == 0) && !floating) || p->before_cxx20) return;
     if (first != 0 && second != 0) {
         const bool unnamed = (p->decls.data[first].name == 0 && !(p->decls.data[first].flags & kDeclTypedefName)) || (p->decls.data[second].name == 0 && !(p->decls.data[second].flags & kDeclTypedefName));
         const u64 bit = unnamed ? kMoreAnonEnumConversion : conditional ? kMoreEnumCompareConditional : compares ? kMoreEnumCompare : kMoreEnumEnumConversion;
@@ -49724,11 +49741,13 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     if (s->options.warnings.words[0] & (kWarnUnusedVariable | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedParameter | kWarnShadow)) {
         const u64 mark = arena->pos;
         Temp temp = temp_begin(&s->scratch);
-        const VariableUses uses = variable_uses(s, arena);
-        check_unused_variables(s, uses, checked.here);
-        check_set_but_unused(s, arena, uses, checked.here);
-        check_unused_parameters(s, uses, checked.here);
-        check_shadows(s, uses, checked.here);
+        if (s->options.warnings.words[0] & (kWarnUnusedVariable | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedParameter)) {
+            const VariableUses uses = variable_uses(s, arena);
+            check_unused_variables(s, uses, checked.here);
+            check_set_but_unused(s, arena, uses, checked.here);
+            check_unused_parameters(s, uses, checked.here);
+        }
+        check_shadows(s, arena, checked.here);
         temp_end(temp);
         arena_reset_to(arena, mark);
     }

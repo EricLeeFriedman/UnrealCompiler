@@ -22,6 +22,7 @@ struct Checked {
 };
 struct Incomplete;
 static_assert(!__builtin_is_implicit_lifetime(Incomplete));  // error
+static_assert(__builtin_is_implicit_lifetime(Incomplete[3]) && __builtin_is_implicit_lifetime(Incomplete[]));
 void f() {
     (void)Format{"abc"};
     (void)Format{"{"};  // error

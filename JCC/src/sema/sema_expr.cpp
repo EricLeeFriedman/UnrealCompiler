@@ -24576,6 +24576,8 @@ static void report_trait_of_incomplete(Typer* t, const Node& n) {
     const QualType type = node_type(t, n.first);
     if (type == 0 || is_unresolved(s, type) || !never_defined_class(s, type)) return;
     const Type c = canonical_type(s, type);
+    // (An array is made by being given room, whatever it holds.)
+    if (c.kind == TypeKind::Array && str_eq(name, str_lit("__builtin_is_implicit_lifetime"))) return;
     if (at < 11 && c.kind == TypeKind::Array && ((c.flags & kTypeIncomplete) || at < 3 || at >= 9)) return;
     if (at < 3 && c.kind == TypeKind::Record && (p->decls.data[c.a].flags & kDeclUnion)) return;
     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteTrait);

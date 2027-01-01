@@ -42238,6 +42238,36 @@ static void check_floating_template_parameter(Sema* s, u32 decl) {
 }
 
 // "template <void> struct A;" and one of a class that is never defined: no value can be given for it.
+// "template <class T> struct D : Unknown<T> {};": a base named alone that nothing declares. (Of a class that is no template, the base
+// clause's own typing tells it.)
+static void check_template_base_names(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Class || !(d.flags & kDeclTemplated) || d.tok == 0 || p->module_unit != 0 || p->module_imported) return;
+    const u32 limit = p->toks.count;
+    u32 at = d.tok + 1;
+    if (at < limit && tok_is(s, at, Tok::Less)) {
+        const u32 after = skip_template_args(s, at);
+        if (after == 0) return;
+        at = after;
+    }
+    if (at + 1 < limit && tok_at(s, at).kind == Tok::Identifier && tok_is(s, at + 1, Tok::Colon)) ++at;  // ("final")
+    if (at >= limit || !tok_is(s, at, Tok::Colon)) return;
+    for (u32 i = at + 1, depth = 0; i + 1 < limit && !tok_is(s, i, Tok::LBrace) && !tok_is(s, i, Tok::Semi); ++i) {
+        if (tok_is(s, i, Tok::Less) || tok_is(s, i, Tok::LParen)) {
+            ++depth;
+        } else if (tok_is(s, i, Tok::Greater) || tok_is(s, i, Tok::RParen)) {
+            depth -= depth != 0;
+        } else if (tok_is(s, i, Tok::GreaterGreater)) {
+            depth -= depth > 1 ? 2 : depth;
+        } else if (depth == 0 && tok_at(s, i).kind == Tok::Identifier && tok_at(s, i).reserved == 0 && (tok_is(s, i - 1, Tok::Colon) || tok_is(s, i - 1, Tok::Comma) || kw_at(s, i - 1) == Kw::public_ || kw_at(s, i - 1) == Kw::private_ || kw_at(s, i - 1) == Kw::protected_ || kw_at(s, i - 1) == Kw::virtual_) &&
+                   !tok_is(s, i + 1, Tok::ColonColon)) {
+            const Str text = ident_text(s, tok_at(s, i).ident);
+            if (text.len != 0 && text.data[0] != '_' && kw_at(s, i) == Kw::none && !sema_name_is_declared(s, tok_at(s, i).ident)) sema_report(s, i, DiagSeverity::Error, DiagCode::UnknownTypeName);
+        }
+    }
+}
+
 static void check_value_parameter_type(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -50086,6 +50116,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_global_initializer(s, decl);
     for (u32 decl : checked.decls) check_floating_template_parameter(s, decl);
     for (u32 decl : checked.decls) check_value_parameter_type(s, decl);
+    for (u32 decl : checked.decls) check_template_base_names(s, decl);
     for (u32 decl : checked.decls) check_interface_bases(s, decl);
     for (const NameRival& rival : p->rivals) {
         if (rival.tok >= checks_begin_tokens(s)) check_name_rival(s, rival);

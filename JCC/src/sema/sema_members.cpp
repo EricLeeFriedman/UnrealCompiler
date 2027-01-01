@@ -1241,8 +1241,9 @@ static void check_defined_again(Sema* s, u32 decl) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NeedsCompareHeader);
         }
         if (!(d.flags & kDeclFriend)) check_default_argument_again(s, decl);
-        // ("friend void g(int = 1);": only a definition may say so.)
-        if ((d.flags & kDeclFriend) && !(d.flags & kDeclSpecialization) && !has_body(p, d)) {
+        // ("friend void g(int = 1);": only a definition may say so, which "= delete" is too.)
+        const DeclSyntax* gx = (d.flags & kDeclFriend) ? syntax_or_null(s, decl) : nullptr;
+        if ((d.flags & kDeclFriend) && !(d.flags & kDeclSpecialization) && !has_body(p, d) && !(gx != nullptr && (gx->extra & kSyntaxDeleted))) {
             for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
                 if (p->decls.data[c].kind != DeclKind::Param || p->decls.data[c].init == 0) continue;
                 sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FriendDefaultArgument);

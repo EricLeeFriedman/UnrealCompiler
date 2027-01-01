@@ -24,3 +24,4 @@ struct D {
 template <class T> struct NeverMade {
     static_assert(sizeof(NeverMade) > 0);
 };
+struct FriendDeleted { friend void no_call(int = 1) = delete; };

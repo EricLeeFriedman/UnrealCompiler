@@ -2152,6 +2152,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             if (!parameter_clause(p, d, strict, &proto)) return false;
             if (*first == 0) *first = 1;
             bool has_exceptions = false;
+            bool has_reference = false;  // (a ref-qualifier, which only the exception specification and what follows may come after)
             for (;;) {
                 if (skip_attributes(p)) continue;
                 Kw k = kw(p);
@@ -2160,8 +2161,11 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                     has_exceptions = true;
                 }
                 if (k == Kw::const_ || k == Kw::volatile_ || k == Kw::restrict_ || k == Kw::unaligned) {
+                    if (has_reference && !p->lang_c && p->tentative == 0) fail(p, "nothing more may follow the ref-qualifier");  // ("const && &", "& const")
                     bump(p);
                 } else if (at(p, Tok::Amp) || at(p, Tok::AmpAmp)) {
+                    if (has_reference && !p->lang_c && p->tentative == 0) fail(p, "a function has one ref-qualifier");
+                    has_reference = true;
                     bump(p);
                 } else if (k == Kw::noexcept_) {
                     u32 noexcept_tok = p->pos;
@@ -2315,6 +2319,7 @@ static bool specialized_head_before(const Parser* p, u32 first) {
 // Declares what a declarator with its specifiers declares.
 u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (p->tentative != 0) return 0;
+    if (d->name == kNameLiteralOperator && d->is_function && p->c_linkage != 0 && !p->lang_c) fail(p, "a literal operator must have C++ linkage");  // (and read on)
     if (p->explicit_instantiation != 0 && !ds->is_typedef) {
         // "template void f<int>(int a);" declares nothing new, not even a. (It is noted, for
         // semantic analysis to find the instance it defines: no name finds it.)
@@ -2322,6 +2327,11 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         // vt<int>;", are noted as a function is.)
         // ("template int A<int>::m = 1;": an instantiation defines nothing of its own.)
         if (!d->is_function && (at(p, Tok::Equal) || at(p, Tok::LBrace))) fail(p, "a variable cannot be defined in an explicit instantiation");  // (and read on)
+        // ("template constexpr int f(int);", "template inline void g();": what is instantiated says neither.)
+        for (u32 tok = ds->first_tok; d->is_function && tok < d->name_tok && tok < p->toks.count; ++tok) {
+            const Kw word = kw_of(p->toks.data[tok]);
+            if (word == Kw::constexpr_ || word == Kw::inline_ || word == Kw::consteval_) fail(p, "an explicit instantiation cannot be declared \"inline\" or \"constexpr\"");  // (and read on)
+        }
         if (d->name != 0 && (d->is_function || d->qualifier_scope != 0 || d->has_template_args)) {
             u32 scope = d->qualifier_scope != 0 ? d->qualifier_scope : declaring_scope(p, d);
             u32 noted = declare_unnamed(p, DeclKind::Function, (d->flags & kNameIsConstructor) ? kNameConstructor : d->name, d->name_tok, scope, kDeclSpecialization);
@@ -2802,6 +2812,9 @@ bool parse_namespace(Parser* p) {
         if (existing == 0 && name != kNameAnonNamespace) {
             existing = namespace_in_inline_one(p, scope, name, 0);
             if (existing != 0) p->scopes.data[p->decls.data[existing].own_scope].reserved |= kScopeOpenedAround;
+        }
+        if (existing != 0 && is_inline && !(p->decls.data[existing].flags & kDeclInline) && name != kNameAnonNamespace && p->tentative == 0) {
+            fail(p, "a namespace that is not inline cannot be opened again as inline");  // (and read on)
         }
         if (existing != 0 && (p->decls.data[existing].flags & kDeclInline)) {
             if (!is_inline && name != kNameAnonNamespace && p->reopened_inline_namespace_count < 64) p->reopened_inline_namespaces[p->reopened_inline_namespace_count++] = name_tok;

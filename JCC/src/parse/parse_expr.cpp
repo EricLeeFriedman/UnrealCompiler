@@ -1,4 +1,5 @@
 // Names, template arguments and expressions.
+#include "lex/lexer.h"
 #include "parse/parse_internal.h"
 
 namespace uc {
@@ -1231,6 +1232,25 @@ static const char* quoted_error(const char* text, u64 length, u32 bits, u64* uni
         }
         const char e = text[i + 1];
         i += 2;
+        if (e == 'N') {
+            if (i >= length || text[i] != '{') return "'\\N' is followed by a character's name in braces";
+            u64 brace = i;
+            u64 close = i + 1;
+            for (; close < length && text[close] != '}'; ++close) {
+                const char in = text[close];
+                const bool of_names = (in >= 'A' && in <= 'Z') || (in >= '0' && in <= '9') || in == ' ' || in == '-' || in == '(' || in == ')';
+                if (!of_names) return "no character has this name";
+            }
+            if (close >= length || close == i + 1) return "an escape written with braces is empty, or has no '}'";
+            u32 point = 0;
+            // (A name that is not known here is refused where its value is wanted.)
+            if (read_braced_escape(e, text, length, &brace, &point)) {
+                if (point > 0x7f) *wide = true;
+                if (point > 0xffff) *astral = true;
+            }
+            i = close + 1;
+            continue;
+        }
         u32 radix = e == 'x' || e == 'u' || e == 'U' ? 16 : 8;
         const bool braced = i < length && text[i] == '{' && (e == 'x' || e == 'u' || e == 'o');
         u64 digits = e == 'u' ? 4 : e == 'U' ? 8 : e == 'x' ? length : 3;

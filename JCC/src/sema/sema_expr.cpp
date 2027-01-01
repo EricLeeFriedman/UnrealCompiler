@@ -1772,6 +1772,8 @@ Expr char_type(Sema* s, u32 tok) {
             u32 braced = 0;
             if (brace < text.len && text.data[brace] == '{' && read_braced_escape(text.data[i], text.data, text.len, &brace, &braced)) {
                 i = brace - 1;
+            } else if (brace < text.len && text.data[brace] == '{' && text.data[i] == 'N') {
+                while (i + 2 < text.len && text.data[i] != '}') ++i;  // (a name not known here)
             } else if (text.data[i] >= '0' && text.data[i] <= '7') {
                 for (u32 k = 1; k < 3 && text.data[i + 1] >= '0' && text.data[i + 1] <= '7'; ++k) ++i;
             } else if (text.data[i] == 'x' || text.data[i] == 'u' || text.data[i] == 'U') {
@@ -1830,9 +1832,9 @@ bool string_units(Sema* s, const PpToken& t, u32 unit, u64* out) {
             char e = text.data[at];
             ++at;
             from_escape = true;
-            if (at < end && text.data[at] == '{' && (e == 'x' || e == 'u' || e == 'o')) {  // (not "\n{0}")
+            if (at < end && text.data[at] == '{' && (e == 'x' || e == 'u' || e == 'o' || e == 'N')) {  // (not "\n{0}")
                 ok = read_braced_escape(e, text.data, end, &at, &code);
-                from_escape = e != 'u';  // (a code point, encoded like any other)
+                from_escape = e != 'u' && e != 'N';  // (a code point, encoded like any other)
             } else if (e == 'x') {
                 while (at < end && ((text.data[at] >= '0' && text.data[at] <= '9') || (text.data[at] >= 'a' && text.data[at] <= 'f') ||
                                     (text.data[at] >= 'A' && text.data[at] <= 'F'))) {

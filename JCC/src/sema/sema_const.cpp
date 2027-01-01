@@ -1116,7 +1116,7 @@ static bool char_at(Str text, u64& i, bool narrow, u64* out) {
         c = ok ? text.data[i] : 0;
         u64 brace = i + 1;
         u32 braced = 0;
-        if (brace < text.len && text.data[brace] == '{' && (c == 'x' || c == 'u' || c == 'o')) {
+        if (brace < text.len && text.data[brace] == '{' && (c == 'x' || c == 'u' || c == 'o' || c == 'N')) {
             ok = read_braced_escape(c, text.data, text.len, &brace, &braced);
             value = braced;
             i = ok ? brace - 1 : i;
@@ -16384,12 +16384,13 @@ bool eval_string(Eval* e, const Node& n, Value* out, u32 depth) {
             }
             char escape = text.data[at++];
             u64 value = 0;
-            const bool in_braces = text.data[at] == '{' && (escape == 'x' || escape == 'u' || escape == 'o');
+            const bool in_braces = text.data[at] == '{' && (escape == 'x' || escape == 'u' || escape == 'o' || escape == 'N');
             if (in_braces) {
                 u32 braced = 0;
                 ok = read_braced_escape(escape, text.data, text.len - 1, &at, &braced);
                 value = braced;
                 if (!ok) break;
+                if (escape == 'N') escape = 'u';  // (a code point)
             }
             switch (in_braces && escape != 'u' ? 0 : escape) {
                 case 0: break;

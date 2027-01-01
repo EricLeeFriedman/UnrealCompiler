@@ -841,6 +841,13 @@ const char* tok_name(Tok kind) {
 }
 
 bool read_braced_escape(char letter, const char* text, u64 end, u64* at, u32* value) {
+    if (letter == 'N') {
+        u64 close = *at + 1;
+        while (close < end && text[close] != '}') ++close;
+        if (close >= end || !character_named(text + *at + 1, close - *at - 1, value)) return false;
+        *at = close + 1;
+        return true;
+    }
     if (letter != 'x' && letter != 'u' && letter != 'o') return false;
     const u32 radix = letter == 'o' ? 8 : 16;
     u64 result = 0;

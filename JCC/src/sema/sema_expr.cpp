@@ -9318,10 +9318,14 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
         const Type q = canonical_type(s, qualifier);
         if (q.kind == TypeKind::Enum && m->kind == DeclKind::Enum && n.tok >= 4 && tok_is(s, n.tok - 3, Tok::ColonColon) && tok_at(s, n.tok - 2).kind == Tok::Identifier &&
             tok_at(s, n.tok - 2).ident == m->name) {
-            // ("C::K::one": the enumeration is named as a member of its class.)
+            // ("C::K::one": the enumeration is named as a member of C, its class or one derived from that, where "using Base::K;" may say who may
+            // name it.)
             const u32 cls = p->scopes.data[m->scope].owner;
-            if (cls != 0 && !(p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) && !decl_is_dependent(s, cls) &&
-                member_hidden(s, member, Entity{cls, 0}, nullptr, access_context(s, t))) {
+            QualType of = 0;
+            if (cls == 0 || (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls) ||
+                !read_qualifier(s, n.extra, n.tok - 3, t->env, &of, &is_namespace, &why) || is_namespace || of == 0) return;
+            const Type c = canonical_type(s, of);
+            if (c.kind == TypeKind::Record && member_hidden(s, member, Entity{c.a, c.d}, nullptr, access_context(s, t))) {
                 if (judged) t->invalid = true;
                 else sema_report(s, n.tok - 2, DiagSeverity::Error, DiagCode::MemberNotAccessible);
             }

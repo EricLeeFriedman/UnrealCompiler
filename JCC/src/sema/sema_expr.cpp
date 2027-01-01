@@ -31712,7 +31712,9 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 types[count++] = e.category == kPrvalue ? bare : type_reference(s, bare, e.category == kXvalue);
                 child(a);
             }
-            if (canonical_type(s, object).kind == TypeKind::Record) {
+            // (A prvalue of the class itself is what is made: no constructor is called.)
+            const bool elided = count == 2 && (canonical(s, types[1]) & ~kQualMask) == types[0];
+            if (canonical_type(s, object).kind == TypeKind::Record && !elided) {
                 // (What "new" makes is not destroyed by the expression.)
                 ++s->ending_ignored;
                 int r = constructing_throws(s, types, count);
@@ -33542,20 +33544,15 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
     const DeclSyntax* sx = syntax_or_null(s, fn);
     if (sx == nullptr) return 0;
     if (tok >= sx->spec_first && tok < sx->decl_end) {
-        // (Anywhere in the trailing return type: "-> TFuture<decltype(Callable())>".)
+        // (Anywhere in the trailing return type: "-> TFuture<decltype(Callable())>", and
+        // "-> decltype(rm<decltype(*this)>::type::f())": after an arrow outside all parentheses.)
         bool trailing = false;
         i32 parens = 0;
-        for (u32 back = tok; back > sx->spec_first && env.of == fn; --back) {
-            Tok k = tok_at(s, back - 1).kind;
-            if (k == Tok::RParen || k == Tok::RSquare) ++parens;
-            if (k == Tok::LParen || k == Tok::LSquare) {
-                if (parens == 0) break;  // inside the parameters, or something else's parentheses
-                --parens;
-            }
-            if (k == Tok::Arrow && parens == 0) {
-                trailing = true;
-                break;
-            }
+        for (u32 k = sx->spec_first; k < tok && env.of == fn && !trailing; ++k) {
+            Tok kind = tok_at(s, k).kind;
+            if (kind == Tok::LParen || kind == Tok::LSquare) ++parens;
+            if (kind == Tok::RParen || kind == Tok::RSquare) --parens;
+            trailing = kind == Tok::Arrow && parens == 0;
         }
         if (trailing) return trailing_decltype(s, tok, fn, env, *kept, invalid);
         const Node& n = p->nodes.data[*kept];

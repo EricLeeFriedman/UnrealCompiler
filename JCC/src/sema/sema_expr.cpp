@@ -36645,7 +36645,7 @@ static void put_instance_args(Sema* s, const TArg* args, u32 count, Arena* out, 
             char digits[24];  // plain-data-ok: format_u64 fills what is used
             i64 value = static_cast<i64>(arg.value);
             if (value < 0) put_text(out, str_lit("-"));
-            u32 n = format_u64(digits, value < 0 ? static_cast<u64>(-value) : static_cast<u64>(value));
+            u32 n = format_u64(digits, value < 0 ? 0 - static_cast<u64>(value) : static_cast<u64>(value));
             put_text(out, Str{digits, n});
         } else {
             put_text(out, str_lit("*"));

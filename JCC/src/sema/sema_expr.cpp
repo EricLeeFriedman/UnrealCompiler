@@ -21137,6 +21137,15 @@ static void check_incomplete_object(Sema* s, u32 decl) {
     }
     Type element = canonical_type(s, type);
     while (element.kind == TypeKind::Array && element.a != 0) element = canonical_type(s, element.a);
+    // ("Fn f = g;" of a template "template <class> struct Fn;" with guides: the class is the one deduced.)
+    if (d.kind == DeclKind::Var && element.kind == TypeKind::Record && element.d == 0 && element.a != 0 && decl_is_dependent(s, element.a)) {
+        Typer t = {};
+        typer_begin(s, &t, decl);
+        t.judging = true;
+        type = t.in_template ? 0 : deduced_class_variable(&t, decl, 0);
+        if (type == 0 || is_unresolved(s, type)) return;
+        element = canonical_type(s, type);
+    }
     if (element.kind == TypeKind::Record && specialized_after(s, element.d, d.tok)) return;
     if (declared_static_member && never_defined_class(s, type)) return;
     if (!never_defined_class(s, type)) {
@@ -25167,9 +25176,10 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         const bool drops = drops_qualifiers(s, from.type, tc.a);
         // (An array of unknown bound is not made one of a known bound.)
         if (target.kind == TypeKind::Array && fc.kind == TypeKind::Array && (fc.flags & kTypeIncomplete) && !(target.flags & kTypeIncomplete)) return 0;
-        // (A class rvalue or const reference from what is no class: a temporary, if a constructor makes one.)
+        // (A class rvalue or const reference from what is no class: a temporary, if a constructor makes one. That nothing can end it is
+        // not asked here: "decltype(static_cast<T&&>(1))" is valid.)
         if (is_static && taken && target.kind == TypeKind::Record && (fc.kind == TypeKind::Builtin || fc.kind == TypeKind::Enum || fc.kind == TypeKind::Pointer) &&
-            class_constructible_from(s, canonical(s, tc.a) & ~kQualMask, from) == 0) return 0;
+            class_constructible_from(s, canonical(s, tc.a) & ~kQualMask, from, true) == 0) return 0;
         if (target.kind != TypeKind::Record || fc.kind != TypeKind::Record) return similar_types(s, tc.a, from.type) ? (taken && casts_away_qualifiers(s, from.type, tc.a) == CastsAway::No ? 1 : 0) : -1;
         // (To the class itself or a base of it, or from a class down to one derived from it.)
         const Entity given = {fc.a, fc.d};
@@ -25460,7 +25470,7 @@ Expr cast_expr(Typer* t, const Node& n) {
         if (given.type != 0 && !is_unresolved(s, given.type) && !same && !(to_made && canonical_type(s, given.type).kind == TypeKind::Record)) {
             const OverloadResult r = resolve_constructor(s, canonical(s, to_made ? c.a : type) & ~kQualMask, &given, 1, to_made, false);
             // (The reference's is made from the value: an error where it is certain that no constructor takes it.)
-            if (to_made && r.kind != Overload::Chosen && !t->in_template && class_constructible_from(s, canonical(s, c.a) & ~kQualMask, given) == 0) {
+            if (to_made && r.kind != Overload::Chosen && !t->in_template && class_constructible_from(s, canonical(s, c.a) & ~kQualMask, given, true) == 0) {
                 sema_report_types(s, n.tok, DiagCode::CastNotAllowed, given.type, type);
             }
             report_no_constructor(s, t, n.tok, r);

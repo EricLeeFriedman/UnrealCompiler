@@ -1082,7 +1082,10 @@ Named resolve_decl(Sema* s, u32 decl, u32 inst, u32 tok, bool with_args) {
                         // object of a specialization: "deque(const deque&, const _Alloc&)".)
                         u32 tmpl = template_of_class(s, cls);
                         u32 params[16];  // plain-data-ok: template_params fills `count`
-                        u32 count = tmpl != 0 ? template_params(s, tmpl, params, 16) : 0;
+                        // (The parameters of its definition, which the guide deduces: those of a friend declaration in another template, where
+                        // that is the first of it, are a level deeper.)
+                        const u32 head = tmpl != 0 ? template_definition(s, tmpl) : 0;
+                        u32 count = head != 0 ? template_params(s, head, params, 16) : 0;
                         TArg own[16] = {};
                         bool plain = count != 0 && count <= 16;
                         for (u32 i = 0; i < count && plain; ++i) {

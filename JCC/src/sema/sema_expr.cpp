@@ -10962,6 +10962,11 @@ static void report_range_element(Typer* t, u32 node) {
     report_auto_reference(t, r.variable);
     if (p->decls.data[r.variable].kind == DeclKind::Decomposition) report_bindings(t, r.variable);
     if (p->decls.data[r.variable].kind != DeclKind::Var) return;
+    // (A "begin" or an "end" of the class's own that the code may not call.)
+    if (!r.is_array && r.range != 0) {
+        const u32 at = p->nodes.data[r.range].tok;
+        if (!report_function_access(t, at, r.begin_fn, r.over.type, r.begin_inst)) report_function_access(t, at, r.end_fn, r.over.type, r.end_inst);
+    }
     if (!r.is_array) {
         // ("for (auto x : list)" copies each element.)
         report_element_copied(t, r, r.element);

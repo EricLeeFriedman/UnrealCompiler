@@ -4387,6 +4387,7 @@ struct Set {
     bool shifted;      // the explicit object function being added is given its object as its first argument
     u8 phase;          // which declarations are added now: 0 all, 1 those before `before`, 2 those from it on
     bool adl_all;      // the arguments' namespaces are looked in whole, whatever `before` is
+    bool alone;        // of the declarations of a member's name only the one given: who asks looks at each
     bool no_adl;       // a name in parentheses, "(f)(x)": the arguments' namespaces are not looked in
     u32 block_using;   // the using-declaration in the function's body that unqualified lookup stops at, 0 for none
     u32 latest;        // while `before` is 0: OverloadResult::latest
@@ -5352,7 +5353,7 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
     u32 from = set->list.count;
     u32 steps = 0;
     bool any_inherited = false;
-    for (u32 x = first; x != 0; x = p->decls.data[x].prev_named) {
+    for (u32 x = first; x != 0; x = set->alone ? 0 : p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope) continue;
         if (++steps > 4096) {
@@ -8664,6 +8665,8 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
     s->lookup_no_adl = false;
     s->lookup_before = 0;
     s->lookup_block_using = 0;
+    set.alone = s->lookup_alone;
+    s->lookup_alone = false;
     if (unqualified) {
         // The name is looked up again from the function the call is in: the parser's lookup
         // takes a function declared only as a friend for visible, which it is not, and stops
@@ -8820,7 +8823,8 @@ int called_functions_order(Sema* s, const Expr& object, const Expr* args, u32 ar
         } else {
             c.conv[0] = conv_of(of[i]->by_pointer ? Rank::User : Rank::Exact);
             c.conv[0].is_ref = !of[i]->by_pointer;
-            c.conv[0].implicit_object = true;
+            c.conv[0].rref = (ft.flags & kTypeRefRValue) != 0;
+            c.conv[0].implicit_object = (ft.flags & (kTypeRefLValue | kTypeRefRValue)) == 0;
             c.conv[0].ref_quals = static_cast<u8>(of[i]->object_quals);
         }
         for (u32 k = 0; k < argc; ++k) {

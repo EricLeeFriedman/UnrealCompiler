@@ -7701,9 +7701,18 @@ QualType with_auto_named(Sema* s, QualType type, QualType named, u32 depth) {
     return (t.kind == TypeKind::Pointer ? type_pointer(s, to) : type_member_pointer(s, to, t.b)) | quals;
 }
 
-static void lambda_template_begin(Sema* s, QualType closure, LambdaTemplate* out) {
+static void lambda_template_begin(Sema* s, const CallTemplate& of, LambdaTemplate* out) {
     const Parser* p = s->p;
-    const Type c = canonical_type(s, closure);
+    if (of.closure == 0) {
+        deduction_begin(s, &out->own, of.tmpl);
+        out->type = templated_type(s, of.tmpl, of.inst);
+        out->constrained = function_template_constrained(s, of.tmpl);
+        const Type f = out->type != 0 ? canonical_type(s, out->type) : Type{};
+        out->packed =
+            f.kind == TypeKind::Function && f.c != 0 && type_of(s, canonical(s, s->type_lists.data[f.b + f.c - 1])).kind == TypeKind::PackExpansion;
+        return;
+    }
+    const Type c = canonical_type(s, of.closure);
     const Node n = p->nodes.data[c.a];
     Deduction* d = &out->own;
     d->s = s;
@@ -7763,14 +7772,14 @@ static bool lambda_heads_alike(Sema* s, const LambdaTemplate& a, const LambdaTem
     return alike;
 }
 
-int lambda_template_order(Sema* s, QualType a_closure, QualType b_closure, u32 argc) {
+int call_template_order(Sema* s, const CallTemplate& a_of, const CallTemplate& b_of, u32 argc) {
     Temp temp = temp_begin(&s->scratch);
     LambdaTemplate* a = push_struct<LambdaTemplate>(&s->scratch);
     LambdaTemplate* b = push_struct<LambdaTemplate>(&s->scratch);
     *a = LambdaTemplate{};
     *b = LambdaTemplate{};
-    lambda_template_begin(s, a_closure, a);
-    lambda_template_begin(s, b_closure, b);
+    lambda_template_begin(s, a_of, a);
+    lambda_template_begin(s, b_of, b);
     int order = 0;
     if (a->type != 0 && b->type != 0) {
         const bool a_from_b = lambda_deducible(s, a, *b, argc, 0);
@@ -7796,8 +7805,12 @@ int lambda_template_order(Sema* s, QualType a_closure, QualType b_closure, u32 a
                     Normalized y = normalized_begin(s);
                     u32* stand = push_array<u32>(&s->scratch, a->own.count + 1);
                     for (u32 i = 0; i < a->own.count; ++i) stand[i] = param_token(s, a->own.params[i]);
-                    normalize_function_constraints(s, 0, &a->own, stand, &x, 0, canonical_type(s, a_closure).a);
-                    if (!x.failed) normalize_function_constraints(s, 0, &b->own, stand, &y, 0, canonical_type(s, b_closure).a);
+                    const auto normalize = [&](const CallTemplate& of, const Deduction* with, Normalized* out) {
+                        normalize_function_constraints(s, of.closure != 0 ? 0 : templated_function(s->p, of.tmpl), with, stand, out, 0,
+                                                       of.closure != 0 ? canonical_type(s, of.closure).a : 0);
+                    };
+                    normalize(a_of, &a->own, &x);
+                    if (!x.failed) normalize(b_of, &b->own, &y);
                     order = subsumption_order(s, &x, &y);
                 }
             }

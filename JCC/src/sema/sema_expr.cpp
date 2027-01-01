@@ -11024,6 +11024,7 @@ struct CallCandidate {
     QualType closure;  // a base's closure; 0: `fn`
     u32 fn;            // an operator() of the class or of a base that is no closure
     u32 env;           // the instance `fn` is in
+    bool is_template;  // `fn` is one
 };
 UC_ASSERT_PLAIN_DATA(CallCandidate);
 struct CallCandidates {
@@ -11060,14 +11061,16 @@ static void add_call_candidates(Sema* s, Entity cls, u32 depth, CallCandidates* 
         const Decl d = p->decls.data[x];
         if (d.name != kNameOperatorCall || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate && d.kind != DeclKind::UsingDecl)) continue;
         any = true;
-        if (d.kind == DeclKind::FunctionTemplate) set->unsure = true;
-        if (d.kind == DeclKind::Function) {
+        if (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate) {
             if (set->count == 64) {
                 set->unsure = true;
                 return;
             }
-            set->list[set->count].fn = x;
-            set->list[set->count++].env = env;
+            CallCandidate* own = &set->list[set->count++];
+            *own = CallCandidate{};
+            own->fn = x;
+            own->env = env;
+            own->is_template = d.kind == DeclKind::FunctionTemplate;
         }
         if (d.kind != DeclKind::UsingDecl || base_count == 0) continue;
         // (The class its qualifier names; of a pack, "using Ts::operator()...;", or where that is not read, every base.)
@@ -11156,11 +11159,24 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
     if (at != argc) return unknown();
     Temp temp = temp_begin(&s->scratch);
     CalledFunction* fits = push_array<CalledFunction>(&s->scratch, set.count + 1);
+    Entity* own = push_array<Entity>(&s->scratch, set.count + 1);  // the class's own function meant, and its instance
     u32 fit_count = 0;
     const QualType of = canonical(s, object.type);
     for (u32 i = 0; i < set.count; ++i) {
-        const u32 own_fn = set.list[i].fn;
-        const u32 env = set.list[i].env;
+        own[i] = Entity{set.list[i].fn, set.list[i].env};
+        if (set.list[i].is_template) {
+            s->lookup_alone = true;
+            const OverloadResult r =
+                resolve_call(s, t->function, own[i].decl, kNameOperatorCall, own[i].inst, &object, args, argc, false, nullptr, 0);
+            if (r.kind == Overload::None) continue;
+            if (r.kind != Overload::Chosen || r.decl == 0) {
+                temp_end(temp);
+                return unknown();
+            }
+            own[i] = Entity{r.decl, r.inst};
+        }
+        const u32 own_fn = own[i].decl;
+        const u32 env = own[i].inst;
         const QualType closure = set.list[i].closure;
         const Type cc = own_fn == 0 ? canonical_type(s, closure) : Type{};
         u32 object_param = own_fn == 0 && cc.kind == TypeKind::Closure ? p->nodes.data[cc.a].ref : 0;
@@ -11196,6 +11212,9 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
         f.object_quals = own_fn != 0 ? ((ft.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((ft.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u)
                          : lambda_is_mutable(s, cc.a) ? 0u
                                                       : u32{kQualConst};
+        // ("operator()(int) &" takes no rvalue, unless it is const, and "operator()(int) &&" no lvalue.)
+        const bool const_ref = (ft.flags & (kTypeConst | kTypeVolatile)) == kTypeConst;
+        if (own_fn != 0 && (object.category == kLvalue ? (ft.flags & kTypeRefRValue) != 0 : (ft.flags & kTypeRefLValue) && !const_ref)) continue;
         // (One that is mutable is not called on a const object.)
         // (Unless by the pointer to a function that one with no captures converts to, [over.call.object]/2.)
         f.by_pointer = set.count > 1 && takes == 0 && (qt_quals(of) & ~f.object_quals & (kQualConst | kQualVolatile)) != 0;
@@ -11214,7 +11233,7 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
             viable = converts == 1;
         }
         if (!viable) continue;
-        f.generic = own_fn == 0 && lambda_generic(s, cc.a, cc.d) == 1;
+        f.generic = own_fn != 0 ? p->decls.data[p->decls.data[own_fn].parent].kind == DeclKind::FunctionTemplate : lambda_generic(s, cc.a, cc.d) == 1;
         fits[fit_count++] = f;
     }
     // Which of two is the better: as of any two functions, the conversions first, then one that is no template, then the more specialized.
@@ -11223,7 +11242,12 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
         const int by_conversions = called_functions_order(s, object, args, argc, x, y, &crossed);
         if (by_conversions != 0 || crossed) return by_conversions;
         if (x.generic != y.generic) return x.generic ? 1 : -1;
-        return x.generic ? lambda_template_order(s, set.list[x.index].closure, set.list[y.index].closure, argc + (x.takes_object ? 1u : 0u)) : 0;
+        if (!x.generic) return 0;
+        // (Of a function: its template, and the instance that is in.)
+        const auto templated = [&](u32 i) {
+            return own[i].decl == 0 ? CallTemplate{set.list[i].closure, 0, 0} : CallTemplate{0, p->decls.data[own[i].decl].parent, set.list[i].env};
+        };
+        return call_template_order(s, templated(x.index), templated(y.index), argc + (x.takes_object ? 1u : 0u));
     };
     u32 chosen = 0;
     for (u32 i = 1; i < fit_count; ++i) {
@@ -11232,6 +11256,7 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
     bool ambiguous = false;
     for (u32 i = 0; i < fit_count && !ambiguous; ++i) ambiguous = i != chosen && order(fits[chosen], fits[i]) >= 0;
     const u32 best = fit_count != 0 ? fits[chosen].index : ~0u;
+    const Entity best_own = fit_count != 0 ? own[best] : Entity{};
     const QualType best_function = fits[chosen].type;
     const bool best_generic = fit_count != 0 && fits[chosen].generic;
     // (What the pointer's function is given is given on to the lambda: an object a second time, which the generator does not follow.)
@@ -11246,7 +11271,7 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
     }
     if (given_twice) return of_declared(s, by_pointer.a, false);  // (not noted: the function that calls so is not generated)
     if (set.list[best].fn != 0) {
-        if (call != 0) note_callee(s, call, set.list[best].fn, set.list[best].env);
+        if (call != 0) note_callee(s, call, best_own.decl, best_own.inst);
         return of_declared(s, canonical_type(s, best_function).a, false);
     }
     if (call != 0) s->callees.put(call, (u64{0xFFFFFFFDu} << 32) | qt_index(set.list[best].closure));

@@ -1,5 +1,5 @@
 # overloaded_lambdas.py SEED COUNT: objects of classes derived from several lambdas, "struct Ov : T... { using T::operator()...; }": which lambda a
-# call chooses, by a number each returns, and whether the call is well-formed at all, by conversions, partial ordering and constraints.
+# call chooses, or which operator(), a template or not, of a class beside them, by a number each returns, and whether the call is well-formed at all, by conversions, partial ordering and constraints.
 import random, re, sys
 
 PRE = '''extern "C" int printf(const char*, ...);
@@ -66,13 +66,33 @@ def one(r, k, arity, want_mutable):
     return f'[{capture}]{head}({params}){after} {{ return {value}; }}'
 
 
+def functor(r, name, k, arity):
+    """A class with one to three operator()s of its own, made as the lambdas are."""
+    functions, seen = [], set()
+    for j in range(r.choice([1, 2, 2, 3])):
+        text = one(r, k, arity if r.random() < .9 else r.randint(0, 2), .15).replace('return ', f'return {j + 1}00000 + ')
+        head, params, after, body = re.match(r'\[[^]]*\](<.*?>(?: requires (?:\(sizeof\(T\) < 3\)|[^(]*))?)?(\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\))([^{]*)(\{.*)$', text).groups()
+        # (Two that differ in nothing but how the template's parameters are written are one function, twice.)
+        alike = re.sub(r'\b(auto|T|U|[xyz]|const|rest|Small|Whole|Number|Little)\b|= 7', '', params).replace(' ', '')
+        if alike in seen: continue
+        seen.add(alike)
+        quals = after.replace(' mutable', '') if ' mutable' in after else ' const' + after
+        functions.append(f'{"template " + head + " " if head else ""}int operator(){params}{quals} {body}')
+    return f'struct {name} {{ ' + ' '.join(functions) + ' };'
+
+
 def program(seed):
     r = random.Random(seed)
+    more = random.Random(seed * 7 + 1)  # (apart, so that a seed's lambdas stay what they were)
     out = []
     for g in range(4):
         arity = r.choice([1, 1, 1, 2, 2, 0]) if g else 1
         lambdas = [one(r, k, arity if r.random() < .9 else r.randint(0, 2), .15 if g % 2 else 0) for k in range(r.randint(2, 4))]
         made = r.choice(['Ov', 'Ov', 'Rec'])
+        for k in range(len(lambdas)):
+            if more.random() < .25:
+                out.append(functor(more, f'F{g}{k}', k, arity))
+                lambdas[k] = f'F{g}{k}{{}}'
         body = ['int i = 3; const int ci = 4; int* p = &i; const int* cp = &ci; short s = 2; unsigned char uc = 3; Base base; Derived derived; Last last; const Derived cderived; int arr[3] = {}; Box<int> box{1}; Box<int*> boxp{&i}; Arr<int, 3> a3{}; Arr<int, 5> a5{}; Arr<Box<char>, 2> ab{};',
                 f'auto o = {made}{{{", ".join(lambdas)}}}; const auto& co = o;']
         for n in range(14 if arity else 2):

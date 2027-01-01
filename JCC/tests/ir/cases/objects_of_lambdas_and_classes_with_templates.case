@@ -1,0 +1,39 @@
+// Calls of an object made of lambdas and of classes whose operator() is a template, or takes the object by a reference.
+template <class... Ts> struct Ov : Ts... { using Ts::operator()...; };
+template <class... Ts> Ov(Ts...) -> Ov<Ts...>;
+struct A { template <class T> int operator()(const T&) const { return 1; } int operator()(int) const { return 2; } template <class T> int operator()(T*) const { return 3; } };
+struct B { template <class T, class U> int operator()(T, U) const { return 4; } template <class T> int operator()(T) { return 5; } };
+template <class V> concept Small = sizeof(V) < 4;
+struct C { template <Small T> int operator()(T) const { return 6; } };
+template <class K> struct D { template <class T> int operator()(T, K) const { return 7 + int(sizeof(K)); } int operator()(K*) const { return 20; } };
+int c_a() { Ov v{A{}, [](long) { return 30; }}; int i = 0; return v(1) + v(1L) * 100 + v(&i) * 10000 + v(1.5) * 1000000; }
+int c_b() { Ov v{B{}, [](auto x, int) { return 31; }}; return v(1, 2) + v(1, 2L) * 100 + v(4) * 10000; }
+int c_c() { Ov v{C{}, [](auto x) { return 32; }}; return v('a') + v(1) * 100; }
+int c_d() { Ov v{D<int>{}, [](auto x, auto y) { return 33; }, [](long* p) { return 34; }}; int i = 0; long l = 0; return v(1.0, 2) + v(&i) * 100 + v(&l) * 10000 + v(1, 'c') * 1000000; }
+struct E : A { using A::operator(); int operator()(int, int) const { return 8; } };
+int c_e() { Ov v{E{}, [](auto... x) { return 35; }}; return v(1, 2) + v(1) * 100 + v() * 10000; }
+struct F { template <class T> int operator()(T) && { return 9; } template <class T> int operator()(T) const& { return 10; } };
+int c_f() { Ov v{F{}, [](const char*) { return 36; }}; return v(1) + v("") * 100 + Ov{F{}, [](const char*) { return 36; }}(2) * 10000; }
+struct G { template <class T> auto operator()(T x) const -> decltype(x.m) { return x.m; } }; struct M { int m; };
+int c_g() { Ov v{G{}, [](...) { return 37; }}; return v(M{3}) + v(1) * 100; }
+int c_h() { const Ov v{B{}, [](auto x) { return 38; }}; return v(1); }
+template <class T> int go(T x) { return Ov{A{}, [x](T*) { return 39; }}(&x); } int c_i() { return go(1) * 100 + go('c'); }
+struct R1 { int operator()(int) & { return 1; } int operator()(int) && { return 2; } int operator()(int) const& { return 3; } template <class T> int operator()(T*) & { return 4; } template <class T> int operator()(T*) const&& { return 5; } };
+template <class O, class A> int ask(O&& o, A a) { if constexpr (requires { static_cast<O&&>(o)(a); }) return static_cast<O&&>(o)(a); else return 9; }
+int c_j() { Ov v{R1{}, [](const char*) { return 6; }}; const auto& c = v; int i = 0; return ask(v, 1) * 100000 + ask(static_cast<decltype(v)&&>(v), 1) * 10000 + ask(c, 1) * 1000 + ask(v, &i) * 100 + ask(static_cast<decltype(v)&&>(v), &i) * 10 + ask(c, &i); }
+struct R2 { int operator()(int) & { return 1; } }; int c_k() { Ov v{R2{}, [](auto) { return 7; }}; const auto& c = v; return ask(v, 1) * 100 + ask(static_cast<decltype(v)&&>(v), 1) * 10 + ask(c, 1); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_g());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    h = h * 31 + static_cast<unsigned>(c_i());
+    h = h * 31 + static_cast<unsigned>(c_j());
+    h = h * 31 + static_cast<unsigned>(c_k());
+    return static_cast<int>(h & 0x7fffffff);
+}

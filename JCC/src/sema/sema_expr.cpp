@@ -24555,12 +24555,15 @@ static int dynamic_cast_judged(Sema* s, QualType to, const Expr& from) {
 }
 
 // Whether `to` is a class that certainly cannot be made of `from` in parentheses. What a type does not say is not judged: a null pointer
-// constant, a string, a function named by "&". (A prvalue of the class itself is the object, and nothing is made of it.)
+// constant, a string, a function named by "&"; nor is a class with conversion functions, or how the object made ends. (A prvalue of the class
+// itself is the object, and nothing is made of it.)
 static bool class_not_made_of(Sema* s, QualType to, const Expr& from) {
     const QualType cls = canonical(s, to) & ~kQualMask;
     if (type_of(s, cls).kind != TypeKind::Record || from.is_null || from.is_string || from.takes_address || from.address_set != 0) return false;
     if (from.category == kPrvalue && (canonical(s, from.type) & ~kQualMask) == cls) return false;
-    return class_constructible_from(s, cls, from) == 0;
+    const Type fc = canonical_type(s, from.type);
+    if (fc.kind == TypeKind::Record && !class_has_no_conversions(s, fc)) return false;
+    return class_constructible_from(s, cls, from, true) == 0;
 }
 
 // Whether `word`_cast<`to`>(value) is a cast the language has: 1, 0, or -1 if that is not told here.

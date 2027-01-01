@@ -11750,21 +11750,29 @@ static QualType class_of_parameter(Sema* s, QualType param) {
     return canonical(s, param) & ~kQualMask;
 }
 
+// The arguments from `first` on, each by its type alone, in s->scratch (the caller's to end); null if one is not told.
+static const Expr* typed_arguments(Eval* e, u32 first, u32* argc) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Expr* typed = push_array_zero<Expr>(&s->scratch, kMaxCallArgs);
+    u32 count = 0;
+    for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next, ++count) {
+        if (count == kMaxCallArgs || p->nodes.data[arg].kind == NodeKind::Pack) return nullptr;
+        bool invalid = false;
+        typed[count] = p->nodes.data[arg].kind == NodeKind::InitList ? list_expr(s, arg, e->env) : unevaluated_expr(s, arg, e->env, &invalid);
+        if (invalid || typed[count].type == 0) return nullptr;
+    }
+    *argc = count;
+    return typed;
+}
+
 // The type of the constructor of class `type` that takes the arguments from `first` on, chosen by their types alone; 0 if not told.
 static QualType constructor_by_types(Eval* e, QualType type, u32 first) {
     Sema* s = e->s;
-    const Parser* p = s->p;
     Temp temp = temp_begin(&s->scratch);
-    Expr* typed = push_array_zero<Expr>(&s->scratch, kMaxCallArgs);
     u32 argc = 0;
-    bool told = true;
-    for (u32 arg = first; arg != 0 && told; arg = p->nodes.data[arg].next, ++argc) {
-        bool invalid = false;
-        told = argc < kMaxCallArgs && p->nodes.data[arg].kind != NodeKind::Pack;
-        if (told) typed[argc] = p->nodes.data[arg].kind == NodeKind::InitList ? list_expr(s, arg, e->env) : unevaluated_expr(s, arg, e->env, &invalid);
-        told = told && !invalid && typed[argc].type != 0;
-    }
-    const OverloadResult r = told ? resolve_constructor(s, type, typed, argc, false, false) : OverloadResult{};
+    const Expr* typed = typed_arguments(e, first, &argc);
+    const OverloadResult r = typed != nullptr ? resolve_constructor(s, type, typed, argc, false, false) : OverloadResult{};
     temp_end(temp);
     const QualType chosen = r.kind == Overload::Chosen && r.implicit == kImplicitNone ? decl_type(s, r.decl, r.inst) : 0;
     return chosen != 0 && !is_unresolved(s, chosen) && canonical_type(s, chosen).kind == TypeKind::Function ? chosen : 0;
@@ -11787,16 +11795,9 @@ static QualType function_by_types(Eval* e, u32 found, u32 inst, const Expr* obje
         temp_end(temp);
         return 0;
     }
-    Expr* typed = push_array_zero<Expr>(&s->scratch, kMaxCallArgs);
     u32 argc = 0;
-    bool told = true;
-    for (u32 arg = first; arg != 0 && told; arg = p->nodes.data[arg].next, ++argc) {
-        bool invalid = false;
-        told = argc < kMaxCallArgs && p->nodes.data[arg].kind != NodeKind::Pack;
-        if (told) typed[argc] = p->nodes.data[arg].kind == NodeKind::InitList ? list_expr(s, arg, e->env) : unevaluated_expr(s, arg, e->env, &invalid);
-        told = told && !invalid && typed[argc].type != 0;
-    }
-    const OverloadResult r = told ? resolve_call(s, e->env.of, found, p->decls.data[found].name, inst, object, typed, argc, false, written.count != 0 ? written.data : nullptr, written.count) : OverloadResult{};
+    const Expr* typed = typed_arguments(e, first, &argc);
+    const OverloadResult r = typed != nullptr ? resolve_call(s, e->env.of, found, p->decls.data[found].name, inst, object, typed, argc, false, written.count != 0 ? written.data : nullptr, written.count) : OverloadResult{};
     temp_end(temp);
     const QualType chosen = r.kind == Overload::Chosen && r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
     if (chosen == 0 || is_unresolved(s, chosen) || canonical_type(s, chosen).kind != TypeKind::Function) return 0;
@@ -13427,6 +13428,21 @@ static int string_length_call(Eval* e, const Node& callee, u32 first_arg, Value*
     return -1;  // (no zero: past its end)
 }
 
+// The type of what argument `arg` points to, or of the elements of the array it is ("__builtin_memcpy(a, r, N)" of a member
+// a[N]), and its size; 0 if not told.
+static QualType pointed_element(Eval* e, u32 arg, u64* size, u32 depth) {
+    Sema* s = e->s;
+    const QualType type = expression_type(e, arg, depth + 1);
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    Type pointed = canonical_type(s, type);
+    if (pointed.kind == TypeKind::LValueRef || pointed.kind == TypeKind::RValueRef) pointed = canonical_type(s, pointed.a);
+    if (pointed.kind != TypeKind::Pointer && pointed.kind != TypeKind::Array) return 0;
+    const QualType element = canonical(s, pointed.a) & ~kQualMask;
+    u32 align = 0;
+    Why why = Why::None;
+    return sema_size_align(s, element, size, &align, &why) ? element : 0;
+}
+
 // "__builtin_memcmp(a, b, n)", "__builtin_wmemcmp(a, b, n)", "__builtin_char_memchr(p, c, n)" and
 // "__builtin_wmemchr(p, c, n)" (std::char_traits' compare() and find() in MSVC's library, as they are
 // constant evaluated), of characters the evaluator holds. memcmp also takes other integers of one
@@ -13455,16 +13471,9 @@ static int characters_call(Eval* e, const Node& callee, u32 first_arg, Value* ou
             if (held[i].object != 0 || is_record_value(s, held[i])) return -1;
             continue;
         }
-        QualType type = expression_type(e, args[i], depth + 1);
-        if (type == 0 || is_unresolved(s, type)) return -1;
-        Type pointed = canonical_type(s, type);
-        if (pointed.kind == TypeKind::LValueRef || pointed.kind == TypeKind::RValueRef) pointed = canonical_type(s, pointed.a);
-        if (pointed.kind != TypeKind::Pointer && pointed.kind != TypeKind::Array) return -1;
-        QualType element = canonical(s, pointed.a) & ~kQualMask;
         u64 size = 0;
-        u32 align = 0;
-        Why why = Why::None;
-        if (!sema_size_align(s, element, &size, &align, &why) || size != (wide ? 2u : 1u) || slot_count(s, element, 0) != 1) return -1;
+        const QualType element = pointed_element(e, args[i], &size, depth);
+        if (element == 0 || size != (wide ? 2u : 1u) || slot_count(s, element, 0) != 1) return -1;
         if (held[i].object != 0) slots[i] = block_slots(e, held[i].object, &lengths[i]);
     }
     *out = make_value(0, finds ? 64 : 32, finds);
@@ -13511,17 +13520,9 @@ static int copy_bytes_call(Eval* e, const Node& callee, u32 first_arg, Value* ou
     if (!eval(e, first_arg, &to, depth + 1) || !eval(e, from_node, &from, depth + 1) || !eval(e, count_node, &bytes, depth + 1)) return -1;
     if (to.object == 0 || from.object == 0 || is_record_value(s, to) || is_record_value(s, from) || bytes.object != 0) return -1;
     // (Each slot an element, of the type the destination points to.)
-    // (Or an array itself, "__builtin_memcpy(a, r, N)" of a member a[N].)
-    QualType pointer = expression_type(e, first_arg, depth + 1);
-    if (pointer == 0 || is_unresolved(s, pointer)) return -1;
-    Type pointed = canonical_type(s, pointer);
-    if (pointed.kind == TypeKind::LValueRef || pointed.kind == TypeKind::RValueRef) pointed = canonical_type(s, pointed.a);
-    if (pointed.kind != TypeKind::Pointer && pointed.kind != TypeKind::Array) return -1;
-    QualType element = canonical(s, pointed.a) & ~kQualMask;
     u64 size = 0;
-    u32 align = 0;
-    Why why = Why::None;
-    if (!sema_size_align(s, element, &size, &align, &why) || size == 0 || bytes.bits % size != 0 || slot_count(s, element, 0) != 1) return -1;
+    const QualType element = pointed_element(e, first_arg, &size, depth);
+    if (element == 0 || size == 0 || bytes.bits % size != 0 || slot_count(s, element, 0) != 1) return -1;
     u64 count = bytes.bits / size;
     u64 to_length = 0;
     u64 from_length = 0;

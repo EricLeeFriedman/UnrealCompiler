@@ -9417,7 +9417,9 @@ static bool report_function_access(Typer* t, u32 tok, u32 fn, QualType object, u
             return false;
         code = DiagCode::BaseInTwoPlaces;
     }
-    sema_report(s, tok, DiagSeverity::Error, code);
+    // (An assignment from a class looks at the value from the operator and from the value itself: one mistake, said once.)
+    const SemaDiag* last = s->diags.count != 0 ? &s->diags.data[s->diags.count - 1] : nullptr;
+    if (last == nullptr || last->code != static_cast<u16>(code) || last->tok + 1 < tok || tok + 1 < last->tok) sema_report(s, tok, DiagSeverity::Error, code);
     return true;
 }
 
@@ -14051,7 +14053,8 @@ static bool report_ambiguous_conversion(Typer* t, u32 tok, const Expr& object, Q
             if ((source.a == target.a && source.d == target.d) || (is_base_of(s, Entity{target.a, target.d}, Entity{source.a, source.d}, &base, &why, 0) && base)) return false;
         }
         u32 inst = 0;
-        const u32 fn = class_conversion_to(s, canonical(s, object.type), canonical(s, to), &inst, direct);
+        // (Bound to a reference, "const T&", the function gives the class the reference is to.)
+        const u32 fn = class_conversion_to(s, canonical(s, object.type), canonical(s, refers && of_class ? wanted.a : to) & ~kQualMask, &inst, direct);
         return fn != 0 && report_function_access(t, tok, fn, object.type, inst);
     }
     sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
@@ -16445,6 +16448,8 @@ static void report_converted_by_deleted(Typer* t, u32 tok, const Expr& value, Qu
     Why why = Why::None;
     if (from.kind == TypeKind::Record && (tag_key(s, from.a) == tag_key(s, object.a) || !is_base_of(s, Entity{object.a, object.d}, Entity{from.a, from.d}, &derived, &why, 0) || derived)) return;
     const OverloadResult r = resolve_constructor(s, held, &value, 1, true, false);
+    // ("T x = g;" by a conversion function of g's class that the code has no access to.)
+    if (r.kind == Overload::Chosen && r.converter != 0 && from.kind == TypeKind::Record && tc.kind == TypeKind::Record) report_function_access(t, tok, r.converter, value.type, r.converter_inst);
     if (r.kind == Overload::Chosen && r.converter == 0) {
         report_deleted_constructor(s, t, tok, r);
         // ("f(1)" where the constructor that takes it is private.)

@@ -9254,7 +9254,7 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
         member = m->parent;
         m = &p->decls.data[member];
         if (member == 0 || m->kind != DeclKind::Enum) return;
-    } else if (m->kind != DeclKind::Field && m->kind != DeclKind::Var && m->kind != DeclKind::Function) {
+    } else if (m->kind != DeclKind::Field && m->kind != DeclKind::Var && m->kind != DeclKind::Function && m->kind != DeclKind::VarTemplate) {
         return;
     }
     if (m->scope == 0 || p->scopes.data[m->scope].kind != ScopeKind::Class) return;

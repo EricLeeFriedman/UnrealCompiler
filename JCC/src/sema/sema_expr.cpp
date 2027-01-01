@@ -36667,7 +36667,8 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
         // "auto&" and "const auto&" refer to the value as it is, qualifiers kept; "auto&&" too,
         // as an rvalue reference unless the value is an lvalue.
         bool rvalue = around.kind == TypeKind::RValueRef && e.category != kLvalue;
-        return type_reference(s, type | qt_quals(around.a), rvalue);
+        // (An array takes them on its element, "const auto&" of a "char[4]".)
+        return type_reference(s, add_quals(s, type, qt_quals(around.a)), rvalue);
     }
     if (around.kind == TypeKind::Pointer) {
         // "auto*" and "const auto*": a pointer the value decays to, what it points at qualified as written.
@@ -36735,11 +36736,13 @@ static QualType body_auto_type_of(Typer* t, u32 decl);
 // ("auto [j] = A{j};": an initializer that names what it declares, directly or through its bindings, asks for its own type.)
 QualType body_auto_type(Typer* t, u32 decl) {
     Sema* s = t->s;
+    // (The same variable of another instance is another one: "constexpr auto t = f<P + 1>();" of a recursive "auto f()".)
+    const u64 asked = u64{t->body_inst} << 32 | decl;
     for (u32 i = 0; i < s->typing_auto_count; ++i) {
-        if (s->typing_auto[i] == decl) return 0;
+        if (s->typing_auto[i] == asked) return 0;
     }
-    if (s->typing_auto_count == 16) return 0;
-    s->typing_auto[s->typing_auto_count++] = decl;
+    if (s->typing_auto_count == 64) return 0;
+    s->typing_auto[s->typing_auto_count++] = asked;
     // (Its initializer is in the lambdas it is declared in alone: "auto& l = a; [a, l](auto) { decltype(l) r = l; }" is no reference to the const
     // copy of `a`.)
     const u32 all = t->lambda_count;

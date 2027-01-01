@@ -1561,6 +1561,7 @@ constexpr u32 kIntegerWanted = ~0u;
 // 0.
 // `whole`: the expression of that operator, 0 if not told: no operand is converted where it calls an operator function, a friend's or a
 // namespace's too.
+static bool default_argument(Eval* e, u32 param, Env env, QualType type, u32 site, Value* out, u8* told, u32 depth);
 static bool convert_operand(Eval* e, u32 node, const Value* have, Tok op, Value* out, u32 depth, u32 other = 0, u32 whole = 0);
 constexpr u32 kNodeUnknown = ~0u;
 
@@ -9808,7 +9809,12 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
         given.in_default_argument = true;
         given.run_time = e->run_time && !has_specifier(s, ctor, Kw::consteval_);
         given.call_site = outer_site(e) != 0 ? outer_site(e) : site != 0 ? site : kNoSite;
-        filled = full_count < kMaxCallArgs && pd.init != 0 && eval(&given, pd.init, &full[full_count], depth + 1);
+        // ("locale_ref loc = {}": what is made of nothing, as a function's default argument is.)
+        const bool braces = pd.init != 0 && p->nodes.data[pd.init].kind == NodeKind::InitList && p->nodes.data[pd.init].first == 0;
+        u8 told = 0;
+        filled = full_count < kMaxCallArgs && pd.init != 0 &&
+                 (braces ? default_argument(&given, c, given.env, 0, given.call_site, &full[full_count], &told, depth + 1)
+                         : eval(&given, pd.init, &full[full_count], depth + 1));
         ++full_count;
     }
     Frame frame = {};
@@ -12329,6 +12335,18 @@ static bool default_argument(Eval* e, u32 param, Env env, QualType type, u32 sit
         e->made_at = inner.call_site;
         e->made_of_list = true;
         return construct(e, canonical(s, type) & ~kQualMask, nullptr, nullptr, 0, out, depth + 1) || fail(e, Why::Call);
+    }
+    // ("int n = {}", "T* p = {}": zero.)
+    const TypeKind of = empty && type != 0 && !is_unresolved(s, type) ? canonical_type(s, type).kind : TypeKind::None;
+    if (of == TypeKind::Builtin || of == TypeKind::Enum || of == TypeKind::Pointer) {
+        bool ok = true;
+        if (of == TypeKind::Pointer) {
+            *out = make_value(0, 64, true);
+            out->type = canonical(s, type) & ~kQualMask;
+        } else {
+            *out = convert_to(s, make_value(0, 32, false), canonical(s, type) & ~kQualMask, &ok);
+        }
+        return ok || fail(e, Why::Constant);
     }
     if (!eval(&inner, d.init, out, depth + 1)) return part_failed(e, inner);
     call_done(e, inner);
@@ -16893,6 +16911,14 @@ static bool class_assign(Eval* e, u32 node, const Node& n, Value* out, u32 depth
     const QualType left_type = operand_expression_type(e, n.first, depth);
     Type lc = left_type != 0 && !is_unresolved(s, left_type) ? canonical_type(s, left_type) : Type{};
     if (lc.kind == TypeKind::LValueRef || lc.kind == TypeKind::RValueRef) lc = canonical_type(s, lc.a);
+    if (lc.kind == TypeKind::None && (p->nodes.data[n.first].kind == NodeKind::Call || p->nodes.data[n.first].kind == NodeKind::Unary)) {
+        // ("*out++ = c" and "a.front() = v" where an object is what is given back: typed without evaluating it.)
+        bool invalid = false;
+        const QualType typed = unevaluated_type(s, n.first, e->env, &invalid);
+        const Type tc = typed != 0 && !invalid && !is_unresolved(s, typed) ? canonical_type(s, typed) : Type{};
+        const Type referred_to = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef ? canonical_type(s, tc.a) : tc;
+        if (referred_to.kind == TypeKind::Record) lc = referred_to;
+    }
     if (lc.kind != TypeKind::Record) {
         // (A local declared auto, or "*this": what it holds says.)
         const Node& ln = p->nodes.data[n.first];
@@ -19054,6 +19080,26 @@ static bool eval_operator(Eval* e, u32 node, const Node& n, Value* out, u32 dept
     return eval_binary_plain(e, node, n, out, depth);
 }
 
+// The name of a variable or parameter of an empty class that is no constant, "constexpr V v = x;" or "V(x)": a copy or conversion of
+// it reads nothing, so any object of the class does. Its value in *out; `was`, what was wrong before the name was read.
+static bool empty_variable_named(Eval* e, u32 node, Why was, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Node& n = s->p->nodes.data[node];
+    if (s->p->lang_c || n.kind != NodeKind::Name || n.ref == 0 || (s->p->decls.data[n.ref].kind != DeclKind::Var && s->p->decls.data[n.ref].kind != DeclKind::Param)) return false;
+    // (The variable named here alone: not "X<R<T>>::value", which is looked up in what is before it, and is no object where that
+    // cannot be formed.)
+    if (was == Why::Substitution || (n.extra != 0 && n.extra != n.tok)) return false;
+    const QualType type = decl_type(s, n.ref, e->env.inst);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record) return false;
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    if (layout == nullptr || !(layout->flags & kLayoutEmpty)) return false;
+    e->why = was;
+    return construct(e, type_record(s, c.a, c.d), nullptr, nullptr, 0, out, depth);
+}
+
 static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     if (node == 0 || depth > 256) {
@@ -19456,7 +19502,8 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             if (u32 inst = 0, own = n.ref == 0 ? own_member_named(e, n, &inst) : 0; own != 0) return eval_field(e, node, own, inst, out, depth);
             if (n.ref != 0 && (s->p->decls.data[n.ref].kind == DeclKind::Function || s->p->decls.data[n.ref].kind == DeclKind::FunctionTemplate) && function_value(e, node, out)) return true;
             if (e->cells != nullptr && e->cells->out_of_union && !name_in_use(e, node, n.ref, depth)) return fail(e, Why::Constant);
-            if (!eval_name(e, n, out, depth)) {
+            if (const Why was = e->why; !eval_name(e, n, out, depth)) {
+                if (e->cells != nullptr && e->frame == nullptr && empty_variable_named(e, node, was, out, depth)) return true;
                 // (An object of a class that is no constant, for a member of it that reads nothing of it.)
                 if (e->cells == nullptr || !e->cells->any_variable || e->frame != nullptr || n.ref == 0 || !own_static(e, n.ref)) return false;
                 Eval probe = *e;

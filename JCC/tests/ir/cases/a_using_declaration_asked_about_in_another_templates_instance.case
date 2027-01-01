@@ -1,0 +1,16 @@
+// Members that a using-declaration brings, asked about in the instance of another template: looked up with their own class's arguments.
+template <class D> struct traits; 
+template <class D> struct Base { typedef typename traits<D>::Scalar Scalar; enum { Flags = traits<D>::Flags, E2 = 3 }; };
+template <class D> struct MBase : Base<D> { using Base<D>::Flags; using Base<D>::E2; template <class T> static int f(T); static int f(int); };
+struct X; template <> struct traits<X> { typedef int Scalar; enum { Flags = 5 }; }; struct X : MBase<X> {};
+template <class E> struct evaluator { enum { Cost = sizeof(char[1 + E::Flags]), C2 = noexcept(E::Flags) ? int(E::E2) : 0 }; };
+template <class E> struct redux { typedef typename E::XprType XprType; enum { S = sizeof(XprType::Flags) + sizeof(XprType::f(1)), N = requires { XprType::Flags; } ? 2 : 1, M = requires { &XprType::f; } ? 2 : 1 }; static int get() { return S + N * 100 + M * 1000; } };
+struct Ev { typedef X XprType; };
+int c_0() { return evaluator<X>::Cost; } int c_1() { return redux<Ev>::get(); } int c_2() { return evaluator<X>::C2; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    return static_cast<int>(h & 0x7fffffff);
+}

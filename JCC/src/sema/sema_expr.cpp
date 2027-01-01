@@ -28605,6 +28605,8 @@ static bool assigned_list_refused(Typer* t, u32 node, u32 value, u32 depth) {
     return object_made(t, param, Form::CopyBraces, list.first, depth + 1) == 0;
 }
 
+static bool copied_here(Typer* t, QualType type, const Expr& from);
+
 // Whether the object `callee` of a lambda does not take the arguments it is given: one that does not convert to its
 // parameter, a list in braces that makes none, or, with packs, more or fewer than there are parameters.
 static bool closure_argument_refused(Typer* t, u32 callee, u32 depth) {
@@ -28687,9 +28689,11 @@ static bool closure_argument_refused(Typer* t, u32 callee, u32 depth) {
         const Expr& value = given.values[i];
         if (value.type == 0 || is_unresolved(s, value.type)) continue;
         if (expr_converts(s, value, declared) == 0) return true;
-        if (canonical_type(s, declared).kind == TypeKind::Record && (class_is_abstract(s, declared) || expr_copy_deleted(s, value, declared)))
+        if (canonical_type(s, declared).kind == TypeKind::Record && (class_is_abstract(s, declared) || expr_copy_deleted(s, value, declared) || value_barred(t, declared)))
             return true;
-        if (made_by_unusable(t, value, declared) || takes_barred_base(t, value, declared, false) || makes_no_temporary(t, value, declared))
+        // (One of the class itself that is no prvalue is copied or moved: "[](C x) {}(b)" of a class whose copy is deleted by a base.)
+        if (canonical_type(s, declared).kind == TypeKind::Record && value.category != kPrvalue && ((canonical(s, value.type) ^ canonical(s, declared)) & ~kQualMask) == 0 && !copied_here(t, declared, value)) return true;
+        if (made_by_unusable(t, value, declared) || takes_barred_base(t, value, declared, false) || makes_no_temporary(t, value, declared) || temporary_barred(t, value, declared))
             return true;
         // (Nor by a constructor whose own parameter is a copy of it that cannot be made.)
         if (copy_impossible(s, declared, value, t->function != 0 ? t->function : t->cls)) return true;
@@ -30261,13 +30265,13 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                             const bool derived = made.kind == TypeKind::Record && fc.kind == TypeKind::Record &&
                                                  class_reaches_base(s, fc.a, fc.d, made.a, made.d, false, 0);
                             if (!similar && !derived)
-                                return !temporary ? 0 : object_made(t, canonical(s, c.a) & ~kQualMask, Form::Braces, held, depth);
+                                return !temporary || braced_value_barred(t, canonical(s, c.a) & ~kQualMask) ? 0 : object_made(t, canonical(s, c.a) & ~kQualMask, Form::Braces, held, depth);
                             if (derived && base_hidden(t, fc, made)) return 0;
                             if (converts >= 0) return converts;
                         }
                     }
                     // (Nothing keeps an object that cannot be ended, "T{}" of a "C&&".)
-                    if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && (held == 0 || p->nodes.data[held].next != 0) &&
+                    if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && (held == 0 || p->nodes.data[held].next != 0 || p->nodes.data[held].kind == NodeKind::InitList) &&
                         braced_value_barred(t, canonical(s, c.a) & ~kQualMask))
                         return 0;
                     if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && held != 0 &&

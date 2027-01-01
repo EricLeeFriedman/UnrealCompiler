@@ -2883,6 +2883,12 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
             const bool bounded = eval_number_node(s, *node, r->env, &v, &why);
             --s->local_addresses;
             if (!bounded) {
+                // ("char (*)[sizeof(declval<int>().x)]": what cannot be formed fails the substitution, as it does anywhere else.)
+                if (why != Why::Dependent && r->env.inst != 0 && !s->p->lang_c) {
+                    bool invalid = false;
+                    unevaluated_expr(s, *node, r->env, &invalid);
+                    if (invalid) why = Why::Substitution;
+                }
                 if (why == Why::Dependent) {
                     // "T[N]" with N a parameter: what a partial specialization matches.
                     const Node& n = s->p->nodes.data[*node];

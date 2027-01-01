@@ -669,6 +669,33 @@ void write_sema_message(Writer* w, const SemaDiag& diag) {
     }
 }
 
+// Clang says nothing of a variable that is not used in a block with an error, nor of a function not used in a file with one:
+// the error may be why, and is the one mistake.
+bool unused_beside_error(Sema* s, const SemaDiag& diag) {
+    const DiagCode code = static_cast<DiagCode>(diag.code);
+    if (code == DiagCode::UnusedFunction) return true;
+    if (code != DiagCode::UnusedVariable && code != DiagCode::UnusedButSetVariable) return false;
+    const Array<PpToken>& toks = s->p->toks;
+    // The braces of the block the variable is in.
+    u32 open = diag.tok;
+    for (u32 depth = 0; open != 0; --open) {
+        const Tok kind = toks.data[open].kind;
+        if (kind == Tok::RBrace) ++depth;
+        if (kind == Tok::LBrace && depth-- == 0) break;
+    }
+    u32 close = diag.tok;
+    for (u32 depth = 0; close + 1 < toks.count; ++close) {
+        const Tok kind = toks.data[close].kind;
+        if (kind == Tok::LBrace) ++depth;
+        if (kind == Tok::RBrace && depth-- == 0) break;
+    }
+    for (u32 i = 0; i < s->diags.count; ++i) {
+        const SemaDiag& other = s->diags.data[i];
+        if (other.severity == static_cast<u8>(DiagSeverity::Error) && other.tok > open && other.tok <= close) return true;
+    }
+    return false;
+}
+
 // What `s` found, in the order of the code, whichever check found it: the warnings, and with `errors` the errors.
 void write_sema_messages(Writer* w, Sema* s, bool errors) {
     u32* order = push_array<u32>(&s->scratch, s->diags.count);
@@ -676,6 +703,7 @@ void write_sema_messages(Writer* w, Sema* s, bool errors) {
     for (u32 i = 0; i < s->diags.count; ++i) {
         const SemaDiag& diag = s->diags.data[i];
         if (diag.severity == static_cast<u8>(DiagSeverity::Error) ? !errors : !is_on(s, diag)) continue;
+        if (s->error_count != 0 && unused_beside_error(s, diag)) continue;
         u32 at = count++;
         for (; at != 0 && s->diags.data[order[at - 1]].tok > diag.tok; --at) order[at] = order[at - 1];
         order[at] = i;

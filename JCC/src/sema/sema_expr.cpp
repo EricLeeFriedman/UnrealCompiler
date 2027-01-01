@@ -34277,6 +34277,16 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         // of "[Callback = Forward<Func>(InCallback)]": typed in that lambda, as its body is.
         t.lambda_count = lambdas_around(s, tok, t.lambdas);
     }
+    // (Or in the return type of one, "[z = y] -> decltype(z)": of a variable its capture list declares.)
+    if (t.lambda_count == 0) {
+        lambda_spans_fill(s);
+        for (const LambdaSpan& span : s->lambda_spans) {
+            if (span.tok < tok && tok < span.open && is_of_its_lambda(s, *kept, 0)) {
+                t.lambda_count = lambdas_around(s, span.open + 1, t.lambdas);
+                break;
+            }
+        }
+    }
     // ("decltype((i))" of a structured binding alone is of the binding, not of a lambda's copy of it, as clang has it.)
     u32 alone = *kept;
     while (p->nodes.data[alone].kind == NodeKind::Paren && p->nodes.data[alone].first != 0) alone = p->nodes.data[alone].first;

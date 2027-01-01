@@ -11510,6 +11510,13 @@ static CastTo cast_refers_to(Emit* e, u32 node, u32 given, const Expr& typed) {
     }
     const u32 quals = qt_quals(canonical(s, typed.type));
     const bool takes_temporary = typed.category == kXvalue || (quals & (kQualConst | kQualVolatile)) == kQualConst;
+    if (of_object && to_object && takes_temporary && operand.category != kPrvalue && n.kind != NodeKind::NamedCast) {
+        // (Where what would make the object is deleted, such a cast is a reinterpret_cast of the operand.)
+        bool deleted = false;
+        bool ambiguous = false;
+        conversion_maker(s, operand, type_reference(s, typed.type, typed.category == kXvalue), false, &deleted, &ambiguous);
+        if (deleted) return CastTo::Operand;
+    }
     if (of_object) {
         const QualType object = type_reference(s, canonical(s, operand.type), operand.category != kLvalue);
         u32 inst = 0;

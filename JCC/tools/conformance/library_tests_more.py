@@ -13,21 +13,22 @@ import zipfile
 
 import library_tests as base
 
-# {name: (url, tag or commit)}
+# {name: (url, commit)}
 REPOSITORIES = {
     "asio": ("https://github.com/chriskohlhoff/asio.git", "12e0ce9e0500bf0f247dbd1ae894272656456079"),  # asio-1-30-2
     "cereal": ("https://github.com/USCiLab/cereal.git", "ebef1e929807629befafbb2918ea1a08c7194554"),  # v1.3.2
-    "immer": ("https://github.com/arximboldi/immer.git", "v0.8.1"),
+    "immer": ("https://github.com/arximboldi/immer.git", "5875f7739a6c642ad58cbedadb509c86d421217e"),  # v0.8.1
     "range-v3": ("https://github.com/ericniebler/range-v3.git", "a81477931a8aa2ad025c6bda0609f38e09e4d7ec"),  # 0.12.0
-    "sol2": ("https://github.com/ThePhD/sol2.git", "v3.5.0"),
-    "spdlog": ("https://github.com/gabime/spdlog.git", "v1.15.0"),
+    "sol2": ("https://github.com/ThePhD/sol2.git", "9190880c593dfb018ccf5cc9729ab87739709862"),  # v3.5.0
+    "spdlog": ("https://github.com/gabime/spdlog.git", "8e5613379f5140fefb0b60412fbf1f5406e7c7f8"),  # v1.15.0
     "taskflow": ("https://github.com/taskflow/taskflow.git", "d8c49c64b4ee5015a3f1c0a42748fa7a2bf5529e"),  # v3.8.0
     # Not run themselves: what others are built with.
-    "catch2": ("https://github.com/catchorg/Catch2.git", "v3.7.1"),
-    "lua": ("https://github.com/lua/lua.git", "v5.4.7"),
+    "catch2": ("https://github.com/catchorg/Catch2.git", "fa43b77429ba76c462b1898d6cd2f2d7a9416b14"),  # v3.7.1
+    "lua": ("https://github.com/lua/lua.git", "1ab3208a1fceb12fca8f24ba57d6e13c5bff15e3"),  # v5.4.7
 }
 
 BOOST = "1.86.0"  # only its headers, which immer's tests include
+BOOST_SHA256 = "cd20a5694e753683e1dc2ee10e2d1bb11704e65893ebcc6ced234ba68e5d8646"
 
 # What a library's tests are built with, fetched beside it.
 NEEDS = {"immer": ["catch2"], "sol2": ["catch2", "lua"], "spdlog": ["catch2"]}
@@ -74,7 +75,9 @@ def boost(cache):
         archive = folder + ".zip"
         urllib.request.urlretrieve(f"https://archives.boost.io/release/{BOOST}/source/{name}.zip", archive)
         with open(archive, "rb") as f:
-            print(f"boost {BOOST}: {hashlib.sha256(f.read()).hexdigest()}")
+            digest = hashlib.sha256(f.read()).hexdigest()
+        if digest != BOOST_SHA256:
+            raise RuntimeError(f"boost {BOOST}: the archive is {digest}, not {BOOST_SHA256}")
         with zipfile.ZipFile(archive) as z:
             z.extractall(cache, [m for m in z.namelist() if m.startswith(name + "/boost/")])
         os.remove(archive)
@@ -123,7 +126,8 @@ def every_program(library, root):
             with open(s, encoding="utf-8", errors="replace") as f:
                 own_main = ["/DCATCH_AMALGAMATED_CUSTOM_MAIN"] if re.search(r"^int\s+main\b", f.read(), re.M) else []
             result.append((stem(os.path.relpath(s, join("test"))), [s, main], [root] + includes + [headers],
-                           ["/std:c++17"] + own_main, ["--order", "decl", "--rng-seed", "1"]))
+                           ["/std:c++17", "/FInumeric"] + own_main,  # (some call std::accumulate and include no <numeric>)
+                            ["--order", "decl", "--rng-seed", "1"]))
         return result
     if library == "sol2":
         main, includes = catch2(root)
@@ -160,8 +164,7 @@ def checkout(library, cache):
         os.makedirs(root, exist_ok=True)
         for command in (["init", "-q"], ["remote", "add", "origin", url]):
             subprocess.run(["git", "-C", root, *command], check=True)
-    wanted = ["tag", revision] if revision.startswith("v") else [revision]
-    subprocess.run(["git", "-C", root, "fetch", "-q", "--depth", "1", "origin", *wanted], check=True)
+    subprocess.run(["git", "-C", root, "fetch", "-q", "--depth", "1", "origin", revision], check=True)
     subprocess.run(["git", "-C", root, "checkout", "-q", "--force", revision], check=True)
     print(f"{library} {revision}: " + subprocess.run(["git", "-C", root, "rev-parse", "HEAD"], capture_output=True, text=True).stdout.strip())
     return root
@@ -177,6 +180,9 @@ def fetch(key, cache):
 
 
 def comparable(output):
+    # (When spdlog logged, and what a command its tests start says, which comes at no fixed place.)
+    output = re.sub(r"\d{4}-\d\d-\d\d \d\d:\d\d:\d\d(\.\d+)?", "<time>", output)
+    output = output.replace("The system cannot find the file specified.\r\n", "").replace("The system cannot find the file specified.\n", "")
     # (cereal's tests serialize random data, so how many assertions they make differs from one run to the next.)
     return re.sub(r"(\[doctest\] assertions:).*", r"\1 (a number)", their_comparable(output))
 

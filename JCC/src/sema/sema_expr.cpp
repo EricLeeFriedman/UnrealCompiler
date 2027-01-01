@@ -40163,7 +40163,13 @@ bool specializes_no_template(Sema* s, u32 spec) {
         }
     }
     temp_end(temp);
-    return none && templates != 0;
+    // (Nor is there anything to specialize where no template anywhere has the name.)
+    for (u32 x = 1; x < p->decls.count && none && templates == 0; ++x) {
+        const Decl& xd = p->decls.data[x];
+        if (xd.name == d.name && (xd.kind == DeclKind::FunctionTemplate || xd.kind == DeclKind::UsingDecl)) return false;
+    }
+    // (An operator's written arguments, "operator==<0>", are not read here: only where it has no template at all.)
+    return none && (templates == 0 || d.name < kNameSpecial);
 }
 
 Expr expr_operator_builtin(Sema* s, Tok op, const Expr* operands) { return builtin_binary(s, op, operands[0], operands[1]); }

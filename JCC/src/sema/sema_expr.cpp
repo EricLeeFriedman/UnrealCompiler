@@ -44301,6 +44301,25 @@ static u32 namespaces_before(const Sema* s, u32 tok) {
     return tok;
 }
 
+// Is the innermost "{" around token `at` the brace of a function's body, or of a block in one?
+static bool in_function_braces(Sema* s, u32 at) {
+    u32 depth = 0;
+    for (u32 t = at - 1; t > 0; --t) {
+        if (tok_is(s, t, Tok::RBrace)) {
+            ++depth;
+        } else if (tok_is(s, t, Tok::LBrace)) {
+            if (depth != 0) {
+                --depth;
+                continue;
+            }
+            const Kw word = kw_at(s, t - 1);
+            if (tok_is(s, t - 1, Tok::RParen) || word == Kw::else_ || word == Kw::do_ || word == Kw::try_ || word == Kw::const_ || word == Kw::noexcept_) return true;
+            if (!tok_is(s, t - 1, Tok::LBrace) && !tok_is(s, t - 1, Tok::Semi) && !tok_is(s, t - 1, Tok::RBrace)) return false;
+        }
+    }
+    return false;
+}
+
 // "B::B();" and "x = B::B(1);": in an expression "B::B" names the constructor, which cannot be called. (Only where what is around it
 // says that it is an expression: a definition or a member's initializer has a body, a ":" or a list after its ")".)
 static void check_constructor_named(Sema* s) {
@@ -44322,6 +44341,8 @@ static void check_constructor_named(Sema* s) {
         const bool ends = tok_is(s, close + 1, Tok::Semi) || tok_is(s, close + 1, Tok::RParen) || tok_is(s, close + 1, Tok::Period);
         // (A declaration "B::B();" at namespace scope is an error too: it defines nothing.)
         if (operand ? !(ends || tok_is(s, close + 1, Tok::Comma)) : !ends) continue;
+        // (A statement, not a member "S::S(int);" of the class itself, which MSVC takes.)
+        if (starts && !operand && !in_function_braces(s, t)) continue;
         sema_report(s, t + 2, DiagSeverity::Error, DiagCode::ConstructorNamed);
     }
 }

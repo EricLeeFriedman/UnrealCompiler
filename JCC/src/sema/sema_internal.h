@@ -807,7 +807,8 @@ bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth);
 bool is_function_address(const Sema* s, const Value& v);
 // function_address_arg, for an address given to a pointer to a function of type `target`: a
 // template's arguments not written are deduced from it.
-bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out, u32 depth);
+// `to_pointer`: for a pointer to a function, which takes the static ones of a class's functions of a name.
+bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out, u32 depth, bool to_pointer = false);
 // A template argument that names functions of several types, a static member function's or a
 // namespace's, "I::Free" of overloaded Frees: *out a Dependent with kArgOverloads. False if not.
 // (`one_read`: the argument was read as one function already, which only those of other types beside it change.)

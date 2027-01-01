@@ -10880,7 +10880,7 @@ static bool function_of_type(Eval* e, u32 node, QualType function, Value* out) {
         if (kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field || kind == DeclKind::Binding) return false;
     }
     TArg arg = {};
-    if (!function_address_to(s, node, e->env, canonical(s, function) & ~kQualMask, &arg, 0) || arg.kind != ArgKind::Value ||
+    if (!function_address_to(s, node, e->env, canonical(s, function) & ~kQualMask, &arg, 0, true) || arg.kind != ArgKind::Value ||
         arg.reserved != kArgFunction || arg.type == 0 || canonical_type(s, arg.type).kind != TypeKind::Pointer) {
         return false;
     }
@@ -15554,6 +15554,27 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         }
         if (argc >= kMostArgs) return fail(e, Why::Call);
         arg_nodes[argc] = arg;
+        // A function's name or address for the function called, whose parameter says which of several it is: "size_of(&X::f)".
+        if (const Node an = p->nodes.data[arg]; (an.kind == NodeKind::Name && an.ref != 0 && p->decls.data[an.ref].kind == DeclKind::Function) ||
+                                                (an.kind == NodeKind::Unary && static_cast<Tok>(an.op) == Tok::Amp)) {
+            const u32 prior = found != 0 ? p->decls.data[found].prev_named : 0;
+            const bool one_function = found != 0 && p->decls.data[found].kind == DeclKind::Function && (prior == 0 || p->decls.data[prior].scope != p->decls.data[found].scope);
+            u32 chosen = one_function ? found : 0;
+            u32 chosen_inst = one_function ? inst : 0;
+            if (!one_function && (call_node == 0 || !operator_function(s, call_node, e->env, &chosen, &chosen_inst, nullptr))) chosen = 0;  // (the call's typing)
+            const QualType callee_type = chosen != 0 ? decl_type(s, chosen, chosen_inst) : 0;
+            const Type one = callee_type != 0 && !is_unresolved(s, callee_type) ? canonical_type(s, callee_type) : Type{};
+            const QualType taken = argc < one.c && one.kind == TypeKind::Function ? s->type_lists.data[one.b + argc] : 0;
+            const Type pointer = taken != 0 && !is_unresolved(s, taken) ? canonical_type(s, taken) : Type{};
+            const u8 never = e->never;
+            const Why why = e->why;
+            if (pointer.kind == TypeKind::Pointer && function_of_type(e, arg, pointer.a, &args[argc])) {
+                ++argc;
+                continue;
+            }
+            e->why = why;
+            e->never = never;
+        }
         if (const Node an = p->nodes.data[arg]; an.kind == NodeKind::Unary && static_cast<Tok>(an.op) == Tok::Amp) {
             QualType held = expression_type(e, arg, depth + 1);
             if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::MemberPointer &&
@@ -22450,7 +22471,7 @@ static bool conversion_member_arg(Sema* s, u32 decl, u32 inst, TArg* out) {
 
 bool function_address_arg(Sema* s, u32 node, Env env, TArg* out, u32 depth) { return function_address_to(s, node, env, 0, out, depth); }
 
-bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out, u32 depth) {
+bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out, u32 depth, bool to_pointer) {
     const Parser* p = s->p;
     if (node == 0 || depth > 8) return false;
     bool address_of = false;
@@ -22557,10 +22578,12 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
     const bool brought = one_brought != 0 && p->decls.data[one_brought].kind == DeclKind::Function;
     // ("f<A>" names a template's, whatever goes by the name beside it.)
     const bool written_args = tok_is(s, n.tok + 1, Tok::Less) && skip_template_args(s, n.tok + 1) != 0;
-    if (brought || (!written_args && d.kind == DeclKind::Function && !(d.flags & kDeclSpecialization) && (p->scopes.data[d.scope].kind != ScopeKind::Class || is_static_member(s, decl)))) {
+    // (A pointer to a function takes the static ones of a class's functions: which the name found first does not matter.)
+    const bool typed = target != 0 && canonical_type(s, target).kind == TypeKind::Function;
+    if (brought || (!written_args && d.kind == DeclKind::Function && !(d.flags & kDeclSpecialization) && (p->scopes.data[d.scope].kind != ScopeKind::Class || (to_pointer && typed) || is_static_member(s, decl)))) {
         // "&T::Create" of a static member function, found through a parameter's class
         // ("Helper<F*, &T::Create>"): its address, where it is the only one of that name.
-        if (target != 0 && canonical_type(s, target).kind == TypeKind::Function) {
+        if (typed) {
             // (Given to a pointer to a function of `target`'s type: the one of that type, of
             // those of that name. "Check<void (*)(A&), &T::Free>" of overloaded Frees.)
             u32 matching = 0;
@@ -22572,7 +22595,7 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
                 for (u32 x = heads[h]; x != 0; x = p->decls.data[x].prev_named) {
                     if (p->decls.data[x].scope != scope || p->decls.data[x].kind == DeclKind::UsingDecl) continue;
                     if (++steps > 16 || p->decls.data[x].kind != DeclKind::Function || (p->decls.data[x].flags & (kDeclTemplated | kDeclSpecialization))) return false;
-                    if (p->scopes.data[scope].kind == ScopeKind::Class && !is_static_member(s, x)) return false;
+                    if (p->scopes.data[scope].kind == ScopeKind::Class && !is_static_member(s, x)) continue;
                     QualType type = decl_type(s, x, inst);
                     if (type == 0 || is_unresolved(s, type)) return false;
                     if ((canonical(s, type) & ~kQualMask) != (canonical(s, target) & ~kQualMask)) continue;

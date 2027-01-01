@@ -22036,7 +22036,8 @@ static u32 latest_seen(const Parser* p, u32 scope, u32 name, u32 place) {
     const u32* latest = p->names.find((u64{scope} << 32) | name);
     u32 x = latest != nullptr ? *latest : 0;
     if (place == 0 || p->scopes.data[scope].kind != ScopeKind::Namespace) return x;
-    while (x != 0 && (p->decls.data[x].tok >= (place & ~kPlaceUnqualified) || p->decls.data[x].scope != scope)) x = p->decls.data[x].prev_named;
+    const u32 before = parse_names_until(p, place & ~kPlaceUnqualified);
+    while (x != 0 && (p->decls.data[x].tok >= before || p->decls.data[x].scope != scope)) x = p->decls.data[x].prev_named;
     return x;
 }
 

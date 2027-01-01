@@ -301,6 +301,7 @@ int main(int argc, char** argv) {
             }
             PpOptions job_options = job.options;
             job_options.warnings = sema_pp_warnings(warnings);
+            if (strict != 0) job_options.templates = kTemplatesAtOnce;
             job_ir_options.default_libs = job.default_libs;
             if (pch_in != nullptr && pass == 0 && &job == &jobs.data[0] && image_ok) {
                 bool torn = false;

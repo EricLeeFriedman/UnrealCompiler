@@ -897,7 +897,29 @@ bool skip_function_body(Parser* p) {
     return true;
 }
 
-bool function_definition(Parser* p, Declarator* d, u32 decl, DeclCtx ctx) {
+// Whether the body that starts here, of the function that `ds` and `d` declare, is read at the end of the file: a template's or a templated
+// class's member's. Not one that is asked for before that: a constexpr function's, and one whose result its body says.
+static bool body_read_at_end(const Parser* p, const DeclSpec& ds, const Declarator& d, u32 body_scope) {
+    if (!p->templates_at_end || ds.is_constexpr || ds.is_consteval || !(p->scopes.data[body_scope].flags & kScopeTemplated)) return false;
+    // (Not an explicit specialization's, "template <> int P<char>::f() {}", which is no template.)
+    if (ds.first_tok > 1 && p->toks.data[ds.first_tok - 1].kind == Tok::Greater && p->toks.data[ds.first_tok - 2].kind == Tok::Less) return false;
+    bool deduced = ds.is_auto;
+    for (u32 tok = p->pos - 1, steps = 0; d.has_trailing_return && tok > d.first_tok && steps < 64; --tok, ++steps) {
+        if (p->toks.data[tok].kind == Tok::Arrow) {
+            deduced = false;
+            break;
+        }
+        if (kw_of(p->toks.data[tok]) == Kw::auto_) break;
+    }
+    if (deduced) return false;
+    // (A local class is read with the function it is in.)
+    for (u32 scope = p->scope; scope != 0 && p->scopes.data[scope].kind != ScopeKind::Namespace; scope = p->scopes.data[scope].parent) {
+        if (p->scopes.data[scope].kind == ScopeKind::Block) return false;
+    }
+    return true;
+}
+
+bool function_definition(Parser* p, const DeclSpec& ds, Declarator* d, u32 decl, DeclCtx ctx) {
     if (p->tentative != 0) return skip_function_body(p);
     if (p->explicit_instantiation != 0 && p->class_depth == 0) {
         // (Of a definition elsewhere: "template <>" is what a specialization begins with.)
@@ -907,6 +929,13 @@ bool function_definition(Parser* p, Declarator* d, u32 decl, DeclCtx ctx) {
     refuse_star_bound(p, d);
     p->decls.data[decl].flags |= kDeclDefinition;
     u32 body_scope = d->proto_scope != 0 ? d->proto_scope : p->scope;
+    if (body_read_at_end(p, ds, *d, body_scope)) {
+        const u32 first = p->pos;
+        const bool read = skip_function_body(p);
+        const DeferredParse later = {first, body_scope, decl, kDeferredBody, p->pos};
+        p->at_end.push(later);
+        return read;
+    }
     if (p->class_depth != 0 && ctx == DeclCtx::Class) {
         DeferredParse later = {p->pos, body_scope, decl, kDeferredBody, 0};
         p->deferred.push(later);
@@ -4248,7 +4277,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     if (at(p, Tok::LParen) && !skip_balanced(p)) ok = fail(p, "expected ')'");
                     // (MSVC, and clang-cl with it, lets a pure function be defined where it is declared, "virtual void F() = 0 {}".)
                     if (ok && pure && ctx == DeclCtx::Class && at(p, Tok::LBrace)) {
-                        ok = function_definition(p, &d, decl, ctx);
+                        ok = function_definition(p, ds, &d, decl, ctx);
                         declarator_leave(p, &d);
                         return ok;
                     }
@@ -4263,7 +4292,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     // ("void f() : x(0) {}": a constructor has no type written, and only it initializes members.)
                     if (at(p, Tok::Colon) && ds.has_type && !p->lang_c && p->tentative == 0) fail(p, "only a constructor takes member initializers");  // (and read on)
                     if (decl != 0 && p->decls.data[decl].name == kNameDeductionGuide && p->tentative == 0) fail(p, "a deduction guide has no body");  // (and read on)
-                    ok = function_definition(p, &d, decl, ctx);
+                    ok = function_definition(p, ds, &d, decl, ctx);
                     declarator_leave(p, &d);
                     return ok;
                 }
@@ -4705,6 +4734,19 @@ bool parse_translation_unit_tokens(Parser* p) {
             }
             bump(p);
         }
+        p->scope = top_scope;
+    }
+    // The bodies of templates left for here. (A prefix that is read alone has its own read at its end.)
+    for (; p->at_end_from < p->at_end.count; ++p->at_end_from) {
+        const DeferredParse later = p->at_end.data[p->at_end_from];
+        const u32 end = p->pos;
+        p->pos = later.tok;
+        p->scope = later.scope;
+        const ParentSave saved = parent_begin(p, later.parent);
+        if (parse_function_body(p) && later.parent != 0) p->decls.data[later.parent].init = p->node;
+        parent_end(p, saved);
+        ++p->stats.deferred_bodies;
+        p->pos = end;
         p->scope = top_scope;
     }
     // ("template <class T = B> struct A {}; struct B {};": the type that is declared by now.)

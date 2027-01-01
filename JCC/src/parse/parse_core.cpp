@@ -531,6 +531,8 @@ void parser_begin(Parser* p, Pp* pp) {
     p->lang_c = pp->options.lang_c;
     p->c23 = pp_is_c23(pp->options);
     p->before_cxx20 = pp_before_cxx20(pp->options);
+    p->templates_at_end =
+        !p->lang_c && (pp->options.templates == kTemplatesAtEnd || (pp->options.templates == kTemplatesAsOfLanguage && p->before_cxx20));
     p->cxx23 = pp_is_cxx23(pp->options);
     p->cxx26 = pp_is_cxx26(pp->options);
     p->c_linkage = p->lang_c ? 1 : 0;
@@ -561,6 +563,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->name_scopes.init(&p->arena);
     p->template_names.init(&p->arena, 1 << 12);
     p->deferred.init(&p->arena);
+    p->at_end.init(&p->arena);
     p->heads.init(&p->arena);
     p->split_log.init(&p->arena);
     p->closer_log.init(&p->arena);
@@ -659,6 +662,19 @@ static u32 token_use_loc(const Parser* p, u32 tok) {
     return call != nullptr ? call->loc : p->toks.data[tok].loc;
 }
 
+u32 parse_names_until(const Parser* p, u32 tok) {
+    // The last of those bodies that starts at the token or before it.
+    u32 low = 0, high = p->at_end.count;
+    while (low < high) {
+        const u32 mid = (low + high) / 2;
+        if (p->at_end.data[mid].tok <= tok)
+            low = mid + 1;
+        else
+            high = mid;
+    }
+    return low != 0 && tok < p->at_end.data[low - 1].end ? p->toks.count : tok;
+}
+
 bool parse_name_still_unfound(Parser* p, const UnfoundName& at) {
     if (p->tok_ref.data[at.tok] != 0) return false;
     // (In "enum class A::E { x = Y };" what A declares is found by semantic analysis.)
@@ -673,13 +689,16 @@ bool parse_name_still_unfound(Parser* p, const UnfoundName& at) {
         // ("B b; struct B {};": a type of a namespace, declared only further on, or only where it is not looked for, "template <class T> struct S {}; T v;".)
         if (found == 0) return true;
         const Decl& t = p->decls.data[found];
-        return (t.kind == DeclKind::Class || t.kind == DeclKind::ClassTemplate || t.kind == DeclKind::Typedef || t.kind == DeclKind::Enum || t.kind == DeclKind::AliasTemplate) &&
-               p->scopes.data[t.scope].kind == ScopeKind::Namespace && t.tok > at.tok && !(t.flags & (kDeclHidden | kDeclFriend));
+        return (t.kind == DeclKind::Class || t.kind == DeclKind::ClassTemplate || t.kind == DeclKind::Typedef || t.kind == DeclKind::Enum ||
+                t.kind == DeclKind::AliasTemplate) &&
+               p->scopes.data[t.scope].kind == ScopeKind::Namespace && t.tok > parse_names_until(p, at.tok) &&
+               !(t.flags & (kDeclHidden | kDeclFriend));
     }
     if (found == 0) return true;
     // (A variable or an enumerator of a namespace that is declared after it is used; of a class, a member function sees what comes later.)
     const Decl& d = p->decls.data[found];
-    return (d.kind == DeclKind::Var || d.kind == DeclKind::Enumerator) && p->scopes.data[d.scope].kind == ScopeKind::Namespace && d.tok > at.tok && !(d.flags & kDeclHidden);
+    return (d.kind == DeclKind::Var || d.kind == DeclKind::Enumerator) && p->scopes.data[d.scope].kind == ScopeKind::Namespace &&
+           d.tok > parse_names_until(p, at.tok) && !(d.flags & kDeclHidden);
 }
 
 bool parse_token_is_argument(const Parser* p, u32 tok) {

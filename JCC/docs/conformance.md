@@ -170,7 +170,7 @@ python3 tools/conformance/random_programs.py run --seconds 600 --seed 7000 \
 lifetimes, structured bindings, constants, layouts, alignment, calls between two files, coroutines, ...), and compiles and
 runs them with our frontend and with clang. A program we refuse, cannot generate or run differently is a bug; it is saved, and
 `random_programs.py check FILE` runs it again. A new generator is one file in `tools/conformance/generators`; a
-program with the line `// C++23` is compiled as C++23, the others as C++20. Use clang
+program with the line `// C++23` is compiled as C++23, one with `// C++17` as C++17, the others as C++20. Use clang
 20.1.8 and no other: older versions differ from it in ways that look like our mistakes. Failures being worked on
 are in `known_failures.txt`, so that a new one stands out; take the line out with the fix.
 

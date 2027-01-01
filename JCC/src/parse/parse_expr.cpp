@@ -1498,9 +1498,16 @@ bool parse_primary(Parser* p) {
             // ("K = Pair{a, b}" where nothing seen is named Pair, a base that is not followed here may have it: only a type is
             // followed by a brace. Not after "requires" or in a clause of several: the function's body.)
             const Tok before = first != 0 ? p->toks.data[first - 1].kind : Tok::Semi;
-            const bool named_by_base = n.decl == 0 && (n.kind == NameKind::Unknown || n.kind == NameKind::Dependent) && n.name_tok == first && at(p, Tok::LBrace) && in_class_scope(p) && may_name_unseen_member(p, n) &&
-                                       before != Tok::AmpAmp && before != Tok::PipePipe && kw_of(p->toks.data[first != 0 ? first - 1 : 0]) != Kw::requires_;
-            if (n.kind == NameKind::Type || named_by_base || (at(p, Tok::LParen) && type_of_base(p, n)) || (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
+            // (Nor is it known what a class template's member type has, "Id<A>::type::B{1}".)
+            const bool of_member_type = n.name_tok >= first + 5 && p->toks.data[n.name_tok - 1].kind == Tok::ColonColon &&
+                                        p->toks.data[n.name_tok - 2].kind == Tok::Identifier &&
+                                        p->toks.data[n.name_tok - 3].kind == Tok::ColonColon && !(n.flags & kNameIsDestructor) && !p->lang_c;
+            const bool unseen_type = n.decl == 0 && (n.kind == NameKind::Unknown || n.kind == NameKind::Dependent) && at(p, Tok::LBrace) &&
+                                     (n.name_tok == first ? in_class_scope(p) && may_name_unseen_member(p, n) : of_member_type) &&
+                                     before != Tok::AmpAmp && before != Tok::PipePipe &&
+                                     kw_of(p->toks.data[first != 0 ? first - 1 : 0]) != Kw::requires_;
+            if (n.kind == NameKind::Type || unseen_type || (at(p, Tok::LParen) && type_of_base(p, n)) ||
+                (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
                 return parse_functional_cast_tail(p, node_type(p, first));
             }
             if ((n.flags & kNameIsDestructor) && n.name_tok >= first + 3 && p->toks.data[n.name_tok - 2].kind == Tok::ColonColon && at(p, Tok::LParen)) {

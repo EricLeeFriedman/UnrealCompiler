@@ -244,6 +244,11 @@ static void test_cc_args(Arena* arena) {
     CHECK(!read({"/c", "a.c", "/Foa.obj", "/TP"}).lang_c);
     CHECK(read({"/c", "a.c", "/Foa.obj", "/TP", "/TC"}).lang_c);
     CHECK(!read({"/c", "a.cpp", "/Foa.obj"}).lang_c);
+    // When the body of a template is read: the last flag that says so.
+    CHECK(read({"/c", "a.cpp", "/Foa.obj"}).templates == kTemplatesAsOfLanguage);
+    CHECK(read({"/c", "a.cpp", "/Foa.obj", "/permissive-"}).templates == kTemplatesAtOnce);
+    CHECK(read({"/c", "a.cpp", "/Foa.obj", "/permissive-", "/Zc:twoPhase-"}).templates == kTemplatesAtEnd);
+    CHECK(read({"/c", "a.cpp", "/Foa.obj", "/permissive", "-Zc:twoPhase"}).templates == kTemplatesAtOnce);
     CHECK(read({"/c", "a.c", "/Yca.h", "/Fpa.pch", "/Foa.obj"}).not_ours != nullptr);  // (a C precompiled header)
     CHECK(read({"/c", "/Tca.c", "/Foa.obj"}).not_ours != nullptr);
     CHECK(read({"/c", "a.m", "/Foa.obj"}).not_ours != nullptr);

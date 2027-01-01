@@ -21756,8 +21756,12 @@ static void check_defined_template_member(Sema* s, u32 decl) {
         return;
     }
     const u32 owner = p->scopes.data[d.scope].owner;
-    if (owner == 0 || !(p->decls.data[owner].flags & kDeclTemplated) || (p->decls.data[owner].flags & kDeclSpecialization)) return;
-    // (One template head, the class's: "template <class T> void C<T>::f()".)
+    if (owner == 0 || (p->decls.data[owner].flags & kDeclSpecialization)) return;
+    // Or a member template of a class that is no template: "template <class T> void C::f(T*, float&)".
+    const bool member_template = !(p->decls.data[owner].flags & kDeclTemplated);
+    const u32 templ = member_template ? d.parent : p->decls.data[owner].parent;
+    if (member_template && (templ == 0 || p->decls.data[templ].kind != DeclKind::FunctionTemplate || decl_is_dependent(s, owner))) return;
+    // (One template head, the class's or the member's: "template <class T> void C<T>::f()".)
     u32 heads = 0;
     u32 start = d.tok;
     for (u32 steps = 0; start > 0 && steps < 200 && !tok_is(s, start - 1, Tok::Semi) && !tok_is(s, start - 1, Tok::RBrace) && !tok_is(s, start - 1, Tok::LBrace); ++steps) --start;
@@ -21767,7 +21771,7 @@ static void check_defined_template_member(Sema* s, u32 decl) {
     if (type == 0) return;  // (What depends on a parameter is unknown in it: only what is known is compared.)
     // (A pack of the class's may stand for any number of parameters.)
     u32 params[64];  // plain-data-ok: template_params fills what it counts
-    const u32 n = p->decls.data[owner].parent != 0 ? template_params(s, p->decls.data[owner].parent, params, 64) : 0;
+    const u32 n = templ != 0 ? template_params(s, templ, params, 64) : 0;
     bool packs = n == 0 || n >= 64;
     for (u32 i = 0; i < n && !packs; ++i) packs = (p->decls.data[params[i]].flags & kDeclPack) != 0;
     bool declared = false;
@@ -21775,7 +21779,15 @@ static void check_defined_template_member(Sema* s, u32 decl) {
     for (u32 other = latest != nullptr ? *latest : 0, steps = 0; other != 0 && steps < 4096; other = p->decls.data[other].prev_named, ++steps) {
         const Decl& o = p->decls.data[other];
         if (other == decl || o.scope != d.scope || declarator_is_qualified(s, o)) continue;
-        if (o.kind != DeclKind::Function || !member_signatures_differ(s, type, expr_decl_type(s, other, 0), packs)) return;
+        // (A member template is defined by a template's definition alone, whose parameter list is as long.)
+        u32 candidate = other;
+        if (member_template) {
+            if (o.kind == DeclKind::Function) continue;
+            if (o.kind != DeclKind::FunctionTemplate || o.target == 0) return;
+            if (o.target == decl || declarator_is_qualified(s, p->decls.data[o.target])) continue;
+            candidate = o.target;
+        }
+        if (p->decls.data[candidate].kind != DeclKind::Function || !member_signatures_differ(s, type, expr_decl_type(s, candidate, 0), packs)) return;
         declared = true;
     }
     if (declared) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefinesNoMember);

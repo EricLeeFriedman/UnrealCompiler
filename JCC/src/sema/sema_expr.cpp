@@ -4887,17 +4887,11 @@ QualType auto_param_type(Sema* s, u32 param, const Expr& arg) {
             if (op != Tok::None || (k != Tok::Amp && k != Tok::AmpAmp && k != Tok::Star)) return 0;
             op = k;
         }
-    } else if (s->p->decls.data[param].name == 0) {
+    } else if (s->p->decls.data[param].name == 0 && sx->decl_end <= sx->decl_first + 1) {
         // (No name: the declarator is all there is.)
-        if (sx->decl_end == sx->decl_first) {
-            op = Tok::None;
-        } else if (sx->decl_end == sx->decl_first + 1) {
-            op = tok_at(s, sx->decl_first).kind;
-            if (op != Tok::Amp && op != Tok::AmpAmp && op != Tok::Star) return 0;
-        } else {
-            return 0;
-        }
-    } else if (!simple_declarator(s, param, &op)) {
+        op = sx->decl_end <= sx->decl_first ? Tok::None : tok_at(s, sx->decl_first).kind;
+        if (op != Tok::None && op != Tok::Amp && op != Tok::AmpAmp && op != Tok::Star) return 0;
+    } else if (s->p->decls.data[param].name == 0 || !simple_declarator(s, param, &op)) {
         // Any other declarator with "auto" in it, "auto* (C::*Make)(int)": the argument's type,
         // where it has the declared one's form with a type for each "auto" (one type for all).
         QualType declared = expr_decl_type(s, param, 0);
@@ -4957,6 +4951,34 @@ static u32 lambda_head_end(Sema* s, u32 less) {
     }
     return after;
 }
+
+}  // namespace
+
+// The requires-clauses of the lambda at Node `lambda`: after its template parameters in out[1], after its parameters in out[2]. 0 for none.
+void lambda_clauses(Sema* s, u32 lambda, u32* out) {
+    const u32 limit = s->p->toks.count;
+    u32 tok = skip_group(s, s->p->nodes.data[lambda].tok, limit);
+    if (tok < limit && tok_is(s, tok, Tok::Less)) {
+        const u32 after = lambda_head_end(s, tok);
+        if (after != 0) tok = after;
+    }
+    if (tok < limit && kw_at(s, tok) == Kw::requires_) {
+        out[1] = tok;
+        const u32 after = clause_expression_end(s, tok);
+        if (after != 0) tok = after;
+    }
+    if (tok < limit && tok_is(s, tok, Tok::LParen)) tok = skip_group(s, tok, limit);
+    for (u32 steps = 0; tok < limit && steps < 256 && out[2] == 0 && !tok_is(s, tok, Tok::LBrace); ++tok, ++steps) {
+        if (kw_at(s, tok) == Kw::requires_) out[2] = tok;
+        if (tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::LSquare)) tok = skip_group(s, tok, limit) - 1;
+        if (tok_is(s, tok, Tok::Less)) {
+            const u32 after = skip_template_args(s, tok);
+            if (after != 0) tok = after - 1;
+        }
+    }
+}
+
+namespace {
 
 // Whether the constraints of the lambda at Node `lambda` certainly do not hold for a call's types, which are Sema::pack_subs from
 // `first_sub` on: those of its template parameters, "[]<C T>", the clause after them, those of its "C auto" parameters, whose types
@@ -10960,20 +10982,6 @@ static QualType overload_of_auto_form(Typer* t, u32 arg, u32 param) {
     return picked;
 }
 
-// How well an argument of `given` fits a parameter of `param`: 0 for the type itself (by
-// reference or by value, with qualifiers added), 1 for a standard conversion between numbers
-// and pointers, 2 for anything else that converts.
-static u32 closure_arg_rank(Sema* s, const Expr& given, QualType param) {
-    const Type pc = canonical_type(s, param);
-    QualType wanted = pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef ? canonical(s, pc.a) : canonical(s, param);
-    if ((wanted & ~kQualMask) == (canonical(s, given.type) & ~kQualMask)) return 0;
-    auto scalar = [&](QualType q) {
-        const Type x = canonical_type(s, q);
-        return (x.kind == TypeKind::Builtin && x.builtin != Builtin::Void) || x.kind == TypeKind::Pointer || x.kind == TypeKind::Enum || x.kind == TypeKind::MemberPointer;
-    };
-    return scalar(given.type) && scalar(wanted) ? 1 : 2;
-}
-
 // A function a call of an object of a class derived from closures may mean.
 struct CallCandidate {
     QualType closure;  // a base's closure; 0: `fn`
@@ -11109,22 +11117,22 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
         }
     }
     if (at != argc) return unknown();
-    u32 best = ~0u;
-    u32 best_ranks[kMaxCallArgs] = {};
-    bool best_generic = false;
-    bool best_pack = false;
-    bool ambiguous = false;
-    QualType best_function = 0;
+    Temp temp = temp_begin(&s->scratch);
+    CalledFunction* fits = push_array<CalledFunction>(&s->scratch, set.count + 1);
+    u32 fit_count = 0;
+    const QualType of = canonical(s, object.type);
     for (u32 i = 0; i < set.count; ++i) {
         const u32 own_fn = set.list[i].fn;
         const u32 env = set.list[i].env;
         const QualType closure = set.list[i].closure;
-        const Type base_type = own_fn == 0 ? canonical_type(s, closure) : Type{};
-        u32 object_param = own_fn == 0 && base_type.kind == TypeKind::Closure ? p->nodes.data[base_type.a].ref : 0;
+        const Type cc = own_fn == 0 ? canonical_type(s, closure) : Type{};
+        u32 object_param = own_fn == 0 && cc.kind == TypeKind::Closure ? p->nodes.data[cc.a].ref : 0;
         // (Taking the object: 1, and the arguments from `given` on are the call's.)
         u32 takes = object_param != 0 && (p->decls.data[object_param].reserved & kParamExplicitObject) != 0 ? 1u : 0u;
         const Expr* given = args - takes;
         u32 count = argc + takes;
+        // (What a C "..." takes is of no parameter's type.)
+        if (own_fn == 0 && count > p->nodes.data[cc.a].op && lambda_c_variadic(s, cc.a)) count = p->nodes.data[cc.a].op;
         const u32 told = static_cast<u32>(s->diags.count);
         if (set.count > 1) ++s->closures_weighed;
         QualType function = own_fn != 0 ? decl_type(s, own_fn, env) : depth < 48 ? body_closure_function(t, closure, given, count) : 0;
@@ -11133,59 +11141,56 @@ Expr call_closure_bases(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, con
         if (set.count > 1) s->diags.truncate(told);
         if (function == 0 || is_unresolved(s, function)) continue;
         const Type ft = canonical_type(s, function);
-        if (ft.kind != TypeKind::Function || ft.c < count || (own_fn != 0 && ft.c != argc)) continue;
-        u32 ranks[kMaxCallArgs] = {};
+        if (ft.kind != TypeKind::Function) continue;
+        if (own_fn != 0) {
+            u32 params = 0;
+            bool pack = false;
+            if (argc < params_needed(s, own_fn, &params, &pack) || (argc > ft.c && !(ft.flags & kTypeVariadic))) continue;
+            count = min_of(argc, ft.c);
+        }
+        if (ft.c < count) continue;
+        CalledFunction f = {};
+        f.type = function;
+        f.index = i;
+        f.takes_object = takes != 0;
+        f.object_quals = own_fn != 0 ? ((ft.flags & kTypeConst) ? u32{kQualConst} : 0u) | ((ft.flags & kTypeVolatile) ? u32{kQualVolatile} : 0u)
+                         : lambda_is_mutable(s, cc.a) ? 0u
+                                                      : u32{kQualConst};
+        // (One that is mutable is not called on a const object.)
+        if (set.count > 1 && takes == 0 && (qt_quals(of) & ~f.object_quals & (kQualConst | kQualVolatile)) != 0) continue;
         bool viable = true;
         for (u32 k = 0; k < count && viable; ++k) {
             QualType param = s->type_lists.data[ft.b + k];
             if (k >= takes && given[k].type == 0) continue;  // (the braced list)
             int converts = expr_converts(s, given[k], param);
-            if (converts < 0) return unknown();
+            if (converts < 0) {
+                temp_end(temp);
+                return unknown();
+            }
             viable = converts == 1;
-            if (viable && k >= takes) ranks[k - takes] = closure_arg_rank(s, given[k], param);
         }
         if (!viable) continue;
-        const Type cc = own_fn == 0 ? canonical_type(s, closure) : Type{};
-        bool generic = false;
-        for (u32 param = own_fn == 0 ? p->nodes.data[cc.a].ref : 0, k = 0; param != 0 && k < p->nodes.data[cc.a].op; param = p->decls.data[param].next, ++k) {
-            QualType declared = expr_decl_type(s, param, cc.d);
-            generic = generic || declared == 0 || (is_unresolved(s, declared) && unresolved_why(s, declared) == Why::Auto);
-        }
-        // ("[](auto... a)" beside "[](auto i)": the one with no pack is the more specialized.)
-        const bool pack = own_fn == 0 && lambda_pack_param(s, cc.a) != 0;
-        if (best == ~0u) {
-            best = i;
-            best_generic = generic;
-            best_pack = pack;
-            best_function = function;
-            for (u32 k = 0; k < argc; ++k) best_ranks[k] = ranks[k];
-            continue;
-        }
-        bool better = false;
-        bool worse = false;
-        for (u32 k = 0; k < argc; ++k) {
-            better = better || ranks[k] < best_ranks[k];
-            worse = worse || ranks[k] > best_ranks[k];
-        }
-        if (!better && !worse) {
-            better = best_generic && !generic;
-            worse = !best_generic && generic;
-        }
-        if (!better && !worse && generic && best_generic) {
-            better = best_pack && !pack;
-            worse = !best_pack && pack;
-        }
-        if (better && !worse) {
-            best = i;
-            best_generic = generic;
-            best_pack = pack;
-            best_function = function;
-            ambiguous = false;
-            for (u32 k = 0; k < argc; ++k) best_ranks[k] = ranks[k];
-        } else if (better == worse) {
-            ambiguous = true;
-        }
+        f.generic = own_fn == 0 && lambda_generic(s, cc.a, cc.d) == 1;
+        fits[fit_count++] = f;
     }
+    // Which of two is the better: as of any two functions, the conversions first, then one that is no template, then the more specialized.
+    const auto order = [&](const CalledFunction& x, const CalledFunction& y) {
+        bool crossed = false;
+        const int by_conversions = called_functions_order(s, object, args, argc, x, y, &crossed);
+        if (by_conversions != 0 || crossed) return by_conversions;
+        if (x.generic != y.generic) return x.generic ? 1 : -1;
+        return x.generic ? lambda_template_order(s, set.list[x.index].closure, set.list[y.index].closure, argc + (x.takes_object ? 1u : 0u)) : 0;
+    };
+    u32 chosen = 0;
+    for (u32 i = 1; i < fit_count; ++i) {
+        if (order(fits[i], fits[chosen]) < 0) chosen = i;
+    }
+    bool ambiguous = false;
+    for (u32 i = 0; i < fit_count && !ambiguous; ++i) ambiguous = i != chosen && order(fits[chosen], fits[i]) >= 0;
+    const u32 best = fit_count != 0 ? fits[chosen].index : ~0u;
+    const QualType best_function = fits[chosen].type;
+    const bool best_generic = fit_count != 0 && fits[chosen].generic;
+    temp_end(temp);
     if (best == ~0u || ambiguous) {
         t->invalid = true;
         return unknown();
@@ -38326,13 +38331,20 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
                 }
                 // ("auto* p" given what is no pointer, nor becomes one: no call.)
                 if (own_count == 0 && count < argc && t->judging && args[count].type != 0 && !args[count].is_list && !is_unresolved(s, args[count].type)) {
-                    const DeclSyntax* sx = syntax_or_null(s, param);
-                    u32 at = sx != nullptr ? sx->spec_first : 0;
-                    while (at != 0 && at < sx->spec_end && kw_at(s, at) != Kw::auto_) ++at;
-                    const bool starred = at != 0 && at < sx->spec_end && (tok_is(s, at + 1, Tok::Star) || (kw_at(s, at + 1) == Kw::const_ && tok_is(s, at + 2, Tok::Star)));
+                    // (As many pointers as "auto**" has.)
+                    Type wanted = declared != 0 ? canonical_type(s, declared) : Type{};
                     Type given = canonical_type(s, args[count].type);
                     if (given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef) given = canonical_type(s, given.a);
-                    if (starred && given.kind != TypeKind::Pointer && given.kind != TypeKind::Array && given.kind != TypeKind::Function) t->invalid = true;
+                    bool decays = true;
+                    for (; wanted.kind == TypeKind::Pointer; wanted = canonical_type(s, wanted.a)) {
+                        const bool points = given.kind == TypeKind::Pointer || (decays && given.kind == TypeKind::Array);
+                        if (!points && !(decays && given.kind == TypeKind::Function)) {
+                            t->invalid = true;
+                            break;
+                        }
+                        if (points) given = canonical_type(s, given.a);
+                        decays = false;
+                    }
                 }
                 if (own_count == 0 || declared == 0) return 0;
                 // (An argument with no type, "{}", deduces nothing: its parameter is read with

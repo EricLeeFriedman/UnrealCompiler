@@ -262,6 +262,9 @@ enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as 
 // other one.
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false);
 int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
+// The same of the call operators of two generic lambdas, their closures `a` and `b`; of two alike, the more constrained.
+int lambda_template_order(Sema* s, QualType a, QualType b, u32 argc);
+void lambda_clauses(Sema* s, u32 lambda, u32* out);
 // Which of the function templates `a` and `b` is the more specialized where a function's address is taken: by the whole types of their
 // functions, what they return too, [temp.deduct.partial]/3, and then by their constraints. -1 for `a`, 1 for `b`, 0 where neither is.
 int function_address_order(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
@@ -1984,6 +1987,18 @@ bool param_expands_pack(Sema* s, QualType t);  // type_expands_pack
 int expr_converts(Sema* s, const Expr& value, QualType to);
 // Which conversion of `value` is the better one, [over.ics.rank]: 1 to type `a`, -1 to type `b`, 0 neither or not judged.
 int expr_conversion_order(Sema* s, const Expr& value, QualType a, QualType b);
+// A function that a call of an object of a class derived from lambdas may mean, the arguments of one call converting to its parameters.
+struct CalledFunction {
+    QualType type;
+    u32 index;          // its place among those looked at
+    u32 object_quals;   // those of the object it takes
+    bool takes_object;  // as its first parameter, "[](this auto&& self)"
+    bool generic;
+};
+UC_ASSERT_PLAIN_DATA(CalledFunction);
+// Which of two such functions takes the object and the arguments by better conversions: -1 for `a`, 1 for `b`, 0 for neither, where
+// `crossed` says whether each takes one better.
+int called_functions_order(Sema* s, const Expr& object, const Expr* args, u32 argc, const CalledFunction& a, const CalledFunction& b, bool* crossed);
 bool expr_copy_deleted(Sema* s, const Expr& value, QualType to);
 // Whether the operand of a conditional, an xvalue beside a "const T" lvalue of its class T, is taken as a const one: the result is an object
 // copied from it, not moved, "c ? kept : MoveTemp(x)" ([expr.cond]/4.1 and /6, as clang-cl has them).

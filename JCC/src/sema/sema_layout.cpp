@@ -2028,16 +2028,17 @@ static bool nv_vtables_of(Sema* s, u32 class_decl, u32 inst, u64 at, Array<VTabl
     return true;
 }
 
-static bool vtables_of(Sema* s, u32 class_decl, u32 inst, u64 at, Array<VTableAt>* out, u32 depth) {
-    const RecordLayout* found = depth < 64 ? layout_of_base(s, BasePlace{class_decl, inst}) : nullptr;
+// The tables of an object of the class.
+static bool vtables_of(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out) {
+    const RecordLayout* found = layout_of_base(s, BasePlace{class_decl, inst});
     if (found == nullptr) return false;
     const RecordLayout layout = *found;
     if (!(layout.flags & kLayoutPolymorphic)) return true;
-    if (!nv_vtables_of(s, class_decl, inst, at, out, depth)) return false;
+    if (!nv_vtables_of(s, class_decl, inst, 0, out, 0)) return false;
     // Then each virtual base's, where the whole object has it.
     for (u32 i = layout.base_count - layout.vbase_count; i < layout.base_count; ++i) {
         const BasePlace base = s->bases.data[layout.first_base + i];
-        if (!nv_vtables_of(s, base.decl, base.inst, at + base.offset, out, depth + 1)) return false;
+        if (!nv_vtables_of(s, base.decl, base.inst, base.offset, out, 1)) return false;
     }
     return true;
 }
@@ -2212,7 +2213,7 @@ static bool named_pointers(Sema* s, u32 class_decl, u32 inst, bool vb, Array<VTa
 
 bool sema_vtables(Sema* s, u32 class_decl, u32 inst, Array<VTableAt>* out) {
     u32 start = out->count;
-    if (!vtables_of(s, class_decl, inst, 0, out, 0)) return false;
+    if (!vtables_of(s, class_decl, inst, out)) return false;
     if (out->count - start <= 1) return true;
     // (Several: each named as its pointer is.)
     VTableAt named[64] = {};
@@ -2643,7 +2644,7 @@ bool sema_vtable_place(Sema* s, u32 fn, u32 inst, u64* offset, u32* index) {
     Array<VTableAt> tables = {};
     tables.init(&s->scratch);
     bool found = false;
-    if (vtables_of(s, cls, inst, 0, &tables, 0)) {
+    if (vtables_of(s, cls, inst, &tables)) {
         bool destructor = p->decls.data[fn].name == kNameDestructor;
         for (u32 t = 0; t < tables.count && !found; ++t) {
             Array<VSlot> slots = {};

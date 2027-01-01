@@ -492,6 +492,8 @@ void check_name_qualified_by_template(Sema* s, u32 first, u32 last, u32 scope);
 void check_type_names_template(Sema* s, u32 first, u32 end, u32 scope);
 // Whether a value of type `type` is a number, an enumeration's, a pointer or an object: one that a function returning void cannot return.
 bool is_scalar_value(Sema* s, QualType type);
+// Whether an object of `type`, or an array of them, has a destructor that does something.
+bool needs_destroying(Sema* s, QualType type);
 void check_hidden_virtual(Sema* s, u32 decl);
 void check_initializer_moves(Sema* s, u32 decl);
 void check_const_variable_given_value(Sema* s, u32 decl);

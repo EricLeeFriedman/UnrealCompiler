@@ -232,6 +232,9 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::ExtraSemiInClass: return "extra ';' inside a class";
         case DiagCode::ExtraSemiAfterFunction: return "extra ';' after member function definition";
         case DiagCode::ExtraSemiStatement: return "empty statement has no effect; remove the ';'";
+        case DiagCode::GlobalConstructor: return "declaration requires a global constructor";
+        case DiagCode::GlobalDestructor: return "declaration requires a global destructor";
+        case DiagCode::ExitTimeDestructor: return "declaration requires an exit-time destructor";
         case DiagCode::StringConvertedToBool: return "a string literal converted to bool is always true";
         case DiagCode::UnusedConstVariable: return "the variable '%' is never used";
         case DiagCode::UnusedParameter: return "the parameter '%' is never used";
@@ -717,6 +720,8 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::ExtraSemiInClass: case DiagCode::ExtraSemiAfterFunction: return str_lit("extra-semi");
         case DiagCode::ExtraSemiStatement: return str_lit("extra-semi-stmt");
         case DiagCode::StringConvertedToBool: return str_lit("string-conversion");
+        case DiagCode::GlobalConstructor: case DiagCode::GlobalDestructor: return str_lit("global-constructors");
+        case DiagCode::ExitTimeDestructor: return str_lit("exit-time-destructors");
         case DiagCode::UnusedButSetVariable: return str_lit("unused-but-set-variable");
         case DiagCode::UnusedButSetParameter: return str_lit("unused-but-set-parameter");
         case DiagCode::UnusedParameter: return str_lit("unused-parameter");

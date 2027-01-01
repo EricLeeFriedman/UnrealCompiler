@@ -49031,6 +49031,59 @@ static void check_extra_semis(Sema* s) {
     }
 }
 
+// Whether the function declared at `tok` is "= default" or "= delete".
+static bool defaulted_or_deleted(Sema* s, u32 tok) {
+    for (u32 depth = 0; tok < s->p->toks.count && !(depth == 0 && (tok_is(s, tok, Tok::Semi) || tok_is(s, tok, Tok::LBrace))); ++tok) {
+        if (tok_is(s, tok, Tok::LParen)) ++depth;
+        else if (tok_is(s, tok, Tok::RParen)) depth -= depth != 0;
+        else if (depth == 0 && tok_is(s, tok, Tok::Equal)) return kw_at(s, tok + 1) == Kw::default_ || kw_at(s, tok + 1) == Kw::delete_;
+    }
+    return false;
+}
+
+// -Wglobal-constructors and -Wexit-time-destructors: a variable that lives as long as the program, whose making or ending
+// is code that runs. Of a class only one with constructors written, none of them "constexpr", is taken to run to be made.
+static void check_static_storage(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || p->lang_c || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated) || !(p->toks.data[d.tok].flags & kPpFileLoc) || variable_is_extern(s, decl) || decl_is_dependent(s, decl)) return;
+    const ScopeKind home = p->scopes.data[d.scope].kind;
+    const bool local = (d.flags & kDeclLocal) != 0;
+    if (local ? !has_specifier(s, decl, Kw::static_) && !has_specifier(s, decl, Kw::thread_local_) : home != ScopeKind::Namespace && home != ScopeKind::Class) return;
+    // (A static member is defined outside its class, or is "inline".)
+    if (!local && home == ScopeKind::Class && d.init == 0 && p->toks.data[d.tok - 1].kind != Tok::ColonColon) return;
+    SourceFile in = {};
+    if (pp_in_system_header(p->pp, p->toks.data[d.tok].loc) || (s->options.source_files_only && !in_source_file(s, d.tok, &in))) return;
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const u64 third = s->options.warnings.words[2];
+    const bool once = !local && !has_specifier(s, decl, Kw::thread_local_);
+    const bool destroyed = needs_destroying(s, type);
+    if (destroyed && (third & kThirdExitTimeDestructors)) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::ExitTimeDestructor);
+    if (!once || !(third & kThirdGlobalConstructors)) return;
+    if (destroyed) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::GlobalDestructor);
+    if (has_specifier(s, decl, Kw::constexpr_) || has_specifier(s, decl, Kw::constinit_)) return;
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array && c.a != 0 && !is_unresolved(s, c.a)) c = canonical_type(s, c.a);
+    bool runs = false;
+    if (c.kind == TypeKind::Record) {
+        bool written = false;
+        bool constant = false;
+        for (u32 member = c.a != 0 && c.a < p->decls.count ? p->decls.data[c.a].first_child : 0; member != 0; member = p->decls.data[member].next) {
+            const Decl& m = p->decls.data[member];
+            if (m.name != kNameConstructor || (m.kind == DeclKind::Function && defaulted_or_deleted(s, m.tok))) continue;
+            written = written || m.kind == DeclKind::Function;
+            constant = constant || m.kind != DeclKind::Function || has_specifier(s, member, Kw::constexpr_);
+        }
+        // ("C c = make();" is what the function makes, which may be a constant.)
+        runs = written && !constant && (d.init == 0 || p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList);
+    } else if (d.init != 0 && (c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void))) {
+        bool had = false;
+        runs = never_constant_node(s, d.init, Env{0, decl}, 0, &had) || reads_runtime_object(s, d.init, Env{0, decl}) || calls_runtime_function(s, d.init, Env{0, decl}, 0);
+    }
+    if (runs) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::GlobalConstructor);
+}
+
 // The column a place is at as an editor shows it, a tab reaching the next eighth.
 static u32 shown_column(Sema* s, u32 loc) {
     const Str line = pp_line_text(s->p->pp, loc);
@@ -49384,6 +49437,9 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     }
     const Checked checked = decls_to_check(s, arena);
     for (u32 decl : checked.decls) check_constexpr_variable(s, decl);
+    if (s->options.warnings.words[2] & (kThirdGlobalConstructors | kThirdExitTimeDestructors)) {
+        for (u32 decl : checked.decls) check_static_storage(s, decl);
+    }
     for (u32 decl : checked.decls) check_constexpr_signature(s, decl);
     for (u32 decl : checked.decls) check_constexpr_import(s, decl);
     for (u32 decl : checked.decls) check_decl_attributes(s, decl);

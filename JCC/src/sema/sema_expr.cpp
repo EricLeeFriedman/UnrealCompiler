@@ -17067,8 +17067,10 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     // (Judged: whether one of all the candidates is the best. Not asked where a function takes each operand as it is, which no built-in operator
     // does for a class; but one of "==" may do so with its operands swapped as well.)
     // (A built-in "p += s" takes a left operand that is no class better than a function whose parameter adds a qualifier to it does.)
-    const bool surely_best = any_class && r.kind == Overload::Chosen && r.worst == 1 && op != Tok::EqualEqual && op != Tok::ExclaimEqual &&
-                             !(assigns_result(op) && operands[0].type != 0 && !is_unresolved(s, operands[0].type) && canonical_type(s, operands[0].type).kind != TypeKind::Record);
+    const bool assigns_number = assigns_result(op) && operands[0].type != 0 && !is_unresolved(s, operands[0].type) &&
+                                canonical_type(s, operands[0].type).kind != TypeKind::Record;
+    const bool surely_best =
+        any_class && r.kind == Overload::Chosen && r.worst == 1 && op != Tok::EqualEqual && op != Tok::ExclaimEqual && !assigns_number;
     if (t->judging && !surely_best) {
         BestOperator best = {};
         const int fits = operator_fits(s, t->function, op, name, operands, count, &best);

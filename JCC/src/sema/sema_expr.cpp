@@ -44464,8 +44464,37 @@ static bool in_lambda_of_static_member(Sema* s, u32 tok) {
 // A name that no declaration of the file declares, wherever it stands: in the parameters of a prototype, in the body of
 // a template that nothing uses, in an array's bound... What is no name to look up is left alone: a member after "."
 // or "->", a label, an attribute, the words of an asm statement, what follows "::" where the scope is not known.
+// Before C++20, clang for this target reads a template's body only for an instance: a name that nothing declares in a body
+// that has none is no error. A bit a token, set in the bodies of templated functions; nullptr from C++20 on and in C.
+static u8* delayed_bodies(Sema* s) {
+    const Parser* p = s->p;
+    if (p->lang_c || s->options.strict || !pp_before_cxx20(p->pp->options)) return nullptr;
+    u8* in = static_cast<u8*>(arena_push_zero(&s->arena, p->toks.count, 1));
+    u8* read = static_cast<u8*>(arena_push_zero(&s->arena, p->decls.count, 1));  // (a body there is an instance of)
+    for (u32 i = 0; i < s->body_insts.count; ++i) {
+        if (s->body_insts.data[i].decl < p->decls.count) read[s->body_insts.data[i].decl] = 1;
+    }
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.kind != DeclKind::Function || d.init == 0 || read[decl] || p->nodes.data[d.init].kind != NodeKind::Body) continue;
+        bool templated = (d.flags & kDeclTemplated) != 0;
+        for (u32 up = d.parent, steps = 0; !templated && up != 0 && steps < 64; up = p->decls.data[up].parent, ++steps) {
+            const Decl& o = p->decls.data[up];
+            templated = o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::ClassTemplate ||
+                        ((o.kind == DeclKind::Function || o.kind == DeclKind::Class) && (o.flags & kDeclTemplated));
+        }
+        if (!templated) continue;
+        const u32 block = p->nodes.data[d.init].last;
+        if (block == 0 || !tok_is(s, p->nodes.data[block].tok, Tok::LBrace)) continue;
+        const u32 close = closing_bracket(s, p->nodes.data[block].tok, p->toks.count);
+        for (u32 t = p->nodes.data[d.init].tok; t < close; ++t) in[t] = 1;
+    }
+    return in;
+}
+
 static void check_names_declared(Sema* s) {
     Parser* p = s->p;
+    const u8* delayed = delayed_bodies(s);
     if (p->module_unit != 0 || p->module_imported) return;  // (what a module exports is not read: any name may be declared there)
     // By identifier: whether something declares it.
     const u32 idents = p->pp->session->idents.entries.count;
@@ -44489,7 +44518,7 @@ static void check_names_declared(Sema* s) {
             if (tok_is(s, t + 1, Tok::LSquare)) attribute_end = closing_bracket(s, t, end);
             continue;
         }
-        if (tok.kind != Tok::Identifier) continue;
+        if (tok.kind != Tok::Identifier || (delayed != nullptr && delayed[t])) continue;
         if (tok.reserved != 0) {
             const Kw kw = kw_at(s, t);
             if ((kw == Kw::attribute || kw == Kw::declspec) && tok_is(s, t + 1, Tok::LParen)) {

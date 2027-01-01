@@ -1,0 +1,17 @@
+template <class...> struct L { int n = 0; };
+template <class A, class... B> auto trailing(A, B... b) -> L<decltype(A() + b)...> {
+  L<decltype(A() + b)...> r;
+  r.n = sizeof...(b);
+  return r;
+}
+template <class... B> auto nested(B... b) -> L<L<decltype(b + 1)>...> {
+  L<L<decltype(b + 1)>...> r;
+  r.n = sizeof...(b) * 10;
+  return r;
+}
+int run() {
+  L<int, long long> a = trailing(1, 2, 3LL);
+  auto c = nested('x', 2, 3LL);
+  L<L<int>, L<int>, L<long long>>& same = c;
+  return a.n + same.n;
+}

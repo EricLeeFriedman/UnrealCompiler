@@ -6232,6 +6232,13 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                     u32 first = 0;
                     u32 count = 0;
                     u32 types = 0;
+                    // (Inside a type's "pattern...", "L<decltype(b + 1)...>", the expansion has bound the parameter to its element.)
+                    if (t->pack_at == 0) {
+                        for (u32 i = s->pack_subs.count; i-- > 0;) {
+                            const PackSub& sub = s->pack_subs.data[i];
+                            if (sub.param == decl && sub.arg.kind == ArgKind::Type && sub.arg.type != 0) return captured(t, decl, of_declared(s, sub.arg.type, true), 0);
+                        }
+                    }
                     if (t->pack_at != 0 && t->judging && !param_pack_range(s, decl, inst, &first, &count, &types)) {
                         // In the function's own declaration ("-> decltype(f(args...))"), where
                         // its type is not made yet: the element's type is what the parameter
@@ -15157,6 +15164,16 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 u32 named = found;
                 for (u32 steps = 0; steps < 8 && named != 0 && p->decls.data[named].kind == DeclKind::UsingDecl; ++steps) named = p->decls.data[named].target;
                 if (named != 0 && (p->decls.data[named].kind == DeclKind::Field || p->decls.data[named].kind == DeclKind::Var)) by_using = false;
+                // (One that names a member of a dependent base, "using T::object;": what the instance's base has of the name.)
+                if (named == 0) {
+                    u32 heads[kMostNamespaces] = {};
+                    u32 insts[kMostNamespaces] = {};
+                    const u32 count = member_chains(s, found, inst, heads, insts);
+                    for (u32 h = 0; h < count; ++h) {
+                        const Decl& member = p->decls.data[heads[h]];
+                        if (member.kind == DeclKind::Field || member.kind == DeclKind::Var) by_using = false;
+                    }
+                }
             }
             // (A private using-declaration, "private: using Base::f;", names its functions as private members of this class: not from
             // outside it.)

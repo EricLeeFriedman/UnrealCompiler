@@ -43531,7 +43531,8 @@ static void check_offsetof_member(Typer* t, u32 node) {
     const bool static_member = kind == DeclKind::Var && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class;
     if (static_member || kind == DeclKind::Enumerator || kind == DeclKind::Function) return sema_report(s, at, DiagSeverity::Error, DiagCode::NoMember);
     const Entity named = {c.a, c.d};
-    if (member_hidden(s, found, named, &named, access_context(s, t))) sema_report(s, at, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+    // (No object is named: "__builtin_offsetof(C, m)" of a protected member is taken in a class derived from C.)
+    if (member_hidden(s, found, named, nullptr, access_context(s, t))) sema_report(s, at, DiagSeverity::Error, DiagCode::MemberNotAccessible);
 }
 
 // The value `value` written for the member `member`. False where the braces do not tell which member the next value is for.

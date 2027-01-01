@@ -21444,6 +21444,17 @@ static bool truth_of_addresses(Sema* s, u32 node, Env env, Why why, Value* out) 
     return true;
 }
 
+bool eval_noexcept(Sema* s, u32 node, Env env, Value* out, Why* why) {
+    const u32 judged = s->judged_operands;
+    const u32 requirement = s->requirement;
+    s->judged_operands = 0;
+    s->requirement = 0;
+    const bool told = eval_truth_node(s, node, env, out, why);
+    s->judged_operands = judged;
+    s->requirement = requirement;
+    return told;
+}
+
 bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
     if (!eval_node(s, node, env, out, why)) {
         if (truth_of_addresses(s, node, env, *why, out)) return true;

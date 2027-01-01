@@ -18,11 +18,15 @@ template <class C> int asked(const C& c) {
     return r;
 }
 template <class T, class C> int from_void() { return requires { static_cast<T>(static_cast<C>(0)); }; }
+struct Ex { explicit Ex(int) {} Ex(long, int = 0) {} }; struct Im { Im(int) {} }; struct Own { Own() = default; explicit Own(const Own&) {} Own(int) {} };
+int of(int, Ex) { return 1; } int of(short, Im) { return 2; }
+template <class Z> int ranked() { return requires(Z z) { of(z, {1}); } + 2 * requires(void (*f)(Ex)) { f({Z(1)}); } + 4 * requires(void (*f)(Own)) { f({Own()}); } + 8 * requires(void (*f)(Ex)) { f({1L}); }; }
 int run() {
     int r = made<One>() + 2 * made<One>(1, 2) + 4 * made<One>(1) + 8 * made<One>(&r);
     r = r * 3 + listed<Pick<int, 3>>(1, Kind::a) + listed<Pick<int, 1>>(1, Kind::a) + listed<Plain>(1, Kind::a) + listed<Plain>(1ll, Kind::a);
     r = r * 3 + from_void<Any, void>() + 2 * from_void<void, void>() + 4 * from_void<Any, int>();
     const int told[] = {asked(Dbl{1}), asked(Half{1}), asked(Both{1}), asked(Num{1}), asked(Truth{1}), asked(None{})};
     for (int one : told) r = r * 7 + one;
+    r = r % 100000 + ranked<int>();
     return r;
 }

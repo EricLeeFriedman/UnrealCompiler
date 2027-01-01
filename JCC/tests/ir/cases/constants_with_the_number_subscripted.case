@@ -1,0 +1,25 @@
+// "1[p]", "(-1)[p]" and "i[p]" in a constant, of arrays of classes, numbers and rows.
+struct V { int a; short b; constexpr V(int n = 0) : a(n), b(short(n * 3)) {} constexpr operator int() const { return a + b; } };
+struct Ix { int n; constexpr int operator[](const V* p) const { return n * 1000 + p->a; } constexpr int operator[](int k) const { return n * 2000 + k; } }; constexpr Ix operator""_x(unsigned long long n) { return {int(n)}; }
+template <int N> struct KK { static constexpr int v = N; }; constexpr V g[3] = {4, 5, 6}; constexpr int num[2][3] = {{1, 2, 3}, {4, 5, 6}}; static int rt[4]; enum E { one = 1 };
+constexpr int f1() { V a[3] = {1, 2, 3}; V* p = a + 1; int i = 1; long long j = -1; return int(i[p]) + int(j[p]) * 100 + int((-1)[p]) * 1000 + int(one[a]) * 10000; }
+int c_a() { return KK<f1()>::v; } int c_b() { return KK<int(2[g])>::v; } int c_c() { return KK<1[num][2] * 10 + 2[0[num]]>::v; } int c_d() { return KK<(Ix{1})[g]>::v; } int c_e() { return KK<Ix{1}[g]>::v; }
+template <class T, int N> constexpr int sum(const T (&a)[N]) { int s = 0; for (int i = 0; i < N; ++i) s += int(i[a]); return s; } int c_j() { return KK<sum(g) * 100 + sum(num[1])>::v; }
+struct Cv { const int* p; constexpr operator const int*() const { return p; } }; constexpr Cv cv{num[1]}; int c_k() { return KK<2[cv]>::v; } int c_l() { return KK<1["abc"]>::v; } int c_m() { return KK<cv[1]>::v; }
+struct H { int n; V a[2]; constexpr int f() const { return int(n[a]); } constexpr int g() const { return int(this->n[a]) + int((n - 1)[this->a]); } }; constexpr H hh{1, {7, 8}}; int c_n() { return KK<hh.f()>::v; } int c_o() { return KK<hh.g()>::v; } int c_p() { return KK<int(hh.n[hh.a])>::v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_j());
+    h = h * 31 + static_cast<unsigned>(c_k());
+    h = h * 31 + static_cast<unsigned>(c_l());
+    h = h * 31 + static_cast<unsigned>(c_m());
+    h = h * 31 + static_cast<unsigned>(c_n());
+    h = h * 31 + static_cast<unsigned>(c_o());
+    h = h * 31 + static_cast<unsigned>(c_p());
+    return static_cast<int>(h & 0x7fffffff);
+}

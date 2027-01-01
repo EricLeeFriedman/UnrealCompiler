@@ -4654,6 +4654,38 @@ static Value opaque_as(Sema* s, QualType type, const Value& v) {
     return as_named(s, refers ? c.a : type, v);
 }
 
+// The operand of a subscript, "a[i]", that is the pointer or the array, and the number: "1[a]" is "a[1]". *index is 0 of any that has not one index.
+struct Subscripted {
+    u32 base;
+    u32 index;
+};
+UC_ASSERT_PLAIN_DATA(Subscripted);
+
+static Subscripted subscripted(Eval* e, const Node& n, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const u32 second = n.first != 0 ? p->nodes.data[n.first].next : 0;
+    if (second == 0 || p->nodes.data[second].next != 0) return {n.first, 0};
+    if (p->nodes.data[second].kind == NodeKind::Number) return {n.first, second};
+    const auto kind_of = [&](u32 node) {
+        const QualType type = expression_type(e, node, depth + 1);
+        Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
+        return c.kind;
+    };
+    u32 lead = n.first;
+    while (p->nodes.data[lead].kind == NodeKind::Paren && p->nodes.data[lead].first != 0) lead = p->nodes.data[lead].first;
+    const TypeKind whole = kind_of(second);
+    const Node& by = p->nodes.data[lead];
+    const bool literal = by.kind == NodeKind::Number ||
+                         (by.kind == NodeKind::Unary && static_cast<Tok>(by.op) == Tok::Minus && p->nodes.data[by.first].kind == NodeKind::Number);
+    if (whole != TypeKind::Pointer && whole != TypeKind::Array && !(literal && whole == TypeKind::None)) return {n.first, second};
+    // (A class's operator[] may take a pointer: "5_x[p]" of a literal operator's too.)
+    Value number = {};
+    if (by.kind == NodeKind::Number ? !eval_number(s, by.tok, &number) : kind_of(lead) == TypeKind::Record) return {n.first, second};
+    return {second, n.first};
+}
+
 static u32 pointed_stride(Eval* e, u32 node, QualType* element, TypeKind* as, bool rows, u32 depth);
 
 // A pointer to objects of a class (or an array of them, which decays to one), as the expression at
@@ -4693,7 +4725,9 @@ static u32 pointed_stride(Eval* e, u32 node, QualType* element, TypeKind* as, bo
             while (place != 0 && p->nodes.data[place].kind == NodeKind::Paren) place = p->nodes.data[place].first;
             const Node& of = p->nodes.data[place];
             const bool pointed = (of.kind == NodeKind::Unary && static_cast<Tok>(of.op) == Tok::Star) || of.kind == NodeKind::Subscript;
-            const u32 stride = pointed ? pointed_stride(e, of.first, element, as, rows, depth + 1) : 0;
+            const u32 stride =
+                pointed ? pointed_stride(e, of.kind == NodeKind::Subscript ? subscripted(e, of, depth).base : of.first, element, as, rows, depth + 1)
+                        : 0;
             if (stride != 0 && as != nullptr) *as = TypeKind::Pointer;
             if (stride != 0 || pointed) return stride;
         }
@@ -5292,11 +5326,10 @@ static bool element_address(Eval* e, u32 node, Value* out, u32 depth) {
         return true;
     }
     if (node == 0 || p->nodes.data[node].kind != NodeKind::Subscript || p->nodes.data[node].first == 0) return false;
-    const u32 base_node = p->nodes.data[node].first;
-    const u32 index_node = p->nodes.data[base_node].next;
+    const auto [base_node, index_node] = subscripted(e, p->nodes.data[node], depth);
     QualType element = 0;
-    u64 stride = index_node != 0 && p->nodes.data[index_node].next == 0 ? pointed_stride(e, base_node, &element, nullptr, true, depth) : 0;
-    if (stride == 0 && index_node != 0 && p->nodes.data[index_node].next == 0) {
+    u64 stride = index_node != 0 ? pointed_stride(e, base_node, &element, nullptr, true, depth) : 0;
+    if (stride == 0 && index_node != 0) {
         // (Of numbers or pointers, "&v[3]" too, one past the last.)
         element = scalar_lvalue_type(e, node);
         if (element != 0) stride = 1;
@@ -6290,22 +6323,21 @@ static Value* find_place(Eval* e, u32 node, u32 depth) {
         }
     }
     if (n.kind == NodeKind::Subscript && n.first != 0) {
-        u32 index_node = p->nodes.data[n.first].next;
-        const Node& array_node = p->nodes.data[n.first];
+        const auto [base_node, index_node] = subscripted(e, n, depth);
+        const Node& array_node = p->nodes.data[base_node];
         if (index_node != 0 && (array_node.kind == NodeKind::Member || own_member_named(e, array_node, &named_inst) != 0)) {
             bool handled = false;
-            Value* element = member_element(e, n.first, index_node, depth, &handled);
+            Value* element = member_element(e, base_node, index_node, depth, &handled);
             if (handled) return element;
         }
-        if (index_node != 0 && p->nodes.data[index_node].next == 0) {
+        if (index_node != 0) {
             bool handled = false;
-            Value* element = class_element(e, node, n.first, index_node, depth, &handled);
+            Value* element = class_element(e, node, base_node, index_node, depth, &handled);
             if (handled) return element;
         }
         Value base = {};
         Value index = {};
-        if (index_node == 0 || p->nodes.data[index_node].next != 0 || !eval(e, n.first, &base, depth + 1) ||
-            !eval_operand(e, index_node, Tok::LSquare, &index, depth + 1, n.first)) {
+        if (index_node == 0 || !eval(e, base_node, &base, depth + 1) || !eval_operand(e, index_node, Tok::LSquare, &index, depth + 1, base_node)) {
             fail(e, Why::Call);
             return nullptr;
         }
@@ -6315,7 +6347,7 @@ static Value* find_place(Eval* e, u32 node, u32 depth) {
             base = index;
             index = number;
         }
-        if (e->addressed == 0 && null_pointer(e, n.first, base, depth)) {
+        if (e->addressed == 0 && null_pointer(e, base_node, base, depth)) {
             not_constant(e);
             return nullptr;
         }
@@ -6327,7 +6359,7 @@ static Value* find_place(Eval* e, u32 node, u32 depth) {
             const u64 at = base.bits + by;
             // (Not past the end of a row, where the next one's begin.)
             const bool within = at < length;
-            if ((!within || holds_rows(s, slots)) && outside_array(e, n.first, by, node == e->addressed, depth)) {
+            if ((!within || holds_rows(s, slots)) && outside_array(e, base_node, by, node == e->addressed, depth)) {
                 not_constant(e);
                 return nullptr;
             }
@@ -16571,10 +16603,9 @@ static QualType operand_expression_type(Eval* e, u32 node, u32 depth) {
 // for any other subscript.
 static bool subscript_row(Eval* e, const Node& n, Value* out, u32 depth) {
     Sema* s = e->s;
-    const Parser* p = s->p;
-    u32 index_node = n.first != 0 ? p->nodes.data[n.first].next : 0;
-    if (index_node == 0 || p->nodes.data[index_node].next != 0) return false;
-    const QualType base_type = operand_expression_type(e, n.first, depth);
+    const auto [base_node, index_node] = subscripted(e, n, depth);
+    if (index_node == 0) return false;
+    const QualType base_type = operand_expression_type(e, base_node, depth);
     Type bc = base_type != 0 && !is_unresolved(s, base_type) ? canonical_type(s, base_type) : Type{};
     if (bc.kind == TypeKind::LValueRef || bc.kind == TypeKind::RValueRef) bc = canonical_type(s, bc.a);
     if (bc.kind != TypeKind::Array) return false;
@@ -16589,7 +16620,8 @@ static bool subscript_row(Eval* e, const Node& n, Value* out, u32 depth) {
     Eval probe = *e;
     Value base = {};
     Value index = {};
-    if (!eval(&probe, n.first, &base, depth + 1) || !eval(&probe, index_node, &index, depth + 1) || base.object == 0 || index.object != 0) return false;
+    if (!eval(&probe, base_node, &base, depth + 1) || !eval(&probe, index_node, &index, depth + 1) || base.object == 0 || index.object != 0)
+        return false;
     u64 length = 0;
     Value* slots = block_slots(&probe, base.object, &length);
     u64 i = index.is_unsigned || index.width == 64 ? index.bits : static_cast<u64>(value_signed(index));
@@ -18471,9 +18503,9 @@ static bool opaque_array_offset(Eval* e, u32 node, Value* out) {
         u32 element = n.first;
         while (p->nodes.data[element].kind == NodeKind::Paren && p->nodes.data[element].first != 0) element = p->nodes.data[element].first;
         if (p->nodes.data[element].kind != NodeKind::Subscript) return false;
-        left = p->nodes.data[element].first;
-        right = left != 0 ? p->nodes.data[left].next : 0;
-        if (right != 0 && p->nodes.data[right].next != 0) return false;
+        const Subscripted of = subscripted(e, p->nodes.data[element], 1);
+        left = of.base;
+        right = of.index;
         op = Tok::Plus;
     }
     if (right == 0 || !opaque_array_offset(e, left, out)) return false;
@@ -18897,13 +18929,13 @@ static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 dept
     };
     if (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star) return pointed(n.first);
     if (n.kind == NodeKind::Subscript && n.first != 0) {
-        const u32 index = p->nodes.data[n.first].next;
+        const auto [base_node, index] = subscripted(e, n, depth);
         Value by = {};
-        if (index == 0 || p->nodes.data[index].next != 0) return false;
+        if (index == 0) return false;
         Eval probe = *e;
-        if (opaque_place(&probe, n.first, out, type, depth + 1) && canonical_type(s, *type).kind == TypeKind::Array) {
+        if (opaque_place(&probe, base_node, out, type, depth + 1) && canonical_type(s, *type).kind == TypeKind::Array) {
             out->type = canonical(s, *type) & ~kQualMask;
-        } else if (!pointed(n.first)) {
+        } else if (!pointed(base_node)) {
             return false;
         }
         if (!eval(e, index, &by, depth + 1) || by.object != 0 || is_floating(s, by)) return false;
@@ -19336,11 +19368,12 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 // "p[i]" of a pointer to objects of a class.
                 QualType element = 0;
                 TypeKind as = TypeKind::None;
-                const u64 stride = pointed_stride(e, n.first, &element, &as, true, depth);
+                const auto [base_node, index_node] = subscripted(e, n, depth);
+                const u64 stride = pointed_stride(e, base_node, &element, &as, true, depth);
                 if (stride != 0 && as == TypeKind::Pointer) {
                     Value base = {};
                     Value index = {};
-                    if (!eval(e, n.first, &base, depth + 1) || !eval(e, s->p->nodes.data[n.first].next, &index, depth + 1)) return false;
+                    if (!eval(e, base_node, &base, depth + 1) || !eval(e, index_node, &index, depth + 1)) return false;
                     if (index.object != 0) return fail(e, Why::Constant);
                     // (A row of an array whose contents are not known, "(&a)[0]": its first element.)
                     if (e->cells != nullptr && canonical_type(s, element).kind == TypeKind::Array && !is_record_value(s, base) &&

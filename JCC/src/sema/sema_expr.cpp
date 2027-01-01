@@ -14455,7 +14455,7 @@ static bool report_ambiguous_conversion(Typer* t, u32 tok, const Expr& object, Q
         }
         u32 inst = 0;
         // (Bound to a reference, "const T&", the function gives the class the reference is to.)
-        const u32 fn = class_conversion_to(s, canonical(s, object.type), canonical(s, refers && of_class ? wanted.a : to) & ~kQualMask, &inst, direct);
+        const u32 fn = class_conversion_to(s, canonical(s, object.type), canonical(s, refers ? wanted.a : to) & ~kQualMask, &inst, direct);
         if (fn != 0) want_body(s, fn, inst);
         return fn != 0 && report_function_access(t, tok, fn, object.type, inst);
     }
@@ -44458,16 +44458,24 @@ static void check_constructor_named(Sema* s, u32 t, u32 end) {
     sema_report(s, t + 2, DiagSeverity::Error, DiagCode::ConstructorNamed);
 }
 
+// Whether the literal at `tok` is one of the program's own, "1.5_half" or "x"_name: what it gives may be of any type.
+static bool literal_of_program(Sema* s, u32 tok) {
+    const Tok kind = tok_at(s, tok).kind;
+    if (kind != Tok::StringLiteral && kind != Tok::CharConstant && kind != Tok::Number) return false;
+    const Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok));
+    if (kind != Tok::Number) return text.len != 0 && text.data[text.len - 1] != (kind == Tok::StringLiteral ? '"' : '\'');
+    for (u64 i = 0; i < text.len; ++i) {
+        if (text.data[i] == '_') return true;
+    }
+    return false;
+}
+
 // A string literal, or a number with a fraction or an exponent.
 bool not_a_whole_number_literal(Sema* s, u32 tok) {
     const Tok kind = tok_at(s, tok).kind;
-    if (kind != Tok::StringLiteral && kind != Tok::Number) return false;
+    if ((kind != Tok::StringLiteral && kind != Tok::Number) || literal_of_program(s, tok)) return false;
+    if (kind == Tok::StringLiteral) return true;
     const Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok));
-    // (Not one of the program's own, "1.5_half", which may give any type.)
-    if (kind == Tok::StringLiteral) return text.len != 0 && text.data[text.len - 1] == '"';
-    for (u64 i = 0; i < text.len; ++i) {
-        if (text.data[i] == '_') return false;
-    }
     const bool hex = text.len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X');
     for (u64 i = 0; i < text.len; ++i) {
         const char c = text.data[i];
@@ -44588,7 +44596,7 @@ static void check_template_argument_counts(Sema* s) {
                 // ("D<1.5>" and D<"s"> of "template <int N>", "P<0>" of "template <char* Q>", "F<1>" of "template <float N>": none
                 // converts in a converted constant expression.)
                 if (i == value_index[v] && p->decls.data[params[i]].kind == DeclKind::TemplateValueParam &&
-                    kw_at(s, value_at[v]) != Kw::nullptr_) {
+                    kw_at(s, value_at[v]) != Kw::nullptr_ && !literal_of_program(s, value_at[v])) {
                     const bool whole = !not_a_whole_number_literal(s, value_at[v]);
                     if (written_as_pointer_or_reference(s, params[i]) || (!whole && written_as_whole_number(s, params[i])) ||
                         (whole && written_as_floating(s, params[i]))) {

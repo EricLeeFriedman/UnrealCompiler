@@ -552,10 +552,8 @@ bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size);
 // the order its bases, members and elements come, and how many there are. Null if `object`
 // is not one kept there.
 const Value* constant_object_slots(const Sema* s, u32 object, u32* length);
-// The variable whose start `pointer`, a slot of such an object, is the address of ("P{&n}"): 0 for any other pointer.
 // Whether `v` is the address of a function that is not null: its `bits` are the function and its instance << 32.
 bool constant_function_address(const Sema* s, const Value& v);
-u32 constant_address_of_variable(const Sema* s, const Value& pointer);
 // What the address `v` in a constant object is of: a function or a variable (or a part of it), `decl` in `inst`, or the function a lambda
 // converts to, by its `closure`. False if `v` is no such address.
 bool constant_address_named(const Sema* s, const Value& v, u32* decl, u32* inst, QualType* closure);
@@ -1059,9 +1057,9 @@ bool sema_exported_base(Sema* s, u32 inst);
 // `inst` in this translation unit (not one declared extern), or 0. Its members are each defined
 // here, and kept though nothing uses them.
 u32 sema_instantiated_here(Sema* s, u32 inst);
-// Whether class template instance `inst` is declared by an "extern template struct X<int>;": its
+// The "extern template struct X<int>;" that declares class template instance `inst`, or 0: its
 // members defined outside the class, not inline, are made elsewhere.
-bool sema_instantiated_extern(Sema* s, u32 inst);
+u32 sema_instantiated_extern(Sema* s, u32 inst);
 // Whether the body of member function `decl` of instance `inst` is another object file's: the instance is declared by an "extern template",
 // the function is defined outside its class and is not inline. It is not looked at here, as clang has it.
 bool sema_body_made_elsewhere(Sema* s, u32 decl, u32 inst);
@@ -1311,10 +1309,9 @@ QualType copied_specialization(Sema* s, u32 tmpl, QualType type);
 // written for it: "X x;" gives it no argument to deduce that parameter from.
 bool class_arguments_not_deducible_from_nothing(Sema* s, u32 tmpl);
 // The template parameters `params` of a lambda's own ("[]<typename C>(Base<C>& Line)"),
-// deduced from a parameter of type `pattern` given `arg` (or, with arg null, given a parameter
-// of type `given`), as a function template's are: into `slots`, which keep what other
-// parameters told. False if they do not fit.
-bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr* arg, QualType given, TArg* slots);
+// deduced from a parameter of type `pattern` given `arg`, as a function template's are: into `slots`,
+// which keep what other parameters told. False if they do not fit.
+bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr& arg, TArg* slots);
 // Whether a list in braces given to a parameter of type `param` that names what is to be deduced certainly deduces nothing.
 bool list_refused(Sema* s, QualType param, const Expr& list);
 
@@ -2177,6 +2174,8 @@ u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);
 bool class_conversion_several(Sema* s, const Expr& object);
 // Whether the class certainly has no conversion function that "delete" can use, so that no object of it converts to a pointer.
 bool class_converts_to_nothing(Sema* s, const Type& c);
+
+// Whether class `c` certainly has no conversion function, its own or a base's.
 bool class_has_no_conversions(Sema* s, const Type& c);  // certainly no conversion function, its own or a base's
 // The same of "switch (object)", which takes whichever integer or enumeration the class converts to.
 bool class_conversion_several_integers(Sema* s, const Expr& object);

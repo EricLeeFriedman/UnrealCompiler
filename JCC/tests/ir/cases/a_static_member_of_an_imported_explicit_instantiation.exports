@@ -1,0 +1,5 @@
+template <class T> struct S {
+    static int id;
+};
+template <class T> int S<T>::id = 5;
+template struct S<char>;

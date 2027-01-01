@@ -1,0 +1,8 @@
+// "template class __declspec(dllimport) S<char>;" (MSVC's <xloctime> does this for std::time_put): the DLL has the static members
+// of S<char>, and a copy here would be another object. S<int> is this module's own.
+template <class T> struct S {
+    static int id;
+};
+template <class T> int S<T>::id = 1;
+template class __declspec(dllimport) S<char>;
+int run() { return S<char>::id * 10 + S<int>::id; }

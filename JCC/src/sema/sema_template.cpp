@@ -4018,7 +4018,7 @@ bool list_refused(Sema* s, QualType param, const Expr& list) {
     return type_of(s, canonical(s, element)).kind == TypeKind::Param && element_of_list(s, list) == 0 && list_elements_typed(s, list);
 }
 
-bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr* arg, QualType given, TArg* slots) {
+bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, const Expr& arg, TArg* slots) {
     if (count == 0 || count > kMaxParams) return false;
     Deduction d = {};
     d.s = s;
@@ -4029,17 +4029,17 @@ bool deduce_own_params(Sema* s, const u32* params, u32 count, QualType pattern, 
         d.slots[i] = slots[i];
     }
     bool ok = false;
-    if (arg != nullptr && arg->is_list) {
+    if (arg.is_list) {
         // (A list in braces: given to a reference to an array, "[]<int N>(int (&&row)[N]) {...}({1, 2})", or to a std::initializer_list.)
         QualType to = canonical(s, pattern);
         const Type reference = type_of(s, to);
         const bool refers = reference.kind == TypeKind::LValueRef || reference.kind == TypeKind::RValueRef;
         if (refers) to = canonical(s, reference.a);
-        const QualType listed = refers ? array_of_list(s, to, *arg) : 0;
+        const QualType listed = refers ? array_of_list(s, to, arg) : 0;
         const QualType element = initializer_list_element(s, to & ~kQualMask);
-        ok = listed != 0 ? deduce_type(&d, to, listed, 0) : element != 0 && arg->list_count != 0 && deduce_list_elements(&d, element, *arg) > 0;
+        ok = listed != 0 ? deduce_type(&d, to, listed, 0) : element != 0 && arg.list_count != 0 && deduce_list_elements(&d, element, arg) > 0;
     } else {
-        ok = arg != nullptr ? deduce_from_argument(&d, pattern, *arg) : deduce_type(&d, pattern, given, 0);
+        ok = deduce_from_argument(&d, pattern, arg);
     }
     if (!ok) return false;
     for (u32 i = 0; i < count; ++i) slots[i] = d.slots[i];
@@ -10090,21 +10090,21 @@ u32 sema_instantiated_here(Sema* s, u32 inst) {
     return 0;
 }
 
-bool sema_instantiated_extern(Sema* s, u32 inst) {
+u32 sema_instantiated_extern(Sema* s, u32 inst) {
     const Parser* p = s->p;
-    if (inst == 0) return false;
+    if (inst == 0) return 0;
     if (!s->extern_instances_built) {
         s->extern_instances_built = true;
         for (u32 x : noted_decls(s)) {
             const Decl& d = p->decls.data[x];
             if (d.kind != DeclKind::Class || !(d.reserved & kClassInstantiation) || !declared_extern(s, x)) continue;
-            if (u32 made = specialization_inst(s, x)) s->extern_instances.push(made);
+            if (u32 made = specialization_inst(s, x)) s->extern_instances.push(Entity{x, made});
         }
     }
     for (u32 i = 0; i < s->extern_instances.count; ++i) {
-        if (s->extern_instances.data[i] == inst) return true;
+        if (s->extern_instances.data[i].inst == inst) return s->extern_instances.data[i].decl;
     }
-    return false;
+    return 0;
 }
 
 bool sema_body_made_elsewhere(Sema* s, u32 decl, u32 inst) {
@@ -10112,7 +10112,7 @@ bool sema_body_made_elsewhere(Sema* s, u32 decl, u32 inst) {
     const Decl& d = p->decls.data[decl];
     if (inst == 0 || d.kind != DeclKind::Function || (d.flags & kDeclSpecialization) || d.parent == 0 || p->decls.data[d.parent].kind == DeclKind::FunctionTemplate) return false;
     const Scope& home = p->scopes.data[d.scope];
-    if (home.owner != s->insts.data[inst].pattern || d.parent == home.owner || !sema_instantiated_extern(s, inst) || sema_instantiated_here(s, inst) != 0) return false;
+    if (home.owner != s->insts.data[inst].pattern || d.parent == home.owner || sema_instantiated_extern(s, inst) == 0 || sema_instantiated_here(s, inst) != 0) return false;
     u32 all[16] = {};  // plain-data-ok: a function's redeclarations
     const u32 count = sema_redeclarations(s, decl, all, 16);
     for (u32 i = 0; i < count; ++i) {
@@ -10307,13 +10307,12 @@ static bool is_function_template_pack(Sema* s, u32 decl) {
     return owner != 0 && (p->decls.data[owner].flags & kDeclTemplated) && !(p->decls.data[owner].flags & (kDeclLambda | kDeclLocal));
 }
 
-// Whether token `t` of [.., end) is written inside a decltype's parentheses ("decltype(ts)...").
-static bool expanded_by_decltype(Sema* s, u32 t, u32 end) {
+// Whether token `t` is written inside a decltype's parentheses ("decltype(ts)...").
+static bool expanded_by_decltype(Sema* s, u32 t) {
     for (u32 x = t; x > 0 && t - x < 8; --x) {
         if (kw_at(s, x) == Kw::decltype_) return true;
         if (tok_is(s, x, Tok::Semi) || tok_is(s, x, Tok::LBrace)) break;
     }
-    (void)end;
     return false;
 }
 
@@ -10347,7 +10346,7 @@ static bool find_packs_in(Sema* s, u32 first, u32 end, Env env, u32* out, u32 ca
         bool function_pack = false;
         // (And "sizeof(ts)", whose element's type is all that is read.)
         const bool sized = t >= 2 && kw_at(s, t - 2) == Kw::sizeof_ && tok_is(s, t - 1, Tok::LParen) && tok_is(s, t + 1, Tok::RParen);
-        if (!bound_pack && env.inst != 0 && is_function_template_pack(s, decl) && (sized || values || expanded_by_decltype(s, t, end))) {
+        if (!bound_pack && env.inst != 0 && is_function_template_pack(s, decl) && (sized || values || expanded_by_decltype(s, t))) {
             u32 at = 0;
             u32 types = 0;
             u32 length = 0;

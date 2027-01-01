@@ -2571,6 +2571,12 @@ static bool declares_conversion(Sema* s, const Type& c) {
 // Whether an object of type `from` is made a `to` by a conversion function of its class that is deleted or, asked from outside the class,
 // not public: overload resolution takes it, and the conversion is then ill-formed.
 static bool converted_by_unusable(Sema* s, QualType from, QualType to, bool explicit_too) {
+    // (A reference binds a temporary made of what has no conversion function, which no explicit constructor makes, [dcl.init.ref].)
+    if (const Type target = canonical_type(s, to); explicit_too && (target.kind == TypeKind::LValueRef || target.kind == TypeKind::RValueRef)) {
+        Type source = canonical_type(s, from);
+        if (source.kind == TypeKind::LValueRef || source.kind == TypeKind::RValueRef) source = canonical_type(s, source.a);
+        explicit_too = source.kind == TypeKind::Record && declares_conversion(s, source);
+    }
     const Expr value = expr_of_declared(s, from, false);
     if (value.type == 0) return false;
     bool deleted = false;

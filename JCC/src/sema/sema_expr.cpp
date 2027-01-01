@@ -2564,7 +2564,7 @@ static void order_outer_packs(Typer* t);
 static u32 capture_pack_param(Sema* s, u32 init);
 static u32 capture_pack_initializer(const Parser* p, u32 decl);
 static void push_pack_sub(Sema* s, u32 param, u32 types, u32 count);
-static u32 push_lambda_packs(Typer* t, u32 stepped);
+static void push_lambda_packs(Typer* t, u32 stepped);
 static QualType array_from_list(Sema* s, u32 init, Env env, QualType type);
 
 // (Asked where a pack is expanded, one element at a time: the initializer is not in that
@@ -4501,7 +4501,7 @@ static void bind_own_type_pack(Typer* inner, u32 lambda, u32 param, const QualTy
     for (u32 k = 0; k < count; ++k) {
         TArg one = {};
         Expr given = of_declared(s, bound[k], false);
-        if (given.type == 0 || !deduce_own_params(s, &own, 1, declared, &given, 0, &one)) return;
+        if (given.type == 0 || !deduce_own_params(s, &own, 1, declared, given, &one)) return;
         if (one.kind == ArgKind::Pack && static_cast<u32>(one.value) == 1) one = s->targs.data[one.value >> 32];
         if (one.kind != ArgKind::Type) return;
         elements[k] = one;
@@ -4534,7 +4534,7 @@ static bool deduce_own_packs(Sema* s, const u32* own, u32 own_count, QualType de
     for (u32 j = 0; j < count && fits; ++j) {
         TArg one[8] = {};
         for (u32 k = 0; k < own_count; ++k) one[k] = single[k];
-        fits = (args[j].type != 0 || args[j].is_list) && deduce_own_params(s, own, own_count, declared, &args[j], 0, one);
+        fits = (args[j].type != 0 || args[j].is_list) && deduce_own_params(s, own, own_count, declared, args[j], one);
         bool deduced = false;
         for (u32 k = 0; k < own_count && fits; ++k) {
             if (!is_pack[k]) {
@@ -4635,7 +4635,7 @@ void bind_auto_params(Typer* inner, u32 lambda, const QualType* bound, u64 varia
             // (From an argument of the parameter's type, an lvalue for a reference: "T&& P"
             // given an lvalue of X makes T an X&.)
             Expr given = of_declared(s, bound[i], false);
-            fits = given.type != 0 && deduce_own_params(s, own, own_count, declared, &given, 0, slots);
+            fits = given.type != 0 && deduce_own_params(s, own, own_count, declared, given, slots);
         }
         // (A pack of its own, "[]<typename... T>(T&&... Args)": an element of it from each
         // argument the pack of parameters takes.)
@@ -5950,21 +5950,15 @@ bool lambda_pack(const Typer* t, u32 decl, u32* types, u32* count) {
     return false;
 }
 
-// Binds the lambdas' own packs, whole, but for `stepped`; how many.
-static u32 push_lambda_packs(Typer* t, u32 stepped) {
+// Binds the lambdas' own packs, whole, but for `stepped`.
+static void push_lambda_packs(Typer* t, u32 stepped) {
     Sema* s = t->s;
-    u32 pushed = 0;
     for (u32 i = t->outer_packs; i != 0; i = s->outer_packs.data[i - 1].next) {
         const OuterPack outer = s->outer_packs.data[i - 1];
         if (outer.param == stepped) continue;
         push_pack_sub(s, outer.param, outer.types, outer.count);
-        ++pushed;
     }
-    if (t->auto_pack != 0 && t->auto_pack != stepped) {
-        push_pack_sub(s, t->auto_pack, t->auto_pack_types, t->auto_pack_count);
-        ++pushed;
-    }
-    return pushed;
+    if (t->auto_pack != 0 && t->auto_pack != stepped) push_pack_sub(s, t->auto_pack, t->auto_pack_types, t->auto_pack_count);
 }
 
 // For a lambda with "auto" parameters bound to one call's types: they are pushed on
@@ -9367,7 +9361,12 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
             if (cls == 0 || (p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls) ||
                 !read_qualifier(s, n.extra, n.tok - 3, t->env, &of, &is_namespace, &why) || is_namespace || of == 0) return;
             const Type c = canonical_type(s, of);
-            if (c.kind == TypeKind::Record && member_hidden(s, member, Entity{c.a, c.d}, nullptr, access_context(s, t))) {
+            // (Another name for it, "using K = Other::K;", is a member with an access of its own.)
+            u32 found = 0;
+            u32 found_inst = 0;
+            if (c.kind != TypeKind::Record || lookup_in_class(s, c.a, c.d, m->name, &found, &found_inst, &why, 0) != Found::Yes ||
+                p->decls.data[found].kind == DeclKind::Typedef) return;
+            if (member_hidden(s, member, Entity{c.a, c.d}, nullptr, access_context(s, t))) {
                 if (judged) t->invalid = true;
                 else sema_report(s, n.tok - 2, DiagSeverity::Error, DiagCode::MemberNotAccessible);
             }
@@ -13177,8 +13176,6 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
             list.list_bits = one.bit_width;
             list.list_quals = type != 0 ? static_cast<u8>(qt_quals(canonical(s, one.type))) : u8{0};
             list.list_zero = one.is_null && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin;
-            list.list_literal = p->nodes.data[item].kind == NodeKind::Number && type != 0 && canonical_type(s, type).kind == TypeKind::Builtin &&
-                                builtin_is_integer(canonical_type(s, type).builtin) && canonical_type(s, type).builtin != Builtin::Bool;
         } else if (type == 0 || type != list.type) {
             uniform = false;
         }
@@ -13199,7 +13196,6 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
     if (items != 1) {
         list.list_zero = false;
         list.list_bits = 0;
-        list.list_literal = false;
     }
     u32 first = p->nodes.data[node].first;
     if (first != 0 && p->nodes.data[first].kind == NodeKind::Designator && tok_at(s, p->nodes.data[first].tok).kind == Tok::Identifier) {
@@ -25037,6 +25033,18 @@ static int dynamic_cast_judged(Sema* s, QualType to, const Expr& from) {
     return layout == nullptr ? -1 : (layout->flags & kLayoutPolymorphic) != 0 ? 1 : 0;
 }
 
+// Whether `to` is a class that certainly cannot be made of `from` in parentheses. What a type does not say is not judged: a null pointer
+// constant, a string, a function named by "&"; nor is a class with conversion functions, or how the object made ends. (A prvalue of the class
+// itself is the object, and nothing is made of it.)
+static bool class_not_made_of(Sema* s, QualType to, const Expr& from) {
+    const QualType cls = canonical(s, to) & ~kQualMask;
+    if (type_of(s, cls).kind != TypeKind::Record || from.is_null || from.is_string || from.takes_address || from.address_set != 0) return false;
+    if (from.category == kPrvalue && (canonical(s, from.type) & ~kQualMask) == cls) return false;
+    const Type fc = canonical_type(s, from.type);
+    if (fc.kind == TypeKind::Record && !class_has_no_conversions(s, fc)) return false;
+    return class_constructible_from(s, cls, from, true) == 0;
+}
+
 // Whether `word`_cast<`to`>(value) is a cast the language has: 1, 0, or -1 if that is not told here.
 static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
     const Type tc = canonical_type(s, to);
@@ -25101,7 +25109,8 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
     if (fc.kind == TypeKind::MemberPointer && word == Kw::reinterpret_cast_ && is_arithmetic(tc)) return 0;
     if ((fc.kind == TypeKind::Function && !to_ref) || tc.kind == TypeKind::MemberPointer || tc.kind == TypeKind::Array) return -1;
     if (fc.kind == TypeKind::MemberPointer && tc.kind != TypeKind::LValueRef && tc.kind != TypeKind::RValueRef) return -1;
-    if (!to_ref && (tc.kind == TypeKind::Record || fc.kind == TypeKind::Record)) return is_static ? -1 : 0;
+    // ("static_cast<C>(a)" of an abstract class "a" for "template <class V> C(V);": no class where C is not made of it at all.)
+    if (!to_ref && (tc.kind == TypeKind::Record || fc.kind == TypeKind::Record)) return !is_static || class_not_made_of(s, to, from) ? 0 : -1;
     if (named_cast_not_allowed(s, word, to, from)) return 0;
     const bool glvalue = from.category == kLvalue || from.category == kXvalue;
     if (word == Kw::reinterpret_cast_ && to_ref && glvalue && casts_away_qualifiers(s, from.type, tc.a) != CastsAway::No) return 0;
@@ -25132,7 +25141,8 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         u32 down = 0;
         bool is_virtual = false;
         if (!base_subobjects(s, wanted, given, &up, &is_virtual) || !base_subobjects(s, given, wanted, &down, &is_virtual)) return -1;
-        if (up == 0 && down == 0) return -1;
+        // (Of an unrelated class: a temporary, where the reference takes one.)
+        if (up == 0 && down == 0) return (tc.kind == TypeKind::RValueRef || (object_qualifiers(s, tc.a) & kQualMask) == kQualConst) && class_not_made_of(s, tc.a, from) ? 0 : -1;
         if (drops || !taken) return 0;
         // (Down from what is no lvalue: only as a temporary made from it is, "struct Derived : Base { Derived(const Base&); }".)
         if (up == 0 && tc.kind == TypeKind::LValueRef && from.category != kLvalue) return expr_converts(s, from, to);
@@ -37782,7 +37792,8 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
         // "auto&" and "const auto&" refer to the value as it is, qualifiers kept; "auto&&" too,
         // as an rvalue reference unless the value is an lvalue.
         bool rvalue = around.kind == TypeKind::RValueRef && e.category != kLvalue;
-        return type_reference(s, type | qt_quals(around.a), rvalue);
+        // (An array takes them on its element, "const auto&" of a "char[4]".)
+        return type_reference(s, add_quals(s, type, qt_quals(around.a)), rvalue);
     }
     if (around.kind == TypeKind::Pointer) {
         // "auto*" and "const auto*": a pointer the value decays to, what it points at qualified as written.
@@ -37850,11 +37861,13 @@ static QualType body_auto_type_of(Typer* t, u32 decl);
 // ("auto [j] = A{j};": an initializer that names what it declares, directly or through its bindings, asks for its own type.)
 QualType body_auto_type(Typer* t, u32 decl) {
     Sema* s = t->s;
+    // (The same variable of another instance is another one: "constexpr auto t = f<P + 1>();" of a recursive "auto f()".)
+    const u64 asked = u64{t->body_inst} << 32 | decl;
     for (u32 i = 0; i < s->typing_auto_count; ++i) {
-        if (s->typing_auto[i] == decl) return 0;
+        if (s->typing_auto[i] == asked) return 0;
     }
-    if (s->typing_auto_count == 16) return 0;
-    s->typing_auto[s->typing_auto_count++] = decl;
+    if (s->typing_auto_count == 64) return 0;
+    s->typing_auto[s->typing_auto_count++] = asked;
     // (Its initializer is in the lambdas it is declared in alone: "auto& l = a; [a, l](auto) { decltype(l) r = l; }" is no reference to the const
     // copy of `a`.)
     const u32 all = t->lambda_count;
@@ -38394,7 +38407,7 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
                         QualType before_type = expr_decl_type(s, before, there.body_inst != 0 ? there.env.inst : 0);
                         if (before_type == 0 || !is_unresolved(s, before_type)) continue;
                         // (Where it deduces nothing, the slots are left as they are.)
-                        if (!deduce_own_params(s, own, own_count, before_type, &args[j], 0, own_slots)) continue;
+                        if (!deduce_own_params(s, own, own_count, before_type, args[j], own_slots)) continue;
                     }
                 }
                 // ("auto* p" given what is no pointer, nor becomes one: no call.)
@@ -38412,7 +38425,7 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
                 // what the others and the written arguments say.)
                 // (Nor does one of a type the written arguments tell, "operator()<long>(5)" of
                 // "(T v)": the argument converts to it.)
-                if ((args[count].type != 0 || args[count].is_list) && !deduce_own_params(s, own, own_count, declared, &args[count], 0, own_slots) &&
+                if ((args[count].type != 0 || args[count].is_list) && !deduce_own_params(s, own, own_count, declared, args[count], own_slots) &&
                     explicit_count == 0 && (!args[count].is_list || list_refused(s, declared, args[count]))) {
                     // (Where nothing the lambda takes fits that argument, "[]<class U>(const
                     // optional<U>&) {}(obj)" of a class that is no optional: no call, as a
@@ -38442,7 +38455,7 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
                 break;
             }
             // (Where it deduces nothing, the slots are left as they are.)
-            if (args[i].type != 0 || args[i].is_list) deduce_own_params(s, own, own_count, declared, &args[i], 0, own_slots);
+            if (args[i].type != 0 || args[i].is_list) deduce_own_params(s, own, own_count, declared, args[i], own_slots);
         }
         // (One nothing is deduced for is its default, "[]<class U = T>(U u = {})" called with nothing.)
         for (u32 k = 0; k < own_count; ++k) {

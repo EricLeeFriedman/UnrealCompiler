@@ -49358,7 +49358,8 @@ static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool v
         // (One that the code of this instance may not use. Of several functions of the name, which is chosen says.)
         if (env.inst != 0 && !(s->insts.data[env.inst].flags & (kInstDependent | kInstRaw)) &&
             (found_kind == DeclKind::Typedef || found_kind == DeclKind::Class || found_kind == DeclKind::Enum || found_kind == DeclKind::Var || found_kind == DeclKind::Field) &&
-            !in_pack_expansion(s, name) && member_type_hidden(s, env.of, found, Entity{c.a, c.d})) {
+            // ("using T::container;" may name a protected member, but not a private one.)
+            (kw_at(s, start - (after_typename ? 2 : 1)) != Kw::using_ || (p->decls.data[found].reserved & kDeclAccessMask) == kDeclPrivate) && !in_pack_expansion(s, name) && member_type_hidden(s, env.of, found, Entity{c.a, c.d})) {
             sema_report(s, name, DiagSeverity::Error, DiagCode::MemberNotAccessible);
             break;
         }

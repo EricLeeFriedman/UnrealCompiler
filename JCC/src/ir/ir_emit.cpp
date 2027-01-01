@@ -21901,6 +21901,36 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
     u32 packed = 0;  // (the bases the elements of a pack at first_item have made)
     for (u32 b = 0; b < layout->base_count && e->why == nullptr; ++b) {
         const BasePlace base = s->bases.data[layout->first_base + b];
+        // "{{ts}...}", "{fs...}": the pattern once for each element of its packs, each for the next base.
+        const bool of_pack = first_item != 0 && p->nodes.data[first_item].kind == NodeKind::Pack;
+        PackUse use = {};
+        if (of_pack) {
+            if (!body_pack_use(&e->typer, first_item, &use)) {
+                fail(e, "an initializer that is a pack whose elements are not known");
+                return 0;
+            }
+            if (packed == use.count) {
+                first_item = p->nodes.data[first_item].next;
+                packed = 0;
+                --b;  // (this base again, from what follows the pack)
+                continue;
+            }
+        }
+        if (base.decl == 0 && of_pack) {
+            // (An element that is a lambda's closure.)
+            const u32 pattern = p->nodes.data[first_item].first;
+            const u32 before = body_pack_begin(&e->typer, use, packed++);
+            const bool by_default = p->nodes.data[pattern].kind == NodeKind::InitList && p->nodes.data[pattern].first == 0;
+            if (closure_is_empty(s, base.inst)) {
+                if (!by_default || !lambda_captures_nothing(s, canonical_type(s, base.inst).a)) expr(e, pattern);
+            } else {
+                const Str at = offset_address(e, to, base.offset);
+                closure_into(e, pattern, at, base.inst, true);
+                if (e->why == nullptr && needs_destruction(s, base.inst, 0)) made_part(e, at, 0, base.inst & ~kQualMask);
+            }
+            body_pack_end(&e->typer, use, before);
+            continue;
+        }
         if (base.decl == 0) {
             // A lambda's closure, "TOverloaded{[](int) {...}, [](float) {...}}": made from its
             // item, the lambda or a closure of its type.
@@ -21933,19 +21963,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             return 0;
         }
         QualType base_type = layout_type(s, bl);
-        if (first_item != 0 && p->nodes.data[first_item].kind == NodeKind::Pack) {
-            // "{{ts}...}": the pattern once for each element of its packs, each for the next base.
-            PackUse use = {};
-            if (!body_pack_use(&e->typer, first_item, &use)) {
-                fail(e, "an initializer that is a pack whose elements are not known");
-                return 0;
-            }
-            if (packed == use.count) {
-                first_item = p->nodes.data[first_item].next;
-                packed = 0;
-                --b;  // (this base again, from what follows the pack)
-                continue;
-            }
+        if (of_pack) {
             const u32 pattern = p->nodes.data[first_item].first;
             const Str at = offset_address(e, to, base.offset);
             const u32 before = body_pack_begin(&e->typer, use, packed++);

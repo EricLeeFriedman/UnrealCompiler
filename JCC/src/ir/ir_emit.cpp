@@ -45819,7 +45819,7 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
 static bool emit_used_members(Module* m, u32* scanned) {
     Sema* s = m->s;
     const Parser* p = s->p;
-    if (m->pch_object) return false;
+    if (m->pch_object || !sema_writes_gnu_attribute(s, str_lit("used"))) return false;
     bool more = false;
     // (In the order they were completed: laid out, or looked into, "X<int>::type".)
     for (; *scanned < s->completed.count; ++*scanned) {

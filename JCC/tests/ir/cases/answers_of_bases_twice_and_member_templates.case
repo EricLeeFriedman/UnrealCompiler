@@ -1,0 +1,82 @@
+// Answers about classes with a base twice, addresses of member templates, member pointers past a virtual base, and pointers with no common type.
+namespace bases {
+struct C0 { int z; }; struct C1 : C0 { }; 
+struct P : private C0, virtual C1 { }; struct Q : C0, virtual C1 {}; struct R : private C0, C1 {}; struct S : C0, C1 {}; struct X1 : C0 {}; struct Y : C1, X1 {}; struct PO : private C0 {};
+struct Conv : private C0, C1 { Conv(const Conv&) = default; };
+template <class T, class U> constexpr bool a1 = requires(U&& b) { static_cast<T>(b); };
+template <class T, class U> constexpr bool a2 = requires(U&& b) { T(b); };
+template <class T, class U> constexpr bool a3 = requires(U&& b) { static_cast<const T&>(b); };
+template <class T, class U> constexpr bool a4 = requires(U&& b, void f(T)) { f(b); };
+template <class T, class U> constexpr bool a5 = requires(U&& b, void f(const T&)) { f(b); };
+template <class T, class U> constexpr bool a6 = requires(U&& b) { (T)(b); };
+template <class T, class U> constexpr bool a7 = requires(U* b, void f(T*)) { f(b); };
+template <class T, class U> constexpr bool a8 = requires(U* b) { static_cast<T*>(b); };
+template <class T, class U> constexpr bool a9 = requires(U& b) { b.z; };
+template <class T, class U> constexpr bool a10 = requires(T* b) { static_cast<U*>(b); };
+#define W(N,U) int N() { return a1<C0,U> | a2<C0,U>*2 | a3<C0,U>*4 | a4<C0,U>*8 | a5<C0,U>*16 | a6<C0,U>*32 | a7<C0,U>*64 | a8<C0,U>*128 | a9<C0,U>*256 | a10<C0,U>*512; }
+#define V(N,U) int N() { return __is_constructible(C0,U&) | __is_constructible(C0,U)*2 | __is_convertible_to(U,C0)*4 | __is_convertible_to(U*,C0*)*8 | __is_assignable(C0&,U)*16 | __is_constructible(const C0&, U&)*32|__is_convertible_to(U&,const C0&)*64; }
+W(u10,P) W(u11,Q) W(u12,R) W(u13,S) W(u14,Y) W(u16,Conv)
+V(u20,P) V(u21,Q) V(u22,R) V(u23,S) V(u24,Y) V(u25,PO)
+// member pointers
+struct MB { int m(int) const; }; struct MD : MB { }; struct MV : virtual MB {};
+template <class T, class U, class = void> constexpr bool c1 = false; template <class T, class U> constexpr bool c1<T,U,decltype(static_cast<int (T::*)(int) const>(&T::m), void())> = true;
+template <class T> constexpr bool c2 = requires { static_cast<int (T::*)(int) const>(&T::m); };
+template <class T> constexpr bool c3 = requires { (int (T::*)(int) const)(&T::m); };
+template <class T> constexpr bool c4 = requires(void f(int (T::*)(int) const)) { f(&T::m); };
+int u30() { return c1<MD,int> | c1<const MD,int>*2 | c1<MV,int>*4 | c1<const MV,int>*8 | c2<MD>*16 | c2<const MV>*32 | c2<MV>*64 | c3<MV>*128 | c4<MV>*256 | c4<const MD>*512; }
+// assignments
+struct A0 { private: int q; };
+struct A1 { private: [[msvc::no_unique_address]] A0 m0; A0 m1[2]; void operator=(int*); explicit A1(int); ~A1() noexcept(false); };
+struct A2 { void operator=(int*); }; struct A3 { private: void operator=(int*); }; struct A4 { private: void operator=(int*); explicit A4(int); };
+struct A5 { ~A5() noexcept(false); void operator=(int*); };  struct A6 { int a[2]; private: void operator=(int*); ~A6(); };
+#define A(N,C) int N() { return __is_assignable(C&,C&) | __is_assignable(C&,C)*2 | __is_assignable(C&,const C&)*4 | __is_nothrow_assignable(C&,C)*8 | __is_trivially_assignable(C&,C)*16 | __is_trivially_assignable(C&,const C&)*32 | __is_trivially_copyable(C)*64; }
+A(u40,A0) A(u41,A1) A(u42,A2) A(u43,A3) A(u44,A4) A(u45,A5) A(u46,A6)
+#undef W
+#undef V
+#undef A
+}
+namespace members {
+struct S0 { int v; }; enum E0 { e0 };
+struct C0 { template <class V> int m(V&&, int = 0) ; C0() = default; int m(short) &; template <class V> C0& t() const; };
+struct C1 : virtual C0 { private: void m() const; };
+struct C2 : C1 { template <class V> S0 m(V&&, int = 0) const; };
+struct C4 : C2, virtual C0 {  }; struct C5 : C2 {}; struct C6 : C0 { template <class V> S0 m(V&&, int = 0) const; }; struct C7 { template <class V> S0 m(V&&, int = 0) const; }; struct C8 { template <class V> S0 m(V&&) const; };
+struct C9 { template <class V> S0 m(V) const; }; struct C10 { S0 m(int) const; };
+template <class T> constexpr bool c2 = requires { static_cast<int (T::*)(int) const>(&T::m); };
+template <class T> constexpr bool c3 = requires { (int (T::*)(int) const)(&T::m); };
+template <class T> constexpr bool c4 = requires(void f(int (T::*)(int) const)) { f(&T::m); };
+#define W(N,C) int N() { return c2<C> | c2<const C>*2 | c3<C>*4 | c3<const C>*8 | c4<C>*16 | c4<const C>*32; }
+W(u1,C0) W(u2,C1) W(u3,C2) W(u4,C4) W(u5,C5) W(u6,C6) W(u7,C7) W(u8,C8) W(u9,C9) W(u10,C10)
+struct A0 { A0& operator=(const A0&) noexcept; A0& operator=(A0); A0(int, int = 0); };
+struct A1 { A0 m; }; struct A2 { A0 m; void operator=(int*); }; struct A3 { A0 m; private: void operator=(int*); explicit A3(int); ~A3() noexcept(false); };
+struct A4 { private: A0 m0; S0 m1[2]; void operator=(int*); explicit A4(int); ~A4() noexcept(false); }; struct A5 { A0 m; A5(int); }; struct A6 : A0 {}; struct A7 { A0 m; ~A7(); }; struct A8 { A0 m; private: ~A8(); };struct A9 { A0 m[2]; };
+#define A(N,C) int N() { return __is_assignable(C&,C&) | __is_assignable(C&,C)*2 | __is_assignable(C&,const C&)*4 | __is_nothrow_assignable(C&,C)*8 | __is_trivially_assignable(C&,C)*16 | __is_trivially_assignable(C&,const C&)*32 | __is_trivially_copyable(C)*64; }
+A(u40,A0) A(u41,A1) A(u42,A2) A(u43,A3) A(u44,A4) A(u45,A5) A(u46,A6) A(u47,A7) A(u48,A8) A(u49,A9)
+struct T0 { int : 3; const int m1; template <class W> T0& operator=(W&&); }; struct T1 { const int m; }; struct T2 : T1 {}; struct T3 { T1 m; }; struct T4 : T0 { [[msvc::no_unique_address]] T0 m1; }; struct T5 : T0 {}; struct T6 { T0 m; }; struct T7 { int& r; }; struct T8 : T7 {}; struct T9 { const int a = 1; };
+struct T10 { T1 m[2]; }; struct T11 { const T9 m; }; struct T12 { int&& r; }; struct T13 { private: int q; T1 m; }; struct T14 { ~T14() = delete; }; struct T15 : T14 {}; struct T16 { T14 m; }; struct T17 { private: ~T17() = default; }; struct T18 : T17 {};
+template <class V> struct TT { const V m; }; template <class V> struct TU : TT<V> {};
+#define T(N,C) int N() { return __is_trivial(C) | __is_pod(C)*2 | __is_trivially_constructible(C)*4 | __has_trivial_constructor(C)*8 | __is_trivially_copyable(C)*16 | __is_constructible(C)*32; }
+T(u50,T0) T(u51,T1) T(u52,T2) T(u53,T3) T(u54,T4) T(u55,T5) T(u56,T6) T(u57,T7) T(u58,T8) T(u59,T9) T(u60,T10) T(u61,T11) T(u62,T12) T(u63,T13) T(u64,T14) T(u65,T15) T(u66,T16) T(u67,T17) T(u68,T18) T(u69,TT<int>) T(u70,TU<int>)
+// narrowing in calls with a list
+using F = int(int); template <class T, class U> constexpr bool n1 = requires(T& a, U& b) { a({b}); }; template <class T, class U> constexpr bool n2 = requires(T&& a, U&& b) { a({b}); };
+struct FI { int operator()(int); static int s(int); int m(int); }; template <class T, class U> constexpr bool n3 = requires(T&& a, U&& b) { a.m({b}); }; template <class T, class U> constexpr bool n4 = requires(T&& a, U&& b) { T::s({b}); }; template <class T, class U> constexpr bool n5 = requires(T&& a, U&& b) { a(b); a({b}, 2); };
+int gg(int); int gg(char*); template <class U> constexpr bool n6 = requires(U b) { gg({b}); }; using F2 = int(int, int);
+int u80() { return n1<F,long long> | n2<F,long long>*2 | n2<F*,long long>*4 | n2<F&,long long>*8 | n2<FI,long long>*16 | n3<FI,long long>*32 | n4<FI,long long>*64 | n6<long long>*128 | n2<F, int>*256 | n2<F,short>*512 | n2<F,double>*1024|n5<F2,long long>*2048; }
+#undef W
+#undef A
+#undef T
+}
+namespace operands {
+template <class T, class U> constexpr bool c1 = requires(T&& a, U&& b) { true ? a : b; };
+template <class T, class U> constexpr bool c2 = requires(T a, U b) { true ? a : b; };
+using A = int(int); using B = int(); using C = int(int) noexcept; using D = long(int); using E3 = int[3]; using E4 = int[4];
+#define W(N,X,Y) int N() { return c1<X,Y> | c2<X,Y>*2 | c1<X*,Y*>*4 | c1<X&,Y&>*8 | c1<X*,Y>*16 | c1<X,Y*>*32; }
+W(u1,A,B) W(u2,A,A) W(u3,A,C) W(u4,A,D) W(u5,E3,E4) W(u6,E3,E3) W(u7,E3,long) W(u8,A,int) W(u9,A,void*) W(u10,int,long) W(u11,C,A) W(u12,const int,int) W(u13,E3,const E3)
+#undef W
+}
+int run() {
+    int (*const all[])() = {bases::u10, bases::u11, bases::u12, bases::u13, bases::u14, bases::u16, bases::u20, bases::u21, bases::u22, bases::u23, bases::u24, bases::u25, bases::u30, bases::u40, bases::u41, bases::u42, bases::u43, bases::u44, bases::u45, bases::u46, members::u1, members::u2, members::u3, members::u4, members::u5, members::u6, members::u7, members::u8, members::u9, members::u10, members::u40, members::u41, members::u42, members::u43, members::u44, members::u45, members::u46, members::u47, members::u48, members::u49, members::u50, members::u51, members::u52, members::u53, members::u54, members::u55, members::u56, members::u57, members::u58, members::u59, members::u60, members::u61, members::u62, members::u63, members::u64, members::u65, members::u66, members::u67, members::u68, members::u69, members::u70, members::u80, operands::u1, operands::u2, operands::u3, operands::u4, operands::u5, operands::u6, operands::u7, operands::u8, operands::u9, operands::u10, operands::u11, operands::u12, operands::u13};
+    unsigned n = 0;
+    for (int (*f)() : all) n = n * 31 + static_cast<unsigned>(f());
+    return static_cast<int>(n & 0x7FFFFFFF);
+}

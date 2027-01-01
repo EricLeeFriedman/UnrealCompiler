@@ -42,6 +42,8 @@ def main():
                 want = f"; did you mean '{m.group(1)}'?" if m.group(1) else ""
                 if not said or (want and not said[0].endswith(want)) or (not want and "did you mean" in said[0]):
                     got.discard(i + 1)
+            # "// says: text": the output holds the text (with "// flags: --messages").
+            unsaid = [m.group(1) for l in lines if (m := re.search(r"// says: (.*)$", l)) and m.group(1) not in r.stdout]
             # "// asked": where an error in a template or a generic lambda is said to have been asked for (with "// flags: --messages").
             asked = {i + 1 for i, l in enumerate(lines) if "// asked" in l}
             noted = {int(n) for n in re.findall(r"\((\d+),\d+\): note: asked for here", r.stdout)}
@@ -51,6 +53,9 @@ def main():
             if asked and noted != asked or considered and refused != considered:
                 failed += 1
                 print(f"FAIL {name}: expected notes on lines {sorted(asked | considered)}, got {sorted(noted | refused)}\n{r.stdout[-600:]}")
+            elif unsaid:
+                failed += 1
+                print(f"FAIL {name}: not said: {unsaid}\n{r.stdout[-1200:]}")
             elif r.returncode not in (0, 1) or got != expected:
                 failed += 1
                 print(f"FAIL {name}: expected errors on lines {sorted(expected)}, got {sorted(got)}\n{r.stdout[-600:]}")

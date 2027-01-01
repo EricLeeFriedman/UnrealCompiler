@@ -1046,6 +1046,7 @@ struct SemaDiag {
     u32 considered[4];     // NoMatchingFunction: the names of the functions that were considered, 0 where no more
     u32 considered_why[4]; // and why each was refused: CandidateRefused | the number in it << 4 | the number given << 16
     UnmetText unmet[4];    // and of a template whose constraint was not met, the part that is false (of a class template: the first)
+    Str unfit[4];          // and of an argument that does not convert: "'A' to 'B'"
 };
 UC_ASSERT_PLAIN_DATA(SemaDiag);
 constexpr u32 kMaxDiags = 256;  // errors, and as many warnings
@@ -1525,6 +1526,8 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code);
 void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u32 note, Str detail);
 // An error whose text ends in the types it is about: what is converted and to what, or the operands of an operator. `second`
 // may be 0.
+// "'A' to 'B'" of two types as diagnostics write them, `between` between them; `second` may be 0. Kept in the arena.
+Str sema_type_pair(Sema* s, QualType first, QualType second, Str between);
 void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType second);
 // The same of a warning.
 void sema_report_types_as(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, QualType first, QualType second);

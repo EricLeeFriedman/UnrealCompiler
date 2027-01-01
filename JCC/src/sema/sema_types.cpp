@@ -808,6 +808,36 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::IntegerPrecision: return kThirdIntPrecision;
         case DiagCode::SignConversion: return kThirdSignConversion;
         case DiagCode::OldStyleCast: return kThirdOldStyleCast;
+        case DiagCode::UninitializedLocal: return kThirdUninitializedLocal;
+        case DiagCode::MisleadingIndentation: return kThirdMisleadingIndentation;
+        case DiagCode::UnusedLambdaCapture: return kThirdUnusedLambdaCapture;
+        case DiagCode::UnusedLocalTypedef: return kThirdUnusedLocalTypedef;
+        case DiagCode::UnusedPrivateField: return kThirdUnusedPrivateField;
+        case DiagCode::UnusedConstVariable: return kThirdUnusedConstVariable;
+        case DiagCode::CastDropsQualifier: return kThirdCastQual;
+        case DiagCode::ExtraSemiOutside: return kThirdExtraSemiOutside;
+        case DiagCode::ExtraSemiInClass: case DiagCode::ExtraSemiAfterFunction: return kThirdExtraSemi;
+        case DiagCode::ExtraSemiStatement: return kThirdExtraSemiStatement;
+        case DiagCode::StringConvertedToBool: return kThirdStringConversion;
+        case DiagCode::GlobalConstructor: case DiagCode::GlobalDestructor: return kThirdGlobalConstructors;
+        case DiagCode::ExitTimeDestructor: return kThirdExitTimeDestructors;
+        case DiagCode::ZeroAsNull: return kThirdZeroNull;
+        case DiagCode::SuggestOverride: return kThirdSuggestOverride;
+        case DiagCode::SuggestDestructorOverride: return kThirdSuggestDtorOverride;
+        case DiagCode::InconsistentDestructorOverride: return kThirdInconsistentDtorOverride;
+        case DiagCode::FloatEqual: return kThirdFloatEqual;
+        case DiagCode::UnknownEscape: return kThirdUnknownEscape;
+        case DiagCode::MultiCharacter: return kThirdMultiCharacter;
+        case DiagCode::AddressComparedToNull: return kThirdPointerCompare;
+        case DiagCode::ReferenceComparedToNull: return kThirdUndefinedCompare;
+        case DiagCode::ThisComparedToNull: return kThirdUndefinedCompare;
+        case DiagCode::OrderedFunctionPointers: return kThirdOrderedFunctions;
+        case DiagCode::NoreturnReturns: return kThirdInvalidNoreturn;
+        case DiagCode::ClassReturnedToC: return kThirdReturnCLinkage;
+        case DiagCode::SwitchEnum: return kThirdSwitchEnum;
+        case DiagCode::SwitchDefault: return kThirdSwitchDefault;
+        case DiagCode::CoveredSwitchDefault: return kThirdCoveredSwitchDefault;
+        case DiagCode::NonVirtualDestructor: return kThirdNonVirtualDtor;
         case DiagCode::Shorten64: return kThirdShorten;
         case DiagCode::IntToFloat: return kThirdIntToFloat;
         default: return 0;
@@ -936,8 +966,10 @@ static u64 tag_word(Str text) {
     return 0;
 }
 
-void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType second) {
-    if (s->report_muted != 0 || s->warnings_only != 0) return;
+void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType second) { sema_report_types_as(s, tok, DiagSeverity::Error, code, first, second); }
+
+void sema_report_types_as(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, QualType first, QualType second) {
+    if (s->report_muted != 0 || (s->warnings_only != 0 && severity == DiagSeverity::Error)) return;
     char text[512];  // plain-data-ok: filled up to `length`
     u32 length = 0;
     const auto add = [&](Str part) {
@@ -966,7 +998,7 @@ void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType
         add({name.data, shown});
         add(shown < name.len ? str_lit("...'") : str_lit("'"));
     }
-    sema_report_more(s, tok, DiagSeverity::Error, code, 0, Str{text, length});
+    sema_report_more(s, tok, severity, code, 0, Str{text, length});
 }
 
 void instance_too_deep(Sema* s, u32 decl) {
@@ -1346,6 +1378,15 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::IntegerPrecision: return "this conversion loses integer precision";
         case DiagCode::SignConversion: return "this conversion changes signedness";
         case DiagCode::OldStyleCast: return "use of an old-style cast";
+        case DiagCode::MisleadingIndentation: return "this is indented as if the statement above had it, which it has not: only the one before is its body";
+        case DiagCode::SuggestOverride: return "this function overrides a virtual one and is not marked \"override\"";
+        case DiagCode::SuggestDestructorOverride: return "this destructor overrides a virtual one and is not marked \"override\"";
+        case DiagCode::InconsistentDestructorOverride: return "this destructor overrides a virtual one and is not marked \"override\", as other functions of the class are";
+        case DiagCode::FloatEqual: return "comparing floating point numbers with \"==\" or \"!=\" is unsafe";
+        case DiagCode::SwitchEnum: return "an enumerator of this switch has no \"case\" of its own";
+        case DiagCode::SwitchDefault: return "this \"switch\" has no \"default\"";
+        case DiagCode::CoveredSwitchDefault: return "\"default\" in a switch that has a \"case\" for every enumerator";
+        case DiagCode::NonVirtualDestructor: return "this class has virtual functions, and its destructor is public and not virtual";
         case DiagCode::Shorten64: return "this conversion loses the upper half of a 64-bit integer";
         case DiagCode::IntToFloat: return "this integer may lose precision as a floating-point number";
         case DiagCode::BitwiseOfTruths: return "both sides are evaluated: \"||\" or \"&&\" was likely meant";
@@ -1388,6 +1429,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AbsoluteValueWrong: return "this absolute value function does not take this argument's type";
         case DiagCode::SelfAssignOverloaded: return "the variable is assigned to itself";
         case DiagCode::ShadowedFieldChanged: return "the parameter is changed here, not the member it hides";
+        case DiagCode::UninitializedLocal: return "this variable is uninitialized when used here";
         case DiagCode::UninitializedSelf: return "this is used within its own initialization, before it has a value";
         case DiagCode::UninitializedMember: return "this member is used before it has a value";
         case DiagCode::ArrayIndexPast: return "the array index is past the end of the array";
@@ -1426,7 +1468,6 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::SehInCoroutine: return "\"__try\" cannot be in a coroutine while C++ exceptions are enabled";
         case DiagCode::ReturnInCoroutine: return "a coroutine cannot use 'return'; use 'co_return'";
         case DiagCode::AwaitNotAllowed: return "'co_await' and 'co_yield' cannot be used here";
-        case DiagCode::ParameterNotStructural: return "a class given as a template argument needs only public members and bases, none of them mutable";
         case DiagCode::CoroutineMember: return "the coroutine's promise type lacks a member";
         case DiagCode::CoroutineBothReturns: return "a promise type cannot declare both 'return_value' and 'return_void'";
         case DiagCode::CoroutineCall: return "the coroutine's promise type cannot take this";
@@ -1514,6 +1555,28 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::VexingParse: return "this declares a function, not a variable";
         case DiagCode::DeprecatedDeclaration: return "a function, variable or member marked deprecated is used";
         case DiagCode::UnusedVariable: return "a local variable is never used";
+        case DiagCode::UnusedLambdaCapture: return "a lambda capture is not used";
+        case DiagCode::UnusedLocalTypedef: return "a local typedef is never used";
+        case DiagCode::UnusedPrivateField: return "a private field is never used";
+case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qualifier";
+        case DiagCode::ExtraSemiOutside: return "extra ';' outside of a function is incompatible with C++98";
+        case DiagCode::ExtraSemiInClass: return "extra ';' inside a class";
+        case DiagCode::ExtraSemiAfterFunction: return "extra ';' after member function definition";
+        case DiagCode::ExtraSemiStatement: return "empty statement has no effect; remove the ';'";
+        case DiagCode::ZeroAsNull: return "zero as null pointer constant";
+        case DiagCode::UnknownEscape: return "there is no such escape sequence, so the backslash is dropped";
+        case DiagCode::MultiCharacter: return "a character literal with more than one character has a value the compiler chooses";
+        case DiagCode::AddressComparedToNull: return "an address is never null, so this comparison always says the same";
+        case DiagCode::ReferenceComparedToNull: return "a reference always refers to an object, so its address is never null";
+        case DiagCode::ThisComparedToNull: return "'this' is never null, so a compiler may take this comparison to say the same always";
+        case DiagCode::OrderedFunctionPointers: return "functions have no order: compare their pointers only with == and !=";
+        case DiagCode::NoreturnReturns: return "a function declared never to return, returns";
+        case DiagCode::ClassReturnedToC: return "extern \"C\" function returns a class that C code cannot take";
+        case DiagCode::GlobalConstructor: return "declaration requires a global constructor";
+        case DiagCode::GlobalDestructor: return "declaration requires a global destructor";
+        case DiagCode::ExitTimeDestructor: return "declaration requires an exit-time destructor";
+        case DiagCode::StringConvertedToBool: return "a string literal converted to bool is always true";
+        case DiagCode::UnusedConstVariable: return "a variable of the file is never used";
         case DiagCode::UnusedResult: return "the result is thrown away, and the function or its type says it must be used";
         case DiagCode::DeprecatedCopy: return "the implicit copy constructor of this class is deprecated: it declares a copy assignment operator or a destructor";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
@@ -1534,6 +1597,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::TooManyInitializers: return "more initializers than there is something to initialize";
         case DiagCode::MemberInitializedTwice: return "a member is initialized twice";
         case DiagCode::TemplatePackNotLast: return "a template parameter pack is the last parameter of a class, alias or variable template";
+        case DiagCode::TemplateParamNotStructural:
+            return "a template parameter of a class whose bases and members are not all public (and not mutable): no value of it can be an argument";
+        case DiagCode::UnderlyingTypeOfNoEnum:
+            return "only an enumeration has an underlying type";
         case DiagCode::TemplateDefaultMissing: return "this template parameter needs a default argument, as one before it has";
         case DiagCode::TemplateDefaultRepeated: return "this template parameter's default argument is given twice";
         case DiagCode::TemplateParamsDiffer: return "the template parameters differ from those of an earlier declaration";
@@ -1814,6 +1881,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->moves_fine.init(&s->arena);
     s->virtual_asked.init(&s->arena, 16);
     s->looked_into.init(&s->arena, 64);
+    s->named_from.init(&s->arena, 64);
     s->never_values.init(&s->arena, 4);
     s->body_insts.init(&s->arena, 64);
     s->generic_calls.init(&s->arena);

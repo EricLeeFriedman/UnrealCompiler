@@ -2138,6 +2138,11 @@ static bool const_part_not_moved(Sema* s, Entity cls) {
 }
 
 // A trait of a class's special members: `needs_complete` ones are of the element type.
+Answer class_trait(Sema* s, Trait trait, QualType type, Why* why);
+
+
+Answer class_trait(Sema* s, Trait trait, QualType type, Why* why);
+
 Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
     u32 quals = 0;
     const Type whole = canonical_type(s, type);
@@ -9285,6 +9290,27 @@ int type_is_trivial(Sema* s, QualType type) {
     Answer d = class_trait(s, Trait::HasTrivialDestructor, type, &why);
     if (c == Answer::No || d == Answer::No) return 0;
     return c == Answer::Yes && d == Answer::Yes ? 1 : -1;
+}
+
+// Whether an object of `type`, or an array of them, has a destructor that does something.
+bool needs_destroying(Sema* s, QualType type) {
+    for (u32 depth = 0; depth < 8 && type != 0 && !is_unresolved(s, type); ++depth) {
+        const Type t = canonical_type(s, type);
+        if (t.kind == TypeKind::Array) {
+            type = t.a;
+            continue;
+        }
+        Why why = Why::None;
+        return t.kind == TypeKind::Record && class_trait(s, Trait::IsTriviallyDestructible, type, &why) == Answer::No;
+    }
+    return false;
+}
+
+// Whether `type`, which an extern "C" function returns, is a class that C has none of (-Wreturn-type-c-linkage).
+bool class_c_cannot_take(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return false;
+    Why why = {};
+    return class_trait(s, Trait::IsPod, type, &why) == Answer::No;
 }
 
 }  // namespace uc

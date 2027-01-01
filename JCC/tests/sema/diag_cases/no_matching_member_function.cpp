@@ -48,5 +48,5 @@ void outside(S s, S* p, S& r) {
 template <class T>
 void in_template(T t, S s) {
     t.f();
-    s.f();
+    s.f();          // error (as clang-cl 20 has it: it depends on no parameter)
 }

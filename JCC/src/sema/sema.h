@@ -748,10 +748,33 @@ enum class DiagCode : u16 {
     HandlerOfBaseFirst,
     ThrowFromNoexcept, UnqualifiedStdCast, SwitchMissesValue, MissingOverride, BufferOverflow, EnumCompare, AnonEnumConversion, EnumEnumConversion, EnumCompareConditional, EnumFloatConversion, OutOfRangeCompare, NullToNonnull, NullReturned, UnusedFunction, PointerIntegerCompare, SwitchValueNotListed, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
     ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
-    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, FloatPrecision, FloatToInteger, IntegerPrecision, Shorten64, IntToFloat, SignConversion, OldStyleCast, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString, VariableArrayExtension, LibraryRedeclared, StringPlusChar, MissingPrototype, ShadowedField, ArrayCompare, ArrayParameter, ClassOnlyAttribute,
+    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, FloatPrecision, FloatToInteger, IntegerPrecision, Shorten64, IntToFloat, SignConversion, OldStyleCast, SuggestOverride, SuggestDestructorOverride, InconsistentDestructorOverride, FloatEqual, SwitchEnum, SwitchDefault, CoveredSwitchDefault, NonVirtualDestructor, MisleadingIndentation, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString, VariableArrayExtension, LibraryRedeclared, StringPlusChar, MissingPrototype, ShadowedField, ArrayCompare, ArrayParameter, ClassOnlyAttribute,
     SelfAssignOverloaded,
     ShadowedFieldChanged,
     UninitializedSelf,
+    UninitializedLocal,
+    UnusedLambdaCapture,
+    UnusedLocalTypedef,
+    UnusedPrivateField,
+    UnusedConstVariable,
+    CastDropsQualifier,
+    ExtraSemiOutside,
+    ExtraSemiInClass,
+    ExtraSemiAfterFunction,
+    ExtraSemiStatement,
+    StringConvertedToBool,
+    GlobalConstructor,
+    ZeroAsNull,
+    UnknownEscape,
+    MultiCharacter,
+    AddressComparedToNull,
+    ReferenceComparedToNull,
+    ThisComparedToNull,
+    OrderedFunctionPointers,
+    NoreturnReturns,
+    ClassReturnedToC,
+    GlobalDestructor,
+    ExitTimeDestructor,
     UninitializedMember,
     ArrayIndexPast,
     ArrayIndexBefore,
@@ -825,6 +848,8 @@ enum class DiagCode : u16 {
     DelegatingNotAlone,  // "D() : D(1), x(2)"
     TemplatePackNotLast,
     TemplateDefaultMissing,
+    TemplateParamNotStructural,
+    UnderlyingTypeOfNoEnum,
     TemplateDefaultRepeated,
     TemplateParamsDiffer,
     FloatingTemplateParameter,
@@ -930,7 +955,6 @@ enum class DiagCode : u16 {
     SehInCoroutine,
     AwaitNotAllowed,
     CoroutineMember,
-    ParameterNotStructural,
     CoroutineBothReturns,
     CoroutineCall,
     NotAwaitable,
@@ -1239,6 +1263,8 @@ struct Sema {
     Array<Entity> never_values;   // the variables whose values are worked out by what no constant expression does (kInfoValueNever)
     Array<Entity> looked_into;    // the class template instances that code needs whole, for their static_asserts (needs_whole): some more than once
     u32 looked_into_last[kLookedInto];  // the instance added last, by its number
+    Array<Entity> named_from;           // and those of which a member is named, "typename C<int>::type" (names_member_of): some more than once
+    u32 named_from_last[kLookedInto];
     u32 deducing;                 // not 0 while a function template is weighed for a call: what its declaration names may not be instantiated
                                   //   at all, as substitution stops at the first thing the arguments do not fit
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body: the bodies to
@@ -1495,6 +1521,8 @@ void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u3
 // An error whose text ends in the types it is about: what is converted and to what, or the operands of an operator. `second`
 // may be 0.
 void sema_report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualType second);
+// The same of a warning.
+void sema_report_types_as(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, QualType first, QualType second);
 // Whether any declaration in the program has the name `ident` (an identifier), in any scope.
 bool sema_name_is_declared(Sema* s, u32 ident);
 // Whether the file writes "__attribute__((word))" (or "__word__") anywhere, for the words that

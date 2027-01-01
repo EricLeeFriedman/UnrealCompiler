@@ -44453,6 +44453,35 @@ static void check_constructor_named(Sema* s, u32 t, u32 end) {
     sema_report(s, t + 2, DiagSeverity::Error, DiagCode::ConstructorNamed);
 }
 
+// A string literal, or a number with a fraction or an exponent.
+static bool not_a_whole_number_literal(Sema* s, u32 tok) {
+    const Tok kind = tok_at(s, tok).kind;
+    if (kind != Tok::StringLiteral && kind != Tok::Number) return false;
+    const Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok));
+    // (Not one of the program's own, "1.5_half", which may give any type.)
+    if (kind == Tok::StringLiteral) return text.len != 0 && text.data[text.len - 1] == '"';
+    for (u64 i = 0; i < text.len; ++i) {
+        if (text.data[i] == '_') return false;
+    }
+    const bool hex = text.len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X');
+    for (u64 i = 0; i < text.len; ++i) {
+        const char c = text.data[i];
+        if (c == '.' || (!hex && (c == 'e' || c == 'E')) || (hex && (c == 'p' || c == 'P'))) return true;
+    }
+    return false;
+}
+
+// "int N", "unsigned long N": a value parameter whose written type is a builtin whole number and nothing else.
+static bool written_as_whole_number(Sema* s, u32 param) {
+    const DeclSyntax* x = syntax_or_null(s, param);
+    if (x == nullptr || x->spec_first >= x->spec_end || (x->decl_first < x->decl_end && tok_is(s, x->decl_first, Tok::Star))) return false;
+    for (u32 t = x->spec_first; t < x->spec_end; ++t) {
+        const Kw k = kw_at(s, t);
+        if (k != Kw::int_ && k != Kw::char_ && k != Kw::short_ && k != Kw::long_ && k != Kw::unsigned_ && k != Kw::signed_ && k != Kw::bool_ && k != Kw::const_) return false;
+    }
+    return true;
+}
+
 static void check_template_argument_counts(Sema* s) {
     const Parser* p = s->p;
     if (p->lang_c) return;
@@ -44493,7 +44522,7 @@ static void check_template_argument_counts(Sema* s) {
             const Tok k = tok_at(s, at).kind;
             const Kw word_at = kw_at(s, at);
             if (values < 8 && !lambda && (at == t + 2 || tok_is(s, at - 1, Tok::Comma)) && (tok_is(s, at + 1, Tok::Comma) || at + 1 == close) &&
-                (k == Tok::Number || k == Tok::CharConstant || word_at == Kw::true_ || word_at == Kw::false_ || word_at == Kw::nullptr_)) {
+                (k == Tok::Number || k == Tok::CharConstant || k == Tok::StringLiteral || word_at == Kw::true_ || word_at == Kw::false_ || word_at == Kw::nullptr_)) {
                 value_at[values] = at;
                 value_index[values++] = arguments - 1;
             }
@@ -44520,6 +44549,13 @@ static void check_template_argument_counts(Sema* s) {
                 if ((i == value_index[v] || (p->decls.data[params[i]].flags & kDeclPack)) && p->decls.data[params[i]].kind == DeclKind::TemplateTypeParam) {
                     sema_report(s, value_at[v], DiagSeverity::Error, DiagCode::TemplateArguments);
                     break;
+                }
+                // ("D<1.5>" and D<"s"> of "template <int N>": neither converts in a converted constant expression.)
+                if (i == value_index[v] && p->decls.data[params[i]].kind == DeclKind::TemplateValueParam && not_a_whole_number_literal(s, value_at[v])) {
+                    if (written_as_whole_number(s, params[i])) {
+                        sema_report(s, value_at[v], DiagSeverity::Error, DiagCode::TemplateArguments);
+                        break;
+                    }
                 }
             }
         }

@@ -986,7 +986,13 @@ bool parse_functional_cast_tail(Parser* p, u32 type) {
         p->node = made;
         return ok;
     }
-    // A type where a value should be. Something that only types can explain; let it pass.
+    // A type where a value should be. Something that only types can explain; let it pass. (Not "return int;" or
+    // "x = float;", which nothing can.)
+    const u32 first = type != 0 ? p->nodes.data[type].tok : 0;
+    if (p->tentative == 0 && at(p, Tok::Semi) && first != 0 && first < p->pos && is_builtin_type_keyword(kw_of(p->toks.data[p->pos - 1])) &&
+        (p->toks.data[first - 1].kind == Tok::Equal || kw_of(p->toks.data[first - 1]) == Kw::return_)) {
+        fail(p, "a type cannot be used as an expression");  // (and read on)
+    }
     p->node = type;
     return true;
 }

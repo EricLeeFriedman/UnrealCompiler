@@ -2526,7 +2526,7 @@ static void order_outer_packs(Typer* t);
 static u32 capture_pack_param(Sema* s, u32 init);
 static u32 capture_pack_initializer(const Parser* p, u32 decl);
 static void push_pack_sub(Sema* s, u32 param, u32 types, u32 count);
-static u32 push_lambda_packs(Typer* t, u32 stepped);
+static void push_lambda_packs(Typer* t, u32 stepped);
 static QualType array_from_list(Sema* s, u32 init, Env env, QualType type);
 
 // (Asked where a pack is expanded, one element at a time: the initializer is not in that
@@ -5899,21 +5899,15 @@ bool lambda_pack(const Typer* t, u32 decl, u32* types, u32* count) {
     return false;
 }
 
-// Binds the lambdas' own packs, whole, but for `stepped`; how many.
-static u32 push_lambda_packs(Typer* t, u32 stepped) {
+// Binds the lambdas' own packs, whole, but for `stepped`.
+static void push_lambda_packs(Typer* t, u32 stepped) {
     Sema* s = t->s;
-    u32 pushed = 0;
     for (u32 i = t->outer_packs; i != 0; i = s->outer_packs.data[i - 1].next) {
         const OuterPack outer = s->outer_packs.data[i - 1];
         if (outer.param == stepped) continue;
         push_pack_sub(s, outer.param, outer.types, outer.count);
-        ++pushed;
     }
-    if (t->auto_pack != 0 && t->auto_pack != stepped) {
-        push_pack_sub(s, t->auto_pack, t->auto_pack_types, t->auto_pack_count);
-        ++pushed;
-    }
-    return pushed;
+    if (t->auto_pack != 0 && t->auto_pack != stepped) push_pack_sub(s, t->auto_pack, t->auto_pack_types, t->auto_pack_count);
 }
 
 // For a lambda with "auto" parameters bound to one call's types: they are pushed on

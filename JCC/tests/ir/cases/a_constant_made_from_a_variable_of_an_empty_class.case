@@ -1,0 +1,17 @@
+// "constexpr V v = x;" and "V(x)" of a variable or parameter "x" of an empty class, by its constexpr conversion function: the
+// conversion reads nothing of x, so v is a constant (fmt's compiled format strings).
+struct V { int n; constexpr int get() const { return n; } };
+struct S { constexpr operator V() const { return V{2}; } };
+template <int A> struct T { int a = A; };
+template <class X> int made(X x) {
+  constexpr V v = x;
+  constexpr auto w = V(x);
+  constexpr int e = v.n;
+  return T<v.n>().a * 100 + T<w.get()>().a * 10 + T<e>().a;
+}
+int local() {
+  S s;
+  constexpr V v = s;
+  return T<v.n>().a;
+}
+int run() { return made(S()) * 10 + local(); }

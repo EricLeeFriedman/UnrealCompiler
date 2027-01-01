@@ -18177,6 +18177,23 @@ static bool names_without_reading(Eval* e, u32 node, u32 depth) {
     return kind != TypeKind::LValueRef && kind != TypeKind::RValueRef;
 }
 
+// The name of a variable or parameter of an empty class that is no constant, "constexpr V v = x;" or "V(x)": a copy or conversion of
+// it reads nothing, so any object of the class does. Its value in *out; `was`, what was wrong before the name was read.
+static bool empty_variable_named(Eval* e, u32 node, Why was, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Node& n = s->p->nodes.data[node];
+    if (s->p->lang_c || n.kind != NodeKind::Name || n.ref == 0 || (s->p->decls.data[n.ref].kind != DeclKind::Var && s->p->decls.data[n.ref].kind != DeclKind::Param)) return false;
+    const QualType type = decl_type(s, n.ref, e->env.inst);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record) return false;
+    Why why = Why::None;
+    const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
+    if (layout == nullptr || !(layout->flags & kLayoutEmpty)) return false;
+    e->why = was;
+    return construct(e, type_record(s, c.a, c.d), nullptr, nullptr, 0, out, depth);
+}
+
 static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
     if (node == 0 || depth > 256) return fail(e, Why::Constant);
@@ -18599,7 +18616,8 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             if (n.ref != 0 && is_record_value(s, e->this_value) && field_of_this(s, n.ref, e->this_value)) return eval_field(e, node, n.ref, canonical_type(s, e->this_value.type).d, out, depth);
             if (n.ref != 0 && (s->p->decls.data[n.ref].kind == DeclKind::Function || s->p->decls.data[n.ref].kind == DeclKind::FunctionTemplate) && function_value(e, node, out)) return true;
             if (e->cells != nullptr && e->cells->out_of_union && !name_in_use(e, node, n.ref, depth)) return fail(e, Why::Constant);
-            if (!eval_name(e, n, out, depth)) {
+            if (const Why was = e->why; !eval_name(e, n, out, depth)) {
+                if (e->cells != nullptr && e->frame == nullptr && empty_variable_named(e, node, was, out, depth)) return true;
                 // (An object of a class that is no constant, for a member of it that reads nothing of it.)
                 if (e->cells == nullptr || !e->cells->any_variable || e->frame != nullptr || n.ref == 0 || !own_static(e, n.ref)) return false;
                 Eval probe = *e;

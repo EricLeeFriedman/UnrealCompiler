@@ -34,7 +34,7 @@ void valid(Never* p, Never& r) {
     new Never*[3];
 }
 template <class T> struct Based : T {};
-template <class T> struct Also : Never { T t; };
+template <class T> struct Also : Never { T t; }; // error
 template <class T> void generic(T* p) { new T; new Never; made(); }
 struct Deletes { Never gone() = delete; void g(Never) = delete; };
 Later later();

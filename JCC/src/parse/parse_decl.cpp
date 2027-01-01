@@ -2515,6 +2515,8 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     }
     u32 decl = 0;
     bool abbreviated = kind == DeclKind::Function && d->auto_params;  // "void f(auto x)"
+    // ("template<> void foo(auto);": the parameter would make a template of the specialization.)
+    if (abbreviated && c.is_specialization && d->qualifier_scope == 0 && !p->lang_c && p->tentative == 0) fail(p, "'auto' is not allowed in the parameters of a specialization");  // (and read on)
     if ((c.is_template || abbreviated) && kind != DeclKind::Typedef) {
         DeclKind template_kind = kind == DeclKind::Function ? DeclKind::FunctionTemplate : DeclKind::VarTemplate;
         u32 tmpl = enter ? declare(p, template_kind, name, d->name_tok, scope, flags) : declare_unnamed(p, template_kind, name, d->name_tok, scope, flags);
@@ -3230,6 +3232,8 @@ bool parse_type_id(Parser* p, DeclCtx ctx) {
     bool ok = parse_declarator(p, &d, kDeclaratorAbstract | strict);
     // ("sizeof(auto)", "(auto*)p", "U<auto>": nothing is there for "auto" to be told from. "F<auto(int) -> int>" tells it.)
     if (ok && ds.is_auto && !d.has_trailing_return && ctx == DeclCtx::TypeId && !p->lang_c && p->tentative == 0) fail(p, "'auto' is not allowed here");  // (and read on)
+    // ("S<void(*)(auto)>": a type that is written alone is no template of its own.)
+    if (ok && d.auto_params && !p->lang_c && p->tentative == 0) fail(p, "'auto' is not allowed in the parameters of a type");  // (and read on)
     give(p, &ds.orphans);
     give(p, &d.params);
     return ok;
@@ -4360,7 +4364,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 (at(p, Tok::Comma) || (d.first_tok != 0 && p->toks.data[d.first_tok - 1].kind == Tok::Comma))) {
                 fail(p, "a declaration with a trailing return type declares one thing");  // (and read on)
             }
-            if (d.auto_params && !d.is_function && !ds.is_typedef && !p->lang_c && p->tentative == 0) fail(p, "'auto' is not allowed in these parameters");  // (and read on)
+            if (d.auto_params && (!d.is_function || ds.is_typedef) && !p->lang_c && p->tentative == 0) fail(p, "'auto' is not allowed in these parameters");  // (and read on)
             // ("typedef auto T;" gives T nothing to be.)
             if (ds.is_typedef && ds.is_auto && !d.has_trailing_return && !p->lang_c && p->tentative == 0) fail(p, "'auto' cannot be what a typedef names");  // (and read on)
             if (ds.is_auto && !p->lang_c && p->tentative == 0 && ds.end_tok < p->toks.count) {

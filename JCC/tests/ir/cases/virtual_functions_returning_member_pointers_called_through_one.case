@@ -1,0 +1,11 @@
+// The function that a pointer to a virtual member function holds finds the object after the address of a result that is no class.
+struct V0 { int z = 1; }; struct V1 { int z1 = 2; }; struct V : V0, V1 { int q = 5; int f(int x) { return q + x; } int g(int x) { return q * x; } }; typedef int (V::*P)(int);
+struct M { int k = 3; virtual P v(int x); virtual P w(int x, int y); }; struct N { int x = 9; virtual P v(int a); }; struct O : M, N { int y = 11; P v(int a) override; };
+P M::v(int x) { return x + k > 4 ? &V::f : &V::g; } P M::w(int x, int y) { return y > k ? &V::f : &V::g; } P N::v(int a) { return &V::f; } P O::v(int a) { return a == y ? &V::f : &V::g; } int with(P p) { V v; return (v.*p)(4); } N& other(O& o) { return o; } M& first(M& m) { return m; }
+int c_0() { O o; P (M::*f)(int) = &M::v; P (N::*g)(int) = &N::v; return with((first(o).*f)(11)) * 100 + with((other(o).*g)(1)); } int c_1() { M m; P (M::*f)(int, int) = &M::w; return with((m.*f)(1, 4)) * 100 + with((m.*f)(4, 1)); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -3852,6 +3852,13 @@ Passing result_passing(Sema* s, QualType type, bool with_this) {
     return pass;
 }
 
+// Whether the address a result of type `type` is made at comes before "this": of what is no class, a pointer to a member or a complex number.
+// That of an object of a class comes after it.
+bool result_before_this(Sema* s, QualType type) {
+    const TypeKind kind = canonical_type(s, type).kind;
+    return kind != TypeKind::Record && kind != TypeKind::Closure;
+}
+
 // A slot for a temporary of `size` bytes: its name. The slots are written at the function's
 // start once the body is done.
 Str temp_slot(Emit* e, u32 size, u32 align) {
@@ -9745,13 +9752,18 @@ Val member_function_value(Emit* e, u32 decl, u32 inst, QualType type) {
         made.text = m->static_names.data[i];
         return member_wrap(e, held, made, adjust, entry, type);
     }
+    // (A result whose address comes before "this" is the first argument then. clang takes that one for "this", so that its own thunk crashes.)
+    const QualType returned = canonical_type(s, fn_type).a;
+    const bool result_first = result_passing(m, s, returned, true).how == kPassAddress && result_before_this(s, returned);
     u64 text_at = arena_pos(e->scratch);
     putf(e->scratch, "$%.*s = comdat any\n\n", static_cast<int>(name.len - 1), name.data + 1);
-    putf(e->scratch, "define linkonce_odr dso_local void %.*s(ptr %%this, ...) \"thunk\" comdat {\nL0:\n", S(name));
+    putf(e->scratch, "define linkonce_odr dso_local void %.*s(%sptr %%this, ...) \"thunk\" comdat {\nL0:\n", S(name),
+         result_first ? "ptr %ret, " : "");
     put(e->scratch, str_lit("  %table = load ptr, ptr %this, align 8\n"));
     putf(e->scratch, "  %%place = getelementptr inbounds ptr, ptr %%table, i64 %u\n", slot);
     put(e->scratch, str_lit("  %function = load ptr, ptr %place, align 8\n"));
-    put(e->scratch, str_lit("  musttail call void (ptr, ...) %function(ptr %this, ...)\n  ret void\n}\n\n"));
+    put(e->scratch, result_first ? str_lit("  musttail call void (ptr, ptr, ...) %function(ptr %ret, ptr %this, ...)\n  ret void\n}\n\n")
+                                 : str_lit("  musttail call void (ptr, ...) %function(ptr %this, ...)\n  ret void\n}\n\n"));
     Str text = Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at};
     m->static_keys.push(key);
     m->static_names.push(name);
@@ -14076,8 +14088,11 @@ Val closure_pointer(Emit* e, u32 node, QualType target, QualType of_type) {
         }
         bool returns_value = result.how == kPassScalar || result.how == kPassCoerced;
         if (returns_value) put(e->scratch, str_lit("%r = "));
-        putf(e->scratch, "call %.*s @\"lambda.%u\"(ptr null", S(result_type), info.number);
-        if (result.how == kPassAddress) putf(e->scratch, ", ptr sret([%u x i8]) align %u %%ret", result.size, result.align);
+        putf(e->scratch, "call %.*s @\"lambda.%u\"(", S(result_type), info.number);
+        const bool result_first = result.how == kPassAddress && result_before_this(s, ft.a);
+        if (result_first) putf(e->scratch, "ptr sret([%u x i8]) align %u %%ret, ", result.size, result.align);
+        put(e->scratch, str_lit("ptr null"));
+        if (result.how == kPassAddress && !result_first) putf(e->scratch, ", ptr sret([%u x i8]) align %u %%ret", result.size, result.align);
         for (u32 i = 0; i < ft.c; ++i) {
             Passing pass = param_passing(m, s, s->type_lists.data[ft.b + i]);
             put(e->scratch, str_lit(", "));
@@ -15282,7 +15297,7 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
         // called on, where the object it returns is to be made, then its parameters.
         put(e->out, str_lit(" ("));
         bool any = false;
-        if (has_object) {
+        if (has_object) {  // (two addresses, whichever comes first)
             put(e->out, flagged ? str_lit("ptr, i32") : str_lit("ptr"));
             any = true;
         }
@@ -15312,12 +15327,14 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
             putf(e->out, ", i32 %d", part_call ? 0 : 1);
         }
     };
+    const bool result_first = has_object && result.how == kPassAddress && result_before_this(s, ft.a);
+    if (result_first) putf(e->out, "ptr sret([%u x i8]) align %u %.*s, ", result.size, result.align, S(made));
     if (has_object) {
         putf(e->out, "ptr %.*s", S(object));
         first = false;
         if (flagged && (ft.flags & kTypeVariadic)) put_flag();
     }
-    if (result.how == kPassAddress) {
+    if (result.how == kPassAddress && !result_first) {
         putf(e->out, "%sptr sret([%u x i8]) align %u %.*s", first ? "" : ", ", result.size, result.align, S(made));
         first = false;
     }
@@ -15811,7 +15828,9 @@ Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
     bool unknown = false;
     const bool is_virtual = (function_facts(s, fn, inst, &unknown) & kFactVirtual) != 0;
     if (unknown) return fail(e, "a conversion function that may be virtual");
-    if (is_virtual || has_explicit_object_param(p, fn)) {
+    // (What is not returned as its own machine type, a pointer to a member of more than 8 bytes, a complex number, a 128-bit integer, too.)
+    const bool passed_apart = !by_reference && !makes_object && result_passing(e->m, s, target, true).how != kPassScalar;
+    if (is_virtual || has_explicit_object_param(p, fn) || passed_apart) {
         // (Called through the object's table, as any virtual function is; or given the object as its parameter, "operator int(this S s)".)
         Val made = call_given(e, 0, fn, inst, target, &object, 1, Str{});
         if (e->why != nullptr || makes_object || refers_to_object || !made.is_lvalue) return made;
@@ -36429,10 +36448,13 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         } else {
             put(e->out, str_from_cstr(result.how == kPassCoerced ? reg_type(result.scalar) : "void"));
         }
-        putf(e->out, " @\"lambda.%u\"(ptr %%closure", info.number);
+        putf(e->out, " @\"lambda.%u\"(", info.number);
+        const bool result_first = result.how == kPassAddress && result_before_this(s, ft.a);
+        if (result_first) putf(e->out, "ptr sret([%u x i8]) align %u %%ret, ", result.size, result.align);
+        put(e->out, str_lit("ptr %closure"));
         e->lambda_number = info.number + 1;
         e->lambda_body = nullptr;
-        if (result.how == kPassAddress) putf(e->out, ", ptr sret([%u x i8]) align %u %%ret", result.size, result.align);
+        if (result.how == kPassAddress && !result_first) putf(e->out, ", ptr sret([%u x i8]) align %u %%ret", result.size, result.align);
         u32 params[kMaxCallArgs] = {};
         Passing passed[kMaxCallArgs] = {};
         u32 count = 0;
@@ -37591,6 +37613,8 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         }
         if (e->why == nullptr && count != ft.c) fail(e, "a function whose parameters are not all declared");
         bool first_param = true;
+        const bool result_first = has_this && result.how == kPassAddress && result_before_this(s, returned);
+        if (result_first) putf(e->out, "ptr sret([%u x i8]) align %u %%ret, ", result.size, result.align);
         if (has_this) {
             put(e->out, str_lit("ptr %this"));
             first_param = false;
@@ -37598,7 +37622,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         // (A constructor of a class with virtual bases is told last whether it makes the whole object; one with "..." first.)
         const bool flagged = is_constructor && constructor_takes_flag(s, fn, inst);
         if (flagged && (ft.flags & kTypeVariadic)) put(e->out, str_lit(", i32 %is_most_derived"));
-        if (result.how == kPassAddress) {
+        if (result.how == kPassAddress && !result_first) {
             putf(e->out, "%sptr sret([%u x i8]) align %u %%ret", first_param ? "" : ", ", result.size, result.align);
             first_param = false;
         }
@@ -42227,13 +42251,15 @@ void declare_function(Module* m, const Used& used) {
     }
     putf(m->out, " @\"%.*s\"(", S(used.name));
     bool first = true;
+    const bool result_first = has_object && result.how == kPassAddress && result_before_this(s, ft.a);
+    if (result_first) putf(m->out, "ptr sret([%u x i8]) align %u, ", result.size, result.align);
     if (has_object) {
         put(m->out, str_lit("ptr"));
         first = false;
     }
     const bool flagged = constructor_takes_flag(s, used.decl, used.inst);
     if (flagged && (ft.flags & kTypeVariadic)) put(m->out, str_lit(", i32"));
-    if (result.how == kPassAddress) {
+    if (result.how == kPassAddress && !result_first) {
         putf(m->out, "%sptr sret([%u x i8]) align %u", first ? "" : ", ", result.size, result.align);
         first = false;
     }
@@ -42742,14 +42768,18 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, const ThisMove& to_t
     // function, gives the memory's address back in rax, as callers MSVC compiled read it.)
     bool sret = result.how == kPassAddress;
     u64 ret_at = arena_pos(m->scratch);
-    if (sret) putf(m->scratch, ", ptr sret([%u x i8]) align %u %%ret", result.size, result.align);
+    const bool result_first = sret && result_before_this(s, ft.a);
+    if (sret)
+        putf(m->scratch, result_first ? "ptr sret([%u x i8]) align %u %%ret, " : ", ptr sret([%u x i8]) align %u %%ret", result.size, result.align);
     Str ret = Str{reinterpret_cast<const char*>(m->scratch->base) + ret_at, arena_pos(m->scratch) - ret_at};
-    putf(m->out, "define linkonce_odr dso_local %.*s @\"%.*s\"(ptr %%this%.*s%.*s)", S(returned), S(name), S(ret), S(params));
+    putf(m->out, "define linkonce_odr dso_local %.*s @\"%.*s\"(%.*sptr %%this%.*s%.*s)", S(returned), S(name), S(result_first ? ret : Str{}),
+         S(result_first ? Str{} : ret), S(params));
     put_forwarded_features(m->out, result.scalar);
     put(m->out, str_lit(" comdat {\nL0:\n"));
     put_thunk_this(m->out, to_this);
     bool value = !str_eq(returned, str_lit("void"));
-    putf(m->out, "  %s%scall %.*s @\"%.*s\"(ptr %%t0%.*s", value ? "%t1 = " : "", sig != 0 ? "" : "tail ", S(returned), S(target), S(ret));
+    putf(m->out, "  %s%scall %.*s @\"%.*s\"(%.*sptr %%t0%.*s", value ? "%t1 = " : "", sig != 0 ? "" : "tail ", S(returned), S(target),
+         S(result_first ? ret : Str{}), S(result_first ? Str{} : ret));
     // (The arguments as the parameters were written, names and all.)
     put(m->out, params);
     put(m->out, str_lit(")\n"));

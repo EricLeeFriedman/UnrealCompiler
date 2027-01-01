@@ -13232,7 +13232,7 @@ static bool this_is_no(Typer* t, u32 cls) {
 static bool weighed_assignment(Typer* t, const Expr* operands, u64 key, Expr* out);
 // Whether class `cls` declares an operator= that is const or names its object, "S& operator=(this S&, const S&)", or one that is not told.
 // (Not of one that "using" brings in from a base: whoever asks looks at the bases as well.)
-static bool assigns_const_object(Sema* s, Entity cls) {
+static bool assigns_const_object(Sema* s, Entity cls, bool read_templates = false) {
     const Parser* p = s->p;
     u32 def = 0;
     u32 env = 0;
@@ -13243,8 +13243,11 @@ static bool assigns_const_object(Sema* s, Entity cls) {
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
         if (d.scope != scope || d.kind == DeclKind::UsingDecl) continue;
-        const QualType type = d.kind == DeclKind::Function && !(d.flags & kDeclTemplated) ? decl_type(s, x, env) : 0;
-        if (type == 0 || is_unresolved(s, type) || (canonical_type(s, type).flags & kTypeConst) || has_explicit_object_param(p, x)) return true;
+        QualType type = d.kind == DeclKind::Function && !(d.flags & kDeclTemplated) ? decl_type(s, x, env) : 0;
+        // (Whether a template is const is written in it, whatever its parameters are.)
+        const u32 written = read_templates && d.kind == DeclKind::FunctionTemplate ? d.target : 0;
+        if (written != 0) type = decl_type_written(s, written);
+        if (type == 0 || (written == 0 && is_unresolved(s, type)) || canonical_type(s, type).kind != TypeKind::Function || (canonical_type(s, type).flags & kTypeConst) || has_explicit_object_param(p, x)) return true;
     }
     return false;
 }
@@ -23479,6 +23482,14 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     }
     if (op == Tok::Equal || (beside != TypeKind::Record && beside != TypeKind::Enum)) report_not_an_lvalue(t, n, operands[0]);
     const bool put = op == Tok::Equal && !s->p->lang_c && operands[1].type != 0 && canonical(s, operands[0].type) != canonical(s, operands[1].type) && names_property(t, n.first);
+    // ("p->name = s;" through a pointer to const: no operator= of the class takes a const object.)
+    if (op == Tok::Equal && !put && ca.kind == TypeKind::Record && (canonical(s, operands[0].type) & kQualConst) && !s->p->lang_c && !t->judging && !t->in_template && t->body_inst == 0 &&
+        s->unevaluated == 0 && class_defined(s, ca.a, ca.d) && !(ca.d != 0 && (s->insts.data[ca.d].flags & (kInstDependent | kInstRaw))) && !assigns_const_object(s, Entity{ca.a, ca.d}, true) &&
+        !class_uses_base_assignment(s, canonical(s, operands[0].type) & ~kQualMask)) {
+        t->invalid = true;
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AssignToConst);
+        return unknown();
+    }
     // (To a class: by its operator=, see below.)
     if (op == Tok::Equal && operands[0].category == kLvalue && !put && (ca.kind != TypeKind::Record || s->p->lang_c)) report_invalid_conversion(s, t, operands[0].type, right_node);
     if (op == Tok::Equal && !put && right_node != 0 && s->p->nodes.data[right_node].kind == NodeKind::InitList && is_arithmetic(ca))

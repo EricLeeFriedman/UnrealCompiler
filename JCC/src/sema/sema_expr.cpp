@@ -24108,7 +24108,11 @@ static Expr conditional_through(Sema* s, const Expr& a, const Expr& b, bool* inv
         if (canonical_type(s, operands[i].type).kind == TypeKind::Record) {
             OperandWanted wanted = {};
             wanted.by = chosen.by[i];
-            if (class_operand_conversion(s, operands[i], false, &values[i], wanted) != 1 || values[i].type == 0 || is_unresolved(s, values[i].type)) return unknown();
+            const int converted = class_operand_conversion(s, operands[i], false, &values[i], wanted);
+            // (One that no conversion function can be called of, a const object of a class whose operators are not: no operand.)
+            Expr any = {};
+            if (converted == 0 && class_scalar_conversion(s, operands[i], false, &any) == 0) *invalid = true;
+            if (converted != 1 || values[i].type == 0 || is_unresolved(s, values[i].type)) return unknown();
         }
         const bool null = values[i].is_null;
         const bool given = canonical_type(s, operands[i].type).kind == TypeKind::Record;

@@ -14,6 +14,7 @@ import subprocess
 import sys
 
 LIBRARIES = {
+    "catch2": ("https://github.com/catchorg/Catch2.git", "2b60af89e23d28eefc081bc930831ee9d45ea58b"),
     "doctest": ("https://github.com/doctest/doctest.git", "d44d4f6e66232d716af82f00a063759e9d0e50d6"),
     "entt": ("https://github.com/skypjack/entt.git", "ace774301958a876175cf65e6987f8c9a922788a"),
     "fmt": ("https://github.com/fmtlib/fmt.git", "efef5fd6748410bb0accd5b9816e6a689d95af0b"),
@@ -31,6 +32,17 @@ FLAGS = ["/nologo", "/EHsc", "/MD", "/bigobj", "/utf-8", "/w", "/D_ALLOW_COMPILE
 def programs(library, root):
     """[(name, sources, include folders, flags, arguments)] of `library`, checked out in `root`."""
     join = lambda *parts: os.path.join(root, *parts)
+    if library == "catch2":
+        # (The header CMake would configure, with nothing chosen.)
+        with open(join("src", "catch2", "catch_user_config.hpp.in"), encoding="utf-8") as f:
+            text = f.read().replace("@CATCH_CONFIG_DEFAULT_REPORTER@", "console").replace("@CATCH_CONFIG_CONSOLE_WIDTH@", "80")
+        os.makedirs(join("generated", "catch2"), exist_ok=True)
+        with open(join("generated", "catch2", "catch_user_config.hpp"), "w", encoding="utf-8") as f:
+            f.write(re.sub(r"#cmakedefine (\w+).*", r"/* #undef \1 */", text))
+        sources = [os.path.join(folder, f) for top in (join("src", "catch2"), join("tests", "SelfTest")) for folder, _, files in os.walk(top)
+                   for f in files if f.endswith(".cpp")]
+        includes = [join("src"), join("generated"), join("tests", "SelfTest")]
+        return [("SelfTest", sorted(sources), includes, ["/std:c++17"], ["-r", "compact", "--order", "decl", "--rng-seed", "1"])]
     if library == "doctest":
         folder = join("examples", "all_features")
         # (assert_returns_disabled_evaluate.cpp is a program of its own: it implements doctest too.)

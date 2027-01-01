@@ -7058,7 +7058,9 @@ static Expr template_id_value(Typer* t, u32 node, const Node& n, u32 decl, u32 i
     if (none && t->judging) {
         // (No template of that name takes the arguments, its constraints not holding: the
         // expression is ill-formed, which a requires-expression asks.)
-        t->invalid = true;
+        // (Not where a template has a parameter left that the use may say, "g(&f<int>)" of "template <class R, class T> R f(T)".)
+        Expr open = prvalue(type_builtin(s, Builtin::NullPtr));
+        if (t->in_template || !open_template_args(t, n, decl, inst, &open)) t->invalid = true;
         return unknown();
     }
     u32 fn = fns[0];
@@ -15520,6 +15522,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         args[at] = arg_type(at);
         if (written_args[at].use == 0 && templates_n < 4) {
             if (const u32 open = open_template_id(t, written_args[at].node, &args[at]); open != 0) {
+                u32 inside = written_args[at].node;
+                while (p->nodes.data[inside].kind == NodeKind::Paren && p->nodes.data[inside].first != 0) inside = p->nodes.data[inside].first;
+                args[at].takes_address = p->nodes.data[inside].kind == NodeKind::Unary;
                 templates_at[templates_n] = at;
                 templates_name[templates_n++] = open;
                 continue;
@@ -15542,6 +15547,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             args[at] = prvalue(type_builtin(s, Builtin::NullPtr));
             args[at].address_set = tmpl;
             args[at].address_inst = tmpl_inst;
+            args[at].takes_address = address;
             templates_at[templates_n] = at;
             templates_name[templates_n++] = named;
             continue;
@@ -15931,9 +15937,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             }
             if (function == 0 || !template_argument_for(s, args[given], function, &picked, &picked_inst)) return by_count;
             const bool typed = args[given].address_count != 0;
-            args[given] = prvalue(param);
+            const bool pointer = canonical_type(s, taken).kind == TypeKind::Pointer;
+            args[given] = prvalue(pointer ? taken : param);
             note_callee(s, node_key(t, templates_name[k]), picked, picked_inst);
-            if (typed && pt.kind == TypeKind::Pointer) type_chosen_function(t, written_args[given].node, templates_name[k], picked, picked_inst, param);
+            if ((typed || taken != param) && pointer)
+                type_chosen_function(t, written_args[given].node, templates_name[k], picked, picked_inst, taken);
             judge_chosen(t, picked);
         }
     }
@@ -33875,6 +33883,21 @@ bool unevaluated_explicit_args(Sema* s, u32 member, Env env) {
     return true;
 }
 
+// Whether the expression at `node`, which has no type, is "f<int>", which leaves something of a template to be said, with nothing to say it:
+// alone, or beside a number, "f<int> == 1".
+static bool open_alone(Typer* t, u32 node) {
+    const Node& n = t->s->p->nodes.data[node];
+    Expr open = {};
+    if (n.kind != NodeKind::Binary) return open_template_id(t, node, &open) != 0;
+    for (u32 i = 0; i < 2; ++i) {
+        const QualType other = type_expr(t, i == 0 ? n.last : n.first, 1).type;
+        open = Expr{};
+        if (other != 0 && canonical_type(t->s, other).kind == TypeKind::Builtin && open_template_id(t, i == 0 ? n.first : n.last, &open) != 0)
+            return true;
+    }
+    return false;
+}
+
 Expr unevaluated_expr(Sema* s, u32 node, Env env, bool* invalid) {
     *invalid = false;
     Typer t = {};
@@ -33883,6 +33906,7 @@ Expr unevaluated_expr(Sema* s, u32 node, Env env, bool* invalid) {
     ++s->unevaluated;
     Expr e = type_expr(&t, node, 0);
     if (s->judged_operands != 0 && !t.invalid && expr_valid(&t, node, 0) == 0) t.invalid = true;
+    if (s->judged_operands != 0 && !t.invalid && e.type == 0 && open_alone(&t, node)) t.invalid = true;
     --s->unevaluated;
     if (t.invalid) *invalid = true;
     return e.type == 0 || is_unresolved(s, e.type) ? Expr{} : e;
@@ -35017,6 +35041,7 @@ int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
     ++s->judged_operands;
     int holds = alone_valid(&t, node, 0);
     --s->judged_operands;
+    if (holds < 0 && open_alone(&t, node)) holds = 0;
     if (holds == 1) {
         Expr e = type_expr(&t, node, 0);
         if (e.type == 0 || is_unresolved(s, e.type)) {
@@ -35077,6 +35102,7 @@ int body_requires(Typer* t, u32 node) {
             ++s->judged_operands;
             holds = named ? 1 : alone_valid(&judge, r.first, 0);
             --s->judged_operands;
+            if (holds < 0 && open_alone(&judge, r.first)) holds = 0;
             if (holds == 1 && !named) {
                 const Expr made = type_expr(&judge, r.first, 0);
                 if (made.type == 0 && judge.invalid) holds = 0;
@@ -35964,7 +35990,9 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             }
             for (u32 k = 0; k < template_total; ++k) {
                 if (picked[k] == 0) continue;
-                const QualType param = s->type_lists.data[ct.b + templates[k].at];
+                QualType param = s->type_lists.data[ct.b + templates[k].at];
+                const Type pt = canonical_type(s, param);
+                if (pt.kind == TypeKind::LValueRef || pt.kind == TypeKind::RValueRef) param = pt.a;
                 note_callee(s, node_key(t, templates[k].name), picked[k], picked_inst[k]);
                 if (type_of(s, canonical(s, param)).kind == TypeKind::Pointer) {
                     type_chosen_function(t, templates[k].node, templates[k].name, picked[k], picked_inst[k], canonical(s, param) & ~kQualMask);
@@ -42052,6 +42080,13 @@ QualType function_wanted(Sema* s, QualType type) {
     if (type == 0 || is_unresolved(s, type)) return 0;
     const Type t = canonical_type(s, type);
     const bool refers = t.kind == TypeKind::LValueRef || t.kind == TypeKind::RValueRef;
+    if (refers) {
+        // (Or a reference that the pointer itself is bound to, "F&&" or "const F&".)
+        const QualType to = canonical(s, t.a);
+        const TypeKind kind = type_of(s, to).kind;
+        if (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer)
+            return t.kind == TypeKind::RValueRef || (qt_quals(to) & kQualMask) == kQualConst ? function_wanted(s, to & ~kQualMask) : 0;
+    }
     if ((!refers && t.kind != TypeKind::Pointer && t.kind != TypeKind::MemberPointer) || canonical_type(s, t.a).kind != TypeKind::Function) return 0;
     return refers ? type_pointer(s, canonical(s, t.a) & ~kQualMask) : canonical(s, type) & ~kQualMask;
 }

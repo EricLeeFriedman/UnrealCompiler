@@ -1,0 +1,73 @@
+// "f<int>" of a template with a parameter left, in a requires-expression: what it is given to may say the rest.
+template <class R, class T> R f0(T) { return R(); }  template <class R, class T> R f5(T) { return R(); } template <class R> R f5(char, int) { return R(); }
+struct W { static int d(int (*)(int)) { return 1; } template <class T> static int a(T (*)(T)) { return 1; } };
+int dd(int (*)(int)) { return 1; }
+template <class Q> int k0() { return Q::d(&f0<int>); }
+template <class Q> int k1() { return requires { Q::d(&f0<int>); }; }
+template <class Q> int k2() { return requires (Q q) { dd(&f0<int>); }; }
+template <class Q> int k3() { return requires { Q::d(f0<int>); }; }
+template <class Q> int k4() { return requires { Q::d(&f5<int>); }; }
+template <class Q> int k5() { return requires { Q::a(&f0<int>); }; }
+template <class Q> int k6() { return requires { Q::d(static_cast<int (*)(int)>(f0<int>)); }; }
+template <class Q> int k7() { return Q::template a<int>(&f0<int>); }
+template <class Q> auto k8(int) -> decltype(Q::d(&f0<int>)) { return 1; } template <class Q> int k8(...) { return 2; }
+int c_0() { return k0<W>(); } int c_1() { return k1<W>(); } int c_2() { return k2<W>(); } int c_3() { return k3<W>(); } int c_4() { return k4<W>(); } int c_5() { return k5<W>(); } int c_6() { return k6<W>(); } int c_7() { return k7<W>(); } int c_8() { return k8<W>(0); }
+template <class R, class T> R g0(T) { return R(); }
+struct S { S(int (*)(int)) {} }; struct N { void operator()(int (*)(int)) const {} void operator+(int (*)(int)) {} void operator=(int (*)(int)) {} };
+using F = int (*)(int);
+template <class Q> int m0() { return requires { g0<int>; }; }
+template <class Q> int m1() { return requires { &g0<int>; }; }
+template <class Q> int m2() { return requires { Q(&g0<int>); }; }
+template <class Q> int m3() { return requires { Q(g0<char>); }; }
+template <class Q> int m4() { return requires { Q{g0<int>}; }; }
+template <class Q> int m5() { return requires { g0<Q>(2); }; }
+template <class Q> int m6() { return requires { static_cast<F>(&g0<Q>); }; }
+template <class Q> int m7() { return requires { (F)g0<Q>; }; }
+template <class Q> int m8() { return requires (Q q) { q(g0<int>); }; }
+template <class Q> int m9() { return requires (Q q) { q(g0<char>); }; }
+template <class Q> int m10() { return requires (Q q) { q + g0<int>; }; }
+template <class Q> int m11() { return requires (Q q) { q = &g0<int>; }; }
+template <class Q> int m12() { return 0; }
+template <class Q> int m13() { return requires (Q q) { q(g0<int, int, int>); }; }
+template <class Q> int m14() { return 0; }
+template <class Q> int m15() { return requires (Q q) { g0<int> == q; }; }
+template <class Q> int m16() { return requires (Q q) { q = g0<char>; }; }
+template <class Q> int m17() { return requires (Q q) { q == &g0<int>; }; }
+int c_30() { return m0<S>(); } int c_31() { return m1<S>(); } int c_32() { return m2<S>(); } int c_33() { return m3<S>(); } int c_34() { return m4<S>(); } int c_35() { return m5<int>(); } int c_36() { return m6<int>(); } int c_37() { return m7<int>(); } int c_38() { return m8<N>(); } int c_39() { return m9<N>(); }
+int c_40() { return m10<N>(); } int c_41() { return m11<N>(); } int c_42() { return m12<N>(); } int c_43() { return m13<N>(); } int c_44() { return m14<N>(); } int c_45() { return m15<int>(); } int c_46() { return m16<N>(); }
+int c_47() { return m17<F>(); } int c_48() { return m16<F>(); } int c_49() { return m11<F>(); } int c_50() { return m6<char>(); } int c_51() { return m7<char>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_30());
+    h = h * 31 + static_cast<unsigned>(c_31());
+    h = h * 31 + static_cast<unsigned>(c_32());
+    h = h * 31 + static_cast<unsigned>(c_33());
+    h = h * 31 + static_cast<unsigned>(c_34());
+    h = h * 31 + static_cast<unsigned>(c_35());
+    h = h * 31 + static_cast<unsigned>(c_36());
+    h = h * 31 + static_cast<unsigned>(c_37());
+    h = h * 31 + static_cast<unsigned>(c_38());
+    h = h * 31 + static_cast<unsigned>(c_39());
+    h = h * 31 + static_cast<unsigned>(c_40());
+    h = h * 31 + static_cast<unsigned>(c_41());
+    h = h * 31 + static_cast<unsigned>(c_42());
+    h = h * 31 + static_cast<unsigned>(c_43());
+    h = h * 31 + static_cast<unsigned>(c_44());
+    h = h * 31 + static_cast<unsigned>(c_45());
+    h = h * 31 + static_cast<unsigned>(c_46());
+    h = h * 31 + static_cast<unsigned>(c_47());
+    h = h * 31 + static_cast<unsigned>(c_48());
+    h = h * 31 + static_cast<unsigned>(c_49());
+    h = h * 31 + static_cast<unsigned>(c_50());
+    h = h * 31 + static_cast<unsigned>(c_51());
+    return static_cast<int>(h & 0x7fffffff);
+}

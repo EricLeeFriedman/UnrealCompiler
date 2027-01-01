@@ -2571,8 +2571,13 @@ QualType read_function(Reader* r, u32 open, u32 close, QualType ret, u16 flags) 
             start = t + 1;
         }
     }
+    // ("void (*)(T)" given void for T: no parameter is of type void, the same. What is written "(void)" has no parameter here.)
+    bool takes_void = false;
+    for (u32 i = 0; i < count && r->env.inst != 0; ++i)
+        takes_void = takes_void || is_plain_void(s, without_quals(s, canonical(s, params[i]), kQualMask));
     QualType result = type_function(s, ret, params, count, flags);
     temp_end(temp);
+    if (takes_void) return type_unresolved(s, Why::Substitution, open);
     // ("T (*)(U)" given an array or a function for T: no function returns one, [temp.deduct.general]/11.)
     if (r->env.inst != 0 && ret != 0 && !is_unresolved(s, ret)) {
         const TypeKind kind = canonical_type(s, ret).kind;

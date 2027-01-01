@@ -23707,8 +23707,10 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
     // ("T x = w;" by a conversion function of w's that returns an object of a class derived
     // from T, or an rvalue reference to one: only conversion functions are looked at
     // ([over.match.copy]), and T is moved from the part of what it gives.)
-    if (init != 0 && !direct && p->nodes.data[init].kind != NodeKind::InitList && p->nodes.data[init].kind != NodeKind::ParenInit && p->nodes.data[init].kind != NodeKind::MemInit &&
-        p->nodes.data[init].kind != NodeKind::Pack) {
+    // (Not for a reference that a constructor was chosen to make a temporary for.)
+    const bool told = by_constructor && r.kind == Overload::Chosen && r.converter == 0 && r.worst != 3;
+    if (!told && init != 0 && !direct && p->nodes.data[init].kind != NodeKind::InitList && p->nodes.data[init].kind != NodeKind::ParenInit &&
+        p->nodes.data[init].kind != NodeKind::MemInit && p->nodes.data[init].kind != NodeKind::Pack) {
         Expr source = body_expr(&e->typer, init);
         if (source.type != 0) source = as_returned(e, init, source);
         u32 converter_inst = 0;

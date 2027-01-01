@@ -1,0 +1,14 @@
+// An object that converts to a number by two templates, one of them constrained: called, cast and asked of.
+template <class T> concept Whole = __is_integral(T); template <class T> constexpr T&& mv(T& t) { return static_cast<T&&>(t); }
+struct S1 { int t = 0; template <class U> requires Whole<U> constexpr operator U() && { return U(11); } template <class U> constexpr operator U() && { return U(10); }  };
+struct S2 { int t = 0; template <class U> constexpr operator U() && { return U(10); }  template <class U> requires Whole<U> constexpr operator U() && { return U(11); } };
+struct S3 { int t = 0; template <class U> requires Whole<U> constexpr operator U() { return U(11); } template <class U> constexpr operator U() { return U(10); }  };
+struct S4 { int t = 0; template <class U> requires Whole<U> constexpr operator U() const& { return U(11); } template <class U> constexpr operator U() const& { return U(10); }  };
+struct S5 { int t = 0; template <class U> requires Whole<U> constexpr operator U*() { return 0; } template <class U> constexpr operator U*() { static U u = 10; return &u; }  };
+int u_a(S1 s) { int x = mv(s); return x; } int u_b(S2 s) { int x = mv(s); return x; } int u_c(S3 s) { int x = mv(s); return x; } int u_d(S4 s) { int x = mv(s); return x; } int u_e(S3 s) { int x = s; return x; } int u_f(S4 s) { int x = s; return x; } int f(int x) { return x; } int u_g(S1 s) { return f(mv(s)); } int u_h(S3 s) { return f(s); } int u_i(S1 s) { return (int)mv(s); } int u_j(S1 s) { return static_cast<int>(mv(s)); } int u_k(S3 s) { return int(s); } int u_l(S5 s) { int* p = s; return p == 0; } int u_m(S1 s) { if (mv(s)) return 1; return 0; } int u_n(S3 s) { const int& r = s; return r; }
+template <class S> concept C = requires(S s) { int(mv(s)); }; template <class S> concept D = requires(S s) { f(mv(s)); }; template <class S> concept E = requires(S s) { static_cast<int>(s); }; int c_o() { return C<S1> + C<S2> * 2 + C<S3> * 4 + D<S1> * 8 + D<S2> * 16 + D<S3> * 32 + E<S3> * 64 + E<S4> * 128 + 256 * __is_convertible(S3, int) + 512 * __is_constructible(int, S3) + 1024 * __is_convertible(S1, int); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_o());
+    return static_cast<int>(h & 0x7fffffff);
+}

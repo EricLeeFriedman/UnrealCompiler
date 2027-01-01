@@ -6556,6 +6556,8 @@ int trailing_clause_order(Sema* s, u32 a_fn, u32 b_fn, bool* tied) {
     return order;
 }
 
+static bool same_by_position(Sema* s, QualType x, QualType y, const Deduction& da, const Deduction& db, u32 depth);
+
 namespace {
 
 // Whether function template `general`'s first `argc` parameter types can be deduced from
@@ -6789,6 +6791,15 @@ int type_reference_order(Sema* s, QualType a, QualType b, u32 argc, bool swap, u
             while (a_at < a_count && a_params[a_at] != a_to.a) ++a_at;
             while (b_at < b_count && b_params[b_at] != b_to.a) ++b_at;
             if (a_at < a_count && b_at < b_count && a_at != b_at) continue;
+        }
+        // (An array's length too, "template <class T, int N> f(const T (&)[N])" beside "template <class T, class U, int N> f(T (&)[N], U*)".)
+        if (a_to.kind == TypeKind::DependentArray && b_to.kind == TypeKind::DependentArray && a_count != 0 && b_count != 0) {
+            Deduction da = {};
+            Deduction db = {};
+            deduction_begin(s, &da, a_tmpl);
+            deduction_begin(s, &db, b_tmpl);
+            if (!same_by_position(s, without_quals(s, canonical(s, ap.a), kQualMask), without_quals(s, canonical(s, bp.a), kQualMask), da, db, 0))
+                continue;
         }
         // (An lvalue reference beside an rvalue one, "T&" and "T&&": the lvalue reference is the
         // more specialized, [temp.deduct.partial]/9.)
@@ -7147,6 +7158,7 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
         !clauses_alike(s, a_trailing, clause_expression_end(s, a_trailing), da, b_trailing, clause_expression_end(s, b_trailing), db))
         return false;
     if (at.c == 0) return !certainly_other(s, at.a, bt.a, da, db) && !results_written_apart(s, a_fn, b_fn, da, db);
+    bool nested = false;  // a parameter of each is a type nested in one that depends, which nothing is deduced from
     // (A parameter "T&" in one and "T&&" in the other: overloads, "Forward(RemoveRef<T>&)" and
     // "Forward(RemoveRef<T>&&)", each deducible from the other.)
     for (u32 i = 0; i < at.c; ++i) {
@@ -7154,6 +7166,12 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
         TypeKind bk = canonical_type(s, s->type_lists.data[bt.b + i]).kind;
         if ((ak == TypeKind::LValueRef || ak == TypeKind::RValueRef || bk == TypeKind::LValueRef || bk == TypeKind::RValueRef) && ak != bk) return false;
         if ((ak == TypeKind::Unresolved || bk == TypeKind::Unresolved) && !params_written_alike(s, a_fn, b_fn, da, db)) return false;
+        // ("const typename A<T>::B&" too says nothing of T.)
+        if (ak == TypeKind::LValueRef || ak == TypeKind::RValueRef) {
+            ak = canonical_type(s, canonical_type(s, s->type_lists.data[at.b + i]).a).kind;
+            bk = canonical_type(s, canonical_type(s, s->type_lists.data[bt.b + i]).a).kind;
+        }
+        nested = nested || (ak == TypeKind::Unresolved && bk == TypeKind::Unresolved);
         if (ak == TypeKind::PackExpansion && bk == TypeKind::PackExpansion) {
             // ("typename Id<P>::type..." is no "P...".)
             const Type ae = canonical_type(s, canonical_type(s, s->type_lists.data[at.b + i]).a);
@@ -7168,6 +7186,7 @@ bool function_template_again(Sema* s, u32 a, u32 b) {
     }
     // (Results that certainly differ, "template <int N> int f(int)" and "template <int N> long f(int)": overloads.)
     if (certainly_other(s, at.a, bt.a, da, db) || results_written_apart(s, a_fn, b_fn, da, db)) return false;
+    if (nested) return params_written_alike(s, a_fn, b_fn, da, db) && reference_qualifier_order(s, a, b, at.c) == 0;
     return deducible_from(s, a, b, at.c) && deducible_from(s, b, a, at.c) && reference_qualifier_order(s, a, b, at.c) == 0;
 }
 
@@ -7575,8 +7594,8 @@ static bool constraint_has_own_atom(const Sema* s, u32 node, u32 depth) {
     return n.kind != NodeKind::Name;
 }
 
-// Whether the parameter of function `fn` at `at` is "typename X<T>::type", T a parameter of the function's own template: a type that nothing is
-// deduced from and that is deduced from nothing, whatever it turns out to be.
+// Whether the parameter of function `fn` at `at` is "typename X<T>::type" or a reference to it, T a parameter of the function's own template: a type
+// that nothing is deduced from and that is deduced from nothing, whatever it turns out to be.
 static bool nested_in_own(Sema* s, u32 fn, u32 at) {
     const Parser* p = s->p;
     const u32 tmpl = p->decls.data[fn].parent;
@@ -7585,12 +7604,14 @@ static bool nested_in_own(Sema* s, u32 fn, u32 at) {
         if (p->decls.data[c].kind == DeclKind::Param && at-- == 0) break;
     }
     const DeclSyntax* sx = c != 0 ? syntax_or_null(s, c) : nullptr;
-    if (sx == nullptr || p->decls.data[tmpl].kind != DeclKind::FunctionTemplate || kw_at(s, sx->spec_first) != Kw::typename_) return false;
+    u32 first = sx != nullptr ? sx->spec_first : 0;
+    while (sx != nullptr && first < sx->spec_end && (kw_at(s, first) == Kw::const_ || kw_at(s, first) == Kw::volatile_)) ++first;
+    if (sx == nullptr || p->decls.data[tmpl].kind != DeclKind::FunctionTemplate || kw_at(s, first) != Kw::typename_) return false;
     Deduction own = {};
     deduction_begin(s, &own, tmpl);
     bool named = false;
     bool nested = false;  // (after a "::" that follows the name of one)
-    for (u32 tok = sx->spec_first + 1; tok < sx->spec_end; ++tok) {
+    for (u32 tok = first + 1; tok < sx->spec_end; ++tok) {
         if (tok_is(s, tok, Tok::ColonColon)) nested = nested || named;
         if (tok_at(s, tok).kind != Tok::Identifier) continue;
         for (u32 i = 0; i < own.count; ++i) named = named || p->tok_ref.data[tok] == own.params[i];
@@ -7609,7 +7630,8 @@ static bool parameters_are_told(Sema* s, u32 fn, u32 argc) {
     for (u32 i = 0; i < argc && i < ft.c && told; ++i) {
         const QualType type = s->type_lists.data[ft.b + i];
         const Type of = canonical_type(s, type);
-        const TypeKind nested = of.kind == TypeKind::PackExpansion ? canonical_type(s, of.a).kind : of.kind;
+        const bool within = of.kind == TypeKind::PackExpansion || of.kind == TypeKind::LValueRef || of.kind == TypeKind::RValueRef;
+        const TypeKind nested = within ? canonical_type(s, of.a).kind : of.kind;
         told = type_is_told(s, type, 0) || (nested == TypeKind::Unresolved && nested_in_own(s, fn, i));
     }
     return told;

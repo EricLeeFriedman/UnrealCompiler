@@ -1,0 +1,17 @@
+// Of "const T (&)[N]" and "T (&)[N]" the less qualified is no nearer where N is not at one place in both lists of parameters.
+struct Mem { int m(int) { return 1; } }; template <class T, class U> inline constexpr bool same = false; template <class T> inline constexpr bool same<T, T> = true; template <class T, class U> concept Not = !same<T, U>;
+struct Z { static const int aci[2]; static int ai[2]; static int (Mem::*pmf)(int); static int i; }; const int Z::aci[2] = {1, 2}; int Z::ai[2]; int (Mem::*Z::pmf)(int); int Z::i;
+#define TT(n, ...) template <class Q> constexpr int k##n() { if constexpr (requires { __VA_ARGS__; }) return __VA_ARGS__; else return 0; } int u_##n() { return k##n<Z>(); }
+struct F { template <class T, int N, class... P> static constexpr int a(const T (&p0)[N], P&&... ps) { return 1; } template <Not<double> T, class U, int N> static constexpr int a(T (&p0)[N], U (Mem::*p1)(int)) { return 2; }
+template <class T, int N, class... P> static constexpr int b(const T (&p0)[N], P&&... ps) { return 1; } template <class T, class U, int N> static constexpr int b(T (&p0)[N], U (Mem::*p1)(int)) { return 2; }
+template <class T, int N, class P> static constexpr int c(const T (&p0)[N], P&& ps) { return 1; } template <class T, class U, int N> static constexpr int c(T (&p0)[N], U (Mem::*p1)(int)) { return 2; }
+template <class T, int N, class P> static constexpr int d(const T (&p0)[N], P&& ps) { return 1; } template <class T, class U, int N> static constexpr int d(T (&p0)[N], U* p1) { return 2; }
+template <class T, class P> static constexpr int e(const T& p0, P&& ps) { return 1; } template <class T, class U> static constexpr int e(T& p0, U (Mem::*p1)(int)) { return 2; }
+template <class T, int N, class... P> static constexpr int f(const T (&p0)[N], P&&... ps) { return 1; } template <Not<double> T, class U, int N> static constexpr int f(T (&p0)[N], U (Mem::*p1)(int)) { return 2; } template <class T, int = sizeof(T{})> static constexpr int f(T (&&p0)[2], int (*p1)(T)) { return 7; }
+};
+#define A(n, ...) TT(n, F::__VA_ARGS__)
+A(0, a(Q::aci, Q::pmf)) A(1, a(Q::ai, Q::pmf)) A(2, b(Q::aci, Q::pmf)) A(3, c(Q::aci, Q::pmf)) A(4, d(Q::aci, &Q::pmf)) A(5, e(Q::aci, Q::pmf)) A(6, e(Q::ai, Q::pmf)) A(7, a(Q::aci, &Mem::m)) A(8, c(Q::aci, &Mem::m)) A(9, f(Q::aci, Q::pmf))
+int run() {
+    unsigned h = 0;
+    return static_cast<int>(h & 0x7fffffff);
+}

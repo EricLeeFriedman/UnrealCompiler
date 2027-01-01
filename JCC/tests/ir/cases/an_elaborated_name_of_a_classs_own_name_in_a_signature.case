@@ -1,0 +1,20 @@
+template<class A, class B> constexpr bool same = false;
+template<class A> constexpr bool same<A, A> = true;
+template<class T> struct It { T* p; };
+struct Plain { int x; };
+struct Derived : It<int> {};
+
+// "class I::It" names the class itself where a constraint, a default argument or a
+// declaration reads it while arguments are deduced.
+template<class I> requires same<I, class I::It> constexpr int pick(I) { return 1; }
+constexpr int pick(...) { return 2; }
+
+template<class I, bool = same<I, class I::Plain>> constexpr int plain(I) { return 10; }
+constexpr int plain(...) { return 20; }
+
+template<class I> auto sized(I, int) -> decltype(sizeof(class I::It), char());
+template<class I> long sized(...);
+
+int run() {
+    return pick(It<int>{}) + 100 * pick(Derived{}) + plain(Plain{}) * 1000 + static_cast<int>(sizeof(sized<It<int>>(It<int>{}, 0))) * 100000;
+}

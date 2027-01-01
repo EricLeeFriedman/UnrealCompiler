@@ -21,8 +21,7 @@
 
 namespace uc::jcc {
 
-const char* const kCcBackendFlags[8] = {"--target=x86_64-pc-windows-msvc", "-msse4.2", "-mcx16", "-w", "-O2", "-ffunction-sections", "-fdata-sections",
-                                        "-mno-incremental-linker-compatible"};
+const char* const kCcBackendFlags[6] = {"--target=x86_64-pc-windows-msvc", "-msse4.2", "-mcx16", "-w", "-O2", "-mno-incremental-linker-compatible"};
 
 const char* cc_exit_reason(i32 code) {
     switch (code) {
@@ -353,6 +352,10 @@ static bool run_llvm(Arena* arena, const CcSettings& settings, const CcCompile& 
     Str clang_leaf = {clang_name.data + leaf, clang_name.len - leaf};
     if (clang_leaf.len >= 8 && memcmp(clang_leaf.data, "clang-cl", 8) == 0) backend.push(str_lit("--driver-mode=gcc"));
     for (const char* flag : kCcBackendFlags) backend.push(str_from_cstr(flag));
+    // /Gy and /Gw, as clang-cl follows them: the linker folds two equal functions that have sections of their own
+    // (/OPT:ICF), and then their addresses compare equal, which at /Od a program does not expect.
+    if (cc.function_sections) backend.push(str_lit("-ffunction-sections"));
+    if (cc.data_sections) backend.push(str_lit("-fdata-sections"));
     // The instruction sets the compile asks for, which clang-cl's own code generation would use:
     // UBT's -mwaitpkg (WindowsPlatformMisc.cpp's _tpause, whose instruction is not selected
     // without it), and /arch, as the processor clang-cl takes it to mean.

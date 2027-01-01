@@ -1,0 +1,12 @@
+// Which "a += b", "a *= b", "a -= b" and "a <<= b" are valid of operands that are no lvalues or const.
+template <class T> T&& val() noexcept; template <class T, class U, class = decltype(val<T>() += val<U>())> char a(int); template <class T, class U> long long a(...); template <class T, class U> char b(int) requires requires { val<T>() *= val<U>(); }; template <class T, class U> long long b(...); enum E {}; enum class S {}; struct C {};  template <class T, class U, class = decltype(val<T>() -= val<U>())> char c(int); template <class T, class U> long long c(...); template <class T, class U, class = decltype(val<T>() <<= val<U>())> char d(int); template <class T, class U> long long d(...);
+template <class T, class U> int q() { return (sizeof(a<T, U>(0)) == 1) + 2 * (sizeof(b<T, U>(0)) == 1) + 4 * (sizeof(c<T, U>(0)) == 1) + 8 * (sizeof(d<T, U>(0)) == 1); }
+template <class T> int r() { int s = 0; ((s = s * 16 + q<T, int[3]>()), (s = s * 16 + q<T, int*>()), (s = s * 16 + q<T, int()>()), (s = s * 16 + q<T, decltype(nullptr)>()), (s = s * 16 + q<T, void*>()), (s = s * 16 + q<T, S>()), (s = s * 16 + q<T, E>())); return s; }
+int c_a() { return r<bool&&>(); } int c_m() { return r<int>(); } int c_n() { return r<int* const&>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_m());
+    h = h * 31 + static_cast<unsigned>(c_n());
+    return static_cast<int>(h & 0x7fffffff);
+}

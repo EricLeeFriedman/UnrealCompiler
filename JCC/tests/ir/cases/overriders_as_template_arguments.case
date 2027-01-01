@@ -1,0 +1,15 @@
+// A template given '&C::f' where f overrides a function of a second base
+struct Ma { int a = 1; virtual int f() { return a; } }; struct Mb { int b = 2; virtual int h() { return b * 3; } int k() { return b; } }; struct Mc : Ma, Mb { int c = 4; int h() override { return c * 5; } int m() { return c; } }; struct S1 { int x = 3; int g() { return x; } virtual int v() { return x; } }; struct S2 : S1 { int v() override { return 9; } };
+template <int (Mc::*P)()> int viat() { Mc c; return (c.*P)(); } template <int (S2::*P)()> int vias() { S2 c; return (c.*P)(); } template <int Mc::*P> int viad() { Mc c; return c.*P; } template <class T, int (T::*P)()> struct Vt { static int go() { T t; return (t.*P)(); } };
+int c_a() { return viat<&Mc::m>(); } int c_b() { return viat<&Mc::h>(); } int c_c() { return vias<&S2::v>(); } int c_h() { return Vt<Mc, &Mc::h>::go(); } int c_l() { return viat<static_cast<int (Mc::*)()>(&Mb::h)>(); } template <auto P> int viaa() { Mc c; return (c.*P)(); } int c_m() { return viaa<&Mc::h>(); } int c_n() { return viaa<static_cast<int (Mc::*)()>(&Mb::k)>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    h = h * 31 + static_cast<unsigned>(c_l());
+    h = h * 31 + static_cast<unsigned>(c_m());
+    h = h * 31 + static_cast<unsigned>(c_n());
+    return static_cast<int>(h & 0x7fffffff);
+}

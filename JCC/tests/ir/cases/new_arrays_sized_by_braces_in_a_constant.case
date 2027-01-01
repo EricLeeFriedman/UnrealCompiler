@@ -1,0 +1,32 @@
+// "new T[]{...}" in a constant, and arrays sized by lists of a class that takes its base's constructors.
+using size_t = decltype(sizeof 0); template <int N> struct K { static constexpr int v = N; }; struct Pt { int x, y = 5; }; struct Dn { int a = 3; constexpr Dn() {} constexpr Dn(int n) : a(n) {} }; struct Ex { int a = 3; constexpr Ex() {} explicit constexpr Ex(int n) : a(n) {} }; struct Ar { int v[2]; int w; };
+constexpr int a1() { int* p = new int[]{1, 2}; int r = p[1]; delete[] p; return r; } constexpr int a2() { Dn* p = new Dn[]{Dn(16)}; int r = p[0].a; delete[] p; return r; } constexpr int a3() { Dn* p = new Dn[]{16, 4}; int r = p[1].a; delete[] p; return r; } constexpr int a4() { Pt* p = new Pt[]{{15}, {11, 3}}; int r = p[0].y * 10 + p[1].y; delete[] p; return r; }
+constexpr int a5() { Dn* p = new Dn[3]{16, 4}; int r = p[1].a * 10 + p[2].a; delete[] p; return r; } constexpr int a6() { Pt* p = new Pt[](Pt{15}, Pt{11, 3}); int r = p[0].y * 10 + p[1].y; delete[] p; return r; } constexpr int a7() { auto p = new int[][2]{{1, 2}, {3}}; int r = p[1][0] * 10 + p[1][1]; delete[] p; return r; }
+constexpr int a8() { auto p = new Ar[]{1, 2, 3, 4, 5}; int r = p[1].v[1] * 10 + p[0].w; delete[] p; return r; } constexpr int a9() { auto p = new char[]{"abc"}; int r = p[1] + p[3]; delete[] p; return r; } constexpr int a10() { auto p = new Pt[]{1, 2, 3}; int r = p[1].x * 10 + p[1].y; delete[] p; return r; } constexpr int a11() { auto p = new Dn[][2]{{1, 2}, {3}}; int r = p[1][0].a * 10 + p[1][1].a; delete[] p; return r; }
+template <class... T> constexpr int a12(T... t) { auto p = new Dn[]{t...}; int r = p[sizeof...(t) - 1].a; delete[] p; return r; }
+int c_a() { return K<a1()>::v; } int c_b() { return K<a2()>::v; } int c_c() { return K<a3()>::v; } int c_d() { return K<a4()>::v; } int c_e() { return K<a5()>::v; } int c_f() { return K<a6()>::v; } int c_g() { return K<a7()>::v; } int c_h() { return K<a8()>::v; } int c_i() { return K<a9()>::v; } int c_j() { return K<a10()>::v; } int c_k() { return K<a11()>::v; } int c_l() { return K<a12(1, 2, 7)>::v; }
+int c_m() { return a6(); } int c_n() { return a8(); } int c_o() { return a10(); } int c_p() { return a11(); } int c_q() { return a12(4, 5); }
+constexpr int f(int n) { return n + 1; } struct C1 { int z; constexpr C1() : z(8) {} constexpr C1(int n) : z(n) {} }; struct I1 : C1 { using C1::C1; int extra = f(14); }; I1 ia[] = {1, 2, 3}; constexpr int a13() { auto p = new I1[]{1, 2, 3}; int r = p[2].z + p[1].extra; delete[] p; return r; } int c_r() { return sizeof(ia) / sizeof(I1); } int c_s() { return K<a13()>::v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_g());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    h = h * 31 + static_cast<unsigned>(c_i());
+    h = h * 31 + static_cast<unsigned>(c_j());
+    h = h * 31 + static_cast<unsigned>(c_k());
+    h = h * 31 + static_cast<unsigned>(c_l());
+    h = h * 31 + static_cast<unsigned>(c_m());
+    h = h * 31 + static_cast<unsigned>(c_n());
+    h = h * 31 + static_cast<unsigned>(c_o());
+    h = h * 31 + static_cast<unsigned>(c_p());
+    h = h * 31 + static_cast<unsigned>(c_q());
+    h = h * 31 + static_cast<unsigned>(c_r());
+    h = h * 31 + static_cast<unsigned>(c_s());
+    return static_cast<int>(h & 0x7fffffff);
+}

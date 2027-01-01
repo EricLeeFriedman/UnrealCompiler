@@ -1,0 +1,18 @@
+// "Impl{{}}" and "Impl{{}, 2}" in a constexpr constructor: braces for a base's constructor (protobuf's ArenaAlignDefault).
+struct ic { int v = 8; };
+template <class A> struct Impl {
+    A align_val;
+    int more;
+    constexpr explicit Impl(A a, int m = 0) : align_val(a), more(m) {}
+};
+struct Def : Impl<ic> {
+    constexpr Def() : Impl{{}} {}
+};
+struct Two : Impl<ic> {
+    constexpr Two() : Impl{{}, 2} {}
+};
+template <int N> int f() { return N; }
+
+int run() {
+    return f<Def{}.align_val.v>() + f<Two{}.more>();
+}

@@ -9,13 +9,7 @@ L0:
 
 @"?gq@@3PEQA@@HEQ1@" = dso_local global [8 x i8] c"\00\00\00\00\FF\FF\FF\FF", align 4
 
-define internal void @"global.init.1"() {
-L0:
-  store { ptr, i32, i32 } { ptr @"?f@A@@QEAAHH@Z", i32 0, i32 0 }, ptr @"?gp@@3P8A@@EAAHH@ZEQ1@", align 8
-  ret void
-}
-
-@"?gp@@3P8A@@EAAHH@ZEQ1@" = dso_local global [16 x i8] zeroinitializer, align 8
+@"?gp@@3P8A@@EAAHH@ZEQ1@" = dso_local global <{ ptr, [8 x i8] }> <{ ptr @"?f@A@@QEAAHH@Z", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, align 8
 
 @"?gn@@3P8A@@EAAHH@ZEQ1@" = dso_local global { ptr, i32, i32 } { ptr null, i32 0, i32 -1 }, align 8
 
@@ -244,7 +238,6 @@ $"??0V@@QEAA@XZ" = comdat any
 define internal void @"global.init.ordered"() {
 L0:
   call void @"global.init.0"()
-  call void @"global.init.1"()
   ret void
 }
 

@@ -1,0 +1,25 @@
+// A function's address given to a constant call is the one of the parameter's type, of several with the name: free
+// functions, a static member beside a non-static one, and a template's parameter the call's typing says.
+int g(int x) { return x + 1; }
+int g() { return 1; }
+struct X {
+    static int f(int x) { return x; }
+    int f() { return 2; }
+};
+constexpr unsigned st(int (*p)(int)) { return p != nullptr ? 8 : 4; }
+constexpr unsigned two(int a, int (*p)(int)) { return a + 2; }
+template <class C, class F> constexpr auto mfn(F* p) { return p; }
+template <class C, class F> constexpr auto mfn(F C::*p) { return p; }
+template <int B> struct mb {
+    static constexpr int value = B;
+};
+struct D {
+    static constexpr auto pointer() noexcept { return mfn<X, int(int)>(&X::f); }
+};
+template <class T> struct md {
+    static constexpr unsigned modifiers = 1 | st(T::pointer());
+};
+int run() {
+    return mb<st(&g)>::value * 10000 + mb<st(g)>::value * 1000 + mb<st(&X::f)>::value * 100 + mb<two(3, &X::f)>::value * 10 +
+           mb<(md<D>::modifiers & 8) != 0>::value;
+}

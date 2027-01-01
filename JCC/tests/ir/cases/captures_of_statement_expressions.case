@@ -1,0 +1,21 @@
+// Variables that a GNU statement expression declares in the initializer of a capture are those of the function around the lambda.
+struct Log { int n; void add(int k) { n = (n * 7 + k) & 0xFFFFFF; } }; static Log lg;
+struct L { int v; L(int x) : v(x) { lg.add(x); } L(const L& o) : v(o.v + 1) { lg.add(3); } ~L() { lg.add(v + 50); } int get() const { return v; } };
+int c_a() { int v = 2; int t = ([x2 = (({ L x5(v); L(4); }).get())] { return x2; }()); return t; }
+int c_b() { return [](int v) { return [x2 = ({ int x5(v); x5 + 1; })] { return x2; }(); }(3); }
+struct S { int a = [](int v) { return [x2 = ({ L x5(v); L(4); }).get(), y = ({ int z = v; int w = z + 1; w * z; })](auto k) { return x2 + k + y; }(2); }(3); S() {} };
+int c_c() { return S().a; }
+template<class T> int in(T v) { return [x = ({ T a = v; a * 2; }), &r = v] { return x + r; }(); }
+int c_d() { return in(3) * 10 + in('b'); }
+int c_e() { return [x = [y = ({ int q = 4; q; })] { return y; }()] { return x; }(); }
+int c_f() { return lg.n; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    return static_cast<int>(h & 0x7fffffff);
+}

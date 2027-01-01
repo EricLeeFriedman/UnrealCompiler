@@ -1,0 +1,24 @@
+// boost::variant2's "v(in_place_index_t<4>{}, { 'a', 'b', 'c' })": the constructor that forwards a pack cannot take braces,
+// and "idx<I>" of a value parameter expands no pack that another argument could give.
+namespace std {
+template <class E> class initializer_list {
+    const E* _first;
+    const E* _last;
+public:
+    constexpr initializer_list() noexcept : _first(0), _last(0) {}
+    const E* begin() const { return _first; }
+    const E* end() const { return _last; }
+};
+}
+template <int I> struct idx {};
+struct var {
+    template <int I, class U, class... A, class E = int> var(idx<I>, std::initializer_list<U> il, A&&... a) : n(I * 10 + (int)(il.end() - il.begin())) {}
+    template <int I, class... A> var(idx<I>, A&&... a) : n(100 + I) {}
+    int n;
+};
+
+int run() {
+    var v(idx<4>{}, { 'a', 'b', 'c' });
+    var w(idx<2>{}, 7);
+    return v.n * 1000 + w.n;
+}

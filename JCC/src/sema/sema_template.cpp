@@ -4524,6 +4524,10 @@ static bool parameter_of_own_class(Sema* s, u32 tmpl, u32 cls, u32 fn, u32 index
 static bool constructor_guides(Sema* s, u32 tmpl, u32 parent, u32 cls, u32 scope, u32 params, const Expr* args, u32 argc, u32 tok, const TArg* preset, u32 preset_count,
                                bool converting_only, Array<ClassGuide>* out, u32* declared_count) {
     const Parser* p = s->p;
+    // (A template with no definition of its own, "template <class> struct F; template <class R, class... A> struct F<R(A...)> {...};":
+    // the scope found for it is a specialization's, whose constructors say nothing of the template's arguments.)
+    const u32 owner = p->scopes.data[scope].owner;
+    if (owner != 0 && owner != cls && (p->decls.data[owner].flags & kDeclSpecialization)) return true;
     const u32* constructors = p->names.find((u64{scope} << 32) | kNameConstructor);
     for (u32 x = constructors != nullptr ? *constructors : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& d = p->decls.data[x];
@@ -12919,7 +12923,6 @@ static void check_may_be_specialized(Sema* s, u32 decl) {
     // (A deduction guide is a specialization of no template's: its target is its class's name, no declaration.)
     if (d.name == kNameDeductionGuide) return;
     if (!(d.flags & kDeclSpecialization) || (d.reserved & kClassInstantiation) || d.name == 0 || d.tok >= p->toks.count || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
-    if (d.name == kNameDeductionGuide) return;  // (A guide's `target` is the name of its class, no declaration.)
     if ((s->options.warnings.words[2] & kThirdInvalidSpecializationOff) || (parse_warnings_off_at(p, d.tok).words[2] & kThirdInvalidSpecialization)) return;
     const bool function = d.kind == DeclKind::Function && !(d.reserved & kFunctionInstantiation);
     if (d.kind != DeclKind::Class && d.kind != DeclKind::ClassTemplate && d.kind != DeclKind::Var && d.kind != DeclKind::VarTemplate && !function)

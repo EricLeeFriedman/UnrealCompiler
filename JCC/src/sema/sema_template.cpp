@@ -6754,7 +6754,8 @@ static bool certainly_other(Sema* s, QualType x, QualType y, const Deduction& da
 
 // Whether the results of the functions of two templates of one scope, both of types that depend on the templates, are written apart: "ToIter<C, O>"
 // beside "ToRange<C, O>", "enable_if_t<A<T>, int>" beside "enable_if_t<B<T>, int>". Two templates then, [temp.over.link]/4, though their
-// parameters are alike. (The names of namespaces before others are passed over, and "typename".)
+// parameters are alike. (The names of namespaces before others are passed over, and "typename".) False where the two words may name one type:
+// "enable_if_t<A>" and "typename enable_if<A>::type", "unsigned" and "u32", "X" and "X<T>" in the class.
 static bool results_written_apart(Sema* s, u32 a_fn, u32 b_fn, const Deduction& da, const Deduction& db) {
     const Parser* p = s->p;
     const DeclSyntax* x = syntax_or_null(s, a_fn);
@@ -6774,6 +6775,8 @@ static bool results_written_apart(Sema* s, u32 a_fn, u32 b_fn, const Deduction& 
                 after = true;
             } else if (tok_is(s, tok, Tok::LSquare) && tok_is(s, tok + 1, Tok::LSquare)) {
                 tok = skip_attribute(s, tok, end) - 1;
+            } else if ((k == Kw::declspec || k == Kw::attribute) && tok_is(s, tok + 1, Tok::LParen)) {
+                tok = skip_group(s, tok + 1, end) - 1;
             } else if (tok_is(s, tok, Tok::ColonColon) &&
                        (after || (tok_at(s, tok - 1).kind != Tok::Identifier && tok_at(s, tok - 1).kind != Tok::Greater))) {
                 after = false;
@@ -6783,19 +6786,31 @@ static bool results_written_apart(Sema* s, u32 a_fn, u32 b_fn, const Deduction& 
         }
         return tok;
     };
+    const auto apart = [&](u32 a, u32 b) {
+        if (tok_is(s, a, Tok::Less) != tok_is(s, b, Tok::Less)) return false;
+        bool alias[2] = {};
+        for (u32 side = 0; side < 2; ++side) {
+            const u32 tok = side == 0 ? a : b;
+            const u32 named = tok_at(s, tok).kind == Tok::Identifier ? p->tok_ref.data[tok] : 0;
+            if (kw_at(s, tok) != Kw::none || (named != 0 && p->decls.data[named].kind == DeclKind::Typedef)) return false;
+            alias[side] = named != 0 && p->decls.data[named].kind == DeclKind::AliasTemplate;
+        }
+        return alias[0] == alias[1];
+    };
     u32 i = next(x->spec_first, x->spec_end);
     u32 j = next(y->spec_first, y->spec_end);
     for (; i < x->spec_end && j < y->spec_end; i = next(i + 1, x->spec_end), j = next(j + 1, y->spec_end)) {
         const PpToken& one = tok_at(s, i);
         const PpToken& other = tok_at(s, j);
-        if (one.kind != other.kind) return true;
+        if (one.kind != other.kind || kw_at(s, i) != kw_at(s, j)) return apart(i, j);
         if (one.kind != Tok::Identifier || one.ident == other.ident) continue;
         bool same = false;
-        for (u32 k = 0; k < da.count && !same; ++k)
+        for (u32 k = 0; k < da.count && !same; ++k) {
             same = p->decls.data[da.params[k]].name == one.ident && p->decls.data[db.params[k]].name == other.ident;
-        if (!same) return true;
+        }
+        if (!same) return apart(i, j);
     }
-    return (i < x->spec_end) != (j < y->spec_end);
+    return false;  // (one may go on: "X" and "X<T>")
 }
 
 namespace {

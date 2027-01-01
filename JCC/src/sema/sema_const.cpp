@@ -8764,7 +8764,18 @@ static bool construct_base(Eval* e, QualType base_type, u32 mi, u32 base_slot, u
                fail(e, Why::Call);
     }
     for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) {
-        if (argc >= kMostArgs || p->nodes.data[arg].kind == NodeKind::InitList) return fail(e, Why::Call);
+        if (p->nodes.data[arg].kind != NodeKind::InitList) continue;
+        // ("V{{}}", "V({1, 2}, 3)": braces for a parameter take their type from the constructor chosen, as a local's do.)
+        const u32 outer = p->nodes.data[mi].first;
+        const bool braced = p->nodes.data[outer].kind == NodeKind::InitList && p->nodes.data[outer].next == 0 && first != outer;
+        Value made = {};
+        Value part = e->this_value;
+        part.bits += base_slot;
+        made_into(e, part);
+        return (local_object(e, base_type, braced ? outer : mi, &made, depth + 1) && is_record_value(s, made) && move_slots(e, base_type, made, part)) || fail(e, Why::Call);
+    }
+    for (u32 arg = first; arg != 0; arg = p->nodes.data[arg].next) {
+        if (argc >= kMostArgs) return fail(e, Why::Call);
         if (p->nodes.data[arg].kind == NodeKind::Pack) {
             // ("Tup<T...>(Rest...)": each element of the pack.)
             if (!expanded_args(e, arg, args, typed, &argc, kMostArgs, depth, places)) return fail(e, e->why == Why::None ? Why::Call : e->why);

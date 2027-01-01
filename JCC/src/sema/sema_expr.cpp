@@ -856,7 +856,8 @@ bool same_function_in(Sema* s, u32 fn, u32 other, u32 inst, QualType* type) {
                     b = p->decls.data[b].next;
                     continue;
                 }
-                if (ta == 0 || tb == 0 || is_unresolved(s, ta) || is_unresolved(s, tb) || canonical(s, ta) != canonical(s, tb)) return false;
+                // (A parameter's own qualifiers are no part of the function's type: "f(const int a)" defines "f(int a)".)
+                if (ta == 0 || tb == 0 || is_unresolved(s, ta) || is_unresolved(s, tb) || (canonical(s, ta) & ~kQualMask) != (canonical(s, tb) & ~kQualMask)) return false;
                 a = p->decls.data[a].next;
                 b = p->decls.data[b].next;
             }
@@ -10959,6 +10960,17 @@ static u32 closure_arg_rank(Sema* s, const Expr& given, QualType param) {
     const Type pc = canonical_type(s, param);
     QualType wanted = pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef ? canonical(s, pc.a) : canonical(s, param);
     if ((wanted & ~kQualMask) == (canonical(s, given.type) & ~kQualMask)) return 0;
+    // ("int*" for "const int*" is an exact match, and for "void*" or "const void*" a conversion that one to a base is better than.)
+    const Type to = canonical_type(s, wanted);
+    const Type from = canonical_type(s, given.type);
+    if (to.kind == TypeKind::Pointer && from.kind == TypeKind::Pointer) {
+        const QualType to_at = canonical(s, to.a);
+        const QualType from_at = canonical(s, from.a);
+        if ((to_at & ~kQualMask) == (from_at & ~kQualMask)) return 0;
+        const Type pointee = canonical_type(s, to_at);
+        // ("void*" before "const void*".)
+        if (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) return (to_at & kQualConst) && !(from_at & kQualConst) ? 3 : 2;
+    }
     auto scalar = [&](QualType q) {
         const Type x = canonical_type(s, q);
         return (x.kind == TypeKind::Builtin && x.builtin != Builtin::Void) || x.kind == TypeKind::Pointer || x.kind == TypeKind::Enum || x.kind == TypeKind::MemberPointer;
@@ -31700,7 +31712,9 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 types[count++] = e.category == kPrvalue ? bare : type_reference(s, bare, e.category == kXvalue);
                 child(a);
             }
-            if (canonical_type(s, object).kind == TypeKind::Record) {
+            // (A prvalue of the class itself is what is made: no constructor is called.)
+            const bool elided = count == 2 && (canonical(s, types[1]) & ~kQualMask) == types[0];
+            if (canonical_type(s, object).kind == TypeKind::Record && !elided) {
                 // (What "new" makes is not destroyed by the expression.)
                 ++s->ending_ignored;
                 int r = constructing_throws(s, types, count);
@@ -33310,6 +33324,13 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
             if (e.type != 0 && !is_unresolved(s, e.type)) return e.type;
         }
     }
+    // (A variable of a namespace that is no template's is of its declared type wherever it is named, in a template's parameters
+    // too: "rule_id<decltype(r)::id>" of boost::spirit's BOOST_SPIRIT_DEFINE is what partial ordering compares.)
+    if (const Node& n = p->nodes.data[*kept]; env.inst == 0 && n.kind == NodeKind::Name && n.ref != 0 && n.ref != env.of && p->decls.data[n.ref].kind == DeclKind::Var &&
+                                              !(p->decls.data[n.ref].flags & (kDeclTemplated | kDeclLocal)) && p->scopes.data[p->decls.data[n.ref].scope].kind == ScopeKind::Namespace) {
+        const QualType type = decl_type(s, n.ref, 0);
+        if (type != 0 && !is_unresolved(s, type)) return type;
+    }
     if (const u32 binding = p->nodes.data[*kept].kind == NodeKind::Name ? p->nodes.data[*kept].ref : 0;
         (fn == 0 || (head != nullptr && tok < head->decl_end)) && env.of != 0 && binding != 0 && p->decls.data[binding].kind == DeclKind::Binding) {
         // A structured binding, of a lambda in a variable's or a member's initializer, or in a default argument: as in a function, below.
@@ -33523,20 +33544,15 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
     const DeclSyntax* sx = syntax_or_null(s, fn);
     if (sx == nullptr) return 0;
     if (tok >= sx->spec_first && tok < sx->decl_end) {
-        // (Anywhere in the trailing return type: "-> TFuture<decltype(Callable())>".)
+        // (Anywhere in the trailing return type: "-> TFuture<decltype(Callable())>", and
+        // "-> decltype(rm<decltype(*this)>::type::f())": after an arrow outside all parentheses.)
         bool trailing = false;
         i32 parens = 0;
-        for (u32 back = tok; back > sx->spec_first && env.of == fn; --back) {
-            Tok k = tok_at(s, back - 1).kind;
-            if (k == Tok::RParen || k == Tok::RSquare) ++parens;
-            if (k == Tok::LParen || k == Tok::LSquare) {
-                if (parens == 0) break;  // inside the parameters, or something else's parentheses
-                --parens;
-            }
-            if (k == Tok::Arrow && parens == 0) {
-                trailing = true;
-                break;
-            }
+        for (u32 k = sx->spec_first; k < tok && env.of == fn && !trailing; ++k) {
+            Tok kind = tok_at(s, k).kind;
+            if (kind == Tok::LParen || kind == Tok::LSquare) ++parens;
+            if (kind == Tok::RParen || kind == Tok::RSquare) --parens;
+            trailing = kind == Tok::Arrow && parens == 0;
         }
         if (trailing) return trailing_decltype(s, tok, fn, env, *kept, invalid);
         const Node& n = p->nodes.data[*kept];
@@ -38195,6 +38211,7 @@ static bool closure_captures_told(Sema* s, QualType closure, QualType* types, u3
     if (n.last == 0 || found.there.pack_at != 0) return false;
     const u32 end = skip_group(s, n.tok, p->toks.count);
     bool by_default = false;
+    u32 this_at = ~0u;  // where "this" is among the captures the list writes
     for (u32 tok = n.tok + 1; tok + 1 < end; ++tok) {
         const u32 first = tok;
         u32 name = 0;
@@ -38209,7 +38226,11 @@ static bool closure_captures_told(Sema* s, QualType closure, QualType* types, u3
                 if (after != 0 && after < end) tok = after - 1;
             }
         }
-        if (tok_is(s, first, Tok::Star) || kw_at(s, first) == Kw::this_) return false;
+        if (tok_is(s, first, Tok::Star)) return false;  // ("*this": a copy of the object, not told)
+        if (kw_at(s, first) == Kw::this_ && tok == first + 1) {
+            this_at = found.count;
+            continue;
+        }
         if (tok_is(s, first, Tok::Equal) || (tok_is(s, first, Tok::Amp) && name == 0)) {
             by_default = true;
             continue;
@@ -38219,12 +38240,12 @@ static bool closure_captures_told(Sema* s, QualType closure, QualType* types, u3
     if (by_default) {
         // (A default takes "this" too where a member is named: not told where that may be.)
         const u32 body_end = skip_group(s, p->nodes.data[n.last].tok, p->toks.count);
-        for (u32 tok = p->nodes.data[n.last].tok; tok < body_end; ++tok) {
+        for (u32 tok = p->nodes.data[n.last].tok; tok < body_end && this_at == ~0u; ++tok) {
             if (kw_at(s, tok) == Kw::this_) return false;
             const u32 named = p->tok_ref.data[tok];
             if (named != 0 && p->scopes.data[p->decls.data[named].scope].kind == ScopeKind::Class) return false;
         }
-        for (u32 sc = p->decls.data[found.there.env.of].scope, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
+        for (u32 sc = p->decls.data[found.there.env.of].scope, steps = 0; this_at == ~0u && sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
             if (p->scopes.data[sc].kind == ScopeKind::Class) return false;
         }
         if (!closure_copies_under(&found, n.last, 0)) return false;
@@ -38236,8 +38257,13 @@ static bool closure_captures_told(Sema* s, QualType closure, QualType* types, u3
         const QualType declared = decl_type(s, decl, found.there.body_inst != 0 ? found.there.env.inst : 0);
         if (by_default && (has_specifier(s, decl, Kw::constexpr_) || (declared != 0 && (qt_quals(canonical(s, declared)) & kQualConst) != 0))) return false;
     }
-    for (u32 i = 0; i < found.count; ++i) types[i] = found.types[i];
-    *count = found.count;
+    if (found.count + (this_at != ~0u) > cap) return false;
+    u32 out = 0;
+    for (u32 i = 0; i <= found.count; ++i) {
+        if (i == this_at) types[out++] = type_pointer(s, type_builtin(s, Builtin::Void));
+        if (i < found.count) types[out++] = found.types[i];
+    }
+    *count = out;
     return true;
 }
 

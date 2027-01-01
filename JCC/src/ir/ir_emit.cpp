@@ -36230,10 +36230,16 @@ Val closure_call(Emit* e, u32 node, u32 object_node, const TArg* explicit_types,
         if (index >= 0) info = &e->m->lambdas.data[index];
     }
     // (Or one written in a function, called in a variable's initializer, "auto n = mk(mk(1)());":
-    // generated from there now.)
-    if ((info == nullptr || (!info->emitted && !info->generic)) && e->typer.function != 0 && p->decls.data[e->typer.function].kind == DeclKind::Var) {
+    // generated from there now. Or one that nothing else will generate: written in a static
+    // local's initializer that is made when the program starts, "static constinit Fn f{[]{}};".)
+    if ((info == nullptr || (!info->emitted && !info->generic)) &&
+        ((e->typer.function != 0 && p->decls.data[e->typer.function].kind == DeclKind::Var) || e->m->no_deferring)) {
         closure_laid_out_at_site(e, object.type, true);
-        if (e->why != nullptr) return Val{};
+        if (e->why != nullptr) {
+            // (Only tried because nothing else will: why it was wanted is what is said.)
+            if (e->typer.function == 0 || p->decls.data[e->typer.function].kind != DeclKind::Var) e->why = "a call of a closure of a lambda written elsewhere";
+            return Val{};
+        }
         info = nullptr;
         for (u32 i = 0; i < e->m->lambdas.count && info == nullptr; ++i) {
             if (e->m->lambdas.data[i].node == c.a && e->m->lambdas.data[i].inst == c.d && e->m->lambdas.data[i].bind == c.b) info = &e->m->lambdas.data[i];

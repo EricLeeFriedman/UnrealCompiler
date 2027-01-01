@@ -1,0 +1,15 @@
+// "int*" for lambdas taking "const int*" and "const void*": the first is exact (protobuf's SpaceUsed, absl::Overload).
+template <typename... T> struct Overload : T... { using T::operator()...; };
+template <typename... T> Overload(T...) -> Overload<T...>;
+struct Base {};
+struct Derived : Base {};
+
+int run() {
+    int n = 0;
+    Derived d;
+    int factor = 10;
+    const auto g = Overload{[&](const int*) { return factor; }, [](const void*) { return 2; }, [](void*) { return 3; }};
+    const auto h = Overload{[](const Base*) { return 4; }, [](const void*) { return 5; }};
+    char c = 0;
+    return g(&n) * 100 + g(&c) * 10 + h(&d);
+}

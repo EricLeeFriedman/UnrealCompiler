@@ -23,7 +23,9 @@ static u32 member_class_template_specialization(Sema* s, u32 tmpl, u32 parent);
 
 namespace {
 
-const u32 kMaxParams = 64;
+// (128: boost::mp11's append_111_impl has 111, which "mp_append" of more than 11 lists uses, as "mp_copy_if" of that many
+// elements does. What is kept by slot in a u64 looks no further than the first 64.)
+const u32 kMaxParams = 128;
 
 TemplateInfo* info_for(Sema* s, u32 key) {
     bool added = false;
@@ -2621,6 +2623,8 @@ void deduction_begin(Sema* s, Deduction* d, u32 spec) {
     d->from_bound = 0;
     d->ordering = false;
     d->function = s->p->decls.data[spec].kind == DeclKind::FunctionTemplate;
+    d->ambiguous_base = false;
+    d->other_base = 0;
 }
 
 // ---- choosing a definition ------------------------------------------------------------------
@@ -8138,7 +8142,9 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
         }
     }
     if (fn == 0 || p->decls.data[fn].kind != DeclKind::Function) return -1;
-    Deduction d = {};
+    // (Not "= {}": deduction_begin sets every field that is read before it is written, and this is
+    // asked of every template a call names.)
+    Deduction d;  // plain-data-ok: deduction_begin sets it
     deduction_begin(s, &d, tmpl);
     if (d.count == 0 || d.count >= kMaxParams) return -1;
     for (u32 i = 0; i < written_count && i < d.count && i < 64; ++i) {
@@ -12603,7 +12609,7 @@ void check_template_parameters(Sema* s, u32 decl) {
         differs = differs || count != n;
         for (u32 i = 0; i < count && i < n; ++i) {
             differs = differs || p->decls.data[other[i]].kind != p->decls.data[params[i]].kind;
-            if (parameter_has_default(s, other[i])) defaulted |= u64{1} << i;
+            if (i < 64 && parameter_has_default(s, other[i])) defaulted |= u64{1} << i;
         }
     }
     if (differs && d.kind == DeclKind::ClassTemplate) {

@@ -595,13 +595,64 @@ static bool holds_default(const Parser* p, u32 node, u32 depth) {
     return false;
 }
 
+// Whether ending an object of `type` is a call that does not return, "[[noreturn]] ~Fatal()".
+static bool ends_noreturn(Sema* s, QualType type) {
+    const Parser* p = s->p;
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind != TypeKind::Record || c.a == 0 || c.a >= p->decls.count) return false;
+    for (u32 member = p->decls.data[c.a].first_child; member != 0; member = p->decls.data[member].next) {
+        if (p->decls.data[member].kind == DeclKind::Function && p->decls.data[member].name == kNameDestructor && expr_says_noreturn(s, member)) return true;
+    }
+    return false;
+}
+
+// Whether the expression `node` surely goes on after it: each function it calls is known, and none is one that does not return.
+static bool surely_returns(Typer* t, u32 node, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (node == 0) return true;
+    if (depth > 100) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Lambda || n.kind == NodeKind::Sizeof || n.kind == NodeKind::Type) return true;
+    if (n.kind > NodeKind::Type || n.kind == NodeKind::Throw || n.kind == NodeKind::StmtExpr || n.kind == NodeKind::Builtin || n.kind == NodeKind::CoAwait || n.kind == NodeKind::CoYield) return false;
+    if (n.kind == NodeKind::Call) {
+        u32 decl = 0;
+        u32 inst = 0;
+        if (!(s->warnings_only != 0 ? body_chosen(t, node, &decl, &inst) : body_callee(t, node, &decl, &inst)) || decl == 0 || decl >= p->decls.count) return false;
+        const Decl& callee = p->decls.data[decl];
+        if (callee.kind != DeclKind::Function || callee.name == 0 || callee.name >= kNameSpecial || expr_says_noreturn(s, decl)) return false;
+        // (One declared by the name of a function type, "N h;", has what that type says.)
+        if (!tok_is(s, callee.tok + 1, Tok::LParen)) return false;
+        // (The C library's that end the program are known by name, whatever their declarations say.)
+        static constexpr Str kEnding[] = {str_lit("exit"), str_lit("_exit"), str_lit("_Exit"), str_lit("quick_exit"), str_lit("abort"), str_lit("longjmp"), str_lit("_longjmp"), str_lit("terminate")};
+        for (const Str& ending : kEnding) {
+            if (str_eq(ident_text(s, callee.name), ending)) return false;
+        }
+    }
+    if ((n.kind == NodeKind::Call || n.kind == NodeKind::Construct) && s->warnings_only == 0 && ends_noreturn(s, body_expr(t, node).type)) return false;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (!surely_returns(t, child, depth + 1)) return false;
+        if (child == n.last) break;
+    }
+    return true;
+}
+
 bool surely_completes(Typer* t, u32 node, u32 depth, bool calls_return) {
     const Parser* p = t->s->p;
     if (node == 0 || depth > 200) return false;
     const Node& n = p->nodes.data[node];
     switch (n.kind) {
-        case NodeKind::Null: case NodeKind::DeclStmt: case NodeKind::Assign: case NodeKind::Postfix: case NodeKind::RangeFor: return !calls_noreturn(t, node, 0);
-        case NodeKind::Unary: return tok_is(t->s, n.tok, Tok::PlusPlus) || tok_is(t->s, n.tok, Tok::MinusMinus);
+        case NodeKind::DeclStmt:
+            for (u32 x = n.ref; x < n.extra && x < p->decls.count && n.op == 0; ++x) {
+                const Decl& v = p->decls.data[x];
+                if (v.kind == DeclKind::Var && v.parent == n.last && ends_noreturn(t->s, decl_type(t->s, x, t->env.inst))) return false;
+            }
+            return !calls_noreturn(t, node, 0);
+        case NodeKind::Null: case NodeKind::Assign: case NodeKind::Postfix: case NodeKind::RangeFor: return !calls_noreturn(t, node, 0);
+        case NodeKind::Unary:
+            if (tok_is(t->s, n.tok, Tok::PlusPlus) || tok_is(t->s, n.tok, Tok::MinusMinus)) return true;
+            break;
         case NodeKind::Body: return n.op == 0 && surely_completes(t, n.last, depth + 1, calls_return);
         case NodeKind::Compound:
             // Every one of them: one that does not go on leaves the end unreached.
@@ -640,7 +691,8 @@ bool surely_completes(Typer* t, u32 node, u32 depth, bool calls_return) {
                 if (surely_completes(t, part.kind == NodeKind::Handler ? part.last : child, depth + 1, calls_return)) return true;
             }
             return false;
-        case NodeKind::Do: return calls_return && surely_completes(t, n.first, depth + 1, calls_return);
+        case NodeKind::Do:
+            return surely_completes(t, n.first, depth + 1, calls_return) && (calls_return || (surely_returns(t, n.last, 0) && constant_truth(t, n.last, 0) != 1));
         case NodeKind::Return: case NodeKind::Break: case NodeKind::Continue: case NodeKind::Goto: return false;
         case NodeKind::Switch: {
             // (What surely goes on: a "break" that a label jumps to, or a number that no "default" takes.)
@@ -665,8 +717,10 @@ bool surely_completes(Typer* t, u32 node, u32 depth, bool calls_return) {
             const Type type = canonical_type(t->s, value.type);
             return type.kind == TypeKind::Builtin && type.builtin != Builtin::Bool && builtin_is_integer(type.builtin);
         }
-        default: return calls_return && !calls_noreturn(t, node, 0);
+        default: break;
     }
+    if (calls_return) return !calls_noreturn(t, node, 0);
+    return n.kind < NodeKind::Type && surely_returns(t, node, 0);
 }
 
 // Whether the function body at `body` is a coroutine's, which may reach its end.

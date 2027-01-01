@@ -1,0 +1,101 @@
+// An object of a class derived from several lambdas, "struct Ov : T... { using T::operator()...; }": a call of it chooses as among any overloaded functions.
+template<class... T> struct Ov : T... { using T::operator()...; };
+template<class... T> Ov(T...) -> Ov<T...>;
+template<class F, class A> concept Inv = requires(F f, A a) { f(static_cast<A&&>(a)); };
+int a_a() { auto o = Ov{[](auto a){return a;}, []<class T>(T c){return c;}}; return Inv<decltype(o), int>; }
+int a_b() { auto o = Ov{[](auto a){return a;}, [](auto c){return c;}}; return Inv<decltype(o), int>; }
+int a_c() { auto o = Ov{[]<class T>(T a){return a;}, []<class U>(U c){return c;}}; return Inv<decltype(o), int>; }
+int a_d() { auto o = Ov{[](auto a){return a;}, []<class T>(T& c){return c;}}; return Inv<decltype(o), int>; }
+int a_e() { auto o = Ov{[](auto a){return 1;}, []<class T>(T* c){return 2;}}; int x = 0; return o(&x); }
+int a_f() { auto o = Ov{[]<class T>(T a){return 1;}, [](auto* c){return 2;}}; int x = 0; return o(&x); }
+int a_g() { auto o = Ov{[](auto a, auto b){return 1;}, []<class T>(T c, T d){return 2;}}; return o(1, 2); }
+int a_h() { auto o = Ov{[](auto a, auto b){return 1;}, []<class T, class U>(T c, U d){return 2;}}; return Inv<decltype(o), int>; }
+int a_i() { auto o = Ov{[](auto... a){return 1;}, []<class T>(T c){return 2;}}; return o(1); }
+int a_j() { auto o = Ov{[](auto... a){return 1;}, []<class... T>(T... c){return 2;}}; return Inv<decltype(o), int>; }
+struct S1 { int operator()(auto a) { return 1; } }; struct S2 { template<class T> int operator()(T a) { return 2; } };
+int a_k() { return Inv<Ov<S1, S2>, int>; }
+int a_l() { auto o = Ov{[](auto a) -> int {return a;}, []<class T>(T c) -> int {return c;}}; return Inv<decltype(o), int>; }
+int a_m() { auto o = Ov{[](const auto& a) {return 1;}, []<class T>(const T& c) {return 2;}}; return Inv<decltype(o), int>; }
+struct B {}; struct D : B {}; struct DD : D {};
+int b_a() { auto o = Ov{[](int&){return 1;}, [](const int&){return 2;}}; int x = 0; return o(x); }
+int b_b() { auto o = Ov{[](int&){return 1;}, [](const int&){return 2;}}; const int x = 0; return o(x); }
+int b_c() { auto o = Ov{[](int&&){return 1;}, [](const int&){return 2;}}; return o(3); }
+int b_d() { auto o = Ov{[](int){return 1;}, [](long){return 2;}}; short x = 0; return o(x); }
+int b_e() { auto o = Ov{[](const B&){return 1;}, [](const D&){return 2;}}; DD x; return o(x); }
+int b_f() { auto o = Ov{[](B*){return 1;}, [](void*){return 2;}}; DD x; return o(&x); }
+int b_g() { auto o = Ov{[](int) mutable {return 1;}, [](int) {return 2;}}; return o(3); }
+int b_h() { auto o = Ov{[](int) {return 1;}, [](int) mutable {return 2;}}; return o(3); }
+int b_i() { const auto o = Ov{[](int) {return 1;}, [](int) mutable {return 2;}}; return o(3); }
+int b_j() { auto o = Ov{[](bool){return 1;}, [](const void*){return 2;}}; int x = 0; return o(&x); }
+int b_k() { auto o = Ov{[](double){return 1;}, [](auto){return 2;}}; return o(3); }
+int b_l() { auto o = Ov{[](double){return 1;}, []<class T>(T){return 2;}}; return o(3); }
+int b_m() { auto o = Ov{[](int){return 1;}, []<class T>(T){return 2;}}; return o(3); }
+int b_n() { auto o = Ov{[]<class T>(T){return 1;}, [](int){return 2;}}; return o(3); }
+int b_o() { auto o = Ov{[](auto&){return 1;}, [](const auto&){return 2;}}; int x = 0; return o(x); }
+int b_p() { auto o = Ov{[](auto&&){return 1;}, [](const auto&){return 2;}}; int x = 0; return o(x); }
+int b_q() { auto o = Ov{[](auto&&){return 1;}, [](const auto&){return 2;}}; const int x = 0; return o(x); }
+int b_r() { auto o = Ov{[](auto a) requires (sizeof(a) == 4) {return 1;}, [](auto){return 2;}}; return o(3); }
+int b_s() { auto o = Ov{[](auto){return 1;}, [](auto a) requires (sizeof(a) == 4) {return 2;}}; return o(3); }
+template<class T> concept S4 = sizeof(T) == 4; template<class T> concept S4b = S4<T> && __is_integral(T);
+int b_t() { auto o = Ov{[](S4 auto){return 1;}, [](S4b auto){return 2;}, [](auto){return 3;}}; return o(3); }
+int b_v() { auto o = Ov{[](S4 auto){return 1;}, [](S4b auto){return 2;}, [](auto){return 3;}}; return o(3.f) * 10 + o('c'); }
+int b_w() { auto o = Ov{[](int, double){return 1;}, [](double, int){return 2;}, [](int, int){return 3;}}; return o(1, 2); }
+int b_x() { auto o = Ov{[](int, double){return 1;}, [](int, int){return 3;}, [](double, int){return 2;}}; return o(1, 2); }
+int b_y() { auto o = Ov{[](int, ...){return 1;}, [](int, int){return 3;}}; return o(1, 2); }
+int b_z() { auto o = Ov{[](int, int = 1){return 1;}, [](auto...){return 3;}}; return o(1, 2); }
+int b_A() { auto o = Ov{[](unsigned){return 1;}, [](long long){return 2;}, [](int){return 3;}}; return o(1u) * 100 + o(1ll) * 10 + o('c'); }
+int b_B() { auto o = Ov{[](float){return 1;}, [](double){return 2;}}; return o(1.f) * 10 + o(1.); }
+enum E : int { e }; int b_C() { auto o = Ov{[](int){return 1;}, [](unsigned){return 2;}}; return o(e); }
+int b_D() { auto o = Ov{[](const char*){return 1;}, [](bool){return 2;}, [](auto){return 3;}}; return o("x"); }
+int b_E() { auto o = Ov{[](const int*){return 1;}, [](int*){return 2;}}; int x = 0; return o(&x); }
+int b_F() { auto o = Ov{[](int(&)[3]){return 1;}, [](int*){return 2;}}; int x[2] = {}; return o(x); }
+int b_G() { auto o = Ov{[]<int N>(int(&)[N]){return N;}, [](auto&){return 2;}}; int x[7] = {}; return o(x); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(a_a());
+    h = h * 31 + static_cast<unsigned>(a_b());
+    h = h * 31 + static_cast<unsigned>(a_c());
+    h = h * 31 + static_cast<unsigned>(a_d());
+    h = h * 31 + static_cast<unsigned>(a_e());
+    h = h * 31 + static_cast<unsigned>(a_f());
+    h = h * 31 + static_cast<unsigned>(a_g());
+    h = h * 31 + static_cast<unsigned>(a_h());
+    h = h * 31 + static_cast<unsigned>(a_i());
+    h = h * 31 + static_cast<unsigned>(a_j());
+    h = h * 31 + static_cast<unsigned>(a_k());
+    h = h * 31 + static_cast<unsigned>(a_l());
+    h = h * 31 + static_cast<unsigned>(a_m());
+    h = h * 31 + static_cast<unsigned>(b_a());
+    h = h * 31 + static_cast<unsigned>(b_b());
+    h = h * 31 + static_cast<unsigned>(b_c());
+    h = h * 31 + static_cast<unsigned>(b_d());
+    h = h * 31 + static_cast<unsigned>(b_e());
+    h = h * 31 + static_cast<unsigned>(b_f());
+    h = h * 31 + static_cast<unsigned>(b_g());
+    h = h * 31 + static_cast<unsigned>(b_h());
+    h = h * 31 + static_cast<unsigned>(b_i());
+    h = h * 31 + static_cast<unsigned>(b_j());
+    h = h * 31 + static_cast<unsigned>(b_k());
+    h = h * 31 + static_cast<unsigned>(b_l());
+    h = h * 31 + static_cast<unsigned>(b_m());
+    h = h * 31 + static_cast<unsigned>(b_n());
+    h = h * 31 + static_cast<unsigned>(b_o());
+    h = h * 31 + static_cast<unsigned>(b_p());
+    h = h * 31 + static_cast<unsigned>(b_q());
+    h = h * 31 + static_cast<unsigned>(b_r());
+    h = h * 31 + static_cast<unsigned>(b_s());
+    h = h * 31 + static_cast<unsigned>(b_t());
+    h = h * 31 + static_cast<unsigned>(b_v());
+    h = h * 31 + static_cast<unsigned>(b_w());
+    h = h * 31 + static_cast<unsigned>(b_x());
+    h = h * 31 + static_cast<unsigned>(b_y());
+    h = h * 31 + static_cast<unsigned>(b_z());
+    h = h * 31 + static_cast<unsigned>(b_A());
+    h = h * 31 + static_cast<unsigned>(b_B());
+    h = h * 31 + static_cast<unsigned>(b_C());
+    h = h * 31 + static_cast<unsigned>(b_D());
+    h = h * 31 + static_cast<unsigned>(b_E());
+    h = h * 31 + static_cast<unsigned>(b_F());
+    h = h * 31 + static_cast<unsigned>(b_G());
+    return static_cast<int>(h & 0x7fffffff);
+}

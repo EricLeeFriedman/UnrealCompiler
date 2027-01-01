@@ -4420,6 +4420,7 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
     Answer result = Answer::Unknown;
     u32 facts = 0;
     if (!class_facts(s, element.a, element.d, &facts, why, 0)) return Answer::Unknown;
+    if (s->end_let != 0 && (t0 & ~kQualMask) == s->end_let) facts &= ~kClassDeletedDtor;
     if (!(facts & (kClassUserCtor | kClassDefaultCtor)) && member_blocks_default(s, element.a, element.d)) return Answer::No;
     // (Its const members are of classes that make them from nothing, "const std::string s;": as others are then.)
     if ((facts & (kClassUserCtor | kClassDefaultCtor | kClassReferenceOrConst)) == kClassReferenceOrConst) facts &= ~kClassReferenceOrConst;
@@ -9442,7 +9443,11 @@ int class_value_inits(Sema* s, QualType cls) {
     const Type c = type_of(s, t0);
     if (c.kind != TypeKind::Record) return -1;
     if (class_is_abstract(s, t0)) return 0;
-    Answer a = class_value_init(s, t0, c, Trait::IsConstructible, &why, false);
+    // (What ends the object is another matter.)
+    const QualType outer = s->end_let;
+    s->end_let = t0;
+    const Answer a = class_value_init(s, t0, c, Trait::IsConstructible, &why, false);
+    s->end_let = outer;
     return a == Answer::Yes ? 1 : a == Answer::No ? 0 : -1;
 }
 

@@ -13272,7 +13272,7 @@ static Expr list_argument(Typer* t, u32 node, u32 depth) {
         list.list_lists = 0;
         Expr one = type_expr(t, item, depth + 1);
         if (one.is_string && items < 16) strings |= 1u << items;
-        has_set = has_set || (one.type == 0 && !one.is_list && !p->lang_c && !t->in_template);
+        has_set = has_set || ((one.type == 0 || one.address_set != 0) && !one.is_list && !p->lang_c && !t->in_template);
         QualType type = one.type != 0 && !is_unresolved(s, one.type) ? canonical(s, one.type) & ~kQualMask : 0;
         if (recorded == items && recorded < kMaxListElems && type != 0 && !one.is_list && one.bit_width == 0 && p->nodes.data[item].kind != NodeKind::Designator &&
             canonical_type(s, type).builtin != Builtin::Void) {
@@ -27372,7 +27372,11 @@ static void type_chosen_function(Typer* t, u32 node, u32 name, u32 fn, u32 inst,
     // (The name itself is the function chosen, for whoever generates the pointer.)
     const QualType fn_type = expr_decl_type(t->s, fn, inst);
     if (fn_type != 0) keep_type(t, name, lvalue(fn_type));
-    if (type_expr(t, node, 0).type != 0) return;
+    // (Of a static member function beside templates of members that are not, the operator may say the other kind of pointer.)
+    const QualType typed = type_expr(t, node, 0).type;
+    if (typed != 0 && (is_unresolved(t->s, typed) || is_unresolved(t->s, pointer) || canonical_type(t->s, typed).kind != TypeKind::MemberPointer ||
+                       canonical_type(t->s, pointer).kind != TypeKind::Pointer))
+        return;
     // (A pointer to a member, "&C::f": what the operator makes of a name that is not told there.)
     for (u32 x = node; x != 0 && x != name; x = p->nodes.data[x].first) keep_type(t, x, prvalue(pointer));
 }
@@ -28689,21 +28693,22 @@ static int list_assignment_valid(Typer* t, const Expr& left, u32 list, u32 depth
         if (!pair[1].is_list) return -1;
         const bool alone = first != 0 && s->p->nodes.data[first].next == 0 && s->p->nodes.data[first].kind != NodeKind::InitList && s->p->nodes.data[first].kind != NodeKind::Pack;
         OverloadResult weighed = {};
-        if (!declares || class_uses_base_assignment(s, self)) {
-            // (Those a base brings in, beside those the class is given or declares: weighed together, as weighed_list_assignment does.)
-            AssignmentTold told = AssignmentTold::Nothing;
-            const OverloadResult all = assignment_with_implicit(s, pair, false, &told);
-            if (told == AssignmentTold::Refusal && all.kind == Overload::None && all.implicit == kImplicitCopy) return 0;  // (a copy, deleted)
-            if (told == AssignmentTold::All) {
-                if (all.kind == Overload::Chosen && all.implicit != kImplicitNone && !all.deleted_arg) {
-                    // (Of what the list makes, by a constructor that is not deleted. An object of a class alone in it is taken as it is.)
-                    const Expr one = alone ? type_expr(t, first, 0) : Expr{};
-                    const bool as_it_is = one.type != 0 && !is_unresolved(s, one.type) && canonical_type(s, one.type).kind == TypeKind::Record;
-                    return as_it_is || all.value.type == 0 || object_made(t, canonical(s, all.value.type) & ~kQualMask, Form::CopyBraces, first, depth) != 0 ? 1 : 0;
-                }
-                if (all.kind != Overload::Chosen && (all.surely_ambiguous || all.surely_none)) return 0;
-                if (all.kind == Overload::Chosen) weighed = all;
+        // (Those a base brings in, beside those the class is given or declares: weighed together, as weighed_list_assignment does.)
+        AssignmentTold told = AssignmentTold::Nothing;
+        const OverloadResult all = assignment_with_implicit(s, pair, false, &told);
+        if (told == AssignmentTold::Refusal && all.kind == Overload::None && all.implicit == kImplicitCopy) return 0;  // (a copy, deleted)
+        if (told == AssignmentTold::All) {
+            if (all.kind == Overload::Chosen && all.implicit != kImplicitNone && !all.deleted_arg) {
+                // (Of what the list makes, by a constructor that is not deleted. An object of a class alone in it is taken as it is.)
+                const Expr one = alone ? type_expr(t, first, 0) : Expr{};
+                const bool as_it_is = one.type != 0 && !is_unresolved(s, one.type) && canonical_type(s, one.type).kind == TypeKind::Record;
+                return as_it_is || all.value.type == 0 ||
+                               object_made(t, canonical(s, all.value.type) & ~kQualMask, Form::CopyBraces, first, depth) != 0
+                           ? 1
+                           : 0;
             }
+            if (all.kind != Overload::Chosen && (all.surely_ambiguous || all.surely_none)) return 0;
+            if (all.kind == Overload::Chosen) weighed = all;
         }
         const OverloadResult r =
             weighed.kind == Overload::Chosen ? weighed : typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), pair, 2, false);
@@ -33390,6 +33395,11 @@ int noexcept_operand(Sema* s, u32 operand, Env env) {
     if (r != 1 && env.of != 0 && p->decls.data[env.of].kind == DeclKind::Field && p->nodes.data[operand].kind == NodeKind::InitList) {
         // (A member's own initializer in braces, "ConstantRange Use{64, true};": the constructor they choose may throw.)
         r = list_throws(&t, decl_type(s, env.of, env.inst), operand, 0);
+    } else if (r == 0 && env.of != 0 && p->decls.data[env.of].kind == DeclKind::Field && p->decls.data[env.of].init == operand) {
+        // (And what makes the object that the member is, "M m = 3;".)
+        const QualType type = decl_type(s, env.of, env.inst);
+        if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record)
+            r = one_throws(&t, type, operand, type_expr(&t, operand, 0));
     }
     if (env.of != 0 && p->decls.data[env.of].kind == DeclKind::Param && r != 1) {
         // (A default argument, of what the parameter is: that is made from it, and ended.)
@@ -35783,8 +35793,9 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             // as below, the functions now chosen.)
             if (!any_list) return picked_result;
         }
-        if (any_list && !braces && !copy_init && argc == 1 && args[0].is_list && class_is_aggregate(s, self) &&
-            object_made(t, self, Form::Braces, p->nodes.data[list_nodes[0]].first, depth) == 0 && object_made(t, self, Form::Parens, list_nodes[0], depth) == 1) {
+        if (any_list && !braces && !copy_init && argc == 1 && args[0].is_list && class_is_aggregate(s, self) && !class_not_aggregate(s, self) &&
+            object_made(t, self, Form::Braces, p->nodes.data[list_nodes[0]].first, depth) == 0 &&
+            object_made(t, self, Form::Parens, list_nodes[0], depth) == 1) {
             // ("T({4, 5})" is made by the copy or move constructor from "T{4, 5}", unless that cannot be: then "{4, 5}" is the
             // first base's or member's.)
             OverloadResult made = {};

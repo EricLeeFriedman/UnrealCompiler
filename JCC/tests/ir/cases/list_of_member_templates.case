@@ -1,0 +1,22 @@
+// A list in braces that holds the address of a member template beside a static one of the same name.
+struct F1 { int k; F1(int (*f)(int)) : k(f(1) + 10) {} }; int by(F1 f) { return f.k; } int b2(F1 f, int) { return f.k; } struct A { int (*f)(int); int n = 1; }; int ag(A a) { return a.f(1); }
+struct C0 { template <class T> int k(T) const { return 8; } template <class R, class T> static R k(T) { return R(9); } static int k(long) { return 10; } };
+struct C1 { template <class R, class T> static R k(T) { return R(9); } }; struct C2 { template <class T> int k(T) const { return 8; } template <class R, class T> static R k(T) { return R(9); } }; template <class R, class T> static R k1(T) { return R(9); } template <class T> static T k2(T) { return 7; } static int k3(int) { return 1; } static int k3(long) { return 2; }
+int c_a() { return by({&C0::k<int>}); } int c_b() { return by({&C1::k<int>}); } int c_c() { return by({&C2::k<int>}); } int c_d() { return by({&k1<int>}); } int c_e() { return by({k1<int>}); } int c_f() { return by({k2<int>}); } int c_g() { return by({k2}); } int c_h() { return by({&k3}); } int c_i() { return by({k3}); } int c_j() { return b2({k1<int>}, 1); } int c_k() { return ag({&C0::k<int>}); } int c_l() { return ag({k3, 2}); } int c_m() { return ag({k2}); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_g());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    h = h * 31 + static_cast<unsigned>(c_i());
+    h = h * 31 + static_cast<unsigned>(c_j());
+    h = h * 31 + static_cast<unsigned>(c_k());
+    h = h * 31 + static_cast<unsigned>(c_l());
+    h = h * 31 + static_cast<unsigned>(c_m());
+    return static_cast<int>(h & 0x7fffffff);
+}

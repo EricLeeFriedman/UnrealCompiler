@@ -1,0 +1,23 @@
+// An inherited constructor beside one the class has of a std::initializer_list.
+namespace std { template <class E> class initializer_list { const E* b; decltype(sizeof(0)) n; public: constexpr decltype(sizeof(0)) size() const { return n; } }; }
+struct O { int m; explicit O(int x) : m(x) { } O(O&& o) : m(o.m + 2) { } ~O() { } };
+struct B2 { int v; B2(int a) {} B2(O a, int b) { this->v = a.m + b; } B2() { this->v = 5; } };
+struct D0 : B2 { int v = 100; using B2::B2; D0(O a) = delete; D0(std::initializer_list<int> a) { v = 40; } D0() {} };
+struct D1 : B2 { int v = 100; using B2::B2; D1(std::initializer_list<int> a) { v = 40; } D1() {} };
+struct D2 : B2 { int v = 100; using B2::B2; D2(O a) = delete; D2() {} };
+struct D3 { int v = 100; D3(O a, int b) { v = a.m + b; } D3(std::initializer_list<int> a) { v = 40; } D3() {} };
+struct D4 : B2 { int v = 100; using B2::B2; D4(std::initializer_list<int> a) { v = 40; } };
+struct D5 : B2 { int v = 100; using B2::B2; D5(std::initializer_list<int> a) { v = 40; } D5(O a) { v = 20; } };
+template <class T> int by(T t) { return t.v; } template <class T> int cr(const T& t) { return t.v; }
+template <class T> int f() { int r = 0; if constexpr (requires { by<T>({O(5), 7}); }) r = by<T>({O(5), 7}); else r = -1; if constexpr (requires { T{O(5), 7}; }) r = r * 1000 + T{O(5), 7}.v; if constexpr (requires { T({O(5), 7}); }) r = r * 1000 + T({O(5), 7}).v; return r; }
+int c_0() { return f<D0>(); } int c_1() { return f<D1>(); } int c_2() { return f<D2>(); } int c_3() { return f<D3>(); } int c_4() { return f<D4>(); } int c_5() { return f<D5>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    return static_cast<int>(h & 0x7fffffff);
+}

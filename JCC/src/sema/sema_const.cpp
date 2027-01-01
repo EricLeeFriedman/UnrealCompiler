@@ -106,6 +106,15 @@ UC_ASSERT_PLAIN_DATA(Living);
 constexpr u32 kMostLiving = 256;
 constexpr u32 kIntoVariable = ~0u;  // Eval::into
 
+// The index of "i[p]", whose value is taken before p's as it is written first, for whoever asks for it while that subscript is worked out.
+struct IndexFirst {
+    u32 whole;           // the expression that is worked out: the subscript, or "&" of it
+    u32 node;            // the index
+    const Frame* frame;  // and in which call: p may run the same function again
+    Value value;
+};
+UC_ASSERT_PLAIN_DATA(IndexFirst);
+
 struct Cells {
     Value* data;
     u32 count;
@@ -145,6 +154,7 @@ struct Cells {
     u32 zeroed;  // objects being made whose bytes are all zero first, "M()": what is made in them has a value
     Value* written;    // where the last assignment or "++" of a number or a pointer wrote, its left side the node
     u32 written_node;  // `written_node`
+    const IndexFirst* index_first;  // of a subscript written "i[p]" that is being worked out: what i was, or null
 };
 
 // An evaluation whose expression may have to be evaluated another way after it. What it wrote meanwhile stays written, and
@@ -4686,6 +4696,27 @@ static Subscripted subscripted(Eval* e, const Node& n, u32 depth) {
     return {second, n.first};
 }
 
+static bool may_write(const Parser* p, u32 node, u32 depth);
+
+// Before the subscript at `node` (or "&" of one) is worked out: of "(i++)[p + i]", i's value, kept in `first` and found through `e` until the
+// caller puts back what was there. Only where one of the two may change something: else the order does not show. False, having failed, if
+// the index has no value.
+static bool index_written_first(Eval* e, u32 node, IndexFirst* first, u32 depth) {
+    const Parser* p = e->s->p;
+    if (p->nodes.data[node].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[node].op) == Tok::Amp) node = p->nodes.data[node].first;
+    while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    if (n.kind != NodeKind::Subscript) return true;
+    const Subscripted of = subscripted(e, n, depth);
+    if (of.index == 0 || of.index != n.first) return true;
+    if (e->cells->index_first != nullptr && e->cells->index_first->node == of.index && e->cells->index_first->frame == e->frame) return true;
+    if (!eval(e, of.index, &first->value, depth + 1)) return false;
+    first->node = of.index;
+    first->frame = e->frame;
+    e->cells->index_first = first;
+    return true;
+}
+
 static u32 pointed_stride(Eval* e, u32 node, QualType* element, TypeKind* as, bool rows, u32 depth);
 
 // A pointer to objects of a class (or an array of them, which decays to one), as the expression at
@@ -6441,10 +6472,21 @@ static Value* find_place(Eval* e, u32 node, u32 depth) {
     return nullptr;
 }
 
+// The same of a subscript in which something is written: what is first in it is worked out first.
+static Value* place_written_order(Eval* e, u32 node, u32 depth) {
+    IndexFirst first = {};
+    const IndexFirst* outer = e->cells->index_first;
+    if (!index_written_first(e, node, &first, depth)) return nullptr;
+    Value* place = find_place(e, node, depth);
+    e->cells->index_first = outer;
+    return place;
+}
+
 Value* place_of(Eval* e, u32 node, u32 depth) {
     const Why why = e->why;
     const u8 never = e->never;
-    Value* place = find_place(e, node, depth);
+    const bool writes = node != 0 && e->cells != nullptr && e->s->p->nodes.data[node].kind == NodeKind::Subscript && may_write(e->s->p, node, 0);
+    Value* place = writes ? place_written_order(e, node, depth) : find_place(e, node, depth);
     if (e->cells != nullptr && e->cells->for_image && (place == nullptr || is_persistent_slot(e->s, place))) {
         Value* stand = stand_in(e, node, place, depth);
         if (stand != nullptr) {
@@ -19185,6 +19227,8 @@ static bool address_of_pointed(Eval* e, u32 node, Value* out, u32 depth) {
 static bool eval_new(Eval* e, u32 node, Value* out, u32 depth);
 static bool eval_delete(Eval* e, u32 node, Value* out, u32 depth);
 static bool eval_node(Eval* e, u32 node, Value* out, u32 depth);
+static bool writes_in_order(const Eval* e, u32 node);
+static bool eval_written_order(Eval* e, u32 node, Value* out, u32 depth);
 // "*q", "q[1]" and "p->k" of "constexpr const int* q = &t.a[1];", outside any call: with cells for what the pointer points into.
 static bool eval_through_pointer(Eval* e, u32 node, Value* out, u32 depth) {
     Sema* s = e->s;
@@ -19220,6 +19264,28 @@ static bool immediate_operator(Eval* e, u32 node) {
     return operator_function(e->s, node, e->env, &fn, &inst, nullptr) && fn != 0 && is_immediate_function(e->s, fn, inst);
 }
 
+// Whether `node`, a subscript or the address of one, has to be worked out by eval_written_order, and is not being so already.
+static bool writes_in_order(const Eval* e, u32 node) {
+    if (e->cells == nullptr || !may_write(e->s->p, e->s->p->nodes.data[node].kind == NodeKind::Subscript ? node : e->s->p->nodes.data[node].first, 0))
+        return false;
+    const IndexFirst* first = e->cells->index_first;
+    return first == nullptr || first->whole != node || first->frame != e->frame;
+}
+
+// The subscript, or the address of one, at `node`, in which something is written: what is first in it is worked out first.
+static bool eval_written_order(Eval* e, u32 node, Value* out, u32 depth) {
+    IndexFirst first = {};
+    const IndexFirst* outer = e->cells->index_first;
+    if (!index_written_first(e, node, &first, depth)) return false;
+    if (first.node == 0 && outer != nullptr) first = *outer;  // (known already: "&(i++)[p]")
+    first.whole = node;
+    first.frame = e->frame;
+    e->cells->index_first = &first;
+    const bool known = eval_node(e, node, out, depth);
+    e->cells->index_first = outer;
+    return known;
+}
+
 bool eval(Eval* e, u32 node, Value* out, u32 depth) {
     if (e->run_time && node != 0 && immediate_operator(e, node)) {
         e->run_time = false;  // (as eval_call has a consteval function's)
@@ -19229,6 +19295,10 @@ bool eval(Eval* e, u32 node, Value* out, u32 depth) {
     }
     if (e->cells == nullptr) {
         return eval_node(e, node, out, depth) || eval_through_pointer(e, node, out, depth);
+    }
+    if (e->cells->index_first != nullptr && e->cells->index_first->node == node && e->cells->index_first->frame == e->frame) {
+        *out = e->cells->index_first->value;
+        return true;
     }
     Cells* cells = e->cells;
     const u32 living = cells->living_count;
@@ -19437,6 +19507,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             return eval_write(e, n, out, depth);
         }
         case NodeKind::Subscript: {
+            if (writes_in_order(e, node)) return eval_written_order(e, node, out, depth);
             if (n.first != 0 && (s->p->nodes.data[n.first].next == 0 || s->p->nodes.data[s->p->nodes.data[n.first].next].next != 0)) {
                 // "m[i, j]" and "m[]": a call of the object's operator[].
                 e->call_node = node;
@@ -19488,6 +19559,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             }
             // (Not of an object whose class has an operator& of its own: what that gives, below.)
             const bool address = static_cast<Tok>(n.op) == Tok::Amp && !own_address_operator(s, node, e->env);
+            if (address && writes_in_order(e, node)) return eval_written_order(e, node, out, depth);
             if (address) {
                 e->addressed = n.first;
                 while (s->p->nodes.data[e->addressed].kind == NodeKind::Paren && s->p->nodes.data[e->addressed].first != 0) e->addressed = s->p->nodes.data[e->addressed].first;

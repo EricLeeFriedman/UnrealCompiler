@@ -1,0 +1,16 @@
+// '(i++)[g + i]': what is written first is worked out first, in a constant too
+constexpr int g[6] = {1, 2, 3, 4, 5, 6}; struct S { int a, b; }; constexpr S h[4] = {{1, 2}, {3, 4}, {5, 6}, {7, 8}}; constexpr int m[3][3] = {{1, 2, 3}, {4, 5, 6}, {7, 8, 9}}; struct T { int v[4]; }; constexpr T tt = {{5, 6, 7, 8}};
+constexpr int f1() { int i = 0; return (i++)[g + i]; } constexpr int f2() { const int* p = g; return (p++, 1)[p]; } constexpr int f3() { int i = 3; int r = (i--)[g + i] * 10; r += (++i)[g]; return r; } constexpr int f4() { int i = 0; int r = (i++)[h + i].a; r = r * 10 + (--i)[h + 1 + i].b; const S* p = h + 2; return r * 100 + (-1)[p].a * 10 + (1)[p].b; }
+constexpr int f5() { int i = 0; const int* p = &(i++)[g + i]; const S* q = &(i++)[h + i]; return *p * 100 + q->a * 10 + i; } constexpr int f6() { int i = 0; const int& r = (i++)[g + i]; const S& s = (i++)[h + i - 1]; return r * 10 + s.b + i * 100; } constexpr int f7() { int i = 0; int r = 0; for (int k = 0; k < 2; ++k) r = r * 10 + (i++)[m + i - 1][k]; return r + i * 100; }
+constexpr int f8() { int a[4] = {1, 2, 3, 4}; int i = 0; (i++)[a + i] = 9; (i++)[a + i - 2] += 5; ++(i--)[a + i]; return a[0] * 1000 + a[1] * 100 + a[2] * 10 + a[3] + i * 10000; } constexpr int f9() { int i = 0; return (i++)[tt.v] * 10 + (i++)[tt.v] + i * 100; } constexpr int rec(int n) { return n == 0 ? 0 : (n--)[g + rec(n) % 2]; } constexpr int f10() { return rec(1) * 100 + rec(3) * 10 + rec(4); } constexpr int f11() { int i = 1; return i[g + i++]; } constexpr int f12() { int i = 0, j = 0; return ((j++)[g + j])[g + (i++)] * 10 + (i++)[h + i - 1].b + j; } constexpr int f13() { int i = 0; S a[3] = {{1, 2}, {3, 4}, {5, 6}}; (i++)[a + i].b = 7; S c = (i++)[a + i - 1]; return a[1].b * 100 + c.a * 10 + i; }
+int c_a() { return f1(); }
+#define U(n, k) int u_##n() { constexpr int r = k(); return r; } int w_##n() { return k(); }
+U(b, f1) U(c, f2) U(d, f3) U(e, f4) U(f, f5) U(g, f6) U(h, f7) U(i, f8) U(j, f9) U(l, f11) U(m, f12) U(n, f13)
+constexpr int f14() { int i = 0; const int* p = &((i++)[g + i]); const int* q = &(i++, i)[g]; int a[3] = {1, 2, 3}; int* r = &(--i)[a]; *r = 50; return *p * 1000 + *q * 100 + a[1] + i; } constexpr int f15() { int i = 1; return ((i++)[m])[i - 1] * 10 + (i - 1)[(i--)[m]] + (&(i++)[h + i])->b * 1000; } int c_o() { constexpr int r = f14(); return r; } int w_o() { return f14(); } int c_p() { constexpr int r = f15(); return r; } int w_p() { return f15(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_o());
+    h = h * 31 + static_cast<unsigned>(c_p());
+    return static_cast<int>(h & 0x7fffffff);
+}

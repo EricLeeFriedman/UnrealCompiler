@@ -14476,6 +14476,8 @@ static bool stated_call(Typer* t, u32 callee, const Node& target, u32 found) {
     }
     if (target.kind == NodeKind::Member) return stated_concrete(t, target.first, 0);
     return target.kind == NodeKind::Name && found != 0 && target.tok > 1 && tok_is(s, target.tok - 1, Tok::ColonColon) && tok_at(s, target.tok - 2).kind == Tok::Identifier &&
+           // (A base's member named so is called on "this", which is the template's: not judged here.)
+           (p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Namespace || is_static_member(s, found)) &&
            !(p->scopes.data[p->decls.data[found].scope].flags & kScopeTemplated) && !(p->decls.data[found].flags & kDeclTemplated);
 }
 
@@ -35546,6 +35548,80 @@ static void type_written_operand(Typer* t, u32 node, u32 depth) {
     if (node >= s->expr_types.count || s->expr_types.data[node] <= (t->in_template ? 0u : 1u)) type_expr(t, node, 0);
 }
 
+// A number, a pointer or an aggregate that is no template's: what making and using it instantiates nothing. (A template's body
+// instantiates no function, so a check of one must not.)
+static bool plain_type(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    return c.kind != TypeKind::Record || (c.d == 0 && plain_aggregate(s, type));
+}
+
+static bool makes_no_instance(Typer* t, u32 node) {
+    const Expr typed = type_expr(t, node, 1);
+    const Type c = canonical_type(t->s, typed.type);
+    return c.kind != TypeKind::Record || c.d == 0;
+}
+
+// What a check of can find wrong: not a literal or a name by itself.
+static bool says_something(NodeKind kind) {
+    return kind == NodeKind::Assign || kind == NodeKind::Unary || kind == NodeKind::Postfix || kind == NodeKind::Binary || kind == NodeKind::Subscript || kind == NodeKind::Delete || kind == NodeKind::Call ||
+           kind == NodeKind::DeclStmt;
+}
+
+// Whether nothing written under `node`, a statement or expression of a template's body, depends on the template's parameters, as
+// far as that is certain from what is written: literals, objects of stated types and what operators do with them. clang judges
+// such a thing before anything instantiates the template. "No" of anything else: an unqualified call (left to the instance, as
+// clang-cl leaves it), "this", a lambda, a type written, a template's name.
+static bool independent_code(Typer* t, u32 node, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 24) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Number: case NodeKind::Char: case NodeKind::Bool: case NodeKind::String: case NodeKind::Nullptr: return true;
+        case NodeKind::Name: {
+            if (n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Enumerator) {
+                const Decl& d = p->decls.data[n.ref];
+                return !(d.flags & kDeclTemplated) && !(p->scopes.data[d.scope].flags & kScopeTemplated);
+            }
+            return stated_concrete(t, node, 0) && makes_no_instance(t, node);
+        }
+        case NodeKind::Member: return stated_concrete(t, node, 0) && makes_no_instance(t, node);
+        case NodeKind::Paren: case NodeKind::Unary: case NodeKind::Postfix: case NodeKind::Binary: case NodeKind::Assign: case NodeKind::Conditional: case NodeKind::Comma:
+        case NodeKind::Subscript: case NodeKind::InitList: case NodeKind::Delete: {
+            if (n.first == 0) return false;
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (!independent_code(t, child, depth + 1)) return false;
+            }
+            return true;
+        }
+        case NodeKind::DeclStmt: {
+            if (n.op == 1 || n.extra <= n.ref) return false;
+            for (u32 d = n.ref; d < n.extra && d < p->decls.count; ++d) {
+                const Decl& made = p->decls.data[d];
+                if (made.kind != DeclKind::Var || made.parent != n.last) return false;
+                if (has_specifier(s, d, Kw::auto_) || !depends_on_nothing(s, decl_type_written(s, d), 0) || !stated_type_is_concrete(s, decl_type_written(s, d), 0) || !plain_type(s, decl_type_written(s, d)) || (made.init != 0 && !independent_code(t, made.init, depth + 1))) return false;
+            }
+            return true;
+        }
+        case NodeKind::ParenInit: {
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (!independent_code(t, child, depth + 1)) return false;
+            }
+            return true;
+        }
+        case NodeKind::Call: {
+            // (Through a pointer that is a variable, "gp()": what else is called is judged where the call is.)
+            const Node& callee = p->nodes.data[n.first];
+            if (callee.kind != NodeKind::Name || callee.ref == 0 || !stated_concrete(t, n.first, 0)) return false;
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (!independent_code(t, child, depth + 1)) return false;
+            }
+            return true;
+        }
+        default: return false;
+    }
+}
+
 static Str annotate_expression(void* context, u32 node, u32 function, const u32* lambdas, u32 lambda_count, Arena* scratch) {
     Annotation* a = static_cast<Annotation*>(context);
     // (What an operand that is not evaluated calls is not used by that: "noexcept(f(std::declval<T>()))".)
@@ -35557,11 +35633,13 @@ static Str annotate_expression(void* context, u32 node, u32 function, const u32*
     annotation_begin(a, function);
     // (A friend function defined in a class template is one too.)
     const Decl& own = a->s->p->decls.data[function];
+    const bool templated_before = a->typer.in_template;
     bool pattern = a->typer.in_template || (a->inst == 0 && (own.flags & kDeclFriend) && own.parent != 0 && scope_is_templated(a->s->p, a->s->p->decls.data[own.parent].own_scope));
     for (u32 i = 0; i < lambda_count && !pattern; ++i) pattern = lambda_generic(a->s, lambdas[i], 0) != 0;
     a->s->in_pattern += pattern ? 1 : 0;
     Str word = annotate_expression_word(context, node, function, lambdas, lambda_count, scratch);
     a->s->in_pattern -= pattern ? 1 : 0;
+    a->typer.in_template = templated_before;
     a->s->returns_asked -= operand;
     a->s->report_muted -= a->undecided;
     if ((node & kBodyCondition) || a->s->p->nodes.data[node].kind != NodeKind::New) return word;
@@ -35617,6 +35695,9 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
     a->typer.lambda_count = a->around_count;
     for (u32 i = 0; i < a->around_count; ++i) a->typer.lambdas[i] = a->around[i];
     for (u32 i = 0; i < lambda_count && a->typer.lambda_count < kMaxLambdaDepth; ++i) a->typer.lambdas[a->typer.lambda_count++] = lambdas[i];
+    // ("gs = 1;" in a template: checked as outside one. annotate_expression puts the typer back.)
+    const u32 root = node & ~kBodyCondition;
+    if (a->typer.in_template && s->returns_asked == 0 && a->typer.lambda_count == 0 && says_something(s->p->nodes.data[root].kind) && independent_code(&a->typer, root, 0)) a->typer.in_template = false;
     if (node & kBodyCondition) {
         report_ambiguous_condition(&a->typer, node & ~kBodyCondition);
         return Str{};

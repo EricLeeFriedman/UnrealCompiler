@@ -1,0 +1,9 @@
+// "decltype(*opt){}()" where that is "X&&": a temporary X in a constant too (boost::hana's map lookup).
+template <int V> struct IC { constexpr int operator()() const { return V; } };
+struct Opt { IC<3> v; constexpr IC<3>&& operator*() && { return static_cast<IC<3>&&>(v); } };
+template <int N> int f() { return N + 1; }
+int run() {
+    constexpr int index = decltype(*Opt{}){}();
+    static_assert(index == 3, "index");
+    return f<index>() * 100 + IC<index>{}();
+}

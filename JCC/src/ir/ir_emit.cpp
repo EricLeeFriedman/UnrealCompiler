@@ -36985,8 +36985,16 @@ static void order_members(Emit* e, const RecordLayout& layout, Str self, Str oth
                     const auto decide = [&](Tok op, Str x, Str y, u32 to) {
                         QualType by_parts = 0;
                         Str holds = class_compares(e, op, field_type, x, y, &by_parts, op);
-                        if (by_parts != 0) fail(e, "a defaulted operator<=> of a member with no operator<=> chosen");
                         if (e->why != nullptr) return;
+                        if (by_parts != 0) {
+                            // (The "==" a base's defaulted "<=>" gives, which that base's own "<=>" does not hide: by that base's members.)
+                            const u32 differ = e->labels++;
+                            compare_given(e, field_type, by_parts, x, y, differ);
+                            if (e->why != nullptr) return;
+                            branch(e, to);
+                            begin_block(e, differ);
+                            return;
+                        }
                         const u32 next = e->labels++;
                         branch_if(e, holds, to, next);
                         begin_block(e, next);

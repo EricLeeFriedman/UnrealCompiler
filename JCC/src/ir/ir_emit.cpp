@@ -22279,6 +22279,10 @@ void closure_into(Emit* e, u32 init, Str address, QualType type, bool part) {
         const Node& in = p->nodes.data[init];
         if ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit || in.kind == NodeKind::MemInit) && in.first == in.last) init = in.first;
     }
+    // ("F{f}" of a base: the braces in the initializer.)
+    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first != 0 && p->nodes.data[init].first == p->nodes.data[init].last) {
+        init = p->nodes.data[init].first;
+    }
     if ((init == 0 || (p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first == 0)) && lambda_captures_nothing(s, canonical_type(s, type).a)) {
         return;  // ("M m{{}, 3};" with "decltype([] { ... }) l;" first: made by default, it has no bytes to set)
     }
@@ -33843,7 +33847,11 @@ void member_initializers(Emit* e, u32 fn) {
             u32 pack_before = of_pack ? body_pack_begin(&e->typer, each, element) : 0;
             if (init != 0 && p->nodes.data[init].first != 0) {
                 if (empty) {
-                    expr(e, p->nodes.data[init].first);
+                    // (The closure given, which holds nothing: evaluated, from inside the braces of "F{f}".)
+                    u32 given = p->nodes.data[init].first;
+                    const Node& braces = p->nodes.data[given];
+                    if (braces.kind == NodeKind::InitList && braces.first != 0 && braces.first == braces.last) given = braces.first;
+                    expr(e, given);
                 } else {
                     closure_into(e, init, offset_address(e, self, base.offset), base.inst, true);
                 }

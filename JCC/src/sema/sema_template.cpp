@@ -4694,8 +4694,9 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
     u32 guide_params = defined != 0 && p->decls.data[defined].kind == DeclKind::ClassTemplate ? defined : tmpl;
     if (defined != 0 && p->decls.data[defined].kind == DeclKind::ClassTemplate) defined = p->decls.data[defined].target;
     u32 scope = p->decls.data[defined != 0 ? defined : cls].own_scope;
-    if (scope == 0) return 0;
-    const u32* constructors = p->names.find((u64{scope} << 32) | kNameConstructor);
+    // (A template declared and never defined, "template <class> class delegate;" with specializations, has the written guides alone.)
+    if (scope == 0 && (names != nullptr || !has_written_guide(s, tmpl, guides_before))) return 0;
+    const u32* constructors = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
     if (names != nullptr && constructors != nullptr && *constructors != 0) return 0;
     // (A member template's guides are beside it in its class, read with the arguments of the instance it is taken from.)
     u32 steps = 0;
@@ -4712,9 +4713,9 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
         if (known) {
             // (Where a constructor's guide is not known, the written ones that take the arguments decide.)
             const u32 written = guides.count;
-            known = constructor_guides(s, tmpl, parent, cls, scope, guide_params, args, argc, tok, preset, preset_count, converting_only, &guides, &steps);
+            known = scope == 0 || constructor_guides(s, tmpl, parent, cls, scope, guide_params, args, argc, tok, preset, preset_count, converting_only, &guides, &steps);
             // ("S s = x;" where only an explicit constructor takes x, which is then said of it.)
-            if (known && guides.count == 0 && converting_only && taken_by == nullptr) known = constructor_guides(s, tmpl, parent, cls, scope, guide_params, args, argc, tok, preset, preset_count, false, &guides, &steps);
+            if (known && scope != 0 && guides.count == 0 && converting_only && taken_by == nullptr) known = constructor_guides(s, tmpl, parent, cls, scope, guide_params, args, argc, tok, preset, preset_count, false, &guides, &steps);
             if (!known && written != 0) {
                 guides.truncate(written);
                 known = true;

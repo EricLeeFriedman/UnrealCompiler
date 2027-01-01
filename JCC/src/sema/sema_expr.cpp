@@ -10076,13 +10076,47 @@ QualType decayed(Sema* s, const Expr& e);
 // known, the name right after the operator (not a destructor's, "p->T::~T()").
 static bool checked_here(Typer* t);
 
+// Whether `type`, the declared type of something named in a template's body, is the same in every instance: nothing of it
+// depends on a parameter. "No" where that is not certain.
+static bool stated_type_is_concrete(Sema* s, QualType type, u32 depth) {
+    if (depth > 16 || type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Builtin) return true;
+    if (c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef || c.kind == TypeKind::Array) return stated_type_is_concrete(s, c.a, depth + 1);
+    if (c.kind != TypeKind::Record || c.a == 0) return false;
+    const Decl& cls = s->p->decls.data[c.a];
+    // ("Tm<int>", whose arguments name no parameter.)
+    if (c.d != 0) return !(s->insts.data[c.d].flags & (kInstDependent | kInstRaw)) && !(s->p->scopes.data[cls.scope].flags & kScopeTemplated) && class_defined(s, c.a, c.d);
+    return !(cls.flags & (kDeclTemplated | kDeclSpecialization)) && !(s->p->scopes.data[cls.scope].flags & kScopeTemplated) && !decl_is_dependent(s, c.a) && class_defined(s, c.a, 0);
+}
+
+// Whether the expression at `node`, in a template's body, names an object whose type is written and the same in every instance:
+// a variable, a parameter or a member of one. clang says what is wrong with such a one before anything instantiates the
+// template, from C++20 on (and MSVC not before: nothing of this in an earlier language).
+static bool stated_concrete(Typer* t, u32 node, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 8 || !t->in_template || t->judging || s->unevaluated != 0 || p->lang_c || pp_before_cxx20(p->pp->options)) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Paren) return stated_concrete(t, n.first, depth + 1);
+    if (n.kind == NodeKind::Member) {
+        if (!stated_concrete(t, n.first, depth + 1)) return false;
+    } else {
+        if (n.kind != NodeKind::Name || n.ref == 0) return false;
+        const Decl& d = p->decls.data[n.ref];
+        if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param && d.kind != DeclKind::Field) || (d.flags & kDeclPack) || has_specifier(s, n.ref, Kw::auto_)) return false;
+    }
+    const Expr typed = type_expr(t, node, depth + 1);
+    return typed.type != 0 && stated_type_is_concrete(s, typed.type, 0);
+}
+
 static void report_member_of_non_class(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     // (Nor in a generic lambda: its body is read for a call's types, where "if constexpr (requires { x.m; })" asks.)
     for (u32 i = s->lambdas_of_call; i < t->lambda_count; ++i) {
         if (lambda_generic(s, t->lambdas[i], 0) != 0) return;
     }
-    if (!checked_here(t) || n.tok == 0 || tok_at(s, n.tok).kind != Tok::Identifier ||
+    if ((!checked_here(t) && !stated_concrete(t, n.first, 0)) || n.tok == 0 || tok_at(s, n.tok).kind != Tok::Identifier ||
         !(tok_is(s, n.tok - 1, Tok::Period) || tok_is(s, n.tok - 1, Tok::Arrow))) {
         return;
     }
@@ -10190,7 +10224,7 @@ static bool member_decl_of(Typer* t, const Node& n, u32* decl, u32* inst, u32* q
         // (In an instance of a template: where the class is known whole, not a placeholder of arguments not known.)
         bool in_instance = t->body_inst != 0 && !(s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)) &&
                            (cls.inst == 0 || !(s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)));
-        if (plain_name && !using_enum && (!t->in_template || concrete) && !t->judging && (t->body_inst == 0 || (in_instance && (class_defined(s, cls.decl, cls.inst) || (cls.inst == 0 && never_defined_class(s, type_record(s, cls.decl, 0)) && !(t->cls != 0 && written_before(s, s->p->decls.data[t->cls].tok, str_lit("dllimport"), true)))) && (t->pack_at != 0 || !in_pack_expansion(s, n.tok)))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !(s->p->lang_c && may_have_unnamed_member(s, cls.decl))) {
+        if (plain_name && !using_enum && (!t->in_template || concrete || stated_concrete(t, n.first, 0)) && !t->judging && (t->body_inst == 0 || (in_instance && (class_defined(s, cls.decl, cls.inst) || (cls.inst == 0 && never_defined_class(s, type_record(s, cls.decl, 0)) && !(t->cls != 0 && written_before(s, s->p->decls.data[t->cls].tok, str_lit("dllimport"), true)))) && (t->pack_at != 0 || !in_pack_expansion(s, n.tok)))) && (s->unevaluated == 0 || (t->names_checked && s->unevaluated == 1)) && !(s->p->lang_c && may_have_unnamed_member(s, cls.decl))) {
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
             note_looked_in(s, n.tok, cls.decl);
         }
@@ -10270,7 +10304,7 @@ static void report_range_element(Typer* t, u32 node);
 // "n->m" of a number, or of an object of a class with no "operator->", where the member was not found through it.
 static void report_arrow_on_object(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
-    if (n.op != static_cast<u16>(Tok::Arrow) || n.first == 0 || !checked_here(t) || s->p->lang_c) return;
+    if (n.op != static_cast<u16>(Tok::Arrow) || n.first == 0 || (!checked_here(t) && !stated_concrete(t, n.first, 0)) || s->p->lang_c) return;
     if (t->body_inst != 0 && tok_is(s, n.tok - 1, Tok::Tilde)) return;  // ("x->~T()" of a T that is no class)
     const Expr object = type_expr(t, n.first, depth + 1);
     if (object.type == 0 || is_unresolved(s, object.type)) return;

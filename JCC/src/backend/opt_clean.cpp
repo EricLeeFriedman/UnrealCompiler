@@ -424,7 +424,9 @@ bool only_makes_numbers(const Clean* c, u32 side, u32* count) {
         if (!compared && (!cheap || (type.kind != TY_PTR && (type.kind != TY_INT || type.count > 64)))) return false;
         if (is_cast && (c->o->m->types.data[inst.b].kind != TY_INT || c->o->m->types.data[inst.b].count > 64)) return false;
         if (!(used >> (i - block.first_inst) & 1)) continue;
-        if (++*count > MOST_EITHER_WAY) return false;
+        // (The lower part of a number is in the register of the number.)
+        if (inst.op != OP_TRUNC || inst.type == T_I1) ++*count;
+        if (*count > MOST_EITHER_WAY) return false;
         use(inst.a);
         if (inst.op == OP_SELECT) use(v.extra[inst.b]), use(v.extra[inst.b + 1]);
         else if (!is_cast) use(inst.b);

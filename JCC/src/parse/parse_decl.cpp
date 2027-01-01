@@ -2332,6 +2332,8 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         // vt<int>;", are noted as a function is.)
         // ("template int A<int>::m = 1;": an instantiation defines nothing of its own.)
         if (!d->is_function && (at(p, Tok::Equal) || at(p, Tok::LBrace))) fail(p, "a variable cannot be defined in an explicit instantiation");  // (and read on)
+        // ("template void operator+;")
+        if (!d->is_function && d->name >= kNameOperatorTok) fail(p, "an explicit instantiation of an operator declares a function");  // (and read on)
         // ("template constexpr int f(int);", "template inline void g();": what is instantiated says neither.)
         for (u32 tok = ds->first_tok; d->is_function && tok < d->name_tok && tok < p->toks.count; ++tok) {
             const Kw word = kw_of(p->toks.data[tok]);
@@ -3080,6 +3082,10 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
     ++p->template_depth;
     bool ok = true;
     bool had_requires = at_kw(p, Kw::requires_);
+    // ("template<int> struct {};": a class template has a name.)
+    if ((at_kw(p, Kw::class_) || at_kw(p, Kw::struct_) || at_kw(p, Kw::union_)) && peek(p).kind == Tok::LBrace && p->tentative == 0) {
+        fail(p, "a class template cannot be declared with no name");  // (and read on)
+    }
     if (at_kw(p, Kw::static_assert_) && p->tentative == 0) ok = fail(p, "a static_assert declaration cannot be a template");
     if (at_kw(p, Kw::requires_)) {
         // What the clause declares (a requires-expression's parameters) follows the template's

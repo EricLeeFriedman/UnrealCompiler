@@ -474,6 +474,208 @@ Operand fold_distance(Folder* f, const Inst* x, const Inst* y) {
     return 0;
 }
 
+// Only these bits of the first operand matter. True when a number made with less work, which has the same, took its place.
+bool keep_wanted(Folder* f, TypeId t, u64 wanted) {
+    const Operand less = only_for(f, f->inst->a, t, wanted);
+    if (less == f->inst->a) return false;
+    f->inst->a = less;
+    f->inst->flags = 0;
+    return true;
+}
+
+// "all & ~some" is "all ^ some" when `all` has every bit that `some` has.
+Operand fold_and_not(Folder* f, TypeId t, u32 bits) {
+    Module* m = f->m;
+    Inst* inst = f->inst;
+    i64 b = 0;
+    for (u32 swap = 0; swap < 2; swap++) {
+        const Operand all = swap ? inst->b : inst->a;
+        const Inst* opposite = made_by(f, swap ? inst->a : inst->b);
+        if (!opposite || opposite->op != OP_XOR || !int_value(m, opposite->b, t, &b) || b != (bits == 1 ? 1 : -1)) continue;
+        const Inst *wide = made_by(f, all), *some = made_by(f, opposite->a);
+        const auto has = [&](Operand o) { return is_value(o) && (o == all || (wide && wide->op == OP_OR && (wide->a == o || wide->b == o))); };
+        if (!has(opposite->a) && (!some || some->op != OP_AND || (!has(some->a) && !has(some->b)))) continue;
+        *inst = make_inst(OP_XOR, t, all, opposite->a);
+        return 0;
+    }
+    return 0;
+}
+
+// One value less another.
+Operand fold_difference(Folder* f, TypeId t, u32 bits) {
+    Module* m = f->m;
+    Inst* inst = f->inst;
+    i64 b = 0;
+    const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
+    if (x && y && x->op == OP_PTRTOINT && y->op == OP_PTRTOINT && t == T_I64) return fold_distance(f, x, y);
+    if (x && x->op == OP_ADD && (x->a == inst->b || x->b == inst->b)) return x->a == inst->b ? x->b : x->a;
+    if (y && y->op == OP_SUB && y->a == inst->a) return y->b;
+    // The distance of a number from itself with a constant added, as `Num - (Num - 1)` when the last element of an array goes.
+    const bool wider = x && y && x->op == OP_SEXT && y->op == OP_SEXT && x->b == y->b;
+    const auto without_added = [&](Operand o, i64* added) {
+        const Inst* sum = made_by(f, o);
+        if (!sum || sum->op != OP_ADD || (wider && !(sum->flags & F_NSW)) || !int_value(m, sum->b, sum->type, added)) return o;
+        return sum->a;
+    };
+    i64 more = 0, less = 0;
+    if (without_added(wider ? x->a : inst->a, &more) == without_added(wider ? y->a : inst->b, &less)) {
+        return int_operand(m, t, extend(static_cast<u64>(more) - static_cast<u64>(less), bits));
+    }
+    // (Without some of its bits.)
+    if (y && y->op == OP_AND && y->a == inst->a && int_value(m, y->b, t, &b)) *inst = make_inst(OP_AND, t, inst->a, int_operand(m, t, extend(~static_cast<u64>(b), bits)));
+    return 0;
+}
+
+// An operation whose second operand is no constant.
+Operand fold_two_values(Folder* f, TypeId t, u32 bits) {
+    Module* m = f->m;
+    Inst* inst = f->inst;
+    if (inst->op == OP_AND) return fold_and_not(f, t, bits);
+    if (inst->op == OP_SUB) return fold_difference(f, t, bits);
+    // Two parts of one number put together again.
+    const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
+    i64 a = 0, b = 0;
+    if (inst->op == OP_ADD) {
+        if (x && x->op == OP_SUB && x->b == inst->b) return x->a;
+        return y && y->op == OP_SUB && y->b == inst->a ? y->a : 0;
+    }
+    if (inst->op != OP_OR || !y || y->op != OP_AND || !int_value(m, y->b, t, &b)) return 0;
+    if (y->a == inst->a) return inst->a;
+    if (x && x->op == OP_AND && x->a == y->a && int_value(m, x->b, t, &a)) *inst = make_inst(OP_AND, t, x->a, int_operand(m, t, a | b));
+    return 0;
+}
+
+// A shift by the constant `b`.
+Operand fold_shift(Folder* f, TypeId t, u32 bits, i64 b) {
+    Module* m = f->m;
+    Inst* inst = f->inst;
+    const Inst* x = made_by(f, inst->a);
+    i64 inner = 0;
+    if (b == 0) return inst->a;
+    if (!x || b < 0 || b >= static_cast<i64>(bits)) return 0;
+    // (What was multiplied and lost nothing is divided again.)
+    if (inst->op == OP_ASHR && x->op == OP_SHL && x->b == inst->b && ((x->flags & F_NSW) || sign_bits(f, x->a, t) > static_cast<u32>(b))) return x->a;
+    // (No sign to move in.)
+    if (inst->op == OP_ASHR && !(bits_of(f, inst->a, t, 0) & ~(mask_of(bits) >> 1))) inst->op = OP_LSHR;
+    if (inst->op != OP_ASHR && keep_wanted(f, t, inst->op == OP_SHL ? mask_of(bits) >> b : (mask_of(bits) << b) & mask_of(bits))) return 0;
+    // Out and back again: the low or the high bits alone.
+    if (inst->op == OP_LSHR && x->op == OP_SHL && x->b == inst->b) {
+        *inst = make_inst(OP_AND, t, x->a, int_operand(m, t, static_cast<i64>(mask_of(bits) >> b)));
+    } else if (inst->op == OP_SHL && x->op == OP_LSHR && x->b == inst->b) {
+        *inst = make_inst(OP_AND, t, x->a, int_operand(m, t, static_cast<i64>(mask_of(bits) << b)));
+    } else if (const Inst* y = inst->op == OP_SHL && x->op == OP_AND && int_value(m, x->b, t, &inner) ? made_by(f, x->a) : nullptr; y && y->op == OP_LSHR && y->b == inst->b) {
+        // (A bit-field that is copied to the same place in another number.)
+        *inst = make_inst(OP_AND, t, y->a, int_operand(m, t, extend(static_cast<u64>(inner) << b, bits)));
+    } else if (inst->op == OP_LSHR && x->op == OP_SHL && int_value(m, x->b, t, &inner) && inner > 0 && inner < static_cast<i64>(bits) &&
+               bits_of(f, x->a, t, 0) >> (static_cast<i64>(bits) - inner) == 0) {
+        // (Nothing was shifted out.)
+        *inst = make_inst(inner > b ? OP_SHL : OP_LSHR, t, x->a, op_imm(inner > b ? inner - b : b - inner));
+    } else if (x && x->op == inst->op && int_value(m, x->b, t, &inner) && inner >= 0 && b >= 0 && inner + b < static_cast<i64>(bits)) {
+        inst->a = x->a;
+        inst->b = int_operand(m, t, inner + b);
+        inst->flags = 0;
+    }
+    return 0;
+}
+
+// An operation whose second operand is the constant `b`.
+Operand fold_by_constant(Folder* f, TypeId t, u32 bits, i64 b) {
+    Module* m = f->m;
+    Inst* inst = f->inst;
+    i64 ones = bits == 1 ? 1 : -1;
+    const Inst* x = made_by(f, inst->a);
+    i64 inner = 0;
+    switch (inst->op) {
+        case OP_ADD: case OP_SUB:
+            if (b == 0) return inst->a;
+            if (inst->op == OP_SUB) {
+                inst->op = OP_ADD;
+                const i64 added = extend(u64{0} - static_cast<u64>(b), bits);
+                inst->flags = added != b ? static_cast<u16>(inst->flags & F_NSW) : u16{0};  // (the least number is its own negative)
+                b = added;
+                inst->b = int_operand(m, t, b);
+            }
+            if (x && x->op == OP_ADD && int_value(m, x->b, t, &inner)) {
+                const i64 both = extend(static_cast<u64>(b) + static_cast<u64>(inner), bits);
+                if (both == 0) return x->a;
+                // (Two steps the same way that stay inside are one that does.)
+                const bool inside = (inst->flags & x->flags & F_NSW) && (b < 0) == (inner < 0) && (b < 0) == (both < 0);
+                b = both;
+                inst->a = x->a;
+                inst->b = int_operand(m, t, b);
+                inst->flags = inside ? F_NSW : 0;
+            }
+            return 0;
+        case OP_MUL:
+            if (b == 0) return op_imm(0);
+            if (b == 1) return inst->a;
+            if (b > 0 && is_pow2(static_cast<u64>(b))) {
+                inst->op = OP_SHL;
+                inst->flags = static_cast<u16>(inst->flags & F_NUW);
+                inst->b = op_imm(std::countr_zero(static_cast<u64>(b)));
+            }
+            return 0;
+        case OP_AND:
+            if (b == 0) return op_imm(0);
+            if (b == ones) return inst->a;
+            if (x && x->op == OP_AND && int_value(m, x->b, t, &inner)) {
+                inst->a = x->a;
+                inst->b = int_operand(m, t, b & inner);
+                if ((b & inner) == 0) return op_imm(0);
+            } else if (x) {
+                const u64 has = bits_of(f, inst->a, t, 0);
+                if ((has & static_cast<u64>(b)) == 0) return op_imm(0);
+                if ((has & ~static_cast<u64>(b)) == 0) return inst->a;
+                keep_wanted(f, t, static_cast<u64>(b) & mask_of(bits));
+            }
+            return 0;
+        case OP_OR:
+            if (b == 0) return inst->a;
+            if (b == ones) return int_operand(m, t, ones);
+            if (x && x->op == OP_OR && int_value(m, x->b, t, &inner)) {
+                inst->a = x->a;
+                inst->b = int_operand(m, t, b | inner);
+            }
+            return 0;
+        case OP_XOR:
+            if (b == 0) return inst->a;
+            if (x && x->op == OP_XOR && int_value(m, x->b, t, &inner)) {
+                if (b == inner) return x->a;
+                inst->a = x->a;
+                inst->b = int_operand(m, t, b ^ inner);
+            } else if (bits == 1 && x && (x->op == OP_ICMP || x->op == OP_FCMP) && m->types.data[x->type].kind != TY_VECTOR) {
+                // The opposite comparison.
+                Inst turned = *x;
+                turned.sub = opposite(x->sub);
+                *inst = turned;
+            }
+            return 0;
+        case OP_SHL: case OP_LSHR: case OP_ASHR: return fold_shift(f, t, bits, b);
+        case OP_UDIV: case OP_UREM: {
+            u64 by = static_cast<u64>(b) & mask_of(bits);
+            if (by == 1) return inst->op == OP_UDIV ? inst->a : op_imm(0);
+            if (!is_pow2(by)) return 0;
+            bool divides = inst->op == OP_UDIV;
+            inst->op = divides ? OP_LSHR : OP_AND;
+            inst->b = divides ? op_imm(std::countr_zero(by)) : int_operand(m, t, static_cast<i64>(by - 1));
+            inst->flags = 0;
+            return 0;
+        }
+        case OP_SDIV:
+            if (b == 1) return inst->a;
+            // (Nothing is lost, so there is nothing to round.)
+            if ((inst->flags & F_EXACT) && b > 1 && is_pow2(static_cast<u64>(b))) {
+                inst->op = OP_ASHR;
+                inst->b = op_imm(std::countr_zero(static_cast<u64>(b)));
+            }
+            return 0;
+        case OP_SREM:
+            if (b == 1) return op_imm(0);
+            return 0;
+        default: return 0;
+    }
+}
+
 Operand fold_int(Folder* f) {
     Module* m = f->m;
     Inst* inst = f->inst;
@@ -524,173 +726,7 @@ Operand fold_int(Folder* f) {
         *inst = make_inst(OP_ADD, t, y->a, int_operand(m, t, 1));  // "-~n"
         return fold_int(f);
     }
-    if (!has_b) {
-        // "all & ~some" is "all ^ some" when `all` has every bit that `some` has.
-        for (u32 swap = 0; swap < 2 && inst->op == OP_AND; swap++) {
-            const Operand all = swap ? inst->b : inst->a;
-            const Inst* opposite = made_by(f, swap ? inst->a : inst->b);
-            if (!opposite || opposite->op != OP_XOR || !int_value(m, opposite->b, t, &b) || b != (bits == 1 ? 1 : -1)) continue;
-            const Inst *wide = made_by(f, all), *some = made_by(f, opposite->a);
-            const auto has = [&](Operand o) { return is_value(o) && (o == all || (wide && wide->op == OP_OR && (wide->a == o || wide->b == o))); };
-            if (!has(opposite->a) && (!some || some->op != OP_AND || (!has(some->a) && !has(some->b)))) continue;
-            *inst = make_inst(OP_XOR, t, all, opposite->a);
-            return 0;
-        }
-        // Two parts of one number put together again.
-        const Inst *x = made_by(f, inst->a), *y = made_by(f, inst->b);
-        if (inst->op == OP_SUB) {
-            if (x && y && x->op == OP_PTRTOINT && y->op == OP_PTRTOINT && t == T_I64) return fold_distance(f, x, y);
-            if (x && x->op == OP_ADD && (x->a == inst->b || x->b == inst->b)) return x->a == inst->b ? x->b : x->a;
-            if (y && y->op == OP_SUB && y->a == inst->a) return y->b;
-            // The distance of a number from itself with a constant added, as `Num - (Num - 1)` when the last element of an array goes.
-            const bool wider = x && y && x->op == OP_SEXT && y->op == OP_SEXT && x->b == y->b;
-            const auto without_added = [&](Operand o, i64* added) {
-                const Inst* sum = made_by(f, o);
-                if (!sum || sum->op != OP_ADD || (wider && !(sum->flags & F_NSW)) || !int_value(m, sum->b, sum->type, added)) return o;
-                return sum->a;
-            };
-            i64 more = 0, less = 0;
-            if (without_added(wider ? x->a : inst->a, &more) == without_added(wider ? y->a : inst->b, &less)) {
-                return int_operand(m, t, extend(static_cast<u64>(more) - static_cast<u64>(less), bits));
-            }
-            // (Without some of its bits.)
-            if (y && y->op == OP_AND && y->a == inst->a && int_value(m, y->b, t, &b)) *inst = make_inst(OP_AND, t, inst->a, int_operand(m, t, extend(~static_cast<u64>(b), bits)));
-            return 0;
-        }
-        if (inst->op == OP_ADD) {
-            if (x && x->op == OP_SUB && x->b == inst->b) return x->a;
-            return y && y->op == OP_SUB && y->b == inst->a ? y->a : 0;
-        }
-        if (inst->op != OP_OR || !y || y->op != OP_AND || !int_value(m, y->b, t, &b)) return 0;
-        if (y->a == inst->a) return inst->a;
-        if (x && x->op == OP_AND && x->a == y->a && int_value(m, x->b, t, &a)) *inst = make_inst(OP_AND, t, x->a, int_operand(m, t, a | b));
-        return 0;
-    }
-    // Only these bits of the first operand matter.
-    auto narrow = [&](u64 wanted) {
-        const Operand less = only_for(f, inst->a, t, wanted);
-        if (less == inst->a) return false;
-        inst->a = less;
-        inst->flags = 0;
-        return true;
-    };
-    i64 ones = bits == 1 ? 1 : -1;
-    const Inst* x = made_by(f, inst->a);
-    i64 inner = 0;
-    switch (inst->op) {
-        case OP_ADD: case OP_SUB:
-            if (b == 0) return inst->a;
-            if (inst->op == OP_SUB) {
-                inst->op = OP_ADD;
-                const i64 added = extend(u64{0} - static_cast<u64>(b), bits);
-                inst->flags = added != b ? static_cast<u16>(inst->flags & F_NSW) : u16{0};  // (the least number is its own negative)
-                b = added;
-                inst->b = int_operand(m, t, b);
-            }
-            if (x && x->op == OP_ADD && int_value(m, x->b, t, &inner)) {
-                const i64 both = extend(static_cast<u64>(b) + static_cast<u64>(inner), bits);
-                if (both == 0) return x->a;
-                // (Two steps the same way that stay inside are one that does.)
-                const bool inside = (inst->flags & x->flags & F_NSW) && (b < 0) == (inner < 0) && (b < 0) == (both < 0);
-                b = both;
-                inst->a = x->a;
-                inst->b = int_operand(m, t, b);
-                inst->flags = inside ? F_NSW : 0;
-            }
-            return 0;
-        case OP_MUL:
-            if (b == 0) return op_imm(0);
-            if (b == 1) return inst->a;
-            if (b > 0 && is_pow2(static_cast<u64>(b))) {
-                inst->op = OP_SHL;
-                inst->flags = static_cast<u16>(inst->flags & F_NUW);
-                inst->b = op_imm(std::countr_zero(static_cast<u64>(b)));
-            }
-            return 0;
-        case OP_AND:
-            if (b == 0) return op_imm(0);
-            if (b == ones) return inst->a;
-            if (x && x->op == OP_AND && int_value(m, x->b, t, &inner)) {
-                inst->a = x->a;
-                inst->b = int_operand(m, t, b & inner);
-                if ((b & inner) == 0) return op_imm(0);
-            } else if (x) {
-                const u64 has = bits_of(f, inst->a, t, 0);
-                if ((has & static_cast<u64>(b)) == 0) return op_imm(0);
-                if ((has & ~static_cast<u64>(b)) == 0) return inst->a;
-                narrow(static_cast<u64>(b) & mask_of(bits));
-            }
-            return 0;
-        case OP_OR:
-            if (b == 0) return inst->a;
-            if (b == ones) return int_operand(m, t, ones);
-            if (x && x->op == OP_OR && int_value(m, x->b, t, &inner)) {
-                inst->a = x->a;
-                inst->b = int_operand(m, t, b | inner);
-            }
-            return 0;
-        case OP_XOR:
-            if (b == 0) return inst->a;
-            if (x && x->op == OP_XOR && int_value(m, x->b, t, &inner)) {
-                if (b == inner) return x->a;
-                inst->a = x->a;
-                inst->b = int_operand(m, t, b ^ inner);
-            } else if (bits == 1 && x && (x->op == OP_ICMP || x->op == OP_FCMP) && m->types.data[x->type].kind != TY_VECTOR) {
-                // The opposite comparison.
-                Inst turned = *x;
-                turned.sub = opposite(x->sub);
-                *inst = turned;
-            }
-            return 0;
-        case OP_SHL: case OP_LSHR: case OP_ASHR:
-            if (b == 0) return inst->a;
-            if (!x || b < 0 || b >= static_cast<i64>(bits)) return 0;
-            // (What was multiplied and lost nothing is divided again.)
-            if (inst->op == OP_ASHR && x->op == OP_SHL && x->b == inst->b && ((x->flags & F_NSW) || sign_bits(f, x->a, t) > static_cast<u32>(b))) return x->a;
-            // (No sign to move in.)
-            if (inst->op == OP_ASHR && !(bits_of(f, inst->a, t, 0) & ~(mask_of(bits) >> 1))) inst->op = OP_LSHR;
-            if (inst->op != OP_ASHR && narrow(inst->op == OP_SHL ? mask_of(bits) >> b : (mask_of(bits) << b) & mask_of(bits))) return 0;
-            // Out and back again: the low or the high bits alone.
-            if (inst->op == OP_LSHR && x->op == OP_SHL && x->b == inst->b) {
-                *inst = make_inst(OP_AND, t, x->a, int_operand(m, t, static_cast<i64>(mask_of(bits) >> b)));
-            } else if (inst->op == OP_SHL && x->op == OP_LSHR && x->b == inst->b) {
-                *inst = make_inst(OP_AND, t, x->a, int_operand(m, t, static_cast<i64>(mask_of(bits) << b)));
-            } else if (const Inst* y = inst->op == OP_SHL && x->op == OP_AND && int_value(m, x->b, t, &inner) ? made_by(f, x->a) : nullptr; y && y->op == OP_LSHR && y->b == inst->b) {
-                // (A bit-field that is copied to the same place in another number.)
-                *inst = make_inst(OP_AND, t, y->a, int_operand(m, t, extend(static_cast<u64>(inner) << b, bits)));
-            } else if (inst->op == OP_LSHR && x->op == OP_SHL && int_value(m, x->b, t, &inner) && inner > 0 && inner < static_cast<i64>(bits) &&
-                       bits_of(f, x->a, t, 0) >> (static_cast<i64>(bits) - inner) == 0) {
-                // (Nothing was shifted out.)
-                *inst = make_inst(inner > b ? OP_SHL : OP_LSHR, t, x->a, op_imm(inner > b ? inner - b : b - inner));
-            } else if (x && x->op == inst->op && int_value(m, x->b, t, &inner) && inner >= 0 && b >= 0 && inner + b < static_cast<i64>(bits)) {
-                inst->a = x->a;
-                inst->b = int_operand(m, t, inner + b);
-                inst->flags = 0;
-            }
-            return 0;
-        case OP_UDIV: case OP_UREM: {
-            u64 by = static_cast<u64>(b) & mask_of(bits);
-            if (by == 1) return inst->op == OP_UDIV ? inst->a : op_imm(0);
-            if (!is_pow2(by)) return 0;
-            bool divides = inst->op == OP_UDIV;
-            inst->op = divides ? OP_LSHR : OP_AND;
-            inst->b = divides ? op_imm(std::countr_zero(by)) : int_operand(m, t, static_cast<i64>(by - 1));
-            inst->flags = 0;
-            return 0;
-        }
-        case OP_SDIV:
-            if (b == 1) return inst->a;
-            // (Nothing is lost, so there is nothing to round.)
-            if ((inst->flags & F_EXACT) && b > 1 && is_pow2(static_cast<u64>(b))) {
-                inst->op = OP_ASHR;
-                inst->b = op_imm(std::countr_zero(static_cast<u64>(b)));
-            }
-            return 0;
-        case OP_SREM:
-            if (b == 1) return op_imm(0);
-            return 0;
-        default: return 0;
-    }
+    return has_b ? fold_by_constant(f, t, bits, b) : fold_two_values(f, t, bits);
 }
 
 // The element of a constant vector, or 0.

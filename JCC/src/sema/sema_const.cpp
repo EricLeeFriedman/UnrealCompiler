@@ -455,7 +455,8 @@ static u32 boxed(Eval* e, const Value* place) {
         // (A "T&&" with no place of its own to refer to, as one given a literal has: the temporary is what the entry holds.)
         const u32 param = frame->decls[index];
         if (param == 0 || e->s->p->decls.data[param].kind != DeclKind::Param || frame->values[index].width == kWidthPlace || frame->values[index].object != 0) return 0;
-        const QualType type = decl_type(e->s, param, e->env.inst);
+        // (The parameter's type in the call that has it, which is not the one being run: a callee's frame refers to it.)
+        const QualType type = decl_type(e->s, param, frame->of.inst);
         if (type == 0 || is_unresolved(e->s, type) || canonical_type(e->s, type).kind != TypeKind::RValueRef) return 0;
     }
     end_reclaim(e);

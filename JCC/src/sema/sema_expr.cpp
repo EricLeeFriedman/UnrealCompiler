@@ -7744,6 +7744,24 @@ static void report_types(Sema* s, u32 tok, DiagCode code, QualType first, QualTy
     sema_report_more(s, tok, DiagSeverity::Warning, code, 0, Str{text, length});
 }
 
+// -Wformat: what the conversion `kind` of `length` takes, beside what it is given.
+static void report_format_type(Sema* s, u32 tok, char kind, u32 length, QualType given) {
+    const bool sign = kind == 'd' || kind == 'i';
+    const bool integral = sign || kind == 'u' || kind == 'o' || kind == 'x' || kind == 'X';
+    const char* takes = kind == 'c' || kind == 'C' ? "int" : kind == 's' || kind == 'S' ? (length == 3 || kind == 'S' ? "wchar_t *" : "char *") : kind == 'p' ? "void *" : length == 5 ? "long double" : "double";
+    if (integral) takes = length == 4 ? (sign ? "long long" : "unsigned long long") : length == 3 ? (sign ? "long" : "unsigned long") : (sign ? "int" : "unsigned int");
+    char text[400];  // plain-data-ok: filled below
+    u32 used = 0;
+    const Str parts[3] = {str_lit("it takes '"), str_from_cstr(takes), str_lit("', given '")};
+    for (const Str& part : parts) {
+        memcpy(text + used, part.data, part.len);
+        used += static_cast<u32>(part.len);
+    }
+    used += sema_print_type_cxx(s, given, text + used, 256);
+    text[used++] = '\'';
+    sema_report_more(s, tok, DiagSeverity::Warning, DiagCode::FormatArgumentType, 0, Str{text, used});
+}
+
 // -Wdeprecated-declarations at `tok`, a use of `decl`, with what its attribute says to use instead.
 static void report_deprecated(Sema* s, u32 tok, u32 decl) {
     const Parser* p = s->p;
@@ -7918,6 +7936,13 @@ static void report_class_written(Sema* s, u32 decl, u32 cls, u32 first, u32 end,
     for (u32 t = first; t < end && t < p->toks.count && !(alias && tok_is(s, t, Tok::Semi)); ++t) {
         if (tok_at(s, t).kind != Tok::Identifier || tok_at(s, t).ident != p->decls.data[cls].name || tok_is(s, t + 1, Tok::ColonColon) || named_after_type(s, t)) continue;
         if ((parse_warnings_off_at(p, t).words[0] & kWarnDeprecatedDeclarations) || written_in_deprecated(s, decl)) return;
+        // (In a class derived from it the name is the one the class has in itself, which nothing marks.)
+        bool inherited = false;
+        Why why = Why::None;
+        for (u32 up = p->decls.data[decl].parent, steps = 0; up != 0 && steps < 64 && !inherited && !tok_is(s, t - 1, Tok::ColonColon); up = p->decls.data[up].parent, ++steps) {
+            if (p->decls.data[up].kind == DeclKind::Class && !is_base_of(s, Entity{cls, 0}, Entity{up, 0}, &inherited, &why, 0)) inherited = false;
+        }
+        if (inherited) return;
         report_deprecated(s, t, cls);
         if (!every) return;
     }
@@ -7977,6 +8002,17 @@ static void report_argument_classes_written(Sema* s, DeprecatedClasses* known, u
 static void check_deprecated_class_written(Sema* s, DeprecatedClasses* known, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    // "struct New : Old": a base that is marked deprecated.
+    if ((s->options.warnings.words[0] & kWarnDeprecatedDeclarations) && d.kind == DeclKind::Class && !(d.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization)) && d.tok + 1 < p->toks.count &&
+        (tok_is(s, d.tok + 1, Tok::Colon) || tok_is(s, d.tok + 2, Tok::Colon)) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
+        for (u32 t = d.tok + 2; t < p->toks.count && !tok_is(s, t, Tok::LBrace) && !tok_is(s, t, Tok::Semi); ++t) {
+            if (tok_at(s, t).kind != Tok::Identifier || tok_is(s, t + 1, Tok::ColonColon)) continue;
+            const u32 named = p->tok_ref.data[t];
+            if (named == 0 || named >= p->decls.count || p->decls.data[named].kind != DeclKind::Class || p->decls.data[named].name != tok_at(s, t).ident || !class_is_deprecated(s, known, named)) continue;
+            if (!(parse_warnings_off_at(p, t).words[0] & kWarnDeprecatedDeclarations) && !written_in_deprecated(s, decl)) report_deprecated(s, t, named);
+        }
+        return;
+    }
     if (!(s->options.warnings.words[0] & kWarnDeprecatedDeclarations) || (d.kind != DeclKind::Var && d.kind != DeclKind::Param && d.kind != DeclKind::Field && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef)) return;
     if ((d.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization)) || d.tok >= p->toks.count || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
     // (clang says it where the class's name is written, and of a typedef of it where that is written.)
@@ -12905,7 +12941,7 @@ static void check_printf_call(Typer* t, u32 fn, const u32* arg_nodes, const Expr
             case 'p': ok = a.kind == TypeKind::Pointer || a.kind == TypeKind::Array || a.kind == TypeKind::Function || (a.kind == TypeKind::Builtin && a.builtin == Builtin::NullPtr); break;
             default: break;
         }
-        if (!ok) report_types(s, p->nodes.data[arg_nodes[v.arg]].tok, DiagCode::FormatArgumentType, at, 0);
+        if (!ok) report_format_type(s, p->nodes.data[arg_nodes[v.arg]].tok, v.kind, v.length, at);
     }
 }
 

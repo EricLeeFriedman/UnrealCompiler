@@ -49397,7 +49397,9 @@ static void check_instance_names(Sema* s, Typer* t, u32 body) {
         }
         if ((!tok_is(s, tok + 1, Tok::ColonColon) && !tok_is(s, tok + 1, Tok::Less)) ||
             (tok_is(s, tok - 1, Tok::ColonColon) && namespaces_before(s, tok) == 1) || tok_is(s, tok - 1, Tok::Period) ||
-            tok_is(s, tok - 1, Tok::Arrow) || kw_at(s, tok - 1) == Kw::template_)
+            tok_is(s, tok - 1, Tok::Arrow) || kw_at(s, tok - 1) == Kw::template_ ||
+            // ("using Base::member;": a protected member of a base may be named so.)
+            kw_at(s, tok - 1) == Kw::using_ || (kw_at(s, tok - 1) == Kw::typename_ && kw_at(s, tok - 2) == Kw::using_))
             continue;
         tok = check_qualified_name(s, t->env, tok, false, false, true);
     }

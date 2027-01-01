@@ -887,6 +887,7 @@ u32 chosen_operand(Sema* s, u32 node, Env env);
 // association whose type is compatible with it, else default's; 0 if none. (Where a type is
 // written for x, that one: `control` is not looked at.) (sema_const.cpp)
 u32 generic_association(Sema* s, u32 node, QualType control, Env env);
+void report_generic(Sema* s, u32 node, QualType control, Env env);
 // The type _Generic takes its controlling expression `node` for (see generic_operand_type). 0 if
 // it has none. (sema_expr.cpp)
 QualType generic_control_type(Sema* s, u32 node, Env env);

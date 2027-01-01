@@ -16217,6 +16217,7 @@ Expr generic_expr(Typer* t, u32 node, u32 depth) {
         type = generic_operand_type(s, e);
     }
     u32 chosen = generic_association(s, node, type, t->env);
+    if (type != 0 && !t->judging && !t->in_template && t->env.inst == 0) report_generic(s, node, type, t->env);
     return chosen != 0 ? type_expr(t, chosen, depth + 1) : unknown();
 }
 

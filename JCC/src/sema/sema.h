@@ -790,6 +790,8 @@ enum class DiagCode : u16 {
     BoolNegatedBitwise,
     DeleteIncomplete,
     Cxx26Removed,
+    GenericTwice,
+    GenericNone,
     OperatorAsParameterName,
     NonStaticMemberTemplate,
     ThreadLocalNotGlobal,

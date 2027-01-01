@@ -1457,6 +1457,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::CharSubscript: return "an array index of type char, which may be negative";
         case DiagCode::BoolNegatedBitwise: return "\"~\" of a bool is never false; \"!\" was likely meant";
         case DiagCode::DeleteIncomplete: return "delete of a pointer to void or to a class that is not defined";
+        case DiagCode::GenericTwice: return "_Generic has two associations with compatible types";
+        case DiagCode::GenericNone: return "_Generic has no association for the type of its controlling expression";
         case DiagCode::Cxx26Removed: return "C++26 no longer allows an operator on enumerations of two types, on an enumeration and a floating-point number, or comparing two arrays";
         case DiagCode::SelfMove: return "a variable moved into itself";
         case DiagCode::EmptyBody: return "a \";\" alone as the body of an \"if\", \"switch\" or loop";

@@ -2215,7 +2215,22 @@ static Expr joined_name_type(Typer* t, const Node& n) {
 // its namespaces and classes as cl.exe has it (cl_function_full_name), and as clang-cl has it
 // where that is not followed; the other two are the name alone.
 // Joined to string literals, L"" __FUNCTION__, it is joined_name_type's.
+static Expr function_name_array(Typer* t, const Node& n);
+
+// (An array of characters as a string literal is one: "char* p = __func__;" is taken, as clang-cl takes it with a warning.)
 Expr function_name_type(Typer* t, const Node& n) {
+    Expr name = function_name_array(t, n);
+    if (name.type != 0 && !t->s->p->lang_c) {
+        const Type c = canonical_type(t->s, name.type);
+        if (c.kind == TypeKind::Array && c.a != 0) {
+            const Type element = canonical_type(t->s, c.a);
+            name.is_string = name.is_string || (element.kind == TypeKind::Builtin && (element.builtin == Builtin::Char || element.builtin == Builtin::WChar));
+        }
+    }
+    return name;
+}
+
+static Expr function_name_array(Typer* t, const Node& n) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (n.extra != n.tok + 1) return p->lang_c ? unknown() : joined_name_type(t, n);

@@ -845,6 +845,7 @@ enum class DiagCode : u16 {
     AssignToConst,
     NotAnLvalue,
     NegativeArraySize,
+    ArraySizeNotInteger,
     ClassRedefined,
     UnionMembersInitialized,
     MemberInitializedTwice,

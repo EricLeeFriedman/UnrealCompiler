@@ -2881,6 +2881,12 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 }
                 continue;
             }
+            // ("int x[1.5];", "char s["s"];": no whole number.)
+            if (!s->p->lang_c && one.close == one.open + 3 && not_a_whole_number_literal(s, one.open + 1)) {
+                sema_report(s, one.open + 1, DiagSeverity::Error, DiagCode::ArraySizeNotInteger);
+                base = type_unresolved(s, Why::Substitution, one.open);
+                continue;
+            }
             Value v = {};
             Why why = Why::None;
             // (A bound is a number, so the addresses of a block's own arrays may be met on the way, "int b[end(a) - a];".)

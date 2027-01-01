@@ -1445,6 +1445,7 @@ bool body_property(Typer* t, u32 node, PropertyUse* out);
 // indexes and then `value`. False if the property has none or none takes them.
 bool property_accessor(Typer* t, const PropertyUse& use, const Expr* value, PropertyCall* out);
 bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth);
+bool not_a_whole_number_literal(Sema* s, u32 tok);
 
 // A function called on an object: the function and the instance it is in.
 struct CoCall {

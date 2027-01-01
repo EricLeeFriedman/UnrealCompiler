@@ -1785,6 +1785,7 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::NotAnLvalue: return "the operator needs an lvalue that can be changed: a value or an array is none";
         case DiagCode::StaticAssertFailed: return "a static_assert condition is false";
         case DiagCode::NegativeArraySize: return "an array is declared with a negative size";
+        case DiagCode::ArraySizeNotInteger: return "the size of an array is not a whole number";
         case DiagCode::AbstractClassObject: return "an object of an abstract class is made";
         case DiagCode::DeletedFunction: return "the function called is deleted";
         case DiagCode::NotCallable: return "a value that is not a function is called";

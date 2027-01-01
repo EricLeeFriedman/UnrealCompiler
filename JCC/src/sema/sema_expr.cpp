@@ -44459,7 +44459,7 @@ static void check_constructor_named(Sema* s, u32 t, u32 end) {
 }
 
 // A string literal, or a number with a fraction or an exponent.
-static bool not_a_whole_number_literal(Sema* s, u32 tok) {
+bool not_a_whole_number_literal(Sema* s, u32 tok) {
     const Tok kind = tok_at(s, tok).kind;
     if (kind != Tok::StringLiteral && kind != Tok::Number) return false;
     const Str text = pp_spelling(s->p->pp, &s->scratch, tok_at(s, tok));
@@ -44485,6 +44485,36 @@ static bool written_as_whole_number(Sema* s, u32 param) {
         if (k != Kw::int_ && k != Kw::char_ && k != Kw::short_ && k != Kw::long_ && k != Kw::unsigned_ && k != Kw::signed_ && k != Kw::bool_ && k != Kw::const_) return false;
     }
     return true;
+}
+
+// "char* P", "int& X", "int X[10]": a value parameter that takes no literal of a builtin type but "nullptr".
+static bool written_as_pointer_or_reference(Sema* s, u32 param) {
+    const DeclSyntax* x = syntax_or_null(s, param);
+    if (x == nullptr || x->spec_first >= x->spec_end) return false;
+    for (u32 t = x->spec_first; t < x->spec_end; ++t) {
+        const Kw k = kw_at(s, t);
+        if (k != Kw::int_ && k != Kw::char_ && k != Kw::short_ && k != Kw::long_ && k != Kw::unsigned_ && k != Kw::signed_ && k != Kw::bool_ && k != Kw::const_ &&
+            k != Kw::volatile_ && k != Kw::void_ && k != Kw::float_ && k != Kw::double_ && k != Kw::auto_)
+            return false;
+    }
+    u32 at = x->decl_first;
+    while (at < x->decl_end && tok_is(s, at, Tok::LParen)) ++at;
+    if (at < x->decl_end && (tok_is(s, at, Tok::Star) || tok_is(s, at, Tok::Amp))) return true;
+    const u32 name = s->p->decls.data[param].tok;
+    return s->p->decls.data[param].name != 0 && tok_is(s, name + 1, Tok::LSquare);
+}
+
+// "float N", "double N" and nothing else: no whole number converts to it.
+static bool written_as_floating(Sema* s, u32 param) {
+    const DeclSyntax* x = syntax_or_null(s, param);
+    if (x == nullptr || x->spec_first >= x->spec_end || (x->decl_first < x->decl_end && x->decl_first != s->p->decls.data[param].tok)) return false;
+    bool floating = false;
+    for (u32 t = x->spec_first; t < x->spec_end; ++t) {
+        const Kw k = kw_at(s, t);
+        if (k != Kw::float_ && k != Kw::double_ && k != Kw::long_ && k != Kw::const_) return false;
+        floating = floating || k == Kw::float_ || k == Kw::double_;
+    }
+    return floating;
 }
 
 static void check_template_argument_counts(Sema* s) {
@@ -44555,9 +44585,13 @@ static void check_template_argument_counts(Sema* s) {
                     sema_report(s, value_at[v], DiagSeverity::Error, DiagCode::TemplateArguments);
                     break;
                 }
-                // ("D<1.5>" and D<"s"> of "template <int N>": neither converts in a converted constant expression.)
-                if (i == value_index[v] && p->decls.data[params[i]].kind == DeclKind::TemplateValueParam && not_a_whole_number_literal(s, value_at[v])) {
-                    if (written_as_whole_number(s, params[i])) {
+                // ("D<1.5>" and D<"s"> of "template <int N>", "P<0>" of "template <char* Q>", "F<1>" of "template <float N>": none
+                // converts in a converted constant expression.)
+                if (i == value_index[v] && p->decls.data[params[i]].kind == DeclKind::TemplateValueParam &&
+                    kw_at(s, value_at[v]) != Kw::nullptr_) {
+                    const bool whole = !not_a_whole_number_literal(s, value_at[v]);
+                    if (written_as_pointer_or_reference(s, params[i]) || (!whole && written_as_whole_number(s, params[i])) ||
+                        (whole && written_as_floating(s, params[i]))) {
                         sema_report(s, value_at[v], DiagSeverity::Error, DiagCode::TemplateArguments);
                         break;
                     }

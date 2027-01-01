@@ -4072,6 +4072,7 @@ Expr init_capture(Typer* t, u32 decl, u32 depth) {
     // Its initializer is an expression of what is around that lambda.
     Typer outer = *t;
     outer.lambda_count = owner;
+    outer.use_tok = 0;  // (as auto_source: a name in it is not named where the variable is used)
     u32 init = d.init;
     const Node in = p->nodes.data[init];
     if (in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit) {
@@ -17074,6 +17075,10 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             return unknown();
         }
         if (fits == 1 && best.built_in && any_closure && (compares || to_bool)) return prvalue(truth_type(s));
+    }
+    if (!t->judging && any_class && assigns_number && r.kind == Overload::Chosen && checked_here(t) && !s->p->lang_c &&
+        operator_fits(s, t->function, op, name, operands, count, nullptr) == 0) {
+        sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
     }
     // (Unreal's template operator== of UEOps.h for "SharedPtr != nullptr", beside a friend
     // operator!= of another class.)

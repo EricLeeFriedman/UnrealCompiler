@@ -4253,7 +4253,7 @@ static Answer implicit_default_by_members_walk(Sema* s, u32 decl, u32 inst, Why*
             if (!field && !(p->decls.data[c].kind == DeclKind::Class && (p->decls.data[c].reserved & kClassAnonymousMember))) continue;
             const QualType type = field ? decl_type(s, c, env) : type_record(s, tag_key(s, c), env);
             if (type == 0 || is_unresolved(s, type)) return Answer::Unknown;
-            some = true;
+            some = some || !unnamed_bit_field(s, c);
             some_given = some_given || gives_initializer(p, c);
             some_not_const = some_not_const || (!const_throughout(s, type) && !unnamed_bit_field(s, c));
             // (A lambda's closure: only one that captures nothing has a default constructor.)

@@ -42237,6 +42237,19 @@ static void check_floating_template_parameter(Sema* s, u32 decl) {
     if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::FloatingTemplateParameter);
 }
 
+// "template <void> struct A;" and one of a class that is never defined: no value can be given for it.
+static void check_value_parameter_type(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::TemplateValueParam || p->lang_c) return;
+    const QualType type = decl_type_written(s, decl);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type c = canonical_type(s, type);
+    if ((c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) || (c.kind == TypeKind::Record && c.d == 0 && never_defined_class(s, type))) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TemplateParameterIncomplete);
+    }
+}
+
 static void check_global_initializer(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -50072,6 +50085,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     }
     for (u32 decl : checked.decls) check_global_initializer(s, decl);
     for (u32 decl : checked.decls) check_floating_template_parameter(s, decl);
+    for (u32 decl : checked.decls) check_value_parameter_type(s, decl);
     for (u32 decl : checked.decls) check_interface_bases(s, decl);
     for (const NameRival& rival : p->rivals) {
         if (rival.tok >= checks_begin_tokens(s)) check_name_rival(s, rival);

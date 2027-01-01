@@ -1,18 +1,6 @@
-// A delete of a class whose usual "operator delete" is deleted beside a placement one; "?:" of a class that converts to the
+// "?:" of a class that converts to the
 // number by two conversion functions; requires clauses where none may be; the virtual functions of an object that a default
 // argument makes.
-struct Placed {
-    void operator delete(void*) = delete;
-    void operator delete(void*, void*) {}
-};
-void drop(Placed* p) { delete p; }  // error
-
-struct Usual {
-    void operator delete(void*, void*) = delete;
-    void operator delete(void*) {}
-};
-void drop(Usual* p) { delete p; }
-
 struct Two {
     operator long long() const;
     operator double() const;

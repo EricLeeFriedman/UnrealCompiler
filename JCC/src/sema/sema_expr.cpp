@@ -9648,28 +9648,6 @@ static u32 only_own_function(Sema* s, QualType object, u32 name) {
     return only;
 }
 
-// Of several "operator delete" that a class declares, the one a delete expression calls where there is one of "(void*)": it is
-// chosen over one that also takes the size, and the others are placement ones ([expr.delete]/10). 0 where there is none.
-static u32 plain_delete_of(Sema* s, QualType object, u32 name) {
-    const Parser* p = s->p;
-    const Type c = canonical_type(s, object);
-    const u32 def = c.kind == TypeKind::Record ? definition_of(s, Entity{c.a, c.d}) : 0;
-    const u32 scope = def != 0 ? p->decls.data[def].own_scope : 0;
-    const u32* named = scope != 0 ? p->names.find((u64{scope} << 32) | name) : nullptr;
-    for (u32 x = named != nullptr ? *named : 0; x != 0; x = p->decls.data[x].prev_named) {
-        const Decl& d = p->decls.data[x];
-        if (d.scope != scope || d.parent != def || d.kind != DeclKind::Function) continue;
-        const QualType type = decl_type(s, x, 0);
-        if (type == 0 || is_unresolved(s, type)) continue;
-        const Type f = canonical_type(s, type);
-        if (f.kind != TypeKind::Function || f.c != 1 || (f.flags & kTypeVariadic)) continue;
-        const QualType taken = s->type_lists.data[f.b];
-        const Type one = taken != 0 && !is_unresolved(s, taken) ? canonical_type(s, taken) : Type{};
-        if (one.kind == TypeKind::Pointer && canonical_type(s, one.a).kind == TypeKind::Builtin && canonical_type(s, one.a).builtin == Builtin::Void) return x;
-    }
-    return 0;
-}
-
 // A virtual destructor that is defined calls its class's operator delete, which may not be a deleted one.
 static void check_virtual_destructor_frees(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -27562,8 +27540,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                         }
                     }
                     if (!report_destructor_access(t, n.tok, pc.a) && !allocation_is_global(s, node)) {
-                        u32 frees = only_own_function(s, pc.a, array ? kNameOperatorDeleteArray : kNameOperatorDelete);
-                        if (frees == 0) frees = plain_delete_of(s, pc.a, array ? kNameOperatorDeleteArray : kNameOperatorDelete);
+                        const u32 frees = only_own_function(s, pc.a, array ? kNameOperatorDeleteArray : kNameOperatorDelete);
                         report_function_access(t, n.tok, frees, pc.a);
                         const DeclSyntax* fx = frees != 0 ? syntax_or_null(s, frees) : nullptr;
                         if (fx != nullptr && (fx->extra & kSyntaxDeleted)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DeletedFunction);

@@ -561,6 +561,11 @@ static bool declared_auto(const Sema* s, u32 param) {
     return sx != nullptr && sx->spec_end > sx->spec_first && kw_at(s, sx->spec_end - 1) == Kw::auto_ && (sx->decl_first >= sx->decl_end || !(tok_is(s, sx->decl_first, Tok::Star) || tok_is(s, sx->decl_first, Tok::Amp) || tok_is(s, sx->decl_first, Tok::AmpAmp)));
 }
 
+static bool declared_decltype_auto(const Sema* s, u32 param) {
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    return sx != nullptr && sx->spec_end > sx->spec_first + 2 && tok_is(s, sx->spec_end - 1, Tok::RParen) && kw_at(s, sx->spec_end - 2) == Kw::auto_;
+}
+
 // Whether template value parameter `param` is declared a reference, "auto& E", "const T& R".
 static bool declared_reference(Sema* s, u32 param, QualType type) {
     if (type != 0 && !is_unresolved(s, type)) return canonical_type(s, type).kind == TypeKind::LValueRef || canonical_type(s, type).kind == TypeKind::RValueRef;
@@ -8470,7 +8475,7 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
             if (value_type == 0) return -1;
             if (declared_reference(s, param, value_type) && static_variable_arg(s, pd.init, env, &d->slots[i], true)) continue;
             const bool braced = p->nodes.data[pd.init].kind == NodeKind::InitList;
-            if (declared_auto(s, param) || (is_unresolved(s, value_type) ? declared_by_template_name(s, param) : braced || canonical_type(s, value_type).kind == TypeKind::Record)) {
+            if (declared_auto(s, param) || (is_unresolved(s, value_type) ? declared_by_template_name(s, param) || declared_decltype_auto(s, param) : braced || canonical_type(s, value_type).kind == TypeKind::Record)) {
                 // (A value of a type of its own, "auto N = 3", "auto F = [](int v) { return v; }", or an object, "C V = C{5}".)
                 TArg raw = {};
                 Value v = {};

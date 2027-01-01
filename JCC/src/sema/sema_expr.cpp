@@ -4247,25 +4247,6 @@ u32 lambda_required(const Parser* p, u32 lambda) {
 // Whether the lambda is declared consteval: a call of it is a constant evaluation.
 bool lambda_is_consteval(Sema* s, u32 lambda) { return lambda_says(s, lambda, Kw::consteval_); }
 
-bool lambda_c_variadic(Sema* s, u32 lambda) {
-    const Parser* p = s->p;
-    const Node& n = p->nodes.data[lambda];
-    if (lambda_pack_param(s, lambda) != 0) return false;
-    u32 tok = tok_is(s, n.tok, Tok::LSquare) ? skip_group(s, n.tok, p->toks.count) : 0;
-    if (tok != 0 && tok_is(s, tok, Tok::Less)) {
-        // (Its own template parameters, "[]<typename T>(...)".)
-        u32 depth = 0;
-        for (; tok < p->toks.count; ++tok) {
-            if (tok_is(s, tok, Tok::Less)) ++depth;
-            if (tok_is(s, tok, Tok::Greater) && --depth == 0) break;
-        }
-        ++tok;
-    }
-    if (tok == 0 || tok >= p->toks.count || !tok_is(s, tok, Tok::LParen)) return false;
-    u32 close = skip_group(s, tok, p->toks.count);
-    return close > tok + 1 && tok_is(s, close - 1, Tok::RParen) && tok_is(s, close - 2, Tok::Ellipsis);
-}
-
 // The template parameters of the lambda's own ("[]<typename C>(Base<C>& Line)") that its
 // parameters' types name, up to `cap`: how many. Types (packs of them only where no parameter
 // pack of its own takes them), and values, packs too ("[]<uint32... I>(TIntegerSequence<uint32, I...>)").
@@ -4985,6 +4966,18 @@ static u32 lambda_head_end(Sema* s, u32 less) {
 }
 
 }  // namespace
+
+bool lambda_c_variadic(Sema* s, u32 lambda) {
+    if (lambda_pack_param(s, lambda) != 0) return false;
+    const u32 limit = s->p->toks.count;
+    const u32 begin = s->p->nodes.data[lambda].tok;
+    u32 tok = tok_is(s, begin, Tok::LSquare) ? skip_group(s, begin, limit) : limit;
+    if (tok < limit && tok_is(s, tok, Tok::Less)) tok = lambda_list_end(s, tok);  // (its own template parameters, "[]<typename T>(...)")
+    if (tok != 0 && tok < limit && kw_at(s, tok) == Kw::requires_) tok = clause_expression_end(s, tok);
+    if (tok == 0 || tok >= limit || !tok_is(s, tok, Tok::LParen)) return false;
+    const u32 close = skip_group(s, tok, limit);
+    return close > tok + 1 && tok_is(s, close - 1, Tok::RParen) && tok_is(s, close - 2, Tok::Ellipsis);
+}
 
 // The requires-clauses of the lambda at Node `lambda`: after its template parameters in out[1], after its parameters in out[2]. 0 for none.
 void lambda_clauses(Sema* s, u32 lambda, u32* out) {
@@ -29940,6 +29933,18 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                 const TypeKind kind = canonical_type(s, left.type).kind;
                 if (kind == TypeKind::Builtin || kind == TypeKind::Enum || kind == TypeKind::Pointer || kind == TypeKind::Array || kind == TypeKind::MemberPointer) return 0;
             }
+            if (e.type == 0 && n.kind == NodeKind::Assign && left.type != 0 && left.category != kLvalue && !is_unresolved(s, left.type) &&
+                !p->lang_c) {
+                // ("a += b" of a number or a pointer that is no lvalue, and of no operand with operator functions: nothing to write to.)
+                const u32 given_node = p->nodes.data[n.first].next;
+                const Expr right = given_node != 0 && p->nodes.data[given_node].kind != NodeKind::InitList ? type_expr(t, given_node, 0) : Expr{};
+                const auto plain = [&](const Expr& x) {
+                    const TypeKind kind = x.type != 0 && !is_unresolved(s, x.type) ? canonical_type(s, x.type).kind : TypeKind::None;
+                    return kind == TypeKind::Builtin || kind == TypeKind::Pointer || kind == TypeKind::Array || kind == TypeKind::Function ||
+                           kind == TypeKind::MemberPointer;
+                };
+                if (plain(left) && plain(right)) return 0;
+            }
             if (e.type == 0 && n.kind == NodeKind::Postfix && left.type != 0) {
                 // ("a++" of an array or a function: neither can be written to.)
                 const TypeKind kind = canonical_type(s, left.type).kind;
@@ -31252,6 +31257,7 @@ int lambda_noexcept(Sema* s, u32 lambda) {
 
 static int expression_throws(Typer* t, u32 node, u32 depth);
 static int list_throws(Typer* t, QualType type, u32 list, u32 depth);
+static int one_throws(Typer* t, QualType to, u32 node, const Expr& given, bool base = false);
 static int list_arguments_throw(Typer* t, QualType self, u32 node, u32 first);
 static bool construct_has_list(const Parser* p, u32 node);
 static int defaults_throw_from(Sema* s, u32 first, u32 inst, u32 given);
@@ -32074,11 +32080,23 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                         if (r == 1) return 1;
                         if (r == 0) continue;
                     }
+                    if (oc.kind == TypeKind::Record && plain_assign && c != n.first) {
+                        // ("p = object;" of a number or a pointer: as an initializer of it.)
+                        const Expr to = type_expr(t, n.first, 0);
+                        const TypeKind made = to.type != 0 && !is_unresolved(s, to.type) ? canonical_type(s, to.type).kind : TypeKind::Record;
+                        if (made == TypeKind::Record || made == TypeKind::Closure) return -1;
+                        const int r = one_throws(t, canonical(s, to.type) & ~kQualMask, c, operand);
+                        if (r == 1) return 1;
+                        if (r < 0) result = -1;
+                        continue;
+                    }
                     if (oc.kind == TypeKind::Record) {
                         // (A class operand of the built-in operator: by its conversion function to
                         // a number or a pointer, "1.0 + proxy" of "operator const double&()".)
                         u32 converter_inst = 0;
-                        u32 converter = n.kind != NodeKind::Assign ? class_scalar_function(s, operand.type, false, &converter_inst) : 0;
+                        u32 converter = n.kind != NodeKind::Assign || (!plain_assign && c != n.first)
+                                            ? class_scalar_function(s, operand.type, false, &converter_inst)
+                                            : 0;
                         if (converter == 0) return -1;
                         int r = function_throws(s, converter, converter_inst, depth);
                         if (r == 1) return 1;
@@ -32356,6 +32374,12 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 QualType bare = ec.kind == TypeKind::LValueRef || ec.kind == TypeKind::RValueRef ? ec.a : e.type;
                 types[count++] = e.category == kPrvalue ? bare : type_reference(s, bare, e.category == kXvalue);
                 child(a);
+                if (canonical_type(s, bare).kind == TypeKind::Record && canonical_type(s, object).kind != TypeKind::Record) {
+                    // (A number or a pointer that an object's conversion function gives.)
+                    const int r = one_throws(t, object, a, e);
+                    if (r == 1) return 1;
+                    if (r < 0) result = -1;
+                }
             }
             if (canonical_type(s, object).kind == TypeKind::Record) {
                 // (What "new" makes is not destroyed by the expression.)
@@ -32843,7 +32867,7 @@ static int nothing_throws(Typer* t, QualType to, u32 nested) {
 }
 
 // The same from the initializer `node`, which is no list.
-static int one_throws(Typer* t, QualType to, u32 node, const Expr& given, bool base = false) {
+static int one_throws(Typer* t, QualType to, u32 node, const Expr& given, bool base) {
     Sema* s = t->s;
     if (given.type == 0 || is_unresolved(s, given.type)) return -1;
     const Type tc = canonical_type(s, to);

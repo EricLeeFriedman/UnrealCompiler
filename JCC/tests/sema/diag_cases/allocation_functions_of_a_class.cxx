@@ -23,5 +23,10 @@ class Friendly { static void operator delete(void* p); friend struct X; };
 struct X : Friendly { virtual ~X() {} };
 class Closed : B1 {};
 struct Y : Closed { virtual ~Y() {} };  // error
+namespace Other {
 using ::operator new;
 using ::operator delete;
+}
+void* f6() { return new (std::align_val_t(4)) Empty; }
+void* f7() { return ::new (std::align_val_t(4)) int[3]; }
+void* f8() { return new (Tag{1}) int; }  // error

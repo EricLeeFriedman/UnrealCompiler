@@ -26290,7 +26290,13 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             // (MSVC's: where no operator new[] takes the arguments, the class's own or not, a global operator new that does.)
             if (anywhere || (array && r.kind == Overload::None)) r = resolve_call(s, t->function, 0, kNameOperatorNew, 0, nullptr, args, argc, true, nullptr, 0);
             if (r.kind == Overload::None && t->judging) t->invalid = true;
-            if (r.kind == Overload::None && checked_here(t) && !t->judging) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+            if (r.kind == Overload::None && checked_here(t) && !t->judging) {
+                // (Every program has "operator new(size_t, std::align_val_t)", declared or not.)
+                const Type given = argc == 2 && !is_unresolved(s, args[1].type) ? canonical_type(s, args[1].type) : Type{};
+                if (given.kind != TypeKind::Enum || given.a != tag_key(s, std_member(s, str_lit("align_val_t"), DeclKind::Enum))) {
+                    sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+                }
+            }
             // (Of one pointer alone, "operator new(size_t, void*)" is <new>'s, which gives the memory it is given: not noted.
             // Another that takes the pointer better is the one called, "operator new(size_t, FArena*)".)
             bool noted = r.kind == Overload::Chosen;

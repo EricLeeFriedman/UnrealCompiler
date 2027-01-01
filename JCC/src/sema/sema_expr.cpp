@@ -14464,6 +14464,21 @@ static void check_consteval_initializer(Sema* s, u32 decl) {
     if (never_given_constant(s, arg, bound, env) || (!(bound && never_constant_node(s, arg, env) != 0) && never_constant_object(s, arg, canonical(s, type) & ~kQualMask, env) != 0)) sema_report(s, p->nodes.data[arg].tok, DiagSeverity::Error, DiagCode::ConstevalNotConstant);
 }
 
+// Whether the call of `callee`, written in a template, is the same in every instance: every argument's type, and what is
+// called: a member of an object whose type is stated, or a function named through its class or namespace, "N::f("t")". (An
+// unqualified name's call is left to the instance, as clang-cl leaves it.)
+static bool stated_call(Typer* t, u32 callee, const Node& target, u32 found) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (!t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0 || p->lang_c || pp_before_cxx20(p->pp->options)) return false;
+    for (u32 arg = p->nodes.data[callee].next; arg != 0; arg = p->nodes.data[arg].next) {
+        if (!settled_value(t, arg, 0) && !stated_concrete(t, arg, 0)) return false;
+    }
+    if (target.kind == NodeKind::Member) return stated_concrete(t, target.first, 0);
+    return target.kind == NodeKind::Name && found != 0 && target.tok > 1 && tok_is(s, target.tok - 1, Tok::ColonColon) && tok_at(s, target.tok - 2).kind == Tok::Identifier &&
+           !(p->scopes.data[p->decls.data[found].scope].flags & kScopeTemplated) && !(p->decls.data[found].flags & kDeclTemplated);
+}
+
 static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -15113,7 +15128,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         // (A function the count alone picks is still resolved when an argument is a number, an enum or a
         // pointer, so that one it cannot convert to is found: "void f(int*); f(1.5);".)
-        if (fn != 0 && certain && argc != 0 && !t->in_template && !p->lang_c && listed == argc) {
+        if (fn != 0 && certain && argc != 0 && (!t->in_template || stated_call(t, n.first, *target, found)) && !p->lang_c && listed == argc) {
             bool scalars = true;
             // (In an instance, whose arguments nearly always are of the parameters' own types: then nothing is left to ask.)
             const QualType fn_type = t->body_inst != 0 ? decl_type(s, fn, inst) : 0;
@@ -15135,7 +15150,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         // (A function given an object its parameter's type cannot be made of, "v.Add(S());",
         // "Log(FName());": resolved, so that it is found.)
-        if (fn != 0 && certain && argc != 0 && (t->body_inst == 0 ? !t->in_template && !p->lang_c : typed_for_code(t)) && listed == argc) {
+        if (fn != 0 && certain && argc != 0 && (t->body_inst == 0 ? (!t->in_template || stated_call(t, n.first, *target, found)) && !p->lang_c : typed_for_code(t)) && listed == argc) {
             const QualType made = decl_type(s, fn, inst);
             const Type ft = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
             for (u32 i = 0; i < listed && certain && ft.kind == TypeKind::Function && i < ft.c; ++i) {
@@ -15693,7 +15708,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         const bool may_be_provided = by_arguments != 0 && by_arguments < kNameSpecial && ident_text(s, by_arguments).data[0] == '_';
         // (Nor where a declaration that could not be parsed may be what declares it.)
         const bool lost = by_arguments != 0 && p->error_count != 0;
-        if (!lost && !may_be_provided && r.why == kWhyNoCandidate && !p->lang_c && (callee.kind != NodeKind::Paren || (target->kind == NodeKind::Name && found != 0 && block_using == 0)) && !t->judging && !t->in_template && (s->unevaluated == 0 || (t->body_inst == 0 && t->auto_count == 0 && t->auto_pack == 0)) && instance_plain &&
+        if (!lost && !may_be_provided && r.why == kWhyNoCandidate && !p->lang_c && (callee.kind != NodeKind::Paren || (target->kind == NodeKind::Name && found != 0 && block_using == 0)) && !t->judging && (!t->in_template || stated_call(t, n.first, *target, found)) && (s->unevaluated == 0 || (t->body_inst == 0 && t->auto_count == 0 && t->auto_pack == 0)) && instance_plain &&
             (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_n == 0 && templates_n == 0 && (!any_list || !list_unsure) && !written_dependent) {
             // (Lists: only where no candidate is a template, which deduction from a list may leave out.)
             sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);

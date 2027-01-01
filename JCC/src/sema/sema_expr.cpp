@@ -19335,8 +19335,11 @@ static bool no_member_fits(Typer* t, QualType type, u32 node) {
     const Type cls = canonical_type(s, to.b);
     if (owner == 0 || cls.kind != TypeKind::Record || cls.d != 0 || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization))) return false;
     bool derived = tag_key(s, cls.a) == tag_key(s, owner);
+    // (The class as its type names it: its first declaration, which need not be the one that defines it.)
+    const QualType own = derived ? 0 : decl_type(s, owner, 0);
+    const Type owning = canonical_type(s, own);
     Why why = Why::None;
-    if (!derived && !is_base_of(s, Entity{owner, 0}, Entity{cls.a, cls.d}, &derived, &why, 0)) return false;
+    if (!derived && (own == 0 || owning.kind != TypeKind::Record || !is_base_of(s, Entity{owning.a, owning.d}, Entity{cls.a, cls.d}, &derived, &why, 0))) return false;
     if (!derived) return true;
     const QualType wanted = canonical(s, to.a) & ~kQualMask;
     const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);

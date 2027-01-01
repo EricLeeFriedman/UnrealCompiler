@@ -3579,14 +3579,23 @@ static QualType deduced_class_arguments_of(Typer* t, u32 decl, u32 depth) {
 // "constexpr std::array a = {...};": the class its arguments deduce, const where the declaration
 // says "const" or "constexpr" (the variable is an object of the deduced type, not a placeholder).
 QualType deduced_class_variable(Typer* t, u32 decl, u32 depth) {
+    Sema* s = t->s;
+    // (In an instance's body the declaration and each use ask, and working it out again is most of what they cost: kept, by variable
+    // and instance. Not in a lambda or a pack's element, which say more than the instance does of what is deduced.)
+    const bool keeps = t->body_inst != 0 && t->body_inst == t->env.inst && t->lambda_count == 0 && t->pack_at == 0;
+    const u64 key = u64{decl} | (u64{t->body_inst} << 32);
+    if (keeps) {
+        if (const u64* known = s->class_variables.find(key)) return static_cast<QualType>(*known);
+    }
     QualType made = deduced_class_arguments_of(t, decl, depth);
-    if (made == 0 || is_unresolved(t->s, made)) return made;
+    if (made == 0 || is_unresolved(s, made)) return made;
     const DeclSyntax* sx = syntax_or_null(t->s, decl);
     u32 quals = 0;
     for (u32 tok = sx != nullptr ? sx->spec_first : 0; tok < (sx != nullptr ? sx->spec_end : 0); ++tok) {
         if (kw_at(t->s, tok) == Kw::const_ || kw_at(t->s, tok) == Kw::constexpr_) quals |= kQualConst;
         if (kw_at(t->s, tok) == Kw::volatile_) quals |= kQualVolatile;
     }
+    if (keeps && !t->judging) s->class_variables.put(key, u64{made | quals});
     return made | quals;
 }
 

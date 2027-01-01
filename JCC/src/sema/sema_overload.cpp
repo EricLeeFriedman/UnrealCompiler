@@ -8095,19 +8095,8 @@ static void add_built_in(Set* set, const Expr* operands, QualType a, QualType b,
 
 // The operator that "op=" assigns the result of, or None for another operator.
 static Tok assigned_operator(Tok op) {
-    switch (op) {
-        case Tok::PlusEqual: return Tok::Plus;
-        case Tok::MinusEqual: return Tok::Minus;
-        case Tok::StarEqual: return Tok::Star;
-        case Tok::SlashEqual: return Tok::Slash;
-        case Tok::PercentEqual: return Tok::Percent;
-        case Tok::AmpEqual: return Tok::Amp;
-        case Tok::PipeEqual: return Tok::Pipe;
-        case Tok::CaretEqual: return Tok::Caret;
-        case Tok::LessLessEqual: return Tok::LessLess;
-        case Tok::GreaterGreaterEqual: return Tok::GreaterGreater;
-        default: return Tok::None;
-    }
+    const Tok plain = compound_operator(op);
+    return plain != Tok::Eof ? plain : Tok::None;
 }
 
 // The types the built-in "op=" and "++" may assign to: the operand's own, or those its class converts to an lvalue of. Not a const one.
@@ -11291,13 +11280,7 @@ int class_scalar_conversion_to(Sema* s, const Expr& object, QualType to) {
 }
 
 // Whether `op` changes its left operand, "+=" and the like, or the postfix "++".
-static bool changes_left(Tok op) {
-    switch (op) {
-        case Tok::PlusPlus: case Tok::MinusMinus: case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual: case Tok::PercentEqual:
-        case Tok::AmpEqual: case Tok::PipeEqual: case Tok::CaretEqual: case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: return true;
-        default: return false;
-    }
-}
+static bool changes_left(Tok op) { return compound_operator(op) != Tok::Eof || op == Tok::PlusPlus || op == Tok::MinusMinus; }
 
 OperandWanted operand_wanted(Sema* s, Tok op, const Expr& object, const Expr& other, bool first) {
     OperandWanted wanted = {};

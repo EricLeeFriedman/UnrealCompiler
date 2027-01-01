@@ -834,6 +834,9 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::OrderedFunctionPointers: return kThirdOrderedFunctions;
         case DiagCode::NoreturnReturns: return kThirdInvalidNoreturn;
         case DiagCode::ClassReturnedToC: return kThirdReturnCLinkage;
+        case DiagCode::DllAttributeDropped: return kThirdDllRedeclared;
+        case DiagCode::DllAttributeAdded: return kThirdDllRedeclared;
+        case DiagCode::ConversionNeverUsed: return kThirdClassConversion;
         case DiagCode::SwitchEnum: return kThirdSwitchEnum;
         case DiagCode::SwitchDefault: return kThirdSwitchDefault;
         case DiagCode::CoveredSwitchDefault: return kThirdCoveredSwitchDefault;
@@ -1310,7 +1313,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
         case DiagCode::MultipleDefaults: return "a switch with more than one default label";
         case DiagCode::LabelRedefined: return "a label of this name is already in the function";
-        case DiagCode::AssignmentAsCondition: return "an assignment used as a condition: \"==\" may have been meant";
+        case DiagCode::AssignmentAsCondition: return "an assignment used as a condition: write \"==\" to compare, or put it in another pair of parentheses to keep it";
         case DiagCode::InfiniteRecursion: return "every way through this function calls it again";
         case DiagCode::ReturnStackAddress: return "the address of a local variable is returned";
         case DiagCode::SizeofPointerMemaccess: return "the size is of the pointer, not of what it points to";
@@ -1331,8 +1334,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UnreachableCode: return "this is never reached";
         case DiagCode::UnreachableJump: return "a \"break\" or \"return\" that is never reached";
         case DiagCode::LogicalNotParentheses: return "\"!\" is applied to the left side of the comparison alone";
-        case DiagCode::BitwiseParentheses: return "an operator within \"|\" or \"^\" with no parentheses";
-        case DiagCode::ShiftParentheses: return "an addition within a shift with no parentheses";
+        case DiagCode::BitwiseParentheses: return "an operator within \"|\" or \"^\" with no parentheses: put them around the inner operator";
+        case DiagCode::ShiftParentheses: return "an addition within a shift with no parentheses: put them around the addition";
         case DiagCode::ComparisonChain: return "\"a < b < c\" does not mean what it reads as";
         case DiagCode::SizeofPointerDiv: return "the size of the pointer is divided, not of an array";
         case DiagCode::SizeofArrayDiv: return "the array is divided by the size of a type that is not its element's";
@@ -1345,7 +1348,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::PessimizingMove: return "std::move here keeps the object from being built in place";
         case DiagCode::DanglingTemporary: return "this is left pointing into a temporary, which is gone at the end of the statement";
         case DiagCode::DanglingParameter: return "this member is left pointing at a parameter, which is gone when the constructor returns";
-        case DiagCode::LogicalAndInOr: return "\"&&\" within \"||\" without parentheses";
+        case DiagCode::LogicalAndInOr: return "\"&&\" within \"||\" without parentheses: put them around the \"&&\"";
         case DiagCode::ConditionalPrecedence: return "\"?:\" binds less tightly than the operator before it, which is done first";
         case DiagCode::BitwiseBesideComparison: return "the comparison is made before the bitwise operator; parentheses say which is meant";
         case DiagCode::EqualityParentheses: return "a comparison in parentheses of its own: \"=\" may be what was meant";
@@ -1429,7 +1432,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AbsoluteValueWrong: return "this absolute value function does not take this argument's type";
         case DiagCode::SelfAssignOverloaded: return "the variable is assigned to itself";
         case DiagCode::ShadowedFieldChanged: return "the parameter is changed here, not the member it hides";
-        case DiagCode::UninitializedLocal: return "this variable is uninitialized when used here";
+        case DiagCode::UninitializedLocal: return "this variable is uninitialized when used here: give it a value where it is declared";
         case DiagCode::UninitializedSelf: return "this is used within its own initialization, before it has a value";
         case DiagCode::UninitializedMember: return "this member is used before it has a value";
         case DiagCode::ArrayIndexPast: return "the array index is past the end of the array";
@@ -1572,6 +1575,9 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::OrderedFunctionPointers: return "functions have no order: compare their pointers only with == and !=";
         case DiagCode::NoreturnReturns: return "a function declared never to return, returns";
         case DiagCode::ClassReturnedToC: return "extern \"C\" function returns a class that C code cannot take";
+        case DiagCode::DllAttributeDropped: return "'%' is declared again without 'dllimport', so it is no longer only imported";
+        case DiagCode::DllAttributeAdded: return "'%' was first declared with no 'dllimport' or 'dllexport', which a later declaration should not add";
+        case DiagCode::ConversionNeverUsed: return "this conversion function is never used: the class itself or its base needs none";
         case DiagCode::GlobalConstructor: return "declaration requires a global constructor";
         case DiagCode::GlobalDestructor: return "declaration requires a global destructor";
         case DiagCode::ExitTimeDestructor: return "declaration requires an exit-time destructor";
@@ -1605,6 +1611,7 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::TemplateDefaultRepeated: return "this template parameter's default argument is given twice";
         case DiagCode::TemplateParamsDiffer: return "the template parameters differ from those of an earlier declaration";
         case DiagCode::FloatingTemplateParameter: return "a non-type template parameter cannot be of a floating type before C++20";
+        case DiagCode::TemplateParameterIncomplete: return "a non-type template parameter cannot be of void or of a class that is never defined";
         case DiagCode::InterfaceBase: return "an __interface cannot inherit from this class";
         case DiagCode::TemplateArgumentsNeeded: return "a class template is named without its template arguments, where nothing deduces them";
         case DiagCode::TemplateKindRedeclared: return "a class and a class template cannot share one name";
@@ -1722,6 +1729,9 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::DllImportDefinition: return "a 'dllimport' static data member cannot be defined here";
         case DiagCode::DllLocalClass: return "a class declared 'dllexport' or 'dllimport' must have external linkage";
         case DiagCode::TypedefAsTag: return "a typedef is named after \"struct\", \"class\" or \"union\"";
+        case DiagCode::LiteralOperatorParameters: return "a literal operator cannot take these parameters, or a default argument";
+        case DiagCode::LiteralOperatorPlace: return "a literal operator must be declared in a namespace";
+        case DiagCode::AutoCastValues: return "a cast to 'auto' takes exactly one value, which is no braced list";
         case DiagCode::MemberNamedAsItsClass: return "a member that is no constructor or data field has the name of its class";
         case DiagCode::DeclaredAsAnotherKind: return "one name is declared in one scope as two kinds of thing";
         case DiagCode::MemberRedeclared: return "a member of this name, or a function with these parameters, is already declared in the class";

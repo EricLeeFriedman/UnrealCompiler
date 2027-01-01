@@ -28105,6 +28105,10 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         if (inner == 0) return 0;
         if (inner == 1) return class_constructible_from(s, self, moved, true);
     }
+    if (r.implicit == kImplicitDefault && given.count == 0) {
+        // (The one a base is given, which a class that inherits its constructors has: deleted where a base or member is not made from nothing.)
+        return value_init_valid(t, self);
+    }
     if (r.implicit != kImplicitNone && !itself) {
         // (Of an object of a class derived from it.)
         const Type gc = given.count == 1 && !given.lists ? canonical_type(s, given.values[0].type) : Type{};
@@ -30639,17 +30643,24 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                 // default_initializable's "::new T".)
                 bool initialized = false;
                 bool nothing_given = false;
+                bool empty_list = false;
                 u32 written = 0;
                 for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
                     NodeKind ck = p->nodes.data[child].kind;
                     if (ck == NodeKind::Type && written == 0) written = child;
                     else if (ck == NodeKind::ParenInit || ck == NodeKind::InitList) initialized = true;
                     if (ck == NodeKind::ParenInit) nothing_given = p->nodes.data[child].first == 0;
+                    if (ck == NodeKind::InitList) empty_list = p->nodes.data[child].first == 0;
                 }
                 // (An object of a class that no default constructor makes, of an abstract one too.)
                 const QualType object = (!initialized || nothing_given) && written != 0 ? new_type(t, node, written) : 0;
                 if (object != 0 && !is_unresolved(s, object) && canonical_type(s, object).kind == TypeKind::Record &&
                     value_init_valid(t, object) == 0)
+                    return 0;
+                // ("new T{}")
+                const QualType listed = empty_list && written != 0 ? new_type(t, node, written) : 0;
+                if (listed != 0 && !is_unresolved(s, listed) && canonical_type(s, listed).kind == TypeKind::Record &&
+                    object_made(t, canonical(s, listed) & ~kQualMask, Form::Braces, 0, depth) == 0)
                     return 0;
                 QualType made = !initialized && written != 0 ? new_type(t, node, written) : 0;
                 if (made != 0 && !is_unresolved(s, made) && canonical_type(s, made).kind == TypeKind::Builtin && canonical_type(s, made).builtin == Builtin::Void) return 0;

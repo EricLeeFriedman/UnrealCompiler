@@ -9358,7 +9358,7 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
     if (declared_access(*m) == MemberAccess::Public && owner != 0 && p->decls.data[owner].name != 0 && (named.decl != 0 ? !bases_doubtful(s, named) : t->body_inst != 0)) return;
     if (plainly_accessible(s, t, member, named) || !member_hidden(s, member, named, has_object && !in_static_member(t, to_pointer ? 0 : member) ? &object : nullptr, access_context(s, t))) return;
     if (judged) t->invalid = true;
-    else sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+    else sema_report_more(s, n.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible, m->tok, Str{});
 }
 
 // The member function `fn` in `inst`, chosen for the call of what `n` names: an error where it is one of a base that the object's class has
@@ -9477,7 +9477,7 @@ static bool report_function_access(Typer* t, u32 tok, u32 fn, QualType object, u
     }
     // (An assignment from a class looks at the value from the operator and from the value itself: one mistake, said once.)
     const SemaDiag* last = s->diags.count != 0 ? &s->diags.data[s->diags.count - 1] : nullptr;
-    if (last == nullptr || last->code != static_cast<u16>(code) || last->tok + 1 < tok || tok + 1 < last->tok) sema_report(s, tok, DiagSeverity::Error, code);
+    if (last == nullptr || last->code != static_cast<u16>(code) || last->tok + 1 < tok || tok + 1 < last->tok) sema_report_more(s, tok, DiagSeverity::Error, code, code == DiagCode::MemberNotAccessible ? d.tok : 0, Str{});
     return true;
 }
 
@@ -11465,11 +11465,13 @@ static void note_candidates(Sema* s, u32 tok, u32 found, u32 inst, const Expr* a
                 // (One argument, of a function that has no object to be const and no clause to fail: it is the argument,
                 // a list that makes nothing or a value its reference does not bind to.)
                 const bool free_of_clauses = code == DiagCode::NoMatchingConstructor ? inst == 0 : p->scopes.data[d.scope].kind == ScopeKind::Namespace;
-                if (why == static_cast<u32>(CandidateRefused::Other) && argc == 1 && have == 1 && ft.c != 0 && free_of_clauses) why = static_cast<u32>(CandidateRefused::Argument) | (1u << 4);
+                if (code != DiagCode::AmbiguousCall && why == static_cast<u32>(CandidateRefused::Other) && argc == 1 && have == 1 && ft.c != 0 && free_of_clauses) why = static_cast<u32>(CandidateRefused::Argument) | (1u << 4);
             }
         } else {
             continue;
         }
+        // (Of a tie, only those that could have taken the arguments.)
+        if (code == DiagCode::AmbiguousCall && (why & 0xF) != static_cast<u32>(CandidateRefused::Other) && (why & 0xF) != static_cast<u32>(CandidateRefused::Template)) continue;
         const UnmetText unmet = d.kind == DeclKind::FunctionTemplate && why == static_cast<u32>(CandidateRefused::Template) ? unmet_of(s, x) : UnmetText{};
         diag = &s->diags.data[s->diags.count - 1];
         diag->unmet[n] = unmet;
@@ -15274,7 +15276,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                     if (a.type == 0 || at.kind == TypeKind::Function || (at.kind == TypeKind::Pointer && canonical_type(s, at.a).kind == TypeKind::Function)) plain_args = false;
                 }
                 const DeclSyntax* dx = plain_args ? syntax_or_null(s, fn) : nullptr;
-                if (dx != nullptr && (dx->extra & kSyntaxDeleted)) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+                if (dx != nullptr && (dx->extra & kSyntaxDeleted)) sema_report_more(s, target->tok, DiagSeverity::Error, DiagCode::DeletedFunction, p->decls.data[fn].tok, Str{});
                 for (u32 i = 0; i < argc; ++i) {
                     report_ambiguous_argument(t, target->tok, fn, i, arg_type(i));
                     report_deleted_copy_argument(t, target->tok, fn, 0, i, arg_type(i));
@@ -15601,7 +15603,10 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
         if (whole.kind != Overload::Chosen && whole.why == kWhyAmbiguous && whole.surely_ambiguous) {
             if (t->judging) t->invalid = true;
-            if (can_report && !written_dependent) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
+            if (can_report && !written_dependent) {
+                sema_report(s, target->tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
+                note_candidates(s, target->tok, found, inst, args, argc, argc, DiagCode::AmbiguousCall);
+            }
             return by_count;
         }
         const bool by_sets = whole.kind == Overload::Chosen;
@@ -15797,6 +15802,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_n == 0 && templates_n == 0 && (!any_list || !list_unsure)) {
         // (No rule left out that would decide it: an error.)
         sema_report(s, target->tok, DiagSeverity::Error, DiagCode::AmbiguousCall);
+        note_candidates(s, target->tok, found, inst, args, argc, argc, DiagCode::AmbiguousCall);
     }
     if (r.kind == Overload::Chosen && (s->options.warnings.words[0] & (kWarnFormat | kWarnFormatSecurity)) && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && target->kind == NodeKind::Name &&
         set_n == 0 && templates_n == 0 && !any_list && written_less == 0 && use_count == 0 && argc <= kMaxCallArgs && p->decls.data[r.decl].kind == DeclKind::Function) {
@@ -15816,7 +15822,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             if (written_type.kind == TypeKind::Function || (written_type.kind == TypeKind::Pointer && canonical_type(s, written_type.a).kind == TypeKind::Function)) plain_args = false;
         }
         const DeclSyntax* dx = plain_args ? syntax_or_null(s, r.decl) : nullptr;
-        if (dx != nullptr && (dx->extra & kSyntaxDeleted)) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+        if (dx != nullptr && (dx->extra & kSyntaxDeleted)) sema_report_more(s, target->tok, DiagSeverity::Error, DiagCode::DeletedFunction, p->decls.data[r.decl].tok, Str{});
         report_consteval_call(t, node, r.decl, r.inst);
         for (u32 i = 0; i < argc; ++i) {
             report_ambiguous_argument(t, target->tok, r.decl, i, args[i]);

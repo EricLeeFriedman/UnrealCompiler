@@ -57,7 +57,7 @@ unit.cpp(9,11): warning: 'a' hides a local variable or parameter of the same nam
 unit.cpp(5,11): note: the hidden one is declared here
     5 | int f(int a) {
       |           ^
-unit.cpp(10,11): warning: an assignment used as a condition: "==" may have been meant [-Wparentheses]
+unit.cpp(10,11): warning: an assignment used as a condition: write "==" to compare, or put it in another pair of parentheses to keep it [-Wparentheses]
    10 |     if (a = 4) return 1;
       |           ^
 unit.cpp(11,12): warning: 'Old' is deprecated: use New [-Wdeprecated-declarations]

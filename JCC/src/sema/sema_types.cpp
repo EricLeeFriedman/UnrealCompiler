@@ -1313,7 +1313,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UndeclaredLabel: return "goto names a label that is not in the function";
         case DiagCode::MultipleDefaults: return "a switch with more than one default label";
         case DiagCode::LabelRedefined: return "a label of this name is already in the function";
-        case DiagCode::AssignmentAsCondition: return "an assignment used as a condition: \"==\" may have been meant";
+        case DiagCode::AssignmentAsCondition: return "an assignment used as a condition: write \"==\" to compare, or put it in another pair of parentheses to keep it";
         case DiagCode::InfiniteRecursion: return "every way through this function calls it again";
         case DiagCode::ReturnStackAddress: return "the address of a local variable is returned";
         case DiagCode::SizeofPointerMemaccess: return "the size is of the pointer, not of what it points to";
@@ -1334,8 +1334,8 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UnreachableCode: return "this is never reached";
         case DiagCode::UnreachableJump: return "a \"break\" or \"return\" that is never reached";
         case DiagCode::LogicalNotParentheses: return "\"!\" is applied to the left side of the comparison alone";
-        case DiagCode::BitwiseParentheses: return "an operator within \"|\" or \"^\" with no parentheses";
-        case DiagCode::ShiftParentheses: return "an addition within a shift with no parentheses";
+        case DiagCode::BitwiseParentheses: return "an operator within \"|\" or \"^\" with no parentheses: put them around the inner operator";
+        case DiagCode::ShiftParentheses: return "an addition within a shift with no parentheses: put them around the addition";
         case DiagCode::ComparisonChain: return "\"a < b < c\" does not mean what it reads as";
         case DiagCode::SizeofPointerDiv: return "the size of the pointer is divided, not of an array";
         case DiagCode::SizeofArrayDiv: return "the array is divided by the size of a type that is not its element's";
@@ -1348,7 +1348,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::PessimizingMove: return "std::move here keeps the object from being built in place";
         case DiagCode::DanglingTemporary: return "this is left pointing into a temporary, which is gone at the end of the statement";
         case DiagCode::DanglingParameter: return "this member is left pointing at a parameter, which is gone when the constructor returns";
-        case DiagCode::LogicalAndInOr: return "\"&&\" within \"||\" without parentheses";
+        case DiagCode::LogicalAndInOr: return "\"&&\" within \"||\" without parentheses: put them around the \"&&\"";
         case DiagCode::ConditionalPrecedence: return "\"?:\" binds less tightly than the operator before it, which is done first";
         case DiagCode::BitwiseBesideComparison: return "the comparison is made before the bitwise operator; parentheses say which is meant";
         case DiagCode::EqualityParentheses: return "a comparison in parentheses of its own: \"=\" may be what was meant";
@@ -1432,7 +1432,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::AbsoluteValueWrong: return "this absolute value function does not take this argument's type";
         case DiagCode::SelfAssignOverloaded: return "the variable is assigned to itself";
         case DiagCode::ShadowedFieldChanged: return "the parameter is changed here, not the member it hides";
-        case DiagCode::UninitializedLocal: return "this variable is uninitialized when used here";
+        case DiagCode::UninitializedLocal: return "this variable is uninitialized when used here: give it a value where it is declared";
         case DiagCode::UninitializedSelf: return "this is used within its own initialization, before it has a value";
         case DiagCode::UninitializedMember: return "this member is used before it has a value";
         case DiagCode::ArrayIndexPast: return "the array index is past the end of the array";

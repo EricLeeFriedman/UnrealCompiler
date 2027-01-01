@@ -260,7 +260,7 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::OverloadedVirtual: return "'%' hides a virtual function of a base class of the same name";
         case DiagCode::ReorderCtor: return "'%' is initialized after what is written next here, which the class declares first";
         case DiagCode::LoopConditionNotModified: return "nothing in the loop changes '%', which its condition reads";
-        case DiagCode::UninitializedLocal: return "variable '%' is uninitialized when used here";
+        case DiagCode::UninitializedLocal: return "variable '%' is uninitialized when used here: give it a value where it is declared";
         case DiagCode::UninitializedSelf: return "'%' is used within its own initialization, before it has a value";
         case DiagCode::UninitializedMember: return "the member '%' is used before it has a value";
         case DiagCode::DesignatorOutOfOrder: return "the member '%' is named out of the order the class declares it in";
@@ -310,6 +310,8 @@ const char* note_text(DiagCode code) {
     switch (code) {
         case DiagCode::DeprecatedDeclaration: return "it is marked deprecated here";
         case DiagCode::MismatchedNewDelete: return "it is made here";
+        case DiagCode::DeletedFunction: return "it is declared deleted here";
+        case DiagCode::MemberNotAccessible: return "it is declared here, not as a public member";
         case DiagCode::OverloadedVirtual: return "the hidden function is declared here";
         case DiagCode::ShadowedLocal: case DiagCode::ShadowedMember: case DiagCode::ShadowedGlobal: return "the hidden one is declared here";
         case DiagCode::FunctionRedefined: case DiagCode::VariableRedefined: case DiagCode::LocalRedefined: case DiagCode::ClassRedefined:
@@ -633,6 +635,11 @@ void write_sema_message(Writer* w, const SemaDiag& diag) {
         put_head(w, candidate.loc, Kind::Note);
         const u32 number = (diag.considered_why[k] >> 4) & 0xFFF;
         const u32 given = diag.considered_why[k] >> 16;
+        if (code == DiagCode::AmbiguousCall) {
+            put(w, str_lit("it could be this one"));
+            put_tail(w, candidate.loc, candidate.length, Str{}, false);
+            continue;
+        }
         switch (static_cast<CandidateRefused>(diag.considered_why[k] & 0xF)) {
             case CandidateRefused::Count:
             case CandidateRefused::TooFew:

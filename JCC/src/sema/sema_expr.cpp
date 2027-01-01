@@ -29431,7 +29431,8 @@ static bool compared_unlike(Typer* t, Expr left, Expr right) {
     if (address(right)) right = prvalue(decayed(s, right));
     const Type lc = canonical_type(s, left.type);
     const Type rc = canonical_type(s, right.type);
-    if (pointers_across_hidden(t, left.type, right.type)) return true;
+    // (Of two pointers: two objects are the operands of an operator of their classes.)
+    if (lc.kind != TypeKind::Record && pointers_across_hidden(t, left.type, right.type)) return true;
     if (lc.kind == TypeKind::Pointer && rc.kind == TypeKind::Pointer) {
         QualType la = canonical(s, lc.a) & ~kQualMask;
         QualType ra = canonical(s, rc.a) & ~kQualMask;
@@ -31694,7 +31695,9 @@ static int cast_throws(Typer* t, const Node& n, const Expr& typed, u32 operand, 
     if (to_reference && to.kind == TypeKind::Record && !of_object) {
         // (No object is made for a plain "&".)
         const bool changes = typed.category == kLvalue && (object_qualifiers(s, typed.type) & (kQualConst | kQualVolatile)) != kQualConst;
-        if (may_reinterpret && (changes || class_constructible_from(s, canonical(s, typed.type) & ~kQualMask, from) == 0)) {
+        // (Nor by a constructor that is explicit, which no such reference is initialized by.)
+        if (may_reinterpret && (changes || class_constructible_from(s, canonical(s, typed.type) & ~kQualMask, from) == 0 ||
+                                expr_converts(s, from, type_reference(s, canonical(s, typed.type), typed.category != kLvalue)) == 0)) {
             child(operand);
             return result;
         }
@@ -31733,7 +31736,17 @@ static int cast_throws(Typer* t, const Node& n, const Expr& typed, u32 operand, 
             if (fn == 0 && !to_reference) fn = class_scalar_function(s, from.type, true, &inst);
             const bool none = fn == 0 && may_reinterpret &&
                               (to.kind != TypeKind::Record || class_constructible_from(s, canonical(s, typed.type) & ~kQualMask, from) == 0);
-            if (fn == 0 && !none) return -1;
+            if (fn == 0 && !none) {
+                if (!to_reference || to.kind != TypeKind::Record) return -1;
+                // (To a reference to a class made of an object of another one, by a constructor of it: "static_cast<C&&>(d)".)
+                const QualType bound = type_reference(s, canonical(s, typed.type), typed.category != kLvalue);
+                const int made = making_throws(s, from, bound);
+                const int ends = made != 1 ? parameter_ending_throws(s, bound, from) : 0;
+                if (made == 1 || ends == 1) return 1;
+                if (made < 0 || ends < 0) return -1;
+                child(operand);
+                return result;
+            }
             const int r = fn != 0 ? function_throws(s, fn, inst, depth) : 0;
             if (r == 1) return 1;
             if (r < 0) result = -1;

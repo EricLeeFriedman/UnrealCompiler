@@ -20,3 +20,4 @@ void f(int i, const char* c, char* d) {
 }
 enum E { A = (int)1 };  // error
 static_assert((int)1.0 == 1, "");  // error
+namespace n_ { typedef void V; } void other_(int i) { (const void)i; (n_::V)i; }

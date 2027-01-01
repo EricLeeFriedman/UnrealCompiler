@@ -48642,12 +48642,14 @@ static void check_old_style_casts(Sema* s) {
         // (Not what a system header writes, its macros included.)
         const PpToken& at = p->toks.data[node.tok];
         if (!(at.flags & kPpFileLoc) && (at.loc >= kPpScratchBase || pp_in_system_header(p->pp, at.loc))) continue;
-        const u32 type = node.tok + 1u;
-        if (p->toks.data[type + 1u].kind == Tok::RParen) {
-            if (kw_at(s, type) == Kw::void_) continue;
-            bool named_void = false;
-            for (u32 i = 0; i < voids.count && !named_void; ++i) named_void = p->toks.data[type].kind == Tok::Identifier && p->toks.data[type].ident == voids.data[i];
-            if (named_void) continue;
+        // ("(const void)x" and "(n::V)x" too: the last word says it, where the type is words alone.)
+        u32 last = node.tok + 1u;
+        bool words = true;
+        for (; words && last < p->toks.count && p->toks.data[last].kind != Tok::RParen; ++last) words = p->toks.data[last].kind == Tok::Identifier || p->toks.data[last].kind == Tok::ColonColon;
+        if (words && last < p->toks.count && last > node.tok + 1u) {
+            bool is_void = kw_at(s, last - 1u) == Kw::void_ || (last > node.tok + 2u && kw_at(s, last - 2u) == Kw::void_);
+            for (u32 i = 0; i < voids.count && !is_void; ++i) is_void = p->toks.data[last - 1u].ident == voids.data[i];
+            if (is_void) continue;
         }
         // (A header's casts are not looked at where only source files are, and must not fill the room for warnings.)
         if (s->options.source_files_only && !in_source_file(s, node.tok, &in)) continue;

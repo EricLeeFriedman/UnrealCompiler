@@ -4598,7 +4598,8 @@ bool type_expands_pack(Sema* s, QualType t, u32 depth) {
             const Inst& in = s->insts.data[c.d];
             for (u32 i = 0; i < in.arg_count; ++i) {
                 const TArg arg = s->targs.data[in.first_arg + i];
-                if (arg.kind == ArgKind::Value || arg.kind == ArgKind::Template || arg.kind == ArgKind::Dependent) continue;
+                // ("T<I>" of a value parameter is no expansion: "T<I...>" is written as one.)
+                if (arg.kind == ArgKind::Value || arg.kind == ArgKind::ValueParam || arg.kind == ArgKind::Template || arg.kind == ArgKind::Dependent) continue;
                 if (arg.kind != ArgKind::Type || type_expands_pack(s, arg.type, depth + 1)) return true;
             }
             return false;

@@ -3101,6 +3101,71 @@ void check_unset_locals(BugWalk* w, const Node& block) {
     }
 }
 
+// Whether the identifier `ident` stands among the tokens [from, to).
+bool named_among(const Parser* p, u32 ident, u32 from, u32 to) {
+    for (u32 t = from; t < to && t < p->toks.count; ++t) {
+        if (p->toks.data[t].kind == Tok::Identifier && p->toks.data[t].ident == ident) return true;
+    }
+    return false;
+}
+
+// -Wunused-lambda-capture: "[x] { return 1; }". Only a name written alone or after "&", that stands nowhere after the list.
+// A copy of a class is kept, which its constructor may be meant for; so is "this", which a member's name uses unsaid.
+void check_lambda_captures(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (!(s->options.warnings.words[2] & kThirdUnusedLambdaCapture) || w->t->in_template || n.last == 0 || !written_here(p, n.tok)) return;
+    const u32 list_end = skip_group(s, n.tok, p->toks.count);
+    const u32 body_end = p->nodes.data[n.last].extra;
+    if (list_end >= body_end || body_end >= p->toks.count) return;
+    u32 first = n.tok + 1;
+    for (u32 t = first, depth = 0; t < list_end; ++t) {
+        if (tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::LBrace) || tok_is(s, t, Tok::LSquare)) ++depth;
+        else if (tok_is(s, t, Tok::RParen) || tok_is(s, t, Tok::RBrace) || tok_is(s, t, Tok::RSquare)) depth -= depth != 0;
+        const bool ends = t + 1 == list_end || (depth == 0 && tok_is(s, t, Tok::Comma));
+        if (!ends || depth != 0) continue;
+        const bool reference = tok_is(s, first, Tok::Amp);
+        const u32 name = first + reference;
+        const u32 after = name + 1;
+        first = t + 1;
+        if (name >= list_end || p->toks.data[name].kind != Tok::Identifier || p->toks.data[name].reserved != 0 || (after + 1 != list_end && !tok_is(s, after, Tok::Comma))) continue;
+        if (named_among(p, p->toks.data[name].ident, list_end, body_end)) continue;
+        if (!reference) {
+            const u32 held = p->tok_ref.data[name];
+            if (held == 0 || held >= p->decls.count) continue;
+            QualType type = decl_type(s, held, 0);
+            if (type == 0 || is_unresolved(s, type)) continue;
+            if (canonical_type(s, type).kind == TypeKind::LValueRef) type = canonical_type(s, type).a;
+            if (!holds_number(s, type)) continue;
+        }
+        sema_report(s, name, DiagSeverity::Warning, DiagCode::UnusedLambdaCapture);
+    }
+}
+
+// -Wunused-local-typedef: a "typedef" or "using" in a block whose name stands nowhere after it there.
+void check_local_typedefs(BugWalk* w, const Node& block) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings.words[2] & kThirdUnusedLocalTypedef) || block.extra >= p->toks.count) return;
+    for (u32 child = block.first; child != 0; child = p->nodes.data[child].next) {
+        const Node& made = p->nodes.data[child];
+        if (made.kind != NodeKind::DeclStmt || made.op != 0 || !written_here(p, made.tok)) continue;
+        bool marked = made.tok > 0 && tok_is(s, made.tok - 1, Tok::RSquare);
+        for (u32 t = made.tok, depth = 0; t < block.extra && !marked && (depth != 0 || !tok_is(s, t, Tok::Semi)); ++t) {
+            if (tok_is(s, t, Tok::LBrace)) ++depth;
+            else if (tok_is(s, t, Tok::RBrace)) depth -= depth != 0;
+            marked = kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec || (tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare));
+        }
+        if (marked) continue;
+        for (u32 d = made.ref; d < made.extra && d < p->decls.count; ++d) {
+            const Decl& v = p->decls.data[d];
+            if (v.kind != DeclKind::Typedef || v.parent != made.last || v.name == 0 || v.name >= kNameSpecial || p->toks.data[v.tok].kind != Tok::Identifier) continue;
+            if (!named_among(p, p->toks.data[v.tok].ident, v.tok + 1, block.extra)) sema_report(s, v.tok, DiagSeverity::Warning, DiagCode::UnusedLocalTypedef);
+        }
+    }
+}
+
 // Whether the class `decl` says it has bases.
 bool has_bases(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -5254,6 +5319,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Alignof: case NodeKind::Noexcept: case NodeKind::Typeid: case NodeKind::TypeTrait: case NodeKind::Requires: case NodeKind::Type: return;
         case NodeKind::Lambda:
             check_moved_captures(w, n);
+            check_lambda_captures(w, node);
             check_lambda_body(w, node, depth, check_lambda_end(w, n));
             return;
         case NodeKind::Throw: check_moved_temporary(w, n.first); check_throw(w, n); break;
@@ -5376,7 +5442,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             }
             check_bool_and_char(w, n);
             break;
-        case NodeKind::Compound: check_unreachable(w, n); check_empty_loops(w, n); check_unset_locals(w, n); break;
+        case NodeKind::Compound: check_unreachable(w, n); check_empty_loops(w, n); check_unset_locals(w, n); check_local_typedefs(w, n); break;
         case NodeKind::Body: check_empty_loops(w, n); break;
         case NodeKind::Binary:
             check_operator_arguments(w, node);

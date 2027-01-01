@@ -239,9 +239,14 @@ enum : u64 {
     kThirdNonVirtualDtor = u64{1} << 26,         // virtual functions and a public destructor that is not
     kThirdMisleadingIndentation = u64{1} << 27,  // a statement indented as if the "if" above had it
     kThirdUninitializedLocal = u64{1} << 28,     // "int x; return x;": the part of -Wuninitialized that clang has off until it is asked for ("-Wno-uninitialized-local", a name of ours, leaves only the other)
+    kThirdUnusedLambdaCapture = u64{1} << 29,
+    kThirdUnusedLocalTypedef = u64{1} << 30,
+    kThirdUnusedPrivateField = u64{1} << 31,
+    kThirdUnusedConstVariable = u64{1} << 32,
+    kThirdUnused = kThirdUnusedLambdaCapture | kThirdUnusedLocalTypedef | kThirdUnusedPrivateField | kThirdUnusedConstVariable,
     kThirdClangDefault = kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdArrayCompare,
     kThirdConversions = kThirdFloatToInt | kThirdFloatPrecision | kThirdIntPrecision | kThirdShorten | kThirdIntToFloat | kThirdSignConversion,  // what the walk of a body is asked for
-    kThirdWalked = kThirdConversions | (u64{1} << 8) | (u64{1} << 11) | (u64{1} << 22),  // what a walk of the statements finds (bits 8, 11 and 22: kThirdStringPlusChar, kThirdArrayCompare, kThirdFloatEqual)
+    kThirdWalked = kThirdConversions | (u64{1} << 8) | (u64{1} << 11) | (u64{1} << 22) | kThirdUnusedLambdaCapture | kThirdUnusedLocalTypedef,  // what a walk of the statements finds (bits 8, 11 and 22: kThirdStringPlusChar, kThirdArrayCompare, kThirdFloatEqual)
 };
 
 // The same of the third word: returns `third` with the flag applied.
@@ -251,7 +256,7 @@ inline u64 sema_apply_third_warning_flag(u64 third, Str flag) {
         u64 bits;
     };
     static const Named kNamed[] = {
-        {"uninitialized", kThirdUninitializedLocal}, {"uninitialized-local", kThirdUninitializedLocal}, {"misleading-indentation", kThirdMisleadingIndentation}, {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdUninitializedLocal | kThirdComment | kThirdArrayParameter | kThirdMisleadingIndentation}, {"most", kThirdUninitializedLocal | kThirdComment | kThirdArrayParameter | kThirdMisleadingIndentation}, {"everything", kThirdUninitializedLocal | kThirdMisleadingIndentation | kThirdComment | kThirdOldStyleCast | kThirdConversions | kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdMissingPrototypes | kThirdShadowField | kThirdArrayCompare | kThirdArrayParameter},
+        {"uninitialized", kThirdUninitializedLocal}, {"uninitialized-local", kThirdUninitializedLocal}, {"misleading-indentation", kThirdMisleadingIndentation}, {"unused", kThirdUnused}, {"unused-variable", kThirdUnusedConstVariable}, {"unused-const-variable", kThirdUnusedConstVariable}, {"unused-lambda-capture", kThirdUnusedLambdaCapture}, {"unused-local-typedef", kThirdUnusedLocalTypedef}, {"unused-local-typedefs", kThirdUnusedLocalTypedef}, {"unused-private-field", kThirdUnusedPrivateField}, {"comment", kThirdComment}, {"comments", kThirdComment}, {"all", kThirdUninitializedLocal | kThirdComment | kThirdArrayParameter | kThirdMisleadingIndentation | kThirdUnused}, {"most", kThirdUninitializedLocal | kThirdComment | kThirdArrayParameter | kThirdMisleadingIndentation | kThirdUnused}, {"everything", kThirdUninitializedLocal | kThirdUnused | kThirdMisleadingIndentation | kThirdComment | kThirdOldStyleCast | kThirdConversions | kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdMissingPrototypes | kThirdShadowField | kThirdArrayCompare | kThirdArrayParameter},
         {"float-conversion", kThirdFloatToInt}, {"implicit-float-conversion", kThirdFloatPrecision | kThirdIntToFloat}, {"implicit-int-float-conversion", kThirdIntToFloat}, {"conversion", kThirdConversions}, {"sign-conversion", kThirdSignConversion}, {"old-style-cast", kThirdOldStyleCast}, {"suggest-override", kThirdSuggestOverride}, {"suggest-destructor-override", kThirdSuggestDtorOverride}, {"inconsistent-missing-destructor-override", kThirdInconsistentDtorOverride},
         {"float-equal", kThirdFloatEqual}, {"switch-enum", kThirdSwitchEnum}, {"switch-default", kThirdSwitchDefault}, {"covered-switch-default", kThirdCoveredSwitchDefault}, {"non-virtual-dtor", kThirdNonVirtualDtor}, {"implicit-int-conversion", kThirdIntPrecision | kThirdShorten}, {"shorten-64-to-32", kThirdShorten},
         {"incompatible-library-redeclaration", kThirdLibraryRedeclaration},

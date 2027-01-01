@@ -224,6 +224,10 @@ Place place_of(const Parser* p, u32 tok) {
 const char* text_with_name(DiagCode code) {
     switch (code) {
         case DiagCode::UnusedVariable: return "the variable '%' is never used";
+        case DiagCode::UnusedLambdaCapture: return "lambda capture '%' is not used";
+        case DiagCode::UnusedLocalTypedef: return "unused typedef '%'";
+        case DiagCode::UnusedPrivateField: return "private field '%' is not used";
+        case DiagCode::UnusedConstVariable: return "the variable '%' is never used";
         case DiagCode::UnusedParameter: return "the parameter '%' is never used";
         case DiagCode::UnusedLabel: return "the label '%' is never used";
         case DiagCode::UnusedButSetVariable: return "the variable '%' is given values that are never read";
@@ -698,6 +702,10 @@ Str sema_write_messages(const Parser* p, Sema* s, Arena* arena, const MessageOpt
 Str sema_warning_name(DiagCode code) {
     switch (code) {
         case DiagCode::UnusedVariable: return str_lit("unused-variable");
+        case DiagCode::UnusedLambdaCapture: return str_lit("unused-lambda-capture");
+        case DiagCode::UnusedLocalTypedef: return str_lit("unused-local-typedef");
+        case DiagCode::UnusedPrivateField: return str_lit("unused-private-field");
+        case DiagCode::UnusedConstVariable: return str_lit("unused-const-variable");
         case DiagCode::UnusedButSetVariable: return str_lit("unused-but-set-variable");
         case DiagCode::UnusedButSetParameter: return str_lit("unused-but-set-parameter");
         case DiagCode::UnusedParameter: return str_lit("unused-parameter");

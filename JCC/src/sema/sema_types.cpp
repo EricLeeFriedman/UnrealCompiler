@@ -810,6 +810,10 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::OldStyleCast: return kThirdOldStyleCast;
         case DiagCode::UninitializedLocal: return kThirdUninitializedLocal;
         case DiagCode::MisleadingIndentation: return kThirdMisleadingIndentation;
+        case DiagCode::UnusedLambdaCapture: return kThirdUnusedLambdaCapture;
+        case DiagCode::UnusedLocalTypedef: return kThirdUnusedLocalTypedef;
+        case DiagCode::UnusedPrivateField: return kThirdUnusedPrivateField;
+        case DiagCode::UnusedConstVariable: return kThirdUnusedConstVariable;
         case DiagCode::SuggestOverride: return kThirdSuggestOverride;
         case DiagCode::SuggestDestructorOverride: return kThirdSuggestDtorOverride;
         case DiagCode::InconsistentDestructorOverride: return kThirdInconsistentDtorOverride;
@@ -1533,6 +1537,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::VexingParse: return "this declares a function, not a variable";
         case DiagCode::DeprecatedDeclaration: return "a function, variable or member marked deprecated is used";
         case DiagCode::UnusedVariable: return "a local variable is never used";
+        case DiagCode::UnusedLambdaCapture: return "a lambda capture is not used";
+        case DiagCode::UnusedLocalTypedef: return "a local typedef is never used";
+        case DiagCode::UnusedPrivateField: return "a private field is never used";
+        case DiagCode::UnusedConstVariable: return "a variable of the file is never used";
         case DiagCode::UnusedResult: return "the result is thrown away, and the function or its type says it must be used";
         case DiagCode::DeprecatedCopy: return "the implicit copy constructor of this class is deprecated: it declares a copy assignment operator or a destructor";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";

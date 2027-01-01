@@ -2,7 +2,7 @@
 static int a;  // error
 namespace {
 int c;  // error
-const int d = 1;
+const int d = 1;  // error
 }
 static const char* f_name = "x";  // error
 static int h;

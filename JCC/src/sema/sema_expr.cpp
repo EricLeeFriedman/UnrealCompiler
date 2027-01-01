@@ -44613,6 +44613,144 @@ static void forget_parse_errors_of_unowned(Sema* s) {
     }
 }
 
+// Whether [first, end) writes an attribute.
+static bool writes_attribute(Sema* s, u32 first, u32 end) {
+    for (u32 t = first; t < end && t < s->p->toks.count; ++t) {
+        if (kw_at(s, t) == Kw::attribute || kw_at(s, t) == Kw::declspec || (tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare))) return true;
+    }
+    return false;
+}
+
+// Whether `value` is a literal or a name, or a list of such: nothing it does would be missed.
+static bool plain_value(const Parser* p, u32 value, u32 depth) {
+    if (value == 0) return true;
+    const Node& n = p->nodes.data[value];
+    if (n.kind == NodeKind::Number || n.kind == NodeKind::Char || n.kind == NodeKind::String || n.kind == NodeKind::Bool || n.kind == NodeKind::Nullptr || n.kind == NodeKind::Name) return true;
+    if (depth > 4 || (n.kind != NodeKind::InitList && n.kind != NodeKind::ParenInit && n.kind != NodeKind::Unary)) return false;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (!plain_value(p, child, depth + 1)) return false;
+    }
+    return true;
+}
+
+// Whether a value of `type` is numbers and pointers only, which making and dropping does nothing else.
+static bool plain_numbers(Sema* s, QualType type) {
+    for (u32 depth = 0; depth < 8 && type != 0 && !is_unresolved(s, type); ++depth) {
+        const Type t = canonical_type(s, type);
+        if (t.kind != TypeKind::Array) return t.kind == TypeKind::Builtin || t.kind == TypeKind::Pointer || t.kind == TypeKind::Enum;
+        type = t.a;
+    }
+    return false;
+}
+
+// Whether the class of the private field `field` is all here, so that a member nothing names is never used: no friend, no
+// class inside, and every function of it with its body.
+static bool class_is_all_here(Sema* s, u32 field) {
+    const Parser* p = s->p;
+    const u32 owner = p->scopes.data[p->decls.data[field].scope].owner;
+    if (owner == 0 || (p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclUnion))) return false;
+    for (u32 up = p->decls.data[owner].scope; up != 0; up = p->scopes.data[up].parent) {
+        const u32 outer = p->scopes.data[up].owner;
+        if (outer != 0 && (p->decls.data[outer].flags & (kDeclTemplated | kDeclSpecialization))) return false;
+    }
+    for (u32 member = p->decls.data[owner].first_child; member != 0; member = p->decls.data[member].next) {
+        const Decl& m = p->decls.data[member];
+        if ((m.flags & kDeclFriend) || m.kind == DeclKind::Class || m.kind == DeclKind::ClassTemplate || m.kind == DeclKind::FunctionTemplate) return false;
+        if (m.kind != DeclKind::Function || (m.flags & kDeclDefinition)) continue;
+        // (Its body may stand outside the class.)
+        bool defined = false;
+        for (u32 other = 1; other < p->decls.count && !defined; ++other) {
+            const Decl& o = p->decls.data[other];
+            defined = o.kind == DeclKind::Function && o.scope == m.scope && o.name == m.name && (o.flags & kDeclDefinition);
+        }
+        if (!defined) return false;
+    }
+    for (u32 t = p->decls.data[owner].tok, steps = 0; t < p->toks.count && steps < 100000; ++t, ++steps) {
+        if (kw_at(s, t) == Kw::friend_) return false;
+        if (tok_is(s, t, Tok::LBrace)) {
+            for (u32 end = skip_group(s, t, p->toks.count); t < end; ++t) {
+                if (kw_at(s, t) == Kw::friend_) return false;
+            }
+            break;
+        }
+    }
+    return true;
+}
+
+// How often the constructors of the class of `field` name it only to give it a plain value.
+static u32 initializer_mentions(Sema* s, u32 field) {
+    const Parser* p = s->p;
+    u32 said = 0;
+    for (u32 ctor = 1; ctor < p->decls.count; ++ctor) {
+        const Decl& c = p->decls.data[ctor];
+        if (c.kind != DeclKind::Function || c.scope != p->decls.data[field].scope || c.name != kNameConstructor || c.init == 0 || p->nodes.data[c.init].kind != NodeKind::Body) continue;
+        for (u32 init = p->nodes.data[c.init].first; init != 0 && p->nodes.data[init].kind == NodeKind::MemInit; init = p->nodes.data[init].next) {
+            const Node& m = p->nodes.data[init];
+            if (m.ref != field) continue;
+            bool plain = true;
+            for (u32 child = m.first; child != 0; child = p->nodes.data[child].next) plain = plain && plain_value(p, child, 0);
+            said += plain;
+        }
+    }
+    return said;
+}
+
+// -Wunused-private-field and -Wunused-const-variable, of the file compiled:
+// one whose name stands nowhere else in the translation unit.
+static void check_unused_members(Sema* s) {
+    const Parser* p = s->p;
+    const u64 mark = arena_pos(&s->scratch);
+    const bool fields = (s->options.warnings.words[2] & kThirdUnusedPrivateField) != 0;
+    const bool constants = (s->options.warnings.words[2] & kThirdUnusedConstVariable) != 0;
+    u32* found = push_array<u32>(&s->scratch, p->decls.count);
+    u32 count = 0;
+    u32 idents = 0;
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if ((d.kind != DeclKind::Field && d.kind != DeclKind::Var) || d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclFriend | kDeclLocal)) || !(p->toks.data[d.tok].flags & kPpFileLoc)) continue;
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (d.kind == DeclKind::Field) {
+            if (!fields || (d.reserved & kDeclAccessMask) != kDeclPrivate || !in_main_file(s, d.tok) || !plain_numbers(s, decl_type(s, decl, 0)) || !plain_value(p, d.init, 0)) continue;
+        } else if (d.kind == DeclKind::Var) {
+            const QualType type = decl_type(s, decl, 0);
+            if (!constants || x == nullptr || p->scopes.data[d.scope].kind != ScopeKind::Namespace || (d.reserved & kDeclCLinkage) || !in_main_file(s, d.tok) || !plain_numbers(s, type) || !plain_value(p, d.init, 0)) continue;
+            bool internal = declared_static(s, x);
+            for (u32 scope = d.scope; !internal && scope != 0 && p->scopes.data[scope].kind == ScopeKind::Namespace; scope = p->scopes.data[scope].parent) {
+                const u32 owner = p->scopes.data[scope].owner;
+                internal = owner != 0 && p->decls.data[owner].name == kNameAnonNamespace;
+            }
+            // (A "const" one is the file's own without saying so, unless it says "extern" or "inline".)
+            QualType element = type;
+            while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
+            bool shared = false;
+            for (u32 t = x->spec_first; t < d.tok && !shared; ++t) shared = kw_at(s, t) == Kw::extern_ || kw_at(s, t) == Kw::inline_;
+            if (kw_at(s, x->spec_first) == Kw::extern_) continue;
+            if (!(canonical(s, element) & kQualConst) || (!internal && shared)) continue;
+        } else {
+            continue;
+        }
+        if (x != nullptr && writes_attribute(s, x->spec_first, x->decl_end)) continue;
+        found[count++] = decl;
+        if (d.name >= idents) idents = d.name + 1;
+    }
+    if (count != 0) {
+        u8* seen = push_array_zero<u8>(&s->scratch, idents);
+        for (u32 i = 0; i < count; ++i) seen[p->decls.data[found[i]].name] = 1;
+        const PpToken* toks = p->toks.data;
+        for (u32 t = 0, end = static_cast<u32>(p->toks.count); t < end; ++t) {
+            if (toks[t].kind == Tok::Identifier && toks[t].ident < idents && seen[toks[t].ident] != 0 && seen[toks[t].ident] < 8) ++seen[toks[t].ident];
+        }
+        for (u32 i = 0; i < count; ++i) {
+            const Decl& d = p->decls.data[found[i]];
+            const bool field = d.kind == DeclKind::Field;
+            if (seen[d.name] == 8 || seen[d.name] != 2 + (field && seen[d.name] > 2 ? initializer_mentions(s, found[i]) : 0) || (field && !class_is_all_here(s, found[i]))) continue;
+            const DiagCode code = field ? DiagCode::UnusedPrivateField : DiagCode::UnusedConstVariable;
+            sema_report(s, d.tok, DiagSeverity::Warning, code);
+        }
+    }
+    arena_reset_to(&s->scratch, mark);
+}
+
 // -Wunused-function: a "static" function, or one in an unnamed namespace, of the file compiled, whose name stands nowhere else
 // in the whole translation unit. (A use through a template that is never instantiated, a second declaration and an overload
 // of the name all count, so some that clang tells are not.)
@@ -49318,6 +49456,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_function_only_attributes(s, decl);
     for (u32 decl : checked.decls) check_attribute_subjects(s, decl);
     if (s->options.warnings.words[1] & kMoreUnusedFunction) check_unused_functions(s, checked.decls);
+    if (s->options.warnings.words[2] & (kThirdUnusedPrivateField | kThirdUnusedConstVariable)) check_unused_members(s);
     for (u32 decl : checked.decls) check_ignored_attributes(s, decl);
     for (u32 decl : checked.decls) check_using_declaration(s, decl);
     for (u32 decl : checked.decls) check_using_conflict(s, decl);

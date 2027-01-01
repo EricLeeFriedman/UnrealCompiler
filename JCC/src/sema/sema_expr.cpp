@@ -42076,9 +42076,8 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
                 c->past_label = true;
                 if (switches == 0) sema_report(c->s, n.tok, DiagSeverity::Error, DiagCode::CaseOutsideSwitch);
                 else if (c->constant_branches != 0) sema_report(c->s, n.tok, DiagSeverity::Error, DiagCode::JumpIntoConstexprIf);
-                // (Its values, "case n:" of a variable that is not constant.)
-                for (u32 value = switches != 0 && c->function != 0 && n.kind == NodeKind::Case ? n.first : 0; value != 0; value = p->nodes.data[value].next) {
-                    if (value != n.first && n.op != 1) break;
+                // (Its values, "case n:" of a variable that is not constant: one, or the two of a range. The statement labelled follows them.)
+                for (u32 value = switches != 0 && c->function != 0 && n.kind == NodeKind::Case ? n.first : 0, left = n.op == 1 ? 2 : 1; value != 0 && left != 0; value = p->nodes.data[value].next, --left) {
                     if (never_constant_node(c->s, value, Env{0, c->function}) || reads_runtime_object(c->s, value, Env{0, c->function})) sema_report(c->s, first_token(p, value, 0), DiagSeverity::Error, DiagCode::NotConstantExpression);
                 }
                 break;

@@ -1,0 +1,25 @@
+// A class derived from lambdas, asked how its objects are copied and assigned: a base that is a closure is no class with functions of its own.
+template<class... T> struct Ov : T... { using T::operator()...; };
+template<class... T> Ov(T...) -> Ov<T...>;
+struct By { By& operator=(By) noexcept; }; 
+template<class F> struct Holds : F { By b; int n; }; template<class F> Holds(F, By, int) -> Holds<F>;
+template<class F> struct Prot : protected F { Prot(F f) : F(f) {} Prot(const Prot&) = default; Prot& operator=(const Prot&) = default; };
+#define ALL(T) (__is_assignable(T&, T) | __is_assignable(T&, const T&) << 1 | __is_nothrow_assignable(T&, T) << 2 | __is_nothrow_assignable(T&, const T&) << 3 | __is_trivially_assignable(T&, T) << 4 \
+ | __is_constructible(T, T) << 5 | __is_nothrow_constructible(T, const T&) << 6 | __is_trivially_constructible(T, T) << 7 | __has_nothrow_assign(T) << 8 | __has_trivial_assign(T) << 9 | __has_nothrow_copy(T) << 10 | __is_trivially_copyable(T) << 11)
+int u_a() { auto o = Ov{[](int) { return 1; }, [](char) { return 2; }}; using T = decltype(o); return ALL(T); }
+int u_b() { int k = 0; auto o = Ov{[k](int) { return k; }, [](char) { return 2; }}; using T = decltype(o); return ALL(T); }
+int u_c() { auto o = Holds{[](int) { return 1; }, By(), 1}; using T = decltype(o); return ALL(T); }
+int u_d() { auto l = [](int) { return 1; }; using T = Prot<decltype(l)>; return ALL(T); }
+int u_e() { int k = 0; auto l = [&k](int) { return 1; }; using T = Prot<decltype(l)>; return ALL(T); }
+struct M { M(); M(M&&) noexcept; M& operator=(M&&) noexcept; };
+int u_f() { M m; auto l = [m = static_cast<M&&>(m)](int) { return 1; }; using T = Ov<decltype(l)>; return ALL(T); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(u_a());
+    h = h * 31 + static_cast<unsigned>(u_b());
+    h = h * 31 + static_cast<unsigned>(u_c());
+    h = h * 31 + static_cast<unsigned>(u_d());
+    h = h * 31 + static_cast<unsigned>(u_e());
+    h = h * 31 + static_cast<unsigned>(u_f());
+    return static_cast<int>(h & 0x7fffffff);
+}

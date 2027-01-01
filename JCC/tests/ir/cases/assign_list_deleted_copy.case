@@ -1,0 +1,21 @@
+// An assignment from a list of an object whose class has a deleted copy assignment, beside templates and others.
+struct C { int v; C(int x) : v(x) {} C& operator=(C&& o) { v = 1; return *this; } C& operator=(int) { v = 2; return *this; } }; struct CD : C { using C::C; };
+struct G { int v; G(int x) : v(x) {} G& operator=(G&& o) { v = 1; return *this; } template <class U> G& operator=(const U&) { v = 3; return *this; } }; struct GD : G { using G::G; };
+struct H { int v; H(int x) : v(x) {} H& operator=(H&& o) { v = 1; return *this; } H& operator=(const int*) { v = 2; return *this; } template <class U> H& operator=(const U&) { v = 3; return *this; } }; struct HD : H { using H::H; };
+struct I { int v; I(int x) : v(x) {} I& operator=(I&& o) { v = 1; return *this; } I& operator=(int) { v = 2; return *this; } template <class U> I& operator=(U*) { v = 3; return *this; } }; struct ID : I { using I::I; };
+template <class T, class S_> int op1() { T x(5); S_ S(6); int r = 0; if constexpr (requires { x = {S}; }) { x = {S}; r = x.v; } else r = 9; return r; }
+template <class T, class S_> int op2() { return requires(T x, S_ S) { x = {S}; }; }
+int c_a() { return op1<C, CD>(); } int c_b() { return op1<G, GD>(); } int c_c() { return op1<H, HD>(); } int c_d() { return op1<I, ID>(); } int c_a2() { return op2<C, CD>(); } int c_b2() { return op2<G, GD>(); } int c_c2() { return op2<H, HD>(); } int c_d2() { return op2<I, ID>(); } int c_e() { return op1<C, C>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_a2());
+    h = h * 31 + static_cast<unsigned>(c_b2());
+    h = h * 31 + static_cast<unsigned>(c_c2());
+    h = h * 31 + static_cast<unsigned>(c_d2());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    return static_cast<int>(h & 0x7fffffff);
+}

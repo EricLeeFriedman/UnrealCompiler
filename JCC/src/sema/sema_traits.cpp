@@ -4558,8 +4558,9 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
     return result;
 }
 
-// Whether the virtual bases of a class, its own and its bases', are made of nothing without throwing, but for `left_out`, which is made another way.
-static Answer virtual_bases_nothrow(Sema* s, u32 decl, u32 inst, QualType left_out, u32 depth) {
+// Whether the virtual bases of a class, its own and its bases', are made of nothing without throwing, but for the `length` classes of `path`,
+// which an inherited constructor makes.
+static Answer virtual_bases_nothrow(Sema* s, u32 decl, u32 inst, const QualType* path, u32 length, u32 depth) {
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
@@ -4573,8 +4574,10 @@ static Answer virtual_bases_nothrow(Sema* s, u32 decl, u32 inst, QualType left_o
         if (type == 0 || is_unresolved(s, type)) return Answer::Unknown;
         const Type t = canonical_type(s, type);
         if (t.kind != TypeKind::Record) continue;
-        Answer told = virtual_bases_nothrow(s, t.a, t.d, left_out, depth + 1);
-        if (told == Answer::Yes && bases[i].is_virtual && (canonical(s, type) & ~kQualMask) != left_out) {
+        Answer told = virtual_bases_nothrow(s, t.a, t.d, path, length, depth + 1);
+        bool made = false;
+        for (u32 k = 0; k < length && !made; ++k) made = (canonical(s, path[k]) & ~kQualMask) == (canonical(s, type) & ~kQualMask);
+        if (told == Answer::Yes && bases[i].is_virtual && !made) {
             const QualType whole = type_record(s, t.a, t.d);
             told = defaulted_may_throw(s, whole, 0, kNameConstructor) ? Answer::No
                                                                       : class_value_init(s, whole, t, Trait::IsNothrowConstructible, &why, false);
@@ -4603,8 +4606,7 @@ int made_without_throwing(Sema* s, QualType made, u32 fn, u32 inst) {
     int result = class_facts(s, canonical_type(s, made).a, canonical_type(s, made).d, &facts, &why, 0) ? 1 : -1;
     if (result == 1 && length != 0 && (facts & kClassVirtualBases)) {
         // (Those further up are made by the class too.)
-        const Answer above =
-            virtual_bases_nothrow(s, canonical_type(s, made).a, canonical_type(s, made).d, canonical(s, path[length - 1]) & ~kQualMask, 0);
+        const Answer above = virtual_bases_nothrow(s, canonical_type(s, made).a, canonical_type(s, made).d, path, length, 0);
         if (above == Answer::No) return 0;
         if (above == Answer::Unknown) result = -1;
     }
@@ -5117,9 +5119,9 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, Q
                 // (Else as "noexcept(initializer)" has it, but for what makes an object of its value.)
                 const int throws = noexcept_operand(s, init, Env{env, field});
                 if (throws == 1) return Answer::No;
-                // (In braces, "U u{this};", what makes the object is told too.)
+                // (What makes the object is told too, but for an array's without braces.)
                 const bool braced = p->nodes.data[init].kind == NodeKind::InitList;
-                if ((object && !braced) || throws != 0) result = Answer::Unknown;
+                if ((t.kind == TypeKind::Array && !braced) || throws != 0) result = Answer::Unknown;
                 continue;
             }
             while (t.kind == TypeKind::Array) t = canonical_type(s, t.a);
@@ -6261,9 +6263,10 @@ static bool defaults_throw(Sema* s, const QualType* types, u32 count) {
     u32 env = 0;
     Why why = Why::None;
     if (c.kind != TypeKind::Record || count > 9 || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
-    bool any = false;
+    bool any = class_inherits_constructors(s, def);  // (the bases' are not looked through)
     for (u32 m = p->decls.data[def].first_child; m != 0 && !any; m = p->decls.data[m].next) {
-        const Decl& d = p->decls.data[m];
+        const u32 fn = p->decls.data[m].kind == DeclKind::FunctionTemplate ? p->decls.data[m].target : m;
+        const Decl& d = p->decls.data[fn];
         if (d.name != kNameConstructor || d.kind != DeclKind::Function) continue;
         u32 index = 0;
         for (u32 x = d.first_child; x != 0 && !any; x = p->decls.data[x].next) {
@@ -6364,6 +6367,10 @@ bool eval_type_trait(Sema* s, u32 node, Env env, Value* out, Why* why) {
     const bool told = trait_value(s, trait, types, count, out, why);
     // (The default arguments of the constructor it takes are evaluated too.)
     if (told && trait == Trait::IsNothrowConstructible && out->bits != 0 && defaults_throw(s, types, count)) out->bits = 0;
+    if (told && trait == Trait::IsNothrowConvertibleTo && out->bits != 0) {
+        const QualType made[2] = {types[1], types[0]};
+        if (defaults_throw(s, made, 2)) out->bits = 0;
+    }
     return told;
 }
 

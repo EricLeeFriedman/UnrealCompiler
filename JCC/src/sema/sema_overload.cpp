@@ -746,6 +746,8 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
     bool unknown = false;
     bool any = false;
     u32 steps = 0;
+    InheritedBase inherited[kMaxInheritedBases];  // plain-data-ok: inherited_bases fills those it counts
+    u32 through = 0;                              // the entry of them that the one looked at is inherited through, + 1
     // The constructors of class definition `of` (in `of_env`) that the one argument converts to.
     // (Of a base whose constructors are inherited, `base_self`: not the ones that copy or move it.)
     auto scan = [&](u32 of, u32 of_env, QualType base_self) {
@@ -762,7 +764,10 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
                 // A constructor template: with its arguments deduced from the one argument, a
                 // constructor like any other.
                 u32 fn = d.target;
-                if (base_self != 0 && own_template_takes_the_same(s, def, env, x, of_env)) continue;
+                bool hidden = base_self != 0 && own_template_takes_the_same(s, def, env, x, of_env);
+                for (u32 up = through; up != 0 && !hidden; up = inherited[up - 1].through)
+                    hidden = own_template_takes_the_same(s, inherited[up - 1].def, inherited[up - 1].env, x, of_env);
+                if (hidden) continue;
                 bool conditional = explicit_is_conditional(s, fn);
                 if (!conditional && (has_keyword(s, x, Kw::explicit_) || has_keyword(s, fn, Kw::explicit_))) continue;
                 {
@@ -850,7 +855,10 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
             QualType first = s->type_lists.data[ft.b];
             if (base_self != 0) {
                 if (copies_the_class(s, first, base_self, type_record(s, to.a, to.d))) continue;
-                if (own_constructor_takes_the_same(s, def, env, ft)) continue;
+                bool hidden = own_constructor_takes_the_same(s, def, env, ft);
+                for (u32 up = through; up != 0 && !hidden; up = inherited[up - 1].through)
+                    hidden = own_constructor_takes_the_same(s, inherited[up - 1].def, inherited[up - 1].env, ft);
+                if (hidden) continue;
             }
             Conv c = convert(s, arg, first, false, false, depth + 1);
             if (c.rank == Rank::Unknown) unknown = true;
@@ -861,10 +869,12 @@ Rank constructor_conversion(Sema* s, const Expr& arg, const Type& to, u32 depth)
     // A using-declaration that inherits a base's constructors: the base's, and its own base's if
     // it inherits them in turn.
     if (!unknown && !any && inherits_constructors(s, def)) {
-        InheritedBase inherited[kMaxInheritedBases] = {};
         u32 inherited_count = 0;
         const bool all = inherited_bases(s, def, env, inherited, &inherited_count, &why);
-        for (u32 i = 0; i < inherited_count && !unknown && !any; ++i) scan(inherited[i].def, inherited[i].env, inherited[i].self);
+        for (u32 i = 0; i < inherited_count && !unknown && !any; ++i) {
+            through = inherited[i].through;
+            scan(inherited[i].def, inherited[i].env, inherited[i].self);
+        }
         if (!all && !any) unknown = true;
     }
     // One constructor that takes it is enough for a conversion by a constructor: if others may
@@ -3309,7 +3319,7 @@ static bool starts_aggregate(Sema* s, const Expr& item, QualType type) {
 // Whether the one initializer of a list starts the first base of aggregate `cls`, itself an aggregate, without braces of its own: "{1}" for a
 // "struct D : S { }" of a "struct S { int m; }".
 static bool starts_base(Sema* s, const Expr& item, QualType cls) {
-    for (u32 depth = 0; depth < 8 && class_is_aggregate(s, cls); ++depth) {
+    for (u32 depth = 0; depth < 8 && class_is_aggregate(s, cls) && !takes_constructors_of_base(s, cls); ++depth) {
         const Type c = canonical_type(s, cls);
         Why why = Why::None;
         const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
@@ -4188,7 +4198,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                     // (Another constructor that may take that many: not judged.)
                     if (cf.c >= arg.list_count) other = true;
                 }
-                if (list_seen && !list_fits && !other) return conv_of(Rank::None);
+                if (list_seen && !list_fits && !other && !inherits_constructors(s, def)) return conv_of(Rank::None);  // (nor by one of a base's)
             }
         }
         if (arg.list_count > 1 && arg.list_uniform && plain_aggregate(s, target)) {
@@ -6536,6 +6546,9 @@ int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     // (A conversion function beside a constructor the class inherits: as beside any that is not its own, in clang-cl. Not where both are templates.)
     if (a.implicit != b.implicit && a.is_template && b.is_template && (a.implicit == kImplicitConversion || b.implicit == kImplicitConversion)) return 0;
     if ((a.implicit == kImplicitConversion && b.inherited) || (b.implicit == kImplicitConversion && a.inherited)) return b.inherited ? -1 : 1;
+    // (The class's own implicit copy or move constructor beside an inherited one, "T({})": not an assignment beside one a base brings in.)
+    if (!a.has_object && (a.implicit == kImplicitCopy || a.implicit == kImplicitMove) && b.inherited && b.decl != 0) return -1;
+    if (!b.has_object && (b.implicit == kImplicitCopy || b.implicit == kImplicitMove) && a.inherited && a.decl != 0) return 1;
     // (Each better for another argument: neither is taken, whichever class each is of.)
     const int nearer = inheriting_constructor_order(s, a, b);
     return nearer != 0 && better_crosswise(s, a, b) ? 0 : nearer;
@@ -9273,17 +9286,23 @@ bool copied_list_takes_explicit(Sema* s, QualType cls, const Expr* args, u32 arg
     u32 env = 0;
     Why why = Why::None;
     if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
-    const u32 scope = s->p->decls.data[def].own_scope;
-    const u32* found = s->p->names.find((u64{scope} << 32) | kNameConstructor);
-    bool any_explicit = false;
-    for (u32 x = scope != 0 && found != nullptr ? *found : 0; x != 0 && !any_explicit; x = s->p->decls.data[x].prev_named) {
-        const Decl& d = s->p->decls.data[x];
-        const u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
-        any_explicit = d.scope == scope && fn != 0 && has_keyword(s, fn, Kw::explicit_);
+    InheritedBase bases[kMaxInheritedBases];  // plain-data-ok: inherited_bases fills `count`
+    u32 count = 0;
+    bool any_explicit = inherits_constructors(s, def) && !inherited_bases(s, def, env, bases, &count, &why);
+    for (u32 i = 0; i <= count && !any_explicit; ++i) {
+        const u32 scope = s->p->decls.data[i == 0 ? def : bases[i - 1].def].own_scope;
+        const u32* found = s->p->names.find((u64{scope} << 32) | kNameConstructor);
+        for (u32 x = scope != 0 && found != nullptr ? *found : 0; x != 0 && !any_explicit; x = s->p->decls.data[x].prev_named) {
+            const Decl& d = s->p->decls.data[x];
+            const u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
+            any_explicit = d.scope == scope && fn != 0 && has_keyword(s, fn, Kw::explicit_);
+        }
     }
     if (!any_explicit) return false;
     const OverloadResult best = constructors_in(s, cls, args, argc, false, true, true, false);
-    return best.kind == Overload::Chosen && best.implicit == kImplicitNone && best.decl != 0 && explicit_in(s, best.decl, best.inst) == 1;
+    // (Nor is one made where the explicit ones leave none the best.)
+    return best.surely_ambiguous ||
+           (best.kind == Overload::Chosen && best.implicit == kImplicitNone && best.decl != 0 && explicit_in(s, best.decl, best.inst) == 1);
 }
 
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces) {
@@ -9801,6 +9820,20 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                     out.list_element = list_element;
                     return out;
                 }
+                if (all && inherits && list_alone == 2 && list_constructors == 2) {
+                    // (The same one of two bases, neither a base of the other: ambiguous.)
+                    Candidate one = {};
+                    Candidate other = {};
+                    one.decl = lists[0].fn;
+                    one.inst = lists[0].env;
+                    other.decl = lists[1].fn;
+                    other.inst = lists[1].env;
+                    if (p->decls.data[one.decl].scope != p->decls.data[other.decl].scope && inheriting_constructor_order(s, one, other) == 0) {
+                        out.why = kWhyAmbiguous;
+                        out.surely_ambiguous = true;
+                        return out;
+                    }
+                }
                 if (!none && list_constructors > 1 && list_constructors <= kListConstructors && any_element == kAnyElements && !template_lists) {
                     // (Of several element types: the one of them that can take the arguments, or the better of those that can.)
                     const OverloadResult best = among_list_constructors(s, cls, args, argc, copy_init, lists, list_constructors);
@@ -9924,6 +9957,26 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             made.state = kViable;
             set.list.push(made);
             base_given = true;
+        }
+    }
+    // (Of several bases, those of two would be ambiguous: clang gives the class one of its own where any of them has one. So it does where
+    // the one base is given its own in this way.)
+    if (argc == 0 && any_declared && !default_plain && !base_given) {
+        bool several = false;
+        for (u32 i = 1; i < levels; ++i) several = several || bases[i].through == 0;
+        for (u32 level = 0; level < levels && !base_given; ++level) {
+            if (bases[level].through != 0) continue;
+            base_given = several && class_has_default_constructor(s, bases[level].self);
+            if (base_given) break;
+            const OverloadResult of_base = constructors_for(s, bases[level].self, nullptr, 0, false, false, true);
+            base_given = of_base.kind == Overload::Chosen && (several || of_base.implicit == kImplicitDefault);
+        }
+        if (base_given) {
+            Candidate made = {};
+            made.implicit = kImplicitDefault;
+            made.result = type_builtin(s, Builtin::Void);
+            made.state = kViable;
+            set.list.push(made);
         }
     }
     // The base's constructors it inherits: all but the ones that copy or move the base.

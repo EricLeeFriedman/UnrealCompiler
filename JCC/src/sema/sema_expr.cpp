@@ -8097,6 +8097,12 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::TypeAsValue);
         return unknown();
     }
+    // ("bool b = C;" of a concept: it is asked of arguments only.)
+    if (kind_named == DeclKind::Concept && n.kind == NodeKind::Name && !t->judging && t->body_inst == 0 && !t->s->p->lang_c && tok_at(t->s, n.tok).kind == Tok::Identifier &&
+        !tok_is(t->s, n.tok + 1, Tok::Less)) {
+        sema_report(t->s, n.tok, DiagSeverity::Error, DiagCode::TypeAsValue);
+        return unknown();
+    }
     // (A function by name may be one of several: the one a call chooses is reported there.)
     u32 alone[8] = {};
     u32 overloads = 0;
@@ -16676,9 +16682,9 @@ static void report_condition(Typer* t, u32 node, bool integral) {
         return;
     }
     if (w.kind == NodeKind::DeclStmt) {
-        // ("if (S x = s)", "while (auto x = f())": the variable.)
-        if (w.ref == 0 || p->decls.data[w.ref].kind != DeclKind::Var) return;
-        const QualType type = decl_type(s, w.ref, 0);
+        // ("if (S x = s)", "while (auto x = f())": the variable. "if (auto [a, b] = f())": what is taken apart.)
+        if (w.ref == 0 || (p->decls.data[w.ref].kind != DeclKind::Var && p->decls.data[w.ref].kind != DeclKind::Decomposition)) return;
+        const QualType type = p->decls.data[w.ref].kind == DeclKind::Var ? decl_type(s, w.ref, 0) : body_auto_type(t, w.ref);
         if (type != 0) report_no_condition(t, p->nodes.data[node].tok, lvalue(type), integral);
         return;
     }

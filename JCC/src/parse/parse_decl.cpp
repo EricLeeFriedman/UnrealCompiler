@@ -2702,6 +2702,14 @@ static u32 namespace_in_inline_one(Parser* p, u32 scope, u32 name, u32 depth) {
     return 0;
 }
 
+// "int x asm(L"y");" and "asm("")" after a declarator, at the "(": the name is a string of bytes, and not empty. (And read on.)
+static void check_asm_label(Parser* p) {
+    if (!at(p, Tok::LParen) || p->tentative != 0 || peek(p).kind < Tok::StringLiteral || peek(p).kind > Tok::Utf32StringLiteral) return;
+    const Str written = pp_spelling(p->pp, &p->arena, peek(p));
+    if (written.len != 0 && written.data[0] != '"') fail(p, "the name after asm is not a wide string");
+    else if (written.len == 2) fail(p, "the name after asm is not empty");
+}
+
 bool parse_namespace(Parser* p) {
     bool is_inline = eat_kw(p, Kw::inline_);
     u32 key_tok = p->pos;
@@ -4217,6 +4225,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                         if (!ok) break;
                     } else if (at_kw(p, Kw::asm_)) {
                         bump(p);
+                        check_asm_label(p);
                         if (!at(p, Tok::LParen) || !skip_balanced(p)) ok = fail(p, "expected '(' after asm");
                         if (!ok) break;
                     } else {
@@ -4276,6 +4285,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     skip_attributes(p);
                     if (at_kw(p, Kw::asm_)) {
                         bump(p);
+                        check_asm_label(p);
                         if (!at(p, Tok::LParen) || !skip_balanced(p)) ok = fail(p, "expected '(' after asm");
                         skip_attributes(p);
                     }

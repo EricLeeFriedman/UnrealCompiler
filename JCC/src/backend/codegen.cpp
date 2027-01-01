@@ -1003,6 +1003,12 @@ void jump_to_block(FnCg* c, u32 to) {
     jmp_to(&c->a, to);
 }
 
+void gen_invoke_end(FnCg* c, const Inst& inst, const CallWords* call) {
+    if (inst.op != OP_INVOKE) return;
+    gen_edge(c, call->normal);
+    jump_to_block(c, call->normal);
+}
+
 namespace {
 
 // ---- blocks ---------------------------------------------------------------------------------------

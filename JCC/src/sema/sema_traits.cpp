@@ -2730,14 +2730,15 @@ static Answer converts_unchecked(Sema* s, QualType from, QualType to, Why* why) 
     if (tt.kind == TypeKind::Builtin && tt.builtin == Builtin::Void) return answer(ft.kind == TypeKind::Builtin && ft.builtin == Builtin::Void);
     if (ft.kind == TypeKind::Builtin && ft.builtin == Builtin::Void) return Answer::No;
     if (tt.kind == TypeKind::Array || tt.kind == TypeKind::Function) return Answer::No;
-    if (ft.kind == TypeKind::Pointer && tt.kind == TypeKind::Pointer) {
-        // Pointer to pointer, as an argument given to a parameter is judged: qualifiers
-        // gained at any level, a base for a derived class, void.
+    const Type held = ft.kind == TypeKind::LValueRef || ft.kind == TypeKind::RValueRef ? type_of(s, canonical(s, ft.a)) : ft;
+    if (held.kind == TypeKind::Pointer && tt.kind == TypeKind::Pointer) {
+        // Pointer to pointer, or a reference to one, as an argument given to a parameter is judged:
+        // qualifiers gained at any level, a base for a derived class, void.
         Expr value = expr_of_declared(s, cf, false);
         int judged = value.type != 0 ? expr_converts(s, value, ct) : -1;
         if (judged == 1) {
             // (Not to a base that is private or protected, or that the class has more than one of.)
-            QualType pf = canonical(s, ft.a) & ~kQualMask;
+            QualType pf = canonical(s, held.a) & ~kQualMask;
             QualType pt = canonical(s, tt.a) & ~kQualMask;
             const Type rf = type_of(s, pf);
             const Type rt = type_of(s, pt);

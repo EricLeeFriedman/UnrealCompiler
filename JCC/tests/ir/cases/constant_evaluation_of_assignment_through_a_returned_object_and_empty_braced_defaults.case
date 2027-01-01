@@ -1,0 +1,15 @@
+// Constant evaluation: "*out++ = c" and "a.operator*() = c" assign through the object a call gives (fmt's appenders), and a
+// constructor's "= {}" default argument is made of nothing, a number or pointer zero.
+struct Buf { int n; constexpr void push(char) { ++n; } };
+struct App { Buf* b; constexpr App& operator=(char c) { b->push(c); return *this; } constexpr App& operator*() { return *this; } constexpr App& operator++() { return *this; } constexpr App operator++(int) { return *this; } };
+template <class It> constexpr It fill_n(It out, int count, const char& value) { for (int i = 0; i < count; ++i) *out++ = value; return out; }
+constexpr int g6() { Buf b{0}; App a{&b}; a = fill_n(a, 3, 'x'); return b.n; }
+enum class K { a, b };
+struct S { int n; constexpr S() : n(0) {} };
+constexpr int g(int a = {}, const int* p = {}, K k = {}, double d = {}, S s = {}) { return a + (p == nullptr) + (int)k + (int)d + s.n + 1; }
+struct C { int v; constexpr C(int a = {}, const int* p = {}, K k = {}, double d = {}, S s = {}) : v(g(a, p, k, d, s)) {} };
+constexpr int h() { C c; return c.v * 10 + g(); }
+struct P { int n; constexpr P& operator=(char c) { n = n * 10 + c - '0'; return *this; } constexpr P& operator*() { return *this; } };
+constexpr int k() { P a{1}; *a = '2'; a.operator*() = '3'; return a.n; }
+template <int N> struct A { static constexpr int v = N; };
+int run() { constexpr auto x = g6(); constexpr auto y = h(); constexpr auto z = k(); return A<x>::v * 1000000 + A<y>::v * 1000 + A<z>::v; }

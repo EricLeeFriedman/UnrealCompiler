@@ -1502,6 +1502,7 @@ constexpr u32 kIntegerWanted = ~0u;
 // 0.
 // `whole`: the expression of that operator, 0 if not told: no operand is converted where it calls an operator function, a friend's or a
 // namespace's too.
+static bool default_argument(Eval* e, u32 param, Env env, QualType type, u32 site, Value* out, u8* told, u32 depth);
 static bool convert_operand(Eval* e, u32 node, const Value* have, Tok op, Value* out, u32 depth, u32 other = 0, u32 whole = 0);
 constexpr u32 kNodeUnknown = ~0u;
 
@@ -9461,7 +9462,12 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
         given.in_default_argument = true;
         given.run_time = e->run_time && !has_specifier(s, ctor, Kw::consteval_);
         given.call_site = site_of(e) != 0 ? site_of(e) : site != 0 ? site : kNoSite;
-        filled = full_count < kMaxCallArgs && pd.init != 0 && eval(&given, pd.init, &full[full_count], depth + 1);
+        // ("locale_ref loc = {}": what is made of nothing, as a function's default argument is.)
+        const bool braces = pd.init != 0 && p->nodes.data[pd.init].kind == NodeKind::InitList && p->nodes.data[pd.init].first == 0;
+        u8 told = 0;
+        filled = full_count < kMaxCallArgs && pd.init != 0 &&
+                 (braces ? default_argument(&given, c, given.env, 0, given.call_site, &full[full_count], &told, depth + 1)
+                         : eval(&given, pd.init, &full[full_count], depth + 1));
         ++full_count;
     }
     Frame frame = {};
@@ -11852,6 +11858,18 @@ static bool default_argument(Eval* e, u32 param, Env env, QualType type, u32 sit
     if (empty && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record && e->cells != nullptr) {
         // "_Pj _Proj = {}" of a class: the object made of nothing, as "T{}" is.
         return construct(e, canonical(s, type) & ~kQualMask, nullptr, nullptr, 0, out, depth + 1) || fail(e, Why::Call);
+    }
+    // ("int n = {}", "T* p = {}": zero.)
+    const TypeKind of = empty && type != 0 && !is_unresolved(s, type) ? canonical_type(s, type).kind : TypeKind::None;
+    if (of == TypeKind::Builtin || of == TypeKind::Enum || of == TypeKind::Pointer) {
+        bool ok = true;
+        if (of == TypeKind::Pointer) {
+            *out = make_value(0, 64, true);
+            out->type = canonical(s, type) & ~kQualMask;
+        } else {
+            *out = convert_to(s, make_value(0, 32, false), canonical(s, type) & ~kQualMask, &ok);
+        }
+        return ok || fail(e, Why::Constant);
     }
     if (!eval(&inner, d.init, out, depth + 1)) return part_failed(e, inner);
     call_done(e, inner);
@@ -16102,6 +16120,14 @@ static bool class_assign(Eval* e, u32 node, const Node& n, Value* out, u32 depth
     QualType left_type = expression_type(e, n.first, depth + 1);
     Type lc = left_type != 0 && !is_unresolved(s, left_type) ? canonical_type(s, left_type) : Type{};
     if (lc.kind == TypeKind::LValueRef || lc.kind == TypeKind::RValueRef) lc = canonical_type(s, lc.a);
+    if (lc.kind == TypeKind::None && (p->nodes.data[n.first].kind == NodeKind::Call || p->nodes.data[n.first].kind == NodeKind::Unary)) {
+        // ("*out++ = c" and "a.front() = v" where an object is what is given back: typed without evaluating it.)
+        bool invalid = false;
+        const QualType typed = unevaluated_type(s, n.first, e->env, &invalid);
+        const Type tc = typed != 0 && !invalid && !is_unresolved(s, typed) ? canonical_type(s, typed) : Type{};
+        const Type referred_to = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef ? canonical_type(s, tc.a) : tc;
+        if (referred_to.kind == TypeKind::Record) lc = referred_to;
+    }
     if (lc.kind != TypeKind::Record) {
         // (A local declared auto, or "*this": what it holds says.)
         const Node& ln = p->nodes.data[n.first];

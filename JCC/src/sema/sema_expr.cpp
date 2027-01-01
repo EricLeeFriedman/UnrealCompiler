@@ -35969,7 +35969,7 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
     for (u32 i = 0; i < lambda_count && a->typer.lambda_count < kMaxLambdaDepth; ++i) a->typer.lambdas[a->typer.lambda_count++] = lambdas[i];
     // ("gs = 1;" in a template: checked as outside one, from C++20 on. annotate_expression puts the typer back.)
     const u32 root = node & ~kBodyCondition;
-    if (a->typer.in_template && !s->p->before_cxx20 && s->returns_asked == 0 && a->typer.lambda_count == 0 && says_something(s->p->nodes.data[root].kind) && independent_code(&a->typer, root, 0)) a->typer.in_template = false;
+    if (a->typer.in_template && (!s->p->before_cxx20 || s->options.strict) && s->returns_asked == 0 && a->typer.lambda_count == 0 && says_something(s->p->nodes.data[root].kind) && independent_code(&a->typer, root, 0)) a->typer.in_template = false;
     if (node & kBodyCondition) {
         report_ambiguous_condition(&a->typer, node & ~kBodyCondition);
         return Str{};
@@ -44999,11 +44999,11 @@ static void drop_errors_of_unowned(Sema* s) {
     s->diags.count = kept;
 }
 
-// Before C++20 clang-cl reads the body of a template's function only when something instantiates it: of one that nothing does, nothing is
+// Before C++20, and without /permissive-, clang-cl reads the body of a template's function only when something instantiates it: of one that nothing does, nothing is
 // said. (One that is constexpr, or whose type is deduced, is read where it stands.)
 static void drop_errors_of_unread_bodies(Sema* s) {
     const Parser* p = s->p;
-    if (s->diags.count == 0 || p->lang_c || !p->before_cxx20) return;
+    if (s->diags.count == 0 || p->lang_c || !p->before_cxx20 || s->options.strict) return;
     Temp temp = temp_begin(&s->scratch);
     u8* read = static_cast<u8*>(arena_push_zero(&s->scratch, p->decls.count, 1));
     for (u32 i = 0; i < s->body_insts.count; ++i) read[s->body_insts.data[i].decl] = 1;

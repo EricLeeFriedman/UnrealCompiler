@@ -2020,6 +2020,10 @@ static Str instance_member_name(Typer* t, bool qualified, u32 owner, u32 owner_i
 
 }  // namespace
 
+void want_undeduced_body(Sema* s, u32 fn, u32 inst) {
+    if (written_deduced(s, fn)) want_body(s, fn, inst);
+}
+
 // Whether function `fn` is a member of a class that is in a function.
 bool member_of_local_class(Sema* s, u32 fn) {
     const Parser* p = s->p;

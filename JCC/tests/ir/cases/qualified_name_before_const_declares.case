@@ -1,0 +1,6 @@
+// "Clock::time_point const before": a declaration, whatever the alias of a specialization's member is found to be.
+struct hrc { struct tp { int v; }; static tp now() { return {7}; } };
+template <bool B, class A, class C> struct cond { using type = A; };
+using Clock = cond<true, hrc, hrc>::type;
+template <class T> int f() { Clock::tp const b = Clock::now(); Clock::tp volatile c = b; Clock::tp const* p = &b; Clock::tp const& r = b; return b.v + p->v + r.v; }
+int run() { return f<int>(); }

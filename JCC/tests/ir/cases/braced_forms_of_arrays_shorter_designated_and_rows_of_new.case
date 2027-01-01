@@ -1,0 +1,29 @@
+struct P { int x; int y = 7; };
+
+int sized(const P (&)[2]) { return 2; }
+int sized(const P (&)[3]) { return 3; }
+
+struct Either {
+    int h;
+    Either(const P (&)[2]) : h(20) {}  // plain-data-ok: what is tested
+    Either(const P (&)[3]) : h(30) {}  // plain-data-ok: what is tested
+};
+
+struct Counted {
+    int h;
+    template <int N> Counted(const P (&a)[N]) : h(N * 100 + a[0].y) {}  // plain-data-ok: what is tested
+};
+
+int rows() {
+    int (*p)[2] = new int[][2]{{4, 7}, {7, 8}, {4, 8}, {9, 6}, {}};
+    int sum = p[0][0] + p[3][1] * 10 + p[4][0] * 100 + p[4][1] * 1000;
+    delete[] p;
+    int (*q)[3] = new int[][3]{{1, 2}, {3}};
+    sum += q[1][0] * 100000 + q[0][1] * 1000000;
+    delete[] q;
+    return sum;
+}
+
+int run() {
+    return rows() * 10 + sized({{4, 6}, {2, 1}}) + Either({{4, 6}, P{2}}).h + Counted({{.y = 2}}).h * 100;
+}

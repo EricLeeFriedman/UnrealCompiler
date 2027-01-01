@@ -1,0 +1,35 @@
+struct C {
+    int h;
+    template <int N> constexpr C(const int (&a)[N][2]) : h(N * 100 + a[0][0] * 10 + a[1][1]) {}  // plain-data-ok: what is tested
+};
+
+template <long long V> struct Told {
+    static long long get() { return V; }
+};
+
+constexpr int subscripted() {
+    int a[2] = {1, 2};
+    int t = 0;
+    auto at = [&](int v) {
+        t = t * 10 + 1;
+        return v;
+    };
+    auto base = [&]() -> int* {
+        t = t * 10 + 2;
+        return a;
+    };
+    int r = at(1)[base()];
+    r = r * 10 + base()[at(0)];
+    return r * 100000 + t;
+}
+
+constexpr int braced() {
+    C c({{1}, {2, 3}});
+    return c.h;
+}
+
+static_assert(braced() == 213);
+
+int run() {
+    return int(Told<subscripted()>::get()) + int(Told<braced()>::get()) * 10000000;
+}

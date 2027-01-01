@@ -6112,6 +6112,14 @@ static bool null_named(const Eval* e, u32 node, u32 depth) {
     return eval(&probe, n.first, &pointer, depth + 1) && null_pointer(&probe, n.first, pointer, depth);
 }
 
+// Whether typing knows the expression at `node` to be no object of a class. One that is not known to be is evaluated to find out, and what
+// that writes, "base()[1]" of a lambda that counts its calls, it would write again: not one known to be none.
+static bool known_no_class(Eval* e, u32 node) {
+    bool invalid = false;
+    const Expr x = unevaluated_expr(e->s, node, e->env, &invalid);
+    return !invalid && x.type != 0 && !is_unresolved(e->s, x.type) && canonical_type(e->s, x.type).kind != TypeKind::Record;
+}
+
 // Where a local variable or an element of a local array is kept, for an expression that names
 // one: "x", "a[i]", "p[i]". Null, having failed, for anything else.
 // An element of a member array of numbers, "x.w[1]": its slot in the object. `handled` is
@@ -6159,6 +6167,7 @@ static bool pointer_of_object(Eval* e, u32 node, Value* v, u32 depth);
 static Value* class_element(Eval* e, u32 node, u32 base_node, u32 index_node, u32 depth, bool* handled) {
     Sema* s = e->s;
     Value object = {};
+    if (known_no_class(e, base_node)) return nullptr;
     Eval probe = *e;
     Attempt attempt = {};
     attempt_begin(e, &attempt);
@@ -11875,6 +11884,13 @@ static bool members_in_parentheses(Eval* e, QualType type, u32 first) {
                                                                  canonical(s, type) & ~kQualMask, &inst, true) == 0;
 }
 
+static bool holds_braces(const Parser* p, u32 list) {
+    for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) {
+        if (p->nodes.data[item].kind == NodeKind::InitList) return true;
+    }
+    return false;
+}
+
 static bool local_object_in(Eval* e, QualType type, u32 init, u32 site, u32 into, u32 into_at, Value* out, u32 depth, Value* args, Expr* typed) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -12044,6 +12060,8 @@ static bool local_object_in(Eval* e, QualType type, u32 init, u32 site, u32 into
             for (u32 item = p->nodes.data[arg].first; item != 0 && count < 255; item = p->nodes.data[item].next) ++count;
             typed[argc].list_count = static_cast<u8>(count);
             if (const Expr told = once ? list_expr(s, arg, e->env) : Expr{}; told.type != 0) typed[argc] = told;
+            // (Braces within braces, "{{1}, {2, 3}}" of a constructor template's "const T (&)[N][2]": tried again as typing tells them.)
+            if (!once && argc < 32 && holds_braces(p, arg)) list_nodes[argc] = arg;
             ++argc;
             deferred = true;
             continue;
@@ -16948,7 +16966,7 @@ static bool subscript_call(Eval* e, u32 node, const Node& n, Value* out, u32 dep
     NodeKind base_kind = p->nodes.data[inner].kind;
     const bool instance = base_kind == NodeKind::Name && base_type == 0 && p->nodes.data[inner].ref != 0 &&
                           p->decls.data[p->nodes.data[inner].ref].kind == DeclKind::VarTemplate;
-    if (bc.kind != TypeKind::Record && (base_kind == NodeKind::Call || instance)) {
+    if (bc.kind != TypeKind::Record && (base_kind == NodeKind::Call || instance) && !known_no_class(e, n.first)) {
         Eval probe = *e;
         if (!eval(&probe, n.first, &made, depth + 1) || !is_record_value(s, made) || !as_expression_names(e, n.first, kNameOperatorSubscript, &made, depth)) return false;
         bc = canonical_type(s, made.type);

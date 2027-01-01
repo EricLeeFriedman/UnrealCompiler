@@ -235,6 +235,12 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::ZeroAsNull: return "zero as null pointer constant";
         case DiagCode::UnknownEscape: return "there is no such escape sequence, so the backslash is dropped";
         case DiagCode::MultiCharacter: return "a character literal with more than one character has a value the compiler chooses";
+        case DiagCode::AddressComparedToNull: return "an address is never null, so this comparison always says the same";
+        case DiagCode::ReferenceComparedToNull: return "a reference always refers to an object, so its address is never null";
+        case DiagCode::ThisComparedToNull: return "'this' is never null, so a compiler may take this comparison to say the same always";
+        case DiagCode::OrderedFunctionPointers: return "functions have no order: compare their pointers only with == and !=";
+        case DiagCode::NoreturnReturns: return "a function declared never to return, returns";
+        case DiagCode::ClassReturnedToC: return "extern \"C\" function returns a class that C code cannot take";
         case DiagCode::GlobalConstructor: return "declaration requires a global constructor";
         case DiagCode::GlobalDestructor: return "declaration requires a global destructor";
         case DiagCode::ExitTimeDestructor: return "declaration requires an exit-time destructor";
@@ -729,6 +735,12 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::ZeroAsNull: return str_lit("zero-as-null-pointer-constant");
         case DiagCode::UnknownEscape: return str_lit("unknown-escape-sequence");
         case DiagCode::MultiCharacter: return str_lit("multichar");
+        case DiagCode::AddressComparedToNull: return str_lit("tautological-pointer-compare");
+        case DiagCode::ReferenceComparedToNull: return str_lit("tautological-undefined-compare");
+        case DiagCode::ThisComparedToNull: return str_lit("tautological-undefined-compare");
+        case DiagCode::OrderedFunctionPointers: return str_lit("ordered-compare-function-pointers");
+        case DiagCode::NoreturnReturns: return str_lit("invalid-noreturn");
+        case DiagCode::ClassReturnedToC: return str_lit("return-type-c-linkage");
         case DiagCode::UnusedButSetVariable: return str_lit("unused-but-set-variable");
         case DiagCode::UnusedButSetParameter: return str_lit("unused-but-set-parameter");
         case DiagCode::UnusedParameter: return str_lit("unused-parameter");

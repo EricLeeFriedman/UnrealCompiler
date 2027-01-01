@@ -652,6 +652,7 @@ u8 never_constant_object(Sema* s, u32 node, QualType type, Env env);  // the sam
 // The same of the initializer of a constexpr number or (`pointer`) pointer that never_constant_node has no answer to: also one that is out
 // of its array, reads an element of a variable, or is into a variable that lives only while its function runs.
 enum class Answer : u8 { No, Yes, Unknown };
+bool class_c_cannot_take(Sema* s, QualType type);  // sema_traits.cpp
 // Whether the comparison operator `fn` of `inst`, declared "= default", is deleted ([class.compare.default]); or (`given`) the operator== that the
 // defaulted operator<=> `fn` gives its class.
 Answer comparison_deleted(Sema* s, u32 fn, u32 inst, bool given);

@@ -3842,6 +3842,37 @@ static bool exact_floating(Str text, bool single) {
 }
 
 // -Wfloat-equal: "a == b" of floating numbers, but for "x == x" and a comparison with a constant such as 0.0 that is exact.
+void check_truth(BugWalk* w, u32 node, bool compared = false);
+
+static bool pointer_to_function(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    Type held = canonical_type(s, type);
+    if (held.kind == TypeKind::LValueRef || held.kind == TypeKind::RValueRef) held = canonical_type(s, held.a);
+    return held.kind == TypeKind::Pointer && canonical_type(s, held.a).kind == TypeKind::Function;
+}
+
+// "&x == nullptr" and "f != 0", which always say the same; "f < g" of pointers to functions.
+static void check_pointer_comparisons(BugWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings.words[2] & (kThirdPointerCompare | kThirdUndefinedCompare | kThirdOrderedFunctions)) || p->lang_c || n.first == 0 || n.last == 0 || !written_here(p, n.tok)) return;
+    const Tok op = p->toks.data[n.tok].kind;
+    const u32 sides[2] = {unparenthesized(p, n.first), unparenthesized(p, n.last)};
+    if (sides[0] == 0 || sides[1] == 0) return;
+    if (op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual) {
+        if ((s->options.warnings.words[2] & kThirdOrderedFunctions) && pointer_to_function(s, body_expr(w->t, sides[0]).type) && pointer_to_function(s, body_expr(w->t, sides[1]).type)) {
+            sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::OrderedFunctionPointers);
+        }
+        return;
+    }
+    if (op != Tok::EqualEqual && op != Tok::ExclaimEqual) return;
+    for (u32 i = 0; i < 2; ++i) {
+        const Node& null = p->nodes.data[sides[1 - i]];
+        u64 value = 1;
+        if (null.kind == NodeKind::Nullptr || (null.kind == NodeKind::Number && integer_literal(w, sides[1 - i], &value) && value == 0)) check_truth(w, sides[i], true);
+    }
+}
+
 static void check_float_equal(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -4643,21 +4674,27 @@ void check_throw(BugWalk* w, const Node& n) {
 }
 
 // What is tested for truth and cannot be false: "&x", a function, an array, "this".
-void check_truth(BugWalk* w, u32 node) {
+// `compared`: it is set against null instead, "&x == nullptr".
+void check_truth(BugWalk* w, u32 node, bool compared) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if (node == 0 || (!(s->options.warnings.words[1] & (kMorePointerBool | kMoreUndefinedBool)) && !(s->options.warnings.words[2] & kThirdStringConversion))) return;
+    if (node == 0) return;
+    if (compared) {
+        if (!(s->options.warnings.words[2] & (kThirdPointerCompare | kThirdUndefinedCompare))) return;
+    } else if (!(s->options.warnings.words[1] & (kMorePointerBool | kMoreUndefinedBool)) && !(s->options.warnings.words[2] & kThirdStringConversion)) {
+        return;
+    }
     node = unparenthesized(p, node);
     if (node == 0) return;
     const Node& n = p->nodes.data[node];
     if (!written_here(p, n.tok)) return;
     if (n.kind == NodeKind::String) {
-        if (s->options.warnings.words[2] & kThirdStringConversion) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::StringConvertedToBool);
+        if (!compared && (s->options.warnings.words[2] & kThirdStringConversion)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::StringConvertedToBool);
         return;
     }
-    if (!(s->options.warnings.words[1] & (kMorePointerBool | kMoreUndefinedBool))) return;
+    if (!compared && !(s->options.warnings.words[1] & (kMorePointerBool | kMoreUndefinedBool))) return;
     if (n.kind == NodeKind::This) {
-        sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ThisAlwaysTrue);
+        sema_report(s, n.tok, DiagSeverity::Warning, compared ? DiagCode::ThisComparedToNull : DiagCode::ThisAlwaysTrue);
         return;
     }
     const bool address = n.kind == NodeKind::Unary && tok_is(s, n.tok, Tok::Amp);
@@ -4689,9 +4726,10 @@ void check_truth(BugWalk* w, u32 node) {
     if (address) {
         if (d.kind == DeclKind::Function) return;  // ("&f" is how one says it is meant.)
         if (d.kind == DeclKind::Field && operand.kind == NodeKind::Name && value_type(w, node).kind != TypeKind::Pointer) return;  // ("&S::m", a pointer to member)
-        sema_report(s, n.tok, DiagSeverity::Warning, reference ? DiagCode::ReferenceAlwaysTrue : DiagCode::AddressAlwaysTrue);
+        const DiagCode code = reference ? (compared ? DiagCode::ReferenceComparedToNull : DiagCode::ReferenceAlwaysTrue) : compared ? DiagCode::AddressComparedToNull : DiagCode::AddressAlwaysTrue;
+        sema_report(s, n.tok, DiagSeverity::Warning, code);
     } else if (kind == TypeKind::Function || (kind == TypeKind::Array && d.kind != DeclKind::Param)) {
-        sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::AddressAlwaysTrue);
+        sema_report(s, n.tok, DiagSeverity::Warning, compared ? DiagCode::AddressComparedToNull : DiagCode::AddressAlwaysTrue);
     }
 }
 
@@ -5574,6 +5612,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             }
             check_move(w, n.first, w->result, true);
             if (is_bool(s, w->result)) check_truth(w, n.first);
+            if ((s->options.warnings.words[2] & kThirdInvalidNoreturn) && w->lambda == 0 && written_here(p, n.tok) && expr_says_noreturn(s, w->function)) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::NoreturnReturns);
             if (n.first != 0 && w->result != 0 && p->nodes.data[n.first].kind != NodeKind::InitList) check_constant_conversion(w, n.first, w->result);
             if (n.first != 0 && w->lambda == 0) check_bool_from_main(w, n.first);
             if (n.first != 0 && w->result != 0 && p->nodes.data[n.first].kind == NodeKind::InitList) check_listed(w, n.first, w->result);
@@ -5637,7 +5676,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Body: check_empty_loops(w, n); break;
         case NodeKind::Binary:
             check_operator_arguments(w, node);
-            check_bitwise_of_truths(w, n); check_constant_beside_float(w, node); check_int_beside_float(w, n); check_sign_of_operands(w, n, node); check_float_equal(w, n); check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
+            check_bitwise_of_truths(w, n); check_constant_beside_float(w, node); check_int_beside_float(w, n); check_sign_of_operands(w, n, node); check_float_equal(w, n); check_pointer_comparisons(w, n); check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n);
             check_binary_types(w, node);
             check_zero_operands(w, node);
@@ -6043,6 +6082,10 @@ void check_statement_mistakes(Sema* s, u32 decl) {
         for (u32 child = body.first; child != 0; child = p->nodes.data[child].next) bug_walk(&bugs, child, false, 0);
         check_recursion(&bugs, body.last);
     }
+    // -Winvalid-noreturn: the end of a function declared never to return is reached. ("return" in it: the walk's.)
+    if ((s->options.warnings.words[2] & kThirdInvalidNoreturn) && !p->lang_c && expr_says_noreturn(s, decl) && surely_completes(&t, d.init, 0, false) && !is_coroutine(s, d.init)) {
+        sema_report(s, closing_brace(p, d.init, d.tok), DiagSeverity::Warning, DiagCode::NoreturnReturns);
+    }
     // -Wreturn-type: the end of a function that returns a value is reached.
     if (w.gives_value && (s->options.warnings.words[0] & kWarnReturnType) && !p->lang_c && surely_completes(&t, d.init, 0, false) && !is_entry_point(p, d.name) && !is_coroutine(s, d.init) && !expr_says_noreturn(s, decl) && !expr_says_own_return(s, decl)) {
         sema_report(s, closing_brace(p, d.init, d.tok), DiagSeverity::Warning, DiagCode::FallsOffEnd);
@@ -6135,6 +6178,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
             check_int_beside_float(w, n);
             check_sign_of_operands(w, n, node);
             check_float_equal(w, n);
+            check_pointer_comparisons(w, n);
             if (static_cast<Tok>(n.op) != Tok::Plus) check_arithmetic(w, n);
             else if ((w->s->options.warnings.words[1] & kMoreIntegerOverflow) && written_here(p, n.tok)) check_constant_overflow(w, n, Tok::Plus);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;

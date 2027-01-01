@@ -45525,6 +45525,17 @@ static bool may_be_of_this_file(Sema* s, QualType type, u32 depth) {
 
 // -Wmissing-prototypes: a function of external linkage is defined that nothing declared before, so that no other file
 // can have been told of it rightly.
+// -Wreturn-type-c-linkage: told at the first declaration.
+static void check_c_return(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || !(d.reserved & kDeclCLinkage) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclDependent)) || d.prev_named != 0 || d.tok >= p->toks.count) return;
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type f = canonical_type(s, type);
+    if (f.kind == TypeKind::Function && class_c_cannot_take(s, f.a)) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::ClassReturnedToC);
+}
+
 static void check_missing_prototype(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -49738,6 +49749,9 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_constexpr_variable(s, decl);
     if (s->options.warnings.words[2] & (kThirdGlobalConstructors | kThirdExitTimeDestructors)) {
         for (u32 decl : checked.decls) check_static_storage(s, decl);
+    }
+    if ((s->options.warnings.words[2] & kThirdReturnCLinkage) && !p->lang_c) {
+        for (u32 decl : checked.decls) check_c_return(s, decl);
     }
     for (u32 decl : checked.decls) check_constexpr_signature(s, decl);
     for (u32 decl : checked.decls) check_constexpr_import(s, decl);

@@ -46511,7 +46511,6 @@ static void check_literal_operator(Sema* s, u32 decl) {
     const QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return;
     const Type f = canonical_type(s, type);
-    if (f.flags & kTypeVariadic) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::LiteralOperatorParameters);
     bool fits = f.c == 1 || f.c == 2;
     for (u32 i = 0; i < f.c; ++i) {
         const QualType param = s->type_lists.data[f.b + i];

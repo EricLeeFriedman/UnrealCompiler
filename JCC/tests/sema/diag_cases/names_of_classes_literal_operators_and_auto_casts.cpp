@@ -6,6 +6,7 @@ int operator""_a(unsigned long long);
 int operator""_a(char32_t);
 int operator""_b(short);  // error
 int operator""_b(const char*, int);  // error
+int operator""_v(const char*, ...);
 int operator""_c(char, int = 0);  // error
 struct L {
     int operator""_d(const char*);  // error

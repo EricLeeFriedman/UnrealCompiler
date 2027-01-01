@@ -43529,7 +43529,9 @@ static void check_offsetof_member(Typer* t, u32 node) {
     if (lookup_in_class(s, c.a, c.d, tok_at(s, at).ident, &found, &inst, &why, 0) == Found::No || found == 0) return;
     const DeclKind kind = p->decls.data[found].kind;
     const bool static_member = kind == DeclKind::Var && p->scopes.data[p->decls.data[found].scope].kind == ScopeKind::Class;
-    if (static_member || kind == DeclKind::Enumerator || kind == DeclKind::Function) sema_report(s, at, DiagSeverity::Error, DiagCode::NoMember);
+    if (static_member || kind == DeclKind::Enumerator || kind == DeclKind::Function) return sema_report(s, at, DiagSeverity::Error, DiagCode::NoMember);
+    const Entity named = {c.a, c.d};
+    if (member_hidden(s, found, named, &named, access_context(s, t))) sema_report(s, at, DiagSeverity::Error, DiagCode::MemberNotAccessible);
 }
 
 // The value `value` written for the member `member`. False where the braces do not tell which member the next value is for.

@@ -9425,6 +9425,17 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
         member = m->parent;
         m = &p->decls.data[member];
         if (member == 0 || m->kind != DeclKind::Enum) return;
+        // ("enum T::F : int { q };" after the class declared F: the declaration in the class is the one found there.)
+        if (m->tok > 0 && tok_is(s, m->tok - 1, Tok::ColonColon) && m->scope != 0 && p->scopes.data[m->scope].kind == ScopeKind::Class && p->scopes.data[m->scope].owner != 0) {
+            for (u32 child = p->decls.data[p->scopes.data[m->scope].owner].first_child; child != 0; child = p->decls.data[child].next) {
+                const Decl& other = p->decls.data[child];
+                if (child != member && other.kind == DeclKind::Enum && other.name == m->name) {
+                    member = child;
+                    m = &other;
+                    break;
+                }
+            }
+        }
     } else if (m->kind != DeclKind::Field && m->kind != DeclKind::Var && m->kind != DeclKind::Function && m->kind != DeclKind::VarTemplate) {
         return;
     }
@@ -20911,6 +20922,12 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
         return;
     }
     ScopeKind home = p->scopes.data[d.scope].kind;
+    // ("extern constexpr int x = 1;" defines x and is checked like any other; without a value a constexpr declaration is wrong.)
+    const bool declared_only = d.init == 0 && variable_is_extern(s, decl);
+    if (!p->lang_c && d.init == 0 && home != ScopeKind::Class && has_specifier(s, decl, Kw::extern_) && !decl_is_dependent(s, decl)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
+        return;
+    }
     if (p->lang_c && d.init != 0) {
         Typer t = {};
         typer_begin(s, &t, decl);
@@ -20919,13 +20936,13 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
             return;
         }
     }
-    if (!p->lang_c && !(p->scopes.data[d.scope].flags & kScopeTemplated) && (home != ScopeKind::Class || has_specifier(s, decl, Kw::static_)) && !variable_is_extern(s, decl) &&
+    if (!p->lang_c && !(p->scopes.data[d.scope].flags & kScopeTemplated) && (home != ScopeKind::Class || has_specifier(s, decl, Kw::static_)) && !declared_only &&
         !decl_is_dependent(s, decl) && initializer_leaves_uninitialized(s, decl, decl_type(s, decl, 0), d.init, 0)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
         return;
     }
     // ("constexpr FName Name;" of a class that is no literal type, a static member too.)
-    if (!p->lang_c && !(p->scopes.data[d.scope].flags & kScopeTemplated) && !variable_is_extern(s, decl) && !decl_is_dependent(s, decl)) {
+    if (!p->lang_c && !(p->scopes.data[d.scope].flags & kScopeTemplated) && !declared_only && !decl_is_dependent(s, decl)) {
         const QualType held = decl_type(s, decl, 0);
         const Type hc = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
         if (hc.kind == TypeKind::Record && certainly_no_literal_type(s, held)) {
@@ -20933,7 +20950,7 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
             return;
         }
     }
-    if (!p->lang_c && d.init != 0 && !(p->scopes.data[d.scope].flags & kScopeTemplated) && !variable_is_extern(s, decl) && !decl_is_dependent(s, decl)) {
+    if (!p->lang_c && d.init != 0 && !(p->scopes.data[d.scope].flags & kScopeTemplated) && !declared_only && !decl_is_dependent(s, decl)) {
         Typer t = {};
         typer_begin(s, &t, decl);
         if (!t.in_template && casts_no_constant_takes(&t, d.init, 0)) {
@@ -20941,7 +20958,7 @@ static void check_constexpr_variable(Sema* s, u32 decl) {
             return;
         }
     }
-    if (home == ScopeKind::Class || variable_is_extern(s, decl) || decl_is_dependent(s, decl)) return;
+    if (home == ScopeKind::Class || declared_only || decl_is_dependent(s, decl)) return;
     QualType type = decl_type(s, decl, 0);
     if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Auto && d.init != 0 && !p->lang_c && !(p->scopes.data[d.scope].flags & kScopeTemplated) && value_never(s, decl)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
@@ -44284,6 +44301,31 @@ static u32 namespaces_before(const Sema* s, u32 tok) {
     return tok;
 }
 
+// "B::B();" and "x = B::B(1);": in an expression "B::B" names the constructor, which cannot be called. (Only where what is around it
+// says that it is an expression: a definition or a member's initializer has a body, a ":" or a list after its ")".)
+static void check_constructor_named(Sema* s) {
+    const Parser* p = s->p;
+    if (p->lang_c) return;
+    u32 end = p->toks.count;
+    for (u32 i = 0; i < p->diags.count; ++i) end = p->diags.data[i].tok < end ? p->diags.data[i].tok : end;
+    for (u32 t = checks_begin_tokens(s) + 1; t + 4 < end; ++t) {
+        if (!tok_is(s, t + 1, Tok::ColonColon) || !tok_is(s, t + 3, Tok::LParen) || tok_at(s, t).kind != Tok::Identifier || tok_at(s, t + 2).kind != Tok::Identifier || tok_at(s, t).ident != tok_at(s, t + 2).ident) continue;
+        const u32 named = t < p->tok_ref.count ? p->tok_ref.data[t] : 0;
+        if (named == 0 || (p->decls.data[named].kind != DeclKind::Class && p->decls.data[named].kind != DeclKind::ClassTemplate)) continue;
+        u32 before = t - 1;
+        while (before > 1 && tok_is(s, before, Tok::ColonColon) && tok_at(s, before - 1).kind == Tok::Identifier) before -= 2;
+        const bool operand = tok_is(s, before, Tok::Equal) || tok_is(s, before, Tok::LParen) || kw_at(s, before) == Kw::return_;
+        const bool starts = tok_is(s, before, Tok::Semi) || tok_is(s, before, Tok::LBrace) || tok_is(s, before, Tok::RBrace) || tok_is(s, before, Tok::Comma);
+        if (!operand && !starts) continue;
+        const u32 close = closing_bracket(s, t + 3, end);
+        if (close + 1 >= end) continue;
+        const bool ends = tok_is(s, close + 1, Tok::Semi) || tok_is(s, close + 1, Tok::RParen) || tok_is(s, close + 1, Tok::Period);
+        // (A declaration "B::B();" at namespace scope is an error too: it defines nothing.)
+        if (operand ? !(ends || tok_is(s, close + 1, Tok::Comma)) : !ends) continue;
+        sema_report(s, t + 2, DiagSeverity::Error, DiagCode::ConstructorNamed);
+    }
+}
+
 static void check_template_argument_counts(Sema* s) {
     const Parser* p = s->p;
     if (p->lang_c) return;
@@ -51016,6 +51058,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_floating_template_parameter(s, decl);
     for (u32 decl : checked.decls) check_value_parameter_type(s, decl);
     for (u32 decl : checked.decls) check_template_base_names(s, decl);
+    check_constructor_named(s);
     for (u32 decl : checked.decls) check_interface_bases(s, decl);
     for (const NameRival& rival : p->rivals) {
         if (rival.tok >= checks_begin_tokens(s)) check_name_rival(s, rival);

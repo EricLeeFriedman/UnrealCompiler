@@ -12214,6 +12214,16 @@ static bool default_argument(Eval* e, u32 param, Env env, QualType type, u32 sit
     if (!eval(&inner, d.init, out, depth + 1)) return part_failed(e, inner);
     call_done(e, inner);
     if (type == 0) type = decl_type(s, param, env.inst);
+    // ("S s = \"help\"": a pointer or a string is no object of the parameter's class, which its constructor makes of it.)
+    bool invalid = false;
+    const Expr written = d.init != 0 && !is_record_value(s, *out) && !is_closure_value(s, *out) && type != 0 && !is_unresolved(s, type) ? unevaluated_expr(s, d.init, env, &invalid) : Expr{};
+    const TypeKind from = written.type != 0 && !invalid ? canonical_type(s, written.type).kind : TypeKind::None;
+    const bool converts = (from == TypeKind::Pointer || from == TypeKind::Array) && canonical_type(s, type).kind == TypeKind::Record;
+    if (converts && e->cells != nullptr) {
+        Type pc = canonical_type(s, type);
+        const Value from_value = *out;
+        return construct(e, type_record(s, pc.a, pc.d), &from_value, &written, 1, out, depth + 1) || fail(e, Why::Call);
+    }
     if (taken_as_it_is(s, type, *out)) return true;
     // ("X x = Y(3)": an object of the parameter's class.)
     const bool around = s->types_default_argument;

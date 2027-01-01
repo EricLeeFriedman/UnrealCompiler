@@ -1582,7 +1582,7 @@ bool bytes_class(Sema* s, const RecordLayout* layout, u32 depth) {
     return true;
 }
 
-bool copy_trivial(Sema* s, QualType type, u32 depth);
+bool copy_trivial(Sema* s, QualType type, u32 depth, u32 holder = 0, u32* how = nullptr);
 
 // The name of "operator=".
 static constexpr u32 kAssigns = kNameOperatorTok + static_cast<u32>(Tok::Equal);
@@ -1666,23 +1666,47 @@ static bool holds_what_templates_copy(Sema* s, QualType type) {
 // "= default" in the class, or the implicit one, which a move constructor or move assignment
 // of its own deletes; with no virtual function or base, and the same of each base and member.
 // (A destructor does not count: a class of 8 bytes or less with one goes in a register too.)
-bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
+// `holder`: the class of which it is a member, or a base with `as_base`, 0 for none. Bits are set in `*how` of how it is copied from an object
+// that is not const: kCopyOfPlainOnly, by "C(C&) = default;" and no const one is taken, so what holds it is given a copy constructor that takes
+// none either; kCopyOfPlainWritten, by a "C(C&)" or a constructor template that is not trivial; and kCopyOfConstWritten, where it is a const
+// one that is not copied trivially, beside "C(C&) = default;".
+constexpr u32 kCopyOfPlainOnly = 1;
+constexpr u32 kCopyOfPlainWritten = 2;
+constexpr u32 kCopyOfConstWritten = 4;
+bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth, u32 holder = 0, bool as_base = false, u32* how = nullptr) {
     const Parser* p = s->p;
     if (depth > kClassDepth || (layout->flags & (kLayoutPolymorphic | kLayoutVbptr)) || layout->vbase_count != 0) return false;
     const RecordLayout copy = *layout;
     QualType self = type_record(s, tag_key(s, copy.name_decl != 0 ? copy.name_decl : copy.decl), copy.inst);
     bool copy_declared = false;
-    bool copy_defaulted = false;
+    bool const_defaulted = false;
+    bool plain_defaulted = false;
     bool copy_takes_const = false;
     bool move_declared = false;
+    u32 parts = 0;  // `how` of its bases and members
+    bool copy_takes_plain = false;
+    bool copy_hidden = false;  // no copy constructor of it is one that what holds it may see
+    bool copy_open = false;
     for (u32 child = p->decls.data[copy.decl].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::Field) {
             QualType member = decl_type(s, child, copy.inst);
-            if (!copy_trivial(s, member, depth + 1)) return false;
+            u32 part = 0;
+            if (!copy_trivial(s, member, depth + 1, copy.decl, &part)) return false;
+            QualType held = canonical(s, member);
+            u32 quals = qt_quals(held);
+            while (type_of(s, held).kind == TypeKind::Array) {
+                held = canonical(s, type_of(s, held).a);
+                quals |= qt_quals(held);
+            }
+            // (A volatile object of a class is taken by no copy constructor that is trivial.)
+            if (type_of(s, held).kind == TypeKind::Record && ((quals & kQualVolatile) || ((part & kCopyOfPlainOnly) && (quals & kQualConst))))
+                return false;
+            parts |= part;
             // (A mutable member is copied from an object that is not const: by a constructor template
             // that takes it as it is, not by the copy constructor.)
             if (member != 0 && !is_unresolved(s, member) && has_specifier(s, child, Kw::mutable_)) {
+                if (part & kCopyOfPlainWritten) return false;
                 const Type mc = canonical_type(s, member);
                 Why inner_why = Why::None;
                 const RecordLayout* inner = mc.kind == TypeKind::Record ? sema_type_layout(s, member, &inner_why) : nullptr;
@@ -1696,7 +1720,8 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
         QualType ft = decl_type(s, child, copy.inst);
         if (ft == 0 || is_unresolved(s, ft)) return false;
         const Type fc = canonical_type(s, ft);
-        if (fc.kind != TypeKind::Function || fc.c != 1) continue;
+        // ("C(const C&, int = 0)" is a copy constructor too.)
+        if (fc.kind != TypeKind::Function || fc.c == 0 || (fc.c != 1 && needed_params(p, child) > 1)) continue;
         const Type taken = canonical_type(s, s->type_lists.data[fc.b]);
         if ((taken.kind != TypeKind::LValueRef && taken.kind != TypeKind::RValueRef) || (canonical(s, taken.a) & ~kQualMask) != (canonical(s, self) & ~kQualMask)) continue;
         if (taken.kind == TypeKind::RValueRef) {
@@ -1705,46 +1730,72 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth) {
         }
         if (!constructor) continue;
         copy_declared = true;
-        if (qt_quals(canonical(s, taken.a)) & kQualConst) copy_takes_const = true;
+        // (One whose requires-clause does not hold, or that a stricter one beats, is not eligible: the class is not given one either.)
+        const int holds = has_trailing_requires(s, child) ? trailing_clause_holds(s, child, copy.inst) : 1;
+        if (holds == 0 || constructor_beaten(s, child, canonical_type(s, ft), copy.inst)) continue;
+        // (What holds one copies it as a const object, by one that takes that where there is any.)
+        const u32 access = d.reserved & kDeclAccessMask;
+        const bool hidden = access == kDeclPrivate || (access == kDeclProtected && !as_base);
+        const bool takes_const = (qt_quals(canonical(s, taken.a)) & kQualConst) != 0;
+        if (takes_const) {
+            if (!copy_takes_const) copy_hidden = copy_open = false;
+            copy_takes_const = true;
+            (hidden ? copy_hidden : copy_open) = true;
+        } else if (!copy_takes_const) {
+            (hidden ? copy_hidden : copy_open) = true;
+        }
         const DeclSyntax* sx = syntax_or_null(s, child);
-        if (sx != nullptr && (sx->extra & kSyntaxDefaulted) && !(sx->extra & kSyntaxDeleted)) copy_defaulted = true;
+        const bool defaulted = sx != nullptr && (sx->extra & kSyntaxDefaulted) && !(sx->extra & kSyntaxDeleted);
+        copy_takes_plain = copy_takes_plain || !takes_const;
+        (takes_const ? const_defaulted : plain_defaulted) |= defaulted;
     }
-    if (copy_declared ? !copy_defaulted : move_declared) return false;
-    // (Of a base or a member, copied from a const object: the copy constructors that are declared all take a
-    // non-const reference, so there is none to use, and the copy of what holds it is deleted.)
-    if (depth > 0 && copy_declared && !copy_takes_const) return false;
+    if (copy_declared ? !const_defaulted && !plain_defaulted : move_declared) return false;
+    // (Nor one that is private, unless the class that holds it, `holder`, is a friend: "class R { R(const R&) = default; };".)
+    if (holder != 0 && copy_hidden && !copy_open && !class_may_use(s, Entity{tag_key(s, copy.decl), copy.inst}, holder)) return false;
     for (u32 i = 0; i < copy.field_count; ++i) {
         // An unnamed struct or union that is a member: its own members.
         u32 field = s->field_decls.data[copy.first_field + i];
         if (p->decls.data[field].kind != DeclKind::Class) continue;
         Why why = Why::None;
         const RecordLayout* inner = layout_of(s, field, copy.inst, &why);
-        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1)) return false;
+        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1, 0, false, &parts)) return false;
     }
     for (u32 i = 0; i < copy.base_count; ++i) {
         const BasePlace base = s->bases.data[copy.first_base + i];
         if (base.decl == 0) {
-            if (!copy_trivial(s, base.inst, depth + 1)) return false;
+            if (!copy_trivial(s, base.inst, depth + 1, copy.decl, &parts)) return false;
             continue;
         }
         const RecordLayout* inner = layout_of_base(s, base);
-        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1)) return false;
+        if (inner == nullptr || !copy_trivial_class(s, inner, depth + 1, copy.decl, true, &parts)) return false;
     }
+    // (It is copied as its parts are: "C(const C&) = default;" of parts that are copied only from one that is not const is deleted.)
+    if (!copy_declared) {
+        copy_takes_plain = plain_defaulted = (parts & kCopyOfPlainOnly) != 0;
+        copy_takes_const = const_defaulted = !copy_takes_plain;
+    }
+    const bool const_trivial = const_defaulted && !(parts & (kCopyOfPlainOnly | kCopyOfConstWritten));
+    const bool plain_trivial = plain_defaulted && !(parts & kCopyOfPlainWritten);
+    if (!const_trivial && !plain_trivial) return false;
+    if (how == nullptr) return true;
+    if (!copy_takes_const) *how |= kCopyOfPlainOnly;
+    if (copy_takes_const && !const_trivial) *how |= kCopyOfConstWritten;
+    if (copy_takes_plain ? !plain_trivial : has_forwarding_constructor_template(s, &copy)) *how |= kCopyOfPlainWritten;
     return true;
 }
 
 // The same of a member's type: a number, a pointer or a reference to an object is copied
 // trivially; a reference to something about to end deletes the copy.
-bool copy_trivial(Sema* s, QualType type, u32 depth) {
+bool copy_trivial(Sema* s, QualType type, u32 depth, u32 holder, u32* how) {
     if (type == 0 || is_unresolved(s, type) || depth > kClassDepth) return false;
     const Type c = canonical_type(s, type);
-    if (c.kind == TypeKind::Array) return copy_trivial(s, c.a, depth + 1);
+    if (c.kind == TypeKind::Array) return copy_trivial(s, c.a, depth + 1, holder, how);
     if (c.kind == TypeKind::RValueRef) return false;
     if (c.kind == TypeKind::Closure) return bytes_type(s, type, depth + 1);
     if (c.kind != TypeKind::Record) return true;
     Why why = Why::None;
     const RecordLayout* layout = sema_type_layout(s, type, &why);
-    return layout != nullptr && copy_trivial_class(s, layout, depth + 1);
+    return layout != nullptr && copy_trivial_class(s, layout, depth + 1, holder, false, how);
 }
 
 static bool class_ends_with_destructor(Sema* s, const RecordLayout copy, u32 depth, bool* sure);
@@ -1834,11 +1885,10 @@ static bool constrained_sibling_holds(Sema* s, u32 def, u32 fn, u32 inst) {
 
 // Whether function `fn` takes one argument and then only ones that have defaults, as
 // "_State_manager(_State_manager&&, bool _Get_once = false)" does: still a move constructor.
-// `ft` is its type. (`*extra` the parameters after the first.)
-static bool one_argument_then_defaults(Sema* s, u32 fn, const Type& ft, u32* extra = nullptr) {
+// `ft` is its type.
+static bool one_argument_then_defaults(Sema* s, u32 fn, const Type& ft) {
     const Parser* p = s->p;
     if (ft.kind != TypeKind::Function || ft.c == 0) return false;
-    if (extra != nullptr) *extra = ft.c - 1;
     if (ft.c == 1) return true;
     u32 seen = 0;
     for (u32 child = p->decls.data[fn].first_child; child != 0; child = p->decls.data[child].next) {
@@ -4031,9 +4081,8 @@ QualType layout_type(Sema* s, const RecordLayout* layout) {
 // The mangled name of table `table` of the tables of class `type` (sema_vtables'): "??_7", the
 // class, "6B", and where the class has several, the class that brought in the table's pointer;
 // then "@". On `out`; empty if a class has no name.
-Str table_name(Sema* s, QualType type, const VTableAt* tables, u32 count, u32 table, Arena* out) {
+Str table_name(Sema* s, QualType type, const VTableAt* tables, u32 table, Arena* out) {
     u64 start = arena_pos(out);
-    (void)count;
     if (!sema_mangle_table(s, type, tables[table].path, tables[table].path_len, false, out)) {
         arena_reset_to(out, start);
         return Str{};
@@ -4079,7 +4128,7 @@ void store_table(Emit* e, Str to, const RecordLayout* layout) {
     for (u32 i = 0; i < e->m->tables.count; ++i) listed = listed || e->m->tables.data[i] == type;
     if (!listed) e->m->tables.push(type);
     for (u32 t = 0; t < tables.count && e->why == nullptr; ++t) {
-        Str name = table_name(s, type, tables.data, tables.count, t, e->scratch);
+        Str name = table_name(s, type, tables.data, t, e->scratch);
         if (name.len == 0) {
             fail(e, "a class whose table of virtual functions has no name yet");
             return;
@@ -4741,7 +4790,7 @@ bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
         const Decl& dd = s->p->decls.data[definition];
         const Scope& home = home_scope(s->p, definition);
         if (here == 0 && dd.kind == DeclKind::Function && home.owner == s->insts.data[inst].pattern && dd.parent != home.owner &&
-            !(dd.flags & kDeclSpecialization) && !declared_inline(s, definition) && !has_specifier(s, definition, Kw::constexpr_) && sema_instantiated_extern(s, inst)) {
+            !(dd.flags & kDeclSpecialization) && !declared_inline(s, definition) && !has_specifier(s, definition, Kw::constexpr_) && sema_instantiated_extern(s, inst) != 0) {
             return false;
         }
     }
@@ -7415,6 +7464,10 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
                     case 'b': value = 8; break;
                     case 'f': value = 12; break;
                     case 'v': value = 11; break;
+                    case 'e':
+                    case 'E':
+                        value = 27;
+                        break;  // (GNU's)
                     case '\\': case '\'': case '"': case '?': value = static_cast<u8>(escape); break;
                     case 'x': case 'u': case 'U': {
                         u32 most = escape == 'x' ? 99u : escape == 'u' ? 4u : 8u;
@@ -7439,7 +7492,8 @@ Val string_chars(Emit* e, u32 node, Expr typed) {
                                 value = value * 8 + static_cast<u32>(text.data[at++] - '0');
                             }
                         } else {
-                            ok = false;  // an escape not known here
+                            value = static_cast<u8>(escape);  // (one that means nothing, "\d": the character)
+                            if (value >= 0x80 && unit != 1) ok = false;
                         }
                         break;
                 }
@@ -8101,6 +8155,17 @@ u32 reference_target(Sema* s, u32 ref) {
 // Whether `decl` is declared "__declspec(dllimport)", or is a member of a class that is: what it
 // names is in another module's DLL.
 bool is_imported(Sema* s, u32 decl) { return sema_declspec(s, decl, str_lit("dllimport")); }
+// Whether static member `var` of instance `inst` is a DLL's: declared so, or the class's own member where an explicit instantiation
+// or an "extern template" imports the class, "template class __declspec(dllimport) time_put<char>;" in MSVC's <xloctime>. A copy
+// here would be another object than the DLL's, as a facet's "locale::id id".
+static bool variable_is_imported(Sema* s, u32 var, u32 inst) {
+    if (is_imported(s, var)) return true;
+    const Decl& d = s->p->decls.data[var];
+    if (inst == 0 || d.scope == 0 || s->p->scopes.data[d.scope].kind != ScopeKind::Class || s->p->scopes.data[d.scope].owner != s->insts.data[inst].pattern) return false;
+    const u32 here = sema_instantiated_here(s, inst);
+    const u32 declared = here != 0 ? here : sema_instantiated_extern(s, inst);
+    return declared != 0 && class_has_declspec(s, declared, str_lit("dllimport")) && !has_specifier(s, var, Kw::constexpr_);
+}
 
 // Whether the address of the function `fn` is read when the program starts, from the import table: another
 // DLL's in C++. (In C an initializer is constants, so it is the address of the import library's own function,
@@ -8559,7 +8624,6 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
     if (reference) type = type_pointer(s, canonical_type(s, type).a);
     Scalar sc = scalar_of(s, type);
     const Type c = canonical_type(s, type);
-    u64 mark = arena_pos(e->scratch);
     char* value = static_cast<char*>(arena_push(e->scratch, 32, 1));
     std::snprintf(value, 32, "zeroinitializer");
     u32 align = 1;
@@ -8875,7 +8939,6 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         m->uses_guards = true;
     }
     Str text = Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at};
-    (void)mark;
     m->static_keys.push(key);
     m->static_names.push(name);
     m->static_definitions.push(text);
@@ -19311,11 +19374,11 @@ static QualType innermost_element(Sema* s, QualType type, u64* count) {
 // Whether an array's elements, however many arrays deep, are not numbers or pointers, nor plain
 // objects with nothing to end (which are made by their constructors, if they have any, and ended
 // by none).
-static bool is_array_of_objects(Sema* s, QualType type, bool ended_later = true) {
+static bool is_array_of_objects(Sema* s, QualType type) {
     u64 count = 0;
     QualType element = innermost_element(s, type, &count);
     TypeKind kind = canonical_type(s, element).kind;
-    if (kind == TypeKind::Record) return plain_layout(s, element) == nullptr || (ended_later && needs_destruction(s, element, 0)) || own_allocation(s, element, kNameOperatorNew) ||
+    if (kind == TypeKind::Record) return plain_layout(s, element) == nullptr || needs_destruction(s, element, 0) || own_allocation(s, element, kNameOperatorNew) ||
                                          own_allocation(s, element, kNameOperatorDelete);
     return kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum;
 }
@@ -21845,6 +21908,36 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
     u32 packed = 0;  // (the bases the elements of a pack at first_item have made)
     for (u32 b = 0; b < layout->base_count && e->why == nullptr; ++b) {
         const BasePlace base = s->bases.data[layout->first_base + b];
+        // "{{ts}...}", "{fs...}": the pattern once for each element of its packs, each for the next base.
+        const bool of_pack = first_item != 0 && p->nodes.data[first_item].kind == NodeKind::Pack;
+        PackUse use = {};
+        if (of_pack) {
+            if (!body_pack_use(&e->typer, first_item, &use)) {
+                fail(e, "an initializer that is a pack whose elements are not known");
+                return 0;
+            }
+            if (packed == use.count) {
+                first_item = p->nodes.data[first_item].next;
+                packed = 0;
+                --b;  // (this base again, from what follows the pack)
+                continue;
+            }
+        }
+        if (base.decl == 0 && of_pack) {
+            // (An element that is a lambda's closure.)
+            const u32 pattern = p->nodes.data[first_item].first;
+            const u32 before = body_pack_begin(&e->typer, use, packed++);
+            const bool by_default = p->nodes.data[pattern].kind == NodeKind::InitList && p->nodes.data[pattern].first == 0;
+            if (closure_is_empty(s, base.inst)) {
+                if (!by_default || !lambda_captures_nothing(s, canonical_type(s, base.inst).a)) expr(e, pattern);
+            } else {
+                const Str at = offset_address(e, to, base.offset);
+                closure_into(e, pattern, at, base.inst, true);
+                if (e->why == nullptr && needs_destruction(s, base.inst, 0)) made_part(e, at, 0, base.inst & ~kQualMask);
+            }
+            body_pack_end(&e->typer, use, before);
+            continue;
+        }
         if (base.decl == 0) {
             // A lambda's closure, "TOverloaded{[](int) {...}, [](float) {...}}": made from its
             // item, the lambda or a closure of its type.
@@ -21877,19 +21970,7 @@ u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided)
             return 0;
         }
         QualType base_type = layout_type(s, bl);
-        if (first_item != 0 && p->nodes.data[first_item].kind == NodeKind::Pack) {
-            // "{{ts}...}": the pattern once for each element of its packs, each for the next base.
-            PackUse use = {};
-            if (!body_pack_use(&e->typer, first_item, &use)) {
-                fail(e, "an initializer that is a pack whose elements are not known");
-                return 0;
-            }
-            if (packed == use.count) {
-                first_item = p->nodes.data[first_item].next;
-                packed = 0;
-                --b;  // (this base again, from what follows the pack)
-                continue;
-            }
+        if (of_pack) {
             const u32 pattern = p->nodes.data[first_item].first;
             const Str at = offset_address(e, to, base.offset);
             const u32 before = body_pack_begin(&e->typer, use, packed++);
@@ -22268,6 +22349,10 @@ void closure_into(Emit* e, u32 init, Str address, QualType type, bool part) {
     if (init != 0) {
         const Node& in = p->nodes.data[init];
         if ((in.kind == NodeKind::InitList || in.kind == NodeKind::ParenInit || in.kind == NodeKind::MemInit) && in.first == in.last) init = in.first;
+    }
+    // ("F{f}" of a base: the braces in the initializer.)
+    if (init != 0 && p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first != 0 && p->nodes.data[init].first == p->nodes.data[init].last) {
+        init = p->nodes.data[init].first;
     }
     if ((init == 0 || (p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first == 0)) && lambda_captures_nothing(s, canonical_type(s, type).a)) {
         return;  // ("M m{{}, 3};" with "decltype([] { ... }) l;" first: made by default, it has no bytes to set)
@@ -33833,7 +33918,11 @@ void member_initializers(Emit* e, u32 fn) {
             u32 pack_before = of_pack ? body_pack_begin(&e->typer, each, element) : 0;
             if (init != 0 && p->nodes.data[init].first != 0) {
                 if (empty) {
-                    expr(e, p->nodes.data[init].first);
+                    // (The closure given, which holds nothing: evaluated, from inside the braces of "F{f}".)
+                    u32 given = p->nodes.data[init].first;
+                    const Node& braces = p->nodes.data[given];
+                    if (braces.kind == NodeKind::InitList && braces.first != 0 && braces.first == braces.last) given = braces.first;
+                    expr(e, given);
                 } else {
                     closure_into(e, init, offset_address(e, self, base.offset), base.inst, true);
                 }
@@ -35315,6 +35404,12 @@ i32 lambda_info(Emit* e, u32 lambda) {
         fail(e, "a lambda whose size was told otherwise from its captures");
         return -1;
     }
+    bool ends_empty = false;
+    for (u32 i = 0; i < info.capture_count; ++i) {
+        const Capture& c = m->captures.data[info.first_capture + i];
+        if (!c.by_ref) capture_ends_empty(s, c.type, &ends_empty);
+    }
+    if (ends_empty) s->closure_ends_empty.put(closure_key(lambda, info.inst, info.bind), 1);
     // (Known to semantic analysis now: a class with a member of the closure's type is laid out.)
     s->closure_sizes.put(closure_key(lambda, info.inst, info.bind),
                          u64{info.size} | (u64{info.align} << 32) | (u64{required} << kClosureRequiredShift) | (info.has_objects ? kClosureHasObjects : 0) | (info.ends_objects ? kClosureEndsObjects : 0) |
@@ -38782,7 +38877,7 @@ static Str bound_reference(Emit* e, u32 var, u32 inst) {
 static Str instance_member_text(Emit* e, u32 var, u32 inst) {
     Sema* s = e->s;
     const QualType type = decl_type(s, var, inst);
-    if (type == 0 || is_unresolved(s, type) || is_reference(s, type) || is_imported(s, var) || static_member_specialized(s, var, inst) || s->p->decls.data[var].init == 0) return Str{};
+    if (type == 0 || is_unresolved(s, type) || is_reference(s, type) || variable_is_imported(s, var, inst) || static_member_specialized(s, var, inst) || s->p->decls.data[var].init == 0) return Str{};
     if (!made_at_start(e, var, inst, type)) return Str{};
     const Str name = mangled(e, var, inst);
     return name.len != 0 ? quoted_global(e, name) : Str{};
@@ -38796,7 +38891,7 @@ static Str static_member_address(Emit* e, u32 node) {
     if (e->why != nullptr || !static_member_named(e, node, &member, &inst) || member == 0) return Str{};
     if (p->decls.data[member].kind != DeclKind::Var || p->scopes.data[p->decls.data[member].scope].kind != ScopeKind::Class) return Str{};
     if (inst == 0) return variable_address_text(e, member);
-    if (is_imported(s, member) || has_specifier(s, member_declaration(s, member, 0), Kw::thread_local_)) return Str{};
+    if (variable_is_imported(s, member, inst) || has_specifier(s, member_declaration(s, member, 0), Kw::thread_local_)) return Str{};
     const QualType type = decl_type(s, member, inst);
     if (type == 0 || is_unresolved(s, type)) return Str{};
     const u64 written = arena_pos(e->out);
@@ -40135,7 +40230,7 @@ static bool image_sunk(Emit* e, ConstImage* image, const ConstString* strings, u
             tables.init(e->scratch);
             if (found == nullptr || !sema_vtables(s, found->decl, found->inst, &tables) || str.element >= tables.count) return false;
             QualType whole = layout_type(s, found);
-            Str name = table_name(s, whole, tables.data, tables.count, static_cast<u32>(str.element), e->scratch);
+            Str name = table_name(s, whole, tables.data, static_cast<u32>(str.element), e->scratch);
             if (name.len == 0) return false;
             char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
             text[0] = '@';
@@ -40473,7 +40568,7 @@ static bool image_record_items(Emit* e, ConstImage* image, QualType type, u32 no
         if (!sema_vtables(s, layout.decl, layout.inst, &tables) || tables.count == 0) return false;
         QualType whole = layout_type(s, found);
         for (u32 t = 0; t < tables.count; ++t) {
-            Str name = table_name(s, whole, tables.data, tables.count, t, e->scratch);
+            Str name = table_name(s, whole, tables.data, t, e->scratch);
             if (name.len == 0 || offset + tables.data[t].offset + 8 > image->size) return false;
             char* text = static_cast<char*>(arena_push(e->scratch, name.len + 3, 1));
             text[0] = '@';
@@ -40648,7 +40743,7 @@ static bool image_record_items(Emit* e, ConstImage* image, QualType type, u32 no
         }
         // (Or of characters, a string literal: "{ "baseline", 0, nullptr, ... }" of Vulkan's
         // profiles for "char blockName[N]".)
-        if (fc.kind == TypeKind::Array && kind != NodeKind::InitList && kind != NodeKind::String) return false;
+        if (fc.kind == TypeKind::Array && kind != NodeKind::InitList && literal_for_array(e, value_node, field_type) == 0) return false;
         if (!image_value(e, image, field_type, value_node, offset + bits / 8, depth + 1)) return false;
         item = p->nodes.data[item].next;
     }
@@ -41124,7 +41219,7 @@ static bool constant_value_text_as_asked(Emit* e, QualType type, u32 var, u32 in
     // (A list of initializers, or one value of a number or a pointer: = L"0000".)
     Scalar held = scalar_of(s, type);
     // (Or a string literal, for an array of characters: = TEXT("TArray<").)
-    bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || p->nodes.data[init].kind == NodeKind::String ||
+    bool listed = init != 0 && (p->nodes.data[init].kind == NodeKind::InitList || literal_for_array(e, init, type) != 0 ||
                                 (held.kind != kNone && held.kind != kVoid && held.kind != kVector) ||
                                 (held.kind == kVector && p->nodes.data[init].kind == NodeKind::CompoundLiteral));
     // (Or none, for an object, or an array of them, of a class with virtual functions that its
@@ -41409,7 +41504,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
     // static locale::id id;" of numpunct<char>, even where it is explicitly instantiated: the
     // DLL has the one object, and a copy here would give the facet another id than the DLL's.)
     // (Nor one given its value in a class that does, "static inline int N = 1;".)
-    if (!explicit_member && p->scopes.data[d.scope].kind == ScopeKind::Class && is_imported(s, var)) return;
+    if (!explicit_member && p->scopes.data[d.scope].kind == ScopeKind::Class && variable_is_imported(s, var, inst)) return;
     bool is_inline = (inst != 0 && !explicit_member) || has_specifier(s, var, Kw::inline_);
     const char* shared_linkage = !specialized ? "linkonce_odr dso_local " : sema_declspec(s, var, str_lit("dllexport")) ? "weak_odr dso_local dllexport " : "weak_odr dso_local ";
     // (And a static member of an instance this translation unit instantiates explicitly.)
@@ -41902,7 +41997,7 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             if (used != nullptr && *used != 0 && str_eq(m->used.data[*used - 1].name, target)) {
                 // (Or to a thread_local variable: the starting thread's.)
                 const u32 named = m->used.data[*used - 1].decl;
-                computed = is_imported(s, named) || has_specifier(s, member_declaration(s, named, 0), Kw::thread_local_);
+                computed = variable_is_imported(s, named, m->used.data[*used - 1].inst) || has_specifier(s, member_declaration(s, named, 0), Kw::thread_local_);
             }
         }
         if (e->why == nullptr && temporary.len == 0 && !computed && bound.len > 1 && (bound_constant || bound.data[0] == '@') && arena_pos(m->out) == e->slots_at && e->slot_count == 0 && e->temp_count == 0) {
@@ -42739,7 +42834,7 @@ static void emit_table(Module* m, QualType type) {
         Array<VSlot> slots = {};
         slots.init(m->scratch);
         bool known = sema_vtable_at(s, layout.decl, layout.inst, offset, &slots);
-        Str table = known ? table_name(s, type, tables.data, tables.count, t, m->scratch) : Str{};
+        Str table = known ? table_name(s, type, tables.data, t, m->scratch) : Str{};
         if (table.len == 0) {
             put(m->out, str_lit("; not generated: a table of virtual functions\n\n"));
             continue;
@@ -46909,7 +47004,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         u64 member_bits = 0;
         // (Not one of an imported class: that is the DLL's.)
         // (Nor one the program specializes and does not define here.)
-        const bool own_member = used.decl != 0 && !var_template && !is_imported(s, used.decl) &&
+        const bool own_member = used.decl != 0 && !var_template && !variable_is_imported(s, used.decl, used.inst) &&
                                 !(used.inst != 0 && s->p->scopes.data[s->p->decls.data[used.decl].scope].kind == ScopeKind::Class && static_member_specialized(s, used.decl, used.inst));
         bool inline_member = own_member && inline_member_value(s, used.decl, used.inst, &member_bits);
         inline_member = inline_member || (own_member && inline_zero_array_member(s, used.decl, used.inst));
@@ -46979,7 +47074,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         // that is not plain bytes (an object with a constructor) is named as a byte.
         // (One in another module's DLL is reached through the address the loader fills in.)
         // (A thread_local one is each thread's: "static thread_local T* ThreadSingleton;".)
-        putf(out, "@\"%.*s\" = external %s %sglobal ", S(used.name), is_imported(s, used.decl) ? "dllimport" : "dso_local",
+        putf(out, "@\"%.*s\" = external %s %sglobal ", S(used.name), variable_is_imported(s, used.decl, used.inst) ? "dllimport" : "dso_local",
              has_specifier(s, used.decl, Kw::thread_local_) ? "thread_local " : "");
         u64 type_at = arena_pos(out);
         u32 align = 1;

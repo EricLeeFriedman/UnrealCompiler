@@ -1,0 +1,14 @@
+// The partial specialization's argument names a member that a base of is_same<...> has, and is_same's own argument cannot be formed: the specialization is not chosen.
+template <class T> struct formatter;
+template <class T, T V> struct ic { static constexpr T value = V; };
+template <bool B> using bc = ic<bool, B>;
+template <class T> struct arr { using type = T&&; };
+template <class T> typename arr<T>::type declval() noexcept;
+template <class A, class B> struct is_same : bc<false> {};
+template <class A> struct is_same<A, A> : bc<true> {};
+template <class T> using res = decltype(formatter<T>::format_as(declval<const T&>()));
+template <class T, class E = bc<true>> struct use : bc<false> {};
+template <class T> struct use<T, bc<is_same<res<T>, int>::value>> : bc<true> {};
+struct W {};
+template <class V> int f() { if constexpr (use<V>::value) return 1; else return 0; }
+int run() { if constexpr (use<W>::value) return 2; else return f<W>(); }

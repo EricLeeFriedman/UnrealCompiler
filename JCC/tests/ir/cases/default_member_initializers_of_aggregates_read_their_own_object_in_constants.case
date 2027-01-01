@@ -1,0 +1,121 @@
+// "A o{7};" of "struct A { int a; int b = a + 1; };", also in a member function of A, whose own object is another.
+template<int N> inline constexpr int constant = N;
+namespace n0 {
+struct A { int a; int b = a + 1; };
+constexpr int f(bool b) { A v{3}; return v.b; }
+}
+namespace n1 {
+struct A { int a; int b = a + 1; }; struct C { int z; A v; };
+constexpr int f(bool b) { C c{1, {5}}; return c.v.b; }
+}
+namespace n2 {
+struct A { int a; int b = a + 1; };
+constexpr int f(bool b) { A c[2] = {{1}, {5}}; return c[1].b; }
+}
+namespace n3 {
+struct A { int a; int b = a + 1; }; struct D : A { int k = b; };
+constexpr int f(bool b) { D d{{5}}; return d.b * 10 + d.k; }
+}
+namespace n4 {
+struct I { int p; }; struct A { int a; I i = {a}; };
+constexpr int f(bool b) { A v{3}; return v.i.p; }
+}
+namespace n5 {
+struct A { int a; int b = a + 1; constexpr int f() const { A o{7}; return o.b; } };
+constexpr int f(bool b) { A v{3, 9}; return v.f(); }
+}
+namespace n6 {
+struct A { int a; int e[2] = {a, 1}; constexpr int f() const { A o{7}; return o.e[0]; } };
+constexpr int f(bool b) { A v{3, {4, 5}}; return v.f(); }
+}
+namespace n7 {
+struct I { int p; }; struct A { int a; I i = {a}; constexpr int f() const { return A{7}.i.p; } };
+constexpr int f(bool b) { A v{3, {4}}; return v.f(); }
+}
+namespace n8 {
+struct A { int a; int c = 1; struct { short s; char d[3]; } in{(short)7, {}}; int e[2]{c, }; };
+constexpr int f(bool b) { A v{(int)(3ull & 0xfff)}; return v.e[0] + v.in.s; }
+}
+namespace n9 {
+struct I { int p; int q = p * 2; }; struct A { int a; I i = {a}; I k{a + 1, a}; int z = i.q; };
+constexpr int f(bool b) { A v{3}; return v.i.p * 1000 + v.i.q * 100 + v.k.p * 10 + v.k.q + v.z * 10000; }
+}
+namespace n10 {
+struct A { int a; int e[2] = {a, a + 1}; int s = e[1]; int m[2][2] = {{s}, {a, e[0]}}; };
+constexpr int f(bool b) { A v{3}; return v.s * 100 + v.m[0][0] * 10 + v.m[1][0] + v.m[1][1]; }
+}
+namespace n11 {
+struct A { int a; int e[2] = {a, this->a + 1}; int* p = e; int* q = &e[1]; const int& r = a; };
+constexpr int f(bool b) { A v{3}; return v.p[1] * 100 + *v.q * 10 + v.r; }
+}
+namespace n12 {
+struct I { int p = 4; int q = p * 2; }; struct A { int a = 6; I i[2] = {{a}, {}}; constexpr int f() const { return i[0].q * 10 + i[1].q; } };
+constexpr int f(bool b) { A v; A w{5}; return v.f() * 100 + w.f(); }
+}
+namespace n13 {
+struct A { int a = 6; int (*f)(int) = [](int x) { return x + 1; }; int g = f(a); int h = [this] { return a * 2; }(); };
+constexpr int f(bool b) { A v{5}; return v.g * 100 + v.h; }
+}
+namespace n14 {
+struct I { int p; constexpr I(int x) : p(x) {} }; struct A { int a = 6; I i = a; I j{a + 1}; I k[2] = {a, i.p + 4}; };
+constexpr int f(bool b) { A v{5}; return v.i.p * 100 + v.j.p * 10 + v.k[1].p; }
+}
+namespace n15 {
+struct B { int b = 2; }; struct A : B { int a = b + 1; int e[2] = {b, a}; };
+constexpr int f(bool b) { A v{{5}}; return v.a * 100 + v.e[0] * 10 + v.e[1]; }
+}
+namespace n16 {
+struct A { int a; const int& r = a; };
+constexpr int f(bool b) { A v{3}; return v.r; }
+}
+namespace n17 {
+struct A { int a; const A* me = this; };
+constexpr int f(bool b) { A v{4}; return v.me->a; }
+}
+namespace n18 {
+struct A { int a = 6; int h = [this] { return a * 2; }(); constexpr A() {} };
+constexpr int f(bool b) { A v; return v.h; }
+}
+namespace n19 {
+struct A { int a = 6; int h = [this] { return this->a * 2; }(); };
+constexpr int f(bool b) { A v{3}; return v.h; }
+}
+namespace n20 {
+struct A { int a = 6; int h = [&] { return a * 2; }() + [=] { return a; }(); };
+constexpr int f(bool b) { A v{3}; return v.h; }
+}
+namespace n21 {
+struct A { int a = 6; int h = [q = a] { return q * 2; }(); };
+constexpr int f(bool b) { A v{3}; return v.h; }
+}
+namespace n22 {
+struct A { int a = 6; constexpr int k() const { return a; } int h = k() + this->k() + [this] { return k(); }(); };
+constexpr int f(bool b) { A v{3}; return v.h; }
+}
+int run() {
+    int same = 0, all = 0;
+    same += constant<(n0::f(true))> == n0::f(true); all = (all * 31 + constant<(n0::f(true))>) & 0xffff;
+    same += constant<(n1::f(true))> == n1::f(true); all = (all * 31 + constant<(n1::f(true))>) & 0xffff;
+    same += constant<(n2::f(true))> == n2::f(true); all = (all * 31 + constant<(n2::f(true))>) & 0xffff;
+    same += constant<(n3::f(true))> == n3::f(true); all = (all * 31 + constant<(n3::f(true))>) & 0xffff;
+    same += constant<(n4::f(true))> == n4::f(true); all = (all * 31 + constant<(n4::f(true))>) & 0xffff;
+    same += constant<(n5::f(true))> == n5::f(true); all = (all * 31 + constant<(n5::f(true))>) & 0xffff;
+    same += constant<(n6::f(true))> == n6::f(true); all = (all * 31 + constant<(n6::f(true))>) & 0xffff;
+    same += constant<(n7::f(true))> == n7::f(true); all = (all * 31 + constant<(n7::f(true))>) & 0xffff;
+    same += constant<(n8::f(true))> == n8::f(true); all = (all * 31 + constant<(n8::f(true))>) & 0xffff;
+    same += constant<(n9::f(true))> == n9::f(true); all = (all * 31 + constant<(n9::f(true))>) & 0xffff;
+    same += constant<(n10::f(true))> == n10::f(true); all = (all * 31 + constant<(n10::f(true))>) & 0xffff;
+    same += constant<(n11::f(true))> == n11::f(true); all = (all * 31 + constant<(n11::f(true))>) & 0xffff;
+    same += constant<(n12::f(true))> == n12::f(true); all = (all * 31 + constant<(n12::f(true))>) & 0xffff;
+    same += constant<(n13::f(true))> == n13::f(true); all = (all * 31 + constant<(n13::f(true))>) & 0xffff;
+    same += constant<(n14::f(true))> == n14::f(true); all = (all * 31 + constant<(n14::f(true))>) & 0xffff;
+    same += constant<(n15::f(true))> == n15::f(true); all = (all * 31 + constant<(n15::f(true))>) & 0xffff;
+    same += constant<(n16::f(true))> == n16::f(true); all = (all * 31 + constant<(n16::f(true))>) & 0xffff;
+    same += constant<(n17::f(true))> == n17::f(true); all = (all * 31 + constant<(n17::f(true))>) & 0xffff;
+    same += constant<(n18::f(true))> == n18::f(true); all = (all * 31 + constant<(n18::f(true))>) & 0xffff;
+    same += constant<(n19::f(true))> == n19::f(true); all = (all * 31 + constant<(n19::f(true))>) & 0xffff;
+    same += constant<(n20::f(true))> == n20::f(true); all = (all * 31 + constant<(n20::f(true))>) & 0xffff;
+    same += constant<(n21::f(true))> == n21::f(true); all = (all * 31 + constant<(n21::f(true))>) & 0xffff;
+    same += constant<(n22::f(true))> == n22::f(true); all = (all * 31 + constant<(n22::f(true))>) & 0xffff;
+    return same * 1000 + (all & 511);
+}

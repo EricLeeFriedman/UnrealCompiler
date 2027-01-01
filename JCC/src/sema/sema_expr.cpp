@@ -23166,21 +23166,26 @@ static bool lambda_captures_this(Sema* s, u32 lambda, u32 cls) {
 // -Wshadow: a local variable or parameter with the name of one of an enclosing block or function, of a member of the
 // class its function is a member of, or of a variable of an enclosing namespace. As clang has it without the further
 // -Wshadow-* flags: not a constructor's parameter, outside a lambda only what the innermost one captures (the rest is
-// -Wshadow-uncaptured-local), and not in templates.
+// -Wshadow-uncaptured-local). In templates too, as written: clang says it there with nothing instantiated. Not before C++20,
+// where clang for this target reads a template's body only for an instance.
 static void check_shadowed_declaration(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if ((d.kind != DeclKind::Var && d.kind != DeclKind::Param && d.kind != DeclKind::Binding && d.kind != DeclKind::Enumerator) || d.name == 0 || d.name >= kNameSpecial) return;
     if (d.kind == DeclKind::Enumerator && p->scopes.data[d.scope].kind == ScopeKind::Enum) return;  // (a scoped one hides nothing)
-    if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclPack | kDeclDependent)) return;
+    if (d.flags & (kDeclHidden | kDeclPack)) return;
     if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal)) return;
+    const bool delayed = !p->lang_c && pp_before_cxx20(p->pp->options);
+    if (delayed && (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclDependent))) return;
     u32 function = 0;
     for (u32 up = d.parent, steps = 0; up != 0 && steps < 64; up = p->decls.data[up].parent, ++steps) {
         const Decl& o = p->decls.data[up];
         if (function == 0 && o.kind == DeclKind::Function) function = up;
-        if (o.kind == DeclKind::Function && (o.flags & kDeclTemplated)) return;
-        if (o.kind == DeclKind::Class && (o.flags & (kDeclTemplated | kDeclSpecialization))) return;
-        if (o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::ClassTemplate) return;
+        if (!delayed && function != 0) break;
+        if (delayed && ((o.kind == DeclKind::Function && (o.flags & kDeclTemplated)) || (o.kind == DeclKind::Class && (o.flags & (kDeclTemplated | kDeclSpecialization))) ||
+                        o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::ClassTemplate)) {
+            return;
+        }
     }
     if (function == 0) return;
     const Decl& fn = p->decls.data[function];
@@ -23207,7 +23212,7 @@ static void check_shadowed_declaration(Sema* s, u32 decl) {
         scope = at.parent;
         if (scope == 0) return;
         const Scope& around = p->scopes.data[scope];
-        if (around.flags & kScopeTemplated) return;
+        if (delayed && (around.flags & kScopeTemplated)) return;
         // (The first class out is the function's own, where "static" is written; the classes around that one have no
         // fields it sees either.)
         if (around.kind == ScopeKind::Class && !member_of_known) {
@@ -23220,7 +23225,7 @@ static void check_shadowed_declaration(Sema* s, u32 decl) {
         u32 walked = 0;
         for (u32 x = latest != nullptr ? *latest : 0; x != 0 && walked < 64; x = p->decls.data[x].prev_named, ++walked) {
             const Decl& o = p->decls.data[x];
-            if (o.scope != scope || x == decl || (o.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization))) continue;
+            if (o.scope != scope || x == decl || (o.flags & kDeclHidden)) continue;
             if (init_capture && o.kind != DeclKind::Binding) continue;
             DiagCode code = DiagCode::ShadowedLocal;
             if (around.kind == ScopeKind::Class) {

@@ -1059,7 +1059,8 @@ TEST(sema_says_nothing_of_what_clang_does_not_call_hidden) {
         "template <class T> void t(T g) {}\n";
     CHECK_EQ(told(text, kWarnShadow, DiagCode::ShadowedMember), 0u);
     CHECK_EQ(told(text, kWarnShadow, DiagCode::ShadowedLocal), 0u);
-    CHECK_EQ(told(text, kWarnShadow, DiagCode::ShadowedGlobal), 0u);
+    // (The parameter "g" of the template is said to hide the global one, as clang 20 says with nothing instantiated.)
+    CHECK_EQ(told(text, kWarnShadow, DiagCode::ShadowedGlobal), 1u);
 }
 
 TEST(sema_warns_of_a_comparison_whose_result_is_thrown_away) {

@@ -183,7 +183,8 @@ The workflow "Random programs" runs both every night with new seeds, and [the ba
 two hours before the day's release. It keeps the programs that failed.
 
 The workflow "Library tests" builds the tests of doctest, fmt and magic_enum every night on Windows, with `jcc.exe` and with clang-cl, runs both
-and compares what they print (`tools/conformance/library_tests.py`).
+and compares what they print (`tools/conformance/library_tests.py`). It also runs those of asio, cereal, immer, range-v3, sol2, spdlog
+and Taskflow at `/O2`, split into parts that fit a job (`tools/conformance/library_tests_more.py`).
 
 `tools/conformance/worklist.py` turns the results of `clang-verify` into a list of the tests left, by folder and nearest to
 passing first, with the messages each one misses.

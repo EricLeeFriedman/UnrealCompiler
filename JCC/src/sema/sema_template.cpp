@@ -8384,7 +8384,11 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
         u32 param = d->params[i];
         const Decl& pd = p->decls.data[param];
         if (pd.flags & kDeclPack) {
-            // A pack nothing was deduced for is empty.
+            // A pack nothing was deduced for is empty. Its type is substituted all the same: "template <int I, enable_if_t<I != 0, int>...>".
+            if (pd.kind == DeclKind::TemplateValueParam && !declared_auto(s, param)) {
+                const QualType type = decl_type(s, param, temp_inst(s, tmpl, parent, d->slots, i));
+                if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution) return 0;
+            }
             TArg empty = {};
             empty.kind = ArgKind::Pack;
             empty.value = u64{s->targs.count} << 32;
@@ -8582,7 +8586,13 @@ static int explicit_class_arg(Sema* s, u32 tmpl, u32 parent, u32 param, TArg* bo
     if (in.reserved == 0) {
         // A number: the object the class's constructor makes of it.
         if (placeholder_not_deduced(s, param, type, in, parent)) return 0;
-        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record) return 1;
+        if (type == 0 || is_unresolved(s, type)) {
+            // (A class template's name, "template <TS V>": no parameter is of a class deduced for it that is not structural.)
+            TArg given = in;
+            if (given.type == 0) given.type = type_builtin(s, Builtin::Int);
+            return no_parameter_class(s, class_param_type(s, param, type, given, parent)) ? 0 : 1;
+        }
+        if (canonical_type(s, type).kind != TypeKind::Record) return 1;
         Why why = Why::None;
         if (!convert_arg(s, tmpl, parent, param, bound, count, in, out, &why)) return 0;
         return out->kind == ArgKind::Dependent ? -1 : 1;

@@ -4035,6 +4035,8 @@ static bool unnamed_member(Parser* p, u32 type_decl) {
 bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
     DeclSpec ds = {};
     if (!parse_decl_specifiers(p, &ds, ctx)) return false;
+        // ("friend T...;" of each type of a pack: C++26's, which clang takes before it.)
+        if (!p->lang_c && ds.is_friend && at(p, Tok::Ellipsis)) bump(p);
     if (at(p, Tok::Semi) && end != kEndCondition) {
         // Only a type: "struct S { ... };", "friend class X;".
         give(p, &ds.orphans);

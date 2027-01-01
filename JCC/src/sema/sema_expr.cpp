@@ -2568,7 +2568,6 @@ static u32 capture_pack_param(Sema* s, u32 init);
 static u32 capture_pack_initializer(const Parser* p, u32 decl);
 static void push_pack_sub(Sema* s, u32 param, u32 types, u32 count);
 static void push_lambda_packs(Typer* t, u32 stepped);
-static QualType array_from_list(Sema* s, u32 init, Env env, QualType type);
 
 // (Asked where a pack is expanded, one element at a time: the initializer is not in that
 // expansion, and expands the packs it names itself, "T Sizes[] = { TSize<Vs>... }".)
@@ -2807,7 +2806,7 @@ bool count_initialized(Sema* s, u32 first, Env env, QualType element, u64* count
 }
 
 // An array of unknown bound, `type`, given its bound by the initializer at `init`, read in `env`.
-static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
+QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
     const Parser* p = s->p;
     u32 inst = env.inst;
     if (init == 0 || type == 0 || is_unresolved(s, type)) return type;
@@ -2850,7 +2849,8 @@ static QualType array_from_list(Sema* s, u32 init, Env env, QualType type) {
         Why def_why = Why::None;
         if (kind == TypeKind::Record && class_pattern(s, element.a, element.d, &def, &def_env, &def_why)) {
             u32 scope = p->decls.data[def].own_scope;
-            whole = scope != 0 && p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr;
+            // (Nor for one that takes its base's.)
+            whole = (scope != 0 && p->names.find((u64{scope} << 32) | kNameConstructor) != nullptr) || class_not_aggregate(s, c.a);
         }
         // (A vector or a complex number is one clause too, "UV u[] = {(UV){1, 2}, ...}".)
         if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Enum && kind != TypeKind::MemberPointer && kind != TypeKind::Vector &&

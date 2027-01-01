@@ -950,6 +950,8 @@ bool expr_is_scoped_enum(Sema* s, const Type& c);
 // The type of a variable declared as an array without a bound, with the bound its initializer
 // gives it; `type` as it is if the initializer does not say.
 QualType array_from_initializer(Sema* s, u32 decl, u32 inst, QualType type);
+// An array of unknown bound, `type`, given its bound by the initializer at Node `init`, read in `env`.
+QualType array_from_list(Sema* s, u32 init, Env env, QualType type);
 
 // What the typing of one function body keeps as it goes.
 struct Typer {

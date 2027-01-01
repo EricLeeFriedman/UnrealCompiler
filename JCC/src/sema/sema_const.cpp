@@ -10261,12 +10261,9 @@ static bool eval_new(Eval* e, u32 node, Value* out, u32 depth) {
     bool array = bound != 0;
     if (!array && tok_is(s, last, Tok::RSquare)) {
         // ("new int[]{1, 2}": as many as there are.)
-        const TypeKind kind = canonical_type(s, element).kind;
-        for (u32 item = in.first; item != 0; item = p->nodes.data[item].next, ++length) {
-            const NodeKind given = p->nodes.data[item].kind;
-            if (given == NodeKind::Pack || given == NodeKind::String || given == NodeKind::Designator || (kind != TypeKind::Builtin && kind != TypeKind::Pointer)) return fail(e, Why::Call);
-        }
-        if (length == 0) return fail(e, Why::Call);
+        const Type made = canonical_type(s, array_from_list(s, init, e->env, type_array(s, element, 0, true)));
+        if (made.kind != TypeKind::Array || (made.flags & kTypeIncomplete) || made.b == 0) return fail(e, Why::Call);
+        length = made.b;
         array = true;
     } else if (!array) {
         // ("using A = int[2]; new A": an array too.)
@@ -12875,11 +12872,10 @@ static bool is_virtual_function(Sema* s, u32 fn, u32 inst) {
     return owner != 0 && s->p->decls.data[owner].kind == DeclKind::Class && (function_facts(s, declared, inst, &unknown) & kFactVirtual) != 0;
 }
 
-// A call of virtual function `*fn` (in `*inst`, of type `*fn_type`) on `*object`: the function of the object's own class that
-// overrides it last, and the object as one of that class. False where that is not known.
-static bool final_overrider(Eval* e, u32* fn, u32* inst, QualType* fn_type, Value* object) {
+// Makes `*object` the whole object it is in, which it is a base's part of or which it is itself: of the class it has so far where a
+// constructor or a destructor of it is running. False where that is not known.
+static bool most_derived(Eval* e, Value* object) {
     Sema* s = e->s;
-    const Parser* p = s->p;
     u64 length = 0;
     if (opaque_variable_block(s, object->object) || block_slots(e, object->object, &length) == nullptr) return false;
     const u64 place = object->bits;
@@ -12898,6 +12894,90 @@ static bool final_overrider(Eval* e, u32* fn, u32* inst, QualType* fn_type, Valu
     whole.type = whole_object(s, whole.type, place - whole.bits, canonical(s, object->type) & ~kQualMask, &at);
     if (whole.type == 0) return false;
     whole.bits += at;
+    *object = whole;
+    return true;
+}
+
+// "dynamic_cast<T>(operand)" to a class that is no base of the operand's, or to a pointer to void: by the class of the whole object.
+static bool cast_dynamically(Eval* e, u32 operand, QualType type, Value* out, u32 depth) {
+    Sema* s = e->s;
+    const Type to = canonical_type(s, type);
+    const bool refers = to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef;
+    if ((!refers && to.kind != TypeKind::Pointer) || is_unresolved(s, to.a)) return fail(e, Why::Call);
+    const QualType target = canonical(s, to.a) & ~kQualMask;
+    const Type tc = canonical_type(s, target);
+    QualType given = expression_type(e, operand, depth + 1);
+    bool invalid = false;
+    if (given == 0) given = unevaluated_type(s, operand, e->env, &invalid);
+    if (given == 0 || invalid || is_unresolved(s, given)) return fail(e, Why::Call);
+    Type gc = canonical_type(s, given);
+    if (gc.kind == TypeKind::LValueRef || gc.kind == TypeKind::RValueRef) gc = canonical_type(s, gc.a);
+    const QualType known = (refers ? gc.canonical : gc.kind == TypeKind::Pointer && !is_unresolved(s, gc.a) ? canonical(s, gc.a) : 0) & ~kQualMask;
+    Value v = {};
+    if (known == 0 || canonical_type(s, known).kind != TypeKind::Record) return fail(e, Why::Call);
+    if (!eval(e, operand, &v, depth + 1)) return false;
+    Value null = make_value(0, 64, true);
+    null.type = canonical(s, type) & ~kQualMask;
+    if (v.object == 0) {
+        *out = null;
+        return (!refers && v.bits == 0) || fail(e, Why::Call);
+    }
+    // (A variable whose contents are not read here: its `bits` count bytes, and are where the operand's class is in it.)
+    const bool opaque = opaque_variable_block(s, v.object);
+    if (is_record_value(s, v) != refers || (!refers && !opaque && !move_to_class(s, known, &v))) return fail(e, Why::Call);
+    if (!opaque && refers && known != (canonical(s, v.type) & ~kQualMask)) part_of_base(s, known, &v);
+    v.type = known;
+    Value whole = v;
+    if (opaque) {
+        whole.type = canonical(s, s->const_cells.data[(v.object & ~kValuePersist) - 1].type) & ~kQualMask;
+        whole.bits = 0;
+        u32 at = 0;
+        if (canonical_type(s, whole.type).kind != TypeKind::Record || parts_of_type(s, whole.type, known, 0) != 1 ||
+            !base_slot_of(s, whole.type, known, &at, 0, true) || at != v.bits)
+            return fail(e, Why::Call);
+    } else if (!most_derived(e, &whole)) {
+        return fail(e, Why::Call);
+    }
+    Value made = whole;
+    if (tc.kind == TypeKind::Record) {
+        // The one object of the class that the operand is a public base's part of, or the whole object's one part of it.
+        Value derived = v;
+        const u64 size = slot_count(s, whole.type, 0);
+        bool found = derived_object(e, target, &derived) && derived.bits >= whole.bits && derived.bits < whole.bits + size &&
+                     !base_is_not_public(s, target, known);
+        if (found) {
+            made = derived;
+        } else {
+            u32 at = 0;
+            found = parts_of_type(s, whole.type, target, 0) == 1 && base_slot_of(s, whole.type, target, &at, 0, opaque) &&
+                    !base_is_not_public(s, whole.type, known) && !base_is_not_public(s, whole.type, target);
+            made.bits += at;
+        }
+        made.type = target;
+        if (!found && refers) return fail(e, Why::Call);  // (std::bad_cast)
+        if (!found) {
+            *out = null;
+            return true;
+        }
+    } else if (refers || tc.kind != TypeKind::Builtin || tc.builtin != Builtin::Void) {
+        return fail(e, Why::Call);
+    }
+    *out = made;
+    if (!refers) {
+        *out = make_value(made.bits, 64, true);
+        out->object = made.object;
+        out->type = type_pointer(s, made.type);
+    }
+    return true;
+}
+
+// A call of virtual function `*fn` (in `*inst`, of type `*fn_type`) on `*object`: the function of the object's own class that
+// overrides it last, and the object as one of that class. False where that is not known.
+static bool final_overrider(Eval* e, u32* fn, u32* inst, QualType* fn_type, Value* object) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    Value whole = *object;
+    if (!most_derived(e, &whole)) return false;
     const Type c = canonical_type(s, whole.type);
     const Entity called = {declared_in_class(s, *fn, *inst), *inst};
     Entity last = {};
@@ -19921,7 +20001,8 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             if (n.kind != NodeKind::Construct && operand != 0 && canonical_type(s, type).kind == TypeKind::Pointer &&
                 function_of_type(e, operand, canonical_type(s, type).a, out))
                 return true;
-            if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_ && !casts_up(e, operand, type, depth)) return fail(e, Why::Call);
+            if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_ && !casts_up(e, operand, type, depth))
+                return cast_dynamically(e, operand, type, out, depth);
             TypeKind made = canonical_type(s, type).kind;
             // ("T{}" with T "X&&", "decltype(*opt){}" of boost::hana: a temporary X, made from nothing.)
             u32 made_from = node;

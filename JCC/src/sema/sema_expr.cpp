@@ -44359,39 +44359,36 @@ static bool in_function_braces(Sema* s, u32 at) {
 
 // "B::B();" and "x = B::B(1);": in an expression "B::B" names the constructor, which cannot be called. (Only where what is around it
 // says that it is an expression: a definition or a member's initializer has a body, a ":" or a list after its ")".)
-static void check_constructor_named(Sema* s) {
+// `t`: a token before a "::" or a ")"; `end`: where the tokens that were parsed without an error end.
+static void check_constructor_named(Sema* s, u32 t, u32 end) {
     const Parser* p = s->p;
-    if (p->lang_c) return;
-    u32 end = p->toks.count;
-    for (u32 i = 0; i < p->diags.count; ++i) end = p->diags.data[i].tok < end ? p->diags.data[i].tok : end;
-    for (u32 t = checks_begin_tokens(s) + 2; t + 4 < end; ++t) {
-        if (p->toks.data[t + 1].kind == Tok::RParen) {
-            // ("decltype(A) x;" of a class A: the operand is an expression, and A is none.)
-            if (p->toks.data[t - 1].kind != Tok::LParen || kw_at(s, t - 2) != Kw::decltype_ || tok_at(s, t).kind != Tok::Identifier) continue;
-            const u32 named = t < p->tok_ref.count ? p->tok_ref.data[t] : 0;
-            if (named == 0 || (p->decls.data[named].kind != DeclKind::Class && p->decls.data[named].kind != DeclKind::Enum && p->decls.data[named].kind != DeclKind::Typedef) ||
-                p->decls.data[named].name != tok_at(s, t).ident) continue;
-            sema_report(s, t, DiagSeverity::Error, DiagCode::TypeAsValue);
-            continue;
-        }
-        if (p->toks.data[t + 1].kind != Tok::ColonColon) continue;  // (every token of the file comes here)
-        if (!tok_is(s, t + 3, Tok::LParen) || tok_at(s, t).kind != Tok::Identifier || tok_at(s, t + 2).kind != Tok::Identifier || tok_at(s, t).ident != tok_at(s, t + 2).ident) continue;
+    if (t < 2 || t + 4 >= end) return;
+    if (p->toks.data[t + 1].kind == Tok::RParen) {
+        // ("decltype(A) x;" of a class A: the operand is an expression, and A is none.)
+        if (p->toks.data[t - 1].kind != Tok::LParen || kw_at(s, t - 2) != Kw::decltype_ || tok_at(s, t).kind != Tok::Identifier) return;
         const u32 named = t < p->tok_ref.count ? p->tok_ref.data[t] : 0;
-        if (named == 0 || (p->decls.data[named].kind != DeclKind::Class && p->decls.data[named].kind != DeclKind::ClassTemplate)) continue;
-        u32 before = t - 1;
-        while (before > 1 && tok_is(s, before, Tok::ColonColon) && tok_at(s, before - 1).kind == Tok::Identifier) before -= 2;
-        const bool operand = tok_is(s, before, Tok::Equal) || tok_is(s, before, Tok::LParen) || kw_at(s, before) == Kw::return_;
-        const bool starts = tok_is(s, before, Tok::Semi) || tok_is(s, before, Tok::LBrace) || tok_is(s, before, Tok::RBrace) || tok_is(s, before, Tok::Comma);
-        if (!operand && !starts) continue;
-        const u32 close = closing_bracket(s, t + 3, end);
-        if (close + 1 >= end) continue;
-        const bool ends = tok_is(s, close + 1, Tok::Semi) || tok_is(s, close + 1, Tok::RParen) || tok_is(s, close + 1, Tok::Period);
-        // (A declaration "B::B();" at namespace scope is an error too: it defines nothing.)
-        if (operand ? !(ends || tok_is(s, close + 1, Tok::Comma)) : !ends) continue;
-        // (A statement, not a member "S::S(int);" of the class itself, which MSVC takes.)
-        if (starts && !operand && !in_function_braces(s, t)) continue;
-        sema_report(s, t + 2, DiagSeverity::Error, DiagCode::ConstructorNamed);
+        if (named == 0 || (p->decls.data[named].kind != DeclKind::Class && p->decls.data[named].kind != DeclKind::Enum && p->decls.data[named].kind != DeclKind::Typedef) ||
+            p->decls.data[named].name != tok_at(s, t).ident) return;
+        sema_report(s, t, DiagSeverity::Error, DiagCode::TypeAsValue);
+        return;
     }
+    if (p->toks.data[t + 1].kind != Tok::ColonColon) return;
+    if (!tok_is(s, t + 3, Tok::LParen) || tok_at(s, t).kind != Tok::Identifier || tok_at(s, t + 2).kind != Tok::Identifier || tok_at(s, t).ident != tok_at(s, t + 2).ident) return;
+    const u32 named = t < p->tok_ref.count ? p->tok_ref.data[t] : 0;
+    if (named == 0 || (p->decls.data[named].kind != DeclKind::Class && p->decls.data[named].kind != DeclKind::ClassTemplate)) return;
+    u32 before = t - 1;
+    while (before > 1 && tok_is(s, before, Tok::ColonColon) && tok_at(s, before - 1).kind == Tok::Identifier) before -= 2;
+    const bool operand = tok_is(s, before, Tok::Equal) || tok_is(s, before, Tok::LParen) || kw_at(s, before) == Kw::return_;
+    const bool starts = tok_is(s, before, Tok::Semi) || tok_is(s, before, Tok::LBrace) || tok_is(s, before, Tok::RBrace) || tok_is(s, before, Tok::Comma);
+    if (!operand && !starts) return;
+    const u32 close = closing_bracket(s, t + 3, end);
+    if (close + 1 >= end) return;
+    const bool ends = tok_is(s, close + 1, Tok::Semi) || tok_is(s, close + 1, Tok::RParen) || tok_is(s, close + 1, Tok::Period);
+    // (A declaration "B::B();" at namespace scope is an error too: it defines nothing.)
+    if (operand ? !(ends || tok_is(s, close + 1, Tok::Comma)) : !ends) return;
+    // (A statement, not a member "S::S(int);" of the class itself, which MSVC takes.)
+    if (starts && !operand && !in_function_braces(s, t)) return;
+    sema_report(s, t + 2, DiagSeverity::Error, DiagCode::ConstructorNamed);
 }
 
 static void check_template_argument_counts(Sema* s) {
@@ -44406,7 +44403,10 @@ static void check_template_argument_counts(Sema* s) {
             continue;
         }
         const u32 named = t < p->tok_ref.count ? p->tok_ref.data[t] : 0;
-        if (named == 0 || !tok_is(s, t + 1, Tok::Less)) continue;
+        if (named == 0) continue;
+        const Tok next = p->toks.data[t + 1].kind;
+        if (next == Tok::ColonColon || next == Tok::RParen) check_constructor_named(s, t, end);
+        if (next != Tok::Less) continue;
         const DeclKind kind = p->decls.data[named].kind;
         if ((kind != DeclKind::ClassTemplate && kind != DeclKind::AliasTemplate && kind != DeclKind::VarTemplate && kind != DeclKind::Concept) || p->decls.data[named].name != tok_at(s, t).ident) continue;
         // (The compiler's own, "__make_integer_seq", are written with arguments that no parameter list tells.)
@@ -51141,7 +51141,6 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_floating_template_parameter(s, decl);
     for (u32 decl : checked.decls) check_value_parameter_type(s, decl);
     for (u32 decl : checked.decls) check_template_base_names(s, decl);
-    check_constructor_named(s);
     for (u32 decl : checked.decls) check_interface_bases(s, decl);
     for (const NameRival& rival : p->rivals) {
         if (rival.tok >= checks_begin_tokens(s)) check_name_rival(s, rival);

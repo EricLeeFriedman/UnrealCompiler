@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "parse/parse.h"
+#include "parse/parse_internal.h"
 
 namespace uc {
 
@@ -612,15 +613,174 @@ static void put_unmet(Writer* w, const UnmetText& unmet) {
     }
 }
 
+// The token the message of `code` about `tok` is put at: where clang puts its own. (Asked only of a diagnostic that is
+// written, so what it looks at costs code without one nothing.)
+static bool told_kind(const Parser* p, u32 tok, Tok kind) { return tok < p->toks.count && p->toks.data[tok].kind == kind; }
+
+// "override" or "final", which are words only there.
+static bool told_virt_word(const Parser* p, u32 tok) {
+    const Str text = pp_line_text(p->pp, p->toks.data[tok].loc);
+    u32 column = 0;
+    if (!pp_column(p->pp, p->toks.data[tok].loc, &column) || column == 0 || column - 1 + p->toks.data[tok].length > text.len) return false;
+    const Str word = {text.data + column - 1, p->toks.data[tok].length};
+    return str_eq(word, str_lit("override")) || str_eq(word, str_lit("final"));
+}
+
+// Where the name "a.b", "(h).x" or "N::f" that ends at `tok` starts.
+static u32 told_start(const Parser* p, u32 tok) {
+    for (u32 steps = 0; steps < 32 && tok >= 2 && (told_kind(p, tok - 1, Tok::ColonColon) || told_kind(p, tok - 1, Tok::Period) || told_kind(p, tok - 1, Tok::Arrow)); ++steps) {
+        u32 at = tok - 2;
+        if (told_kind(p, at, Tok::RParen) || told_kind(p, at, Tok::RSquare)) {
+            for (u32 depth = 0; at > 1; --at) {
+                const Tok kind = p->toks.data[at].kind;
+                if (kind == Tok::RParen || kind == Tok::RSquare) ++depth;
+                if ((kind == Tok::LParen || kind == Tok::LSquare) && --depth == 0) break;
+            }
+            if (told_kind(p, at - 1, Tok::Identifier)) --at;
+        }
+        tok = at;
+    }
+    return tok;
+}
+
+// Whether the tokens before `tok`, "T x =", "T* x{" or "T x(", declare the name two before it.
+static bool told_initializes(const Parser* p, u32 tok) {
+    if (tok < 3 || !(told_kind(p, tok - 1, Tok::Equal) || told_kind(p, tok - 1, Tok::LBrace) || told_kind(p, tok - 1, Tok::LParen)) || !told_kind(p, tok - 2, Tok::Identifier)) return false;
+    const Tok before = p->toks.data[tok - 3].kind;
+    if (before == Tok::Star || before == Tok::Amp || before == Tok::AmpAmp || before == Tok::Greater) return true;
+    if (before != Tok::Identifier) return false;
+    const Kw word = kw_of(p->toks.data[tok - 3]);
+    return word != Kw::return_ && word != Kw::throw_ && word != Kw::new_ && word != Kw::case_;
+}
+
+static bool told_assigns(const Parser* p, u32 tok) {
+    if (tok >= p->toks.count) return false;
+    switch (p->toks.data[tok].kind) {
+        case Tok::Equal: case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual: case Tok::PercentEqual:
+        case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: case Tok::AmpEqual: case Tok::CaretEqual: case Tok::PipeEqual: return true;
+        default: return false;
+    }
+}
+
+// The bracket that opens the list "(a, b" or "{a, b" that `tok` is an item of, or 0.
+static u32 told_open(const Parser* p, u32 tok) {
+    u32 depth = 0;
+    for (u32 at = tok - 1, steps = 0; at > 1 && steps < 256; --at, ++steps) {
+        const Tok kind = p->toks.data[at].kind;
+        if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) ++depth;
+        if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) {
+            if (depth == 0) return at;
+            --depth;
+        }
+        if (kind == Tok::Semi) break;
+    }
+    return 0;
+}
+
+static u32 told_token(const Parser* p, DiagCode code, u32 tok) {
+    if (tok < 3 || tok + 3 >= p->toks.count) return tok;
+    const bool member = told_kind(p, tok - 1, Tok::Period) || told_kind(p, tok - 1, Tok::Arrow);
+    const bool named = told_kind(p, tok, Tok::Identifier);
+    switch (code) {
+        case DiagCode::MemberOfNonClass: return member ? tok - 1 : tok;
+        case DiagCode::ObjectNotAllowed:
+        case DiagCode::MemberOfFunction: return member ? told_start(p, tok) : tok;
+        case DiagCode::NegativeArraySize: return named && told_kind(p, tok + 1, Tok::LSquare) ? tok + 2 : tok;
+        case DiagCode::TypeCannotBe:
+            if (named && (told_kind(p, tok - 1, Tok::Star) || told_kind(p, tok - 1, Tok::Amp))) return tok - 1;
+            return named && told_kind(p, tok + 1, Tok::LSquare) ? tok + 1 : tok;
+        case DiagCode::IncompleteType:
+            if (named && kw_of(p->toks.data[tok]) == Kw::sizeof_) return tok + 1;
+            return named && told_kind(p, tok + 1, Tok::LSquare) ? tok + 1 : tok;
+        case DiagCode::AbstractClassObject: return named && told_kind(p, tok + 1, Tok::LSquare) ? tok + 1 : tok;
+        case DiagCode::NoRange: return told_kind(p, tok - 1, Tok::Colon) ? tok - 1 : tok;
+        case DiagCode::QualifierHasNoMembers: return told_kind(p, tok - 1, Tok::ColonColon) ? told_start(p, tok) : tok;
+        case DiagCode::NotConstantExpression:
+            if (named && kw_of(p->toks.data[tok]) == Kw::case_) return tok + 1;
+            if (told_kind(p, tok, Tok::LParen) && told_kind(p, tok - 1, Tok::Identifier)) return told_start(p, tok - 1);
+            return told_kind(p, tok, Tok::Ellipsis) && named == false && told_kind(p, tok - 1, Tok::Identifier) ? tok - 1 : tok;
+        case DiagCode::TooManyInitializers: {
+            const u32 open = told_open(p, tok);
+            // ("A a(o);")
+            if (open == tok - 1 && told_initializes(p, tok)) return tok - 2;
+            return open > 2 && told_kind(p, open - 1, Tok::Identifier) && (told_kind(p, open - 2, Tok::Colon) || told_kind(p, open - 2, Tok::Comma)) ? open - 1 : tok;
+        }
+        case DiagCode::DeletedFunction:
+        case DiagCode::ConstevalNotConstant:
+            if (told_kind(p, tok, Tok::LParen) && told_kind(p, tok - 1, Tok::Identifier)) return told_start(p, tok - 1);
+            return named && kw_of(p->toks.data[tok]) == Kw::return_ ? tok + 1 : tok;
+        case DiagCode::NotACondition:
+            if (told_kind(p, tok + 1, Tok::Question)) return tok + 1;
+            if (told_kind(p, tok - 1, Tok::Semi) && told_kind(p, tok - 2, Tok::LParen)) return tok - 3;
+            if (told_kind(p, tok, Tok::LParen) && told_kind(p, tok - 1, Tok::Identifier) && !told_kind(p, tok - 2, Tok::LParen)) return told_start(p, tok - 1);
+            return told_kind(p, tok - 1, Tok::LParen) && told_kind(p, tok - 2, Tok::Identifier) ? tok - 2 : tok;
+        case DiagCode::BaseInTwoPlaces:
+        case DiagCode::BaseNotAccessible:
+            // ("value(h)", "static_cast<A>(h)" and "T x = h;" are told at h.)
+            if (named && told_kind(p, tok + 1, Tok::Less)) {
+                for (u32 at = tok + 2, steps = 0; at + 2 < p->toks.count && steps < 64 && !told_kind(p, at, Tok::Semi); ++at, ++steps) {
+                    if (told_kind(p, at, Tok::Greater) && told_kind(p, at + 1, Tok::LParen)) return at + 2;
+                }
+            }
+            return named && (told_kind(p, tok + 1, Tok::LParen) || told_kind(p, tok + 1, Tok::Equal)) ? tok + 2 : tok;
+        case DiagCode::AmbiguousConversion:
+            // (An operator: at what stands after it.)
+            if (!named && !told_kind(p, tok, Tok::LParen) && told_kind(p, tok + 1, Tok::Identifier) && (told_kind(p, tok - 1, Tok::Identifier) || told_kind(p, tok - 1, Tok::RParen))) return tok + 1;
+            return named && (told_kind(p, tok + 1, Tok::LParen) || told_assigns(p, tok + 1)) ? tok + 2 : tok;
+        case DiagCode::InvalidConversion:
+        case DiagCode::ClassNotMade:
+        case DiagCode::NoMatchingConstructor:
+            // ("int (*p)(int) = f;" is told at p.)
+            if (told_kind(p, tok - 1, Tok::Equal) && told_kind(p, tok - 2, Tok::RParen) && !told_kind(p, tok + 1, Tok::Less)) {
+                for (u32 at = tok - 2, steps = 0; at > 2 && steps < 128 && !told_kind(p, at, Tok::Semi) && !told_kind(p, at, Tok::LBrace); --at, ++steps) {
+                    if (told_kind(p, at, Tok::Identifier) && told_kind(p, at - 1, Tok::Star) && told_kind(p, at - 2, Tok::LParen) && told_kind(p, at + 1, Tok::RParen)) return at;
+                }
+            }
+            // ("new int(p)" is told at the type.)
+            if (code == DiagCode::InvalidConversion && told_kind(p, tok - 1, Tok::LParen)) {
+                for (u32 at = tok - 2, steps = 0; at > 0 && steps < 8 && !told_kind(p, at, Tok::Semi) && !told_kind(p, at, Tok::LParen); --at, ++steps) {
+                    if (told_kind(p, at, Tok::Identifier) && kw_of(p->toks.data[at]) == Kw::new_) return at + 1;
+                }
+            }
+            // ("S s = {1, 2};")
+            if (code == DiagCode::NoMatchingConstructor && told_kind(p, tok - 1, Tok::LBrace) && told_kind(p, tok - 2, Tok::Equal) && told_kind(p, tok - 3, Tok::Identifier)) return tok - 3;
+            if (!told_initializes(p, tok)) return tok;
+            return code == DiagCode::InvalidConversion && told_kind(p, tok - 1, Tok::LBrace) ? tok : tok - 2;
+        case DiagCode::NotVirtual:
+            for (u32 at = tok, depth = 0; at < tok + 64 && at < p->toks.count; ++at) {
+                const Tok kind = p->toks.data[at].kind;
+                if (kind == Tok::LParen) ++depth;
+                if (kind == Tok::RParen && depth != 0) --depth;
+                if (depth != 0) continue;
+                if (kind == Tok::Semi || kind == Tok::LBrace) break;
+                if (kind == Tok::Equal || (at != tok && kind == Tok::Identifier && told_virt_word(p, at))) return at;
+            }
+            return tok;
+        default: return tok;
+    }
+}
+
 void write_sema_message(Writer* w, const SemaDiag& diag) {
     const DiagCode code = static_cast<DiagCode>(diag.code);
     const bool is_error = diag.severity == static_cast<u8>(DiagSeverity::Error);
     const bool as_error = !is_error && sema_warning_is_error(w->options->as_errors, sema_warning_bits(code));
-    const Place place = place_of(w->p, diag.tok);
+    const u32 at = is_error ? told_token(w->p, code, diag.tok) : diag.tok;
+    Place place = place_of(w->p, at);
+    if (is_error && code == DiagCode::NoLiteralOperator && place.loc == w->p->toks.data[at].loc) {
+        // (At the suffix, not at the number before it.)
+        const Str text = pp_line_text(w->p->pp, place.loc);
+        u32 column = 0;
+        for (u32 i = 1; pp_column(w->p->pp, place.loc, &column) && column != 0 && i < place.length && column - 1 + i < text.len; ++i) {
+            if (text.data[column - 1 + i] == '_') {
+                place = {place.loc + i, place.length - i};
+                break;
+            }
+        }
+    }
     begin_message(w, place.loc, is_error || as_error ? Kind::Error : Kind::Warning);
     put_text(w, diag);
     put_tail(w, place.loc, place.length, is_error ? Str{} : sema_warning_name(code), as_error);
-    put_macro_note(w, diag.tok, place);
+    put_macro_note(w, at, place);
     if (diag.note != 0) {
         const Place second = place_of(w->p, diag.note);
         put_head(w, second.loc, Kind::Note);

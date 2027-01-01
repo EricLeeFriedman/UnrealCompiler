@@ -10,4 +10,4 @@ template<int N> struct Op : Base<Op<N>> {
         return read() + this->from_base + N;
     }
 };
-int f() { Op<2> o; return o.ok(1) + Op<2>::make(); }
+int f() { Op<2> o = {}; return o.ok(1) + Op<2>::make(); }

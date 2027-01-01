@@ -488,7 +488,8 @@ static bool template_takes_ending(Sema* s, Entity cls, bool assign, bool of_cons
     const OverloadResult r = assign ? resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false) : resolve_constructor(s, self, &operands[1], 1, false, false);
     if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0 || s->p->decls.data[s->p->decls.data[r.decl].parent].kind != DeclKind::FunctionTemplate) return false;
     const u8 access = s->p->decls.data[r.decl].reserved & kDeclAccessMask;
-    if (chosen_deleted(s, r.decl) || access == kDeclPrivate || (access == kDeclProtected && !as_base)) return false;
+    // (Where the one it is given is deleted for a const member, that one counts all the same.)
+    if (!no_move && (chosen_deleted(s, r.decl) || access == kDeclPrivate || (access == kDeclProtected && !as_base))) return false;
     // (A base's operator= is hidden by the one the class has.)
     u32 def = 0;
     u32 env = 0;
@@ -2279,7 +2280,7 @@ Answer class_trait(Sema* s, Trait trait, QualType type, Why* why) {
     bool copyable = !(facts & (kClassNonTrivialCopy | kClassNonTrivialMove | kClassNonTrivialCopyAssign | kClassNonTrivialMoveAssign | kClassNonTrivialDtor));
     bool has_default = !(facts & kClassUserCtor) || (facts & kClassDefaultCtor);
     const bool asks_default = trait == Trait::IsTrivial || trait == Trait::IsPod || trait == Trait::HasTrivialConstructor;
-    has_default = has_default || (asks_default && !(facts & (kClassNonTrivialDefault | kClassUnknown)) && inherits_given_default(s, c.a, c.d));
+    has_default = has_default || (asks_default && !(facts & (kClassNonTrivialDefault | kClassUnknown)) && !default_constructor_template(s, c.a, c.d) && inherits_given_default(s, c.a, c.d));
     bool trivial_default = has_default && !(facts & kClassNonTrivialDefault);
     // (A template that takes nothing too: only __is_trivial asks for one way to make it from nothing, as clang has it.)
     if (trivial_default && trait == Trait::IsTrivial) trivial_default = !default_constructor_template(s, c.a, c.d);
@@ -3527,6 +3528,7 @@ static Answer members_assignable(Sema* s, u32 def, u32 env, bool rvalue, bool ot
 // certain: by the operator= the class declares, or by the one it is given, which is deleted
 // where it declares a move constructor or a member or base cannot be assigned in the same way.
 // (`holder`: the definition of the class whose member or base it is, whose own operator= assigns it.)
+static bool assigned_by_base_alone(Sema* s, QualType cls, QualType* base);
 Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, bool object, u32 depth, bool as_base, u32 holder) {
     const Parser* p = s->p;
     const Type c = type_of(s, cls);
@@ -3670,6 +3672,16 @@ Answer class_assignable(Sema* s, QualType cls, QualType source, bool rvalue, boo
         // over a deleted one, as one that takes a derived class might for an object of that. Any
         // other takes an object of the class itself less well than the one it is given.)
         if (source == 0) others = templates;
+        QualType base = 0;
+        bool base_declares = false;
+        bool base_moves = false;
+        bool base_templates = false;
+        if (depth == 0 && others && assigned_by_base_alone(s, cls, &base) && assignment_members(s, base, &base_declares, &base_moves, &base_templates) && !base_declares &&
+            !base_templates && class_assignable(s, base, 0, rvalue, false, depth + 1, true) == Answer::No && members_assignable(s, def, env, false, false, depth) == Answer::No &&
+            (!rvalue || members_assignable(s, def, env, true, false, depth) == Answer::No)) {
+            // ("using Base::operator=;" of a base that is given one it deletes, as the class is.)
+            return Answer::No;
+        }
         bool moves = rvalue && !copy_ctor && !move_ctor && !destructor;
         if (!moves && move_ctor) return others ? Answer::Unknown : Answer::No;
         rvalue = moves;
@@ -4434,7 +4446,8 @@ static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait 
             } else if (trait == Trait::IsNothrowConstructible) {
                 result = throws_when_ended(s, facts) ? Answer::No : implicit_default_nothrow(s, element.a, element.d, 0);
             } else {
-                result = answer(!(facts & (kClassNonTrivialDefault | kClassNonTrivialDtor)));
+                // (Beside a template that takes nothing too, clang counts it as no trivial one.)
+                result = answer(!(facts & (kClassNonTrivialDefault | kClassNonTrivialDtor)) && !default_constructor_template(s, element.a, element.d));
             }
         }
         if ((facts & kClassDeletedDtor) || made == Answer::No) result = Answer::No;
@@ -4954,6 +4967,9 @@ static Answer base_nothrow(Sema* s, const Type& base, QualType whole, QualType f
     if (!declared.copy_or_move_ctor) return implicit_move_nothrow(s, base.a, base.d, depth + 1, copy == kPartsMoved && declared.anything ? kPartsCopied : copy);
     const Expr given = expr_of_declared(s, from, false);
     const OverloadResult r = given.type != 0 ? constructors_for(s, whole, &given, 1, false, false, true) : OverloadResult{};
+    // (The one it is given, beside a template of its own.)
+    if (r.kind == Overload::Chosen && (r.implicit == kImplicitCopy || r.implicit == kImplicitMove))
+        return implicit_move_nothrow(s, base.a, base.d, depth + 1, r.implicit == kImplicitMove ? kPartsMoved : copy == kPartsMoved ? kPartsCopied : copy);
     if (r.kind != Overload::Chosen || r.decl == 0) return Answer::Unknown;
     if (function_never_throws(s, r.decl, r.inst)) return Answer::Yes;
     // ("= default" on its first declaration throws nothing where the one it would be given does not.)
@@ -6968,6 +6984,32 @@ static Answer defaulted_assignment_nothrow(Sema* s, const QualType* types) {
     return parts_taken(s, Trait::IsNothrowAssignable, def, env, canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::RValueRef);
 }
 
+// Whether class `cls`, or a base whose operator= it brings in, may declare an operator= with "&&" after it, or a template of one.
+static bool assigned_when_ending(Sema* s, QualType cls, u32 depth) {
+    const Parser* p = s->p;
+    const Type c = type_of(s, cls);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 8 || c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why)) return true;
+    for (u32 m = p->decls.data[def].first_child; m != 0; m = p->decls.data[m].next) {
+        const Decl& d = p->decls.data[m];
+        if (d.name != kNameOperatorTok + static_cast<u32>(Tok::Equal) || (d.flags & kDeclFriend)) continue;
+        if (d.kind == DeclKind::UsingDecl) {
+            const BaseSpec* bases = nullptr;
+            u32 count = 0;
+            if (!class_bases(s, def, env, &bases, &count, &why)) return true;
+            for (u32 i = 0; i < count; ++i) {
+                if (assigned_when_ending(s, canonical(s, type_of_base(s, bases[i])) & ~kQualMask, depth + 1)) return true;
+            }
+            continue;
+        }
+        const QualType type = d.kind == DeclKind::Function ? decl_type(s, m, env) : 0;
+        if (type == 0 || is_unresolved(s, type) || (canonical_type(s, type).flags & kTypeRefRValue)) return true;
+    }
+    return false;
+}
+
 static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 count, Value* out, Why* why) {
     const Parser* p = s->p;
     QualType t0 = canonical(s, types[0]);
@@ -8209,6 +8251,14 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                             if (r.kind == Overload::Chosen && r.decl != 0) result = assignment_refused(s, r, operands[1], target) ? Answer::No : Answer::Yes;
                         }
                     }
+                }
+                if (result == Answer::Unknown && trait == Trait::IsAssignable && (c0.kind == TypeKind::RValueRef || c0.kind == TypeKind::Record)) {
+                    // (Not what cannot be assigned as an lvalue either, where no operator= is for what is about to end alone.)
+                    const QualType target = c0.kind == TypeKind::Record ? canonical(s, t0) : canonical(s, c0.a);
+                    const QualType lvalue[2] = {type_reference(s, target, false), types[1]};
+                    Value one = {};
+                    if (type_of(s, target).kind == TypeKind::Record && !assigned_when_ending(s, target & ~kQualMask, 0) && trait_value(s, trait, lvalue, 2, &one, why) && one.bits == 0)
+                        result = Answer::No;
                 }
                 // (Whether it is trivial or throws, of a class object that is not an lvalue: as it
                 // is for the object itself, which its operator= take as well, below.)

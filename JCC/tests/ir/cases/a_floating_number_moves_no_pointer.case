@@ -1,0 +1,32 @@
+// What a class gives for a pointer to be moved by stays a floating number, no valid operand, also beside a conversion template, and the built-in operator is weighed against a function all the same. A static_cast to a class derived from what is given, also privately, is made by its constructor. Whether an implicit conversion throws nothing is asked of the constructor it calls, no explicit one.
+struct S1 { template <class T> explicit operator T() const; operator double() const; };
+struct S2 { explicit operator char*() const; operator double() const; template <class T> explicit operator T() const; };
+struct S3 { explicit operator char*() const; operator double() const; explicit operator int() const; };
+struct S4 { operator double() const; };
+char* p; int n;
+#define Q(N, X) template <class T> constexpr bool N(T& s) { return requires { X; }; }
+#define ALL(N, X) Q(N, X) S1 s1_##N; S2 s2_##N; S3 s3_##N; S4 s4_##N; int u_##N() { return N(s1_##N) + N(s2_##N) * 10 + N(s3_##N) * 100 + N(s4_##N) * 1000; }
+template <class X, class Y> int show(X&& x, Y&& y) { if constexpr (requires { static_cast<X&&>(x) -= static_cast<Y&&>(y); }) return 1; else return 0; }
+int c_j() { return show(p, S1{}) + show(p, S2{}) * 10 + show(p, S3{}) * 100 + show(p, S4{}) * 1000; }
+template <class X> bool dr(X s) { return requires { p - s; }; } int c_k() { return dr(S1{}) + dr(S2{}) * 10 + dr(S3{}) * 100; }
+ALL(a, p -= s) ALL(c, p[s]) ALL(d, s[p])
+namespace other { template <class T, class U> int operator-=(const T&, U) { return 1; } struct S1 { template <class T> explicit operator T() const; operator double() const; }; struct S2 { operator double() const; }; struct S3 { operator int() const; }; struct S4 {}; }
+int c_beside() { return show(p, other::S1{}) + show(p, other::S2{}) * 10 + show(p, other::S3{}) * 100 + show(p, other::S4{}) * 1000; }
+struct C0 {}; struct C1 : protected C0 { template <class V> C1(V) {} C1& operator=(const C1&); };
+struct D1 : C0 { template <class V> D1(V) {} }; struct E1 : C0 { E1(C0) {} }; struct G1 : C0 { G1(const C0&) {} }; struct H1 : private C0 { H1(const C0&) {} H1& operator=(const H1&); }; struct J1 : protected C0 { template <class V> J1(V) {} };
+template <class T, class U> int q() { return requires(T a) { static_cast<U>(a); }; }
+struct N0 { template <class... W> explicit N0(W...); }; struct N1 : N0 { N1() = default; }; struct M0 { template <class... W> M0(W...); }; struct M1 : M0 { M1() = default; }; struct O0 { template <class W> O0(W&&); }; struct O1 : O0 { O1(); };
+int c_n() { return __is_nothrow_convertible(N1, N0) + __is_nothrow_convertible(M1, M0) * 2 + __is_nothrow_convertible(O1, O0) * 4 + __is_nothrow_constructible(N0, N1) * 8 + __is_nothrow_constructible(M0, M1) * 16 + __is_nothrow_convertible(const N1&, N0) * 32 + __is_nothrow_convertible(N1&, N0) * 64 + __is_convertible(N1, N0) * 128 + __is_nothrow_convertible(const N1, N0) * 256; }
+struct Q0 { explicit Q0(int) noexcept; Q0(long); Q0(Q0&&); }; struct Q2 { explicit Q2(int); Q2(long) noexcept; }; struct Q3 { template <class T> explicit Q3(T&&) noexcept; Q3(const Q3&); }; struct Q4 { template <class T> explicit Q4(T&&); Q4(const Q4&) noexcept; }; struct Q5 : Q4 {}; struct Q6 : Q3 {}; struct Q7 { Q7(Q6) noexcept; explicit Q7(const Q3&); };
+int c_o() { return __is_nothrow_convertible(int, Q0) + __is_nothrow_convertible(int, Q2) * 2 + __is_nothrow_convertible(Q3&, Q3) * 4 + __is_nothrow_convertible(Q4&, Q4) * 8 + __is_nothrow_convertible(Q5, Q4) * 16 + __is_nothrow_convertible(Q6&, Q3) * 32 + __is_nothrow_convertible(Q6, Q7) * 64 + __is_nothrow_convertible(Q3, Q7) * 128 + __is_nothrow_convertible(const Q4&, Q4) * 256 + __is_nothrow_convertible(short, Q2) * 512 + __is_nothrow_convertible(short, Q0) * 1024; }
+int c_casts() { return q<const C0&, C1>() + q<C0, H1>() * 10 + q<C0&, J1>() * 100 + q<C0, E1>() * 1000 + q<H1, C0>() * 10000; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_j());
+    h = h * 31 + static_cast<unsigned>(c_k());
+    h = h * 31 + static_cast<unsigned>(c_beside());
+    h = h * 31 + static_cast<unsigned>(c_n());
+    h = h * 31 + static_cast<unsigned>(c_o());
+    h = h * 31 + static_cast<unsigned>(c_casts());
+    return static_cast<int>(h & 0x7fffffff);
+}

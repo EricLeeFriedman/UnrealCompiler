@@ -2050,7 +2050,7 @@ Conv convert_value_cxx(Sema* s, const Expr& arg, QualType from, Type f, QualType
                 }
                 if (f.kind == TypeKind::Pointer || f.kind == TypeKind::MemberPointer || (contextual && from_null)) {
                     Conv c = conv_of(Rank::Conversion);
-                    c.to_bool = true;
+                    c.to_bool = f.kind != TypeKind::Builtin;  // (a null pointer's to bool is no worse than another, to clang)
                     return c;
                 }
                 return conv_of(Rank::None);
@@ -8066,7 +8066,8 @@ static bool gives_whole_number(Sema* s, const Expr& operand, u32 fn) {
     const Type c = canonical_type(s, operand.type);
     ConversionFound found[kConversionsKept] = {};
     u32 count = 0;
-    if (c.kind != TypeKind::Record || fn == 0 || !all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) return true;
+    // (A template among them gives the whole number that is wanted.)
+    if (c.kind != TypeKind::Record || fn == 0 || !all_conversion_functions(s, Entity{c.a, c.d}, true, found, &count)) return true;
     for (u32 i = 0; i < count; ++i) {
         if (found[i].decl != fn) continue;
         const Expr given = expr_of_declared(s, found[i].target, false);
@@ -8277,18 +8278,18 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
         const Type to = t.kind == TypeKind::Pointer ? canonical_type(s, t.a) : Type{};
         return t.kind == TypeKind::Pointer && to.kind != TypeKind::Function && !(to.kind == TypeKind::Builtin && to.builtin == Builtin::Void);
     };
+    // (A number of no class keeps its type when the built-in operator is chosen, [over.match.oper]/11: a floating one counts
+    // no pointer on, though the candidate is weighed. What a class gives is converted.)
+    const auto counts = [&](u32 i) {
+        const Type c = canonical_type(s, operands[i].type);
+        return c.kind != TypeKind::Builtin || c.builtin == Builtin::NullPtr || builtin_is_integer(c.builtin);
+    };
     const QualType distance = type_builtin(s, Builtin::LongLong);
     if (assigns) {
         // (A bit-field is assigned to as itself, which no reference is bound to.)
         Expr assigned_to[2] = {operands[0], count == 2 || step_operand != 0 ? operands[1] : Expr{}};
         assigned_to[0].bit_width = 0;
         operands = assigned_to;
-        // (A pointer steps by an integer: what a class gives as a floating type is not converted further, [over.match.oper]/7, nor is a number.)
-        bool integers = false;
-        for (u32 k = 0; k < sides[1].count; ++k) {
-            const Type t = type_of(s, sides[1].types[k]);
-            integers = integers || (t.kind == TypeKind::Builtin && builtin_is_integer(t.builtin));
-        }
         for (u32 i = 0; i < sides[0].count; ++i) {
             const QualType type = sides[0].types[i];
             const QualType object = type_reference(s, type, false);
@@ -8301,7 +8302,9 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
             for (u32 k = 0; k < sides[1].count && number(type); ++k) {
                 if (number(sides[1].types[k])) add_built_in(set, operands, object, sides[1].types[k], false);
             }
-            if (steps && objects(type) && integers) add_built_in(set, operands, object, distance, false);
+            const u32 before = set->list.count;
+            if (steps && objects(type)) add_built_in(set, operands, object, distance, false);
+            if (set->list.count != before && !counts(1)) set->list.data[set->list.count - 1].uncounted = true;
         }
         return true;
     }
@@ -8340,12 +8343,6 @@ static bool add_built_ins(Set* set, Tok op, const Expr* operands, u32 count) {
     // (No order of a pointer and a std::nullptr_t or 0: the built-in operator is weighed, and is no valid one where it is chosen.)
     const auto only_null = [&](const OperandTypes& side) { return side.count == 1 && type_of(s, side.types[0]).kind == TypeKind::Builtin && type_of(s, side.types[0]).builtin == Builtin::NullPtr; };
     const bool no_order = compares && !equal && (only_null(sides[0]) || only_null(sides[1]) || operands[0].is_null || operands[1].is_null);
-    // (A number of no class keeps its type when the built-in operator is chosen, [over.match.oper]/11: a floating one counts
-    // no pointer on, though the candidate is weighed. What a class gives is converted.)
-    const auto counts = [&](u32 i) {
-        const Type c = canonical_type(s, operands[i].type);
-        return c.kind != TypeKind::Builtin || c.builtin == Builtin::NullPtr || builtin_is_integer(c.builtin);
-    };
     for (u32 i = 0; i < all.count; ++i) {
         const QualType type = all.types[i];
         const Type t = type_of(s, type);

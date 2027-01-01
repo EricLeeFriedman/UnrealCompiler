@@ -1267,6 +1267,9 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out);
 // A requires-expression written in the body `t` types ("if constexpr (requires { m.f(); })"):
 // whether every requirement holds there, as far as that is certain: 1, 0, or -1.
 int body_requires(Typer* t, u32 node);
+// Whether a parameter of the requires-expression `n` has a type that cannot be made in instance `inst`: the expression is then false,
+// [expr.prim.req.general]/5 ("requires(R&& r, const range_difference_t<R> i)" of a const view that is no range).
+bool requires_param_fails(Sema* s, const Node& n, u32 inst);
 // Whether the constraint of a nested requirement holds where the names it has are what `env` says: 1, 0, or -1.
 int nested_requirement_holds(Sema* s, u32 node, Env env);
 // A declaration's type read now, not remembered: for one whose type depends on what is bound

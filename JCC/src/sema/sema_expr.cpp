@@ -509,6 +509,8 @@ static bool pointers_across_hidden(Typer* t, QualType x, QualType y) {
             return true;
     }
     if (a.kind != TypeKind::Record || b.kind != TypeKind::Record || (a.a == b.a && a.d == b.d)) return false;
+    // (An object of the derived class made of its base's is a new one, as a constructor makes it.)
+    if (canonical_type(s, y).kind == TypeKind::Record) return base_barred(t, Entity{a.a, a.d}, Entity{b.a, b.d});
     return base_barred(t, Entity{a.a, a.d}, Entity{b.a, b.d}) || base_barred(t, Entity{b.a, b.d}, Entity{a.a, a.d});
 }
 
@@ -522,7 +524,12 @@ static bool takes_hidden_base_of_value(Typer* t, const Expr& value, QualType to)
     if (refers) target = canonical_type(s, target.a);
     const Type source = canonical_type(s, value.type);
     if (target.kind != TypeKind::Record || source.kind != TypeKind::Record || (source.a == target.a && source.d == target.d)) return false;
-    if (class_reaches_base(s, source.a, source.d, target.a, target.d, false, 0)) return !refers && base_hidden(t, source, target);
+    if (class_reaches_base(s, source.a, source.d, target.a, target.d, false, 0)) {
+        if (refers || !base_hidden(t, source, target)) return false;
+        // (Not where a constructor that takes the object as it is makes the copy, "template <class T> Base(T)".)
+        const OverloadResult made = resolve_constructor(s, canonical(s, to) & ~kQualMask, &value, 1, true, false);
+        return made.kind != Overload::Chosen || made.implicit != kImplicitNone || made.base_from.decl != 0;
+    }
     bool deleted = false;
     bool ambiguous = false;
     const u32 maker = conversion_maker(s, value, to, false, &deleted, &ambiguous);
@@ -11685,6 +11692,16 @@ static bool has_template_call(Sema* s, const Type& c) {
     return false;
 }
 
+// Whether a lambda's parameter `param` is an "auto", or a reference to one: whatever it is given says what that is.
+static bool takes_any(Sema* s, u32 param) {
+    QualType type = expr_decl_type(s, param, 0);
+    if (type == 0) return false;
+    Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::PackExpansion) c = canonical_type(s, c.a);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
+    return c.kind == TypeKind::Unresolved && static_cast<Why>(c.a) == Why::Auto;
+}
+
 void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node, bool direct, bool returned);
 static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 depth, u32 object_node) {
     Sema* s = t->s;
@@ -11778,11 +11795,19 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
                     // ("&C::f" of several functions, given to "auto* (C::*Make)(int)": the one
                     // of that form.)
                     QualType picked = param_at != 0 ? overload_of_auto_form(t, arg, param_at) : 0;
-                    if (picked == 0) return unknown();
+                    if (picked == 0) {
+                        // (Several functions, or a function template, deduce no "auto", [temp.deduct.call]/6.)
+                        NamedFunctions several = {};
+                        Expr set = {};
+                        const bool named = param_at != 0 && c.b == 0 && !t->in_template && takes_any(s, param_at) &&
+                                           functions_as_operand(t, arg, &several, &set) &&
+                                           (several.tmpl != 0 ? set.address_count == 0 : several.count > 1);
+                        return named ? no_such_call(t, callee) : unknown();
+                    }
                     args[at] = prvalue(picked);
                 }
                 ++at;
-                if (param_at != 0) param_at = p->decls.data[param_at].next;
+                if (param_at != 0 && !(p->decls.data[param_at].flags & kDeclPack)) param_at = p->decls.data[param_at].next;
             }
             // (Its parameters that say their types take only what converts to those.)
             const u32 own = explicit_object ? 1 : 0;
@@ -14205,8 +14230,10 @@ static void judge_base_access(Typer* t, const OverloadResult& r, const Expr* arg
     if (ft.kind != TypeKind::Function) return;
     for (u32 i = 0; i < argc && i < ft.c; ++i) {
         if (args[i].type == 0 || is_unresolved(s, args[i].type) || args[i].is_list) continue;
+        // (One taken by value is made by a constructor, which may be a template that takes the object as it is: asked below.)
         Type pc = type_of(s, canonical(s, s->type_lists.data[ft.b + i]));
-        if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) pc = canonical_type(s, pc.a);
+        if (pc.kind != TypeKind::LValueRef && pc.kind != TypeKind::RValueRef) continue;
+        pc = canonical_type(s, pc.a);
         Type ac = canonical_type(s, args[i].type);
         if (ac.kind == TypeKind::LValueRef || ac.kind == TypeKind::RValueRef) ac = canonical_type(s, ac.a);
         if (pc.kind != TypeKind::Record || ac.kind != TypeKind::Record || (pc.a == ac.a && pc.d == ac.d)) continue;
@@ -15875,7 +15902,15 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     for (u32 k = 0; k < templates_n; ++k) {
         const u32 given = templates_at[k];
         // The instance of the templates the parameter chosen deduces: the function named.
-        if (r.kind == Overload::None && r.why == kWhyNoCandidate && t->judging) t->invalid = true;
+        // (Not for a name that the compiler may provide, "__builtin_dump_struct(&c, format)", as below.)
+        const bool provided = by_arguments != 0 && by_arguments < kNameSpecial && ident_text(s, by_arguments).data[0] == '_';
+        if (r.kind == Overload::None && r.why == kWhyNoCandidate && !provided) {
+            if (t->judging) t->invalid = true;
+            if (can_report && !written_dependent && set_n == 0 && k == 0 && !any_list && p->error_count == 0) {
+                sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
+                note_candidates(s, target->tok, found, inst, args, argc, argc, DiagCode::NoMatchingFunction);
+            }
+        }
         if (r.kind != Overload::Chosen) return by_count;
         QualType chosen_type = decl_type(s, r.decl, r.inst);
         const Type ct = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
@@ -15885,6 +15920,11 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             args[given].address_set = 0;
             args[given].address_count = 0;
             continue;
+        }
+        if (ct.kind == TypeKind::Function && given >= ct.c && (ct.flags & kTypeVariadic)) {
+            // (Nothing says which function of the template is meant.)
+            t->invalid = true;
+            if (can_report && args[given].address_count == 0) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::OverloadedNameForEllipsis);
         }
         if (ct.kind != TypeKind::Function || given >= ct.c) return by_count;
         QualType param = canonical(s, s->type_lists.data[ct.b + given]) & ~kQualMask;
@@ -35008,10 +35048,25 @@ int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
     return holds;
 }
 
+bool requires_param_fails(Sema* s, const Node& n, u32 inst) {
+    const Parser* p = s->p;
+    for (u32 param = n.ref, steps = 0; param != 0 && steps < 32; param = p->decls.data[param].next, ++steps) {
+        if (p->decls.data[param].kind != DeclKind::Param) break;
+        const QualType type = decl_type(s, param, inst);
+        if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution) return true;
+        // (Or is void, of "requires(T a)", which no parameter with a name is.)
+        const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+        if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void && p->decls.data[param].name != 0) return true;
+        if (param == n.extra) break;
+    }
+    return false;
+}
+
 int body_requires(Typer* t, u32 node) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (node == 0 || p->nodes.data[node].kind != NodeKind::Requires || unevaluated_too_deep(s)) return -1;
+    if (p->nodes.data[node].ref != 0 && requires_param_fails(s, p->nodes.data[node], t->env.inst)) return 0;
     int all = 1;
     for (u32 child = p->nodes.data[node].first; child != 0; child = p->nodes.data[child].next) {
         const Node r = p->nodes.data[child];
@@ -35894,9 +35949,17 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             s->type_lists.push(sets[k].count);
             for (u32 i = 0; i < sets[k].count; ++i) s->type_lists.push(sets[k].pointers[i]);
         }
+        // `r`, of arguments of which some name several functions or a function template: whether surely none takes them is told of "T x = f;"
+        // too, as no name is converted by a function of its class.
+        auto names_refused = [&](OverloadResult r) -> OverloadResult {
+            const bool refused = r.kind != Overload::Chosen && (r.surely_none || (copy_init && !braces && argc == 1 && r.why == kWhyNoCandidate));
+            r.surely_none = refused && !any_list;
+            return r;
+        };
         // The constructor chosen where some arguments are functions of templates: the function that its parameter picks at each.
         auto by_templates = [&]() -> OverloadResult {
-            const OverloadResult r = resolve_constructor(s, type, args, argc, copy_init, braces);
+            const OverloadResult r = names_refused(resolve_constructor(s, type, args, argc, copy_init, braces));
+            if (r.surely_none && set_total == 0) return r;
             if (r.kind != Overload::Chosen || r.implicit != kImplicitNone) return unknown_result;
             const QualType chosen_type = decl_type(s, r.decl, r.inst);
             const Type ct = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
@@ -35948,7 +36011,10 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
             u32 fits = 0;
             u32 picked = 0;
             // Each name as the set of its functions first.
-            const OverloadResult whole = resolve_constructor(s, type, args, argc, copy_init, braces);
+            const OverloadResult whole = names_refused(resolve_constructor(s, type, args, argc, copy_init, braces));
+            bool alone = whole.surely_none;
+            for (u32 k = 0; k < set_total && alone; ++k) alone = functions_alone(s, sets[k].fns, sets[k].count);
+            if (alone) return whole;  // (none takes the names as the sets they are)
             if (whole.kind == Overload::Chosen && whole.implicit == kImplicitNone) {
                 const QualType chosen_type = decl_type(s, whole.decl, whole.inst);
                 const Type ct = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};
@@ -36542,7 +36608,11 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         if (!direct && d.init != 0 && p->nodes.data[d.init].kind != NodeKind::InitList) report_object_not_made(t, decl, type, r);
         // (With no initializer: not the variable of a range-based for or of a catch, and not one declared extern.)
         const bool one = d.init != 0 && p->nodes.data[d.init].kind == NodeKind::ParenInit && p->nodes.data[d.init].first != 0;
-        if ((direct || defined_with_nothing(s, decl)) && !(one && said_as_deleted_copy(t, type, p->nodes.data[d.init].first))) report_no_constructor(s, t, d.tok, r);
+        // ("T x = f;" where f names several functions or a function template.)
+        const bool named =
+            !direct && d.init != 0 && r.surely_none && p->nodes.data[d.init].kind != NodeKind::InitList && untyped_function(type_expr(t, d.init, 0));
+        if ((direct || named || defined_with_nothing(s, decl)) && !(one && said_as_deleted_copy(t, type, p->nodes.data[d.init].first)))
+            report_no_constructor(s, t, d.tok, r);
         if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::InitList && r.kind == Overload::None && typed_for_code(t)) {
             report_braces_for_hidden(s, type, p->nodes.data[d.init].first);
         }
@@ -42059,10 +42129,12 @@ bool written_template_functions(Sema* s, u32 decl, u32 inst, u32 name_tok, const
         }
         // (Of two templates whose functions are of one type, "f(T...)" beside "f(T)": the more specialized, [over.over]/5.)
         const int order = at != *count ? function_address_order(s, x, head_insts[h], templates[at], owners[at], type_of(s, type).c) : 0;
-        // (And the class's own hides the one like it that a using-declaration brings, [namespace.udecl]/14.)
-        if (order > 0 || (order == 0 && at != *count && around == ScopeKind::Class && p->decls.data[x].scope != p->decls.data[templates[at]].scope))
-            continue;
-        if (h != 0 && chain_hides(s, heads, head_insts, h, x)) continue;
+        if (order > 0 || (h != 0 && chain_hides(s, heads, head_insts, h, x))) continue;
+        if (order == 0 && at != *count && around == ScopeKind::Class && p->decls.data[x].scope != p->decls.data[templates[at]].scope) {
+            // (Of two classes, and neither is before the other: not told.)
+            ok = false;
+            break;
+        }
         if (at == *count) {
             if (*count == 4) {
                 ok = false;
@@ -42139,7 +42211,6 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
         u32 tmpl;
         u32 owner;  // the instance of the class it is a member of
         u32 made;
-        u32 head;
     };
     Matching matching[8] = {};
     u32 matched = 0;
@@ -42162,7 +42233,7 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
             if (again) continue;
             if (h != 0 && chain_hides(s, heads, insts, h, x)) continue;
             if (matched == 8) return false;
-            matching[matched++] = Matching{tmpl, owner, made, h};
+            matching[matched++] = Matching{tmpl, owner, made};
         }
     }
     // (Of several, the one more specialized than each other, [over.over]/5: "f(T* const&)" of "f(const T&)".)
@@ -42172,8 +42243,7 @@ bool template_function_for(Sema* s, u32 found, u32 found_inst, QualType wanted, 
         for (u32 k = 0; k < matched && best; ++k) {
             if (k == i) continue;
             const int order = function_address_order(s, one.tmpl, one.owner, matching[k].tmpl, matching[k].owner, argc);
-            // (The class's own hides the one like it that a using-declaration brings, [namespace.udecl]/14.)
-            best = order < 0 || (order == 0 && of_class && one.head < matching[k].head);
+            best = order < 0;
         }
         if (!best) continue;
         *decl = p->decls.data[one.tmpl].target;

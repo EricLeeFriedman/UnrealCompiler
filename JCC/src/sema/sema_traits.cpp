@@ -4248,6 +4248,7 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, Q
 static bool defaulted_may_throw(Sema* s, QualType type, QualType from, u32 name);
 
 static Answer class_value_init(Sema* s, QualType t0, const Type& element, Trait trait, Why* why, bool outside);
+static bool converts_by_another(Sema* s, QualType to, QualType from, Answer* no_throw);
 
 // What the implicit default constructor of a class (`decl` in `inst`) that declares none says
 // of making it: no where a field with no initializer is a reference or of a class that no
@@ -6938,6 +6939,33 @@ static bool class_end_refused(Sema* s, QualType type, bool outside) {
 
 // Whether what makes or assigns (`name`) an object of class `type` from `from`, one of its class or 0 for nothing, is declared
 // "= default" with "noexcept(false)": it may throw then, whatever the members' do.
+// Whether an implicit conversion of a `from` to class `to` calls another constructor than "T x(a)" does, as it does not look at the explicit
+// ones; and in *no_throw whether that one throws nothing.
+static bool converts_by_another(Sema* s, QualType to, QualType from, Answer* no_throw) {
+    const Expr given = expr_of_declared(s, from, false);
+    if (given.type == 0) return false;
+    const OverloadResult direct = constructors_for(s, to & ~kQualMask, &given, 1, false, false, true);
+    if (direct.kind != Overload::Chosen || direct.implicit != kImplicitNone) return false;
+    const OverloadResult copied = constructors_for(s, to & ~kQualMask, &given, 1, true, false, true);
+    if (copied.kind != Overload::Chosen || (copied.implicit == kImplicitNone && copied.decl == direct.decl && copied.inst == direct.inst)) return false;
+    if (copied.implicit != kImplicitNone) {
+        // (The copy or the move of a base of what is given.)
+        if (copied.implicit != kImplicitCopy && copied.implicit != kImplicitMove) return false;
+        const QualType object = type_reference(s, copied.implicit == kImplicitMove ? to & ~kQualMask : (to & ~kQualMask) | kQualConst, copied.implicit == kImplicitMove);
+        const QualType made[2] = {to, object};
+        Value one = {};
+        Why why = Why::None;
+        if (copied.worst == 3 || !trait_value(s, Trait::IsNothrowConstructible, made, 2, &one, &why)) return false;
+        *no_throw = one.bits != 0 ? Answer::Yes : Answer::No;
+        return true;
+    }
+    int quiet = made_without_throwing(s, to, copied.decl, copied.inst);
+    if (quiet == 1) quiet = all_taken_without_throwing(s, copied.decl, copied.inst, &from, 1);
+    if (quiet < 0) return false;
+    *no_throw = quiet == 1 ? Answer::Yes : Answer::No;
+    return true;
+}
+
 static bool defaulted_may_throw(Sema* s, QualType type, QualType from, u32 name) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, type);
@@ -7676,6 +7704,8 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             const Type tc = type_of(s, to);
             if (one.bits == 0 || (tc.kind == TypeKind::Builtin && tc.builtin == Builtin::Void)) {
                 result = answer(one.bits != 0);
+            } else if (tc.kind == TypeKind::Record && converts_by_another(s, to, types[0], &result)) {
+                break;
             } else if (trait_value(s, Trait::IsNothrowConstructible, made, 2, &one, why)) {
                 result = answer(one.bits != 0);
             }

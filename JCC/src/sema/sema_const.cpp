@@ -20441,21 +20441,10 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     return true;
                 }
             }
-            // A parameter whose type fails with the arguments: the expression is false,
-            // [expr.prim.req.general]/5 ("requires(R&& r, const range_difference_t<R> i)" of
-            // a const view that is no range).
-            for (u32 param = n.ref, steps = 0; param != 0 && steps < 32; param = s->p->decls.data[param].next, ++steps) {
-                if (s->p->decls.data[param].kind != DeclKind::Param) break;
-                QualType type = decl_type(s, param, e->env.inst);
-                // (Or is void, of "requires(T a)", which no parameter with a name is.)
-                const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-                const bool is_void = c.kind == TypeKind::Builtin && c.builtin == Builtin::Void && s->p->decls.data[param].name != 0;
-                if (is_void || (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution)) {
-                    *out = make_value(0, 32, false);
-                    out->type = type_builtin(s, Builtin::Bool);
-                    return true;
-                }
-                if (param == n.extra) break;
+            if (requires_param_fails(s, n, e->env.inst)) {
+                *out = make_value(0, 32, false);
+                out->type = type_builtin(s, Builtin::Bool);
+                return true;
             }
             for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
                 const Node r = s->p->nodes.data[child];

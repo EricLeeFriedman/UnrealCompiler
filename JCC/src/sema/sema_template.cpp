@@ -8712,6 +8712,18 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
     for (u32 k = 0; k < ft.c; ++k) expansions += type_of(s, canonical(s, s->type_lists.data[ft.b + k])).kind == TypeKind::PackExpansion ? 1u : 0u;
     u32 expanded_packs = pack_decls > expansions ? pack_decls - expansions : 0;
     u32 expanded_seen = 0;
+    if (expansions > 1 && pack_decls == expansions && written_count == 0 && !address && !from_target) {
+        // (The template's one pack expanded more than once, "void v(T..., int, T...)": an argument more than there are other parameters
+        // gives each of them an element, and then there are fewer arguments than parameters. Not where another parameter says what the pack is.)
+        u32 packs = 0;
+        for (u32 k = 0; k < d.count; ++k) packs += (p->decls.data[d.params[k]].flags & kDeclPack) != 0 ? 1u : 0u;
+        bool told = packs != 1;
+        for (u32 k = 0; k < ft.c && !told; ++k) {
+            const QualType param = canonical(s, s->type_lists.data[ft.b + k]);
+            told = type_of(s, param).kind != TypeKind::PackExpansion && is_unresolved(s, param);
+        }
+        if (!told && argc > ft.c - expansions) return 0;
+    }
     for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& pd = p->decls.data[c];
         if (pd.kind != DeclKind::Param) continue;
@@ -8868,6 +8880,13 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
         Temp temp = temp_begin(&s->scratch);
         TArg* list = push_array_zero<TArg>(&s->scratch, rest + 1);
         bool typed = true;
+        // Whether another parameter, or an argument written, may say what the pack is, "f(void (*)(Ts...), Ts...)".
+        auto pack_told_elsewhere = [&]() -> bool {
+            bool told = false;
+            for (u32 i = 0; i < declared && !told; ++i) told = param_expands_pack(s, s->type_lists.data[ft.b + i]);
+            for (u32 w = 0; w < written_count && w < d.count; ++w) told = told || (p->decls.data[d.params[w]].flags & kDeclPack) != 0;
+            return told;
+        };
         for (u32 k = 0; k < rest - skip && !as_written; ++k) {
             const Expr& arg = args[declared + skipped + skip + k];
             // (A list in braces deduces no element of a pack, [temp.deduct.call]/1: not this
@@ -8888,14 +8907,19 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
                 if (!pack_written && (list_refused(s, pattern, arg) || (array && arg.list_count == 0))) return 0;
                 const u32 of = row.kind == TypeKind::Record && row.d != 0 ? s->insts.data[row.d].tmpl : 0;
                 const u32 name = of != 0 ? p->decls.data[of].name : 0;
-                bool from_others = false;  // (another parameter, or an argument written, may say what the pack is, "f(void (*)(Ts...), Ts...)")
-                for (u32 i = 0; i < declared && !from_others; ++i) from_others = param_expands_pack(s, s->type_lists.data[ft.b + i]);
-                for (u32 w = 0; w < written_count && w < d.count; ++w) from_others = from_others || (p->decls.data[d.params[w]].flags & kDeclPack) != 0;
+                const bool from_others = pack_told_elsewhere();
                 const bool takes_lists = from_others || row.kind == TypeKind::Array || row.kind == TypeKind::DependentArray ||
                                          (name != 0 && name < kNameSpecial && str_eq(ident_text(s, name), str_lit("initializer_list")));
                 return takes_lists ? -1 : 0;
             }
-            if (arg.type == 0 || arg.address_set == kFunctionSet) {
+            // (Several functions or a function template deduce no element, [temp.deduct.call]/6: where nothing else says what the pack is, and
+            // the parameter is no pointer to a function one of them may fit, this is no call.)
+            const bool named_set = arg.address_set != 0 && (arg.address_count == 0 || canonical_type(s, arg.type).kind == TypeKind::Builtin);
+            if (named_set && named.kind == TypeKind::Param && !pack_written && !pack_told_elsewhere()) {
+                temp_end(temp);
+                return 0;
+            }
+            if (arg.type == 0 || named_set) {
                 typed = false;
                 break;
             }

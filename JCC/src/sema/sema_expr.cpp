@@ -35903,9 +35903,9 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
     a->typer.lambda_count = a->around_count;
     for (u32 i = 0; i < a->around_count; ++i) a->typer.lambdas[i] = a->around[i];
     for (u32 i = 0; i < lambda_count && a->typer.lambda_count < kMaxLambdaDepth; ++i) a->typer.lambdas[a->typer.lambda_count++] = lambdas[i];
-    // ("gs = 1;" in a template: checked as outside one. annotate_expression puts the typer back.)
+    // ("gs = 1;" in a template: checked as outside one, from C++20 on. annotate_expression puts the typer back.)
     const u32 root = node & ~kBodyCondition;
-    if (a->typer.in_template && s->returns_asked == 0 && a->typer.lambda_count == 0 && says_something(s->p->nodes.data[root].kind) && independent_code(&a->typer, root, 0)) a->typer.in_template = false;
+    if (a->typer.in_template && !s->p->before_cxx20 && s->returns_asked == 0 && a->typer.lambda_count == 0 && says_something(s->p->nodes.data[root].kind) && independent_code(&a->typer, root, 0)) a->typer.in_template = false;
     if (node & kBodyCondition) {
         report_ambiguous_condition(&a->typer, node & ~kBodyCondition);
         return Str{};

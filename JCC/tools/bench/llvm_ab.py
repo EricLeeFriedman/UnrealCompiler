@@ -47,7 +47,7 @@ def object_bytes(path: Path) -> bytes:
 
 def compile_one(clang: str, ll: Path, obj: Path) -> Tuple[int, float, str]:
     started = time.perf_counter()
-    r = subprocess.run([clang, *BACKEND_FLAGS, "-c", "-x", "ir", str(ll), "-o", str(obj)], capture_output=True, text=True, errors="replace")
+    r = subprocess.run([clang, *BACKEND_FLAGS, "-ffunction-sections", "-fdata-sections", "-c", "-x", "ir", str(ll), "-o", str(obj)], capture_output=True, text=True, errors="replace")
     return r.returncode, time.perf_counter() - started, (r.stderr or "")[:300]
 
 

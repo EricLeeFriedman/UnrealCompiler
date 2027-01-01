@@ -711,7 +711,7 @@ bool main_is_wrong(Sema* s, u32 fn, const Type& type, const Specifiers& spec) {
         if (result.kind != TypeKind::Builtin || result.builtin != Builtin::Int) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::MainReturnType);
         return false;
     }
-    if (result.kind != TypeKind::Builtin || result.builtin != Builtin::Int || type.c > 3) return true;
+    if (result.kind != TypeKind::Builtin || result.builtin != Builtin::Int || qt_quals(canonical(s, type.a)) != 0 || type.c > 3) return true;  // ("const int main()" too)
     if (type.c == 0) return false;
     const QualType first = s->type_lists.data[type.b];
     const Type count = canonical_type(s, first);

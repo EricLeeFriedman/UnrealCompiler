@@ -1647,6 +1647,8 @@ bool parse_primary(Parser* p) {
                     ok = parse_type_id(p, DeclCtx::TypeOnly);
                     if (ok) node_add(p, made, node_type(p, type_first));
                 } else {
+                    // ("__is_constructible(K, 0)": these ask about types alone.)
+                    if (!of_expression && tk(p) == Tok::Number && name != p->keywords->words[kWord_array_extent]) return fail(p, "expected a type");
                     ok = of_expression ? parse_expression(p) : parse_assignment_expression(p);
                     if (ok) node_add(p, made, p->node);
                 }

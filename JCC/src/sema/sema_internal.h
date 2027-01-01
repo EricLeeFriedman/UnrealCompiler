@@ -331,6 +331,13 @@ inline void needs_whole(Sema* s, u32 decl, u32 inst) {
     *last = inst;
     s->looked_into.push(Entity{decl, inst});
 }
+// The same of an instance of which a type names a member: its definition is made, though no object of it is.
+inline void names_member_of(Sema* s, u32 decl, u32 inst) {
+    u32* last = &s->named_from_last[inst & (kLookedInto - 1)];
+    if (*last == inst || s->deducing != 0 || s->describing) return;
+    *last = inst;
+    s->named_from.push(Entity{decl, inst});
+}
 // The member `fn` of a class template, one of Sema::virtual_asked, in the class's instance `inst` (sema_members.cpp).
 void check_instance_override(Sema* s, u32 fn, u32 inst);
 // A member `name` of a class, looked for in its definition and then in its bases. With Yes,
@@ -2232,6 +2239,8 @@ bool copied_from_non_const(Sema* s, QualType cls, const Expr& arg);
 // Whether a value of type `source` can be assigned to `target` (a reference type for an lvalue),
 // as __is_assignable says: 1, 0, or -1 where that is not decided.
 int assignable_types(Sema* s, QualType target, QualType source);
+// Whether no template parameter is of the class `type`, [temp.param]/6 (`depth`: 0).
+bool certainly_not_structural(Sema* s, QualType type, u32 depth);
 bool class_may_use(Sema* s, Entity cls, u32 user);
 // Whether `member`, a constructor or a conversion function of an object of type `object`, is not public there: private or protected in its
 // class, or of a base that is.

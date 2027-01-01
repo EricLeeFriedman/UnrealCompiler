@@ -33,6 +33,7 @@ struct SwitchLabels {
     u32 count;
     u32 cases;          // the "case"s met
     bool has_default;
+    u32 default_tok;    // where "default" is
     bool unknown;       // a "case" whose value is not told, or a range
     bool narrow;        // the condition is of 32 bits or fewer: a value of 64 is cut to them
     bool is_unsigned;   // and of an unsigned type
@@ -321,10 +322,13 @@ void check_switch_values(StatementWalk* w, const Node& n, u32 condition, const S
         // (A constant of the enumeration's own type may stand for a value it does not list.)
         const Node& written = p->nodes.data[labels->at[i]];
         if (written.kind == NodeKind::Name && written.ref < p->decls.count && p->decls.data[written.ref].kind == DeclKind::Var) continue;
-        sema_report(s, written.tok, DiagSeverity::Warning, DiagCode::SwitchValueNotListed);
+        if (s->options.warnings.words[1] & kMoreSwitch) sema_report(s, written.tok, DiagSeverity::Warning, DiagCode::SwitchValueNotListed);
     }
     // (Every "case" written has been met: none is where the statements are not walked.)
-    if (missing && !labels->has_default && cases_written(s, n.tok) == labels->cases) sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Warning, DiagCode::SwitchMissesValue);
+    if (cases_written(s, n.tok) != labels->cases) return;
+    if (missing && !labels->has_default && (s->options.warnings.words[1] & kMoreSwitch)) sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Warning, DiagCode::SwitchMissesValue);
+    if (missing && labels->has_default && (s->options.warnings.words[2] & kThirdSwitchEnum)) sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Warning, DiagCode::SwitchEnum);
+    if (!missing && !open && labels->has_default && (s->options.warnings.words[2] & kThirdCoveredSwitchDefault)) sema_report(s, labels->default_tok, DiagSeverity::Warning, DiagCode::CoveredSwitchDefault);
 }
 
 void switch_statement(StatementWalk* w, const Node& n, u32 depth) {
@@ -346,6 +350,7 @@ void switch_statement(StatementWalk* w, const Node& n, u32 depth) {
     own->count = 0;
     own->cases = 0;
     own->has_default = false;
+    own->default_tok = 0;
     own->unknown = false;
     own->narrow = false;
     own->is_unsigned = false;
@@ -361,7 +366,8 @@ void switch_statement(StatementWalk* w, const Node& n, u32 depth) {
         }
     }
     statements(w, n.last, own, false, depth + 1);
-    if (condition != 0 && (s->options.warnings.words[1] & kMoreSwitch) && !w->t->in_template && !p->lang_c) check_switch_values(w, n, condition, own);
+    if (condition != 0 && ((s->options.warnings.words[1] & kMoreSwitch) || (s->options.warnings.words[2] & (kThirdSwitchEnum | kThirdCoveredSwitchDefault))) && !w->t->in_template && !p->lang_c) check_switch_values(w, n, condition, own);
+    if (condition != 0 && (s->options.warnings.words[2] & kThirdSwitchDefault) && !own->has_default && !w->t->in_template) sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Warning, DiagCode::SwitchDefault);
 }
 
 // The statements from `node` on. `labels` is of the switch they are in, `past` says that one before them in it declares a variable that
@@ -381,7 +387,7 @@ void statements(StatementWalk* w, u32 node, SwitchLabels* labels, bool past, u32
                 if (past && !p->lang_c) sema_report(s, l.tok, DiagSeverity::Error, DiagCode::CaseBypassesVariable);
                 // (In a template, a value the parameters have no part in can be told to be written twice.)
                 if (l.kind == NodeKind::Case && (!w->t->in_template || (!p->lang_c && l.first != 0 && surely_independent(s, l.first, 0)))) case_label(w, labels, at);
-                if (l.kind == NodeKind::Default) labels->has_default = true;
+                if (l.kind == NodeKind::Default) { labels->has_default = true; labels->default_tok = l.tok; }
             }
             if (l.last == 0) break;
             at = l.last;
@@ -3448,6 +3454,83 @@ static void check_int_beside_float(BugWalk* w, const Node& n) {
     else if (floating_type(s, b.type)) check_int_to_float(w, left, b.type);
 }
 
+// Whether the floating literal written `text` is the number it says, with no rounding.
+static bool exact_floating(Str text, bool single) {
+    if (text.len > 1 && text.data[0] == '0' && (text.data[1] == 'x' || text.data[1] == 'X')) return true;
+    u64 digits = 0;
+    i32 tens = 0;
+    bool point = false;
+    u64 i = 0;
+    for (; i < text.len && ((text.data[i] >= '0' && text.data[i] <= '9') || text.data[i] == '.' || text.data[i] == '\''); ++i) {
+        if (text.data[i] == '.') point = true;
+        if (text.data[i] < '0' || text.data[i] > '9') continue;
+        if (digits > (~u64{0} - 9) / 10) return false;
+        digits = digits * 10 + static_cast<u64>(text.data[i] - '0');
+        tens -= point ? 1 : 0;
+    }
+    if (i < text.len && (text.data[i] == 'e' || text.data[i] == 'E')) {
+        ++i;
+        const bool down = i < text.len && text.data[i] == '-';
+        i += i < text.len && (text.data[i] == '-' || text.data[i] == '+') ? 1u : 0u;
+        i32 power = 0;
+        for (; i < text.len && text.data[i] >= '0' && text.data[i] <= '9' && power < 1000; ++i) power = power * 10 + (text.data[i] - '0');
+        tens += down ? -power : power;
+    }
+    if (digits == 0) return true;
+    const u64 room = u64{1} << (single ? 24 : 53);
+    // (Its powers of two cost nothing: 1e22 is exact, 1e23 is not.)
+    while (digits % 2 == 0) digits /= 2;
+    for (; tens > 0; --tens) {
+        if (digits >= room) return false;
+        digits *= 5;
+    }
+    // ("d / 10^n" is a binary fraction only where 5^n divides "d".)
+    for (; tens < 0; ++tens) {
+        if (digits % 5 != 0) return false;
+        digits /= 5;
+    }
+    return digits < room;
+}
+
+// -Wfloat-equal: "a == b" of floating numbers, but for "x == x" and a comparison with a constant such as 0.0 that is exact.
+static void check_float_equal(BugWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings.words[2] & kThirdFloatEqual) || n.first == 0 || n.last == 0 || !own_code(p, n.tok)) return;
+    const Tok op = p->toks.data[n.tok].kind;
+    if (op != Tok::EqualEqual && op != Tok::ExclaimEqual) return;
+    const u32 sides[2] = {unparenthesized(p, n.first), unparenthesized(p, n.last)};
+    if (sides[0] == 0 || sides[1] == 0) return;
+    if (!floating_type(s, body_expr(w->t, sides[0]).type) && !floating_type(s, body_expr(w->t, sides[1]).type)) return;
+    const Node& a = p->nodes.data[sides[0]];
+    const Node& b = p->nodes.data[sides[1]];
+    if (a.kind == NodeKind::Name && b.kind == NodeKind::Name && a.ref != 0 && a.ref == b.ref) return;
+    const Node* both[2] = {&a, &b};
+    for (const Node* side : both) {
+        const Type number = side->kind == NodeKind::Number ? canonical_type(s, body_expr(w->t, static_cast<u32>(side - p->nodes.data)).type) : Type{};
+        if (number.kind == TypeKind::Builtin && (number.builtin == Builtin::Float || number.builtin == Builtin::Double || number.builtin == Builtin::LongDouble)) {
+            const u64 mark = s->scratch.pos;
+            const Str text = pp_spelling(p->pp, &s->scratch, p->toks.data[side->tok]);
+            const char last = text.len != 0 ? text.data[text.len - 1] : 0;
+            const bool single = last == 'f' || last == 'F';
+            const bool exact = exact_floating(text, single);
+            // ("f == 0.1" of a "float" that cannot be 0.1 is -Wliteral-range's, which says it alone.)
+            const Type other = canonical_type(s, body_expr(w->t, sides[side == &a ? 1 : 0]).type);
+            const bool never = !single && other.kind == TypeKind::Builtin && other.builtin == Builtin::Float && !exact_floating(text, true);
+            s->scratch.pos = mark;
+            if (never) return;
+            if (exact) return;
+            break;  // (clang looks at the literal on one side only)
+        }
+        if (side->kind == NodeKind::Call && side->first != 0) {
+            const Node& callee = p->nodes.data[side->first];
+            const Str name = callee.kind == NodeKind::Name && tok_at(s, callee.tok).kind == Tok::Identifier ? ident_text(s, tok_at(s, callee.tok).ident) : Str{};
+            if (name.len > 10 && memcmp(name.data, "__builtin_", 10) == 0) return;
+        }
+    }
+    sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::FloatEqual);
+}
+
 // A value put in the type `to`, of the numbers that lose something on the way.
 static void check_number_value(BugWalk* w, u32 node, QualType to) {
     check_float_value(w, node, to);
@@ -5138,7 +5221,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Body: check_empty_loops(w, n); break;
         case NodeKind::Binary:
             check_operator_arguments(w, node);
-            check_bitwise_of_truths(w, n); check_constant_beside_float(w, node); check_int_beside_float(w, n); check_sign_of_operands(w, n, node); check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
+            check_bitwise_of_truths(w, n); check_constant_beside_float(w, node); check_int_beside_float(w, n); check_sign_of_operands(w, n, node); check_float_equal(w, n); check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n);
             check_binary_types(w, node);
             check_null_dereference(w, n.first); check_null_dereference(w, n.last);
@@ -5633,6 +5716,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
             check_constant_beside_float(w, node);
             check_int_beside_float(w, n);
             check_sign_of_operands(w, n, node);
+            check_float_equal(w, n);
             if (static_cast<Tok>(n.op) != Tok::Plus) check_arithmetic(w, n);
             else if ((w->s->options.warnings.words[1] & kMoreIntegerOverflow) && written_here(p, n.tok)) check_constant_overflow(w, n, Tok::Plus);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;

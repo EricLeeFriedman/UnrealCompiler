@@ -808,6 +808,14 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::IntegerPrecision: return kThirdIntPrecision;
         case DiagCode::SignConversion: return kThirdSignConversion;
         case DiagCode::OldStyleCast: return kThirdOldStyleCast;
+        case DiagCode::SuggestOverride: return kThirdSuggestOverride;
+        case DiagCode::SuggestDestructorOverride: return kThirdSuggestDtorOverride;
+        case DiagCode::InconsistentDestructorOverride: return kThirdInconsistentDtorOverride;
+        case DiagCode::FloatEqual: return kThirdFloatEqual;
+        case DiagCode::SwitchEnum: return kThirdSwitchEnum;
+        case DiagCode::SwitchDefault: return kThirdSwitchDefault;
+        case DiagCode::CoveredSwitchDefault: return kThirdCoveredSwitchDefault;
+        case DiagCode::NonVirtualDestructor: return kThirdNonVirtualDtor;
         case DiagCode::Shorten64: return kThirdShorten;
         case DiagCode::IntToFloat: return kThirdIntToFloat;
         default: return 0;
@@ -1346,6 +1354,14 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::IntegerPrecision: return "this conversion loses integer precision";
         case DiagCode::SignConversion: return "this conversion changes signedness";
         case DiagCode::OldStyleCast: return "use of an old-style cast";
+        case DiagCode::SuggestOverride: return "this function overrides a virtual one and is not marked \"override\"";
+        case DiagCode::SuggestDestructorOverride: return "this destructor overrides a virtual one and is not marked \"override\"";
+        case DiagCode::InconsistentDestructorOverride: return "this destructor overrides a virtual one and is not marked \"override\", as other functions of the class are";
+        case DiagCode::FloatEqual: return "comparing floating point numbers with \"==\" or \"!=\" is unsafe";
+        case DiagCode::SwitchEnum: return "an enumerator of this switch has no \"case\" of its own";
+        case DiagCode::SwitchDefault: return "this \"switch\" has no \"default\"";
+        case DiagCode::CoveredSwitchDefault: return "\"default\" in a switch that has a \"case\" for every enumerator";
+        case DiagCode::NonVirtualDestructor: return "this class has virtual functions, and its destructor is public and not virtual";
         case DiagCode::Shorten64: return "this conversion loses the upper half of a 64-bit integer";
         case DiagCode::IntToFloat: return "this integer may lose precision as a floating-point number";
         case DiagCode::BitwiseOfTruths: return "both sides are evaluated: \"||\" or \"&&\" was likely meant";
@@ -1426,7 +1442,6 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::SehInCoroutine: return "\"__try\" cannot be in a coroutine while C++ exceptions are enabled";
         case DiagCode::ReturnInCoroutine: return "a coroutine cannot use 'return'; use 'co_return'";
         case DiagCode::AwaitNotAllowed: return "'co_await' and 'co_yield' cannot be used here";
-        case DiagCode::ParameterNotStructural: return "a class given as a template argument needs only public members and bases, none of them mutable";
         case DiagCode::CoroutineMember: return "the coroutine's promise type lacks a member";
         case DiagCode::CoroutineBothReturns: return "a promise type cannot declare both 'return_value' and 'return_void'";
         case DiagCode::CoroutineCall: return "the coroutine's promise type cannot take this";
@@ -1534,6 +1549,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::TooManyInitializers: return "more initializers than there is something to initialize";
         case DiagCode::MemberInitializedTwice: return "a member is initialized twice";
         case DiagCode::TemplatePackNotLast: return "a template parameter pack is the last parameter of a class, alias or variable template";
+        case DiagCode::TemplateParamNotStructural:
+            return "a template parameter of a class whose bases and members are not all public (and not mutable): no value of it can be an argument";
+        case DiagCode::UnderlyingTypeOfNoEnum:
+            return "only an enumeration has an underlying type";
         case DiagCode::TemplateDefaultMissing: return "this template parameter needs a default argument, as one before it has";
         case DiagCode::TemplateDefaultRepeated: return "this template parameter's default argument is given twice";
         case DiagCode::TemplateParamsDiffer: return "the template parameters differ from those of an earlier declaration";
@@ -1812,6 +1831,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->moves_fine.init(&s->arena);
     s->virtual_asked.init(&s->arena, 16);
     s->looked_into.init(&s->arena, 64);
+    s->named_from.init(&s->arena, 64);
     s->never_values.init(&s->arena, 4);
     s->body_insts.init(&s->arena, 64);
     s->generic_calls.init(&s->arena);

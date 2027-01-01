@@ -807,6 +807,14 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::IntegerPrecision: return str_lit("implicit-int-conversion");
         case DiagCode::SignConversion: return str_lit("sign-conversion");
         case DiagCode::OldStyleCast: return str_lit("old-style-cast");
+        case DiagCode::SuggestOverride: return str_lit("suggest-override");
+        case DiagCode::SuggestDestructorOverride: return str_lit("suggest-destructor-override");
+        case DiagCode::InconsistentDestructorOverride: return str_lit("inconsistent-missing-destructor-override");
+        case DiagCode::FloatEqual: return str_lit("float-equal");
+        case DiagCode::SwitchEnum: return str_lit("switch-enum");
+        case DiagCode::SwitchDefault: return str_lit("switch-default");
+        case DiagCode::CoveredSwitchDefault: return str_lit("covered-switch-default");
+        case DiagCode::NonVirtualDestructor: return str_lit("non-virtual-dtor");
         case DiagCode::Shorten64: return str_lit("shorten-64-to-32");
         case DiagCode::IntToFloat: return str_lit("implicit-int-float-conversion");
         case DiagCode::LogicalOfConstant: return str_lit("constant-logical-operand");

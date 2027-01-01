@@ -799,8 +799,9 @@ Claim claim_heads(Parser* p, u32 template_qualifiers, u32 fixed_qualifiers, bool
     // (In "template <> template <class U> void A<int>::B<U>::f()" both are the qualifiers'.)
     u32 with_parameters = 0;
     for (u32 i = 0; i < c.count; ++i) with_parameters += heads[i].empty ? 0 : 1;
-    // ("template <class T> template <class U> void f();": nothing in the name is there for the first of them.)
-    if (template_qualifiers == 0 && c.count > 1 && with_parameters != 0) fail(p, "extraneous template parameter list");
+    // ("template <class T> template <class U> void f();": nothing in the name is there for the first of them.
+    // One that is only a "template <>" is a warning in clang.)
+    if (template_qualifiers == 0 && c.count > 1 && with_parameters > (heads[c.count - 1].empty ? 0u : 1u)) fail(p, "extraneous template parameter list");
     bool own = c.count > template_qualifiers || (!heads[c.count - 1].empty && with_parameters > template_qualifiers - fixed_qualifiers);
     c.own_count = own ? 1 : 0;
     for (u32 i = 0; i + c.own_count < c.count; ++i) append_list(p, &c.quals, &heads[i].params);

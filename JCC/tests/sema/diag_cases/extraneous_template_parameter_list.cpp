@@ -13,3 +13,6 @@ struct A {
 template <class T>
 template <class U>
 void A<T>::B<U>::g() {}
+// (Of a "template <>" too many clang only warns.)
+template <> template <class T> void warned(T);
+template <class T> template <> void refused(T); // error

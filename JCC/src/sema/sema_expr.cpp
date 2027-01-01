@@ -18396,16 +18396,16 @@ static void nulls_beside_class(Typer* t, Tok op, Expr* operands, u32 left) {
         if (!null_where_written(t, node) && !type_where_instantiated(s, i == 0 ? s->p->nodes.data[left].next : left, 0)) continue;
         // (Where a template is written, a constant that has nothing to do with its parameters.)
         const bool in_template = t->in_template;
-        t->in_template = in_template && !value_where_written(s, node, false, 0);
         // (Of a local "const int z = 0;" there, which has no value yet, what it is made of.)
         u32 valued = node;
-        for (u32 steps = 0; in_template && steps < 8 && s->p->nodes.data[valued].kind == NodeKind::Name; ++steps) {
+        for (u32 steps = 0; steps < 8 && s->p->nodes.data[valued].kind == NodeKind::Name; ++steps) {
             const u32 named = s->p->nodes.data[valued].ref;
             const Decl& d = s->p->decls.data[named];
             if (named == 0 || d.kind != DeclKind::Var || d.init == 0 || !(operands[i].type & kQualConst)) break;
             const NodeKind kind = s->p->nodes.data[d.init].kind;
             valued = (kind == NodeKind::ParenInit || kind == NodeKind::InitList) && s->p->nodes.data[d.init].first != 0 ? s->p->nodes.data[d.init].first : d.init;
         }
+        t->in_template = in_template && !value_where_written(s, valued, false, 0);
         if (null_by_value(t, valued, operands[i])) operands[i].is_null = true;
         t->in_template = in_template;
     }

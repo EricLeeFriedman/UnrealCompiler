@@ -17,3 +17,8 @@ template <class T> struct holder;
 template <unsigned long long N> struct holder<const char[N]> { static const int size = N; };
 int by_value() { return holder<decltype(__func__)>::size; }
 }
+namespace zero_constant_for_a_pointer_in_a_template {
+struct Text { int seen; Text& operator+=(const char* p) { return *this; } };
+template <class T> int in_template(T) { Text s = {5}; const int z = 0; s += z; return s.seen; }
+int outside() { return in_template(1); }
+}

@@ -82,6 +82,25 @@ bool put_template_name(Mangler* m, u32 name, u32 inst, bool is_function);
 
 }  // namespace
 
+// What `type` is an array of or a pointer to, through any number of each; or `type` itself. Canonical.
+static Type held_type(Sema* s, QualType type) {
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array || c.kind == TypeKind::Pointer) c = canonical_type(s, c.a);
+    return c;
+}
+
+// "<unnamed-type-Table>", from the name of what is declared with the unnamed type, on Sema::arena.
+static Str unnamed_type_text(Sema* s, u32 name) {
+    const Str prefix = str_lit("<unnamed-type-");
+    const Str var = ident_text(s, name);
+    const u64 length = prefix.len + var.len + 1;
+    char* text = static_cast<char*>(arena_push(&s->arena, length, 1));
+    std::memcpy(text, prefix.data, prefix.len);
+    std::memcpy(text + prefix.len, var.data, var.len);
+    text[length - 1] = '>';
+    return Str{text, length};
+}
+
 // The name clang gives a class with no name that a declaration after it is declared with,
 // "struct { ... } ParallelSetup;" in a class: "<unnamed-type-ParallelSetup>". Empty if there
 // is none.
@@ -107,16 +126,9 @@ Str unnamed_type_name(Sema* s, u32 cls, u32 inst) {
         // (A typedef of an array of it names nothing: a variable declared after does.)
         if (xd.kind == DeclKind::Typedef && canonical_type(s, type).kind != TypeKind::Pointer) continue;
         // (Of it, or an array of it or a pointer to it: "struct { ... } Table[4];".)
-        Type tc = canonical_type(s, type);
-        while (tc.kind == TypeKind::Array || tc.kind == TypeKind::Pointer) tc = canonical_type(s, tc.a);
+        const Type tc = held_type(s, type);
         if (tc.kind != TypeKind::Record || tag_key(s, tc.a) != own) continue;
-        Str var = ident_text(s, xd.name);
-        u64 length = 14 + var.len + 1;
-        char* text = static_cast<char*>(arena_push(&s->arena, length, 1));
-        std::memcpy(text, "<unnamed-type-", 14);
-        std::memcpy(text + 14, var.data, var.len);
-        text[14 + var.len] = '>';
-        return Str{text, length};
+        return unnamed_type_text(s, xd.name);
     }
     if (local || in_namespace) return Str{};
     // An anonymous union or struct, "union { struct { ... } Video; };": "<unnamed-type-$S" and
@@ -134,8 +146,7 @@ Str unnamed_type_name(Sema* s, u32 cls, u32 inst) {
             if (yd.kind != DeclKind::Field || yd.name == 0) continue;
             QualType type = decl_type(s, y, 0);
             if (type == 0 || is_unresolved(s, type)) continue;
-            Type tc = canonical_type(s, type);
-            while (tc.kind == TypeKind::Array || tc.kind == TypeKind::Pointer) tc = canonical_type(s, tc.a);
+            const Type tc = held_type(s, type);
             declared = tc.kind == TypeKind::Record && (canonical(s, type_record(s, tc.a, tc.d)) & ~kQualMask) == (canonical(s, type_record(s, x, 0)) & ~kQualMask);
         }
         if (declared) continue;
@@ -161,16 +172,9 @@ Str unnamed_enum_variable_name(Sema* s, u32 cls) {
         if (xd.name == 0 || xd.name >= kNameSpecial) continue;
         QualType type = decl_type(s, x, 0);
         if (type == 0 || is_unresolved(s, type)) continue;
-        Type tc = canonical_type(s, type);
-        while (tc.kind == TypeKind::Array || tc.kind == TypeKind::Pointer) tc = canonical_type(s, tc.a);
+        const Type tc = held_type(s, type);
         if (tc.kind != TypeKind::Enum || tc.a != cls || tc.d != 0) continue;
-        Str var = ident_text(s, xd.name);
-        u64 length = 14 + var.len + 1;
-        char* text = static_cast<char*>(arena_push(&s->arena, length, 1));
-        std::memcpy(text, "<unnamed-type-", 14);
-        std::memcpy(text + 14, var.data, var.len);
-        text[14 + var.len] = '>';
-        return Str{text, length};
+        return unnamed_type_text(s, xd.name);
     }
     return Str{};
 }

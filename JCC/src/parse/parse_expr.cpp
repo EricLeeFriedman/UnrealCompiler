@@ -899,14 +899,7 @@ int binary_precedence(Tok kind) {
     }
 }
 
-bool is_assignment_operator(Tok kind) {
-    switch (kind) {
-        case Tok::Equal: case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual:
-        case Tok::PercentEqual: case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: case Tok::AmpEqual:
-        case Tok::CaretEqual: case Tok::PipeEqual: return true;
-        default: return false;
-    }
-}
+bool is_assignment_operator(Tok kind) { return kind == Tok::Equal || compound_operator(kind) != Tok::Eof; }
 
 // Whether the expression `node` is an operator between operands, not in parentheses.
 static bool operator_unparenthesized(const Parser* p, u32 node) {

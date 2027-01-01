@@ -983,6 +983,8 @@ bool is_true(const Sema* s, Value v) {
     return is_floating(s, v) ? as_double(v) != 0 : v.bits != 0;
 }
 
+}  // namespace
+
 // An integer literal: its value and type (int, long long or their unsigned forms; long is
 // 32 bits here, as int is).
 bool eval_number(Sema* s, u32 tok, Value* out) {
@@ -1082,6 +1084,8 @@ bool eval_number(Sema* s, u32 tok, Value* out) {
     if (longs == 1 && !wide) out->type = type_builtin(s, is_unsigned ? Builtin::ULong : Builtin::Long);  // (32 bits, but no int)
     return true;
 }
+
+namespace {
 
 // One character of a character literal's text at text[i], escapes read: its value, with i at its
 // last byte. False where it cannot be read.
@@ -19512,6 +19516,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 if (!read) not_read(e, arm);
                 if (!eval(e, arm, out, depth + 1)) return false;
             }
+            QualType made = 0;  // (the class of the whole)
             if (is_record_value(s, *out) && !stands_for_pointer(e, no == 0 ? n.first : truth ? yes : no, *out, depth)) {
                 // ("b ? n : 7" of an object n: the number its conversion function gives.)
                 bool invalid = false;
@@ -19522,6 +19527,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     const Value object = *out;
                     return scalar_value(e, object, no == 0 ? n.first : truth ? yes : no, whole, false, out, depth + 1) || fail(e, Why::Constant);
                 }
+                if (kind == TypeKind::Record) made = canonical(s, whole) & ~kQualMask;
                 bool converted = false;
                 if (kind == TypeKind::Record && !as_class(e, whole, no == 0 ? n.first : truth ? yes : no, out, &converted, depth)) return false;
                 if (converted) return true;
@@ -19535,8 +19541,12 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     const Expr operand = unevaluated_expr(s, taken, e->env, &invalid);
                     if (conditional_operand_becomes_const(s, operand, unevaluated_expr(s, left_out, e->env, &invalid)) && !invalid) category |= kNamedConst;
                 }
-                const Value part = named_part(e, taken, *out);  // ("static_cast<B&&>(d)": the B of d)
-                return copy_constructed(e, part.type, part, category, out, depth) || fail(e, Why::Call);
+                if (made != 0 && made != (canonical(s, out->type) & ~kQualMask)) {
+                    // ("b ? static_cast<A&&>(d) : A()" of a d of a class derived from A, "b ? d : A()": an A made of d's.)
+                    *out = named_part(e, taken, *out);
+                    if (category == kPrvalue) category = kXvalue;
+                }
+                return copy_constructed(e, made != 0 ? made : out->type, *out, category, out, depth) || fail(e, Why::Call);
             }
             if (out->object == 0 && (out->type == 0 || canonical_type(s, out->type).kind != TypeKind::Record)) {
                 bool invalid = false;

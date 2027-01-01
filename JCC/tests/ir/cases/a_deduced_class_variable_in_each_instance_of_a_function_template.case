@@ -1,0 +1,20 @@
+// "Box b{v};" in a function template: the class is another for each instance, and the same at every use of one.
+template <class T>
+struct Box {
+    T value;
+    Box(T v) : value(v) {}
+};
+
+template <class T>
+int use(T v) {
+    const Box first{v};
+    Box second(v);
+    int sum = static_cast<int>(sizeof(first) + sizeof(second) + sizeof(decltype(second)));
+    sum += static_cast<int>(first.value) + static_cast<int>(second.value);
+    Box third = second;
+    return sum + static_cast<int>(third.value) + static_cast<int>(sizeof(third));
+}
+
+int run() {
+    return use(1) * 10000 + use(2LL) * 100 + use(static_cast<char>(3));
+}

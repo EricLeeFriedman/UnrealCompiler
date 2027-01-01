@@ -1,0 +1,7 @@
+// "c ? f : g" of functions of two types is no valid expression, asked in a body as well as in a concept.
+template <class T> T&& val() noexcept;
+template <class T, class U> constexpr int q = [] { if constexpr (requires { requires noexcept(true ? val<T>() : val<U>()); }) return 2; else return 0; }();
+template <class T, class U> constexpr int r = [] { if constexpr (requires { true ? val<T>() : val<U>(); }) return 1; else return 0; }();
+template <class T, class U> constexpr int s = [] { return requires { requires noexcept(true ? val<T>() : val<U>()); }; }();
+template <class T, class U> concept t = requires { requires noexcept(true ? val<T>() : val<U>()); };
+int run() { return s<int(int), int()> + q<int(int), int()> + r<int(int), int()> + 10*r<int(), int()> + 100*s<int(), int()>; }

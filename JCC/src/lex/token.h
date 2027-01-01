@@ -113,4 +113,21 @@ static_assert(sizeof(Token) == 12);
 // can be compared line for line.
 const char* tok_name(Tok kind);
 
+// The operator that "op=" assigns the result of, "+" for "+=". Eof for any other token, "=" too.
+inline Tok compound_operator(Tok op) {
+    switch (op) {
+        case Tok::PlusEqual: return Tok::Plus;
+        case Tok::MinusEqual: return Tok::Minus;
+        case Tok::StarEqual: return Tok::Star;
+        case Tok::SlashEqual: return Tok::Slash;
+        case Tok::PercentEqual: return Tok::Percent;
+        case Tok::AmpEqual: return Tok::Amp;
+        case Tok::PipeEqual: return Tok::Pipe;
+        case Tok::CaretEqual: return Tok::Caret;
+        case Tok::LessLessEqual: return Tok::LessLess;
+        case Tok::GreaterGreaterEqual: return Tok::GreaterGreater;
+        default: return Tok::Eof;
+    }
+}
+
 }  // namespace uc

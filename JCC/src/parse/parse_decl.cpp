@@ -2966,6 +2966,7 @@ bool parse_using(Parser* p) {
             p->decls.data[decl].target = alias && (kind == DeclKind::Class || kind == DeclKind::ClassTemplate) ? named : 0;
         }
         give(p, &late);
+        skip_attributes(p);  // ("using std::optional [[deprecated]];")
         if (!eat(p, Tok::Comma)) break;
     }
     return expect(p, Tok::Semi, "expected ';' after the using declaration");

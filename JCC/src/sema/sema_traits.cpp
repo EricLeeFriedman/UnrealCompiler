@@ -133,7 +133,7 @@ int noexcept_in(Sema* s, u32 fn, u32 inst) {
     if (condition == 0 || unevaluated_too_deep(s)) return -1;
     Value value = {};
     Why why = Why::None;
-    if (!eval_truth_node(s, condition, Env{inst, fn}, &value, &why)) return -1;
+    if (!eval_noexcept(s, condition, Env{inst, fn}, &value, &why)) return -1;
     return value.bits != 0 ? 1 : 0;
 }
 
@@ -471,12 +471,13 @@ static bool template_by_rvalue(Sema* s, Entity cls, u32 name) {
 }
 
 // Whether an object of class `cls` about to end is taken by a constructor template of it, "template <class U> B(U&&)", or with `assign` by
-// such an operator=: where it declares a copy, and so is given no move that would take it as well, or `of_const`, the object is const.
-static bool template_takes_ending(Sema* s, Entity cls, bool assign, bool of_const) {
+// such an operator=: where it declares a copy, and so is given no move that would take it as well, `of_const`, the object is const, or `no_move`:
+// the one it is given is deleted.
+static bool template_takes_ending(Sema* s, Entity cls, bool assign, bool of_const, bool no_move = false) {
     const QualType self = type_record(s, cls.decl, cls.inst);
     if (!template_by_rvalue(s, cls, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor})) return false;
     MoveDeclared declared = {};
-    if (!of_const && (!move_declared(s, cls.decl, cls.inst, &declared) || !declared.no_move)) return false;
+    if (!of_const && !no_move && (!move_declared(s, cls.decl, cls.inst, &declared) || !declared.no_move)) return false;
     Expr operands[2] = {};
     operands[0].type = operands[1].type = self;
     operands[0].category = kLvalue;
@@ -496,7 +497,8 @@ static bool template_takes_ending(Sema* s, Entity cls, bool assign, bool of_cons
 static u32 facts_from_const(Sema* s, Entity cls, u32 facts, bool const_part = false) {
     facts = facts_assigned_const(s, cls, facts);
     if ((facts & (kClassUserCtor | kClassNonTrivialMove)) == kClassUserCtor && template_takes_ending(s, cls, false, const_part)) facts |= kClassNonTrivialMove;
-    if (!(facts & kClassNonTrivialMoveAssign) && template_takes_ending(s, cls, true, false)) facts |= kClassNonTrivialMoveAssign;
+    if (!(facts & kClassNonTrivialMoveAssign) && template_takes_ending(s, cls, true, false, (facts & kClassReferenceOrConst) != 0))
+        facts |= kClassNonTrivialMoveAssign;
     if (!(facts & (kClassNonTrivialCopy | kClassThrowingCopy))) return facts;
     u32 def = 0;
     u32 env = 0;
@@ -728,7 +730,8 @@ static bool repeated_base(Sema* s, const BaseSpec* bases, u32 base_count, Entity
 }
 
 // Whether the first member of class `at`, or that member's own first one, or for a union any, is of a class that `cls` is derived from:
-// `cls` is then of no standard layout, [class.prop]/3.7. (What `at` inherits is not looked at, as clang has it.)
+// `cls` is then of no standard layout, [class.prop]/3.7. So too a later member of no size, a [[msvc::no_unique_address]] one of an empty class
+// that has no class for a member, as clang has it under Microsoft's rules. (What `at` inherits is not looked at, as clang has it.)
 static bool begins_with_base(Sema* s, Entity cls, Entity at, u32 depth) {
     const Parser* p = s->p;
     u32 def = 0;
@@ -736,18 +739,28 @@ static bool begins_with_base(Sema* s, Entity cls, Entity at, u32 depth) {
     Why why = Why::None;
     if (depth > 16 || !class_pattern(s, at.decl, at.inst, &def, &env, &why)) return false;
     const bool is_union = (p->decls.data[def].flags & kDeclUnion) != 0;
+    bool past_first = false;
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& member = p->decls.data[c];
         const bool unnamed = member.kind == DeclKind::Class && (member.reserved & kClassAnonymousMember) != 0;
         if (!unnamed && (member.kind != DeclKind::Field || member.name == 0)) continue;
+        if (past_first) {
+            const DeclSyntax* sx = unnamed ? nullptr : syntax_or_null(s, c);
+            if (sx == nullptr || sx->spec_first == 0 || !tok_is(s, sx->spec_first, Tok::LSquare)) continue;  // (no attribute)
+        }
         const QualType type = unnamed ? type_record(s, tag_key(s, c), env) : decl_type(s, c, env);
         Entity held = {};
+        if (past_first && (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record ||
+                           !(info_of(s, c, env)->facts & kFactNoUniqueAddress)))
+            continue;
         if (type != 0 && !is_unresolved(s, type) && member_class(s, type, &held)) {
+            const RecordLayout* layout = past_first ? layout_of(s, held.decl, held.inst, &why) : nullptr;
+            if (past_first && (layout == nullptr || (layout->flags & (kLayoutEmpty | kLayoutRecordField)) != kLayoutEmpty)) continue;
             bool derived = false;
             if (is_base_of(s, held, cls, &derived, &why, 0) && derived) return true;
             if (begins_with_base(s, cls, held, depth + 1)) return true;
         }
-        if (!is_union) return false;
+        past_first = !is_union;
     }
     return false;
 }
@@ -2415,7 +2428,8 @@ static bool publicly_derives(Sema* s, Entity derived, Entity base, u32 depth) {
 }
 
 // Whether a class is certainly not converted to its base `base` from outside the classes: the base
-// is not public, or `derived` has more than one subobject of it and names none of them itself.
+// is not public, or `derived` has more than one subobject of it and names none of them itself. (One that it names is taken whatever its access is:
+// clang, compatible with cl, looks at no access then.)
 bool base_conversion_barred(Sema* s, Entity derived, Entity base) {
     u32 count = 0;
     bool hidden = false;
@@ -2424,16 +2438,7 @@ bool base_conversion_barred(Sema* s, Entity derived, Entity base) {
     if (!base_subobjects(s, derived, base, 0, &count, &hidden, seen, &seen_count, false)) return false;
     if (count < 2) return count == 1 && hidden && !publicly_derives(s, derived, base, 0);  // (a virtual base may be reached another way)
     // (One the class itself names is taken before those further away, as cl does and clang when it is compatible with cl.)
-    u32 def = 0;
-    u32 env = 0;
-    Why why = Why::None;
-    const BaseSpec* bases = nullptr;
-    u32 base_count = 0;
-    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &base_count, &why)) return true;
-    for (u32 i = 0; i < base_count; ++i) {
-        if (bases[i].decl == base.decl && bases[i].inst == base.inst) return bases[i].access != kBaseSpecPublic;
-    }
-    return true;
+    return !is_direct_base(s, derived, base);
 }
 
 static bool inherited_deleted(Sema* s, QualType made, u32 fn, u32 inst);
@@ -4954,7 +4959,9 @@ static Answer implicit_default_nothrow(Sema* s, u32 decl, u32 inst, u32 depth, Q
             Why inner = Why::None;
             if (i < base_count) {
                 // (A base is made as a part of the class, abstract or with constructors only a derived class may call.)
+                ++s->ending_ignored;  // (what ends it is no part of that)
                 Answer part = defaulted_may_throw(s, whole, 0, kNameConstructor) ? Answer::No : class_value_init(s, whole, t, Trait::IsNothrowConstructible, &inner, false);
+                --s->ending_ignored;
                 if (part == Answer::Unknown) {
                     // (By a protected one, as that says.)
                     const OverloadResult r = constructors_for(s, whole, nullptr, 0, false, false, true);
@@ -5464,6 +5471,8 @@ static bool move_restricted_walk(Sema* s, Entity cls, u32 depth) {
         // (Those it declares "= default" are what its parts let them be.)
         OwnSpecials own = {};
         if (declared.nobodys || !own_specials(s, cls, &own) || (own.odd[0] && !own.by_value[0]) || (own.odd[1] && !own.by_value[1])) return declared.nobodys || declared.hidden_ctor || declared.hidden_assign;
+        // ("C& operator=(C)" beside one that takes a reference: an object about to end, or any, is given to neither.)
+        if (own.by_value[1] && (own.copy[1] != Special::NotDeclared || own.move[1] != Special::NotDeclared)) return true;
     }
     u32 def = 0;
     u32 env = 0;
@@ -6827,6 +6836,19 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             const OverloadResult r = assignment_with_implicit(s, operands, true, &told);
             const bool none = r.kind == Overload::None || r.surely_ambiguous;
             const bool given = told == AssignmentTold::All && r.kind == Overload::Chosen && r.implicit != kImplicitNone;
+            // (Given an object of a class that has this one as a base more than once.)
+            const Type whole = type_of(s, canonical(s, operands[1].type));
+            const Type part = type_of(s, canonical(s, operands[0].type));
+            OwnSpecials own = {};
+            if (whole.kind == TypeKind::Record && part.kind == TypeKind::Record && (whole.a != part.a || whole.d != part.d)) {
+                const Entity derived = {whole.a, whole.d};
+                const Entity base = {part.a, part.d};
+                if (base_is_repeated(s, derived, base) && !is_direct_base(s, derived, base) &&
+                    (given || (told != AssignmentTold::All && own_specials(s, base, &own) && !own.odd[1] && !own.by_template[1]))) {
+                    out->bits = 0;
+                    return true;
+                }
+            }
             // (The copy it is given is chosen where it is deleted too, for what a base or member does not do.)
             if (given && r.implicit == kImplicitCopy) {
                 // (Of the class, or of the base whose it is.)
@@ -9122,6 +9144,17 @@ int class_value_inits(Sema* s, QualType cls) {
     return a == Answer::Yes ? 1 : a == Answer::No ? 0 : -1;
 }
 
+// The same in a decltype, which asks for no destructor: of a class whose own is deleted, by its default constructor alone.
+int class_value_inits_unended(Sema* s, QualType cls) {
+    const Type c = type_of(s, canonical(s, cls) & ~kQualMask);
+    u32 facts = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || !class_facts(s, c.a, c.d, &facts, &why, 0) || (facts & kClassDeletedDtor) == 0 ||
+        (facts & (kClassUnknown | kClassReferenceOrConst)) != 0 || ((facts & kClassUserCtor) != 0 && (facts & kClassDefaultCtor) == 0))
+        return class_value_inits(s, cls);
+    return (facts & kClassDeletedDefault) != 0 ? 0 : 1;
+}
+
 // Whether a constructor chosen for "T(a, b)" makes it well-formed, asked from where the class's
 // members may be: 1 where it is one the class declares, public and not deleted, 0 where none
 // takes the arguments or the one chosen is deleted, -1 if not told.
@@ -9243,12 +9276,17 @@ static int empty_list_member_inits(Sema* s, QualType member, u32 depth) {
     // (Nothing makes a reference, or a lambda that captures, from "{}".)
     if (mc.kind == TypeKind::LValueRef || mc.kind == TypeKind::RValueRef) return 0;
     if (mc.kind == TypeKind::Closure) return lambda_captures_nothing(s, mc.a) ? 1 : 0;
+    if (mc.kind == TypeKind::Array && mc.b != 0 && depth <= 8) return empty_list_member_inits(s, mc.a, depth + 1);  // (each element from "{}" too)
     if (mc.kind != TypeKind::Record || depth > 8) return 1;
     // (A class with "explicit S() = default;" declares a constructor, though plain_aggregate, which
     // asks for a user-provided one, takes it.)
     OverloadResult r = resolve_constructor(s, canonical(s, member) & ~kQualMask, nullptr, 0, false, false);
     if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && constructor_is_explicit(s, r.decl, r.inst) == 1) return 0;
-    if (!plain_aggregate(s, member)) return r.kind == Overload::Chosen ? 1 : -1;
+    if (!plain_aggregate(s, member)) {
+        if (r.kind == Overload::Chosen) return 1;
+        // (Two that are as good, "S(); S(int = 0);".)
+        return constructors_for(s, canonical(s, member) & ~kQualMask, nullptr, 0, false, false, true).surely_ambiguous ? 0 : -1;
+    }
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, mc.a, mc.d, &why);
     if (layout == nullptr) return -1;

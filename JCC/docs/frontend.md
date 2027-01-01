@@ -1126,7 +1126,8 @@ The list is empty, and costs nothing, unless something is reported. The text
 of a code is our own wording (`sema_diag_text`); the conformance harness compares lines and
 severity, not wording. Where sema cannot tell, it says nothing: a type that depends on a template
 parameter is not reported, a template pattern that was never instantiated only for what is wrong whatever its
-arguments are (a member defined outside that matches none declared, say), and a name that
+arguments are (a member defined outside that matches none declared, say; from C++20 on also, in its body, a member that a class
+does not have, a call no function takes or an assignment that cannot be, where no template parameter has a part in it), and a name that
 does not resolve is reported (as an undeclared identifier or an unknown type name) only when no
 declaration anywhere in the translation unit has that name, so no scope, base class or namespace
 could supply it. A translation unit that is or imports a C++20 module is not judged for such
@@ -1154,7 +1155,10 @@ Thing.h(3,9): warning: the variable 'Count' is never used [-Wunused-variable]
 
 The words are ours. An unknown name that is one letter off a known one is told with that one ("'cuont' is not declared; did you mean
 'count'?"). The name in brackets is clang's flag, so `-Wno-<name>` and `#pragma clang diagnostic ignored` work as they do
-there. Notes say where a macro wrote the code, what a declaration hides, or where a function was marked deprecated. `/FC`, `/diagnostics:`,
+there. Notes say where a macro wrote the code, what a declaration hides, or where a function was marked deprecated. An error in a
+template's instance or a generic lambda's body has a note for what asked for it, up to three steps out. A call that no function takes
+lists up to four functions or constructors, each with why it was not taken: the number of arguments, the argument that does not convert, or
+the part of a constraint that is false ("because 'sizeof(T) > 4' is false"). `/FC`, `/diagnostics:`,
 `-fdiagnostics-absolute-paths`, `-fno-caret-diagnostics`, `-fno-show-column`, `-fno-diagnostics-show-option` and
 `-fcolor-diagnostics` change the form. `#warning` and `#pragma message` are told the same way.
 
@@ -1162,8 +1166,7 @@ An error stops the build, so clang-cl double-checks it. A file in which our fron
 `-Werror=<name>` or `#pragma clang diagnostic error` makes one (`sema_warnings_as_errors`), is compiled by clang-cl, whose object or exit
 code counts. `jcc.exe` then puts both compilers' messages together (`server/merge_messages.h`):
 
-- An error or warning both have on one line is told in our words. Where ours has no note, clang's notes stay, such as the functions that
-  do not fit a call.
+- An error or warning both have on one line is told in our words. Where ours has no note, clang's notes stay.
 - What only clang-cl has is told as it wrote it.
 - An error only we have is not told. `frontend.log` holds its place and text: "our frontend reported errors, and clang-cl none:
   Unit.cpp(12,5): error: ..." is a false error, and worth an issue. With "and clang-cl others" in place of "and clang-cl none" the
@@ -1175,7 +1178,7 @@ A file whose syntax is wrong is told what the preprocessor and the parser found;
 
 `jcc.exe` starts with those of the warnings below that clang has on without a flag. `jcc-frontend` starts with none. clang-cl style flags
 turn them on and off: `-W<name>`, `-Wno-<name>`, and the groups `-Wall`, `-Wextra` (`-Wall`, unused parameters,
-signed/unsigned comparisons and members left out of a list), `-Wunused` (unused variables, functions, labels, values and results) and `-Weverything`. `jcc.exe` also takes
+signed/unsigned comparisons and members left out of a list), `-Wunused` (unused variables, functions, labels, values, results, lambda captures, local typedefs and private fields; `-Wall` has these too) and `-Weverything`. `jcc.exe` also takes
 clang-cl's levels: `/W1` to `/W3` are `-Wall`, `/W4` adds `-Wextra`, `/Wall` is `-Weverything`, and `/W0` and `/w` turn all off.
 `/wd<number>` and `#pragma warning(disable : <number>)` turn off the four of MSVC's that clang knows: 4005 (`-Wmacro-redefined`), 4018
 (`-Wsign-compare`), 4100 (`-Wunused-parameter`) and 4996 (`-Wdeprecated-declarations`). A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
@@ -1186,11 +1189,15 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `const`, and a local variable of scalar, enum, pointer or member-pointer type (or an array of one, or a reference
   to what is named) that is never used, unless its own type is marked unused
   (lambdas, member functions and local classes included; not in templates). Not the variable of an `if`,
-  `while`, `for` or `switch` condition; a range-for's is warned of.
+  `while`, `for` or `switch` condition, which `-Wunused-but-set-variable` tells; a range-for's is warned of.
+- **`-Wunused-const-variable`** (also under `-Wunused-variable`, `-Wunused` and `-Wall`): the same of a `const` or `constexpr` variable that only
+  this file can name.
+- **More that nothing uses** (under `-Wunused` and `-Wall` too): `-Wunused-lambda-capture`, `-Wunused-local-typedef` and
+  `-Wunused-private-field` (a private field that only a constructor's initializers name, of a class whose members are all defined in the file).
 - **`-Wreorder-ctor`** (also under `-Wall`): member and base initializers not written in the order they run.
 - **`-Wreturn-type`** also says that a function that returns a value can reach its end, where the statements' shape
   makes that certain. A `switch` at the end is warned of where it has no `default` and is not over an enumeration, or where
-  its `default` breaks out of it. A call at the end is not.
+  its `default` breaks out of it. After a call it is told only where every function called is known to return.
 - **`-Wparentheses`**: an assignment as a condition without a second pair of parentheses, a dangling `else`,
   and `x + ok ? 1 : 2`, which adds before it chooses.
 - **The warnings that find bugs**, each only where it is certain: `-Winfinite-recursion` (a call of itself before any
@@ -1207,7 +1214,8 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `break` or `return`, the `-parentheses` of `!a == b`, `a & b | c`, `a << b + c` and `a < b < c`, `-Wself-assign-field`,
   `-Wself-move` (`std::move`), `-Wsizeof-pointer-div`, `-Wsizeof-array-div`, `-Wsizeof-array-argument`,
   `-Wstring-compare`, `-Wswitch-bool`, `-Warray-bounds` (a constant index outside the array) and `-Wuninitialized` (a variable in its own
-  initializer, and a member used in a constructor's initializers before it is set; not yet what takes following a function's paths).
+  initializer, a member used in a constructor's initializers before it is set, and, with `-Wuninitialized` or `-Wall`, a local that the first
+  statement to name it reads; not yet what takes following a function's paths).
 - More of what Unreal's `/W4` turns on, not in templates: the `-parentheses` of `a || b && c`, `x & 1 == 0`, `if ((a == b))` and
   `out << a == b`; `-Wreorder-init-list` (designators out of the class's order); `-Wpointer-bool-conversion` and
   `-Wundefined-bool-conversion` (`&x`, a function, an array or `this` taken as true or false); `-Wfor-loop-analysis` (a condition
@@ -1231,7 +1239,21 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 - **Conversions that can lose something**, off unless asked for by name or with `-Wconversion` or `-Weverything`, and in template instances too:
   `-Wimplicit-int-conversion` (`char c = i;`) with `-Wshorten-64-to-32` (`int n = wide;`), where the value can need more bits than
   there are, `-Wimplicit-float-conversion` (`float f = d;`) with `-Wimplicit-int-float-conversion` (`float f = i;`, `i * 0.5f`), and
-  `-Wfloat-conversion` (`int k = d;`, `if (d)`). The arguments of calls are looked at too.
+  `-Wfloat-conversion` (`int k = d;`, `if (d)`), and `-Wsign-conversion` (`unsigned u = i;`). The arguments of calls are looked at too.
+- **Literals and comparisons**, on with no flag: `-Wunknown-escape-sequence` (`"\d"`), `-Wmultichar` (`'ab'`; not of four characters),
+  `-Wtautological-pointer-compare` (`&x == nullptr`, an array or a function compared with null), `-Wtautological-undefined-compare`
+  (`this == nullptr`, `&reference == nullptr`) and `-Wordered-compare-function-pointers` (`f < g`).
+- Also on with no flag: `-Winvalid-noreturn` (a `[[noreturn]]` function that can return) and `-Wreturn-type-c-linkage` (an `extern "C"`
+  function that returns a class C has none of).
+- **`-Wmisleading-indentation`** (in `-Wall`): a statement indented as if the `if`, `else` or loop above it had it.
+- **Rules some projects set themselves**, each off until its own flag asks for it:
+  `-Wsuggest-override`, `-Wsuggest-destructor-override` and `-Winconsistent-missing-destructor-override` (an overriding function or
+  destructor without `override`), `-Wnon-virtual-dtor`, `-Wswitch-enum` (an enumerator without a `case`, `default` or not),
+  `-Wswitch-default` (no `default`), `-Wcovered-switch-default` (a `default` where every enumerator has its `case`) and `-Wfloat-equal`.
+- The same, and with `-Weverything`: `-Wold-style-cast` (`(int)x` in C++), `-Wcast-qual` (a cast that drops a `const` or `volatile`),
+  `-Wextra-semi` with `-Wc++98-compat-extra-semi`, and `-Wextra-semi-stmt` (a `;` that ends nothing), `-Wstring-conversion` (`bool b = "x";`),
+  `-Wzero-as-null-pointer-constant` (`int* p = 0;`), and `-Wglobal-constructors` and `-Wexit-time-destructors` (a variable whose making or
+  ending runs code; not in templates).
 - **Declarations**: `-Wvexing-parse` (`T x();` in a function, which declares a function), `-Wdefaulted-function-deleted`
   (`= default` of a copy, move, constructor or comparison that a member or base makes deleted), both on with no flag, and
   `-Wmismatched-tags` (`class X` of what is elsewhere `struct X`; in `-Wall`). Also on with no flag:
@@ -1278,7 +1300,7 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   enclosing block or function, of a member of the class its function is a member of, or of a variable of
   the namespace around it. What a lambda's body hides outside the lambda is told only where the lambda captures it (a field, where it
   captures `this`). Not a constructor's parameter, unless it hides a field and is changed
-  (`-Wshadow-field-in-constructor-modified`), not a handler's variable, and not in templates.
+  (`-Wshadow-field-in-constructor-modified`), and not a handler's variable. In templates from C++20 on.
 - **`-Wunused-parameter`**: a named parameter of a defined function (templates included) that is
   never used; not a pack, or a parameter with attributes. `#pragma unused(a, b)` marks the parameters
   and variables of these names that it stands below as used, and no others in the file.
@@ -1288,7 +1310,8 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   on by default.
 - **`-Wunused-but-set-variable`** (also under `-Wunused` and `-Wall`): a local of scalar, enum
   or pointer type (in C a structure too) that is given values and never read (`x = 1;`, `x += 2;`,
-  `x++;`). A step or compound assignment of a volatile object reads it. Not in templates.
+  `x++;`), or that a condition declares and nothing names (`if (int* p = f()) {}`). A step or compound assignment of a volatile object
+  reads it. Not in templates.
 - **`-Wunused-but-set-parameter`** (in `-Wextra` and `-Weverything`): the same of a parameter.
 - **`-Wunused-label`**: a label that no `goto` names.
 - **`-Wunused-function`** (also under `-Wunused` and `-Wall`): a `static` function, or one in an unnamed namespace, of the file
@@ -1337,7 +1360,8 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 One check is an error rather than a warning, as in clang: a list initializer of a number
 (`T x{e}`, `T x = {e}`, an array's elements) that narrows a variable, parameter or member of a
 wider or other type, or a `case` whose value the type of its `switch` cannot hold (`case -1:` of an unsigned one).
-`-Wno-c++11-narrowing` or `-Wno-narrowing` turns it off.
+`-Wno-c++11-narrowing` or `-Wno-narrowing` turns it off. Two more errors can be turned off by a flag: a `##` that makes no token
+(`-Wno-invalid-token-paste`), and a specialization of a template marked `[[clang::no_specializations]]` (`-Wno-invalid-specialization`).
 
 ### Mangled names
 
@@ -2611,7 +2635,7 @@ generated yet.
 
 The result of "auto f(Ts... a)" is worked out from its body with the types of its parameters
 at hand, though its own type is not made yet: a parameter pack's are found there. One body's
-result may wait on another's 24 deep.
+result may wait on another's 128 deep.
 
 A class inherits its base's constructors through as many bases as say "using Base::Base;".
 The object is made by the constructor in the base it comes from, and each class on the way

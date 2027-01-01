@@ -9237,7 +9237,7 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out,
         if (written.kind == TypeKind::Record) return 0;
         if (written.kind == TypeKind::Pointer && wanted_kind != TypeKind::Pointer && !(wanted_kind == TypeKind::Builtin && canonical_type(s, wanted.type).builtin == Builtin::Bool)) return 0;
         // ("template <class T> operator T()" to a number, a pointer or a vector, "__m128i": T is that type.)
-        if (wanted_kind != TypeKind::Builtin && wanted_kind != TypeKind::Enum && wanted_kind != TypeKind::Pointer && wanted_kind != TypeKind::MemberPointer && wanted_kind != TypeKind::Vector) return -1;
+        if (wanted_kind != TypeKind::Builtin && wanted_kind != TypeKind::Enum && wanted_kind != TypeKind::Pointer && wanted_kind != TypeKind::MemberPointer && wanted_kind != TypeKind::Vector && wanted_kind != TypeKind::Function) return -1;
         // ("template <class = void> operator bool()" to bool: the type it is written to give,
         // with what is not deduced from it taken from the defaults.)
         // (Not one that names the template's parameters, "operator T*()": deduced below.)
@@ -9254,7 +9254,13 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out,
         const Type pc = canonical_type(s, deduced_from);
         if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) deduced_from = pc.a;
         deduced_from = canonical(s, deduced_from) & ~kQualMask;
+        // (CWG 976: where no reference is wanted, an array or a function referred to is the pointer it becomes, "operator T(&)[]()"
+        // for an "int*".)
+        const Type dc = canonical_type(s, deduced_from);
+        if (!reference && canonical_type(s, wanted.type).kind == TypeKind::Pointer && (dc.kind == TypeKind::Array || dc.kind == TypeKind::Function)) deduced_from = type_pointer(s, dc.kind == TypeKind::Array ? dc.a : deduced_from);
     }
+    // (A reference to a function is wanted: as an argument the function is its address, and so is what the template gives.)
+    if (canonical_type(s, wanted.type).kind == TypeKind::Function && canonical_type(s, deduced_from).kind == TypeKind::Function) deduced_from = type_pointer(s, deduced_from);
     if (!deduce_from_argument(&d, deduced_from, wanted)) return 0;
     if (const Type pc = canonical_type(s, pattern); reference && (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef)) {
         const QualType referred = canonical(s, pc.a);
@@ -9295,6 +9301,9 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out,
     // from it.
     const Type mt = canonical_type(s, made);
     QualType gives = canonical(s, mt.kind == TypeKind::LValueRef || mt.kind == TypeKind::RValueRef ? mt.a : made) & ~kQualMask;
+    if (const Type gc = canonical_type(s, gives); !reference && (gc.kind == TypeKind::Array || gc.kind == TypeKind::Function) && canonical_type(s, wanted.type).kind == TypeKind::Pointer) {
+        gives = canonical(s, type_pointer(s, gc.kind == TypeKind::Array ? gc.a : gives)) & ~kQualMask;
+    }
     if (gives != wanted.type) {
         const Type gc = type_of(s, gives);
         const Type wc = type_of(s, wanted.type);
@@ -9550,7 +9559,7 @@ bool find_whole_binding(Sema* s, u32 inst, u32 param, TArg* out) {
     // (Not the element that a class in a lambda of an expansion is made for.)
     if (s->call_params.count != 0 && find_call_binding(s, inst, param, out) && (out->kind == ArgKind::Pack || !(s->p->decls.data[param].flags & kDeclPack))) return true;
     u32 pos = s->param_pos.data[param];
-    if (pos == 0) return false;
+    if (pos == 0) return lambda_whole_binding(s, param, out);  // (a lambda's own "auto... a")
     u32 index = (pos & 0xFFFF) - 1;
     u32 depth = param_depth(s, param);
     for (u32 i = inst; i != 0; i = s->insts.data[i].parent) {
@@ -13314,6 +13323,8 @@ static void check_guide(Sema* s, u32 decl) {
             if (param.name == 0 || param.name >= kNameSpecial || (param.flags & kDeclPack) || parameter_has_default(s, params[i])) continue;
             bool used = false;
             for (u32 t = d.tok + 2; t < close && !used; ++t) used = tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == param.name;
+            // (Or in the head beside its own declaration: "template <class M, class T, M T::*F>", where F's type tells M and T.)
+            for (u32 t = head; t < d.tok && !used; ++t) used = t != param.tok && tok_at(s, t).kind == Tok::Identifier && tok_at(s, t).ident == param.name;
             if (!used) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::GuideForm);
         }
     }

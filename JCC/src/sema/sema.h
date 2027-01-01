@@ -1231,6 +1231,8 @@ struct Sema {
     HashMap<u64, u32> closure_ends_empty;  // the closures, by the same key, whose last capture of class type ends with an object of no size
     HashMap<u64, u64> closure_sizes;    // a Lambda node | instance << 32 to its closure's size | alignment << 32,
                                         //   as the generator lays the closure out (| kClosureHasObjects, | kClosureEndsObjects, | kClosureHoldsNothing)
+    HashMap<u64, u64> class_variables;  // a variable of a class template's name alone | the instance its body is typed in << 32, to
+                                        //   the class its initializer deduces (deduced_class_variable)
     HashMap<u64, u32> plain_classes;    // a class definition | instance << 32 the generator has found plain
                                         //   (plain_class in ir_emit.cpp): asked again for every object made
     HashMap<u64, u32> vtables_kept;     // a class definition | instance << 32 to its first table in
@@ -1436,6 +1438,7 @@ struct Sema {
     bool asked_whether_constant;
     u32 const_pack_at;                  // 1 + the element a pack expansion is being evaluated for, 0 in none
     u32 judged_operands;                // inside this many nested requirements of a function body: a "decltype" or "sizeof" operand is judged by the rules for calls
+    u32 requirement;                    // the token where the requirement being judged begins, 0 in none
     bool types_default_argument;        // while a default argument is typed for a call of its function, whose type is known
     HashMap<u64, u32> unequal_told;     // instance << 32 | operator== at namespace scope: whether an operator!= is beside it (unequal_beside)
     HashMap<u64, u32> no_conversions;   // instance << 32 | class: those with no conversion function (all_conversion_functions)

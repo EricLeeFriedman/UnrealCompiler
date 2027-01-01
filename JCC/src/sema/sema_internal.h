@@ -684,8 +684,13 @@ bool number_expression(Sema* s, u32 node);
 // The same where a number is wanted, an array's bound or a bit-field's width: of an object of a class, what its conversion
 // function that is not explicit gives.
 bool eval_number_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+bool eval_number(Sema* s, u32 tok, Value* out);  // the number token `tok` alone
+Expr number_type(Sema* s, u32 tok);              // and its type
 // The same of a condition, "if constexpr (c)" or "noexcept(c)": a bool, of an object by its explicit conversion function too.
 bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why);
+// The same of the condition of a function's "noexcept(condition)", which is no part of the requirement or the operand being judged that names
+// the function.
+bool eval_noexcept(Sema* s, u32 node, Env env, Value* out, Why* why);
 // Whether one of the arguments written from the "<" at `less` certainly cannot be formed in env.
 bool template_args_invalid(Sema* s, u32 less, Env env);
 
@@ -1256,6 +1261,8 @@ u32 operator_name_at(Sema* s, u32 tok);
 // "__FUNCTION__", "__func__" or "L__FUNCTION__", token `tok` of the literal at `node`: the name it is, on `arena`; empty if
 // it has no type here.
 Str body_function_name(Typer* t, u32 node, u32 tok, Arena* arena);
+// The name of function `fn` alone, as "__func__" is: "f", "S", "~S", "operator int"; empty for a name that is none of these.
+Str own_function_name(Sema* s, u32 function, Arena* arena, u32 inst = 0);
 // "__PRETTY_FUNCTION__" in function `fn` of instance `inst`, as clang spells it, or "__FUNCSIG__" (`signature`); empty where
 // not followed.
 Str pretty_function_text(Sema* s, u32 fn, u32 inst, Arena* arena, bool signature = false);
@@ -1864,8 +1871,9 @@ struct BestOperator {
     bool built_in;
 };
 UC_ASSERT_PLAIN_DATA(BestOperator);
-// Whether a class has a conversion function template that is not explicit, or that is not told.
-bool may_convert_by_template(Sema* s, QualType type);
+// Whether a class has a conversion function template that is not explicit, or that is not told: with `some_too` also one that takes only
+// some types, which a caller that asks it for each type has no need of.
+bool may_convert_by_template(Sema* s, QualType type, bool some_too);
 // Whether operator `op` (its function's name `name`) takes the operands, one of which is of a class or an enumeration: 1, and then
 // `*chosen` says by which; 0 where none does or several do alike; -1 where that is not known. `chosen` may be null.
 int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands, u32 count, BestOperator* chosen);
@@ -1918,6 +1926,7 @@ OverloadResult resolve_call(Sema* s, u32 function, u32 first, u32 name, u32 inst
 // class is given without declaring them. Overload::None if no constructor is meant: an
 // aggregate initialized with braces. `braces` for "T{a}" and "T x{a}".
 OverloadResult resolve_constructor(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces);
+bool copied_list_takes_explicit(Sema* s, QualType cls, const Expr* args, u32 argc);
 
 // Of the constructors `cls` declares from a std::initializer_list alone, the best for `list`, all that is written in
 // braces, [over.match.list]. Chosen, None where none takes it, or Unknown.
@@ -1946,6 +1955,7 @@ bool converts_itself(Sema* s, QualType cls, const Expr& arg);
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth);
 int class_list_value_inits(Sema* s, QualType cls);
 int class_value_inits(Sema* s, QualType cls);
+int class_value_inits_unended(Sema* s, QualType cls);  // (in a decltype: no destructor is asked for)
 // The first token of the expression at `node`.
 u32 first_token(const Parser* p, u32 node, u32 depth);
 // Whether a conversion function makes the object itself, by returning one of its class: no constructor is called, so the copy or
@@ -2192,6 +2202,9 @@ bool class_has_no_conversions(Sema* s, const Type& c);  // certainly no conversi
 bool class_conversion_several_integers(Sema* s, const Expr& object);
 // Whether the class of `object` has certainly no conversion function to the enumeration `to`.
 bool class_gives_no(Sema* s, const Expr& object, QualType to);
+// Whether surely no built-in "c ? object : other" takes it with `other`, a number, an enumeration or a std::nullptr_t: no function or template of
+// its class converts it to what one is taken as.
+bool class_shares_no_scalar(Sema* s, const Expr& object, const Expr& other);
 // Whether no implicit conversion function of its class gives `object` as what has a type in common with `other`, a number, an enumeration
 // or a pointer, for "c ? a : b", and all of them are known.
 bool class_shares_no_type(Sema* s, const Expr& object, const Type& other);

@@ -44934,6 +44934,38 @@ static void drop_errors_of_unowned(Sema* s) {
     s->diags.count = kept;
 }
 
+// Before C++20 clang-cl reads the body of a template's function only when something instantiates it: of one that nothing does, nothing is
+// said. (One that is constexpr, or whose type is deduced, is read where it stands.)
+static void drop_errors_of_unread_bodies(Sema* s) {
+    const Parser* p = s->p;
+    if (s->diags.count == 0 || p->lang_c || !p->before_cxx20) return;
+    Temp temp = temp_begin(&s->scratch);
+    u8* read = static_cast<u8*>(arena_push_zero(&s->scratch, p->decls.count, 1));
+    for (u32 i = 0; i < s->body_insts.count; ++i) read[s->body_insts.data[i].decl] = 1;
+    u8* unread = static_cast<u8*>(arena_push_zero(&s->scratch, s->diags.count, 1));
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.kind != DeclKind::Function || !((d.flags & kDeclTemplated) || (d.scope != 0 && scope_is_templated(p, d.scope)) || (d.parent != 0 && scope_is_templated(p, p->decls.data[d.parent].own_scope))) || d.init == 0 || read[decl] || p->nodes.data[d.init].kind != NodeKind::Body) continue;
+        if (function_is_constexpr(s, decl) || written_deduced(s, decl)) continue;
+        bool local = false;  // (of a class in a function: read with that)
+        for (u32 up = d.parent, steps = 0; up != 0 && steps < 64 && !local; up = p->decls.data[up].parent, ++steps) local = p->decls.data[up].kind == DeclKind::Function;
+        if (local) continue;
+        const Node& block = p->nodes.data[p->nodes.data[d.init].last];
+        if (block.kind != NodeKind::Compound) continue;
+        for (u32 i = 0; i < s->diags.count; ++i) {
+            if (s->diags.data[i].tok > block.tok && s->diags.data[i].tok <= block.extra) unread[i] = 1;
+        }
+    }
+    u32 kept = 0;
+    for (u32 i = 0; i < s->diags.count; ++i) {
+        const SemaDiag d = s->diags.data[i];
+        if (!unread[i]) s->diags.data[kept++] = d;
+        else if (d.severity == static_cast<u8>(DiagSeverity::Error)) --s->error_count;
+    }
+    s->diags.count = kept;
+    temp_end(temp);
+}
+
 // A parse error in a definition whose class nothing declares ("new C(this)" of such a C) is for that too: taken out, so that
 // the names of the file are still checked, which says that C is not declared.
 static void forget_parse_errors_of_unowned(Sema* s) {
@@ -50261,6 +50293,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     // (Only now is it known what was called.)
     for (u32 decl : checked.decls) check_member_specialized_after(s, decl);
     drop_errors_of_unowned(s);
+    drop_errors_of_unread_bodies(s);
     drop_uses_of_undeclared_members(s);
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }

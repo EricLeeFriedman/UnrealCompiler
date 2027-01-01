@@ -122,6 +122,8 @@ int lambda_generic(Sema* s, u32 lambda, u32 env);
 bool lambda_is_mutable(Sema* s, u32 lambda);
 int closure_converts(Sema* s, QualType closure, QualType to);
 int closure_base_converts(Sema* s, QualType cls, QualType to, u32 depth);
+// Whether an object of `type`, a capture of a closure, ends with one of no size: *ends, left as it is where `type` is of no class type.
+void capture_ends_empty(Sema* s, QualType type, bool* ends);
 // Whether the tokens [first, end) are exactly the name of a class template, with no arguments
 // ("TStringView" in "TStringView(Range)", whose arguments are deduced): its key, and the instance
 // it is a member of.
@@ -735,6 +737,7 @@ int noexcept_in(Sema* s, u32 fn, u32 inst);
 // Whether ending an object of type `type` certainly throws nothing and calls nothing that
 // could: not a class, or a class whose destructor is trivial. False where not told.
 bool ends_trivially(Sema* s, QualType type);
+bool closure_is_plain(Sema* s, QualType closure);
 // The number that any object of class `type` converts to by its constexpr conversion function, where the
 // object is a variable or parameter that is not a constant and the function reads nothing of it
 // ("if constexpr (v)" of a generic lambda's "auto v"; a program that reads it is ill-formed). `data_unread`: not told where it reads some.
@@ -1049,9 +1052,9 @@ bool sema_exported_base(Sema* s, u32 inst);
 // `inst` in this translation unit (not one declared extern), or 0. Its members are each defined
 // here, and kept though nothing uses them.
 u32 sema_instantiated_here(Sema* s, u32 inst);
-// Whether class template instance `inst` is declared by an "extern template struct X<int>;": its
+// The "extern template struct X<int>;" that declares class template instance `inst`, or 0: its
 // members defined outside the class, not inline, are made elsewhere.
-bool sema_instantiated_extern(Sema* s, u32 inst);
+u32 sema_instantiated_extern(Sema* s, u32 inst);
 // Whether the body of member function `decl` of instance `inst` is another object file's: the instance is declared by an "extern template",
 // the function is defined outside its class and is not inline. It is not looked at here, as clang has it.
 bool sema_body_made_elsewhere(Sema* s, u32 decl, u32 inst);
@@ -1316,6 +1319,7 @@ QualType deduced_class_local(Sema* s, u32 decl);
 // Whether the program declares an "operator," anywhere: where it declares none, a comma is the
 // built-in one whatever its operands are.
 bool declares_comma_operator(Sema* s);
+bool declares_logical_operator(Sema* s);
 // Whether the requires-clause after function `fn`'s declarator holds in `inst`: 1 (also if it
 // has none), 0, or -1 if it is not evaluated.
 bool has_trailing_requires(const Sema* s, u32 fn);
@@ -2018,6 +2022,10 @@ bool unevaluated_invalid(Sema* s, u32 node, Env env);
 u32 expr_operator_name(Sema* s, u32 tok);
 // (*reversed, where given: whether it takes the operands the other way round, C++20's "b == a".)
 bool operator_function(Sema* s, u32 node, Env env, u32* fn, u32* inst, bool* reversed);
+// The lambda's closure among the bases of the object of class type `object` that call `call` of it is a call of; 0 where it calls none.
+QualType called_closure_base(Sema* s, QualType object, u32 call, Env env);
+// The lambda's closure that call `call` is a call of, as its typing chose; 0 for any other.
+QualType called_closure(Sema* s, u32 call, Env env);
 // For a requirement of a requires-expression: whether the expression at `node` is well-formed
 // read in `env` (the concept with its arguments), as far as that is certain: 1, 0 or -1. With
 // 1, *of_expression is what decltype((expression)) is.
@@ -2157,6 +2165,8 @@ u32 explicit_reference_conversions(Sema* s, const Expr& object, QualType to);
 bool class_conversion_several(Sema* s, const Expr& object);
 // Whether the class certainly has no conversion function that "delete" can use, so that no object of it converts to a pointer.
 bool class_converts_to_nothing(Sema* s, const Type& c);
+
+// Whether class `c` certainly has no conversion function, its own or a base's.
 bool class_has_no_conversions(Sema* s, const Type& c);  // certainly no conversion function, its own or a base's
 // The same of "switch (object)", which takes whichever integer or enumeration the class converts to.
 bool class_conversion_several_integers(Sema* s, const Expr& object);

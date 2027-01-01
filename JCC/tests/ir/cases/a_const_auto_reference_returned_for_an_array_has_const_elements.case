@@ -1,0 +1,14 @@
+// "const auto&" of a function that returns an array: a reference to an array of const elements (fmt's get_type of a string literal).
+template <class A, class B> constexpr bool same = false;
+template <class A> constexpr bool same<A, A> = true;
+template <class T> T&& declval();
+template <class T> constexpr auto first(const T& x) -> const auto& { return x; }
+int grid[2][3] = {{1, 2, 3}, {4, 5, 6}};
+const auto& rows(int (&x)[2][3]) { return x; }
+template <class T> struct plain { static constexpr int n = 0; };
+template <class T> struct plain<const T> { static constexpr int n = 1; };
+int run() {
+  int a = same<decltype(first(declval<char[4]>())), const char(&)[4]>;
+  int b = same<decltype(rows(grid)), const int(&)[2][3]>;
+  return a * 100 + b * 10 + rows(grid)[1][2] + plain<decltype(first(grid)[0])>::n;
+}

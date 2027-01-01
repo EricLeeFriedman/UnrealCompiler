@@ -1,0 +1,99 @@
+namespace q2a2 {
+struct S { char b[8] = {}; int n = 0; constexpr S(const char* s) { while (*s) b[n++] = *s++; } constexpr S& operator+=(const S& o) { for (int i = 0; i < o.n; ++i) b[n++] = o.b[i]; return *this; } };
+constexpr int f(bool b) {
+    S a = "abc";
+    a += "de";
+    return a.n * 100 + a.b[4];
+}
+constexpr int k = f(true);
+}  // namespace q2a2
+
+namespace q2a5 {
+struct S { char b[8] = {}; int n = 0; constexpr S(const char* s) { while (*s) b[n++] = *s++; } constexpr bool operator==(const S& o) const { if (n != o.n) return false; return true; } };
+constexpr int f(bool b) {
+    S a = "abc";
+    return (a == "abc") * 10 + (a == "ab");
+}
+constexpr int k = f(true);
+}  // namespace q2a5
+
+namespace q2a6 {
+struct S { char b[8] = {}; int n = 0; constexpr S(const char* s) { while (*s) b[n++] = *s++; } friend constexpr int operator+(S a, const S& c) { return a.n * 10 + c.n; } };
+constexpr int f(bool b) {
+    S a = "abc";
+    return a + "de" + 1;
+}
+constexpr int k = f(true);
+}  // namespace q2a6
+
+namespace q2a8 {
+struct S { char b[8] = {}; int n = 0; constexpr S(const char* s) { while (*s) b[n++] = *s++; } }; constexpr S mk(bool q) { if (q) return "abc"; const char* p = "defg"; return p; }
+constexpr int f(bool b) {
+    return mk(true).n * 10 + mk(false).n;
+}
+constexpr int k = f(true);
+}  // namespace q2a8
+
+namespace q2a9 {
+struct P { const int* p; constexpr P(const int* q) : p(q) {} constexpr bool operator==(const P&) const = default; constexpr P& operator+=(P o) { p = o.p; return *this; } };
+constexpr int f(bool b) {
+    int a[3] = {1, 2, 3};
+    P x = a;
+    bool r = x == a;
+    bool t = x == &a[1];
+    x += a + 2;
+    const int* q = a + 1;
+    x += q;
+    return r * 100 + t * 10 + *x.p;
+}
+constexpr int k = f(true);
+}  // namespace q2a9
+
+namespace q2b1 {
+template<int N> struct F { char b[N]; constexpr F(const char (&t)[N]) { for (int i = 0; i < N; ++i) b[i] = t[i]; } constexpr bool operator==(const F& o) const { return b[0] == o.b[0]; } }; template<int N> F(const char (&)[N]) -> F<N>;
+constexpr int f(bool b) {
+    F f = "abc";
+    return (f == "axx") + (f == "bxx") * 10;
+}
+constexpr int k = f(true);
+}  // namespace q2b1
+
+namespace q2b2 {
+struct S { int n = 0; constexpr S(const char* s) { while (*s++) ++n; } friend constexpr int operator+(const S& a, const S& c) { return a.n * 10 + c.n; } constexpr int operator[](const S& o) const { return n * 10 + o.n; } constexpr int operator()(S o, const S& q) const { return o.n * 10 + q.n; } };
+constexpr int f(bool b) {
+    S a = "abc";
+    return ("de" + a) * 10000 + a["x"] * 100 + a("", "abcd");
+}
+constexpr int k = f(true);
+}  // namespace q2b2
+
+namespace q2b3 {
+struct S { int n = 0; constexpr S(const char* s) { while (*s++) ++n; } }; constexpr int len(S s) { return s.n; }
+constexpr int f(bool b) {
+    auto l = [](int k) -> S { if (k) return "abc";
+    const char* p = "defgh";
+    return p;
+    };
+    const char q[] = "ab";
+    auto m = [&]() -> S { return q;
+    };
+    return l(1).n * 1000 + l(0).n * 100 + m().n * 10 + len("a");
+}
+constexpr int k = f(true);
+}  // namespace q2b3
+
+namespace q2b4 {
+constexpr const char* s(int k) { return k ? "abc" : "de"; } constexpr const void* v(const char* p) { return p; } struct A { int a[3] = {1, 2, 3}; constexpr const int* b() const { return a; } constexpr const int* e() const { return a + 3; } };
+constexpr int f(bool b) {
+    A x; int t = 0; for (const int* p = x.b(); p != x.e(); ++p) t = t * 10 + *p; return t * 100 + s(1)[2] - s(0)[1] + (v("a") != nullptr);
+}
+constexpr int k = f(true);
+}  // namespace q2b4
+
+const int* const all[] = {&q2a2::k, &q2a5::k, &q2a6::k, &q2a8::k, &q2a9::k, &q2b1::k, &q2b2::k, &q2b3::k, &q2b4::k};
+
+int run() {
+    int sum = 0;
+    for (const int* k : all) sum = (sum * 7 + *k) & 0xffff;
+    return sum;
+}

@@ -1,0 +1,85 @@
+// Objects of classes that have lambdas, with what they capture, as members and as bases, made and called in constants.
+template <class F>
+struct Holds {
+    F f;
+    int n = 4;
+    constexpr int go(int x) const { return f(x) + n; }
+};
+template <class F>
+Holds(F) -> Holds<F>;
+
+template <class... F>
+struct Over : F... {
+    using F::operator()...;
+    constexpr int operator()(int* p) const { return *p; }
+};
+template <class... F>
+Over(F...) -> Over<F...>;
+
+template <class A, class B>
+struct Two : A, B {
+    using A::operator();
+    using B::operator();
+    constexpr Two(A a, B b) : A(a), B(b) {}
+};
+
+template <class F>
+struct Derived : F {
+    int n;
+    constexpr Derived(F f, int n) : F{f}, n(n) {}
+    constexpr int own(int x) const { return (*this)(x) + n; }
+    constexpr int named(int x) const { return F::operator()(x) - n; }
+};
+
+template <class F>
+struct Ends {
+    F f;
+    constexpr ~Ends() { f(3); }
+};
+template <class F>
+Ends(F) -> Ends<F>;
+
+constexpr int members() {
+    int k = 3;
+    Holds h{[k](int x) { return x * k; }};
+    Holds outer{[h, &k](int x) { return h.go(x) + k; }};
+    k = 7;
+    return h.go(2) * 100 + outer.go(1);
+}
+constexpr int bases() {
+    int k = 3;
+    Over o{[k](int x) { return x + k; }, [&k](auto s) { return k + (int)sizeof(s); }};
+    int z = 9;
+    Over copy = o;
+    k = 5;
+    return o(1) * 1000 + o((char)2) * 100 + copy(&z) * 10 + copy(1.0);
+}
+constexpr int made_by_constructors() {
+    int k = 4;
+    Two t{[k](int x) { return x + k; }, [k](decltype(nullptr)) { return k; }};
+    Derived d([k](int x) { return x * k; }, 2);
+    Derived e = d;
+    e.n = 5;
+    return t(1) * 10000 + t(nullptr) * 1000 + d.own(3) * 10 + e.named(4) + e.operator()(1);
+}
+constexpr int ended() {
+    int sum = 1;
+    {
+        Ends first{[&sum](int k) { sum = sum * 10 + k; }};
+        Ends second{[&sum](int k) { sum = sum * 10 + k + 1; }};
+    }
+    return sum;
+}
+
+constexpr Over kept{[](int x) { return x + 1; }, [](const char* s) { return s[0] - 'a'; }};
+constexpr Holds held{[n = 6, c = 'a'](int x) { return x * n + c; }};
+
+int run() {
+    constexpr int a = members();
+    constexpr int b = bases();
+    constexpr int c = made_by_constructors();
+    constexpr int d = ended();
+    constexpr int e = kept(4) * 10 + kept("d") + held.go(2);
+    static_assert(e == 50 + 3 + 12 + 'a' + 4);
+    return (a + b + c + d + e + held.go(1) + kept(1)) & 0xffff;
+}

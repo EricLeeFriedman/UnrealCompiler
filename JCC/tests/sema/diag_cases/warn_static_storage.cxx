@@ -30,3 +30,6 @@ C* pc = &c;
 constexpr K ck;
 struct Mx { Mx() = default; Mx(const Mx&) = delete; };  // plain-data-ok: the case is of a type with a constructor
 static Mx mx;
+struct Kept { Kept(); constexpr ~Kept() {} };  // plain-data-ok: the case is of a type with a destructor
+[[clang::no_destroy]] D kept;
+Kept quiet_end;

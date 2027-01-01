@@ -530,11 +530,12 @@ struct PackChange {
 };
 UC_ASSERT_PLAIN_DATA(PackChange);
 // The sema warnings that are off from token `tok` on.
-// A body written with no braces, which what comes after it may be indented to look part of (-Wmisleading-indentation).
+// What a ";" that ends nothing stands in (Parser::extra_semis).
 inline constexpr u32 kExtraSemiOutside = 0;
 inline constexpr u32 kExtraSemiClass = 1;
 inline constexpr u32 kExtraSemiStatement = 2;
 
+// A body written with no braces, which what comes after it may be indented to look part of (-Wmisleading-indentation).
 struct BareBody {
     u32 statement;  // the "if", "else", "for" or "while"
     u32 body;       // the body's first token

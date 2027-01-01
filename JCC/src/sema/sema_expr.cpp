@@ -44723,7 +44723,7 @@ static void check_unused_members(Sema* s) {
             QualType element = type;
             while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
             bool shared = false;
-            for (u32 t = x->spec_first; t < d.tok && !shared; ++t) shared = kw_at(s, t) == Kw::extern_ || kw_at(s, t) == Kw::inline_;
+            for (u32 t = x->spec_first; t < d.tok && !shared; ++t) shared = kw_at(s, t) == Kw::extern_ || kw_at(s, t) == Kw::inline_ || kw_at(s, t) == Kw::volatile_;
             if (kw_at(s, x->spec_first) == Kw::extern_) continue;
             if (!(canonical(s, element) & kQualConst) || (!internal && shared)) continue;
         } else {
@@ -49004,6 +49004,25 @@ static void check_old_style_casts(Sema* s) {
     }
 }
 
+// Whether something other than comments is written between the one-character token before `tok` and it: a macro that came to nothing.
+static bool empty_macro_before(const Parser* p, u32 tok) {
+    const PpToken& before = p->toks.data[tok - 1];
+    if (!(before.flags & kPpFileLoc)) return false;
+    u32 from = 0, to = 0;
+    if (!pp_column(p->pp, before.loc, &from) || !pp_column(p->pp, p->toks.data[tok].loc, &to)) return false;
+    const char* at = pp_line_text(p->pp, before.loc).data + from - 1;
+    const char* end = pp_line_text(p->pp, p->toks.data[tok].loc).data + to - 1;
+    if (at >= end || end - at > 4096) return false;
+    for (++at; at < end; ++at) {
+        if (*at == ' ' || *at == '\t' || *at == '\n' || *at == '\r') continue;
+        if (*at != '/' || (at[1] != '/' && at[1] != '*')) return true;
+        const bool line = at[1] == '/';
+        for (at += 2; at < end && !(line ? *at == '\n' : *at == '*' && at[1] == '/');) ++at;
+        at += !line;
+    }
+    return false;
+}
+
 // -Wextra-semi, -Wc++98-compat-extra-semi and -Wextra-semi-stmt: the ";" the parser noted that end nothing, where written.
 static void check_extra_semis(Sema* s) {
     const Parser* p = s->p;
@@ -49024,7 +49043,7 @@ static void check_extra_semis(Sema* s) {
             // (After the "}" of a member function's body, or of anything else.)
             code = tok > 0 && tok_is(s, tok - 1, Tok::RBrace) ? DiagCode::ExtraSemiAfterFunction : DiagCode::ExtraSemiInClass;
             if (!(third & kThirdExtraSemi)) continue;
-        } else if (!(third & kThirdExtraSemiStatement)) {
+        } else if (!(third & kThirdExtraSemiStatement) || empty_macro_before(p, tok)) {
             continue;
         }
         sema_report(s, tok, DiagSeverity::Warning, code);
@@ -49037,6 +49056,41 @@ static bool defaulted_or_deleted(Sema* s, u32 tok) {
         if (tok_is(s, tok, Tok::LParen)) ++depth;
         else if (tok_is(s, tok, Tok::RParen)) depth -= depth != 0;
         else if (depth == 0 && tok_is(s, tok, Tok::Equal)) return kw_at(s, tok + 1) == Kw::default_ || kw_at(s, tok + 1) == Kw::delete_;
+    }
+    return false;
+}
+
+// Whether "no_destroy" is written in the declaration of the variable `decl`.
+static bool names_no_destroy(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    u32 first = x != nullptr ? x->spec_first : p->decls.data[decl].tok;
+    while (first > 1 && !tok_is(s, first - 1, Tok::Semi) && !tok_is(s, first - 1, Tok::LBrace) && !tok_is(s, first - 1, Tok::RBrace)) --first;
+    for (u32 t = first; t < p->toks.count && !tok_is(s, t, Tok::Semi); ++t) {
+        if (p->toks.data[t].kind == Tok::Identifier && str_eq(ident_text(s, p->toks.data[t].ident), str_lit("no_destroy"))) return true;
+    }
+    return false;
+}
+
+// Whether the class of `type`, or of a base or member of it, has a destructor written "constexpr": ending a constant of it runs nothing.
+static bool ends_in_constant(Sema* s, QualType type, u32 depth) {
+    const Parser* p = s->p;
+    Type c = canonical_type(s, type);
+    while (c.kind == TypeKind::Array && c.a != 0 && !is_unresolved(s, c.a)) c = canonical_type(s, c.a);
+    if (depth > 8 || c.kind != TypeKind::Record || c.a == 0 || c.a >= p->decls.count) return false;
+    for (u32 member = p->decls.data[c.a].first_child; member != 0; member = p->decls.data[member].next) {
+        const Decl& m = p->decls.data[member];
+        if (m.kind == DeclKind::Function && m.name == kNameDestructor && has_specifier(s, member, Kw::constexpr_)) return true;
+        if (m.kind != DeclKind::Field) continue;
+        const QualType held = decl_type(s, member, c.d);
+        if (held != 0 && !is_unresolved(s, held) && ends_in_constant(s, held, depth + 1)) return true;
+    }
+    const BaseSpec* bases = nullptr;
+    u32 count = 0, def = 0, env = 0;
+    Why why = Why::None;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        if (ends_in_constant(s, type_record(s, bases[i].decl, bases[i].inst), depth + 1)) return true;
     }
     return false;
 }
@@ -49059,9 +49113,13 @@ static void check_static_storage(Sema* s, u32 decl) {
     const u64 third = s->options.warnings.words[2];
     const bool once = !local && !has_specifier(s, decl, Kw::thread_local_);
     const bool destroyed = needs_destroying(s, type);
+    if (destroyed && (ends_in_constant(s, type, 0) || names_no_destroy(s, decl))) return;
     if (destroyed && (third & kThirdExitTimeDestructors)) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::ExitTimeDestructor);
     if (!once || !(third & kThirdGlobalConstructors)) return;
-    if (destroyed) sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::GlobalDestructor);
+    if (destroyed) {  // (and nothing of its making)
+        sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::GlobalDestructor);
+        return;
+    }
     if (has_specifier(s, decl, Kw::constexpr_) || has_specifier(s, decl, Kw::constinit_)) return;
     Type c = canonical_type(s, type);
     while (c.kind == TypeKind::Array && c.a != 0 && !is_unresolved(s, c.a)) c = canonical_type(s, c.a);

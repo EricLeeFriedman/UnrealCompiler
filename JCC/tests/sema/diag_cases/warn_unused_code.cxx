@@ -25,3 +25,4 @@ struct M { int v; void f() { auto l = [this] {}; } void g(int x) { auto l = [thi
 template<class T> void g10(T t) { auto l = [t] {}; }
 template<int N> void g11(int x) { auto l = [x] {}; }
 void g() { [[maybe_unused]] typedef int T; }
+volatile const int shared_by_all = 1;

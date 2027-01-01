@@ -35700,7 +35700,13 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
             }
             const u32 var = s->p->tok_ref.data[tok];
             if (var == 0 || s->p->decls.data[var].tok != tok || s->p->decls.data[var].kind != DeclKind::Var || (s->p->decls.data[var].flags & kDeclPack)) continue;
-            type_written_operand(&a->typer, s->p->decls.data[var].init, 0);
+            // ("[b = T{a}]": its constructor is chosen as anywhere else.)
+            const u32 init = s->p->decls.data[var].init;
+            if (init != 0 && s->p->nodes.data[init].kind == NodeKind::Construct) {
+                annotate_construction(s, &a->typer, init, a->quiet, scratch);
+            } else {
+                type_written_operand(&a->typer, init, 0);
+            }
         }
         return Str{};
     }
@@ -41882,7 +41888,10 @@ static void check_floating_template_parameter(Sema* s, u32 decl) {
 static void check_global_initializer(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.flags & (kDeclTemplated | kDeclSpecialization)) return;
+    // (An explicit specialization's "(...)" or "{...}" is an initializer like any other: "template <> int N<int>::v("s");".)
+    const bool specialized_object = (d.flags & kDeclSpecialization) && d.kind == DeclKind::Var && d.init != 0 &&
+                                    (p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList);
+    if ((d.flags & kDeclTemplated) || ((d.flags & kDeclSpecialization) && !specialized_object)) return;
     if (d.init == 0) {
         // ("X x;" of a class template: its arguments are deduced here, which reports where there is nothing to deduce them from.)
         if (d.kind != DeclKind::Var || p->lang_c || p->scopes.data[d.scope].kind != ScopeKind::Namespace) return;

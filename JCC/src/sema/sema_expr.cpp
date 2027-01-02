@@ -52073,8 +52073,8 @@ static void check_using_conflict(Sema* s, u32 decl) {
         const Decl& o = p->decls.data[other];
         if (other == decl || o.scope != d.scope || o.scope == named.scope || o.tok == d.tok || (o.flags & (kDeclHidden | kDeclFriend | kDeclTemplated))) continue;
         const bool clash = tag(o.kind) ? tag(named.kind) : object(o.kind) && (object(named.kind) || named.kind == DeclKind::Function);
-        // ("struct S; ... using N::S; struct S {};": clang takes a class after one that is only declared.)
-        if (o.tok > d.tok && tag(named.kind) && tok_is(s, named.tok + 1, Tok::Semi)) continue;
+        // ("using N::S; struct S {};": clang takes a class after one that is only declared, and "struct S;" after any.)
+        if (o.tok > d.tok && tag(named.kind) && (tok_is(s, named.tok + 1, Tok::Semi) || tok_is(s, o.tok + 1, Tok::Semi))) continue;
         // (The same variable again, "extern int x;" or "extern \"C\"".)
         if (clash && !(o.kind == DeclKind::Var && (written_extern(s, o.tok) || written_extern(s, named.tok)))) return sema_report(s, o.tok > d.tok ? o.tok : d.tok, DiagSeverity::Error, DiagCode::UsingConflicts);  // (said at the later of the two)
     }

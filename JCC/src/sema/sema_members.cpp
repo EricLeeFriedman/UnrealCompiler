@@ -253,6 +253,7 @@ u32 class_around(const Parser* p, u32 fn) { return p->scopes.data[p->decls.data[
 // A constructor that may be written "= default": one of no parameters, or that copies or moves an object of its class. (Of its name: of a specialization, which is not told apart.)
 // "S(volatile S&) = default;", "S(const S&&) = default;" and their assignments: what no copy or move is written from.
 static bool defaulted_source_is_wrong(Sema* s, const Type& ref) {
+    if (!s->p->before_cxx20) return false;  // (since then it is deleted)
     const u32 quals = qt_quals(canonical(s, ref.a));
     return (quals & kQualVolatile) != 0 || (ref.kind == TypeKind::RValueRef && (quals & kQualConst) != 0);
 }
@@ -544,9 +545,10 @@ bool functions_clash(Sema* s, u32 a, u32 b) {
     if (is_version_for_target(s, a) || is_version_for_target(s, b)) return false;
     if (is_static_member(s, a) || is_static_member(s, b)) return true;
     const u32 refs = kTypeRefLValue | kTypeRefRValue;
-    // ("void i(); void i() const &;": with a ref-qualifier on one of them only, they clash whatever "const" says.)
-    if (!(ta.flags & refs) != !(tb.flags & refs)) return true;
-    if ((ta.flags ^ tb.flags) & (kTypeConst | kTypeVolatile)) return false;
+    const bool same_quals = ((ta.flags ^ tb.flags) & (kTypeConst | kTypeVolatile)) == 0;
+    // ("void i(); void i() const &;": with a ref-qualifier on one of them only they clash, before C++23 whatever "const" says.)
+    if (!(ta.flags & refs) != !(tb.flags & refs)) return same_quals || !s->p->cxx23;
+    if (!same_quals) return false;
     return (ta.flags & refs) == (tb.flags & refs);
 }
 

@@ -1,0 +1,17 @@
+// A mutable member is copied and assigned as an object that is not const: by a template that takes anything, which is not trivial.
+struct A { char c; template <class W> A(W&&); ~A() = default; }; struct B { char c; template <class W> explicit B(W&); ~B() = default; }; struct C { char c; template <class W> C& operator=(W&&); }; struct D { char c; template <class W> D(const W&); template <class W> D& operator=(const W&); };
+template <class M> struct K { mutable M m; }; template <class M> struct L { M m; }; template <class M> struct P { int a; mutable M m[2]; };
+template <class T> constexpr int ask() { return __is_trivially_copyable(T) + 2 * __is_trivially_constructible(T, const T&) + 4 * __is_trivially_constructible(T, T&) + 8 * __is_trivially_assignable(T&, const T&) + 16 * __is_trivially_assignable(T&, T&&) + 32 * __has_trivial_copy(T) + 64 * __has_trivial_assign(T) + 128 * __is_constructible(T, const T&); }
+int c_1() { return ask<K<A>>(); } int c_2() { return ask<K<B>>(); } int c_3() { return ask<K<C>>(); } int c_4() { return ask<K<D>>(); } int c_5() { return ask<L<A>>(); } int c_6() { return ask<L<B>>(); } int c_7() { return ask<L<C>>(); } int c_8() { return ask<P<B>>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -450,9 +450,9 @@ static u32 facts_assigned_const(Sema* s, Entity cls, u32 facts) {
     return (first & kConstAssignTrivial) ? facts & ~kClassNonTrivialCopyAssign : facts;
 }
 
-// Whether class `cls` declares a template named `name`, a constructor or its operator=, whose first parameter is "U&&" or "X<U>&&": the only
-// ones that take an object about to end better than a copy, "const C&", does.
-static bool template_by_rvalue(Sema* s, Entity cls, u32 name) {
+// Whether class `cls` declares a template named `name`, a constructor or its operator=, whose first parameter is a reference, or with `rvalue`
+// "U&&" or "X<U>&&": the only ones that take an object about to end better than a copy, "const C&", does.
+static bool template_by_reference(Sema* s, Entity cls, u32 name, bool rvalue = false) {
     const Parser* p = s->p;
     u32 def = 0;
     u32 env = 0;
@@ -466,7 +466,7 @@ static bool template_by_rvalue(Sema* s, Entity cls, u32 name) {
         const DeclSyntax* sx = param != 0 ? syntax_or_null(s, param) : nullptr;
         if (sx == nullptr) continue;
         for (u32 t = sx->spec_first; t < sx->decl_end; ++t) {
-            if (tok_is(s, t, Tok::AmpAmp)) return true;
+            if (tok_is(s, t, Tok::AmpAmp) || (!rvalue && tok_is(s, t, Tok::Amp))) return true;
         }
     }
     return false;
@@ -478,7 +478,7 @@ static bool template_by_rvalue(Sema* s, Entity cls, u32 name) {
 // is deleted then, and it is copied.
 static bool template_takes_ending(Sema* s, Entity cls, bool assign, bool of_const, bool no_move, bool as_base) {
     const QualType self = type_record(s, cls.decl, cls.inst);
-    if (!template_by_rvalue(s, cls, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor})) return false;
+    if (!template_by_reference(s, cls, assign ? kNameOperatorTok + static_cast<u32>(Tok::Equal) : u32{kNameConstructor}, true)) return false;
     MoveDeclared declared = {};
     if (!of_const && !no_move && (!move_declared(s, cls.decl, cls.inst, &declared) || !declared.no_move)) return false;
     Expr operands[2] = {};
@@ -496,6 +496,36 @@ static bool template_takes_ending(Sema* s, Entity cls, bool assign, bool of_cons
     u32 env = 0;
     Why why = Why::None;
     return class_pattern(s, cls.decl, cls.inst, &def, &env, &why) && s->p->decls.data[s->p->decls.data[r.decl].parent].parent == def;
+}
+
+// What copying and assigning a mutable member of class `cls`, which is no const object, adds to the facts of what holds it: by a template of the
+// class, "template <class U> M(U&&)" or such an operator=, it is not trivial, and with one that is deleted or private there is none.
+static u32 facts_of_mutable(Sema* s, Entity cls) {
+    const u32 names[2] = {kNameConstructor, kNameOperatorTok + static_cast<u32>(Tok::Equal)};
+    const QualType self = type_record(s, cls.decl, cls.inst);
+    u32 facts = 0;
+    for (u32 k = 0; k < 2; ++k) {
+        if (!template_by_reference(s, cls, names[k])) continue;
+        Expr operands[2] = {};
+        operands[0].type = operands[1].type = self;
+        operands[0].category = operands[1].category = kLvalue;
+        if (k != 0) {
+            // (The assignment it is given is better than a template of "const U&".)
+            AssignmentTold told = AssignmentTold::Nothing;
+            const OverloadResult with = assignment_with_implicit(s, operands, false, &told);
+            if (told == AssignmentTold::All && with.kind == Overload::Chosen && with.implicit != kImplicitNone) continue;
+        }
+        const OverloadResult r =
+            k != 0 ? resolve_operator(s, 0, names[k], operands, 2, false) : resolve_constructor(s, self, &operands[1], 1, false, false);
+        if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0 ||
+            s->p->decls.data[s->p->decls.data[r.decl].parent].kind != DeclKind::FunctionTemplate)
+            continue;
+        const u8 access = s->p->decls.data[r.decl].reserved & kDeclAccessMask;
+        facts |= k != 0 ? kClassNonTrivialCopyAssign : kClassNonTrivialCopy;
+        if (chosen_deleted(s, r.decl) || access == kDeclPrivate || access == kDeclProtected)
+            facts |= k != 0 ? kClassDeletedCopyAssign : kClassDeletedCopy;
+    }
+    return facts;
 }
 
 // The facts `facts` of class `cls` as they are where a const object of it is copied, and one about to end moved, as what holds it does.
@@ -1041,7 +1071,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 }
                 parts_copied |= inner & (kClassNonTrivialCopy | kClassThrowingCopy);
                 // (A mutable member is copied from one that is not const.)
-                if (has_specifier(s, c, Kw::mutable_)) facts |= inner & (kClassNonTrivialCopy | kClassThrowingCopy);
+                if (has_specifier(s, c, Kw::mutable_)) facts |= (inner & (kClassNonTrivialCopy | kClassThrowingCopy)) | facts_of_mutable(s, cls);
                 inner = facts_from_const(s, cls, inner, const_throughout(s, type));
                 // (clang does not ask whether an anonymous struct or union has an assignment of its own: only for its classes'.)
                 if (member.kind == DeclKind::Class && (inner & kClassDeletedCopyAssign) && !anonymous_not_assigned(s, c, inst, depth + 1))

@@ -52999,6 +52999,7 @@ static void check_generic_call(Sema* s, u64 call) {
         s->lambdas_of_call = a.around_count;
         parse_visit_node(s->p, function, n.last, annotate_expression, &a, annotate_branch);
         s->lambdas_of_call = 0;
+        check_call_mistakes(s, &a.typer, function, c.a);
     }
     s->pack_subs.truncate(subs);
 }

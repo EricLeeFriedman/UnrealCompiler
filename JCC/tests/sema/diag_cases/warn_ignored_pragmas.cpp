@@ -14,6 +14,6 @@
 struct S { int a; };
 #pragma clang diagnostic push
 #pragma clang diagnostic ignored "-Wignored-pragmas"
-#pragma pack(pop)
+#pragma pack(9)
 #pragma clang diagnostic pop
-#pragma pack(pop)  // error
+#pragma pack(9)  // error

@@ -15,3 +15,5 @@ template<class T, T...> struct TS {};
 template<class> struct Base {};
 template<class F, class S> struct Parms;
 template<class R, class... A, unsigned... I> struct Parms<R(A...), TS<unsigned, I...>> : Base<A>..., Base<R> {};
+template<class> struct Outer { template<class> struct A; template<class... T> struct A<T...> {}; };
+struct Plain { template<class> struct A; template<class... T> struct A<T...> {}; }; // error

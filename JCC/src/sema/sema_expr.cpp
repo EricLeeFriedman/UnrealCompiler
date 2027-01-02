@@ -48945,6 +48945,29 @@ static void check_qualifiers_are_scopes(Sema* s, u32 end) {
         if (x.kind != Tok::Identifier || p->toks.data[t].reserved != 0 || x.ident >= idents || declared[x.ident] != 1 || !tok_is(s, t + 1, Tok::ColonColon)) continue;
         if (!error_reported_at(s, t)) sema_report(s, t, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
     }
+    // ("void f(int, f);", "void f(b *a, int *b);": a parameter's type is never what only a value declares.)
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.kind != DeclKind::Function || d.tok < checks_begin_tokens(s) || d.tok + 3 >= end) continue;
+        // (The list follows the name, or "operator" and its one token.)
+        const u32 open = kw_at(s, d.tok) == Kw::operator_ && tok_at(s, d.tok + 1).kind != Tok::Identifier && tok_is(s, d.tok + 2, Tok::LParen) ? d.tok + 2 : tok_at(s, d.tok).ident == d.name && tok_is(s, d.tok + 1, Tok::LParen) ? d.tok + 1 : 0;
+        if (open == 0) continue;
+        const u32 close = closing_bracket(s, open, end);
+        bool defaulted = false;  // (what follows "=" is an expression)
+        u32 depth = 0;
+        for (u32 t = open + 1; t < close && close < end; ++t) {
+            const Tok kind = tok_at(s, t).kind;
+            depth += kind == Tok::LParen || kind == Tok::Less || kind == Tok::LSquare || kind == Tok::LBrace ? 1u : 0u;
+            if (depth != 0 && (kind == Tok::RParen || kind == Tok::Greater || kind == Tok::RSquare || kind == Tok::RBrace)) --depth;
+            if (depth == 0) defaulted = kind == Tok::Comma ? false : defaulted || kind == Tok::Equal;
+            if (depth != 0 || defaulted || kind != Tok::Identifier || p->toks.data[t].reserved != 0 || tok_at(s, t).ident >= idents || declared[tok_at(s, t).ident] != 1) continue;
+            const Tok before = tok_at(s, t - 1).kind;
+            const Tok after = tok_at(s, t + 1).kind;
+            if ((before == Tok::LParen || before == Tok::Comma) && (after == Tok::RParen || after == Tok::Comma || after == Tok::Star || after == Tok::Amp || after == Tok::Identifier) && !error_reported_at(s, t)) {
+                sema_report(s, t, DiagSeverity::Error, DiagCode::UnknownTypeName);
+            }
+        }
+    }
 }
 
 static void check_names_declared(Sema* s) {

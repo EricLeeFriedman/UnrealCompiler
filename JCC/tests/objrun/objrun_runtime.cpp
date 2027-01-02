@@ -526,6 +526,7 @@ UC_MS int rt_ungetc(int c, FILE* f) { return ungetc(c, f); }
 UC_MS int rt_fflush(FILE* f) { return fflush(f); }
 UC_MS FILE* rt_fopen(const char* path, const char* mode) { return fopen(path, mode); }
 UC_MS int rt_fclose(FILE* f) { return fclose(f); }
+UC_MS FILE* rt_freopen(const char* path, const char* mode, FILE* f) { return freopen(path, mode, f); }
 UC_MS u64 rt_fread(void* p, u64 size, u64 count, FILE* f) { return fread(p, size, count, f); }
 UC_MS u64 rt_fwrite(const void* p, u64 size, u64 count, FILE* f) { return fwrite(p, size, count, f); }
 UC_MS int rt_fseek(FILE* f, i32 offset, int origin) { return fseek(f, offset, origin); }
@@ -708,6 +709,7 @@ UC_MS int rt_isupper(int c) { return isupper(c); }
 UC_MS int rt_islower(int c) { return islower(c); }
 UC_MS int rt_isxdigit(int c) { return isxdigit(c); }
 UC_MS int rt_isprint(int c) { return isprint(c); }
+UC_MS int rt_isgraph(int c) { return isgraph(c); }
 UC_MS int rt_ispunct(int c) { return ispunct(c); }
 UC_MS int rt_iscntrl(int c) { return iscntrl(c); }
 UC_MS int rt_toupper(int c) { return toupper(c); }
@@ -721,6 +723,7 @@ UC_MS int rt_tolower(int c) { return tolower(c); }
     UC_MS float rt_##name##f(float x, float y) { return name##f(x, y); }
 UC_MATH1(fabs) UC_MATH1(sqrt) UC_MATH1(cbrt) UC_MATH1(sin) UC_MATH1(cos) UC_MATH1(tan) UC_MATH1(asin) UC_MATH1(acos) UC_MATH1(atan)
 UC_MATH1(sinh) UC_MATH1(cosh) UC_MATH1(tanh) UC_MATH1(exp) UC_MATH1(exp2) UC_MATH1(expm1) UC_MATH1(log) UC_MATH1(log2) UC_MATH1(log10)
+UC_MATH1(asinh) UC_MATH1(acosh) UC_MATH1(atanh)
 UC_MATH1(log1p) UC_MATH1(floor) UC_MATH1(ceil) UC_MATH1(trunc) UC_MATH1(round) UC_MATH1(rint) UC_MATH1(nearbyint)
 UC_MATH2(atan2) UC_MATH2(pow) UC_MATH2(fmod) UC_MATH2(copysign) UC_MATH2(hypot) UC_MATH2(fmin) UC_MATH2(fmax) UC_MATH2(remainder)
 UC_MS double rt_ldexp(double x, int e) { return ldexp(x, e); }
@@ -929,7 +932,7 @@ const RtSymbol g_symbols[] = {
     UC_SAME(printf), UC_SAME(fprintf), UC_SAME(sprintf), UC_SAME(snprintf), UC_F("_snprintf", rt_snprintf), UC_SAME(vprintf), UC_SAME(vfprintf),
     UC_SAME(vsprintf), UC_SAME(vsnprintf), UC_F("_vsnprintf", rt_vsnprintf), UC_SAME(sscanf), UC_SAME(puts), UC_SAME(putchar), UC_SAME(fputs),
     UC_SAME(fputc), UC_F("putc", rt_fputc), UC_SAME(getchar), UC_SAME(fgetc), UC_F("getc", rt_fgetc), UC_SAME(fgets), UC_SAME(ungetc), UC_SAME(fflush),
-    UC_SAME(fopen), UC_SAME(fclose), UC_SAME(fread), UC_SAME(fwrite), UC_SAME(fseek), UC_SAME(ftell), UC_SAME(feof), UC_SAME(ferror), UC_SAME(remove),
+    UC_SAME(fopen), UC_SAME(freopen), UC_SAME(fclose), UC_SAME(fread), UC_SAME(fwrite), UC_SAME(fseek), UC_SAME(ftell), UC_SAME(feof), UC_SAME(ferror), UC_SAME(remove),
     UC_SAME(perror),
     {"stdin", &g_stdin, RT_DATA, 8, nullptr}, {"stdout", &g_stdout, RT_DATA, 8, nullptr}, {"stderr", &g_stderr, RT_DATA, 8, nullptr},
     // <stdlib.h>
@@ -943,10 +946,10 @@ const RtSymbol g_symbols[] = {
     UC_SAME(strcpy), UC_SAME(strncpy), UC_SAME(strcat), UC_SAME(strncat), UC_SAME(strcmp), UC_SAME(strncmp), UC_SAME(strchr), UC_SAME(strrchr), UC_SAME(strstr),
     UC_SAME(strdup), UC_F("_strdup", rt_strdup), UC_SAME(strspn), UC_SAME(strcspn), UC_SAME(strpbrk), UC_SAME(strtok), UC_SAME(strerror),
     UC_F("_errno", rt_errno), UC_SAME(isalpha), UC_SAME(isdigit), UC_SAME(isalnum), UC_SAME(isspace), UC_SAME(isupper), UC_SAME(islower),
-    UC_SAME(isxdigit), UC_SAME(isprint), UC_SAME(ispunct), UC_SAME(iscntrl), UC_SAME(toupper), UC_SAME(tolower),
+    UC_SAME(isxdigit), UC_SAME(isprint), UC_SAME(isgraph), UC_SAME(ispunct), UC_SAME(iscntrl), UC_SAME(toupper), UC_SAME(tolower),
     // <math.h>
     UC_SAME_F(fabs), UC_SAME_F(sqrt), UC_SAME_F(cbrt), UC_SAME_F(sin), UC_SAME_F(cos), UC_SAME_F(tan), UC_SAME_F(asin), UC_SAME_F(acos),
-    UC_SAME_F(atan), UC_SAME_F(sinh), UC_SAME_F(cosh), UC_SAME_F(tanh), UC_SAME_F(exp), UC_SAME_F(exp2), UC_SAME_F(expm1), UC_SAME_F(log),
+    UC_SAME_F(atan), UC_SAME_F(asinh), UC_SAME_F(acosh), UC_SAME_F(atanh), UC_SAME_F(sinh), UC_SAME_F(cosh), UC_SAME_F(tanh), UC_SAME_F(exp), UC_SAME_F(exp2), UC_SAME_F(expm1), UC_SAME_F(log),
     UC_SAME_F(log2), UC_SAME_F(log10), UC_SAME_F(log1p), UC_SAME_F(floor), UC_SAME_F(ceil), UC_SAME_F(trunc), UC_SAME_F(round), UC_SAME_F(rint),
     UC_SAME_F(nearbyint), UC_SAME_F(atan2), UC_SAME_F(pow), UC_SAME_F(fmod), UC_SAME_F(copysign), UC_F("_copysign", rt_copysign),
     UC_SAME_F(hypot), UC_F("_hypot", rt_hypot), UC_SAME_F(fmin), UC_SAME_F(fmax), UC_SAME_F(remainder), UC_SAME_F(ldexp), UC_SAME(frexp),

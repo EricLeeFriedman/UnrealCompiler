@@ -15,7 +15,7 @@ static int K6 = 1;
 void g1(int x, S s, P p, int* q) { auto l = [x] {}; } // error
 void g2(int x) { auto l = [&x] {}; } // error
 void g3(S s) { auto l = [s] {}; }
-void g4(P p) { auto l = [p] {}; }
+void g4(P p) { auto l = [p] {}; } // error
 void g5(S s) { auto l = [&s] {}; } // error
 void g6(int x) { auto l = [y = x] {}; }
 void g7(int x) { const int k = 1; auto l = [k, x] { return k + x; }; }

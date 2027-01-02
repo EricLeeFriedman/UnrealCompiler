@@ -983,6 +983,14 @@ static bool said_again_by(DiagCode code, DiagCode other) {
     }
 }
 
+// Whether the error is in a header, found in an instance that a line of the file compiled asks for: told after the file's own errors, as clang
+// does, which instantiates a function template at the end.
+bool told_after_the_file(const Pp* pp, const Parser* p, const SemaDiag& diag) {
+    const u32 first = diag.asked[2] != 0 ? diag.asked[2] : diag.asked[1] != 0 ? diag.asked[1] : diag.asked[0];
+    if (diag.severity != static_cast<u8>(DiagSeverity::Error) || first == 0) return false;
+    return pp_included_at(pp, place_of(p, diag.tok).loc) != 0 && pp_included_at(pp, place_of(p, first).loc) == 0;
+}
+
 // What `s` found, in the order of the code, whichever check found it: the warnings, and with `errors` the errors.
 void write_sema_messages(Writer* w, Sema* s, bool errors) {
     u32* order = push_array<u32>(&s->scratch, s->diags.count);
@@ -992,7 +1000,13 @@ void write_sema_messages(Writer* w, Sema* s, bool errors) {
         if (diag.severity == static_cast<u8>(DiagSeverity::Error) ? !errors : !is_on(s, diag)) continue;
         if (s->error_count != 0 && unused_beside_error(s, diag)) continue;
         u32 at = count++;
-        for (; at != 0 && s->diags.data[order[at - 1]].tok > diag.tok; --at) order[at] = order[at - 1];
+        const bool after = told_after_the_file(w->p->pp, w->p, diag);
+        for (; at != 0; --at) {
+            const SemaDiag& before = s->diags.data[order[at - 1]];
+            const bool before_after = told_after_the_file(w->p->pp, w->p, before);
+            if (before_after == after ? before.tok <= diag.tok : after) break;
+            order[at] = order[at - 1];
+        }
         order[at] = i;
     }
     // (One mistake, one error: of two at one place only one is written, the one that says more.)

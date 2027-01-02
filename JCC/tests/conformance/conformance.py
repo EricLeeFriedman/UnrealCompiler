@@ -2060,6 +2060,7 @@ LIBCXX_NOT_COUNTED = (
 # The same, for what clang refuses at the same line, since the machine's headers are written for a 64-bit
 # long and the data model and ABI here are Windows's: (what the whole path matches, why).
 LIBCXX_NOT_COUNTED_LIKE = (
+    (r"libcxx/selftest/.*/compile-error\..*", "is an error in clang too (XFAIL: *): a test of the test runner"),
     (r"std/numerics/rand/rand\.eng/rand\.eng\.(mers|sub)/(assign|copy|ctor_result_type|ctor_sseq|default|discard|eval|io|result_type|seed_result_type|seed_sseq|values)\.pass\.cpp"
      r"|std/numerics/rand/rand\.adapt/rand\.adapt\.disc/(assign|copy|ctor_result_type|ctor_sseq|default|discard|eval|io|result_type|seed_result_type|seed_sseq|values)\.pass\.cpp"
      r"|std/numerics/rand/rand\.adapt/rand\.adapt\.ibits/(assign|copy|ctor_result_type|ctor_sseq|default|discard|io|seed_result_type|seed_sseq|values)\.pass\.cpp"

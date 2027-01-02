@@ -18969,6 +18969,32 @@ static bool field_byte_offset(Sema* s, QualType record, u32 field, u64* bytes, Q
     return false;
 }
 
+// Goes from an object of type *type, at byte *offset of its variable, to the member of it that `n` names, "m" of "x.m", "x->m" and "x.Base::m": *offset and
+// *type are that one's then. False for what is no field at a place that is told, for a bit-field and for a reference (both may be the base's by then).
+static bool step_to_member(Eval* e, const Node& n, u64* offset, QualType* type) {
+    Sema* s = e->s;
+    const PpToken& name = tok_at(s, n.tok);
+    u32 part = 0;
+    if (const QualType base = named_class(e, n, *type); base != 0 && base_slot_of(s, *type, base, &part, 0, true)) {
+        *offset += part;
+        *type = base;
+    }
+    const Type c = canonical_type(s, *type);
+    if (c.kind != TypeKind::Record || name.kind != Tok::Identifier || name.reserved != 0) return false;
+    u32 field = 0;
+    u32 inst = 0;
+    u64 bytes = 0;
+    QualType held = 0;
+    Why why = Why::None;
+    if (lookup_in_class(s, c.a, c.d, name.ident, &field, &inst, &why, 0) != Found::Yes || s->p->decls.data[field].kind != DeclKind::Field) return false;
+    if (!field_byte_offset(s, canonical(s, *type) & ~kQualMask, field, &bytes, &held, 0) || is_unresolved(s, held)) return false;
+    const TypeKind kind = canonical_type(s, held).kind;
+    if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return false;
+    *offset += bytes;
+    *type = held;
+    return true;
+}
+
 // "Items + 1" or "Items", of an array variable opaque_array_name finds: a pointer to that
 // element, in the variable's block, in *out (of a pointer to the element's type). False if
 // `node` is no such expression.
@@ -19125,25 +19151,7 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
         u64 offset = base.bits;
         QualType at_type = pc.a;
         for (u32 i = member_count; i-- > 0;) {
-            const PpToken& name = tok_at(s, p->nodes.data[members[i]].tok);
-            u32 part = 0;
-            if (const QualType named = named_class(&probe, p->nodes.data[members[i]], at_type); named != 0 && base_slot_of(s, at_type, named, &part, 0, true)) {
-                offset += part;
-                at_type = named;
-            }
-            const Type c = canonical_type(s, at_type);
-            if (c.kind != TypeKind::Record || name.kind != Tok::Identifier || name.reserved != 0) return false;
-            u32 field = 0;
-            u32 member_inst = 0;
-            u64 bytes = 0;
-            QualType field_type = 0;
-            Why why = Why::None;
-            if (lookup_in_class(s, c.a, c.d, name.ident, &field, &member_inst, &why, 0) != Found::Yes || p->decls.data[field].kind != DeclKind::Field) return false;
-            if (!field_byte_offset(s, canonical(s, at_type) & ~kQualMask, field, &bytes, &field_type, 0) || is_unresolved(s, field_type)) return false;
-            const Type fc = canonical_type(s, field_type);
-            if (fc.kind == TypeKind::LValueRef || fc.kind == TypeKind::RValueRef) return false;
-            offset += bytes;
-            at_type = field_type;
+            if (!step_to_member(&probe, p->nodes.data[members[i]], &offset, &at_type)) return false;
         }
         *out = make_value(offset, 64, true);
         out->object = base.object;
@@ -19154,7 +19162,6 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
     // (Or a name in a template the parser could not look up, "&T::_table_.header" of protobuf's
     // TcParser::GetTable<T>(): the one it names in this instance.)
     if (n.kind != NodeKind::Name || (n.ref == 0 && n.extra == 0)) return false;
-    Why why = Why::None;
     u64 offset = 0;
     QualType at_type = 0;
     u32 at = 0;
@@ -19212,24 +19219,7 @@ static bool variable_address(Eval* e, u32 node, Value* out) {
     }
     // Its members named, outermost last: each found in the class of the one before.
     for (u32 i = member_count; i-- > 0;) {
-        const PpToken& name = tok_at(s, p->nodes.data[members[i]].tok);
-        u32 part = 0;
-        if (const QualType base = named_class(e, p->nodes.data[members[i]], at_type); base != 0 && base_slot_of(s, at_type, base, &part, 0, true)) {
-            offset += part;
-            at_type = base;
-        }
-        const Type c = canonical_type(s, at_type);
-        if (c.kind != TypeKind::Record || name.kind != Tok::Identifier || name.reserved != 0) return false;
-        u32 field = 0;
-        u32 member_inst = 0;
-        u64 bytes = 0;
-        QualType field_type = 0;
-        if (lookup_in_class(s, c.a, c.d, name.ident, &field, &member_inst, &why, 0) != Found::Yes || p->decls.data[field].kind != DeclKind::Field) return false;
-        if (!field_byte_offset(s, canonical(s, at_type) & ~kQualMask, field, &bytes, &field_type, 0) || is_unresolved(s, field_type)) return false;
-        const Type fc = canonical_type(s, field_type);
-        if (fc.kind == TypeKind::LValueRef || fc.kind == TypeKind::RValueRef) return false;
-        offset += bytes;
-        at_type = field_type;
+        if (!step_to_member(e, p->nodes.data[members[i]], &offset, &at_type)) return false;
     }
     *out = make_value(offset, 64, true);
     out->object = at;
@@ -19473,26 +19463,7 @@ static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 dept
     }
     if (n.kind != NodeKind::Member || n.first == 0) return false;
     if (n.op == static_cast<u16>(Tok::Arrow) ? !pointed(n.first) : !opaque_place(e, n.first, out, type, depth + 1)) return false;
-    const PpToken& name = tok_at(s, n.tok);
-    u32 part = 0;
-    if (const QualType base = named_class(e, n, *type); base != 0 && base_slot_of(s, *type, base, &part, 0, true)) {
-        out->bits += part;
-        *type = base;
-    }
-    const Type c = canonical_type(s, *type);
-    if (c.kind != TypeKind::Record || name.kind != Tok::Identifier || name.reserved != 0) return false;
-    u32 field = 0;
-    u32 inst = 0;
-    u64 bytes = 0;
-    QualType held = 0;
-    Why why = Why::None;
-    if (lookup_in_class(s, c.a, c.d, name.ident, &field, &inst, &why, 0) != Found::Yes || p->decls.data[field].kind != DeclKind::Field) return false;
-    if (!field_byte_offset(s, canonical(s, *type) & ~kQualMask, field, &bytes, &held, 0) || is_unresolved(s, held)) return false;
-    const TypeKind kind = canonical_type(s, held).kind;
-    if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return false;
-    out->bits += bytes;
-    *type = held;
-    return true;
+    return step_to_member(e, n, &out->bits, type);
 }
 
 // The address of that lvalue; or (`decays`) of the first element of one that is an array, where `node` could not be evaluated.

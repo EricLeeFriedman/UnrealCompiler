@@ -10992,7 +10992,9 @@ static bool one_plain_type(const Sema* s, u32 a, u32 b) {
         if (i >= x->decl_end || j >= y->decl_end) return i >= x->decl_end && j >= y->decl_end;
         const PpToken& m = tok_at(s, i);
         const PpToken& n = tok_at(s, j);
-        if (m.kind != n.kind || (m.kind == Tok::Identifier && (m.ident != n.ident || m.reserved == 0)) || kw_at(s, i) == Kw::auto_ || kw_at(s, i) == Kw::decltype_) return false;
+        if (m.kind != n.kind || (m.kind == Tok::Identifier && (m.ident != n.ident || m.reserved == 0))) return false;
+        // ("auto" and "decltype(auto)" are the same where both say so; "decltype(x)" of a value is not told.)
+        if (kw_at(s, i) == Kw::decltype_ && kw_at(s, i + 2) != Kw::auto_) return false;
         if (m.kind == Tok::Number) return false;
     }
 }

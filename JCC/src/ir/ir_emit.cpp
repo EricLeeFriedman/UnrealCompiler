@@ -425,7 +425,7 @@ struct Module {
     u32 making_variable;           // the variable emit_variable is making, or 0
     u32 instantiating;             // the explicit instantiation whose variables are being made, or 0
     u32 only_if_computed;  // a static member being made though unused: not where its value is a constant
-    // The names of the class templates' static members whose initializers are calls, and of the functions of templates
+    // The names of the class templates' static members and variable templates whose initializers are calls, and of the functions of templates
     // whose bodies name one of these: an inline function nothing calls that names one still instantiates it.
     HashMap<u32, u32> reaching_names;
     Array<IrNamedMember> roots;  // those inline functions
@@ -439,6 +439,7 @@ struct Module {
     Array<u32> global_init_apart;       //   whether it is an entry of its own, as those with a key are, and not run in order with the others
     Array<u32> global_init_priorities;  //   and the priority its variable's "__attribute__((init_priority(n)))" gives, 65535 if none
     Array<u32> global_init_orders;      //   and its variable's declaration, ~0u for a template's instance and the like
+    Array<Str> written_used;             // what is defined and written "__attribute__((used))" or "retain": kept though nothing names it
     Array<Str> attribute_ctors;    // C functions declared "__attribute__((constructor))", which run when the program starts too
     Array<u32> attribute_ctor_priorities;  // ... and the priority each gives, 65535 if none
     Array<Str> attribute_dtors;    // C functions declared "__attribute__((destructor))", which run when it ends
@@ -9191,7 +9192,7 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
         return false;
     }
     u64 len = arena_pos(m->out) - at;
-    if (m->named != nullptr && var_inst != 0 && s->p->scopes.data[s->p->decls.data[pattern].scope].kind == ScopeKind::Class) {
+    if (m->named != nullptr && var_inst != 0) {
         bool listed = false;
         for (u32 i = 0; i < m->named->count && !listed; ++i) listed = m->named->list[i].decl == pattern && m->named->list[i].inst == var_inst;
         if (!listed && m->named->count < kMaxNamedMembers) m->named->list[m->named->count++] = IrNamedMember{pattern, var_inst};
@@ -16452,88 +16453,152 @@ static Str x86_shuffle(Emit* e, X86Shuffle form, const char* type, Str a, Str b,
     return x86_shuffle_line(e, type, a, second, places, lanes);
 }
 
+// The constant that the argument `node` of a built-in function is, a place or an immediate; false if it is none.
+static bool constant_argument(Emit* e, u32 node, u64* out) {
+    Value value = {};
+    Why why = Why::None;
+    if (!scalar_node(e->s, node, e->typer.env, &value, &why)) return false;
+    *out = value.bits;
+    return true;
+}
+
+// __builtin_shufflevector, its places after two vectors in the call of `callee`; or, where that is 0, SSE's shufps (`shufps`) or shufpd, whose places an immediate
+// holds. `v`: the result's type, with no value yet.
+static Val shuffle_builtin(Emit* e, Val v, const u32* args, u32 argc, u32 callee, bool shufps) {
+    const Parser* p = e->s->p;
+    i64 places[64] = {};
+    u32 count = 0;
+    Val a = argc >= 2 ? rvalue(e, args[0]) : Val{};
+    Val b = argc >= 2 ? rvalue(e, args[1]) : Val{};
+    if (e->why != nullptr) return Val{};
+    if (argc < 2 || a.scalar.kind != kVector || b.scalar.kind != kVector || a.scalar.lanes != b.scalar.lanes) return fail(e, "a shuffle of these");
+    if (callee != 0) {
+        u32 third = p->nodes.data[p->nodes.data[p->nodes.data[callee].next].next].next;
+        for (u32 arg = third; arg != 0; arg = p->nodes.data[arg].next) {
+            u64 at = 0;
+            if (p->nodes.data[arg].kind == NodeKind::Pack) {
+                // (Places written as a pack, "__builtin_shufflevector(a, b, args...)": one for each element.)
+                PackUse use = {};
+                if (!body_pack_use(&e->typer, arg, &use)) return fail(e, "a shuffle whose places are not constants");
+                for (u32 k = 0; k < use.count; ++k) {
+                    u32 before = body_pack_begin(&e->typer, use, k);
+                    bool got = count < 64 && constant_argument(e, p->nodes.data[arg].first, &at);
+                    body_pack_end(&e->typer, use, before);
+                    if (!got) return fail(e, "a shuffle whose places are not constants");
+                    places[count++] = static_cast<i64>(static_cast<i32>(static_cast<u32>(at)));
+                }
+                continue;
+            }
+            if (count == 64 || !constant_argument(e, arg, &at)) return fail(e, "a shuffle whose places are not constants");
+            places[count++] = static_cast<i64>(static_cast<i32>(static_cast<u32>(at)));
+        }
+    } else {
+        u64 imm = 0;
+        if (argc != 3 || !constant_argument(e, args[2], &imm)) return fail(e, "a shuffle whose immediate is not a constant");
+        u32 lanes = a.scalar.lanes;
+        if (shufps && (lanes == 4 || lanes == 8)) {
+            // In each 128 bits: two elements of the first vector, then two of the second.
+            for (u32 half = 0; half < lanes; half += 4) {
+                places[count++] = half + (imm & 3);
+                places[count++] = half + ((imm >> 2) & 3);
+                places[count++] = lanes + half + ((imm >> 4) & 3);
+                places[count++] = lanes + half + ((imm >> 6) & 3);
+            }
+        } else if (!shufps && (lanes == 2 || lanes == 4)) {
+            // In each 128 bits: one element of the first vector, then one of the second.
+            for (u32 half = 0; half < lanes; half += 2) {
+                places[count++] = half + ((imm >> half) & 1);
+                places[count++] = lanes + half + ((imm >> (half + 1)) & 1);
+            }
+        } else {
+            return fail(e, "a shuffle of vectors of this size");
+        }
+    }
+    if (count != v.scalar.lanes) return fail(e, "a shuffle whose result is not as wide as its places");
+    ensure_block(e);
+    v.text = temp_name(e);
+    putf(e->out, "  %.*s = shufflevector %s %.*s, %s %.*s, <%u x i32> <", S(v.text), reg_type(a.scalar), S(a.text), reg_type(b.scalar), S(b.text), count);
+    for (u32 i = 0; i < count; ++i) {
+        if (places[i] < 0) {
+            putf(e->out, "%si32 poison", i != 0 ? ", " : "");
+        } else {
+            putf(e->out, "%si32 %lld", i != 0 ? ", " : "", static_cast<long long>(places[i]));
+        }
+    }
+    put(e->out, str_lit(">\n"));
+    return v;
+}
+
+// The low 32 bits of each 64-bit half, multiplied to 64 bits (as unsigned, or signed for
+// pmuldq): as clang writes it, in the halves, and given back as the first argument's type.
+// (`wider`: of 256 bits. `v`: the result's type, with no value yet.)
+static Val multiplied_low_halves(Emit* e, Val v, const u32* args, bool is_signed, bool wider) {
+    const char* halved = wider ? "<4 x i64>" : "<2 x i64>";
+    const char* by32 = wider ? "<i64 32, i64 32, i64 32, i64 32>" : "<i64 32, i64 32>";
+    const char* low = wider ? "<i64 4294967295, i64 4294967295, i64 4294967295, i64 4294967295>" : "<i64 4294967295, i64 4294967295>";
+    Val a = rvalue(e, args[0]);
+    Val b = rvalue(e, args[1]);
+    if (e->why != nullptr) return Val{};
+    if (a.scalar.kind != kVector || b.scalar.kind != kVector) return fail(e, "an argument of this type to one of the compiler's own functions");
+    ensure_block(e);
+    Str halves[2] = {};
+    for (u32 i = 0; i < 2; ++i) {
+        const Val& arg = i == 0 ? a : b;
+        Str wide = temp_name(e);
+        halves[i] = temp_name(e);
+        putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(wide), reg_type(arg.scalar), S(arg.text), halved);
+        if (is_signed) {
+            Str up = temp_name(e);
+            putf(e->out, "  %.*s = shl %s %.*s, %s\n", S(up), halved, S(wide), by32);
+            putf(e->out, "  %.*s = ashr %s %.*s, %s\n", S(halves[i]), halved, S(up), by32);
+        } else {
+            putf(e->out, "  %.*s = and %s %.*s, %s\n", S(halves[i]), halved, S(wide), low);
+        }
+    }
+    Str product = temp_name(e);
+    putf(e->out, "  %.*s = mul %s %.*s, %.*s\n", S(product), halved, S(halves[0]), S(halves[1]));
+    v.scalar = a.scalar;
+    v.text = temp_name(e);
+    putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(v.text), halved, S(product), reg_type(a.scalar));
+    return v;
+}
+
+// The vector argument `vector` of a built-in function in *a, the type of its elements, and which of its lanes the constant `place` names, counted around them.
+// False where that fails, with e->why.
+static bool vector_and_lane(Emit* e, u32 vector, u32 place, Val* a, QualType* element, u64* lane) {
+    Sema* s = e->s;
+    if (!constant_argument(e, place, lane)) {
+        fail(e, "a lane that is not a constant");
+        return false;
+    }
+    *a = rvalue(e, vector);
+    if (e->why != nullptr) return false;
+    const Type vc = canonical_type(s, canonical(s, body_expr(&e->typer, vector).type));
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (a->scalar.kind != kVector || vc.kind != TypeKind::Vector || !sema_size_align(s, vc.a, &size, &align, &why) || size == 0) {
+        fail(e, "an argument of this type to one of the compiler's own functions");
+        return false;
+    }
+    const u64 lanes = vc.b / size;
+    *lane = lanes != 0 ? *lane % lanes : 0;
+    *element = vc.a;
+    return true;
+}
+
 Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, u32 callee, bool* handled) {
     Sema* s = e->s;
-    const Parser* p = s->p;
     *handled = true;
     Val v = {};
     v.type = type;
     v.scalar = scalar_of(s, type);
     Scalar sc = v.scalar;
     const char* ty = reg_type(sc);
-    auto immediate = [&](u32 node, u64* out) -> bool {
-        Value value = {};
-        Why why = Why::None;
-        if (!scalar_node(s, node, e->typer.env, &value, &why)) return false;
-        *out = value.bits;
-        return true;
-    };
     bool shufps = str_eq(name, str_lit("__builtin_ia32_shufps")) || str_eq(name, str_lit("__builtin_ia32_shufps256"));
     bool shufpd = str_eq(name, str_lit("__builtin_ia32_shufpd")) || str_eq(name, str_lit("__builtin_ia32_shufpd256"));
     bool general = str_eq(name, str_lit("__builtin_shufflevector"));
-    if (shufps || shufpd || general) {
-        i64 places[64] = {};
-        u32 count = 0;
-        Val a = argc >= 2 ? rvalue(e, args[0]) : Val{};
-        Val b = argc >= 2 ? rvalue(e, args[1]) : Val{};
-        if (e->why != nullptr) return Val{};
-        if (argc < 2 || a.scalar.kind != kVector || b.scalar.kind != kVector || a.scalar.lanes != b.scalar.lanes) return fail(e, "a shuffle of these");
-        if (general) {
-            u32 third = p->nodes.data[p->nodes.data[p->nodes.data[callee].next].next].next;
-            for (u32 arg = third; arg != 0; arg = p->nodes.data[arg].next) {
-                u64 at = 0;
-                if (p->nodes.data[arg].kind == NodeKind::Pack) {
-                    // (Places written as a pack, "__builtin_shufflevector(a, b, args...)": one for each element.)
-                    PackUse use = {};
-                    if (!body_pack_use(&e->typer, arg, &use)) return fail(e, "a shuffle whose places are not constants");
-                    for (u32 k = 0; k < use.count; ++k) {
-                        u32 before = body_pack_begin(&e->typer, use, k);
-                        bool got = count < 64 && immediate(p->nodes.data[arg].first, &at);
-                        body_pack_end(&e->typer, use, before);
-                        if (!got) return fail(e, "a shuffle whose places are not constants");
-                        places[count++] = static_cast<i64>(static_cast<i32>(static_cast<u32>(at)));
-                    }
-                    continue;
-                }
-                if (count == 64 || !immediate(arg, &at)) return fail(e, "a shuffle whose places are not constants");
-                places[count++] = static_cast<i64>(static_cast<i32>(static_cast<u32>(at)));
-            }
-        } else {
-            u64 imm = 0;
-            if (argc != 3 || !immediate(args[2], &imm)) return fail(e, "a shuffle whose immediate is not a constant");
-            u32 lanes = a.scalar.lanes;
-            if (shufps && (lanes == 4 || lanes == 8)) {
-                // In each 128 bits: two elements of the first vector, then two of the second.
-                for (u32 half = 0; half < lanes; half += 4) {
-                    places[count++] = half + (imm & 3);
-                    places[count++] = half + ((imm >> 2) & 3);
-                    places[count++] = lanes + half + ((imm >> 4) & 3);
-                    places[count++] = lanes + half + ((imm >> 6) & 3);
-                }
-            } else if (shufpd && (lanes == 2 || lanes == 4)) {
-                // In each 128 bits: one element of the first vector, then one of the second.
-                for (u32 half = 0; half < lanes; half += 2) {
-                    places[count++] = half + ((imm >> half) & 1);
-                    places[count++] = lanes + half + ((imm >> (half + 1)) & 1);
-                }
-            } else {
-                return fail(e, "a shuffle of vectors of this size");
-            }
-        }
-        if (count != sc.lanes) return fail(e, "a shuffle whose result is not as wide as its places");
-        ensure_block(e);
-        v.text = temp_name(e);
-        putf(e->out, "  %.*s = shufflevector %s %.*s, %s %.*s, <%u x i32> <", S(v.text), reg_type(a.scalar), S(a.text), reg_type(b.scalar), S(b.text), count);
-        for (u32 i = 0; i < count; ++i) {
-            if (places[i] < 0) {
-                putf(e->out, "%si32 poison", i != 0 ? ", " : "");
-            } else {
-                putf(e->out, "%si32 %lld", i != 0 ? ", " : "", static_cast<long long>(places[i]));
-            }
-        }
-        put(e->out, str_lit(">\n"));
-        return v;
-    }
+    if (shufps || shufpd || general) return shuffle_builtin(e, v, args, argc, general ? callee : 0, shufps);
     if (name.len > 20 && std::memcmp(name.data, "__builtin_ia32_sqrtp", 20) == 0 && argc == 1 && sc.lane_float) {
         Val a = rvalue(e, args[0]);
         if (e->why != nullptr) return Val{};
@@ -16645,7 +16710,7 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         }
         if (shuffle != nullptr && (argc == 2 || argc == 3)) {
             u64 imm = 0;
-            if (!immediate(args[argc - 1], &imm)) return fail(e, "a shuffle whose immediate is not a constant");
+            if (!constant_argument(e, args[argc - 1], &imm)) return fail(e, "a shuffle whose immediate is not a constant");
             Val a = rvalue(e, args[0]);
             Val b = argc == 3 ? rvalue(e, args[1]) : Val{};
             if (e->why != nullptr) return Val{};
@@ -16676,7 +16741,7 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
             // (By the predicate's low four bits: the upper sixteen differ only in which signal.)
             static const char* const predicates[16] = {"oeq", "olt", "ole", "uno", "une", "uge", "ugt", "ord", "ueq", "ult", "ule", "false", "one", "oge", "ogt", "true"};
             u64 imm = 0;
-            if (!immediate(args[2], &imm) || imm > 31) return fail(e, "a comparison whose predicate is not a constant below 32");
+            if (!constant_argument(e, args[2], &imm) || imm > 31) return fail(e, "a comparison whose predicate is not a constant below 32");
             Val a = rvalue(e, args[0]);
             Val b = rvalue(e, args[1]);
             if (e->why != nullptr) return Val{};
@@ -16796,38 +16861,8 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         return v;
     }
     if (ia32 && (str_eq(rest, str_lit("pmuludq128")) || str_eq(rest, str_lit("pmuldq128")) || str_eq(rest, str_lit("pmuludq256")) || str_eq(rest, str_lit("pmuldq256"))) && argc == 2) {
-        // The low 32 bits of each 64-bit half, multiplied to 64 bits (as unsigned, or signed for
-        // pmuldq): as clang writes it, in the halves, and given back as the first argument's type.
-        bool is_signed = str_eq(rest, str_lit("pmuldq128")) || str_eq(rest, str_lit("pmuldq256"));
-        bool wider = rest.data[rest.len - 3] == '2';
-        const char* halved = wider ? "<4 x i64>" : "<2 x i64>";
-        const char* by32 = wider ? "<i64 32, i64 32, i64 32, i64 32>" : "<i64 32, i64 32>";
-        const char* low = wider ? "<i64 4294967295, i64 4294967295, i64 4294967295, i64 4294967295>" : "<i64 4294967295, i64 4294967295>";
-        Val a = rvalue(e, args[0]);
-        Val b = rvalue(e, args[1]);
-        if (e->why != nullptr) return Val{};
-        if (a.scalar.kind != kVector || b.scalar.kind != kVector) return fail(e, "an argument of this type to one of the compiler's own functions");
-        ensure_block(e);
-        Str halves[2] = {};
-        for (u32 i = 0; i < 2; ++i) {
-            const Val& arg = i == 0 ? a : b;
-            Str wide = temp_name(e);
-            halves[i] = temp_name(e);
-            putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(wide), reg_type(arg.scalar), S(arg.text), halved);
-            if (is_signed) {
-                Str up = temp_name(e);
-                putf(e->out, "  %.*s = shl %s %.*s, %s\n", S(up), halved, S(wide), by32);
-                putf(e->out, "  %.*s = ashr %s %.*s, %s\n", S(halves[i]), halved, S(up), by32);
-            } else {
-                putf(e->out, "  %.*s = and %s %.*s, %s\n", S(halves[i]), halved, S(wide), low);
-            }
-        }
-        Str product = temp_name(e);
-        putf(e->out, "  %.*s = mul %s %.*s, %.*s\n", S(product), halved, S(halves[0]), S(halves[1]));
-        v.scalar = a.scalar;
-        v.text = temp_name(e);
-        putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(v.text), halved, S(product), reg_type(a.scalar));
-        return v;
+        const bool is_signed = str_eq(rest, str_lit("pmuldq128")) || str_eq(rest, str_lit("pmuldq256"));
+        return multiplied_low_halves(e, v, args, is_signed, rest.data[rest.len - 3] == '2');
     }
     if (ia32 && str_eq(rest, str_lit("vcvtph2ps256")) && argc == 1) {
         // Eight half-precision numbers widened to floats.
@@ -16858,45 +16893,27 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
     }
     if (ia32 && rest.len > 8 && std::memcmp(rest.data, "vec_ext_", 8) == 0 && argc == 2) {
         // One of the vector's lanes.
+        Val a = {};
+        QualType element = 0;
         u64 lane = 0;
-        if (!immediate(args[1], &lane)) return fail(e, "a lane that is not a constant");
-        Val a = rvalue(e, args[0]);
-        if (e->why != nullptr) return Val{};
-        QualType vector_type = canonical(s, body_expr(&e->typer, args[0]).type);
-        const Type vc = canonical_type(s, vector_type);
-        u64 element_size = 0;
-        u32 element_align = 0;
-        Why size_why = Why::None;
-        if (a.scalar.kind != kVector || vc.kind != TypeKind::Vector || !sema_size_align(s, vc.a, &element_size, &element_align, &size_why) || element_size == 0) {
-            return fail(e, "an argument of this type to one of the compiler's own functions");
-        }
-        u64 lanes = vc.b / element_size;
+        if (!vector_and_lane(e, args[0], args[1], &a, &element, &lane)) return Val{};
         ensure_block(e);
         v.text = temp_name(e);
-        putf(e->out, "  %.*s = extractelement %s %.*s, i64 %llu\n", S(v.text), reg_type(a.scalar), S(a.text), static_cast<unsigned long long>(lanes != 0 ? lane % lanes : 0));
+        putf(e->out, "  %.*s = extractelement %s %.*s, i64 %llu\n", S(v.text), reg_type(a.scalar), S(a.text), static_cast<unsigned long long>(lane));
         return v;
     }
     if (ia32 && rest.len > 8 && std::memcmp(rest.data, "vec_set_", 8) == 0 && argc == 3) {
         // The vector with one lane replaced (_mm_insert_epi8/16/32/64), the value made the lane's type.
+        Val a = {};
+        QualType element = 0;
         u64 lane = 0;
-        if (!immediate(args[2], &lane)) return fail(e, "a lane that is not a constant");
-        Val a = rvalue(e, args[0]);
+        if (!vector_and_lane(e, args[0], args[2], &a, &element, &lane)) return Val{};
+        Val x = convert(e, rvalue(e, args[1]), element, false);
         if (e->why != nullptr) return Val{};
-        QualType vector_type = canonical(s, body_expr(&e->typer, args[0]).type);
-        const Type vc = canonical_type(s, vector_type);
-        u64 element_size = 0;
-        u32 element_align = 0;
-        Why size_why = Why::None;
-        if (a.scalar.kind != kVector || vc.kind != TypeKind::Vector || !sema_size_align(s, vc.a, &element_size, &element_align, &size_why) || element_size == 0) {
-            return fail(e, "an argument of this type to one of the compiler's own functions");
-        }
-        Val x = convert(e, rvalue(e, args[1]), vc.a, false);
-        if (e->why != nullptr) return Val{};
-        u64 lanes = vc.b / element_size;
         ensure_block(e);
         v.text = temp_name(e);
         putf(e->out, "  %.*s = insertelement %s %.*s, %s %.*s, i64 %llu\n", S(v.text), reg_type(a.scalar), S(a.text), reg_type(x.scalar), S(x.text),
-             static_cast<unsigned long long>(lanes != 0 ? lane % lanes : 0));
+             static_cast<unsigned long long>(lane));
         return v;
     }
     // The rest are LLVM's intrinsics for the instruction, called with the arguments as they
@@ -17159,6 +17176,21 @@ struct AtomicCell {
 };
 UC_ASSERT_PLAIN_DATA(AtomicCell);
 
+// The alignment written for the variable or member whose address `node` takes, "&p" or "&s.p"; 0 for anything else.
+static u32 address_declared_align(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    if (node == 0 || n.kind != NodeKind::Unary || static_cast<Tok>(n.op) != Tok::Amp || n.first == 0) return 0;
+    const Node& of = p->nodes.data[n.first];
+    u32 decl = 0;
+    u32 inst = 0;
+    if (of.kind == NodeKind::Name && of.ref != 0 && of.ref < p->decls.count && p->decls.data[of.ref].kind == DeclKind::Var) return sema_decl_align(s, of.ref, e->typer.body_inst);
+    if (of.kind == NodeKind::Member && body_member(&e->typer, n.first, &decl, &inst) && decl != 0) return sema_decl_align(s, decl, inst);
+    return 0;
+}
+
 // That of what the pointer `node` points to. (`whole_object`: of any type, which is only read, written or exchanged.)
 static bool atomic_cell(Emit* e, u32 node, bool whole_object, AtomicCell* out) {
     Sema* s = e->s;
@@ -17179,6 +17211,8 @@ static bool atomic_cell(Emit* e, u32 node, bool whole_object, AtomicCell* out) {
     u32 align = 0;
     Why why = Why::None;
     if (!whole_object || !sema_size_align(s, cell.held, &size, &align, &why)) return false;
+    // (Or what is pointed to is declared aligned so, "alignas(8) Pair p; __atomic_load(&p, ...)".)
+    if (align < size) align = max_of(align, address_declared_align(e, node));
     // (Of another size, or aligned less, clang calls a library Windows does not have.)
     if ((size != 1 && size != 2 && size != 4 && size != 8 && size != 16) || align < size) return false;
     cell.align = align;
@@ -39070,12 +39104,25 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
     m->global_init_orders.push(~0u);
 }
 
+static bool written_used_or_retained(Sema* s, u32 decl) {
+    return (sema_writes_gnu_attribute(s, str_lit("used")) && gnu_attribute(s, decl, str_lit("used"))) ||
+           (sema_writes_gnu_attribute(s, str_lit("retain")) && gnu_attribute(s, decl, str_lit("retain")));
+}
+
+// Notes `name`, a definition's, among what is kept though nothing names it.
+static void keep_name(Module* m, Str name) {
+    const u64 at = arena_pos(m->scratch);
+    putf(m->scratch, "@\"%.*s\"", S(name));
+    m->written_used.push(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
+}
+
 // The section #pragma data_seg, bss_seg or const_seg puts the variable in, written into its definition among what was written
 // from `from` on, where it names none itself.
 static void put_segment(Module* m, u32 var, u64 from) {
     Sema* s = m->s;
     const Parser* p = s->p;
-    if (p->segment_pragmas.count == 0 && !sema_writes_gnu_attribute(s, str_lit("allocate"))) return;
+    const bool kept = written_used_or_retained(s, var);
+    if (!kept && p->segment_pragmas.count == 0 && !sema_writes_gnu_attribute(s, str_lit("allocate"))) return;
     const Decl& d = p->decls.data[var];
     Str written = Str{reinterpret_cast<const char*>(m->out->base) + from, arena_pos(m->out) - from};
     // (The definition is the line "@name = ... global|constant ..." of the variable's own name, which is the last such of its name.)
@@ -39104,6 +39151,13 @@ static void put_segment(Module* m, u32 var, u64 from) {
         at = stop + 1;
     }
     if (!found) return;
+    if (kept) {
+        u64 name_end = line + 1;
+        const bool quoted_name = written.data[name_end] == '"';
+        for (++name_end; name_end < end && written.data[name_end] != (quoted_name ? '"' : ' '); ++name_end) {
+        }
+        keep_name(m, Str{written.data + line + (quoted_name ? 2 : 1), name_end - line - (quoted_name ? 2 : 1)});
+    }
     for (u64 k = line; k + 9 < end; ++k) {
         if (std::memcmp(written.data + k, ", section ", 10) == 0) return;
     }
@@ -39119,11 +39173,11 @@ static void put_segment(Module* m, u32 var, u64 from) {
         }
     }
     const u64 tail = written.len - at;
-    char* kept = push_array<char>(m->scratch, tail);
-    std::memcpy(kept, written.data + at, tail);
+    char* after = push_array<char>(m->scratch, tail);
+    std::memcpy(after, written.data + at, tail);
     arena_reset_to(m->out, from + at);
     putf(m->out, ", section %.*s", S(quoted));
-    put(m->out, Str{kept, tail});
+    put(m->out, Str{after, tail});
 }
 
 void emit_variable(Module* m, u32 var) {
@@ -46828,6 +46882,7 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
             const u32 told = static_cast<u32>(s->diags.count);
             m->emitting = index + 1;
             const bool emitted = emit_function(m, decl, inst, name, &why);
+            if (emitted && written_used_or_retained(s, decl)) keep_name(m, name);
             m->emitting = around;
             if (s->diags.count != told) say_what_used(m, index, told);
             if (emitted) {
@@ -47211,8 +47266,9 @@ static void emit_static_member(Module* m, u32 decl) {
     // not, which may have no value written.)
     const bool given = d.init != 0 || has_specifier(s, decl, Kw::inline_);
     if (given && owner != 0 && !(p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) && !(d.flags & kDeclTemplated) &&
-        !decl_is_dependent(s, owner) && (class_is_exported(s, owner) || sema_declspec_own(s, decl, str_lit("dllexport"))) &&
-        !class_has_declspec(s, owner, str_lit("dllimport")) && !in_unnamed_namespace(s, decl)) {
+        !decl_is_dependent(s, owner) &&
+        (written_used_or_retained(s, decl) || ((class_is_exported(s, owner) || sema_declspec_own(s, decl, str_lit("dllexport"))) &&
+                                               !class_has_declspec(s, owner, str_lit("dllimport")) && !in_unnamed_namespace(s, decl)))) {
         emit_variable(m, decl);
         return;
     }
@@ -47288,9 +47344,11 @@ static void note_reaching_member(Module* m, ReachingNames* quick, u32 var) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
     if (d.init == 0 || d.name == 0 || p->nodes.data[d.init].kind != NodeKind::Call) return;
-    const u32 owner = p->scopes.data[d.scope].owner;
-    if (owner == 0 || !in_a_template(p, owner)) return;
-    if (has_specifier(s, var, Kw::constexpr_) || (d.parent == owner && !has_specifier(s, var, Kw::inline_))) return;
+    // (Or a variable template.)
+    const bool member = p->scopes.data[d.scope].kind == ScopeKind::Class;
+    const u32 owner = member ? p->scopes.data[d.scope].owner : 0;
+    if ((d.flags & kDeclTemplated) == 0 && (owner == 0 || !in_a_template(p, owner))) return;
+    if (has_specifier(s, var, Kw::constexpr_) || (member && d.parent == owner && !has_specifier(s, var, Kw::inline_))) return;
     add_reaching_name(m, quick, d.name);
 }
 
@@ -47392,6 +47450,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->global_init_apart.init(scratch, 16);
     m->global_init_priorities.init(scratch, 16);
     m->global_init_orders.init(scratch, 16);
+    m->written_used.init(scratch, 4);
     m->attribute_ctors.init(scratch, 4);
     m->attribute_ctor_priorities.init(scratch, 4);
     m->attribute_dtors.init(scratch, 4);
@@ -47433,7 +47492,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             continue;
         }
         if (d.kind != DeclKind::Var || (where != ScopeKind::Namespace && where != ScopeKind::Class)) continue;
-        if (where == ScopeKind::Class && reaching) note_reaching_member(m, quick, decl);
+        if (reaching) note_reaching_member(m, quick, decl);
         // (A partial specialization of a member template, "template <class A> int C<int>::w<A*> = 1;", is made where it is used.)
         if (where == ScopeKind::Class && (d.flags & kDeclSpecialization) && has_template_parameters(p, decl)) continue;
         // An explicit specialization of a variable template is a variable like any other, used here
@@ -47580,7 +47639,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             emit_one(m, decl, 0, stats);
             continue;
         }
-        if (linkage[0] != 'd' && linkage[0] != 'w') {
+        // (Or one written "used", which is kept though nothing here calls it.)
+        if (linkage[0] != 'd' && linkage[0] != 'w' && !written_used_or_retained(s, decl)) {
             if (m->reaching_names.count != 0 && body_writes_one(m, quick, decl)) m->roots.push(IrNamedMember{decl, spec_inst});
             continue;
         }
@@ -47883,11 +47943,12 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     }
     u32 kept_keys = 0;
     for (u32 i = 0; i < m->global_inits; ++i) kept_keys += m->global_init_keys.data[i].len != 0;
-    if (kept_keys + thread_keyed != 0 || thread_shared) {
+    if (kept_keys + thread_keyed + m->written_used.count != 0 || thread_shared) {
         // What the linker keeps though nothing names it (/OPT:REF drops the rest): an inline or
         // selectany variable, with which its initialization would go, and the entries of ".CRT$XDU".
-        putf(out, "@llvm.used = appending global [%u x ptr] [", kept_keys + thread_keyed + (thread_shared ? 1 : 0));
+        putf(out, "@llvm.used = appending global [%u x ptr] [", kept_keys + thread_keyed + (thread_shared ? 1 : 0) + m->written_used.count);
         u32 written = 0;
+        for (u32 i = 0; i < m->written_used.count; ++i) putf(out, "%sptr %.*s", written++ != 0 ? ", " : "", S(m->written_used.data[i]));
         for (u32 i = 0; i < m->global_inits; ++i) {
             if (m->global_init_keys.data[i].len != 0) putf(out, "%sptr @\"%.*s\"", written++ != 0 ? ", " : "", S(m->global_init_keys.data[i]));
         }

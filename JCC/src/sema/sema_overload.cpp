@@ -4459,8 +4459,9 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
     }
     const u32 pointers_before = s->numbers_to_pointers;
     const u32 cut_before = s->copied_cut;
+    const u32 values_before = s->value_cuts;
     Conv c = convert(s, arg, to, true, false, 0);
-    if (c.user_fn != 0 || c.from_closure || s->copied_cut != cut_before) return c;  // (what tells it from another is more than is kept)
+    if (c.user_fn != 0 || c.from_closure || s->copied_cut != cut_before || s->value_cuts != values_before) return c;  // (what tells it from another is more than is kept)
     u64 bits = static_cast<u64>(c.rank) | (u64{c.ref_quals} << 8) | (u64{c.depth} << 16) | (u64{c.perfect} << 24) | (u64{c.is_ref} << 25) |
                (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30) |
                (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 43) | (u64{c.promotes_to_underlying} << 40) | (u64{c.deleted_copy} << 41) | (u64{c.user_several} << 42) | (u64{c.ref_made} << 60) |

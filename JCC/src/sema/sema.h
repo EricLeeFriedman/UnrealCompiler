@@ -1389,6 +1389,8 @@ struct Sema {
     bool clause_untold;                 // the last deduce_call answered "not told" because of the template's constraints
     u32 models_cut;                     // how many times a concept was asked about inside its own
                                         // question, and whatever asked was left out for it
+    u32 value_cuts;                     // and how many of those were about a variable, inside its own initializer: a declaration's
+                                        // type that failed for it is asked again, which a concept's is not
     u32 comparison_depth;               // how many defaulted comparisons are being asked about, each by the one before (comparison_deleted)
     u64 eval_stack;                     // where the stack was when the outermost constexpr call being run
     bool eval_cut;                      // that call's calls went too deep: every further one in it fails at once

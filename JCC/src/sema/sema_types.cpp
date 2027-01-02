@@ -1736,6 +1736,7 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::LeaveOutsideTry: return "\"__leave\" outside a \"__try\" block";
         case DiagCode::AllocationInNamespace: return "'operator new' and 'operator delete' cannot be declared inside a namespace";
         case DiagCode::AllocationStatic: return "'operator new' and 'operator delete' cannot be declared static at file scope";
+        case DiagCode::DesignatorMismatch: return "'.name' initializes a member of a class and '[n]' an element of an array, and this is the other or neither";
         case DiagCode::MemberExtern: return "a member cannot be declared 'extern'";
         case DiagCode::TagDefinedInResult: return "a type cannot be defined in the result type of a function";
         case DiagCode::RegisterInCxx17: return "ISO C++17 does not allow 'register' storage class specifier";

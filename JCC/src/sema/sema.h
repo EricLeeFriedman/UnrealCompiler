@@ -1010,7 +1010,7 @@ enum class DiagCode : u16 {
     RegisterInCxx17,
     AllocationInNamespace,
     AllocationStatic,
-    TagDefinedInResult, MemberExtern,
+    TagDefinedInResult, MemberExtern, DesignatorMismatch,
     ExceptionSpecInCxx17,
     TypeDefinedInAlias,
     NewAutoList,

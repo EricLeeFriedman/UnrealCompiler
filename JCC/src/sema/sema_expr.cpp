@@ -21397,6 +21397,15 @@ static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 
             return;
         }
     }
+    // ("int a[5] = {.x = 1};", "S s = {[0] = 1};", "int n = {[0] = 1};": a member is named of a class, and an element of an
+    // array.)
+    if (kind == NodeKind::Designator && !s->p->lang_c) {
+        const bool element = tok_at(s, p->nodes.data[first].tok).kind == Tok::LSquare;
+        const bool scalar = c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum;
+        if ((c.kind == TypeKind::Array && !element) || (c.kind == TypeKind::Record && element) || (scalar && element)) {
+            return sema_report(s, p->nodes.data[first].tok, DiagSeverity::Error, DiagCode::DesignatorMismatch);
+        }
+    }
     // ("T x{.a = 1};" of what is no aggregate.)
     if (kind == NodeKind::Designator && tok_at(s, p->nodes.data[first].tok).kind == Tok::Identifier) {
         const bool scalar = c.kind == TypeKind::Builtin || c.kind == TypeKind::Pointer || c.kind == TypeKind::Enum;

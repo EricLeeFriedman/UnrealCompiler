@@ -48045,6 +48045,13 @@ static void check_types_accessible(Sema* s, u32 decl) {
                 at = closing_bracket(s, at, ranges[r][1]);
                 continue;
             }
+            // (A class defined in a body has its own access, as a friend may give it: "class A::C { A::B::i j; };".)
+            if (r == 2 && (kw_at(s, at) == Kw::class_ || kw_at(s, at) == Kw::struct_ || kw_at(s, at) == Kw::union_)) {
+                u32 open = at + 1;
+                while (open < ranges[r][1] && !tok_is(s, open, Tok::LBrace) && !tok_is(s, open, Tok::Semi) && !tok_is(s, open, Tok::RParen) && !tok_is(s, open, Tok::Equal)) ++open;
+                if (open < ranges[r][1] && tok_is(s, open, Tok::LBrace)) at = closing_bracket(s, open, ranges[r][1]);
+                continue;
+            }
             if (p->toks.data[at].kind == Tok::Identifier && kw_at(s, at) == Kw::decltype_) check_decltype_access(s, decl, at);
             const u32 ref = p->tok_ref.data[at];
             if (ref == 0 || at < 2) continue;

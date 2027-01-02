@@ -25,3 +25,9 @@ void fr() { new X::c; }
 void X::mem() { auto l = [] { new X::c; }; }
 int X::s = sizeof(X::c);
 struct D : X { void f() { new D::p; } };
+// (A class defined in a body has its own access.)
+void locals() {
+    class A { class B; class C; };
+    class A::B { friend class C; typedef int i; };
+    class A::C { A::B::i j; };
+}

@@ -25248,7 +25248,8 @@ Val cast_expr(Emit* e, u32 node) {
         Expr operand = body_expr(&e->typer, operand_node);
         QualType from = operand.type != 0 && !is_unresolved(s, operand.type) ? canonical(s, operand.type) & ~kQualMask : 0;
         // (Or of the name of several functions, which has no type.)
-        const bool made_here = from != 0 ? canonical_type(s, from).kind != TypeKind::Record : operand.type == 0 && s->p->nodes.data[operand_node].kind != NodeKind::InitList;
+        const bool made_here = from != 0 ? canonical_type(s, from).kind != TypeKind::Record
+                                         : operand.type == 0 && s->p->nodes.data[operand_node].kind != NodeKind::InitList;
         const RecordLayout* layout = made_here ? plain_layout(s, typed.type) : nullptr;
         if (layout != nullptr) {
             Val made = {};

@@ -1,0 +1,62 @@
+// A lambda that captures a reference to a global or static object by copy, "[r]{ return r; }", reads the object itself: the copy is held and not read.
+int g = 5; struct S { int v; int m() const { return v; } }; S gs{4}; int ar[3] = {1, 2, 3}; int f0() { return 6; }
+int c_1() { int& r = g; auto l = [r] { return r; }; g = 9; int x = l(); g = 5; return x; } int c_2() { int& r = g; auto l = [r] { return &r == &g; }; return l(); } int c_3() { int& r = g; auto l = [r]() mutable { r = 3; }; l(); int x = g; g = 5; return x; }
+int c_4() { S& r = gs; auto l = [r] { return r.v; }; gs.v = 7; int x = l(); gs.v = 4; return x; } int c_5() { S& r = gs; auto l = [r] { return r.m(); }; gs.v = 7; int x = l(); gs.v = 4; return x; } int c_6() { const int& r = g; auto l = [r] { return r; }; g = 9; int x = l() + sizeof(l); g = 5; return x; }
+int c_7() { int (&r)[3] = ar; auto l = [r] { return r[1]; }; ar[1] = 8; int x = l() + sizeof(l); ar[1] = 2; return x; } int c_8() { int& r = g; auto l = [r](auto k) { return r + k; }; g = 9; int x = l(1); g = 5; return x; } int c_9() { int& r = g; auto l = [r](auto k) { return [=] { return r + k; }(); }; g = 9; int x = l(1); g = 5; return x; }
+int c_10() { int& r = g; auto l = [r] { return [r] { return r; }; }; g = 9; int x = l()(); g = 5; return x; } int c_11() { int& r = g; auto l = [&r] { return r; }; g = 9; int x = l(); g = 5; return x; } int c_12() { int& r = g; auto l = [q = r] { return q; }; g = 9; int x = l(); g = 5; return x; }
+int c_13() { static int s = 2; int& r = s; auto l = [r] { return r; }; s = 9; int x = l(); s = 2; return x; } int c_14() { int a = 2; int& r = a; auto l = [r] { return r; }; a = 9; return l(); } int c_15() { int& r = gs.v; auto l = [r] { return r; }; gs.v = 9; int x = l(); gs.v = 4; return x; } int c_16() { int& r = ar[2]; auto l = [r] { return r; }; ar[2] = 9; int x = l(); ar[2] = 3; return x; }
+int c_17() { int (&r)() = f0; auto l = [r] { return r(); }; return l() + sizeof(l); } template <class T> int t1() { T& r = g; auto l = [r] { return r; }; g = 9; int x = l(); g = 5; return x; } int c_18() { return t1<int>(); } int c_19() { int& r = g; auto l = [r, k = 1] { return (long)r + k; }; g = 9; int x = l(); g = 5; return x; }
+int c_20() { int& r = g; auto l = [r] { return noexcept(r) + sizeof(r) + (r ? 1 : 0) + (int)sizeof(decltype((r))); }; return l(); } int c_21() { int& r = g; auto l = [r] { struct L { int q; } z{r}; return z.q; }; g = 9; int x = l(); g = 5; return x; } int c_22() { int& r = g; int& q = r; auto l = [q] { return q; }; g = 9; int x = l(); g = 5; return x; }
+int c_23() { int& r = g; auto l = [r]() mutable { return ++r; }; int x = l() * 100; x += g; g = 5; return x; } int c_24() { int& r = g; auto l = [r] { const int& z = r; return &z == &g; }; return l(); } int c_25() { const int& r = 5; auto l = [r] { return r; }; return l(); } int c_26() { int&& r = static_cast<int&&>(g); auto l = [r] { return r; }; g = 9; int x = l(); g = 5; return x; }
+int c_27() { int& r = g; auto l = [&q = r] { return q; }; g = 9; int x = l(); g = 5; return x; } int c_28() { int& r = g; auto l = [r = r] { return r; }; g = 9; int x = l(); g = 5; return x; } int c_29() { int& r = g; auto l = [=] { return r; }; g = 9; int x = l(); g = 5; return x; }
+struct Z { int v; Z(int x) : v(x) {} Z(const Z& o) : v(o.v + 100) {} }; Z gz{1}; int c_30() { Z& r = gz; auto l = [r] { return r.v; }; gz.v = 2; int x = l(); gz.v = 1; return x; } int c_31() { Z& r = gz; auto l = [r] { Z c = r; return c.v; }; gz.v = 2; int x = l(); gz.v = 1; return x; }
+int c_32() { int& r = g; auto l = [r](auto... k) { return (r + ... + k); }; g = 9; int x = l(1, 2); g = 5; return x; } int c_33() { int& r = g; auto l = [r] { return [&] { return r; }(); }; g = 9; int x = l(); g = 5; return x; } struct H { int a; int m() { int& r = g; auto l = [this, r] { return a + r; }; g = 9; int x = l(); g = 5; return x; } }; int c_34() { return H{3}.m(); }
+template <class... A> int t2(A... a) { int& r = g; auto l = [r, a...] { return (r + ... + a); }; g = 9; int x = l(); g = 5; return x; } int c_35() { return t2(1, 2); } int c_36() { int& r = g; auto l = [r](auto k) { return r; }; g = 9; int x = l(1); g = 5; return x; } int c_37() { int& r = g; auto l = [r] { return [r]() mutable { r = 8; return r; }(); }; int x = l() * 10 + g; g = 5; return x; }
+int c_38() { int& r = g; auto l = [=](auto k) { return r + k; }; g = 9; int x = l(1); g = 5; return x; } int c_39() { int& r = g; auto l = [=](auto k) { return sizeof(k) + r; }; g = 9; int x = l(1); g = 5; return x; } int c_40() { S& r = gs; auto l = [r](auto k) { return r.m() + k; }; gs.v = 7; int x = l(1); gs.v = 4; return x; }
+int take(int a, const int& b) { return a * 10 + b; } int c_41() { int& r = g; auto l = [r](auto... k) { return take(r, r) + (take(k, r) + ...); }; g = 9; int x = l(1, 2); g = 5; return x; } int c_42() { int& r = g; auto l = [r] { return take(r, r); }; g = 9; int x = l(); g = 5; return x; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_24());
+    h = h * 31 + static_cast<unsigned>(c_25());
+    h = h * 31 + static_cast<unsigned>(c_26());
+    h = h * 31 + static_cast<unsigned>(c_27());
+    h = h * 31 + static_cast<unsigned>(c_28());
+    h = h * 31 + static_cast<unsigned>(c_29());
+    h = h * 31 + static_cast<unsigned>(c_30());
+    h = h * 31 + static_cast<unsigned>(c_31());
+    h = h * 31 + static_cast<unsigned>(c_32());
+    h = h * 31 + static_cast<unsigned>(c_33());
+    h = h * 31 + static_cast<unsigned>(c_34());
+    h = h * 31 + static_cast<unsigned>(c_35());
+    h = h * 31 + static_cast<unsigned>(c_36());
+    h = h * 31 + static_cast<unsigned>(c_37());
+    h = h * 31 + static_cast<unsigned>(c_38());
+    h = h * 31 + static_cast<unsigned>(c_39());
+    h = h * 31 + static_cast<unsigned>(c_40());
+    h = h * 31 + static_cast<unsigned>(c_41());
+    h = h * 31 + static_cast<unsigned>(c_42());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -1,0 +1,28 @@
+// A constructor whose parameter is a class that is made of the name of a function template.
+template <class T> T ft(T x) { return x + 2; } int fo(int x) { return x + 3; } int fo(double) { return 1; } int f1(int x) { return x; }
+struct L { int (*p)(int); L(int (*q)(int)) : p(q) {} };
+struct A { int a; A(const L& l, int) : a(l.p(1)) {} }; struct B { int a; B(L l, int) : a(l.p(1)) {} }; struct D { int a; D(const L& l) : a(l.p(1)) {} }; struct E { int a; E(int, L&& l) : a(l.p(1)) {} };
+int take(const L& l, int) { return l.p(1); }
+int c_1() { A a(ft, 0); return a.a; } int c_2() { A a(fo, 0); return a.a; } int c_3() { A a(f1, 0); return a.a; } int c_4() { B a(ft, 0); return a.a; } int c_5() { B a(fo, 0); return a.a; } int c_6() { D a(ft); return a.a; } int c_7() { D a(fo); return a.a; }
+int c_8() { E a(0, ft); return a.a; } int c_9() { E a(0, &fo); return a.a; } int c_10() { return take(ft, 0); } int c_11() { return take(fo, 0); } int c_12() { A a{ft, 0}; return a.a; } int c_13() { A a = {fo, 0}; return a.a; } int c_14() { return A(ft, 0).a; } int c_15() { return (new A(fo, 0))->a; }
+struct M { A a; B b; M() : a(ft, 0), b(fo, 0) {} }; int c_16() { M m; return m.a.a + m.b.a; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    return static_cast<int>(h & 0x7fffffff);
+}

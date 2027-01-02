@@ -2686,7 +2686,8 @@ static Answer layout_compatible(Sema* s, QualType a, QualType b, Why* why, u32 d
             const u32 field = s->field_decls.data[layout.first_field + i];
             bool is_bits = false;
             field_bit_width(s, field, layout.inst, &is_bits);
-            if (is_bits || (info_of(s, field, layout.inst)->facts & kFactNoUniqueAddress) || info_of(s, field, layout.inst)->align != 0) return Answer::No;
+            if (is_bits || (info_of(s, field, layout.inst)->facts & kFactNoUniqueAddress) || info_of(s, field, layout.inst)->align != 0)
+                return Answer::No;
             const QualType type = decl_type(s, field, layout.inst);
             const Answer one = type == 0 || is_unresolved(s, type) ? Answer::Unknown : layout_compatible(s, held[i], type, why, depth + 1);
             if (one != Answer::Yes) all = one;
@@ -7494,10 +7495,13 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                 u32 def = 0;
                 u32 env = 0;
                 if (of.kind == TypeKind::Record) from_non_const = copy_assigned_from_non_const(s, whose, 0);
-                if (of.kind == TypeKind::Record && (from_non_const ? !changeable && resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false).kind == Overload::None
-                                    : members_refuse_copy_assign(s, whose)) &&
-                    (r.implicit == kImplicitCopy || (class_pattern(s, of.a, of.d, &def, &env, why) &&
-                                                     members_assignable(s, def, env, true, false, 0) == Answer::No))) {
+                if (of.kind == TypeKind::Record &&
+                    (from_non_const
+                         ? !changeable &&
+                               resolve_operator(s, 0, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false).kind == Overload::None
+                         : members_refuse_copy_assign(s, whose)) &&
+                    (r.implicit == kImplicitCopy ||
+                     (class_pattern(s, of.a, of.d, &def, &env, why) && members_assignable(s, def, env, true, false, 0) == Answer::No))) {
                     out->bits = 0;
                     return true;
                 }
@@ -7537,7 +7541,10 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             const Type value = canonical_type(s, operands[1].type);
             if (given && cls.kind == TypeKind::Record && value.kind == TypeKind::Record && value.a == cls.a && value.d == cls.d && class_facts(s, cls.a, cls.d, &facts, why, 0) && !(facts & kClassUnknown) && class_pattern(s, cls.a, cls.d, &def, &env, why) &&
                 !(p->decls.data[def].flags & kDeclUnion)) {
-                const Answer told_by_parts = trait == Trait::IsTriviallyAssignable && (facts & (kClassPolymorphic | kClassVirtualBases)) ? Answer::No : parts_taken(s, trait, def, env, r.implicit == kImplicitMove, r.implicit == kImplicitCopy && changeable && from_non_const);
+                const Answer told_by_parts =
+                    trait == Trait::IsTriviallyAssignable && (facts & (kClassPolymorphic | kClassVirtualBases))
+                        ? Answer::No
+                        : parts_taken(s, trait, def, env, r.implicit == kImplicitMove, r.implicit == kImplicitCopy && changeable && from_non_const);
                 if (told_by_parts != Answer::Unknown) {
                     out->bits = told_by_parts == Answer::Yes ? 1 : 0;
                     return true;

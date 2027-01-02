@@ -25769,7 +25769,7 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
             if (!is_static) return word == Kw::reinterpret_cast_ ? 1 : 0;
             if (target.kind == TypeKind::Array) return 0;
             if (target.kind != TypeKind::Record) return expr_converts(s, prvalue(decayed(s, from)), to);
-            if (class_constructible_from(s, canonical(s, tc.a) & ~kQualMask, prvalue(decayed(s, from))) == 0) return 0;
+            if (class_constructible_from(s, canonical(s, tc.a) & ~kQualMask, from) == 0) return 0;
         }
         if (is_static && !glvalue && target.kind == TypeKind::Record &&
             (fc.kind == TypeKind::Builtin || fc.kind == TypeKind::Enum || fc.kind == TypeKind::Pointer)) {
@@ -29831,10 +29831,18 @@ static int functions_convert(Typer* t, u32 operand, QualType target, bool cast) 
     const bool points = tc.kind == TypeKind::Pointer || tc.kind == TypeKind::MemberPointer;
     const bool of_function =
         (points || tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) && canonical_type(s, tc.a).kind == TypeKind::Function;
-    if (!of_function && !points && tc.kind != TypeKind::Enum && (tc.kind != TypeKind::Builtin || tc.builtin == Builtin::Void)) return -1;
+    const bool refers = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
+    // (An object of a class made of it by a cast, or a temporary that a reference is bound to.)
+    if (cast && tc.kind == TypeKind::Record) return object_made(t, target, Form::Parens, operand, 0);
+    const bool temporary = cast && refers && canonical_type(s, tc.a).kind == TypeKind::Record;
+    if (!of_function && !points && !temporary && tc.kind != TypeKind::Enum && (tc.kind != TypeKind::Builtin || tc.builtin == Builtin::Void)) return -1;
     NamedFunctions found = {};
     Expr set = {};
     if (!functions_as_operand(t, operand, &found, &set)) return -1;
+    if (temporary) {
+        const int converts = expr_converts(s, set, target);
+        return converts == 1 && made_by_unusable(t, set, target) ? 0 : converts;
+    }
     // (Nothing else picks one, "void*" and "bool" among them.)
     if (!of_function) return set.address_count == 0 ? 0 : -1;
     // (No reference to a function is made of its address.)
@@ -30399,6 +30407,7 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                 const bool designates =
                     item.kind == NodeKind::Designator && item.first != 0 && item.first == item.last && tok_is(s, item.tok, Tok::Identifier);
                 int one = expr_valid(t, designates ? item.first : child, depth + 1);
+                if (one < 0 && !designates && names_several(t, child)) one = 1;
                 if (one == 0) return 0;
                 if (one < 0) all = -1;
             }
@@ -31486,6 +31495,8 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                 }
                 for (u32 arg = list ? part.first : child; arg != 0; arg = list ? p->nodes.data[arg].next : 0) {
                     int one = expr_valid(t, arg, depth + 1);
+                    // (Several functions, for a parameter of a constructor.)
+                    if (one < 0 && (part.kind == NodeKind::ParenInit || part.kind == NodeKind::InitList) && names_several(t, arg)) one = 1;
                     if (one <= 0) return one;
                 }
                 // (The bound of an array, written in the type: converted to a size_t, [expr.new]/9.)

@@ -1864,6 +1864,7 @@ struct OverloadResult {
     bool far;       // Chosen: no argument fits exactly or by a promotion
     bool deleted_arg;  // Chosen: some argument is a class taken by value that its deleted copy constructor cannot make, or is
                        // converted by a constructor or conversion function that is deleted
+    bool to_bit_field;  // None: the function chosen takes a bit-field by a reference that could change it
     bool all_far;   // not Chosen, by resolve_operator: of every candidate, viable or maybe, the same
     bool template_seen;  // by resolve_call and resolve_literal_operator: a template of the name was looked at
     bool each_user; // not Chosen, by resolve_operator: every candidate, viable or maybe, takes some operand

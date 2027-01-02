@@ -7287,6 +7287,7 @@ OverloadResult choose(Set* set) {
             // (No other is looked for: the call is an error.)
             out.kind = Overload::None;
             out.why = kWhyNoCandidate;
+            out.to_bit_field = true;
             return out;
         }
         if (beats_maybes && c.result != 0) {
@@ -13078,7 +13079,19 @@ static bool takes_by_ellipsis(Sema* s, const OverloadResult& r) {
 u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too, bool* deleted, bool* ambiguous) {
     *deleted = false;
     *ambiguous = false;
-    if (value.type == 0 || value.is_list || value.address_set != 0 || is_unresolved(s, value.type) || to == 0 || is_unresolved(s, to)) return 0;
+    if (value.address_set != 0 && to != 0 && !is_unresolved(s, to)) {
+        // (Of the name of several functions, by a constructor that one of them is picked for.)
+        const Type given = canonical_type(s, to);
+        const QualType cls = canonical(s, given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef ? given.a : to) & ~kQualMask;
+        if (type_of(s, cls).kind != TypeKind::Record) return 0;
+        const OverloadResult made = constructors_for(s, cls, &value, 1, !explicit_too, false, true);
+        *ambiguous = made.kind != Overload::Chosen && made.why == kWhyAmbiguous && made.surely_ambiguous;
+        if (made.kind != Overload::Chosen || made.implicit != kImplicitNone || made.decl == 0) return 0;
+        const DeclSyntax* syntax = syntax_or_null(s, made.decl);
+        *deleted = syntax != nullptr && (syntax->extra & kSyntaxDeleted) != 0;
+        return made.decl;
+    }
+    if (value.type == 0 || value.is_list || is_unresolved(s, value.type) || to == 0 || is_unresolved(s, to)) return 0;
     const QualType object = canonical(s, value.type);
     const Type tt = canonical_type(s, to);
     const QualType target = (tt.kind == TypeKind::LValueRef || tt.kind == TypeKind::RValueRef ? canonical(s, tt.a) : canonical(s, to)) & ~kQualMask;
@@ -13115,6 +13128,10 @@ u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too,
             return 0;
         }
         const OverloadResult made = constructors_for(s, target, &value, 1, !explicit_too, false, false);
+        if (made.to_bit_field && oc.kind != TypeKind::Record) {
+            *deleted = true;  // (By a constructor chosen for a bit-field and taking a reference to it: as ill-formed as one that is deleted.)
+            return 0;
+        }
         if (made.kind != Overload::Chosen && made.why == kWhyAmbiguous && made.surely_ambiguous) {
             // (A reference is bound to what a function that returns a "T&" gives, or not by it at all: the constructor then.)
             u32 inst = 0;

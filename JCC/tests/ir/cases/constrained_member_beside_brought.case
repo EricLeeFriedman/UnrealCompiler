@@ -1,0 +1,22 @@
+// A constrained static member template beside the base's one
+template <class A> struct al { template <class T, class... X> static int c(A&, T* p, X&&... x) { return 1; } };
+template <class A> struct dv : al<A> { template <class T, class... X> requires requires(A& a, T* p, X&&... x) { a.construct(p, x...); } static int c(A& a, T* p, X&&... x) { return 2; } using al<A>::c; };
+struct a1 { template <class T> void construct(T*, int); }; int c_0() { a1 a; long b; return dv<a1>::c(a, &b, 4) * 10 + dv<a1>::c(a, &b); }
+template <class A> struct dx : al<A> { template <class T, class... X> requires (sizeof(T) == 8) static int c(A& a, T* p, X&&... x) { return 2; } using al<A>::c; }; int c_1() { a1 a; long long b; return dx<a1>::c(a, &b, 4) * 10 + dx<a1>::c(a, new int); }
+struct bs { template <class T> int f(T) { return 1; } int g(int) { return 1; } template <class T> int h(T, int) { return 1; } }; struct de : bs { using bs::f; template <class T> requires (sizeof(T) > 2) int f(T) { return 2; } using bs::h; template <class T> int h(T, int) requires (sizeof(T) > 2) { return 2; } }; int c_2() { de d; return d.f(1) * 1000 + d.f('a') * 100 + d.h(1, 1) * 10 + d.h('a', 1); }
+template <class... X> int ff(X&&...) { return 1; } template <class... X> requires (sizeof...(X) > 1) int ff(X&&...) { return 2; } int c_3() { return ff(1, 2) * 10 + ff(1); } template <class T, class... X> int fg(T, X&&...) { return 1; } template <class T, class... X> requires (sizeof...(X) > 0) int fg(T, X&&...) { return 2; } int c_4() { return fg(1, 2) * 10 + fg(1); }
+template <class A> struct e1 { template <class T> static int f(const A&, T) { return 1; } template <class T> int g(const A&, T) const { return 1; } template <class T> int h(A, T*) { return 1; } }; template <class A> struct e2 : e1<A> { using e1<A>::f; using e1<A>::g; using e1<A>::h; template <class T> requires (sizeof(T) > 2) static int f(const A&, T) { return 2; } template <class T> requires (sizeof(T) > 2) int g(const A&, T) const { return 2; } template <class T> int h(A, T) { return 2; } }; int c_5() { e2<long> e; return e.f(1, 1) * 1000 + e.f(1, 'c') * 100 + e.g(1, 1) * 10 + e.g(1, 'c') + e.h(1, "x") * 10000 + e.h(1, 1) * 100000; }
+template <class A, class B> struct e3 : e1<A>, e1<B> { using e1<A>::g; using e1<B>::g; }; int c_6() { struct X {}; struct Y {}; e3<X, Y> e; return e.g(X{}, 1) * 10 + e.g(Y{}, 2); }
+template <class A> struct f1 { template <class T> friend int ad(f1, T) { return 1; } template <class T> requires (sizeof(T) > 2) friend int ae(const A&, T, f1*) { return 1; } }; template <class A> struct f2 : f1<A> { template <class T> requires (sizeof(T) > 2) friend int ad(f2, T) { return 2; } template <class T> friend int ae(const A&, T, f2*) { return 2; } }; int c_7() { f2<int> x; return ad(x, 1) * 100 + ad(x, 'c') * 10 + ae(1, 2, &x); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    return static_cast<int>(h & 0x7fffffff);
+}

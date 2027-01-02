@@ -7294,14 +7294,82 @@ static bool constraints_written_apart(const Parser* p, u32 a, u32 b, u32 depth) 
     return (x_concept != 0 && y.kind == NodeKind::Binary) || (y_concept != 0 && x.kind == NodeKind::Binary);
 }
 
-// The same of two requires-clauses, each given by its "requires" token.
-static bool clauses_written_apart(const Parser* p, u32 a_clause, u32 b_clause) {
-    const u32* a_node = p->requires_clauses.find(a_clause);
-    const u32* b_node = p->requires_clauses.find(b_clause);
-    return a_node != nullptr && b_node != nullptr && constraints_written_apart(p, *a_node, *b_node, 0);
+static bool nested_in_own(Sema* s, u32 fn, u32 at);
+
+// Whether the constraint-expressions of the requires-clauses at `a` and `b` are the same, each read in the instance of its class
+// (`a_env`, `b_env`): "requires C<T>" of D<int> beside that of its base B<char> is another, and "requires C<U>" where U is int the same.
+// A parameter of their own templates (`da`, `db`) or of the functions stands for the one at its place in the other.
+static bool clauses_read_alike(Sema* s, u32 a, Env a_env, const Deduction& da, u32 b, Env b_env, const Deduction& db) {
+    const Parser* p = s->p;
+    const u32 a_end = clause_expression_end(s, a);
+    const u32 b_end = clause_expression_end(s, b);
+    if (a_end == 0 || b_end == 0) return false;
+    // (Where the argument that starts at `tok` ends: at a "," or what closes the list.)
+    const auto argument_end = [&](u32 tok, u32 end) {
+        while (tok < end && !tok_is(s, tok, Tok::Comma) && !tok_is(s, tok, Tok::RParen) && !tok_is(s, tok, Tok::Greater) &&
+               !tok_is(s, tok, Tok::GreaterGreater)) {
+            if (tok_is(s, tok, Tok::Less)) {
+                tok = skip_template_args(s, tok);
+                if (tok == 0) return end;
+            } else {
+                tok = tok_is(s, tok, Tok::LParen) || tok_is(s, tok, Tok::LSquare) || tok_is(s, tok, Tok::LBrace) ? skip_group(s, tok, end) : tok + 1;
+            }
+        }
+        return tok;
+    };
+    const auto own_place = [&](const Deduction& own, u32 param) {
+        u32 k = 0;
+        while (k < own.count && own.params[k] != param) ++k;
+        return k;
+    };
+    u32 i = a + 1;
+    u32 j = b + 1;
+    while (i < a_end && j < b_end) {
+        const Tok before = tok_at(s, i - 1).kind;
+        if (before == Tok::Less || before == Tok::Comma || before == Tok::LParen) {
+            const u32 x_end = argument_end(i, a_end);
+            const u32 y_end = argument_end(j, b_end);
+            const QualType x = x_end > i && x_end < a_end ? read_type_id(s, i, x_end, a_env) : 0;
+            const QualType y = x != 0 && !is_unresolved(s, x) && y_end > j && y_end < b_end ? read_type_id(s, j, y_end, b_env) : 0;
+            if (y != 0 && !is_unresolved(s, y)) {
+                if (canonical(s, x) != canonical(s, y)) return false;
+                i = x_end;
+                j = y_end;
+                continue;
+            }
+        }
+        const u32 u = tok_at(s, i).kind == Tok::Identifier ? p->tok_ref.data[i] : 0;
+        const u32 v = tok_at(s, j).kind == Tok::Identifier ? p->tok_ref.data[j] : 0;
+        const DeclKind uk = p->decls.data[u].kind;
+        const DeclKind vk = p->decls.data[v].kind;
+        if (u != 0 && v != 0 && is_template_param(uk) && is_template_param(vk)) {
+            const u32 x = own_place(da, u);
+            const u32 y = own_place(db, v);
+            if ((x < da.count) != (y < db.count)) return false;
+            if (x < da.count) {
+                if (x != y) return false;
+            } else {
+                TArg of_u = {};
+                TArg of_v = {};
+                if (!find_whole_binding(s, a_env.inst, u, &of_u) || !find_whole_binding(s, b_env.inst, v, &of_v)) return false;
+                if (!same_args(s, &of_u, 1, &of_v, 1)) return false;
+            }
+        } else if (u != 0 && v != 0 && uk == DeclKind::Param && vk == DeclKind::Param) {
+            if (function_param_place(p, u) != function_param_place(p, v)) return false;
+        } else if (!same_tokens(s, i, j, 1)) {
+            return false;
+        }
+        ++i;
+        ++j;
+    }
+    return i == a_end && j == b_end;
 }
 
-static bool nested_in_own(Sema* s, u32 fn, u32 at);
+bool same_trailing_clause_read(Sema* s, u32 a_fn, u32 a_inst, u32 b_fn, u32 b_inst) {
+    const u32 a = trailing_requires(s, a_fn);
+    const u32 b = trailing_requires(s, b_fn);
+    return a == 0 || b == 0 ? a == b : clauses_read_alike(s, a, Env{a_inst, a_fn}, Deduction{}, b, Env{b_inst, b_fn}, Deduction{});
+}
 
 // Whether a function template `own` of a class (in instance `own_inst`) has the parameters and qualifiers of `brought`, a base's
 // (in `inst`) that a using-declaration of the class names, and so hides it, [namespace.udecl]/14: 1, 0, or -1 where that is not known.
@@ -7343,18 +7411,13 @@ int template_hides_brought(Sema* s, u32 own, u32 own_inst, u32 brought, u32 inst
     const u32 a_trailing = trailing_requires(s, a_fn);
     const u32 b_trailing = trailing_requires(s, b_fn);
     if ((a_trailing != 0) != (b_trailing != 0)) return 0;
-    if (a_trailing != 0 &&
-        !clauses_alike(s, a_trailing, clause_expression_end(s, a_trailing), da, b_trailing, clause_expression_end(s, b_trailing), db))
-        return clauses_written_apart(p, a_trailing, b_trailing) ? 0 : -1;
+    const Env a_env = Env{own_inst, a_fn};
+    const Env b_env = Env{inst, b_fn};
+    if (a_trailing != 0 && !clauses_read_alike(s, a_trailing, a_env, da, b_trailing, b_env, db)) return 0;
     if (!constrained && a_clause == 0 && b_clause == 0) return 1;
     if ((a_clause != 0) != (b_clause != 0) || da.count != db.count) return 0;
     if (!same_template_params(s, own, brought)) return 0;
-    // (To where what the function returns is written.)
-    const DeclSyntax* a_syntax = syntax_or_null(s, a_fn);
-    const DeclSyntax* b_syntax = syntax_or_null(s, b_fn);
-    const u32 a_end = a_syntax != nullptr && a_syntax->spec_first > a_clause ? a_syntax->spec_first : p->decls.data[a_fn].tok;
-    const u32 b_end = b_syntax != nullptr && b_syntax->spec_first > b_clause ? b_syntax->spec_first : p->decls.data[b_fn].tok;
-    if (a_clause != 0 && !clauses_alike(s, a_clause, a_end, da, b_clause, b_end, db)) return clauses_written_apart(p, a_clause, b_clause) ? 0 : -1;
+    if (a_clause != 0 && !clauses_read_alike(s, a_clause, a_env, da, b_clause, b_env, db)) return 0;
     return 1;
 }
 
@@ -7620,8 +7683,9 @@ static bool nested_in_own(Sema* s, u32 fn, u32 at) {
 }
 
 // Whether the first `argc` parameter types of function `fn`, as written, are each told: see type_is_told.
-static bool parameters_are_told(Sema* s, u32 fn, u32 argc) {
-    const QualType written = decl_type_written(s, fn);
+// (`read`, if not 0: its type as read in the instance of its class.)
+static bool parameters_are_told(Sema* s, u32 fn, u32 argc, QualType read = 0) {
+    const QualType written = read != 0 ? read : decl_type_written(s, fn);
     const Type ft = written != 0 ? canonical_type(s, written) : Type{};
     // (A pack that is the last takes the arguments from its place on.)
     const bool rest =
@@ -7732,7 +7796,9 @@ static bool functions_take_apart(Sema* s, const Type& at, const Deduction* da, c
 
 // Whether two function templates are not compared by their constraints, [temp.func.order]/6: their parameters, the template's or the
 // function's, differ in number, kind or type ("f(T)" and "f(T&&)"), so that neither is the more specialized whatever is required.
-static bool constraints_not_compared(Sema* s, u32 a_fn, const Deduction* da, u32 b_fn, const Deduction* db) {
+// (`a_read` and `b_read`, if not 0: their types as read in the instances of their classes.)
+static bool constraints_not_compared(Sema* s, u32 a_fn, const Deduction* da, u32 b_fn, const Deduction* db, QualType a_read = 0,
+                                     QualType b_read = 0) {
     // ("g(T) const" beside "g(T) volatile": the object is a parameter of another type in each.)
     const QualType a_type = decl_type_written(s, a_fn);
     const QualType b_type = decl_type_written(s, b_fn);
@@ -7742,7 +7808,9 @@ static bool constraints_not_compared(Sema* s, u32 a_fn, const Deduction* da, u32
         if ((a_quals & ~b_quals) != 0 && (b_quals & ~a_quals) != 0) return true;
     }
     if (parameter_lists_differ(s, da, db)) return true;
-    return functions_take_apart(s, canonical_type(s, decl_type_written(s, a_fn)), da, canonical_type(s, decl_type_written(s, b_fn)), db);
+    if (a_read == 0) a_read = decl_type_written(s, a_fn);
+    if (b_read == 0) b_read = decl_type_written(s, b_fn);
+    return functions_take_apart(s, canonical_type(s, a_read), da, canonical_type(s, b_read), db);
 }
 
 bool names_own_parameters_alone(Sema* s, u32 tmpl, u32 argc, u32 beside) {
@@ -7877,7 +7945,34 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     return function_constraints_apart(s, a_fn, &da, b_fn, &db);
 }
 
-int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc) {
+bool member_templates_surely_tied(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc) {
+    const Parser* p = s->p;
+    const u32 a_fn = p->decls.data[a].target;
+    const u32 b_fn = p->decls.data[b].target;
+    if (a == b || a_fn == 0 || b_fn == 0) return false;
+    const QualType a_read = templated_type(s, a, a_inst);
+    const QualType b_read = templated_type(s, b, b_inst);
+    if (!parameters_are_told(s, a_fn, argc, a_read) || !parameters_are_told(s, b_fn, argc, b_read)) return false;
+    Deduction da = {};
+    Deduction db = {};
+    deduction_begin(s, &da, a);
+    deduction_begin(s, &db, b);
+    // (A value's type may order them: see function_templates_surely_tied.)
+    for (u32 i = 0; i < da.count; ++i) {
+        if (p->decls.data[da.params[i]].kind != DeclKind::TemplateTypeParam) return false;
+    }
+    for (u32 i = 0; i < db.count; ++i) {
+        if (p->decls.data[db.params[i]].kind != DeclKind::TemplateTypeParam) return false;
+    }
+    if (function_template_order_in(s, a, a_inst, b, b_inst, argc) != 0) return false;
+    if (!function_templates_alike(s, a, b, argc, a_inst, b_inst)) return true;
+    const bool a_constrained = has_constraints(s, a_fn, da);
+    const bool b_constrained = has_constraints(s, b_fn, db);
+    return (!a_constrained && !b_constrained) || (a_constrained && b_constrained && classes_around(s, a) != classes_around(s, b)) ||
+           constraints_not_compared(s, a_fn, &da, b_fn, &db, a_read, b_read);
+}
+
+int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc, u32 a_inst, u32 b_inst) {
     const Parser* p = s->p;
     u32 a_fn = p->decls.data[a].target;
     u32 b_fn = p->decls.data[b].target;
@@ -7886,11 +7981,13 @@ int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc) {
     Deduction db = {};
     deduction_begin(s, &da, a);
     deduction_begin(s, &db, b);
-    if (constraints_not_compared(s, a_fn, &da, b_fn, &db)) return 0;
+    if (constraints_not_compared(s, a_fn, &da, b_fn, &db, a_inst != 0 ? templated_type(s, a, a_inst) : 0,
+                                 b_inst != 0 ? templated_type(s, b, b_inst) : 0))
+        return 0;
     const bool a_constrained = has_constraints(s, a_fn, da);
     const bool b_constrained = has_constraints(s, b_fn, db);
     if (!a_constrained && !b_constrained) return 0;
-    if (!deducible_from(s, a, b, argc) || !deducible_from(s, b, a, argc) || reference_qualifier_order(s, a, b, argc) != 0) return 0;
+    if (!function_templates_alike(s, a, b, argc, a_inst, b_inst)) return 0;
     if (a_constrained && b_constrained) return classes_around(s, a) == classes_around(s, b) ? function_constraints_order(s, a_fn, &da, b_fn, &db) : 0;
     return a_constrained ? -1 : 1;
 }
@@ -7920,8 +8017,9 @@ static int class_guide_constraint_order(Sema* s, const ClassGuide& a, const Clas
     return constrained[0] ? -1 : 1;
 }
 
-bool function_templates_alike(Sema* s, u32 a, u32 b, u32 argc) {
-    return deducible_from(s, a, b, argc) && deducible_from(s, b, a, argc) && reference_qualifier_order(s, a, b, argc) == 0;
+bool function_templates_alike(Sema* s, u32 a, u32 b, u32 argc, u32 a_inst, u32 b_inst) {
+    return deducible_from(s, a, b, argc, false, a_inst, b_inst) && deducible_from(s, b, a, argc, false, b_inst, a_inst) &&
+           type_reference_order(s, templated_type(s, a, a_inst), templated_type(s, b, b_inst), argc, false, 0, a, b) == 0;
 }
 
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap) {

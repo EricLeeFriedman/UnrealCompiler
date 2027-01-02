@@ -2162,11 +2162,39 @@ static bool parse_postfix_after(Parser* p, u32 left) {
 }
 
 // An operator or keyword in front of a cast-expression.
+// "&5", "*true", and "&N" or "*N" of a template's parameter declared with a keyword's type, "int N": such a value is at no
+// place and points at nothing, in a template that is never made too.
+static void report_operand_without_place(Parser* p, u32 made, u32 operand) {
+    const Tok op = static_cast<Tok>(p->nodes.data[made].op);
+    if (p->lang_c || p->nodes.data[made].kind != NodeKind::Unary || (op != Tok::Amp && op != Tok::Star)) return;
+    const Node& n = p->nodes.data[operand];
+    bool none = false;
+    if (n.kind == NodeKind::Bool) {
+        none = true;
+    } else if (n.kind == NodeKind::Number && n.tok < p->toks.count) {
+        const Str written = pp_spelling(p->pp, &p->arena, p->toks.data[n.tok]);
+        none = written.len != 0;
+        for (u32 i = 0; i < written.len && none; ++i) none = (written.data[i] >= '0' && written.data[i] <= '9') || written.data[i] == '.';
+    } else if (n.kind == NodeKind::Name && n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::TemplateValueParam) {
+        const u32 named = p->decls.data[n.ref].tok;
+        if (named > 0 && named < p->toks.count) {
+            const Kw type = kw_of(p->toks.data[named - 1]);
+            none = type == Kw::int_ || type == Kw::bool_ || type == Kw::unsigned_ || type == Kw::long_ || type == Kw::char_ || type == Kw::short_;
+        }
+    }
+    if (!none) return;
+    const u32 saved = p->pos;
+    p->pos = p->nodes.data[made].tok;
+    fail(p, op == Tok::Amp ? "cannot take the address of a value that is at no place" : "indirection requires a pointer operand");
+    p->pos = saved;
+}
+
 bool parse_prefixed(Parser* p, NodeKind kind) {
     u32 made = node_new(p, kind, p->pos);
     if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
     bump(p);
     bool ok = parse_cast_expression(p);
+    if (ok && p->tentative == 0 && made != 0 && p->node != 0) report_operand_without_place(p, made, p->node);
     node_add(p, made, p->node);
     p->node = made;
     return ok;

@@ -1610,6 +1610,25 @@ static int provides_destructor(Sema* s, Entity cls) {
     return (sx->extra & (kSyntaxDefaulted | kSyntaxDeleted)) ? 0 : 1;
 }
 
+// Whether `ask` holds for the class of a base (of `bases`) or of a member of class definition `def` in `env`, the unnamed structs and unions
+// in it among the members. Passed over: a base that is a lambda's closure, a member of no class, and one whose type is not told.
+template <typename Ask>
+static bool any_class_held(Sema* s, u32 def, u32 env, const BaseSpec* bases, u32 base_count, const Ask& ask) {
+    const Parser* p = s->p;
+    for (u32 i = 0; i < base_count; ++i) {
+        if (bases[i].decl != 0 && ask(Entity{bases[i].decl, bases[i].inst})) return true;
+    }
+    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
+        const Decl& d = p->decls.data[child];
+        const bool unnamed = d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember) != 0;
+        if (d.kind != DeclKind::Field && !unnamed) continue;
+        const QualType type = unnamed ? type_record(s, tag_key(s, child), env) : decl_type(s, child, env);
+        Entity held = {};
+        if (type != 0 && !is_unresolved(s, type) && member_class(s, type, &held) && ask(held)) return true;
+    }
+    return false;
+}
+
 // Whether a member or a base of the class defined by `def`, or a part of one, is of a class whose destructor is written
 // "= delete" and not constexpr.
 static bool holds_deleted_end(Sema* s, u32 def, u32 env, u32 depth);
@@ -1627,25 +1646,11 @@ static bool class_end_deleted(Sema* s, Entity cls, u32 depth) {
 }
 
 static bool holds_deleted_end(Sema* s, u32 def, u32 env, u32 depth) {
-    const Parser* p = s->p;
     const BaseSpec* bases = nullptr;
     u32 base_count = 0;
     Why why = Why::None;
-    if (class_bases(s, def, env, &bases, &base_count, &why)) {
-        for (u32 i = 0; i < base_count; ++i) {
-            if (bases[i].decl != 0 && class_end_deleted(s, Entity{bases[i].decl, bases[i].inst}, depth + 1)) return true;
-        }
-    }
-    for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
-        const Decl& member = p->decls.data[c];
-        const bool unnamed = member.kind == DeclKind::Class && (member.reserved & kClassAnonymousMember) != 0;
-        if (member.kind != DeclKind::Field && !unnamed) continue;
-        const QualType type = unnamed ? type_record(s, tag_key(s, c), env) : decl_type(s, c, env);
-        Entity held = {};
-        if (type == 0 || is_unresolved(s, type) || !member_class(s, type, &held)) continue;
-        if (class_end_deleted(s, held, depth + 1)) return true;
-    }
-    return false;
+    if (!class_bases(s, def, env, &bases, &base_count, &why)) base_count = 0;
+    return any_class_held(s, def, env, bases, base_count, [&](Entity held) { return class_end_deleted(s, held, depth + 1); });
 }
 
 // Whether the destructor of class `cls` is constexpr, or would be if it were not trivial, [dcl.constexpr]/5: it is written so, or it is
@@ -3484,18 +3489,7 @@ static bool copy_assigned_from_non_const_walk(Sema* s, Entity cls, u32 depth) {
         any = true;
     }
     if (any) return true;
-    for (u32 i = 0; i < base_count; ++i) {
-        if (bases[i].decl != 0 && copy_assigned_from_non_const(s, Entity{bases[i].decl, bases[i].inst}, depth + 1)) return true;
-    }
-    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
-        const Decl& d = p->decls.data[child];
-        const bool unnamed = d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember) != 0;
-        if (d.kind != DeclKind::Field && !unnamed) continue;
-        const QualType type = unnamed ? type_record(s, tag_key(s, child), env) : decl_type(s, child, env);
-        Entity member = {};
-        if (type != 0 && !is_unresolved(s, type) && member_class(s, type, &member) && copy_assigned_from_non_const(s, member, depth + 1)) return true;
-    }
-    return false;
+    return any_class_held(s, def, env, bases, base_count, [&](Entity held) { return copy_assigned_from_non_const(s, held, depth + 1); });
 }
 
 // Whether class `cls` is assigned by nothing but "operator=(T&)", declared or, for one of its bases or members, given.
@@ -3510,7 +3504,6 @@ static bool assigned_from_non_const_alone(Sema* s, Entity cls, bool of_const, u3
 }
 
 static bool assigned_from_non_const_alone_walk(Sema* s, Entity cls, bool of_const, u32 depth) {
-    const Parser* p = s->p;
     if (depth > kClassDepth) return false;
     const u32 name = kNameOperatorTok + static_cast<u32>(Tok::Equal);
     if (takes_non_const_alone(s, cls, name, of_const)) return true;
@@ -3528,18 +3521,7 @@ static bool assigned_from_non_const_alone_walk(Sema* s, Entity cls, bool of_cons
         return false;
     }
     if (of_const) return copy_assigned_from_non_const(s, cls, depth);
-    for (u32 i = 0; i < base_count; ++i) {
-        if (bases[i].decl != 0 && assigned_from_non_const_alone(s, Entity{bases[i].decl, bases[i].inst}, of_const, depth + 1)) return true;
-    }
-    for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
-        const Decl& d = p->decls.data[child];
-        const bool unnamed = d.kind == DeclKind::Class && (d.reserved & kClassAnonymousMember) != 0;
-        if (d.kind != DeclKind::Field && !unnamed) continue;
-        const QualType type = unnamed ? type_record(s, tag_key(s, child), env) : decl_type(s, child, env);
-        Entity member = {};
-        if (type != 0 && !is_unresolved(s, type) && member_class(s, type, &member) && assigned_from_non_const_alone(s, member, of_const, depth + 1)) return true;
-    }
-    return false;
+    return any_class_held(s, def, env, bases, base_count, [&](Entity held) { return assigned_from_non_const_alone(s, held, of_const, depth + 1); });
 }
 
 // Whether class `cls` may have an operator= that a const object can be assigned by: no where each it declares is a function that is

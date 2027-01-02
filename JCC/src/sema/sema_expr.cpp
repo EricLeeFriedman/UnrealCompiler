@@ -34521,9 +34521,18 @@ static int chosen_throws(ListItems* items, QualType self, const OverloadResult& 
     // (Then what makes the constructor's parameters from the elements, one for each, or the elements of its std::initializer_list.)
     const QualType type_of_it = expr_decl_type(s, chosen.decl, chosen.inst);
     const Type ft = type_of_it != 0 && !is_unresolved(s, type_of_it) ? canonical_type(s, type_of_it) : Type{};
-    if (ft.kind != TypeKind::Function || chosen.list_inner || (chosen.list_element == 0 && ft.c < items->count)) return -1;
+    // (What goes beyond the parameters to "..." is evaluated and passed as it is.)
+    const bool variadic = ft.kind == TypeKind::Function && (ft.flags & kTypeVariadic) != 0;
+    if (ft.kind != TypeKind::Function || chosen.list_inner || (chosen.list_element == 0 && ft.c < items->count && !variadic)) return -1;
     note_throws(items, default_arguments_throw(s, chosen.decl, chosen.inst, chosen.list_element != 0 ? 1 : items->count));
     while (items->at < items->count && items->result == 0) {
+        if (chosen.list_element == 0 && items->at >= ft.c) {
+            const u32 extra = items->nodes[items->at];
+            if (p->nodes.data[extra].kind == NodeKind::InitList || items->pack[items->at] != 0) return -1;
+            note_throws(items, expression_throws(t, extra, items->depth + 1));
+            ++items->at;
+            continue;
+        }
         const QualType to = chosen.list_element != 0 ? chosen.list_element : s->type_lists.data[ft.b + items->at];
         // (And the ending of the parameter, or of the object made for a reference.)
         const u32 node = items->nodes[items->at];

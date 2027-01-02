@@ -7110,14 +7110,6 @@ static u32 open_template_id(Typer* t, u32 node, Expr* out) {
     return named;
 }
 
-// An argument typed as *out, when `was_invalid` says whether the expression was not valid before that: open_template_id of it. One that is so is
-// valid as far as that goes, what it is given to being asked for the rest, and not what its name alone was taken for.
-static u32 argument_or_open(Typer* t, u32 node, Expr* out, bool was_invalid) {
-    const u32 open = open_template_id(t, node, out);
-    if (open != 0) t->invalid = was_invalid;
-    return open;
-}
-
 // "f<A>" as a value: the function of the template's instance for those arguments, where
 // one template of that name takes them. (The name may be found as a function that is
 // not a template beside them, "&C::GetSolverTime<P>" beside "float GetSolverTime()".)
@@ -7132,8 +7124,9 @@ static Expr template_id_value(Typer* t, u32 node, const Node& n, u32 decl, u32 i
     if (none && t->judging) {
         // (No template of that name takes the arguments, its constraints not holding: the
         // expression is ill-formed, which a requires-expression asks.)
-        // (An argument with a parameter left that the call may say, "g(&f<int>)" of "template <class R, class T> R f(T)", is not: argument_or_open.)
-        t->invalid = true;
+        // (Not where a template has a parameter left that the use may say, "g(&f<int>)" of "template <class R, class T> R f(T)".)
+        Expr open = prvalue(type_builtin(s, Builtin::NullPtr));
+        if (t->in_template || !open_template_args(t, n, decl, inst, &open)) t->invalid = true;
         return unknown();
     }
     u32 fn = fns[0];
@@ -15920,10 +15913,9 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 templates_name[4] = {};
     u32 templates_n = 0;
     for (; at < listed; ++at) {
-        const bool was_invalid = t->invalid;
         args[at] = arg_type(at);
         if (written_args[at].use == 0 && templates_n < 4) {
-            if (const u32 open = argument_or_open(t, written_args[at].node, &args[at], was_invalid); open != 0) {
+            if (const u32 open = open_template_id(t, written_args[at].node, &args[at]); open != 0) {
                 u32 inside = written_args[at].node;
                 while (p->nodes.data[inside].kind == NodeKind::Paren && p->nodes.data[inside].first != 0) inside = p->nodes.data[inside].first;
                 args[at].takes_address = p->nodes.data[inside].kind == NodeKind::Unary;
@@ -18737,9 +18729,8 @@ static u32 names_templates(Typer* t, u32 node, Expr* out) {
     while (node != 0 && (p->nodes.data[node].kind == NodeKind::Paren || (p->nodes.data[node].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[node].op) == Tok::Amp))) node = p->nodes.data[node].first;
     if (node == 0 || !names_set(p->nodes.data[node])) return 0;
     if (tok_is(t->s, p->nodes.data[node].tok + 1, Tok::Less)) {
-        const bool was_invalid = t->invalid;
         *out = type_expr(t, written, 1);
-        return argument_or_open(t, written, out, was_invalid);
+        return open_template_id(t, written, out);
     }
     u32 tmpl = 0;
     u32 tmpl_inst = 0;
@@ -34646,19 +34637,39 @@ bool unevaluated_explicit_args(Sema* s, u32 member, Env env) {
     return true;
 }
 
-// Whether the expression at `node`, which has no type, is "f<int>", which leaves something of a template to be said, with nothing to say it:
-// alone, or beside a number, "f<int> == 1".
-static bool open_alone(Typer* t, u32 node) {
-    const Node& n = t->s->p->nodes.data[node];
-    Expr open = {};
-    if (n.kind != NodeKind::Binary) return open_template_id(t, node, &open) != 0;
-    for (u32 i = 0; i < 2; ++i) {
-        const QualType other = type_expr(t, i == 0 ? n.last : n.first, 1).type;
-        open = Expr{};
-        if (other != 0 && canonical_type(t->s, other).kind == TypeKind::Builtin && open_template_id(t, i == 0 ? n.first : n.last, &open) != 0)
-            return true;
+// Whether "f<int>", which leaves something of a template to be said, stands in the expression at `node` where nothing says it: alone, as an
+// operand of a comma or of "c ? a : b", made void, or beside a number or a pointer, "f<int> == 1".
+static bool open_alone(Typer* t, u32 node, u32 depth) {
+    const Parser* p = t->s->p;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    if (node == 0 || depth > 16) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Comma:
+        case NodeKind::Conditional:
+            for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+                if (open_alone(t, child, depth + 1)) return true;
+            }
+            return false;
+        case NodeKind::Binary:
+            for (u32 i = 0; i < 2; ++i) {
+                const QualType other = type_expr(t, i == 0 ? n.last : n.first, 1).type;
+                const TypeKind kind = other != 0 ? canonical_type(t->s, other).kind : TypeKind::Record;
+                if ((kind == TypeKind::Builtin || kind == TypeKind::Pointer) && open_alone(t, i == 0 ? n.first : n.last, depth + 1)) return true;
+            }
+            return false;
+        case NodeKind::CStyleCast:
+        case NodeKind::NamedCast: {
+            const u32 operand = n.first != 0 ? p->nodes.data[n.first].next : 0;
+            const QualType type = type_expr(t, node, 1).type;
+            const Type to = type != 0 ? canonical_type(t->s, type) : Type{};
+            return to.kind == TypeKind::Builtin && to.builtin == Builtin::Void && open_alone(t, operand, depth + 1);
+        }
+        default: break;
     }
-    return false;
+    // (One that has a type is the one function its arguments say all of.)
+    Expr open = {};
+    return open_template_id(t, node, &open) != 0 && type_expr(t, node, 1).type == 0;
 }
 
 Expr unevaluated_expr(Sema* s, u32 node, Env env, bool* invalid) {
@@ -34669,7 +34680,7 @@ Expr unevaluated_expr(Sema* s, u32 node, Env env, bool* invalid) {
     ++s->unevaluated;
     Expr e = type_expr(&t, node, 0);
     if (s->judged_operands != 0 && !t.invalid && expr_valid(&t, node, 0) == 0) t.invalid = true;
-    if (s->judged_operands != 0 && !t.invalid && e.type == 0 && open_alone(&t, node)) t.invalid = true;
+    if (s->judged_operands != 0 && !t.invalid && open_alone(&t, node, 0)) t.invalid = true;
     --s->unevaluated;
     if (t.invalid) *invalid = true;
     return e.type == 0 || is_unresolved(s, e.type) ? Expr{} : e;
@@ -35004,6 +35015,9 @@ static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) 
     // (Nor one whose value is discarded, "decltype((void)(declval<S&>() << declval<T>()))" or
     // "decltype(declval<T>().foo(), void())": void whatever its operand, which may have none.)
     if (e.type != 0 && !t.invalid && discards_invalid(&t, operand, e.type, 0)) t.invalid = true;
+    // (Nor one that leaves something of a template to be said, "decltype(&C::template Requires<T>)" of "template <typename T, typename...>
+    // auto Requires(T* x) -> decltype(x->f())" and a T with no f: nothing here says it.)
+    if (!t.invalid && open_alone(&t, operand, 0)) t.invalid = true;
     QualType named = e.type != 0 && !t.invalid ? declared_type_of_name(&t, s->p->nodes.data[operand]) : 0;
     --s->unevaluated;
     if (t.invalid) *invalid = true;
@@ -35827,7 +35841,7 @@ int requirement_expr(Sema* s, u32 node, Env env, QualType* of_expression) {
     ++s->judged_operands;
     int holds = alone_valid(&t, node, 0);
     --s->judged_operands;
-    if (holds < 0 && open_alone(&t, node)) holds = 0;
+    if (holds != 0 && open_alone(&t, node, 0)) holds = 0;
     if (holds == 1) {
         Expr e = type_expr(&t, node, 0);
         if (e.type == 0 || is_unresolved(s, e.type)) {
@@ -35888,7 +35902,7 @@ int body_requires(Typer* t, u32 node) {
             ++s->judged_operands;
             holds = named ? 1 : alone_valid(&judge, r.first, 0);
             --s->judged_operands;
-            if (holds < 0 && open_alone(&judge, r.first)) holds = 0;
+            if (holds != 0 && !named && open_alone(&judge, r.first, 0)) holds = 0;
             if (holds == 1 && !named) {
                 const Expr made = type_expr(&judge, r.first, 0);
                 if (made.type == 0 && judge.invalid) holds = 0;

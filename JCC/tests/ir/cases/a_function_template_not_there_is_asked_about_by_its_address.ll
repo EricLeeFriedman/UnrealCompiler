@@ -34,6 +34,18 @@ L0:
   ret i32 %t12
 }
 
+define dso_local i32 @"?l@@YAHXZ"() {
+L0:
+  %t0 = call i32 @"??$m@UX@@@@YAHXZ"()
+  ret i32 %t0
+}
+
+define dso_local i32 @"?n@@YAHXZ"() {
+L0:
+  %t0 = call i32 @"??$m@UY@@@@YAHXZ"()
+  ret i32 %t0
+}
+
 define dso_local i32 @"?d@@YAHXZ"() {
 L0:
   %t0 = call i32 @"??$m@UP@@@@YAHXZ"()
@@ -94,13 +106,19 @@ L0:
   %t19 = add nsw i32 %t17, %t18
   %t20 = mul nsw i32 13, %t19
   %t21 = add nsw i32 %t16, %t20
-  ret i32 %t21
+  %t22 = call i32 @"?l@@YAHXZ"()
+  %t23 = call i32 @"?n@@YAHXZ"()
+  %t24 = mul nsw i32 5, %t23
+  %t25 = add nsw i32 %t22, %t24
+  %t26 = mul nsw i32 17, %t25
+  %t27 = add nsw i32 %t21, %t26
+  ret i32 %t27
 }
 
 define linkonce_odr dso_local i32 @"??$f@H@@YAHAEBH@Z"(ptr %a0) comdat {
 L0:
-  %v142 = alloca ptr, align 8
-  store ptr %a0, ptr %v142, align 8
+  %v167 = alloca ptr, align 8
+  store ptr %a0, ptr %v167, align 8
   ret i32 2
 }
 
@@ -108,12 +126,46 @@ $"??$f@H@@YAHAEBH@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$f@UH@@@@YAHAEBUH@@@Z"(ptr %a0) comdat {
 L0:
-  %v138 = alloca ptr, align 8
-  store ptr %a0, ptr %v138, align 8
+  %v163 = alloca ptr, align 8
+  store ptr %a0, ptr %v163, align 8
   ret i32 1
 }
 
 $"??$f@UH@@@@YAHAEBUH@@@Z" = comdat any
+
+define linkonce_odr dso_local i32 @"??$m@UX@@@@YAHXZ"() comdat {
+L0:
+  %t0 = mul nsw i32 3, 2
+  %t1 = add nsw i32 1, %t0
+  %t2 = mul nsw i32 9, 1
+  %t3 = add nsw i32 %t1, %t2
+  %t4 = mul nsw i32 27, 1
+  %t5 = add nsw i32 %t3, %t4
+  %t6 = mul nsw i32 81, 1
+  %t7 = add nsw i32 %t5, %t6
+  %t8 = mul nsw i32 243, 2
+  %t9 = add nsw i32 %t7, %t8
+  ret i32 %t9
+}
+
+$"??$m@UX@@@@YAHXZ" = comdat any
+
+define linkonce_odr dso_local i32 @"??$m@UY@@@@YAHXZ"() comdat {
+L0:
+  %t0 = mul nsw i32 3, 2
+  %t1 = add nsw i32 1, %t0
+  %t2 = mul nsw i32 9, 1
+  %t3 = add nsw i32 %t1, %t2
+  %t4 = mul nsw i32 27, 1
+  %t5 = add nsw i32 %t3, %t4
+  %t6 = mul nsw i32 81, 1
+  %t7 = add nsw i32 %t5, %t6
+  %t8 = mul nsw i32 243, 2
+  %t9 = add nsw i32 %t7, %t8
+  ret i32 %t9
+}
+
+$"??$m@UY@@@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$m@UP@@@@YAHXZ"() comdat {
 L0:

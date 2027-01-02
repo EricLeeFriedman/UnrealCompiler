@@ -4472,7 +4472,7 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             // ("void N::f();" among the statements of a function.)
             // (With a body it is told as a function defined there, once.)
             // ("template<class> friend void A::f() = delete;": a friend defined is named without a qualifier, [class.friend]/6.)
-            if (ds.is_friend && d.is_function && !p->lang_c && p->tentative == 0 && d.name_tok > 0 && p->toks.data[d.name_tok - 1].kind == Tok::ColonColon && (at(p, Tok::LBrace) || at(p, Tok::Equal))) {
+            if (ds.is_friend && d.is_function && !p->lang_c && p->tentative == 0 && d.name_tok > 0 && p->toks.data[d.name_tok - 1].kind == Tok::ColonColon && at(p, Tok::Equal)) {
                 fail(p, "a friend defined here cannot be named with a qualifier");  // (and read on)
             }
             if (ctx == DeclCtx::Block && d.is_function && !ds.is_typedef && !p->lang_c && p->tentative == 0 && d.name_tok > 0 && p->toks.data[d.name_tok - 1].kind == Tok::ColonColon &&

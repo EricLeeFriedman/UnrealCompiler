@@ -26752,9 +26752,14 @@ Expr cast_expr(Typer* t, const Node& n) {
     const u32 value_node = n.first != 0 ? s->p->nodes.data[n.first].next : 0;
     require_complete(t, type, n.tok, DiagCode::IncompleteCast);
     // ("(int())a": no cast gives a function or an array.)
-    // ("(int[])(42)" is C++20's array of the values in parentheses.)
+    // (But "(int[])(42)" and "(int[2])42" are C++20's arrays, made of what converts to an element as from values in parentheses.)
+    const auto of_element = [&]() {
+        if (s->p->before_cxx20 || s->p->lang_c || value_node == 0) return false;
+        const Expr given = type_expr(t, value_node, 0);
+        return given.type != 0 && (is_unresolved(s, given.type) || expr_converts(s, given, c.a) != 0);
+    };
     if (n.kind == NodeKind::CStyleCast && !t->judging && !t->in_template && t->body_inst == 0 && !is_unresolved(s, type) &&
-        (c.kind == TypeKind::Function || (c.kind == TypeKind::Array && !(c.b == 0 && !s->p->before_cxx20 && value_node != 0 && s->p->nodes.data[value_node].kind == NodeKind::Paren)))) {
+        (c.kind == TypeKind::Function || (c.kind == TypeKind::Array && !of_element()))) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
     }
     // ("typedef int A[2]; A(1)": no array is made from values in parentheses before C++20.)

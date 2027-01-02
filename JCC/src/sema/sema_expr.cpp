@@ -11407,16 +11407,18 @@ static void report_range_element(Typer* t, u32 node) {
         element.category = kLvalue;
         if (report_element_copied(t, r, element)) return;
     } else {
-        // (Of a class iterator, only a class bound or copied to another, "const I& x" of elements that are P: what "*it" gives
-        // of anything else is not as certain.)
+        // (Of a class iterator, a class bound or copied to another, "const I& x" of elements that are P, or a number that
+        // "*it" gives by reference: what it gives of anything else is not as certain.)
         element = r.element;
-        if (r.is_array || element.type == 0 || is_unresolved(s, element.type) || canonical_type(s, element.type).kind != TypeKind::Record || has_specifier(s, r.variable, Kw::auto_)) return;
+        if (r.is_array || element.type == 0 || is_unresolved(s, element.type) || has_specifier(s, r.variable, Kw::auto_)) return;
+        const TypeKind given = canonical_type(s, element.type).kind;
+        if (given != TypeKind::Record && !(given == TypeKind::Builtin && element.category == kLvalue)) return;
         QualType held = decl_type(s, r.variable, 0);
         if (held == 0 || is_unresolved(s, held)) return;
         Type h = canonical_type(s, held);
         if (h.kind == TypeKind::LValueRef || h.kind == TypeKind::RValueRef) h = canonical_type(s, h.a);
         const Type from = canonical_type(s, element.type);
-        if (h.kind != TypeKind::Record || (h.a == from.a && h.d == from.d)) return;
+        if (given == TypeKind::Record && (h.kind != TypeKind::Record || (h.a == from.a && h.d == from.d))) return;
     }
     const QualType made = decl_type(s, r.variable, 0);
     if (made == 0 || is_unresolved(s, made)) return;
@@ -20676,6 +20678,13 @@ static void report_several_values(Sema* s, Typer* t, QualType type, u32 first) {
         if (p->nodes.data[item].kind != NodeKind::Pack) ++values;
         else if (t->body_inst != 0 && body_pack_use(t, item, &use)) values += use.count;
         else return;
+    }
+    // ("new T(std::forward<A>(a)...)" of one element: it must convert as the value written there would.)
+    PackUse one = {};
+    if (values == 1 && p->nodes.data[first].next == 0 && p->nodes.data[first].kind == NodeKind::Pack && t->body_inst != 0 && kind != TypeKind::LValueRef && kind != TypeKind::RValueRef && body_pack_use(t, first, &one) && one.count == 1) {
+        const u32 before = body_pack_begin(t, one, 0);
+        report_invalid_conversion(s, t, type, p->nodes.data[first].first, true);
+        body_pack_end(t, one, before);
     }
     if (values > 1) sema_report(s, p->nodes.data[p->nodes.data[first].next != 0 ? p->nodes.data[first].next : first].tok, DiagSeverity::Error, DiagCode::TooManyInitializers);
 }

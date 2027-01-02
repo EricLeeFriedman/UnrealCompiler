@@ -421,6 +421,14 @@ static void check_override_without_base(Sema* s, u32 fn, const DeclSyntax& x) {
 }
 
 // Whether a member function of class `cls` is marked "override".
+// Whether class `def` names a friend, who may convert to a base that others may not.
+static bool befriends(Sema* s, u32 def) {
+    for (u32 c = s->p->decls.data[def].first_child; c != 0; c = s->p->decls.data[c].next) {
+        if (s->p->decls.data[c].flags & kDeclFriend) return true;
+    }
+    return false;
+}
+
 static bool another_says_override(Sema* s, u32 cls) {
     const Parser* p = s->p;
     for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
@@ -489,13 +497,9 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
                 code = DiagCode::OverridesOtherReturn;
             else if ((mc.a != tc.a || mc.d != tc.d) && mc.d == 0 && tc.d == 0 && !decl_is_dependent(s, mc.a) && !decl_is_dependent(s, tc.a) &&
                 (p->decls.data[mc.a].flags & kDeclDefinition) && !derives_from(s, mc, tc)) code = DiagCode::OverridesOtherReturn;
-            // (And a base that is there once: not "D*" for "A*" of a D with two A.)
-            else if ((mc.a != tc.a || mc.d != tc.d) && mc.d == 0 && tc.d == 0 && (p->decls.data[mc.a].flags & kDeclDefinition) && !decl_is_dependent(s, mc.a) && !decl_is_dependent(s, tc.a)) {
-                u32 copies = 0;
-                bool virtual_seen = false;
-                const bool counted = base_subobjects(s, Entity{tc.a, 0}, Entity{mc.a, 0}, &copies, &virtual_seen);
-                if (counted && copies > 1 && !virtual_seen) code = DiagCode::OverridesOtherReturn;
-            }
+            // (And the other is one base of it, which all may convert to, [class.virtual]/8.)
+            if (code == DiagCode::None && (mc.a != tc.a || mc.d != tc.d) && mc.d == 0 && tc.d == 0 && !decl_is_dependent(s, mc.a) && !decl_is_dependent(s, tc.a) && (p->decls.data[mc.a].flags & kDeclDefinition) &&
+                (base_is_repeated(s, Entity{mc.a, 0}, Entity{tc.a, 0}) || (base_conversion_barred(s, Entity{mc.a, 0}, Entity{tc.a, 0}) && !befriends(s, mc.a)))) code = DiagCode::OverridesOtherReturn;
         }
     }
     const bool overrides = overridden.count != 0 && !unknown;

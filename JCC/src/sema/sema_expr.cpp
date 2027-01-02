@@ -19112,6 +19112,14 @@ static bool value_range(Typer* t, u32 node, const Expr& e, u32 depth, IntRange* 
     }
     const Node& n = p->nodes.data[node];
     const Type c = canonical_type(s, e.type);
+    // ("int const n = 10;" of a template's body, which is not evaluated here: a constant written as a number is not negative.)
+    if (n.kind == NodeKind::Name && n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Var && (canonical(s, e.type) & kQualConst)) {
+        const u32 init = p->decls.data[n.ref].init;
+        if (init != 0 && p->nodes.data[init].kind == NodeKind::Number) {
+            *out = {31, true};
+            return true;
+        }
+    }
     const auto part = [&](u32 of, Expr* typed, IntRange* range) {
         *typed = type_expr(t, of, depth + 1);
         return value_range(t, of, *typed, depth + 1, range);
@@ -19286,6 +19294,10 @@ static void check_sign_compare(Typer* t, const Node& n, const Expr* operands) {
         Why why = Why::None;
         if (eval_node(s, signed_node, t->env, &v, &why) && !v.is_unsigned && value_signed(v) == -1) return;
     }
+    // (Two constants: "-1 > 2u" says what is meant, and clang says nothing of it.)
+    Value whole = {};
+    Why why = Why::None;
+    if (eval_node(s, signed_node, t->env, &whole, &why) && eval_node(s, unsigned_node, t->env, &whole, &why)) return;
     report_types(s, n.tok, DiagCode::SignCompare, operands[0].type, operands[1].type);
 }
 
@@ -46317,6 +46329,12 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
     switch (n.kind) {
         case NodeKind::Paren: check_discarded(t, n.first, depth + 1, comparisons); return;
         case NodeKind::Comma:
+            // (One that is a class's own "operator," does what it says: "symbols += "Joel", "Ruby";".)
+            type_expr(t, node, 0);
+            if (const u64* chosen = s->callees.find(node_key(t, node)); chosen != nullptr) {
+                const u32 fn = static_cast<u32>(*chosen);
+                if (fn != 0 && fn < p->decls.count && p->decls.data[fn].kind == DeclKind::Function) return;
+            }
             // ("a == b, a;": clang says nothing of the comparison on the left of a comma.)
             for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) check_discarded(t, c, depth + 1, comparisons && p->nodes.data[c].next == 0);
             return;
@@ -46503,7 +46521,8 @@ static void check_set_but_unused(Sema* s, Arena* arena, const VariableUses& uses
         const Decl& d = p->decls.data[decl];
         // (What a condition declares and nothing names, "if (T* p = f()) {}", is read only by the condition, which clang does not
         // count. It says nothing of a range-for's variable.)
-        const bool unnamed_condition = (uses.declared[decl] & kDeclaredByCondition) && uses.named[decl] == 0;
+        // (Nor of the parameters of a function type a condition's initializer writes, "H<int (*)(char)>::value".)
+        const bool unnamed_condition = d.kind != DeclKind::Param && (uses.declared[decl] & kDeclaredByCondition) && uses.named[decl] == 0;
         if ((uses.declared[decl] & kDeclaredByRange) || (!unnamed_condition && (sets[decl] == 0 || sets[decl] != uses.named[decl] || (uses.declared[decl] & kDeclaredByCondition)))) continue;
         const bool parameter = d.kind == DeclKind::Param;
         if (!(s->options.warnings.words[0] & (parameter ? kWarnUnusedButSetParameter : kWarnUnusedButSetVariable))) continue;
@@ -50096,6 +50115,19 @@ static void drop_errors_of_unowned(Sema* s) {
             continue;
         }
         s->diags.data[kept++] = d;
+    }
+    s->diags.count = kept;
+}
+
+// -Wsign-compare of a comparison that is never run, "false && (a == b)", "if (false)": clang says nothing of it.
+static void drop_sign_compares_not_run(Sema* s) {
+    if (s->compares_not_run.count == 0) return;
+    u32 kept = 0;
+    for (u32 i = 0; i < s->diags.count; ++i) {
+        const SemaDiag d = s->diags.data[i];
+        bool run = true;
+        for (u32 k = 0; static_cast<DiagCode>(d.code) == DiagCode::SignCompare && run && k < s->compares_not_run.count; ++k) run = s->compares_not_run.data[k] != d.tok;
+        if (run) s->diags.data[kept++] = d;
     }
     s->diags.count = kept;
 }
@@ -53781,8 +53813,16 @@ static void check_auto_declarators(Sema* s, u32 decl, u32* before) {
     Tok op = Tok::None;
     Tok other_op = Tok::None;
     if (!simple_declarator(s, decl, &op) || !simple_declarator(s, other, &other_op) || op != other_op || decl_is_dependent(s, decl) || decl_is_dependent(s, other)) return;
+    // (Typed as the function around them types: "this" is const in a const member function.)
+    u32 function = decl;
+    for (u32 scope = d.scope; scope != 0; scope = p->scopes.data[scope].parent) {
+        if (p->scopes.data[scope].kind == ScopeKind::Function && p->scopes.data[scope].owner != 0) {
+            function = p->scopes.data[scope].owner;
+            break;
+        }
+    }
     Typer t = {};
-    typer_begin(s, &t, decl);
+    typer_begin(s, &t, function);
     if (t.in_template) return;
     QualType types[2] = {};
     const u32 pair[2] = {other, decl};
@@ -56455,6 +56495,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_member_specialized_after(s, decl);
     drop_errors_of_unowned(s);
     drop_errors_of_unread_bodies(s);
+    drop_sign_compares_not_run(s);
     drop_uses_of_undeclared_members(s);
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }

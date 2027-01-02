@@ -179,6 +179,7 @@ enum : u32 {
     kNameNoGuess = 1 << 4,         // do not take <...> after an undeclared name as template arguments
     kNameNamespace = 1 << 5,       // only a namespace is meant: "using namespace Generators;" in a class with a member Generators
     kNameTag = 1 << 6,             // the name after "class" or "enum", which may be a new one: not checked for being ambiguous
+    kNameAfterDecltype = 1 << 7,   // with kNameAfterDependent: "decltype(x)::" in an expression, whose class need not be a dependent one
 };
 
 enum : u32 {

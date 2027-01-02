@@ -1,0 +1,15 @@
+enum class M { a = 3, b = 5 };
+struct Os { int sum; };
+namespace out {
+Os& operator<<(Os& o, M m) { o.sum = o.sum * 10 + static_cast<int>(m); return o; }
+Os& operator<<(Os& o, const M* m) { o.sum = o.sum * 100 + static_cast<int>(*m); return o; }
+}
+namespace mid { using out::operator<<; }
+namespace io { using mid::operator<<; }
+int run() {
+    Os os{0};
+    using io::operator<<;
+    M last = M::b;
+    os << M::a << M::b << &last;
+    return os.sum;
+}

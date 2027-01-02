@@ -686,6 +686,10 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                         // as a statement. (The statement's other reading, "a < b > ::c", is no
                         // reading of a name that is declared as a template.)
                         take = true;
+                    } else if ((mode & kNameAfterDecltype) && p->template_names.contains(name) && (template_args_then_scope(p) || guess_template_args(p) || guess_member_variable_template_args(p))) {
+                        // "f<decltype(Partial())::Element<0>>()", of a class that is no dependent
+                        // one, with "template" left out as it may be: the same reading of a template's name.
+                        take = true;
                     } else if (kind == NameKind::Dependent && qualified && ends_in_expansion(p)) {
                         // "decltype(&C::Requires<Ts...>)" with "template" left out, which MSVC and clang-cl take: no
                         // comparison has a pack expanded just before its ">".
@@ -1730,7 +1734,7 @@ bool parse_primary(Parser* p) {
             if (at(p, Tok::ColonColon)) {
                 bump(p);
                 NameInfo n = {};
-                if (!parse_name(p, &n, kNameAfterDependent)) return false;
+                if (!parse_name(p, &n, kNameAfterDependent | kNameAfterDecltype)) return false;
                 // "decltype(x)::B{42}": a value made of the class the name names.
                 // ("decltype(x)::value_type(3, 4)", of a name that only types have among the members seen.)
                 if (at(p, Tok::LBrace) ||

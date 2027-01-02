@@ -1734,13 +1734,13 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::JumpIntoHandler: return "a jump into a try block or a handler";
         case DiagCode::BoolSigned: return "\"bool\", or a type that is named, cannot be signed or unsigned";
         case DiagCode::LeaveOutsideTry: return "\"__leave\" outside a \"__try\" block";
-        case DiagCode::AllocationInNamespace: return "'operator new' and 'operator delete' cannot be declared inside a namespace";
-        case DiagCode::AllocationStatic: return "'operator new' and 'operator delete' cannot be declared static at file scope";
+        case DiagCode::AllocationInNamespace: return "an allocation function belongs at file scope or in a class, not in a namespace";
+        case DiagCode::AllocationStatic: return "an allocation function at file scope cannot be 'static'";
         case DiagCode::DesignatorMismatch: return "'.name' initializes a member of a class and '[n]' an element of an array, and this is the other or neither";
         case DiagCode::MemberExtern: return "a member cannot be declared 'extern'";
         case DiagCode::TagDefinedInResult: return "a type cannot be defined in the result type of a function";
-        case DiagCode::RegisterInCxx17: return "ISO C++17 does not allow 'register' storage class specifier";
-        case DiagCode::ExceptionSpecInCxx17: return "ISO C++17 does not allow dynamic exception specifications";
+        case DiagCode::RegisterInCxx17: return "'register' is no longer part of C++ since C++17";
+        case DiagCode::ExceptionSpecInCxx17: return "a list of types in 'throw(...)' is no longer part of C++ since C++17";
         case DiagCode::TypeDefinedInAlias: return "a class cannot be defined in an alias template";
         case DiagCode::NamespaceAsValue: return "a namespace is named where a value is needed";
         case DiagCode::PartialSpecializationFriend: return "a partial specialization cannot be a friend";

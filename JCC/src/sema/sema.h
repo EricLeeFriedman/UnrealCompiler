@@ -1622,7 +1622,7 @@ bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u3
 // complete, as clang does).
 const RecordLayout* sema_layout_if_done(Sema* s, QualType record);
 
-const Type& type_of(const Sema* s, QualType t);
+inline const Type& type_of(const Sema* s, QualType t) { return s->types.data[qt_index(t)]; }
 inline QualType canonical(const Sema* s, QualType t) { return type_of(s, t).canonical | qt_quals(t); }
 // Size and alignment in bytes. False if not known (an Unresolved type, an incomplete class).
 bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why);

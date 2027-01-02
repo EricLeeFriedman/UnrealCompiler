@@ -1740,7 +1740,7 @@ void do_include(Pp* pp, PpContext* c, const Directive& d) {
     bool ok = pp_read_header_name(pp, &name, &angled);
     if (ok && c->tok < d.end_tok) {
         const PpToken& extra = c->file->tokens[c->tok];
-        pp_warn(pp, c->loc_base + extra.loc, extra.length, kPpWarnExtraTokens, "extra tokens at end of #include directive", Str{}, "", 0);
+        if (d.kind != Dir::Import) pp_warn(pp, c->loc_base + extra.loc, extra.length, kPpWarnExtraTokens, "extra tokens at end of #include directive", Str{}, "", 0);
     }
     end_directive_line(pp, c, d);
     if (!ok || name.len == 0) {

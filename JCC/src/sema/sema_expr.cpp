@@ -29684,8 +29684,8 @@ void typer_begin(Sema* s, Typer* t, u32 function) {
     if (scope.kind == ScopeKind::Class && scope.owner != 0 && !(d.flags & kDeclFriend)) {
         // A definition outside the class does not repeat "static": the declaration inside says.
         // (One written in the class says for itself: "static int f(int)" beside "int f() const".)
-        bool in_class = false;
-        for (u32 m = p->decls.data[scope.owner].first_child; m != 0 && !in_class; m = p->decls.data[m].next) in_class = m == function;
+        // (Written in the class, it is the class's child: not searched for among the others, one by one for each member.)
+        const bool in_class = d.parent == scope.owner;
         u32 own_params = 0;
         for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) own_params += p->decls.data[c].kind == DeclKind::Param;
         // (A member template's function is not a function that is not a template: "template <class

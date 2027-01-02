@@ -1,0 +1,20 @@
+// An object of a lambda that captures nothing, made of '{}' as an argument and a result.
+using L = decltype([](auto x) { return int(x) * 2; });
+using M = decltype([](int x) { return x * 3; });
+template <class T> int f(T t) { return t(3); } int f2(M m) { return m(4); } template <class T> int f3(const T& t) { return t(3); } struct W { L l; M m{}; }; template <class T> struct Z { T t; Z(T x) : t(x) {} };
+int c_0() { return f<L>({}); } int c_1() { return f2({}); } int c_2() { return f3<L>({}); } int c_3() { L l = {}; W w = {}; W v{{}, {}}; return l(4) + w.l(1) + v.m(2); } int c_4() { return f<M>({}); } int c_5() { Z<L> z({}); return z.t(4); }
+L g() { return {}; } int c_6() { return g()(5) + f2(M{}) + f<L>(L()); } int c_7() { return f3<M>({}); }
+int k(M) { return 1; } int k(int*) { return 2; } int k(const char (&)[3]) { return 3; } int c_8() { return f2(M()); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    return static_cast<int>(h & 0x7fffffff);
+}

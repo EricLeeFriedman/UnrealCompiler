@@ -2546,6 +2546,8 @@ Val complex_part_val(Emit* e, Scalar sc, Str value, u32 index) {
 // The value `v` as a value of the machine type `to`. `is_explicit` for a cast that is written,
 // which may turn a pointer into an integer or back.
 
+Str vector_splat(Emit* e, Scalar vec, Val v);
+
 Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
     if (e->why != nullptr) return Str{};
     Scalar from = v.scalar;
@@ -2562,6 +2564,8 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
         putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(made), reg_type(from), S(v.text), reg_type(to));
         return made;
     }
+    if (to.kind == kVector && (from.kind == kInt || from.kind == kFloat || from.kind == kBool))
+        return vector_splat(e, to, v);  // (to an ext_vector_type: each lane is the number)
     if (from.kind == kVector || to.kind == kVector) {
         // One vector as another of the same size is the same bits.
         if (from.kind != kVector || to.kind != kVector || from.bits * from.lanes != to.bits * to.lanes) {
@@ -15023,6 +15027,16 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     if (e->why != nullptr) return Val{};
                     push_temp(e, converted, made_type);
                 }
+                if (converted.len == 0 && canonical_type(s, made_type).kind == TypeKind::Closure) {
+                    // (A lambda's closure, made by default or of another one.)
+                    u32 bytes = 0;
+                    u32 align = 1;
+                    if (!closure_size(e, made_type, &bytes, &align)) return Val{};
+                    converted = temp_slot(e, bytes, align);
+                    closure_into(e, arg, converted, made_type);
+                    if (e->why != nullptr) return Val{};
+                    if (needs_destruction(s, made_type, 0)) push_temp(e, converted, made_type);
+                }
                 const RecordLayout* made_layout = converted.len == 0 && canonical_type(s, made_type).kind == TypeKind::Record ? plain_layout(s, made_type) : nullptr;
                 if (converted.len == 0 && made_layout == nullptr) return fail(e, "a list of initializers given_here to a reference to this");
                 if (made_layout != nullptr) {
@@ -15101,6 +15115,9 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     const Val from = closure_part(e, given_here[at], param);
                     if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument that is another lambda's closure");
                     copy_closure(e, copy, from.text, param & ~kQualMask);
+                } else if (given_here == nullptr && canonical_type(s, param).kind == TypeKind::Closure &&
+                           p->nodes.data[arg].kind == NodeKind::InitList) {
+                    closure_into(e, arg, copy, param & ~kQualMask);  // ("f({})": made by default)
                 } else if (canonical_type(s, param).kind == TypeKind::Closure) {
                     // A closure: its bytes.
                     Val from = closure_part(e, given_here != nullptr ? given_here[at] : expr(e, arg), param);
@@ -31901,7 +31918,15 @@ void statement_inner(Emit* e, u32 node) {
                     return;
                 }
                 Str into = pass.how == kPassAddress ? str_lit("%ret") : temp_slot(e, pass.size, pass.align);
-                Val from = closure_made(e, n.first, into, e->result);
+                Val from = {};
+                if (n.first != 0 && p->nodes.data[n.first].kind == NodeKind::InitList) {
+                    closure_into(e, n.first, into, e->result & ~kQualMask);  // ("return {};": made by default)
+                    from.text = into;
+                    from.type = e->result;
+                    from.is_lvalue = true;
+                } else {
+                    from = closure_made(e, n.first, into, e->result);
+                }
                 if (e->why != nullptr) return;
                 if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, e->result & ~kQualMask)) {
                     fail(e, "a closure returned from another lambda's");

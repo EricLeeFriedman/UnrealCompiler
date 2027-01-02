@@ -1,0 +1,19 @@
+// get<I>(*this) in a class with a dependent base, before any get is declared.
+template <int I, class T> struct lf { T v; }; template <int...> struct is {};
+template <class T> struct A : lf<0, T>, lf<1, T> { int f() const { return get<0>(*this); } template <int I> int g() const { return get<I>(*this); } template <int... I> int h(is<I...>) const { return (get<I>(*this) + ...); } template <int... I> void k(is<I...>) { ((get<I>(*this) = I + 5), ...); } template <int I> int m() const { return int(get<I>(*this)); } template <int I> int n() { get<I>(*this) = 4; return get<I>(*this); } template <int I> int o() { return static_cast<int>(get<I>(*this)) + 1; } template <class... U, int... I> int p(is<I...>) { return sum((U)get<I>(*this)...); } static int sum(int a, int b) { return a * 10 + b; } template <int... I> int q(is<I...>) { return sum(static_cast<int>(get<I>(*this))...); } };
+template <int I, class T> T& get(lf<I, T>& x) { return x.v; } template <int I, class T> const T& get(const lf<I, T>& x) { return x.v; }
+A<int> mk() { return {{1}, {2}}; }
+int c_0() { return mk().f(); } int c_1() { return mk().g<1>(); } int c_2() { return mk().h(is<0, 1>{}); } int c_3() { auto a = mk(); a.k(is<0, 1>{}); return a.h(is<0, 1>{}); } int c_4() { return mk().m<1>(); } int c_5() { return mk().n<1>(); } int c_6() { return mk().o<1>(); } int c_7() { return mk().p<int, int>(is<0, 1>{}); } int c_8() { return mk().q(is<0, 1>{}); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    return static_cast<int>(h & 0x7fffffff);
+}

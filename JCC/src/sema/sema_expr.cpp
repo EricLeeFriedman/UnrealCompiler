@@ -23750,6 +23750,16 @@ static void check_other_kind(Sema* s, u32 decl) {
             sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::DeclaredAsAnotherKind, p->decls.data[before].tok, Str{});
             return;
         }
+        // ("int f(int n) { typedef int n; }": the outermost block of a function has the parameters' names.)
+        if (d.kind == DeclKind::Typedef && home.kind == ScopeKind::Block && home.reserved != kScopeOfStatement && home.parent != 0 && p->scopes.data[home.parent].kind == ScopeKind::Function) {
+            const u32* params = p->names.find((u64{home.parent} << 32) | d.name);
+            for (u32 before = params != nullptr ? *params : 0, steps = 0; before != 0 && steps < 64; before = p->decls.data[before].prev_named, ++steps) {
+                const Decl& o = p->decls.data[before];
+                if (o.scope != home.parent || o.kind != DeclKind::Param) continue;
+                sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::DeclaredAsAnotherKind, o.tok, Str{});
+                return;
+            }
+        }
         return;
     }
     // (A class template's member has not its name either.)

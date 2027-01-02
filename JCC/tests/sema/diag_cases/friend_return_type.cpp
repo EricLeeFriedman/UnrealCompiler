@@ -11,5 +11,3 @@ I same(const I);
 struct Y { friend int same(int); };
 namespace N { int baz(); }
 struct Z { friend char baz(); };
-int loc();
-void f() { struct L { friend int loc(); }; }

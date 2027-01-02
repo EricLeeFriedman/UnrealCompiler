@@ -560,7 +560,6 @@ DeclInfo* info_of(Sema* s, u32 decl, u32 inst) {
     return &s->info.data[*slot];
 }
 
-const DeclSyntax* syntax_or_null(const Sema* s, u32 decl) { return decl < s->p->syntax.count ? &s->p->syntax.data[decl] : nullptr; }
 
 bool decl_is_dependent(const Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -3341,6 +3340,12 @@ bool nothrow_before(Sema* s, u32 decl, u32 inst, QualType type) {
 }
 
 static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
+    // (Most are asked of a declaration of no template's instance whose type is kept, with no pack
+    // bound: answered here, without setting up the reading.)
+    if (inst == 0 && !as_written && s->pack_subs.count == 0 && decl != 0 && decl < s->p->decls.count) {
+        const DeclInfo& kept = s->info.data[decl];
+        if (kept.state & kInfoTypeDone) return kept.type;
+    }
     if (inst == 0 || decl == 0 || decl >= s->p->decls.count) return read_decl_type_in(s, decl, inst, as_written);
     if (!instance_begin(s, decl)) return type_unresolved(s, Why::Cycle, s->p->decls.data[decl].tok);
     const QualType type = read_decl_type_in(s, decl, inst, as_written);

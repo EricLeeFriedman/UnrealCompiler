@@ -80,7 +80,6 @@ QualType make(Sema* s, TypeKind kind, Builtin builtin, u16 flags, u32 a, u32 b, 
 
 }  // namespace
 
-const Type& type_of(const Sema* s, QualType t) { return s->types.data[qt_index(t)]; }
 
 QualType type_builtin(Sema* s, Builtin b) { return s->builtin[static_cast<u32>(b)]; }
 

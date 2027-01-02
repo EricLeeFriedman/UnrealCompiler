@@ -46345,6 +46345,35 @@ static bool has_no_effect(Typer* t, u32 node, u32 depth) {
 }
 
 // An expression whose value nothing takes.
+// The C library functions that clang marks "const": nothing but their result comes of a call.
+static bool only_of_its_arguments(Str name) {
+    static const char* const names[] = {"abs", "fabs", "ceil", "floor", "cbrt", "copysign", "fmax", "fmin", "nearbyint", "rint", "round", "trunc", "fma"};
+    for (const char* known : names) {
+        const Str one = str_from_cstr(known);
+        // ("ceilf" too, but no "absf".)
+        if (str_eq(name, one) || (name.len == one.len + 1 && name.data[one.len] == 'f' && !str_eq(one, str_lit("abs")) && str_eq(Str{name.data, one.len}, one))) return true;
+    }
+    return false;
+}
+
+// "static_cast<S>(z);": a conversion function of z's own class to S that says its result must be used.
+static bool converts_by_nodiscard(Typer* t, u32 operand, QualType to) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (operand == 0 || p->nodes.data[operand].next != 0) return false;
+    const Expr from = type_expr(t, operand, 0);
+    if (from.type == 0 || is_unresolved(s, from.type)) return false;
+    const Type c = canonical_type(s, from.type);
+    if (c.kind != TypeKind::Record || c.a >= p->decls.count) return false;
+    const u32* latest = p->names.find((u64{p->decls.data[c.a].own_scope} << 32) | kNameConversion);
+    for (u32 fn = latest != nullptr ? *latest : 0, steps = 0; fn != 0 && steps < 32; fn = p->decls.data[fn].prev_named, ++steps) {
+        if (p->decls.data[fn].kind != DeclKind::Function || !says_nodiscard(s, fn)) continue;
+        const QualType target = conversion_target(s, fn, c.d);
+        if (target != 0 && !is_unresolved(s, target) && (canonical(s, target) & ~kQualMask) == (canonical(s, to) & ~kQualMask)) return true;
+    }
+    return false;
+}
+
 static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = true) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -46440,7 +46469,7 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
             if (made.type == 0 || is_unresolved(s, made.type)) return;
             const Type to = canonical_type(s, made.type);
             if (to.kind == TypeKind::Record) {
-                warn = made.category == kPrvalue && type_says_nodiscard(s, made.type);
+                warn = made.category == kPrvalue && (type_says_nodiscard(s, made.type) || converts_by_nodiscard(t, p->nodes.data[n.first].next, made.type));
                 break;
             }
             if (to.kind == TypeKind::Builtin && to.builtin == Builtin::Void) return;
@@ -46450,6 +46479,13 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
         default: return;
     }
     if (warn && (s->options.warnings.words[0] & kWarnUnusedResult) && !(parse_warnings_off_at(s->p, n.tok).words[0] & kWarnUnusedResult)) sema_report(s, first_token(s->p, node, 0), DiagSeverity::Warning, DiagCode::UnusedResult);
+    // "fabs(x);": clang knows the C library's functions that only give a value of their arguments.
+    if (!warn && n.kind == NodeKind::Call && (s->options.warnings.words[0] & kWarnUnusedValue) && !(parse_warnings_off_at(s->p, n.tok).words[0] & kWarnUnusedValue)) {
+        const u64* chosen = s->callees.find(node_key(t, node));
+        const u32 fn = chosen != nullptr && (*chosen >> 32) < 0xFFFFFFF0u ? static_cast<u32>(*chosen) : 0;
+        if (fn != 0 && fn < p->decls.count && p->decls.data[fn].kind == DeclKind::Function && (p->decls.data[fn].reserved & kDeclCLinkage) && only_of_its_arguments(ident_text(s, p->decls.data[fn].name)))
+            sema_report(s, first_token(s->p, node, 0), DiagSeverity::Warning, DiagCode::UnusedExpressionResult);
+    }
 }
 
 // Counts in `sets` the variable or parameter that the expression statement `node` only gives a value: "x = 1;",

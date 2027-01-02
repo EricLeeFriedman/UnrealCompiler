@@ -24,3 +24,7 @@ template <class T> R<T> G<T>::s(1);
 auto* z = &G<unsigned>::s;
 struct M { R<char> m{1}; };
 M m;
+template <class T> struct Q {
+    static const int* p = 0;   // error
+    static int* const q = 0;
+};

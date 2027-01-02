@@ -1632,7 +1632,9 @@ void check_templated_static_value(Sema* s, u32 decl, const Specifiers& spec) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[decl];
     if (d.init == 0 || d.parent != p->scopes.data[d.scope].owner || !(p->scopes.data[d.scope].flags & kScopeTemplated) || (d.flags & kDeclSpecialization)) return;
-    if ((spec.words & kSpecConstexpr) || has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::const_)) return;
+    // ("static const int* p = 0;": the "const" is of what is pointed at, not of the member.)
+    const bool pointer = d.tok > 0 && tok_is(s, d.tok - 1, Tok::Star);
+    if ((spec.words & kSpecConstexpr) || has_specifier(s, decl, Kw::inline_) || (has_specifier(s, decl, Kw::const_) && !pointer)) return;
     const NodeKind value = p->nodes.data[d.init].kind;
     const bool literal = value == NodeKind::Number || value == NodeKind::Bool;
     const bool judged = (spec.words & (kSpecInt | kSpecFloating | kSpecDouble | kSpecChar | kSpecOtherChar | kSpecSizedInt | kSpecShort | kSpecSigned | kSpecUnsigned)) != 0 || (literal && (spec.words & kSpecAuto));

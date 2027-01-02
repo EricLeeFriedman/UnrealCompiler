@@ -1627,8 +1627,9 @@ static Giver best_giver(Sema* s, const ConversionFound* found, const ClassGiver*
 // What `arg` becomes where `to` is wanted, a class or a reference to one. `made`: as the object is made or the reference bound,
 // [dcl.init.ref]/5; else as overload choice sees it, [over.ics.ref], where the two differ in clang-cl: a reference is not bound there to
 // an object of a derived class that is returned, and a T made for "T&&" of what gives a "const T" counts. *chosen is the function, and *after
-// what follows it. `explicit_too`: not judged where an explicit function would be one of them.
-static Giver class_giver(Sema* s, const Expr& arg, QualType to, bool made, bool explicit_too, u32 depth, ConversionFound* chosen, Conv* after) {
+// what follows it. `explicit_too`: not judged where an explicit function would be one of them, or `explicit_weighed` with the others.
+static Giver class_giver(Sema* s, const Expr& arg, QualType to, bool made, bool explicit_too, u32 depth, ConversionFound* chosen, Conv* after,
+                         bool explicit_weighed = false) {
     const Type tc = canonical_type(s, to);
     const bool refers = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
     const QualType wanted = refers ? canonical(s, tc.a) : canonical(s, to);
@@ -1657,7 +1658,7 @@ static Giver class_giver(Sema* s, const Expr& arg, QualType to, bool made, bool 
         if (gc.kind != TypeKind::Record) continue;
         const int up = gc.a == wt.a && gc.d == wt.d ? 0 : base_distance(s, Entity{gc.a, gc.d}, Entity{wt.a, wt.d}, 0);
         if (up == -1 || (up > 0 && found[i].is_explicit)) continue;  // (an explicit one gives the class itself or nothing)
-        if (up < 0 || found[i].repeated || found[i].is_explicit || (qt_quals(given) & kQualVolatile)) return Giver::Untold;
+        if (up < 0 || found[i].repeated || (found[i].is_explicit && !explicit_weighed) || (qt_quals(given) & kQualVolatile)) return Giver::Untold;
         givers[count++] = {i, Entity{gc.a, gc.d}, qt_quals(given), up, reference ? gives.kind : TypeKind::None};
     }
     if (count == 0) return Giver::Untold;
@@ -3410,6 +3411,9 @@ static bool list_not_constructed(Sema* s, const Expr& arg, QualType target, bool
     ++s->copy_probe;
     // (The zero of "{0}" may be a null pointer, which its type does not say.)
     bool none = !arg.list_zero && class_constructible_from(s, made_class, element) == 0;
+    // (Of an object of another class: no explicit function converts it here, which beside another would be ambiguous.)
+    if (none && canonical_type(s, element.type).kind == TypeKind::Record)
+        none = constructors_for(s, made_class, &element, 1, true, true, false).kind != Overload::Chosen;
     // (A constructor that takes the list itself, "X(std::initializer_list<T>)", makes it whatever the others do. An explicit one that is
     // chosen, [over.match.list], is ill-formed.)
     const OverloadResult made = constructors_for(s, made_class, &element, 1, false, true, false);
@@ -9791,28 +9795,59 @@ static bool may_give_class(Sema* s, const Expr& arg, QualType self, bool explici
 }
 
 // "T(x)" by "explicit operator const T&()" of x's class: the copy and the move constructor are given what an explicit function refers to as
-// well, [over.match.copy]/1.2. Those that are not in the set already are added; `given`: the class declares neither.
-static void add_explicitly_converted(Set* set, u32 scope, u32 env, const Expr& arg, QualType self, bool given) {
+// well, [over.match.copy]/1.2. Those that are not in the set already are added, and the others converted so; `given`: the class declares neither.
+// Whether any was, in which case two of them by two functions, or by one and a constructor, are ambiguous.
+static bool add_explicitly_converted(Set* set, u32 scope, u32 env, const Expr& arg, QualType self, bool explicit_too, bool given) {
     Sema* s = set->s;
     const Parser* p = s->p;
-    for (const Candidate& c : set->list) {
-        if (takes_the_class(s, c, self)) return;
+    if (!explicit_too || explicit_reference_conversions(s, arg, type_reference(s, self | kQualConst, false)) == 0) {
+        // (Or by two functions that are not: "operator T&()" and "operator T&&() const".)
+        ConversionFound to_copy = {};
+        ConversionFound to_move = {};
+        Conv after = {};
+        if (class_giver(s, arg, type_reference(s, self | kQualConst, false), false, false, 0, &to_copy, &after) != Giver::One) return false;
+        if (class_giver(s, arg, type_reference(s, self, true), false, false, 0, &to_move, &after) != Giver::One || to_move.decl == to_copy.decl)
+            return false;
     }
-    const auto add = [&](u32 decl, u8 implicit, QualType param) {
-        if (explicit_reference_conversions(s, arg, param) != 1) return;
-        Candidate made = {};
-        made.decl = decl;
-        made.inst = decl != 0 ? env : 0;
-        made.implicit = implicit;
-        made.result = type_builtin(s, Builtin::Void);
-        made.state = kViable;
+    bool changed = false;
+    const auto add = [&](Candidate* made, QualType param, bool there) {
+        ConversionFound chosen = {};
+        Conv after = {};
+        const Giver one = class_giver(s, arg, param, false, explicit_too, 0, &chosen, &after, true);
+        if (one == Giver::None) return;
+        if (one == Giver::Untold) {
+            // (By a constructor, where it is given the object at all.)
+            if (there && made->conv[0].rank == Rank::User) made->conv[0].user_several = true;
+            return;
+        }
         Conv conv = conv_of(Rank::User);
         conv.is_ref = true;
         conv.rref = canonical_type(s, param).kind == TypeKind::RValueRef;
         conv.ref_quals = static_cast<u8>(qt_quals(canonical(s, canonical_type(s, param).a)));
-        made.conv[made.conv_count++] = conv;
-        set->list.push(made);
+        conv.user_several = one == Giver::Several;
+        note_user_function(&conv, chosen.decl, after);
+        made->conv[0] = conv;
+        made->conv_count = 1;
+        made->state = kViable;
+        made->result = type_builtin(s, Builtin::Void);
+        changed = true;
+        if (!there) set->list.push(*made);
     };
+    const u32 before = set->list.count;
+    const auto parameter = [&](const Candidate& c) {
+        if (c.implicit == kImplicitCopy) return type_reference(s, self | kQualConst, false);
+        if (c.implicit == kImplicitMove) return type_reference(s, self, true);
+        return s->type_lists.data[canonical_type(s, decl_type(s, c.decl, c.inst)).b];
+    };
+    bool copies = false;
+    bool moves = false;
+    for (u32 i = 0; i < before; ++i) {
+        Candidate& c = set->list.data[i];
+        if (c.conv_count != 1 || !takes_the_class(s, c, self)) continue;
+        copies = copies || c.implicit == kImplicitCopy;
+        moves = moves || c.implicit == kImplicitMove;
+        add(&c, parameter(c), true);
+    }
     const u32* found = scope != 0 ? p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
     for (u32 x = found != nullptr ? *found : 0; x != 0; x = p->decls.data[x].prev_named) {
         if (p->decls.data[x].scope != scope || p->decls.data[x].kind != DeclKind::Function || has_trailing_requires(s, x)) continue;
@@ -9822,11 +9857,18 @@ static void add_explicitly_converted(Set* set, u32 scope, u32 env, const Expr& a
         u32 count = 0;
         bool pack = false;
         if (!takes_the_class(s, one, self) || required_params(s, x, &count, &pack) > 1) continue;
-        add(x, kImplicitNone, s->type_lists.data[canonical_type(s, decl_type(s, x, env)).b]);
+        bool there = false;
+        for (u32 i = 0; i < before && !there; ++i) there = set->list.data[i].decl == x;
+        if (!there) add(&one, parameter(one), false);
     }
-    if (!given) return;
-    add(0, kImplicitCopy, type_reference(s, self | kQualConst, false));
-    add(0, kImplicitMove, type_reference(s, self, true));
+    if (!given) return changed;
+    Candidate copy = {};
+    Candidate move = {};
+    copy.implicit = kImplicitCopy;
+    move.implicit = kImplicitMove;
+    if (!copies) add(&copy, parameter(copy), false);
+    if (!moves) add(&move, parameter(move), false);
+    return changed;
 }
 
 static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u32 argc, bool copy_init, bool braces, bool sure, bool standard_only, Weighed weighed) {
@@ -10375,9 +10417,11 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             set.list.push(made);
         }
     }
-    if (!copy_init && (!braces || direct_list) && !standard_only && argc == 1 && !args[0].is_list && !same_class_argument &&
-        weighed == Weighed::Value && canonical_type(s, args[0].type).kind == TypeKind::Record) {
-        add_explicitly_converted(&set, scope, env, args[0], self, !declares_copy && !declares_move);
+    bool by_explicit = false;  // the copy and move constructors are given what an explicit conversion function returns
+    if ((!copy_init || braces) && !standard_only && argc == 1 && !args[0].is_list && !same_class_argument && weighed == Weighed::Value &&
+        canonical_type(s, args[0].type).kind == TypeKind::Record) {
+        by_explicit =
+            add_explicitly_converted(&set, scope, env, args[0], self, !copy_init && (!braces || direct_list), !declares_copy && !declares_move);
     }
     Array<Candidate> stand_ins = {};
     stand_ins.init(&s->scratch, 4);
@@ -10499,6 +10543,15 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     }
     out = choose(&set);
     if (made_two_ways && out.kind != Overload::Chosen && out.why == kWhyAmbiguous) out.surely_ambiguous = true;
+    if (by_explicit && out.kind != Overload::Chosen && out.why == kWhyAmbiguous) {
+        // (None converts the object better than by a function or a constructor of the program's.)
+        bool sure_of_all = true;
+        for (const Candidate& cand : set.list) {
+            sure_of_all = sure_of_all && cand.state == kViable && cand.conv_count == 1 &&
+                          (cand.conv[0].rank == Rank::User || cand.conv[0].rank == Rank::Ellipsis);
+        }
+        out.surely_ambiguous = out.surely_ambiguous || sure_of_all;
+    }
     if (argc == 1 && args[0].is_list && out.kind != Overload::Chosen && out.why == kWhyAmbiguous && !out.surely_ambiguous)
         out.surely_ambiguous = lists_made_two_ways(s, set.list);
     if (!copy_init) find_makers(s, &out, args, argc, 0);

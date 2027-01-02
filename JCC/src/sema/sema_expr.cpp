@@ -28884,8 +28884,12 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         s->p->nodes.data[given.nodes[0]].kind == NodeKind::InitList) {
         // ("T({a})" and "T{{a}}": an object of the class made of the list, for the parameter of its copy or move.)
         const QualType param = r.implicit == kImplicitMove ? type_reference(s, self, true) : type_reference(s, self | kQualConst, false);
-        if (list_binds(t, param, given.nodes[0]))
-            return class_constructible_from(s, self, type_expr(t, s->p->nodes.data[given.nodes[0]].first, depth + 1), true);
+        if (list_binds(t, param, given.nodes[0])) {
+            const Expr held = type_expr(t, s->p->nodes.data[given.nodes[0]].first, depth + 1);
+            const int copied = class_constructible_from(s, self, held, true);
+            // (An object of another class: no explicit function converts it here, as below.)
+            if (copied != 0 || canonical_type(s, held.type).kind != TypeKind::Record) return copied;
+        }
         const int inner = object_made(t, self, Form::CopyBraces, s->p->nodes.data[given.nodes[0]].first, depth + 1);
         Expr moved = prvalue(self);
         moved.category = kXvalue;
@@ -28906,6 +28910,15 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         }
         const bool copies = (r.implicit == kImplicitCopy || r.implicit == kImplicitMove) && gc.kind == TypeKind::Record &&
                             class_reaches_base(s, gc.a, gc.d, c.a, c.d, false, 0);
+        if (form == Form::CopyBraces && !copies && (r.implicit == kImplicitCopy || r.implicit == kImplicitMove) && gc.kind == TypeKind::Record) {
+            // (Of what a conversion function of its class refers to.)
+            if (made_by_unusable(t, given.values[0],
+                                 type_reference(s, r.implicit == kImplicitMove ? self : self | kQualConst, r.implicit == kImplicitMove)))
+                return 0;
+            Expr referred = prvalue(self);
+            referred.category = r.implicit == kImplicitMove ? kXvalue : kLvalue;
+            return class_constructible_from(s, self, referred, true);
+        }
         return copies ? class_constructible_from(s, self, given.values[0], true) : -1;
     }
     if (itself && (r.implicit != kImplicitNone || defaulted_function(s, r.decl))) {
@@ -29091,7 +29104,15 @@ static int reference_cast(Typer* t, const Expr& from, QualType to, bool any) {
         return expr_converts(s, from, to);
     }
     // (Two functions that make it alike, the class's and the object's: ambiguous.)
-    if (fc.kind == TypeKind::Record && !same && up == 0 && (class_conversion_ambiguous(s, from.type, to) || class_conversion_tied(s, from, to, true) || class_made_two_ways(s, from, to))) return 0;
+    const QualType given = type_reference(s, canonical(s, from.type), from.category != kLvalue);
+    const Bound binding = to_lvalue ? Bound::LRef : Bound::RRef;
+    u32 inst = 0;
+    const u32 bound = records && !same && up == 0 && down == 0 && explicit_reference_conversions(s, from, to) != 0
+                          ? class_converter(s, given, canonical(s, tc.a), &inst, true, binding)
+                          : 0;
+    if (fc.kind == TypeKind::Record && !same && up == 0 && bound == 0 &&
+        (class_conversion_ambiguous(s, from.type, to) || class_conversion_tied(s, from, to, true) || class_made_two_ways(s, from, to)))
+        return 0;
     if (target.kind == TypeKind::Array) return fc.kind == TypeKind::Array ? -1 : expr_converts(s, from, to);
     if (target.kind != TypeKind::Record) {
         // (A temporary made from it by an implicit conversion, or by an explicit conversion function.)
@@ -29102,9 +29123,8 @@ static int reference_cast(Typer* t, const Expr& from, QualType to, bool any) {
         if (converts != 0 || fc.kind != TypeKind::Record) return converts;
         if (explicit_reference_conversions(s, from, to) == 1) return 1;
         // (One that returns the very type makes the object that the reference is bound to, "const int&(x)".)
-        u32 inst = 0;
         const QualType bare = canonical(s, tc.a) & ~kQualMask;
-        const u32 converter = class_conversion_to(s, type_reference(s, canonical(s, from.type), from.category != kLvalue), bare, &inst, true);
+        const u32 converter = class_conversion_to(s, given, bare, &inst, true);
         const QualType returned = converter != 0 ? conversion_target(s, converter, inst) : 0;
         if (returned != 0 && !is_unresolved(s, returned) && (canonical(s, returned) & ~kQualMask) == bare) return 1;
         return scalar_cast(t, from, bare) == 0 ? 0 : -1;
@@ -29117,9 +29137,9 @@ static int reference_cast(Typer* t, const Expr& from, QualType to, bool any) {
     if (converts != 0 && makes_no_temporary(t, from, to)) return 0;
     if (converts != 0 || fc.kind != TypeKind::Record) return converts;
     // (Or by an explicit conversion function, to a reference or to the class.)
-    if (const u32 fits = explicit_reference_conversions(s, from, to); fits != 0) return fits == 1 ? 1 : -1;
-    u32 inst = 0;
-    const u32 converter = class_conversion_to(s, type_reference(s, canonical(s, from.type), from.category != kLvalue), canonical(s, tc.a) & ~kQualMask, &inst, true);
+    if (const u32 fits = explicit_reference_conversions(s, from, to); fits != 0) return fits == 1 || bound != 0 ? 1 : -1;
+    u32 converter = class_converter(s, given, canonical(s, tc.a), &inst, true, binding);
+    if (converter == 0) converter = class_conversion_to(s, given, canonical(s, tc.a) & ~kQualMask, &inst, true);
     if (converter == 0) return 0;
     // (A "T&&" is not bound to the lvalue one returns.)
     return !to_lvalue && canonical_type(s, conversion_target(s, converter, inst)).kind == TypeKind::LValueRef ? 0 : 1;

@@ -1,0 +1,40 @@
+// Expressions in unevaluated operands that are no expressions, each beside what clang says: a member that a using-declaration
+// brings named as a template, methods left of a comma with no object, an alias template's call of one, a conditional whose
+// operands' classes are related by a base the code may not use, braces assigned to a class whose destructor it may not call,
+// and a base that a class has twice with no public way to it.
+struct Tag { int v; };
+struct B1 { int f; using x = int; };
+struct B2 : B1 { using B1::f; };
+struct M1 { template <class... V> Tag f(V...) const { return {}; } };
+struct M2 { void f(int) { } };
+struct R { template <class T, class X> auto need(T& t, X x) -> decltype(T::template f<X>, t, x); };
+template <class D, class... A> char (&pick(decltype(&D::template need<A...>)*))[2];
+template <class D, class... A> char (&pick(...))[1];
+template <class T> auto named(int) -> decltype(T::template f<char>, char(0));
+template <class T> int named(...);
+template <class...> struct make_void { using type = void; }; template <class... T> using void_t = typename make_void<T...>::type;
+template <class T> using op = decltype(T::f(1));
+template <class T, class = void> struct has { static const int v = 0; };
+template <class T> struct has<T, void_t<op<T>>> { static const int v = 1; };
+template <class T> T&& val() noexcept;
+struct P { };
+struct Q : private P { template <class V> explicit Q(V); };
+template <class T, class U, class = void> struct either { static const int v = 0; };
+template <class T, class U> struct either<T, U, void_t<decltype(true ? val<T>() : val<U>())>> { static const int v = 1; };
+struct H0 { };
+struct H1 : protected H0 { protected: ~H1(); };
+struct H3 { protected: ~H3(); };
+struct H4 : H3 { };
+template <class T, class = void> struct emptied { static const int v = 0; };
+template <class T> struct emptied<T, void_t<decltype(val<T>() = {})>> { static const int v = 1; };
+struct C0 { int x; };
+struct C1 : C0 { };
+struct Both : protected C0, protected C1 { };
+struct One : private C0, public C1 { };
+int run() {
+    int a = (int)sizeof(named<B2>(0)) + 10 * (int)sizeof(pick<R, M1, Tag>(0)) + 100 * has<M2>::v;
+    int b = either<P, Q>::v + 10 * either<Q, P>::v;
+    int c = emptied<H1&>::v + 10 * emptied<H4&>::v + 100 * emptied<H3&>::v;
+    int d = __is_constructible(C0, Both) + 10 * __is_constructible(C0, One);
+    return a + 1000 * b + 100000 * c + 100000000 * d;
+}

@@ -4704,10 +4704,11 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                     const Tok before = p->toks.data[p->pos - 3].kind;
                     if (message > Tok::StringLiteral && message <= Tok::Utf32StringLiteral && before == Tok::Comma) fail(p, "an unevaluated string literal cannot have an encoding prefix");
                 }
-                // (Before C++26 the message is a string literal.)
-                if (ok && (p->lang_c || !p->cxx26) && p->tentative == 0 && p->node != 0) {
-                    const u32 message = p->nodes.data[p->node].next;
-                    if (message != 0 && p->nodes.data[message].kind != NodeKind::String) fail(p, "the message of static_assert is a string literal");  // (and read on)
+                // (C takes a string literal alone. C++26 takes an object with size() and data() too, and clang warns only of one before it.)
+                if (ok && p->tentative == 0 && p->node != 0 && p->nodes.data[p->node].next != 0) {
+                    const NodeKind message = p->nodes.data[p->nodes.data[p->node].next].kind;
+                    const bool no_object = message == NodeKind::Number || message == NodeKind::Char || message == NodeKind::Bool || message == NodeKind::Nullptr;
+                    if (p->lang_c ? message != NodeKind::String : no_object) fail(p, "the message of static_assert is a string literal");  // (and read on)
                 }
                 // (The condition is the first of the list; the message after it is not kept.)
                 if (ok && p->tentative == 0 && p->node != 0) {

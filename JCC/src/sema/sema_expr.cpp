@@ -11102,6 +11102,10 @@ static void report_auto_not_deduced(Typer* t, u32 decl) {
     const bool function = !pointers && !array && first + 4 < sx->decl_end && tok_is(s, first, Tok::LParen) && tok_is(s, first + 1, Tok::Star) && d.tok == first + 2 && tok_is(s, first + 3, Tok::RParen) &&
                           tok_is(s, first + 4, Tok::LParen);
     if (!pointers && !array && !function) return;
+    // ("auto (*p)(int) -> int = nullptr;": "auto" stands for nothing where the result is written after the "->".)
+    for (u32 tok = function ? skip_group(s, first + 4, sx->decl_end) : sx->decl_end; tok < sx->decl_end && !tok_is(s, tok, Tok::Equal); ++tok) {
+        if (tok_is(s, tok, Tok::Arrow)) return;
+    }
     const Expr from = auto_source(t, decl, 0);
     if (from.type == 0 || from.is_list || from.address_set != 0 || is_unresolved(s, from.type)) return;
     const Type c = canonical_type(s, from.type);

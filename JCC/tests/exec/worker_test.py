@@ -189,9 +189,13 @@ def cut_short(t):
         killed.kill()
         killed.wait()
         t.check(wait(lambda: build.poll() is not None, 10), "jcc-build ends with %s" % who)
-        # (Windows ends them at once, in the middle of a compile of some seconds. Elsewhere a worker finishes
-        # the one it has, which is shorter: sanitizers make it many times slower.)
-        t.check(wait(lambda: not in_use(), 1.5 if WINDOWS else 60), "its workers end with %s" % who)
+        # (Windows ends them at once, in the middle of a compile of some seconds, whose object is then not written: that
+        # tells an end from a worker that finishes, and not the time, as a busy machine may take seconds to take a
+        # process down. Elsewhere a worker finishes the one it has: sanitizers make it many times slower.)
+        objects = {(p.name, p.stat().st_mtime_ns) for p in t.root.glob("long*.obj")}
+        t.check(wait(lambda: not in_use(), 60), "its workers end with %s" % who)
+        later = {(p.name, p.stat().st_mtime_ns) for p in t.root.glob("long*.obj")} - objects
+        t.check(not WINDOWS or not later, "in the middle of a compile: %s" % sorted(later))
         parent.kill()
         parent.wait()
 

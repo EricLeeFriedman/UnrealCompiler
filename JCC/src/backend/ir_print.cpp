@@ -287,6 +287,21 @@ void put_addr(Writer* w, TypeId type, const ConstAddr& a) {
     }
 }
 
+// What stands before and after the elements of an array, a vector or a struct.
+void put_open(Writer* w, const Type& t) {
+    put_word(w, t.kind == TY_ARRAY ? "[" : t.kind == TY_VECTOR ? "<" : (t.flags & TYF_PACKED) ? "<{ " : "{ ");
+}
+void put_close(Writer* w, const Type& t) {
+    put_word(w, t.kind == TY_ARRAY ? "]" : t.kind == TY_VECTOR ? ">" : (t.flags & TYF_PACKED) ? " }>" : " }");
+}
+
+// A number as a pointer.
+void put_number_as_pointer(Writer* w, u64 v) {
+    put(w, "inttoptr (i64 ");
+    put_u64(w, v);
+    put(w, " to ptr)");
+}
+
 void put_operand(Writer* w, TypeId type, Operand o) {
     Module* m = w->m;
     switch (op_kind(o)) {
@@ -317,9 +332,7 @@ void put_operand(Writer* w, TypeId type, Operand o) {
         case CK_NONE_TOKEN: put(w, "none"); break;
         case CK_INT:
             if (m->types[type].kind == TY_PTR) {
-                put(w, "inttoptr (i64 ");
-                put_u64(w, c.bits);
-                put(w, " to ptr)");
+                put_number_as_pointer(w, c.bits);
             } else {
                 put_u64(w, c.bits);
             }
@@ -328,9 +341,7 @@ void put_operand(Writer* w, TypeId type, Operand o) {
         case CK_FP: put_fp(w, type, c.bits); break;
         case CK_AGG: {
             const Type t = m->types[type];
-            const char* open = t.kind == TY_ARRAY ? "[" : t.kind == TY_VECTOR ? "<" : (t.flags & TYF_PACKED) ? "<{ " : "{ ";
-            const char* close = t.kind == TY_ARRAY ? "]" : t.kind == TY_VECTOR ? ">" : (t.flags & TYF_PACKED) ? " }>" : " }";
-            put(w, open, strlen(open));
+            put_open(w, t);
             for (u64 i = 0; i < t.count; i++) {
                 if (i) put(w, ", ");
                 TypeId elem = type_member(m, type, i);
@@ -338,7 +349,7 @@ void put_operand(Writer* w, TypeId type, Operand o) {
                 put_char(w, ' ');
                 put_operand(w, elem, m->const_elems[static_cast<u32>(c.bits + i)]);
             }
-            put(w, close, strlen(close));
+            put_close(w, t);
             break;
         }
         case CK_BYTES:
@@ -413,9 +424,7 @@ void put_init(Writer* w, TypeId type, InitCursor* c, u64 offset) {
                 if (v == 0) {
                     put(w, "null");
                 } else {
-                    put(w, "inttoptr (i64 ");
-                    put_u64(w, v);
-                    put(w, " to ptr)");
+                    put_number_as_pointer(w, v);
                 }
             } else if (type == T_I1) {
                 put_word(w, (v & 1) ? "true" : "false");
@@ -445,9 +454,7 @@ void put_init(Writer* w, TypeId type, InitCursor* c, u64 offset) {
                 put_char(w, '"');
                 return;
             }
-            const char* open = t.kind == TY_ARRAY ? "[" : t.kind == TY_VECTOR ? "<" : (t.flags & TYF_PACKED) ? "<{ " : "{ ";
-            const char* close = t.kind == TY_ARRAY ? "]" : t.kind == TY_VECTOR ? ">" : (t.flags & TYF_PACKED) ? " }>" : " }";
-            put(w, open, strlen(open));
+            put_open(w, t);
             for (u64 i = 0; i < t.count; i++) {
                 if (i) put(w, ", ");
                 TypeId elem = type_member(m, type, i);
@@ -455,7 +462,7 @@ void put_init(Writer* w, TypeId type, InitCursor* c, u64 offset) {
                 put_char(w, ' ');
                 put_init(w, elem, c, offset + type_member_offset(m, type, i));
             }
-            put(w, close, strlen(close));
+            put_close(w, t);
             return;
         }
         default:

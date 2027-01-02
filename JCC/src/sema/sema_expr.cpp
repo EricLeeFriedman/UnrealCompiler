@@ -7521,7 +7521,8 @@ static bool class_has_no_member(Sema* s, QualType type, u32 name) {
     const Type c = canonical_type(s, type);
     // ("E::AsNumber(1)" of an enum with its enumerators at hand.)
     if (c.kind == TypeKind::Enum && c.a != 0 && !decl_is_dependent(s, c.a)) {
-        const Decl& e = s->p->decls.data[c.a];
+        const u32 defined = s->p->decls.data[c.a].own_scope == 0 ? tag_definition(s, c.a) : 0;
+        const Decl& e = s->p->decls.data[defined != 0 ? defined : c.a];
         return (e.flags & kDeclDefinition) != 0 && e.own_scope != 0 && s->p->names.find((u64{e.own_scope} << 32) | name) == nullptr;
     }
     if (c.kind != TypeKind::Record || c.a == 0 || (c.d == 0 && decl_is_dependent(s, c.a))) return false;
@@ -7562,7 +7563,7 @@ static void report_missing_namespace_member(Typer* t, const Node& n) {
     if (!read_qualifier(s, n.extra, n.tok - 1, t->env, &type, &is_namespace, &why)) return;
     if (!is_namespace && !class_has_no_member(s, type, word.ident)) return;
     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NoMember);
-    if (!is_namespace && canonical_type(s, type).kind == TypeKind::Record) note_looked_in(s, n.tok, canonical_type(s, type).a);
+    if (!is_namespace && (canonical_type(s, type).kind == TypeKind::Record || canonical_type(s, type).kind == TypeKind::Enum)) note_looked_in(s, n.tok, canonical_type(s, type).a);
 }
 
 static void report_undeclared_name(Typer* t, const Node& n) {
@@ -50190,7 +50191,11 @@ static void check_names_declared(Sema* s) {
         }
         // (A name some other scope declares, written after "::" of one that does not have it.)
         if (t >= 3 && p->toks.data[t - 1].kind == Tok::ColonColon && !p->lang_c && p->tok_ref.data[t] == 0 && tok.ident < idents && declared[tok.ident] && ident_text(s, tok.ident).data[0] != '_' && qualified_name_missing(s, t)) {
-            if (!error_reported_at(s, t)) sema_report(s, t, DiagSeverity::Error, DiagCode::NoMember);
+            if (!error_reported_at(s, t)) {
+                sema_report(s, t, DiagSeverity::Error, DiagCode::NoMember);
+                const u32 in = p->tok_ref.data[t - 2];
+                if (in != 0 && (p->decls.data[in].kind == DeclKind::Class || p->decls.data[in].kind == DeclKind::Enum)) note_looked_in(s, t, in);
+            }
             continue;
         }
         if (t < 2 || tok.ident >= idents || declared[tok.ident] || p->tok_ref.data[t] != 0) continue;

@@ -111,7 +111,7 @@ L0:
 
 $"??$pass@AEAY04$$CB_W@@YAHAEAY04$$CB_W@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$store@V<lambda_1>@?1??run@@YAHXZ@@@YAH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$store@V<lambda_1>@?1??run@@YAHXZ@@@YAH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v39 = alloca ptr, align 8
   store ptr %a0, ptr %v39, align 8
@@ -119,8 +119,6 @@ L0:
   %t1 = call i32 @"??$call_it@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEBV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %t0)
   ret i32 %t1
 }
-
-$"??$store@V<lambda_1>@?1??run@@YAHXZ@@@YAH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$forward_it@AEAY04$$CB_W@@YAAEAY04$$CB_WAEAY04$$CB_W@Z"(ptr %a0) comdat {
 L0:
@@ -148,7 +146,7 @@ L0:
 
 $"??$first@PEB_W@@YAHAEBQEB_W@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call_it@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEBV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$call_it@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEBV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v26 = alloca ptr, align 8
   store ptr %a0, ptr %v26, align 8
@@ -156,8 +154,6 @@ L0:
   %t1 = call i32 @"lambda.0"(ptr %t0)
   ret i32 %t1
 }
-
-$"??$call_it@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEBV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [5 x i16] [i16 65, i16 116, i16 116, i16 114, i16 0], align 2
 

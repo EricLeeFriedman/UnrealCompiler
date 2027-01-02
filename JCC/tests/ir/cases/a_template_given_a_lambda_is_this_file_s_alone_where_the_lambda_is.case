@@ -1,0 +1,25 @@
+// What a template makes of a lambda is this object file's alone where the lambda is written in a function or a namespace's variable that is not
+// inline, for no other file defines those: internal, as clang has it. In an inline function, a class or a template's instance it is every file's.
+int total = 0;
+int sink(int v) { total = total * 3 + v; return total & 0xFFFF; }
+template <class F> __declspec(noinline) int call(F f) { return f(1) + 1; }
+template <class F> struct Box { F f; __declspec(noinline) int go() { return f(2); } };
+template <class F> Box<F> box(F f) { return Box<F>{f}; }
+struct S { int a; int out(int x); int in(int x) { return call([=](int y) { return sink(y + x + 10); }); } };
+int S::out(int x) { return call([=](int y) { return sink(y + x + a); }) + box([x](int y) { return sink(x * y); }).go(); }
+int plain(int x) { return call([=](int y) { return sink(y + x + 1); }); }
+inline int inl(int x) { return call([=](int y) { return sink(y + x + 2); }); }
+static int st(int x) { return call([=](int y) { return sink(y + x + 3); }); }
+template <class T> int tm(T x) { return call([=](int y) { return sink(y + x + 4); }); }
+template <> int tm<char>(char x) { return call([=](int y) { return sink(y + x + 5); }); }
+auto ret() { return [](int y) { return sink(y + 6); }; }
+int nest(int x) { return call([=](int y) { return call([=](int z) { return sink(x + y + z); }); }); }
+int gen(int x) { auto g = [=](auto y) { return call([=](int z) { return sink(x + y + z); }); }; return g(1) + call(g); }
+int g1 = call([](int y) { return sink(y + 7); });
+inline int g2 = call([](int y) { return sink(y + 8); });
+int with_class(int x) { struct L { int v; int operator()(int y) { return sink(y + v); } }; return call(L{x}); }
+int use(S& s) { return s.in(1) + inl(2) + st(3) + tm(4) + call(ret()); }
+struct D { int v = call([](int y) { return sink(y + 9); }); };
+int def(int x = call([](int y) { return sink(y + 11); })) { return x; }
+int use2() { D d; return d.v + def(); }
+int run() { S s{3}; return use(s) + s.out(1) + plain(2) + tm<char>(1) + nest(2) + gen(3) + with_class(4) + use2() + g1 + g2; }

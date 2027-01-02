@@ -107,7 +107,7 @@ L0:
 
 $"??0S@@QEAA@AEBU0@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$f@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i32 %a0) comdat {
+define internal i32 @"??$f@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i32 %a0) {
 L0:
   %v12 = alloca [4 x i8], align 4
   store i32 %a0, ptr %v12, align 4
@@ -115,26 +115,20 @@ L0:
   ret i32 %t0
 }
 
-$"??$f@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$f@V<lambda_2>@?1??run@@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$f@V<lambda_2>@?1??run@@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v12 = alloca ptr, align 8
   store ptr %a0, ptr %v12, align 8
   ret i32 50
 }
 
-$"??$f@V<lambda_2>@?1??run@@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$f@V<lambda_3>@?1??run@@YAHXZ@@@YAHV<lambda_3>@?1??run@@YAHXZ@@Z"(i64 %a0) comdat {
+define internal i32 @"??$f@V<lambda_3>@?1??run@@YAHXZ@@@YAHV<lambda_3>@?1??run@@YAHXZ@@Z"(i64 %a0) {
 L0:
   %v12 = alloca [8 x i8], align 8
   store i64 %a0, ptr %v12, align 8
   %t0 = call i32 @"lambda.2"(ptr %v12)
   ret i32 %t0
 }
-
-$"??$f@V<lambda_3>@?1??run@@YAHXZ@@@YAHV<lambda_3>@?1??run@@YAHXZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

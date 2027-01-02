@@ -178,7 +178,7 @@ L2:
 
 $"??0Aligned@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$run_one@V<lambda_1>@?1??run@@YAHXZ@@@YAXV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
+define internal void @"??$run_one@V<lambda_1>@?1??run@@YAHXZ@@@YAXV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) personality ptr @__CxxFrameHandler3 {
 L0:
   %v138 = alloca [1 x i8], align 1
   %v141 = alloca i32, align 4
@@ -199,8 +199,6 @@ L3:
 L2:
   ret void
 }
-
-$"??$run_one@V<lambda_1>@?1??run@@YAHXZ@@@YAXV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??2Destroys@@SAPEAX_K@Z"(i64 %a0) comdat {
 L0:
@@ -238,7 +236,7 @@ L2:
 
 $"??0Destroys@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$run_one@V<lambda_2>@?1??run@@YAHXZ@@@YAXV<lambda_2>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
+define internal void @"??$run_one@V<lambda_2>@?1??run@@YAHXZ@@@YAXV<lambda_2>@?1??run@@YAHXZ@@Z"(i8 %a0) personality ptr @__CxxFrameHandler3 {
 L0:
   %v138 = alloca [1 x i8], align 1
   %v141 = alloca i32, align 4
@@ -259,8 +257,6 @@ L3:
 L2:
   ret void
 }
-
-$"??$run_one@V<lambda_2>@?1??run@@YAHXZ@@@YAXV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0NoArray@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:
@@ -287,7 +283,7 @@ L2:
 
 $"??0NoArray@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$run_one@V<lambda_3>@?1??run@@YAHXZ@@@YAXV<lambda_3>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
+define internal void @"??$run_one@V<lambda_3>@?1??run@@YAHXZ@@@YAXV<lambda_3>@?1??run@@YAHXZ@@Z"(i8 %a0) personality ptr @__CxxFrameHandler3 {
 L0:
   %v138 = alloca [1 x i8], align 1
   %v141 = alloca i32, align 4
@@ -308,8 +304,6 @@ L3:
 L2:
   ret void
 }
-
-$"??$run_one@V<lambda_3>@?1??run@@YAHXZ@@@YAXV<lambda_3>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$?_UUTag@@@Brought@@SAPEAX_KUTag@@@Z"(i64 %a0, i32 %a1) comdat {
 L0:
@@ -349,7 +343,7 @@ L2:
 
 $"??0Brings@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$run_one@V<lambda_4>@?1??run@@YAHXZ@@@YAXV<lambda_4>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
+define internal void @"??$run_one@V<lambda_4>@?1??run@@YAHXZ@@@YAXV<lambda_4>@?1??run@@YAHXZ@@Z"(i8 %a0) personality ptr @__CxxFrameHandler3 {
 L0:
   %v138 = alloca [1 x i8], align 1
   %v141 = alloca i32, align 4
@@ -370,8 +364,6 @@ L3:
 L2:
   ret void
 }
-
-$"??$run_one@V<lambda_4>@?1??run@@YAHXZ@@@YAXV<lambda_4>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??2Two@@SAPEAX_KUTag@@@Z"(i64 %a0, i32 %a1) comdat {
 L0:
@@ -411,7 +403,7 @@ L2:
 
 $"??0Two@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$run_one@V<lambda_5>@?1??run@@YAHXZ@@@YAXV<lambda_5>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
+define internal void @"??$run_one@V<lambda_5>@?1??run@@YAHXZ@@@YAXV<lambda_5>@?1??run@@YAHXZ@@Z"(i8 %a0) personality ptr @__CxxFrameHandler3 {
 L0:
   %v138 = alloca [1 x i8], align 1
   %v141 = alloca i32, align 4
@@ -432,8 +424,6 @@ L3:
 L2:
   ret void
 }
-
-$"??$run_one@V<lambda_5>@?1??run@@YAHXZ@@@YAXV<lambda_5>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_UTold@@SAPEAX_K@Z"(i64 %a0) comdat {
 L0:
@@ -471,7 +461,7 @@ L2:
 
 $"??0Told@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$run_one@V<lambda_6>@?1??run@@YAHXZ@@@YAXV<lambda_6>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
+define internal void @"??$run_one@V<lambda_6>@?1??run@@YAHXZ@@@YAXV<lambda_6>@?1??run@@YAHXZ@@Z"(i8 %a0) personality ptr @__CxxFrameHandler3 {
 L0:
   %v138 = alloca [1 x i8], align 1
   %v141 = alloca i32, align 4
@@ -492,8 +482,6 @@ L3:
 L2:
   ret void
 }
-
-$"??$run_one@V<lambda_6>@?1??run@@YAHXZ@@@YAXV<lambda_6>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0NotTold@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:
@@ -520,7 +508,7 @@ L2:
 
 $"??0NotTold@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$run_one@V<lambda_7>@?1??run@@YAHXZ@@@YAXV<lambda_7>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
+define internal void @"??$run_one@V<lambda_7>@?1??run@@YAHXZ@@@YAXV<lambda_7>@?1??run@@YAHXZ@@Z"(i8 %a0) personality ptr @__CxxFrameHandler3 {
 L0:
   %v138 = alloca [1 x i8], align 1
   %v141 = alloca i32, align 4
@@ -541,8 +529,6 @@ L3:
 L2:
   ret void
 }
-
-$"??$run_one@V<lambda_7>@?1??run@@YAHXZ@@@YAXV<lambda_7>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0IsTold@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:
@@ -569,7 +555,7 @@ L2:
 
 $"??0IsTold@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$run_one@V<lambda_8>@?1??run@@YAHXZ@@@YAXV<lambda_8>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
+define internal void @"??$run_one@V<lambda_8>@?1??run@@YAHXZ@@@YAXV<lambda_8>@?1??run@@YAHXZ@@Z"(i8 %a0) personality ptr @__CxxFrameHandler3 {
 L0:
   %v138 = alloca [1 x i8], align 1
   %v141 = alloca i32, align 4
@@ -590,8 +576,6 @@ L3:
 L2:
   ret void
 }
-
-$"??$run_one@V<lambda_8>@?1??run@@YAHXZ@@@YAXV<lambda_8>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"?got@@YAPEAXI_K@Z"(i32 %a0, i64 %a1) comdat {
 L0:

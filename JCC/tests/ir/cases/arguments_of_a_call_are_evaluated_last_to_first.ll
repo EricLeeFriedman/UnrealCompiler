@@ -738,7 +738,7 @@ L0:
 
 $"??$make@UTriple@@HH@@YA?AUTriple@@$$QEAH0@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$two_lambdas@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??1@YAHXZ@H@Z"(i32 %a0, i32 %a1, i32 %a2) comdat {
+define internal i32 @"??$two_lambdas@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??1@YAHXZ@H@Z"(i32 %a0, i32 %a1, i32 %a2) {
 L0:
   %v103 = alloca [4 x i8], align 4
   %v104 = alloca [4 x i8], align 4
@@ -755,8 +755,6 @@ L0:
   %t6 = add nsw i32 %t4, %t5
   ret i32 %t6
 }
-
-$"??$two_lambdas@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??1@YAHXZ@H@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??2Allocated@@SAPEAX_KHH@Z"(i64 %a0, i32 %a1, i32 %a2) comdat {
 L0:

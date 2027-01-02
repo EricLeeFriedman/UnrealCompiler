@@ -93,7 +93,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local i32 @"??$Call@U?$Overloaded@V<lambda_3>@?1??run@@YAHXZ@V<lambda_4>@?1??2@YAHXZ@@@@@YAH$$QEAU?$Overloaded@V<lambda_3>@?1??run@@YAHXZ@V<lambda_4>@?1??2@YAHXZ@@@@Z"(ptr %a0) comdat {
+define internal i32 @"??$Call@U?$Overloaded@V<lambda_3>@?1??run@@YAHXZ@V<lambda_4>@?1??2@YAHXZ@@@@@YAH$$QEAU?$Overloaded@V<lambda_3>@?1??run@@YAHXZ@V<lambda_4>@?1??2@YAHXZ@@@@Z"(ptr %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
@@ -110,8 +110,6 @@ L0:
   %t5 = add nsw i32 %t1, %t4
   ret i32 %t5
 }
-
-$"??$Call@U?$Overloaded@V<lambda_3>@?1??run@@YAHXZ@V<lambda_4>@?1??2@YAHXZ@@@@@YAH$$QEAU?$Overloaded@V<lambda_3>@?1??run@@YAHXZ@V<lambda_4>@?1??2@YAHXZ@@@@Z" = comdat any
 
 define internal void @"lambda.6"(ptr %closure, ptr %a0) {
 L0:

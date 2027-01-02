@@ -227,24 +227,23 @@ define internal i32 @"?t13@n0@@YAHXZ"() {
 L0:
   %v73 = alloca [44 x i8], align 4
   %t0 = getelementptr inbounds i8, ptr %v73, i64 40
-  %t1 = trunc i32 300 to i16
-  %t2 = load i16, ptr %t0, align 1
-  %t3 = and i16 %t2, -512
-  %t4 = and i16 %t1, 511
-  %t5 = shl i16 %t4, 0
-  %t6 = or i16 %t3, %t5
-  store i16 %t6, ptr %t0, align 1
-  %t7 = sext i32 10 to i64
-  %t8 = mul i64 36, %t7
-  %t9 = getelementptr inbounds i8, ptr %v73, i64 40
-  %t10 = load i16, ptr %t9, align 1
-  %t11 = trunc i16 %t10 to i9
-  %t12 = sext i9 %t11 to i32
-  %t13 = icmp eq i32 %t12, 300
-  %t14 = zext i1 %t13 to i64
-  %t15 = add i64 %t8, %t14
-  %t16 = trunc i64 %t15 to i32
-  ret i32 %t16
+  %t1 = load i32, ptr %t0, align 1
+  %t2 = and i32 %t1, -512
+  %t3 = and i32 300, 511
+  %t4 = shl i32 %t3, 0
+  %t5 = or i32 %t2, %t4
+  store i32 %t5, ptr %t0, align 1
+  %t6 = sext i32 10 to i64
+  %t7 = mul i64 36, %t6
+  %t8 = getelementptr inbounds i8, ptr %v73, i64 40
+  %t9 = load i16, ptr %t8, align 1
+  %t10 = trunc i16 %t9 to i9
+  %t11 = sext i9 %t10 to i32
+  %t12 = icmp eq i32 %t11, 300
+  %t13 = zext i1 %t12 to i64
+  %t14 = add i64 %t7, %t13
+  %t15 = trunc i64 %t14 to i32
+  ret i32 %t15
 }
 
 define internal i32 @"?t14@n0@@YAHXZ"() {

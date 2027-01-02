@@ -55,7 +55,7 @@ L3:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?1??Register@FModule@@QEAAXXZ@X@?$TFunction@$$A6AXXZ@@QEAA@$$QEAV<lambda_1>@?1??Register@FModule@@QEAAXXZ@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??$?0V<lambda_1>@?1??Register@FModule@@QEAAXXZ@X@?$TFunction@$$A6AXXZ@@QEAA@$$QEAV<lambda_1>@?1??Register@FModule@@QEAAXXZ@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v30 = alloca ptr, align 8
@@ -70,8 +70,6 @@ L0:
   %t4 = load ptr, ptr %this.addr, align 8
   ret ptr %t4
 }
-
-$"??$?0V<lambda_1>@?1??Register@FModule@@QEAAXXZ@X@?$TFunction@$$A6AXXZ@@QEAA@$$QEAV<lambda_1>@?1??Register@FModule@@QEAAXXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0FHelper@@QEAA@W4EPhase@@U?$TFunction@$$A6AXXZ@@@Z"(ptr %this, i32 %a0, i64 %a1) comdat {
 L0:
@@ -93,7 +91,7 @@ L0:
 
 $"??0FHelper@@QEAA@W4EPhase@@U?$TFunction@$$A6AXXZ@@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$Thunk@V<lambda_1>@?1??Register@FModule@@QEAAXXZ@@?$TFunction@$$A6AXXZ@@SAXXZ"() comdat {
+define internal void @"??$Thunk@V<lambda_1>@?1??Register@FModule@@QEAAXXZ@@?$TFunction@$$A6AXXZ@@SAXXZ"() {
 L0:
   %t0 = call ptr @"??$Held@V<lambda_1>@?1??Register@FModule@@QEAAXXZ@@?$TFunction@$$A6AXXZ@@SAAEAPEAV<lambda_1>@?1??Register@FModule@@QEAAXXZ@XZ"()
   %t1 = load ptr, ptr %t0, align 8
@@ -101,14 +99,10 @@ L0:
   ret void
 }
 
-$"??$Thunk@V<lambda_1>@?1??Register@FModule@@QEAAXXZ@@?$TFunction@$$A6AXXZ@@SAXXZ" = comdat any
-
-define linkonce_odr dso_local ptr @"??$Held@V<lambda_1>@?1??Register@FModule@@QEAAXXZ@@?$TFunction@$$A6AXXZ@@SAAEAPEAV<lambda_1>@?1??Register@FModule@@QEAAXXZ@XZ"() comdat {
+define internal ptr @"??$Held@V<lambda_1>@?1??Register@FModule@@QEAAXXZ@@?$TFunction@$$A6AXXZ@@SAAEAPEAV<lambda_1>@?1??Register@FModule@@QEAAXXZ@XZ"() {
 L0:
-  ret ptr @"?Fun@?1???$Held@V<lambda_1>@?1??Register@FModule@@QEAAXXZ@@?$TFunction@$$A6AXXZ@@SAAEAPEAV<lambda_1>@?1??Register@FModule@@QEAAXXZ@XZ@4PEAV2?1??34@QEAAXXZ@EA"
+  ret ptr @"static.35.1"
 }
-
-$"??$Held@V<lambda_1>@?1??Register@FModule@@QEAAXXZ@@?$TFunction@$$A6AXXZ@@SAAEAPEAV<lambda_1>@?1??Register@FModule@@QEAAXXZ@XZ" = comdat any
 
 define linkonce_odr dso_local void @"??R?$TFunction@$$A6AXXZ@@QEBAXXZ"(ptr %this) comdat {
 L0:
@@ -134,7 +128,5 @@ declare nonnull ptr @llvm.threadlocal.address.p0(ptr nonnull)
 
 @"static.53.0.guard" = internal global i32 0, align 4
 
-$"?Fun@?1???$Held@V<lambda_1>@?1??Register@FModule@@QEAAXXZ@@?$TFunction@$$A6AXXZ@@SAAEAPEAV<lambda_1>@?1??Register@FModule@@QEAAXXZ@XZ@4PEAV2?1??34@QEAAXXZ@EA" = comdat any
-
-@"?Fun@?1???$Held@V<lambda_1>@?1??Register@FModule@@QEAAXXZ@@?$TFunction@$$A6AXXZ@@SAAEAPEAV<lambda_1>@?1??Register@FModule@@QEAAXXZ@XZ@4PEAV2?1??34@QEAAXXZ@EA" = linkonce_odr dso_local global ptr null, comdat, align 8
+@"static.35.1" = internal global ptr null, align 8
 

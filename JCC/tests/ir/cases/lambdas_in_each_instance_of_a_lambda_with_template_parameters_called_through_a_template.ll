@@ -83,7 +83,7 @@ L6:
   ret i32 %t7
 }
 
-define linkonce_odr dso_local zeroext i1 @"??$Contains@V<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@@?$Arr@PEBUPx@@@@QEBA_NV<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@@Z"(ptr %this, i8 %a0) comdat {
+define internal zeroext i1 @"??$Contains@V<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@@?$Arr@PEBUPx@@@@QEBA_NV<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@@Z"(ptr %this, i8 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %this.addr = alloca ptr, align 8
@@ -98,9 +98,7 @@ L0:
   ret i1 %t3
 }
 
-$"??$Contains@V<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@@?$Arr@PEBUPx@@@@QEBA_NV<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$Contains@V<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@@?$Arr@PEBUPy@@@@QEBA_NV<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@@Z"(ptr %this, i8 %a0) comdat {
+define internal zeroext i1 @"??$Contains@V<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@@?$Arr@PEBUPy@@@@QEBA_NV<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@@Z"(ptr %this, i8 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %this.addr = alloca ptr, align 8
@@ -115,9 +113,7 @@ L0:
   ret i1 %t3
 }
 
-$"??$Contains@V<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@@?$Arr@PEBUPy@@@@QEBA_NV<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$Find@V<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@@?$Arr@PEBUPx@@@@QEAAPEAPEBUPx@@V<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@@Z"(ptr %this, i8 %a0) comdat {
+define internal ptr @"??$Find@V<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@@?$Arr@PEBUPx@@@@QEAAPEAPEBUPx@@V<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@@Z"(ptr %this, i8 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v24 = alloca [1 x i8], align 1
@@ -162,9 +158,7 @@ L4:
   ret ptr null
 }
 
-$"??$Find@V<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@@?$Arr@PEBUPx@@@@QEAAPEAPEBUPx@@V<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$Find@V<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@@?$Arr@PEBUPy@@@@QEAAPEAPEBUPy@@V<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@@Z"(ptr %this, i8 %a0) comdat {
+define internal ptr @"??$Find@V<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@@?$Arr@PEBUPy@@@@QEAAPEAPEBUPy@@V<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@@Z"(ptr %this, i8 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v24 = alloca [1 x i8], align 1
@@ -209,8 +203,6 @@ L4:
   ret ptr null
 }
 
-$"??$Find@V<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@@?$Arr@PEBUPy@@@@QEAAPEAPEBUPy@@V<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@@Z" = comdat any
-
 define internal zeroext i1 @"lambda.5"(ptr %closure, ptr %a0) {
 L0:
   %v43 = alloca ptr, align 8
@@ -221,7 +213,7 @@ L0:
   ret i1 %t2
 }
 
-define linkonce_odr dso_local zeroext i1 @"??$Invoke@AEAV<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@AEAPEBUPx@@@@YA_NAEAV<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@AEAPEBUPx@@@Z"(ptr %a0, ptr %a1) comdat {
+define internal zeroext i1 @"??$Invoke@AEAV<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@AEAPEBUPx@@@@YA_NAEAV<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@AEAPEBUPx@@@Z"(ptr %a0, ptr %a1) {
 L0:
   %v13 = alloca ptr, align 8
   %v14 = alloca ptr, align 8
@@ -234,8 +226,6 @@ L0:
   ret i1 %t3
 }
 
-$"??$Invoke@AEAV<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@AEAPEBUPx@@@@YA_NAEAV<lambda_2_b45cfd8808d7a5c9>@?1??run@@YAHXZ@AEAPEBUPx@@@Z" = comdat any
-
 define internal zeroext i1 @"lambda.6"(ptr %closure, ptr %a0) {
 L0:
   %v43 = alloca ptr, align 8
@@ -246,7 +236,7 @@ L0:
   ret i1 %t2
 }
 
-define linkonce_odr dso_local zeroext i1 @"??$Invoke@AEAV<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@AEAPEBUPy@@@@YA_NAEAV<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@AEAPEBUPy@@@Z"(ptr %a0, ptr %a1) comdat {
+define internal zeroext i1 @"??$Invoke@AEAV<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@AEAPEBUPy@@@@YA_NAEAV<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@AEAPEBUPy@@@Z"(ptr %a0, ptr %a1) {
 L0:
   %v13 = alloca ptr, align 8
   %v14 = alloca ptr, align 8
@@ -258,8 +248,6 @@ L0:
   %t3 = call zeroext i1 @"lambda.6"(ptr %t0, ptr %t2)
   ret i1 %t3
 }
-
-$"??$Invoke@AEAV<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@AEAPEBUPy@@@@YA_NAEAV<lambda_2_3d533783d1ce4de5>@?1??run@@YAHXZ@AEAPEBUPy@@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

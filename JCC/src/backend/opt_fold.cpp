@@ -276,6 +276,10 @@ u64 bits_of(const Folder* f, Operand o, TypeId t, u32 depth) {
             const bool never_all = call->arg_count == 2 && int_value(f->m, args[1].value, T_I1, &v) && v != 0;
             return mask_of(static_cast<u32>(std::bit_width(never_all ? bits - 1 : bits)));
         }
+        case OP_SELECT: {
+            const u32* sides = f->b->extra.data + x->b;
+            return bits_of(f, sides[0], t, depth + 1) | bits_of(f, sides[1], t, depth + 1);
+        }
         case OP_PHI:
             if (const u64 most = phi_most(x->flags); most != ~u64{0}) return mask_of(static_cast<u32>(std::bit_width(most)));
             return x->flags & PHI_NOT_NEGATIVE ? all >> 1 : all;
@@ -1763,6 +1767,11 @@ u64 most_of(Opt* o, Body* b, Operand value, TypeId t) {
     const Folder f = {o, o->m, b, nullptr};
     const u32 bits = int_bits(o->m, t);
     return bits && bits <= 64 ? most_of(&f, value, t, 0) : ~u64{0};
+}
+
+u64 opt_bits_of(Opt* o, Body* b, Operand value, TypeId t) {
+    const Folder f = {o, o->m, b, nullptr};
+    return bits_of(&f, value, t, 0);
 }
 
 Operand fold_inst(Opt* o, Body* b, Inst* inst) {

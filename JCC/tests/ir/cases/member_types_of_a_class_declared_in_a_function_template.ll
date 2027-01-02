@@ -64,19 +64,17 @@ L3:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local i32 @"??$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat {
+define internal i32 @"??$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) {
 L0:
   %v32 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v32, align 1
-  %t0 = call i32 @"?Get@?$Inner@UFStat_X@?1???$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z@$00@@QEBAHXZ"(ptr @"?StatPtr@?1???$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z@4U?$Holder@UFStat_X@?1???$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z@@@A")
+  %t0 = call i32 @"?Get@?$Inner@UFStat_X@?1???$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z@$00@@QEBAHXZ"(ptr @"static.39.1")
   %t1 = call i32 @"lambda.0"(ptr %v32)
   %t2 = add nsw i32 %t0, %t1
   ret i32 %t2
 }
 
-$"??$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$A5@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat {
+define internal i32 @"??$A5@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) {
 L0:
   %v47 = alloca [1 x i8], align 1
   %v54 = alloca [4 x i8], align 4
@@ -88,9 +86,7 @@ L0:
   ret i32 %t2
 }
 
-$"??$A5@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$A6@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat {
+define internal i32 @"??$A6@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) {
 L0:
   %v56 = alloca [1 x i8], align 1
   %v62 = alloca i32, align 4
@@ -102,9 +98,7 @@ L0:
   ret i32 %t2
 }
 
-$"??$A6@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$A7@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat {
+define internal i32 @"??$A7@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) {
 L0:
   %v64 = alloca [1 x i8], align 1
   %v70 = alloca [4 x i8], align 4
@@ -116,9 +110,7 @@ L0:
   ret i32 %t2
 }
 
-$"??$A7@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$A8@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat {
+define internal i32 @"??$A8@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) {
 L0:
   %v72 = alloca [1 x i8], align 1
   %v78 = alloca [4 x i8], align 4
@@ -130,14 +122,12 @@ L0:
   ret i32 %t2
 }
 
-$"??$A8@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
 define internal i32 @"?Value@FStat_Y@?1??Plain@@YAHXZ@SAHXZ"() {
 L0:
   ret i32 6
 }
 
-define linkonce_odr dso_local i32 @"?Get@?$Inner@UFStat_X@?1???$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z@$00@@QEBAHXZ"(ptr %this) comdat {
+define internal i32 @"?Get@?$Inner@UFStat_X@?1???$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z@$00@@QEBAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -153,20 +143,14 @@ L3:
   ret i32 %t2
 }
 
-$"?Get@?$Inner@UFStat_X@?1???$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z@$00@@QEBAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?Value@FStat_X@?1???$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z@SAHXZ"() comdat {
+define internal i32 @"?Value@FStat_X@?1???$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z@SAHXZ"() {
 L0:
   ret i32 5
 }
 
-$"?Value@FStat_X@?1???$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z@SAHXZ" = comdat any
-
 @"static.45.0" = internal global [8 x i8] zeroinitializer, align 8
 
-$"?StatPtr@?1???$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z@4U?$Holder@UFStat_X@?1???$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z@@@A" = comdat any
-
-@"?StatPtr@?1???$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z@4U?$Holder@UFStat_X@?1???$TDispatch@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z@@@A" = linkonce_odr dso_local global [8 x i8] zeroinitializer, comdat, align 8
+@"static.39.1" = internal global [8 x i8] zeroinitializer, align 8
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

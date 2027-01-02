@@ -103,12 +103,10 @@ L0:
 
 $"??$at@$2UT1@@P6AHH@Z0A@@@@YAPEBUT1@@XZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??$at@$2UT1@@P6AHH@ZE?__invoke@V<lambda_1>@seven@?A0x74C3D617@@@@@@YAPEBUT1@@XZ"() comdat {
+define internal ptr @"??$at@$2UT1@@P6AHH@ZE?__invoke@V<lambda_1>@seven@?A0x74C3D617@@@@@@YAPEBUT1@@XZ"() {
 L0:
   ret ptr @"??__N2UT1@@P6AHH@ZE?__invoke@V<lambda_1>@seven@?A0x74C3D617@@@@@"
 }
-
-$"??$at@$2UT1@@P6AHH@ZE?__invoke@V<lambda_1>@seven@?A0x74C3D617@@@@@@YAPEBUT1@@XZ" = comdat any
 
 define internal i32 @"lambda.0.invoke"(i32 %a0) {
 L0:
@@ -120,9 +118,7 @@ $"??__N2UT1@@P6AHH@Z0A@@@" = comdat any
 
 @"??__N2UT1@@P6AHH@Z0A@@@" = linkonce_odr dso_local constant [8 x i8] c"\00\00\00\00\00\00\00\00", comdat, align 8
 
-$"??__N2UT1@@P6AHH@ZE?__invoke@V<lambda_1>@seven@?A0x74C3D617@@@@@" = comdat any
-
-@"??__N2UT1@@P6AHH@ZE?__invoke@V<lambda_1>@seven@?A0x74C3D617@@@@@" = linkonce_odr dso_local constant <{ ptr }> <{ ptr @"lambda.0.invoke" }>, comdat, align 8
+@"??__N2UT1@@P6AHH@ZE?__invoke@V<lambda_1>@seven@?A0x74C3D617@@@@@" = internal constant <{ ptr }> <{ ptr @"lambda.0.invoke" }>, align 8
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

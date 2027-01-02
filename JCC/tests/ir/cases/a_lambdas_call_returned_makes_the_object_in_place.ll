@@ -125,7 +125,7 @@ L0:
 
 $"??0Var@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$Invoke@AEAV<lambda_1>@?1??C@@YA?AUR@@H@Z@AEAH@@YA?AUR@@AEAV<lambda_1>@?1??C@@YA?AU0@H@Z@AEAH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) comdat {
+define internal void @"??$Invoke@AEAV<lambda_1>@?1??C@@YA?AUR@@H@Z@AEAH@@YA?AUR@@AEAV<lambda_1>@?1??C@@YA?AU0@H@Z@AEAH@Z"(ptr sret([4 x i8]) align 4 %ret, ptr %a0, ptr %a1) {
 L0:
   %v36 = alloca ptr, align 8
   %v49 = alloca ptr, align 8
@@ -137,8 +137,6 @@ L0:
   call void @"lambda.2"(ptr %t0, ptr sret([4 x i8]) align 4 %ret, i32 %t2)
   ret void
 }
-
-$"??$Invoke@AEAV<lambda_1>@?1??C@@YA?AUR@@H@Z@AEAH@@YA?AUR@@AEAV<lambda_1>@?1??C@@YA?AU0@H@Z@AEAH@Z" = comdat any
 
 define linkonce_odr dso_local void @"??1Var@@QEAA@XZ"(ptr %this) comdat {
 L0:

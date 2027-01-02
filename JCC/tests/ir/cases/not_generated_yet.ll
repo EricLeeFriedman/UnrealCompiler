@@ -104,22 +104,20 @@ L0:
   store ptr %this, ptr %this.addr, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = trunc i32 1 to i8
-  %t3 = load i8, ptr %t1, align 1
-  %t4 = and i8 %t3, -8
-  %t5 = and i8 %t2, 7
-  %t6 = shl i8 %t5, 0
-  %t7 = or i8 %t4, %t6
-  store i8 %t7, ptr %t1, align 1
-  %t8 = trunc i32 2 to i8
-  %t9 = load i8, ptr %t1, align 1
-  %t10 = and i8 %t9, -249
-  %t11 = and i8 %t8, 31
-  %t12 = shl i8 %t11, 3
-  %t13 = or i8 %t10, %t12
-  store i8 %t13, ptr %t1, align 1
-  %t14 = load ptr, ptr %this.addr, align 8
-  ret ptr %t14
+  %t2 = load i32, ptr %t1, align 1
+  %t3 = and i32 %t2, -8
+  %t4 = and i32 1, 7
+  %t5 = shl i32 %t4, 0
+  %t6 = or i32 %t3, %t5
+  store i32 %t6, ptr %t1, align 1
+  %t7 = load i32, ptr %t1, align 1
+  %t8 = and i32 %t7, -249
+  %t9 = and i32 2, 31
+  %t10 = shl i32 %t9, 3
+  %t11 = or i32 %t8, %t10
+  store i32 %t11, ptr %t1, align 1
+  %t12 = load ptr, ptr %this.addr, align 8
+  ret ptr %t12
 }
 
 $"??0Made@@QEAA@XZ" = comdat any

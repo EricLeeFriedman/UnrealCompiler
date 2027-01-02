@@ -168,7 +168,7 @@ L0:
 
 $"??0Mv@@QEAA@AEBU0@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$add@V<lambda_1>@?1??run@@YAHXZ@@@YAX$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal void @"??$add@V<lambda_1>@?1??run@@YAHXZ@@@YAX$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v20 = alloca ptr, align 8
   %v23 = alloca [1 x i8], align 1
@@ -177,8 +177,6 @@ L0:
   %t1 = call ptr @"??0Mv@@QEAA@AEBU0@@Z"(ptr %v23, ptr %t0)
   ret void
 }
-
-$"??$add@V<lambda_1>@?1??run@@YAHXZ@@@YAX$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"?took@@YAHXZ"() {
 L0:
@@ -190,7 +188,7 @@ L0:
   ret i32 %t1
 }
 
-define linkonce_odr dso_local void @"??$add@V<lambda_2>@?1??run@@YAHXZ@@@YAX$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal void @"??$add@V<lambda_2>@?1??run@@YAHXZ@@@YAX$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v20 = alloca ptr, align 8
   %v23 = alloca [1 x i8], align 1
@@ -200,9 +198,7 @@ L0:
   ret void
 }
 
-$"??$add@V<lambda_2>@?1??run@@YAHXZ@@@YAX$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local void @"??$add@V<lambda_3>@?1??run@@YAHXZ@@@YAX$$QEAV<lambda_3>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal void @"??$add@V<lambda_3>@?1??run@@YAHXZ@@@YAX$$QEAV<lambda_3>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v20 = alloca ptr, align 8
   %v23 = alloca [1 x i8], align 1
@@ -212,9 +208,7 @@ L0:
   ret void
 }
 
-$"??$add@V<lambda_3>@?1??run@@YAHXZ@@@YAX$$QEAV<lambda_3>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local void @"??$add@V<lambda_5>@?1??run@@YAHXZ@@@YAX$$QEAV<lambda_5>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal void @"??$add@V<lambda_5>@?1??run@@YAHXZ@@@YAX$$QEAV<lambda_5>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v20 = alloca ptr, align 8
   %v23 = alloca [1 x i8], align 1
@@ -223,8 +217,6 @@ L0:
   %t1 = call ptr @"??0Mv@@QEAA@AEBU0@@Z"(ptr %v23, ptr %t0)
   ret void
 }
-
-$"??$add@V<lambda_5>@?1??run@@YAHXZ@@@YAX$$QEAV<lambda_5>@?1??run@@YAHXZ@@Z" = comdat any
 
 define internal void @"lambda.5"(ptr %closure) {
 L0:

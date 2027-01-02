@@ -69,7 +69,7 @@ static Value place_in_frame(const Frame* frame, u32 index) {
     return v;
 }
 
-// The cells one evaluation has, for all the calls it makes: 16K, 384 KB of scratch, not zeroed.
+// The cells one evaluation has, for all the calls it makes: 16K, 512 KB of scratch, not zeroed.
 // (UE 5.9's UE_LOGFMT checks its format string in consteval functions whose objects,
 // FArgFields, hold over 2,000 cells; its checks in the engine's modules need under 8K.)
 // And what a program's longest string takes, twice: LLVM's option parsers have one of 61,000 characters, which a constant is made from.
@@ -80,7 +80,10 @@ constexpr u32 kMostCalls = 1024;     // one in the next (clang's limit is 512)
 constexpr u32 kMostClasses = 1024;   // each a base or a member of the next, as a tuple derives from that of its other elements
 constexpr u32 kMostText = 1 << 18;
 static u32 text_cells(const Sema* s) { return 2 * (s->p->longest_text < kMostText ? s->p->longest_text : kMostText); }
-static u32 eval_cells(const Sema* s) { return kEvalCells + text_cells(s); }
+// (Evaluations asked for inside one another without end, as a requires-expression that asks for itself through its template's
+// next instance, would fill the arena before they meet their limit: once they hold this much, each one more gets an eighth.)
+constexpr u64 kNestedCellBytes = u64{1} << 30;
+static u32 eval_cells(const Sema* s) { return (s->scratch.pos < kNestedCellBytes ? kEvalCells : kEvalCells / 8) + text_cells(s); }
 
 // The elements of the local arrays of the calls in progress. An array is a cell that holds its
 // length, then its elements; a pointer into it is Value::object, the first element's index, and

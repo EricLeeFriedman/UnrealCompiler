@@ -50557,6 +50557,11 @@ static void check_instantiated_template(Sema* s, u32 decl) {
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation) || d.name == 0 || d.name >= kNameOperatorTok || p->module_unit != 0 || p->module_imported) return;
     if (d.tok == 0 || tok_at(s, d.tok).kind != Tok::Identifier || tok_is(s, d.tok - 1, Tok::ColonColon) || !tok_is(s, d.tok + 1, Tok::LParen)) return;
+    // (The declarations of its own scope first: the template is nearly always one of them.)
+    for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+        const Decl& o = p->decls.data[before];
+        if (o.kind == DeclKind::FunctionTemplate || (o.flags & kDeclTemplated)) return;
+    }
     for (u32 other = 1; other < p->decls.count; ++other) {
         const Decl& o = p->decls.data[other];
         if (o.name == d.name && (o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::UsingDecl || (o.flags & kDeclTemplated))) return;

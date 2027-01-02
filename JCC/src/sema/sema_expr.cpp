@@ -20671,12 +20671,33 @@ void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node,
 
 static void report_ambiguous_constructor(Sema* s, Typer* t, u32 tok, const OverloadResult& r);
 
+// Whether a static_assert of the class made from a template that `type` is fails, which is told: clang makes such a class no further,
+// and says nothing of the constructors it has not.
+static bool class_assert_told(Sema* s, QualType type) {
+    const Parser* p = s->p;
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || c.d == 0 || !class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
+    for (u32 i = 0; i < p->static_asserts.count; ++i) {
+        const Scope& scope = p->scopes.data[p->static_asserts.data[i].scope];
+        Value holds = {};
+        if (scope.kind != ScopeKind::Class || scope.owner != def) continue;
+        if (!eval_truth_node(s, p->static_asserts.data[i].node, Env{env, def}, &holds, &why) || holds.object != 0 || holds.bits != 0) continue;
+        return true;  // (said by check_class_asserts)
+    }
+    return false;
+}
+
 // An object of a class made by a call of its constructors that none can take: an error, where
 // the class's constructors were all seen (OverloadResult::surely_none), in code as written (not a
 // template, not only judged). Or one that two of them take equally well.
 static void report_no_constructor(Sema* s, Typer* t, u32 tok, const OverloadResult& r) {
     report_ambiguous_constructor(s, t, tok, r);
     if (!r.surely_none || r.kind == Overload::Chosen || s->p->lang_c || t->in_template || t->judging || s->unevaluated != 0) return;
+    if (class_assert_told(s, s->refused_cls)) return;
     sema_report(s, tok, DiagSeverity::Error, DiagCode::NoMatchingConstructor);
     note_constructors(s, tok);
 }
@@ -38966,7 +38987,7 @@ static void check_template_variable(Sema* s, u32 decl) {
     }
     const OverloadResult r = constructor_for(&t, type, d.init, direct, 0);
     if (r.surely_none && r.kind != Overload::Chosen) {
-        if (direct || d.init == 0) {
+        if ((direct || d.init == 0) && !class_assert_told(s, type)) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMatchingConstructor);
             note_constructors(s, d.tok);
         }

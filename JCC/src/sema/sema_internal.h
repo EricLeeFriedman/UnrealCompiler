@@ -2276,6 +2276,8 @@ u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
 // `explicit_too`, as direct-initialization takes it) that gives an object of class `to`, with
 // the instance it is in; 0 if there is none.
 u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too);
+// Whether a static_cast of a class to a reference to another finds several conversion functions, explicit ones too, none the best.
+bool cast_to_reference_tied(Sema* s, const Expr& value, QualType to);
 // What an object of a class is made for, by class_converter.
 enum class Bound : u8 {
     Value,  // another object

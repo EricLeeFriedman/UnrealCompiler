@@ -1,0 +1,45 @@
+// Whether passing an object by value throws: explicit constructors have no part in it, also where they tie with the one that copies the object.
+template <class T> T&& val() noexcept; using Sz = decltype(sizeof 0); template <class T, class U> concept Not = !__is_same(T, U); template <class T> void take(T) noexcept;
+struct A1 { A1(); template <class T, class... P> A1(T&&, P...) noexcept; template <class T, class V = int> A1(T&); };
+struct A2 { A2(); template <class T, class... P> A2(T&&, P...) noexcept; template <class T> A2(T&); };
+struct A3 { A3(); template <class T, class... P> A3(T&&, P...) noexcept; template <class T, class V = int> A3(T&); explicit A3(const auto&); };
+struct A4 { A4(); template <class T, class... P> A4(T&&, P...) noexcept; template <class T> A4(T&); explicit A4(const auto&); };
+struct A5 { A5(); template <class T> A5(T&&) noexcept; template <class T, class V = int> A5(T&); template <Not<char> T> explicit A5(T&); };
+struct A6 { A6(); template <class T, class... P> A6(T&&, P...) noexcept; template <class T, class V = int> A6(T&); template <Not<char> T> explicit A6(T&); A6(double&); A6(double&&, ...); };
+struct A7 { A7(); template <class T, class... P> A7(T&&, P...) noexcept; template <class T> A7(T&); explicit A7(A7&); };
+template <class T> constexpr int q0() { if constexpr (requires { take<T>(val<T&>()); }) return 1 + noexcept(take<T>(val<T&>())); else return 0; }
+template <class T> constexpr int q1() { if constexpr (requires { T(val<T&>()); }) return 1 + noexcept(T(val<T&>())); else return 0; }
+template <class T> void f(T&) { T t = val<T&>(); } template <class T> constexpr int q2() { if constexpr (requires(T& x) { [](T& y) -> T { return y; }; }) return 1 + noexcept([](T y) noexcept {}(val<T&>())); else return 0; }
+template <class T> constexpr int all() { return q0<T>() + 10 * q1<T>() + 100 * q2<T>(); }
+int c_1() { constexpr int r = all<A1>(); return r; } int c_2() { constexpr int r = all<A2>(); return r; } int c_3() { constexpr int r = all<A3>(); return r; } int c_4() { constexpr int r = all<A4>(); return r; }
+int c_5() { constexpr int r = all<A5>(); return r; } int c_6() { constexpr int r = all<A6>(); return r; } int c_7() { constexpr int r = all<A7>(); return r; }
+struct J1 { J1() noexcept; J1(const J1&) noexcept; template <class T> explicit J1(T&); }; struct J2 { J2(); J2(const J2&); template <class T> explicit J2(T&) noexcept; }; struct J3 { J3() noexcept; J3(J3&&) noexcept; explicit J3(J3&); template <class T> J3(const T&) noexcept; }; struct J4 { J4(); J4(J4&&); explicit J4(const J4&) noexcept; template <class T> J4(T&&); };
+struct J5 : J1 { }; struct J6 { J1 j; }; struct J7 { J4 j; };
+int c_31() { constexpr int r = all<J1>(); return r; } int c_32() { constexpr int r = all<J2>(); return r; } int c_33() { constexpr int r = all<J3>(); return r; } int c_34() { constexpr int r = all<J4>(); return r; } int c_35() { constexpr int r = all<J5>(); return r; } int c_36() { constexpr int r = all<J6>(); return r; } int c_37() { constexpr int r = all<J7>(); return r; }
+template <class T, class S> constexpr int q5() { if constexpr (requires { take<T>(val<S&>()); }) return 1 + noexcept(take<T>(val<S&>())); else return 0; } template <class T, class S> constexpr int q6() { if constexpr (requires { T(val<S&>()); }) return 1 + noexcept(T(val<S&>())); else return 0; } template <class T> struct V1 { T t; }; template <class T> constexpr int q7() { if constexpr (requires { V1<T>{val<T&>()}; }) return 1 + noexcept(V1<T>{val<T&>()}); else return 0; } template <class T> constexpr int q8() { if constexpr (requires { new T(val<T&>()); }) return 1 + noexcept(new (nullptr) T(val<T&>())); else return 0; } void* operator new(Sz, decltype(nullptr)) noexcept;
+template <class T> struct DD : T { }; template <class T> constexpr int a2() { return q5<T, DD<T>>() + 10 * q6<T, DD<T>>() + 100 * q7<T>() + 1000 * q8<T>() + 10000 * q5<T, const T>(); }
+int c_41() { constexpr int r = a2<J1>(); return r; } int c_42() { constexpr int r = a2<J2>(); return r; } int c_43() { constexpr int r = a2<J3>(); return r; } int c_44() { constexpr int r = a2<J4>(); return r; } int c_45() { constexpr int r = a2<A5>(); return r; } int c_46() { constexpr int r = a2<A6>(); return r; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_31());
+    h = h * 31 + static_cast<unsigned>(c_32());
+    h = h * 31 + static_cast<unsigned>(c_33());
+    h = h * 31 + static_cast<unsigned>(c_34());
+    h = h * 31 + static_cast<unsigned>(c_35());
+    h = h * 31 + static_cast<unsigned>(c_36());
+    h = h * 31 + static_cast<unsigned>(c_37());
+    h = h * 31 + static_cast<unsigned>(c_41());
+    h = h * 31 + static_cast<unsigned>(c_42());
+    h = h * 31 + static_cast<unsigned>(c_43());
+    h = h * 31 + static_cast<unsigned>(c_44());
+    h = h * 31 + static_cast<unsigned>(c_45());
+    h = h * 31 + static_cast<unsigned>(c_46());
+    return static_cast<int>(h & 0x7fffffff);
+}

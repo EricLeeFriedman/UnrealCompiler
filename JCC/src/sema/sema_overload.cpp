@@ -3291,6 +3291,12 @@ static Conv convert_told_list(Sema* s, const Expr& list, QualType target, QualTy
         Expr items[kMaxNestedItems] = {};
         for (u32 i = 0; i < list.list_count; ++i) items[i] = s->list_items.data[list.list_items - 1 + i];
         const OverloadResult made = constructors_in(s, target & ~kQualMask, items, list.list_count, true, true, true, false);
+        if (made.to_bit_field) {
+            // (A conversion like another, and an error where it is the one chosen.)
+            Conv by_reference = conv_of(Rank::User);
+            by_reference.to_bit_field = true;
+            return by_reference;
+        }
         // (An explicit constructor from a std::initializer_list makes no conversion.)
         if (made.kind == Overload::Chosen && made.list_element != 0 && explicit_in(s, made.decl, made.inst) == 1 && only_explicit_list_constructors(s, target, items[0], list.list_count)) return conv_of(Rank::None);
         return conv_of(made.kind == Overload::Chosen ? Rank::User : made.kind == Overload::None ? Rank::None : Rank::Unknown);
@@ -6907,7 +6913,8 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
         // (Or two brought from two bases.)
         if ((a.tmpl_of_instance || b.tmpl_of_instance) && a.has_object && (a.inherited || b.inherited) &&
             s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) {
-            u32 argc = a.conv_count - 1;
+            const u32 argc = compared_parameters(s, a, b, a.conv_count - 1u);
+            if (argc == 0 && a.conv_count > 1) return 0;
             const int order = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, argc);
             if (order != 0 || !function_templates_alike(s, a.tmpl, b.tmpl, argc, a.tmpl_owner, b.tmpl_owner)) return order;
             // (Alike but for a pack one ends in, or for what constrains them: as below.)
@@ -6935,9 +6942,8 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
         // type the class gives is one type, "const AssignOpType&" of Eigen's Assignment beside "const AssignFunc&", the more general.)
         const bool one_instance = a.tmpl_of_instance && b.tmpl_of_instance && a.tmpl_owner != 0 && a.tmpl_owner == b.tmpl_owner;
         // (Friends defined in two class templates, "friend int g(T)" of each: read in their instances.)
-        int order = apart          ? function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, a.conv_count)
-                    : one_instance ? function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, given)
-                                   : function_template_order(s, a.tmpl, b.tmpl, given);
+        int order = apart || one_instance ? function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, given)
+                                          : function_template_order(s, a.tmpl, b.tmpl, given);
         if (order != 0) return order;
         // (A friend template that names its class, "friend T conv(const W<Elem>&)", beside a
         // namespace's "template <class T, class E> T conv(const W<E>&)": the class's own
@@ -12420,6 +12426,13 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
     bool ambiguous = false;
     const u32 found = conversion_search(s, from, to, inst, explicit_too, &ambiguous, 0);
     return found != 0 ? unhidden_conversion(s, from, found, to, inst, explicit_too) : 0;
+}
+
+// Whether "static_cast<T&>(value)", or one to "const T&" or "T&&", finds several conversion functions, explicit ones too, none the best.
+bool cast_to_reference_tied(Sema* s, const Expr& value, QualType to) {
+    ConversionFound chosen = {};
+    Conv after = {};
+    return class_giver(s, value, to, true, true, 0, &chosen, &after, true) == Giver::Several;
 }
 
 // The conversion function of `value`'s class, or the instance of a template of one, whose lvalue a "T&" for `to`, not const, is bound to

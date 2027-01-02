@@ -27241,6 +27241,7 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
     // ("static_cast<C>(a)" of an abstract class "a" for "template <class V> C(V);": no class where C is not made of it at all.)
     if (!to_ref && (tc.kind == TypeKind::Record || fc.kind == TypeKind::Record)) return !is_static || class_not_made_of(s, to, from) ? 0 : -1;
     if (named_cast_not_allowed(s, word, to, from)) return 0;
+    if (is_static && to_ref && fc.kind == TypeKind::Record && cast_to_reference_tied(s, from, to)) return 0;
     const bool glvalue = from.category == kLvalue || from.category == kXvalue;
     if (word == Kw::reinterpret_cast_ && to_ref && glvalue && casts_away_qualifiers(s, from.type, tc.a) != CastsAway::No) return 0;
     if (to_ref) {
@@ -27254,7 +27255,10 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
             if (!is_static) return word == Kw::reinterpret_cast_ ? 1 : 0;
             if (target.kind == TypeKind::Array) return 0;
             if (target.kind != TypeKind::Record) return expr_converts(s, prvalue(decayed(s, from)), to);
-            if (class_constructible_from(s, canonical(s, tc.a) & ~kQualMask, from) == 0) return 0;
+            // (The temporary is made as by "T t = f": an explicit constructor that ties with another in "T t(f)" is none of it.)
+            const QualType cls = canonical(s, tc.a) & ~kQualMask;
+            if (class_constructible_from(s, cls, from) == 0)
+                return resolve_constructor(s, cls, &from, 1, false, false).surely_ambiguous && expr_converts(s, from, to) == 1 ? -1 : 0;
         }
         if (is_static && !glvalue && target.kind == TypeKind::Record &&
             (fc.kind == TypeKind::Builtin || fc.kind == TypeKind::Enum || fc.kind == TypeKind::Pointer)) {

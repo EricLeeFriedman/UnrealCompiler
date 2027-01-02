@@ -20,7 +20,8 @@ made of:
     atomic    interlocked operations and volatile variables
     loop      arrays on the stack, summed, filled, copied and searched, with counters of every width, up and down,
               with pointers that walk, a loop in a loop, and loops made of goto: some with two ways in, state machines,
-              switches into a loop, a number in memory that each round reads and writes, variables that change places each round; memory of any size from the stack
+              switches into a loop, a number in memory that each round reads and writes, variables that change places each round,
+              the address of one handed to the next round; memory of any size from the stack
 
     call      functions that end in a call of another with what they were given in another order, through pointers too, and
               small functions that only read, called again and again
@@ -1093,6 +1094,8 @@ class Program:
 
     def carried_loop(self, a, t, count, level, inner):
         """A loop in which a number stays in memory from round to round, and something else may be the same memory."""
+        if self.r.random() < .2:
+            return self.handed_on_loop(t)
         r, i, m = self.r, self.name("j"), self.name("n")
         place = f"{a}[{r.randrange(count)}]"
         out = [f"i32 {m} = {r.choice((str(r.randint(1, 20)), f'({self.integer(1).text} & 15)'))};"]
@@ -1127,6 +1130,29 @@ class Program:
         r.shuffle(body)
         self.scope, self.fixed, self.counters = kept
         return out + [f"for (i32 {i} = 0; {i} < {m}; {i}++) {{"] + ["  " + l for l in body] + ["}", f"h({place});"]
+
+    def handed_on_loop(self, t):
+        """A loop that hands an address to its next round: that of an element of an array nothing else knows, which both rounds use by its name too."""
+        r, a, q, m = self.r, self.name("k"), self.name("p"), self.name("n")
+        element = lambda: f"{a}[{r.randrange(3)}]"
+        plus = lambda: self.value(t, 1)
+        uses = [
+            lambda: f"{element()} = {plus()};",
+            lambda: f"h({element()});",
+            lambda: f"{element()} = *{q};",
+            lambda: f"*{q} = {plus()};",
+            lambda: f"h(*{q});",
+            lambda: f"if ({self.condition(1)}) {q} = &{element()};",
+            lambda: f"if ({self.condition(1)}) {r.choice(('break', f'*{q} = {plus()}', f'h(*{q})'))};",
+            lambda: self.assignment(),
+        ]
+        body = [r.choice(uses)() for _ in range(r.randint(2, 5))] + [f"{q} = &{element()};"]
+        if r.random() < .5:
+            r.shuffle(body)
+        # (Copied from a constant or cleared, no element's address is worked out before the loop.)
+        first = "" if t in VECTORS or r.random() < .3 else ", ".join(self.constant(t) for _ in range(3)) if r.random() < .7 else f"{plus()}, {plus()}, {plus()}"
+        return [f"i32 {m} = {r.randint(1, 9)};", f"{t} {a}[3] = {{{first}}};", f"{t}* {q} = {self.pointer(t) if r.random() < .7 else f'&{element()}'};",
+                f"while ({m}-- > 0) {{"] + ["  " + l for l in body] + ["}", f"h({r.choice((element(), f'*{q}'))});"]
 
     def odd_loop(self, level, inner):
         """A loop of a shape that few people write."""

@@ -4788,7 +4788,7 @@ static int copied_without_throwing(Sema* s, const Expr& value, QualType to) {
     const QualType cls = wanted & ~kQualMask;
     const Type made = type_of(s, cls);
     const Type from = canonical_type(s, value.type);
-    if (made.kind != TypeKind::Record || from.kind == TypeKind::Closure) return kNotAsked;
+    if (made.kind != TypeKind::Record) return kNotAsked;
     const QualType given = type_reference(s, canonical(s, value.type), value.category != kLvalue);
     if (from.kind == TypeKind::Record) {
         bool derived = false;

@@ -1,0 +1,326 @@
+// noexcept and __is_nothrow_convertible of what is made a class by copy-initialization ask about the function that is called, and no explicit one.
+template<class T> T& r() noexcept; template<class T> const T& c() noexcept; template<class T> T&& m() noexcept; template<class T> void tv(T) noexcept; template<class T> void tr(const T&) noexcept; template<class T> void tm(T&&) noexcept;
+namespace qa { template<int B> struct F { F() noexcept((B&1) != 0); F(float) noexcept((B&2) != 0); template<class T> F(T&&) noexcept((B&4) != 0); }; template<int B> struct H { operator const F<B>&() noexcept((B&8) != 0); operator double() const noexcept((B&16) != 0); };
+template <int B> constexpr int x0() { if constexpr (requires { tv<F<B>>(r<H<B>>()); }) return noexcept(tv<F<B>>(r<H<B>>())); else return 2; }
+template <int B> constexpr int x1() { if constexpr (requires { tv<F<B>>(c<H<B>>()); }) return noexcept(tv<F<B>>(c<H<B>>())); else return 2; }
+template <int B> constexpr int x3() { if constexpr (requires { tr<F<B>>(r<H<B>>()); }) return noexcept(tr<F<B>>(r<H<B>>())); else return 2; }
+template <int B> constexpr int x5() { if constexpr (requires { tr<F<B>>(m<H<B>>()); }) return noexcept(tr<F<B>>(m<H<B>>())); else return 2; }
+template <int B> constexpr int x7() { if constexpr (requires { tm<F<B>>(m<H<B>>()); }) return noexcept(tm<F<B>>(m<H<B>>())); else return 2; }
+template <int B> constexpr int x8() { if constexpr (requires { static_cast<const F<B>&>(r<H<B>>()); }) return noexcept(static_cast<const F<B>&>(r<H<B>>())); else return 2; }
+template <int B> constexpr int x10() { if constexpr (requires { static_cast<F<B>&&>(m<H<B>>()); }) return noexcept(static_cast<F<B>&&>(m<H<B>>())); else return 2; }
+template <int B> constexpr int x13() { if constexpr (requires { tv<F<B>>(r<int>()); }) return noexcept(tv<F<B>>(r<int>())); else return 2; }
+template <int B> constexpr int x15() { if constexpr (requires { static_cast<const F<B>&>(m<double>()); }) return noexcept(static_cast<const F<B>&>(m<double>())); else return 2; }
+template <int B> constexpr int x18() { if constexpr (requires { tv<F<B>>({r<char>()}); }) return noexcept(tv<F<B>>({r<char>()})); else return 2; }
+}
+int c_0() {
+    constexpr int made = 1 * qa::x0<0>() + 3 * qa::x0<16>() + 9 * qa::x0<8>() + 27 * qa::x0<4>() + 81 * qa::x0<2>() + 243 * qa::x0<1>();
+    return made;
+}
+int c_1() {
+    constexpr int made = 1 * qa::x1<0>() + 3 * qa::x1<16>() + 9 * qa::x1<8>() + 27 * qa::x1<4>() + 81 * qa::x1<2>() + 243 * qa::x1<1>();
+    return made;
+}
+int c_2() {
+    constexpr int made = 1 * qa::x3<0>() + 3 * qa::x3<16>() + 9 * qa::x3<8>() + 27 * qa::x3<4>() + 81 * qa::x3<2>() + 243 * qa::x3<1>();
+    return made;
+}
+int c_3() {
+    constexpr int made = 1 * qa::x5<0>() + 3 * qa::x5<16>() + 9 * qa::x5<8>() + 27 * qa::x5<4>() + 81 * qa::x5<2>() + 243 * qa::x5<1>();
+    return made;
+}
+int c_4() {
+    constexpr int made = 1 * qa::x7<0>() + 3 * qa::x7<16>() + 9 * qa::x7<8>() + 27 * qa::x7<4>() + 81 * qa::x7<2>() + 243 * qa::x7<1>();
+    return made;
+}
+int c_5() {
+    constexpr int made = 1 * qa::x8<0>() + 3 * qa::x8<16>() + 9 * qa::x8<8>() + 27 * qa::x8<4>() + 81 * qa::x8<2>() + 243 * qa::x8<1>();
+    return made;
+}
+int c_6() {
+    constexpr int made = 1 * qa::x10<0>() + 3 * qa::x10<16>() + 9 * qa::x10<8>() + 27 * qa::x10<4>() + 81 * qa::x10<2>() + 243 * qa::x10<1>();
+    return made;
+}
+int c_7() {
+    constexpr int made = 1 * qa::x13<0>() + 3 * qa::x13<16>() + 9 * qa::x13<8>() + 27 * qa::x13<4>() + 81 * qa::x13<2>() + 243 * qa::x13<1>();
+    return made;
+}
+int c_8() {
+    constexpr int made = 1 * qa::x15<0>() + 3 * qa::x15<16>() + 9 * qa::x15<8>() + 27 * qa::x15<4>() + 81 * qa::x15<2>() + 243 * qa::x15<1>();
+    return made;
+}
+int c_9() {
+    constexpr int made = 1 * qa::x18<0>() + 3 * qa::x18<16>() + 9 * qa::x18<8>() + 27 * qa::x18<4>() + 81 * qa::x18<2>() + 243 * qa::x18<1>();
+    return made;
+}
+int c_10() { constexpr int made = 1 * __is_nothrow_convertible(qa::H<1>&, qa::F<1>) + 2 * __is_nothrow_convertible(qa::H<1>&, const qa::F<1>&) + 4 * __is_nothrow_convertible(qa::H<1>&, qa::F<1>&&) + 8 * __is_nothrow_convertible(qa::H<2>&, qa::F<2>) + 16 * __is_nothrow_convertible(qa::H<2>&, const qa::F<2>&) + 32 * __is_nothrow_convertible(qa::H<2>&, qa::F<2>&&) + 64 * __is_nothrow_convertible(qa::H<4>&, qa::F<4>) + 128 * __is_nothrow_convertible(qa::H<4>&, const qa::F<4>&) + 256 * __is_nothrow_convertible(qa::H<4>&, qa::F<4>&&) + 512 * __is_nothrow_convertible(qa::H<8>&, qa::F<8>) + 1024 * __is_nothrow_convertible(qa::H<8>&, const qa::F<8>&) + 2048 * __is_nothrow_convertible(qa::H<8>&, qa::F<8>&&) + 4096 * __is_nothrow_convertible(qa::H<16>&, qa::F<16>) + 8192 * __is_nothrow_convertible(qa::H<16>&, const qa::F<16>&) + 16384 * __is_nothrow_convertible(qa::H<16>&, qa::F<16>&&); return made; }
+namespace qb { template<int B> struct F { F() noexcept((B&1) != 0); F(int) noexcept((B&2) != 0); F(auto) noexcept((B&4) != 0); }; template<int B> struct H { operator F<B>() noexcept((B&8) != 0); operator const char*() noexcept((B&16) != 0); };
+template <int B> constexpr int x0() { if constexpr (requires { tv<F<B>>(r<H<B>>()); }) return noexcept(tv<F<B>>(r<H<B>>())); else return 2; }
+template <int B> constexpr int x1() { if constexpr (requires { tv<F<B>>(c<H<B>>()); }) return noexcept(tv<F<B>>(c<H<B>>())); else return 2; }
+template <int B> constexpr int x3() { if constexpr (requires { tr<F<B>>(r<H<B>>()); }) return noexcept(tr<F<B>>(r<H<B>>())); else return 2; }
+template <int B> constexpr int x5() { if constexpr (requires { tr<F<B>>(m<H<B>>()); }) return noexcept(tr<F<B>>(m<H<B>>())); else return 2; }
+template <int B> constexpr int x7() { if constexpr (requires { tm<F<B>>(m<H<B>>()); }) return noexcept(tm<F<B>>(m<H<B>>())); else return 2; }
+template <int B> constexpr int x8() { if constexpr (requires { static_cast<const F<B>&>(r<H<B>>()); }) return noexcept(static_cast<const F<B>&>(r<H<B>>())); else return 2; }
+template <int B> constexpr int x10() { if constexpr (requires { static_cast<F<B>&&>(m<H<B>>()); }) return noexcept(static_cast<F<B>&&>(m<H<B>>())); else return 2; }
+template <int B> constexpr int x13() { if constexpr (requires { tv<F<B>>(r<int>()); }) return noexcept(tv<F<B>>(r<int>())); else return 2; }
+template <int B> constexpr int x15() { if constexpr (requires { static_cast<const F<B>&>(m<double>()); }) return noexcept(static_cast<const F<B>&>(m<double>())); else return 2; }
+template <int B> constexpr int x18() { if constexpr (requires { tv<F<B>>({r<char>()}); }) return noexcept(tv<F<B>>({r<char>()})); else return 2; }
+}
+int c_11() {
+    constexpr int made = 1 * qb::x0<0>() + 3 * qb::x0<16>() + 9 * qb::x0<8>() + 27 * qb::x0<4>() + 81 * qb::x0<2>() + 243 * qb::x0<1>();
+    return made;
+}
+int c_12() {
+    constexpr int made = 1 * qb::x1<0>() + 3 * qb::x1<16>() + 9 * qb::x1<8>() + 27 * qb::x1<4>() + 81 * qb::x1<2>() + 243 * qb::x1<1>();
+    return made;
+}
+int c_13() {
+    constexpr int made = 1 * qb::x3<0>() + 3 * qb::x3<16>() + 9 * qb::x3<8>() + 27 * qb::x3<4>() + 81 * qb::x3<2>() + 243 * qb::x3<1>();
+    return made;
+}
+int c_14() {
+    constexpr int made = 1 * qb::x5<0>() + 3 * qb::x5<16>() + 9 * qb::x5<8>() + 27 * qb::x5<4>() + 81 * qb::x5<2>() + 243 * qb::x5<1>();
+    return made;
+}
+int c_15() {
+    constexpr int made = 1 * qb::x7<0>() + 3 * qb::x7<16>() + 9 * qb::x7<8>() + 27 * qb::x7<4>() + 81 * qb::x7<2>() + 243 * qb::x7<1>();
+    return made;
+}
+int c_16() {
+    constexpr int made = 1 * qb::x8<0>() + 3 * qb::x8<16>() + 9 * qb::x8<8>() + 27 * qb::x8<4>() + 81 * qb::x8<2>() + 243 * qb::x8<1>();
+    return made;
+}
+int c_17() {
+    constexpr int made = 1 * qb::x10<0>() + 3 * qb::x10<16>() + 9 * qb::x10<8>() + 27 * qb::x10<4>() + 81 * qb::x10<2>() + 243 * qb::x10<1>();
+    return made;
+}
+int c_18() {
+    constexpr int made = 1 * qb::x13<0>() + 3 * qb::x13<16>() + 9 * qb::x13<8>() + 27 * qb::x13<4>() + 81 * qb::x13<2>() + 243 * qb::x13<1>();
+    return made;
+}
+int c_19() {
+    constexpr int made = 1 * qb::x15<0>() + 3 * qb::x15<16>() + 9 * qb::x15<8>() + 27 * qb::x15<4>() + 81 * qb::x15<2>() + 243 * qb::x15<1>();
+    return made;
+}
+int c_20() {
+    constexpr int made = 1 * qb::x18<0>() + 3 * qb::x18<16>() + 9 * qb::x18<8>() + 27 * qb::x18<4>() + 81 * qb::x18<2>() + 243 * qb::x18<1>();
+    return made;
+}
+int c_21() { constexpr int made = 1 * __is_nothrow_convertible(qb::H<1>&, qb::F<1>) + 2 * __is_nothrow_convertible(qb::H<1>&, const qb::F<1>&) + 4 * __is_nothrow_convertible(qb::H<1>&, qb::F<1>&&) + 8 * __is_nothrow_convertible(qb::H<2>&, qb::F<2>) + 16 * __is_nothrow_convertible(qb::H<2>&, const qb::F<2>&) + 32 * __is_nothrow_convertible(qb::H<2>&, qb::F<2>&&) + 64 * __is_nothrow_convertible(qb::H<4>&, qb::F<4>) + 128 * __is_nothrow_convertible(qb::H<4>&, const qb::F<4>&) + 256 * __is_nothrow_convertible(qb::H<4>&, qb::F<4>&&) + 512 * __is_nothrow_convertible(qb::H<8>&, qb::F<8>) + 1024 * __is_nothrow_convertible(qb::H<8>&, const qb::F<8>&) + 2048 * __is_nothrow_convertible(qb::H<8>&, qb::F<8>&&) + 4096 * __is_nothrow_convertible(qb::H<16>&, qb::F<16>) + 8192 * __is_nothrow_convertible(qb::H<16>&, const qb::F<16>&) + 16384 * __is_nothrow_convertible(qb::H<16>&, qb::F<16>&&); return made; }
+namespace qd { template<int B> struct F { F() noexcept((B&1) != 0); template<class...P> F(const P&...) noexcept((B&2) != 0); }; template<int B> struct H { explicit operator F<B>&&() noexcept((B&8) != 0); };
+template <int B> constexpr int x0() { if constexpr (requires { tv<F<B>>(r<H<B>>()); }) return noexcept(tv<F<B>>(r<H<B>>())); else return 2; }
+template <int B> constexpr int x1() { if constexpr (requires { tv<F<B>>(c<H<B>>()); }) return noexcept(tv<F<B>>(c<H<B>>())); else return 2; }
+template <int B> constexpr int x3() { if constexpr (requires { tr<F<B>>(r<H<B>>()); }) return noexcept(tr<F<B>>(r<H<B>>())); else return 2; }
+template <int B> constexpr int x5() { if constexpr (requires { tr<F<B>>(m<H<B>>()); }) return noexcept(tr<F<B>>(m<H<B>>())); else return 2; }
+template <int B> constexpr int x7() { if constexpr (requires { tm<F<B>>(m<H<B>>()); }) return noexcept(tm<F<B>>(m<H<B>>())); else return 2; }
+template <int B> constexpr int x8() { if constexpr (requires { static_cast<const F<B>&>(r<H<B>>()); }) return noexcept(static_cast<const F<B>&>(r<H<B>>())); else return 2; }
+template <int B> constexpr int x10() { if constexpr (requires { static_cast<F<B>&&>(m<H<B>>()); }) return noexcept(static_cast<F<B>&&>(m<H<B>>())); else return 2; }
+template <int B> constexpr int x13() { if constexpr (requires { tv<F<B>>(r<int>()); }) return noexcept(tv<F<B>>(r<int>())); else return 2; }
+template <int B> constexpr int x15() { if constexpr (requires { static_cast<const F<B>&>(m<double>()); }) return noexcept(static_cast<const F<B>&>(m<double>())); else return 2; }
+template <int B> constexpr int x18() { if constexpr (requires { tv<F<B>>({r<char>()}); }) return noexcept(tv<F<B>>({r<char>()})); else return 2; }
+}
+int c_22() {
+    constexpr int made = 1 * qd::x0<0>() + 3 * qd::x0<16>() + 9 * qd::x0<8>() + 27 * qd::x0<4>() + 81 * qd::x0<2>() + 243 * qd::x0<1>();
+    return made;
+}
+int c_23() {
+    constexpr int made = 1 * qd::x1<0>() + 3 * qd::x1<16>() + 9 * qd::x1<8>() + 27 * qd::x1<4>() + 81 * qd::x1<2>() + 243 * qd::x1<1>();
+    return made;
+}
+int c_24() {
+    constexpr int made = 1 * qd::x3<0>() + 3 * qd::x3<16>() + 9 * qd::x3<8>() + 27 * qd::x3<4>() + 81 * qd::x3<2>() + 243 * qd::x3<1>();
+    return made;
+}
+int c_25() {
+    constexpr int made = 1 * qd::x5<0>() + 3 * qd::x5<16>() + 9 * qd::x5<8>() + 27 * qd::x5<4>() + 81 * qd::x5<2>() + 243 * qd::x5<1>();
+    return made;
+}
+int c_26() {
+    constexpr int made = 1 * qd::x7<0>() + 3 * qd::x7<16>() + 9 * qd::x7<8>() + 27 * qd::x7<4>() + 81 * qd::x7<2>() + 243 * qd::x7<1>();
+    return made;
+}
+int c_27() {
+    constexpr int made = 1 * qd::x8<0>() + 3 * qd::x8<16>() + 9 * qd::x8<8>() + 27 * qd::x8<4>() + 81 * qd::x8<2>() + 243 * qd::x8<1>();
+    return made;
+}
+int c_28() {
+    constexpr int made = 1 * qd::x10<0>() + 3 * qd::x10<16>() + 9 * qd::x10<8>() + 27 * qd::x10<4>() + 81 * qd::x10<2>() + 243 * qd::x10<1>();
+    return made;
+}
+int c_29() {
+    constexpr int made = 1 * qd::x13<0>() + 3 * qd::x13<16>() + 9 * qd::x13<8>() + 27 * qd::x13<4>() + 81 * qd::x13<2>() + 243 * qd::x13<1>();
+    return made;
+}
+int c_30() {
+    constexpr int made = 1 * qd::x15<0>() + 3 * qd::x15<16>() + 9 * qd::x15<8>() + 27 * qd::x15<4>() + 81 * qd::x15<2>() + 243 * qd::x15<1>();
+    return made;
+}
+int c_31() {
+    constexpr int made = 1 * qd::x18<0>() + 3 * qd::x18<16>() + 9 * qd::x18<8>() + 27 * qd::x18<4>() + 81 * qd::x18<2>() + 243 * qd::x18<1>();
+    return made;
+}
+int c_32() { constexpr int made = 1 * __is_nothrow_convertible(qd::H<1>&, qd::F<1>) + 2 * __is_nothrow_convertible(qd::H<1>&, const qd::F<1>&) + 4 * __is_nothrow_convertible(qd::H<1>&, qd::F<1>&&) + 8 * __is_nothrow_convertible(qd::H<2>&, qd::F<2>) + 16 * __is_nothrow_convertible(qd::H<2>&, const qd::F<2>&) + 32 * __is_nothrow_convertible(qd::H<2>&, qd::F<2>&&) + 64 * __is_nothrow_convertible(qd::H<4>&, qd::F<4>) + 128 * __is_nothrow_convertible(qd::H<4>&, const qd::F<4>&) + 256 * __is_nothrow_convertible(qd::H<4>&, qd::F<4>&&) + 512 * __is_nothrow_convertible(qd::H<8>&, qd::F<8>) + 1024 * __is_nothrow_convertible(qd::H<8>&, const qd::F<8>&) + 2048 * __is_nothrow_convertible(qd::H<8>&, qd::F<8>&&) + 4096 * __is_nothrow_convertible(qd::H<16>&, qd::F<16>) + 8192 * __is_nothrow_convertible(qd::H<16>&, const qd::F<16>&) + 16384 * __is_nothrow_convertible(qd::H<16>&, qd::F<16>&&); return made; }
+namespace qf { template<int B> struct F { F() noexcept((B&1) != 0); template<class...P> F(P&&...) noexcept((B&2) != 0); template<class U> explicit F(U) noexcept((B&4) != 0); }; template<int B> struct H { operator F<B>&() const noexcept((B&8) != 0); };
+template <int B> constexpr int x0() { if constexpr (requires { tv<F<B>>(r<H<B>>()); }) return noexcept(tv<F<B>>(r<H<B>>())); else return 2; }
+template <int B> constexpr int x1() { if constexpr (requires { tv<F<B>>(c<H<B>>()); }) return noexcept(tv<F<B>>(c<H<B>>())); else return 2; }
+template <int B> constexpr int x3() { if constexpr (requires { tr<F<B>>(r<H<B>>()); }) return noexcept(tr<F<B>>(r<H<B>>())); else return 2; }
+template <int B> constexpr int x5() { if constexpr (requires { tr<F<B>>(m<H<B>>()); }) return noexcept(tr<F<B>>(m<H<B>>())); else return 2; }
+template <int B> constexpr int x7() { if constexpr (requires { tm<F<B>>(m<H<B>>()); }) return noexcept(tm<F<B>>(m<H<B>>())); else return 2; }
+template <int B> constexpr int x8() { if constexpr (requires { static_cast<const F<B>&>(r<H<B>>()); }) return noexcept(static_cast<const F<B>&>(r<H<B>>())); else return 2; }
+template <int B> constexpr int x10() { if constexpr (requires { static_cast<F<B>&&>(m<H<B>>()); }) return noexcept(static_cast<F<B>&&>(m<H<B>>())); else return 2; }
+template <int B> constexpr int x13() { if constexpr (requires { tv<F<B>>(r<int>()); }) return noexcept(tv<F<B>>(r<int>())); else return 2; }
+template <int B> constexpr int x15() { if constexpr (requires { static_cast<const F<B>&>(m<double>()); }) return noexcept(static_cast<const F<B>&>(m<double>())); else return 2; }
+template <int B> constexpr int x18() { if constexpr (requires { tv<F<B>>({r<char>()}); }) return noexcept(tv<F<B>>({r<char>()})); else return 2; }
+}
+int c_33() {
+    constexpr int made = 1 * qf::x0<0>() + 3 * qf::x0<16>() + 9 * qf::x0<8>() + 27 * qf::x0<4>() + 81 * qf::x0<2>() + 243 * qf::x0<1>();
+    return made;
+}
+int c_34() {
+    constexpr int made = 1 * qf::x1<0>() + 3 * qf::x1<16>() + 9 * qf::x1<8>() + 27 * qf::x1<4>() + 81 * qf::x1<2>() + 243 * qf::x1<1>();
+    return made;
+}
+int c_35() {
+    constexpr int made = 1 * qf::x3<0>() + 3 * qf::x3<16>() + 9 * qf::x3<8>() + 27 * qf::x3<4>() + 81 * qf::x3<2>() + 243 * qf::x3<1>();
+    return made;
+}
+int c_36() {
+    constexpr int made = 1 * qf::x5<0>() + 3 * qf::x5<16>() + 9 * qf::x5<8>() + 27 * qf::x5<4>() + 81 * qf::x5<2>() + 243 * qf::x5<1>();
+    return made;
+}
+int c_37() {
+    constexpr int made = 1 * qf::x7<0>() + 3 * qf::x7<16>() + 9 * qf::x7<8>() + 27 * qf::x7<4>() + 81 * qf::x7<2>() + 243 * qf::x7<1>();
+    return made;
+}
+int c_38() {
+    constexpr int made = 1 * qf::x8<0>() + 3 * qf::x8<16>() + 9 * qf::x8<8>() + 27 * qf::x8<4>() + 81 * qf::x8<2>() + 243 * qf::x8<1>();
+    return made;
+}
+int c_39() {
+    constexpr int made = 1 * qf::x10<0>() + 3 * qf::x10<16>() + 9 * qf::x10<8>() + 27 * qf::x10<4>() + 81 * qf::x10<2>() + 243 * qf::x10<1>();
+    return made;
+}
+int c_40() {
+    constexpr int made = 1 * qf::x13<0>() + 3 * qf::x13<16>() + 9 * qf::x13<8>() + 27 * qf::x13<4>() + 81 * qf::x13<2>() + 243 * qf::x13<1>();
+    return made;
+}
+int c_41() {
+    constexpr int made = 1 * qf::x15<0>() + 3 * qf::x15<16>() + 9 * qf::x15<8>() + 27 * qf::x15<4>() + 81 * qf::x15<2>() + 243 * qf::x15<1>();
+    return made;
+}
+int c_42() {
+    constexpr int made = 1 * qf::x18<0>() + 3 * qf::x18<16>() + 9 * qf::x18<8>() + 27 * qf::x18<4>() + 81 * qf::x18<2>() + 243 * qf::x18<1>();
+    return made;
+}
+int c_43() { constexpr int made = 1 * __is_nothrow_convertible(qf::H<1>&, qf::F<1>) + 2 * __is_nothrow_convertible(qf::H<1>&, const qf::F<1>&) + 4 * __is_nothrow_convertible(qf::H<1>&, qf::F<1>&&) + 8 * __is_nothrow_convertible(qf::H<2>&, qf::F<2>) + 16 * __is_nothrow_convertible(qf::H<2>&, const qf::F<2>&) + 32 * __is_nothrow_convertible(qf::H<2>&, qf::F<2>&&) + 64 * __is_nothrow_convertible(qf::H<4>&, qf::F<4>) + 128 * __is_nothrow_convertible(qf::H<4>&, const qf::F<4>&) + 256 * __is_nothrow_convertible(qf::H<4>&, qf::F<4>&&) + 512 * __is_nothrow_convertible(qf::H<8>&, qf::F<8>) + 1024 * __is_nothrow_convertible(qf::H<8>&, const qf::F<8>&) + 2048 * __is_nothrow_convertible(qf::H<8>&, qf::F<8>&&) + 4096 * __is_nothrow_convertible(qf::H<16>&, qf::F<16>) + 8192 * __is_nothrow_convertible(qf::H<16>&, const qf::F<16>&) + 16384 * __is_nothrow_convertible(qf::H<16>&, qf::F<16>&&); return made; }
+namespace qh { template<int B> struct F { F() noexcept((B&1) != 0); F(auto&) noexcept((B&2) != 0); F(char) noexcept((B&4) != 0); }; template<int B> struct H { operator int() const noexcept((B&8) != 0); operator F<B>() const noexcept((B&16) != 0); };
+template <int B> constexpr int x0() { if constexpr (requires { tv<F<B>>(r<H<B>>()); }) return noexcept(tv<F<B>>(r<H<B>>())); else return 2; }
+template <int B> constexpr int x1() { if constexpr (requires { tv<F<B>>(c<H<B>>()); }) return noexcept(tv<F<B>>(c<H<B>>())); else return 2; }
+template <int B> constexpr int x3() { if constexpr (requires { tr<F<B>>(r<H<B>>()); }) return noexcept(tr<F<B>>(r<H<B>>())); else return 2; }
+template <int B> constexpr int x5() { if constexpr (requires { tr<F<B>>(m<H<B>>()); }) return noexcept(tr<F<B>>(m<H<B>>())); else return 2; }
+template <int B> constexpr int x7() { if constexpr (requires { tm<F<B>>(m<H<B>>()); }) return noexcept(tm<F<B>>(m<H<B>>())); else return 2; }
+template <int B> constexpr int x8() { if constexpr (requires { static_cast<const F<B>&>(r<H<B>>()); }) return noexcept(static_cast<const F<B>&>(r<H<B>>())); else return 2; }
+template <int B> constexpr int x10() { if constexpr (requires { static_cast<F<B>&&>(m<H<B>>()); }) return noexcept(static_cast<F<B>&&>(m<H<B>>())); else return 2; }
+template <int B> constexpr int x13() { if constexpr (requires { tv<F<B>>(r<int>()); }) return noexcept(tv<F<B>>(r<int>())); else return 2; }
+template <int B> constexpr int x15() { if constexpr (requires { static_cast<const F<B>&>(m<double>()); }) return noexcept(static_cast<const F<B>&>(m<double>())); else return 2; }
+template <int B> constexpr int x18() { if constexpr (requires { tv<F<B>>({r<char>()}); }) return noexcept(tv<F<B>>({r<char>()})); else return 2; }
+}
+int c_44() {
+    constexpr int made = 1 * qh::x0<0>() + 3 * qh::x0<16>() + 9 * qh::x0<8>() + 27 * qh::x0<4>() + 81 * qh::x0<2>() + 243 * qh::x0<1>();
+    return made;
+}
+int c_45() {
+    constexpr int made = 1 * qh::x1<0>() + 3 * qh::x1<16>() + 9 * qh::x1<8>() + 27 * qh::x1<4>() + 81 * qh::x1<2>() + 243 * qh::x1<1>();
+    return made;
+}
+int c_46() {
+    constexpr int made = 1 * qh::x3<0>() + 3 * qh::x3<16>() + 9 * qh::x3<8>() + 27 * qh::x3<4>() + 81 * qh::x3<2>() + 243 * qh::x3<1>();
+    return made;
+}
+int c_47() {
+    constexpr int made = 1 * qh::x5<0>() + 3 * qh::x5<16>() + 9 * qh::x5<8>() + 27 * qh::x5<4>() + 81 * qh::x5<2>() + 243 * qh::x5<1>();
+    return made;
+}
+int c_48() {
+    constexpr int made = 1 * qh::x7<0>() + 3 * qh::x7<16>() + 9 * qh::x7<8>() + 27 * qh::x7<4>() + 81 * qh::x7<2>() + 243 * qh::x7<1>();
+    return made;
+}
+int c_49() {
+    constexpr int made = 1 * qh::x8<0>() + 3 * qh::x8<16>() + 9 * qh::x8<8>() + 27 * qh::x8<4>() + 81 * qh::x8<2>() + 243 * qh::x8<1>();
+    return made;
+}
+int c_50() {
+    constexpr int made = 1 * qh::x10<0>() + 3 * qh::x10<16>() + 9 * qh::x10<8>() + 27 * qh::x10<4>() + 81 * qh::x10<2>() + 243 * qh::x10<1>();
+    return made;
+}
+int c_51() {
+    constexpr int made = 1 * qh::x13<0>() + 3 * qh::x13<16>() + 9 * qh::x13<8>() + 27 * qh::x13<4>() + 81 * qh::x13<2>() + 243 * qh::x13<1>();
+    return made;
+}
+int c_52() {
+    constexpr int made = 1 * qh::x15<0>() + 3 * qh::x15<16>() + 9 * qh::x15<8>() + 27 * qh::x15<4>() + 81 * qh::x15<2>() + 243 * qh::x15<1>();
+    return made;
+}
+int c_53() {
+    constexpr int made = 1 * qh::x18<0>() + 3 * qh::x18<16>() + 9 * qh::x18<8>() + 27 * qh::x18<4>() + 81 * qh::x18<2>() + 243 * qh::x18<1>();
+    return made;
+}
+int c_54() { constexpr int made = 1 * __is_nothrow_convertible(qh::H<1>&, qh::F<1>) + 2 * __is_nothrow_convertible(qh::H<1>&, const qh::F<1>&) + 4 * __is_nothrow_convertible(qh::H<1>&, qh::F<1>&&) + 8 * __is_nothrow_convertible(qh::H<2>&, qh::F<2>) + 16 * __is_nothrow_convertible(qh::H<2>&, const qh::F<2>&) + 32 * __is_nothrow_convertible(qh::H<2>&, qh::F<2>&&) + 64 * __is_nothrow_convertible(qh::H<4>&, qh::F<4>) + 128 * __is_nothrow_convertible(qh::H<4>&, const qh::F<4>&) + 256 * __is_nothrow_convertible(qh::H<4>&, qh::F<4>&&) + 512 * __is_nothrow_convertible(qh::H<8>&, qh::F<8>) + 1024 * __is_nothrow_convertible(qh::H<8>&, const qh::F<8>&) + 2048 * __is_nothrow_convertible(qh::H<8>&, qh::F<8>&&) + 4096 * __is_nothrow_convertible(qh::H<16>&, qh::F<16>) + 8192 * __is_nothrow_convertible(qh::H<16>&, const qh::F<16>&) + 16384 * __is_nothrow_convertible(qh::H<16>&, qh::F<16>&&); return made; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_24());
+    h = h * 31 + static_cast<unsigned>(c_25());
+    h = h * 31 + static_cast<unsigned>(c_26());
+    h = h * 31 + static_cast<unsigned>(c_27());
+    h = h * 31 + static_cast<unsigned>(c_28());
+    h = h * 31 + static_cast<unsigned>(c_29());
+    h = h * 31 + static_cast<unsigned>(c_30());
+    h = h * 31 + static_cast<unsigned>(c_31());
+    h = h * 31 + static_cast<unsigned>(c_32());
+    h = h * 31 + static_cast<unsigned>(c_33());
+    h = h * 31 + static_cast<unsigned>(c_34());
+    h = h * 31 + static_cast<unsigned>(c_35());
+    h = h * 31 + static_cast<unsigned>(c_36());
+    h = h * 31 + static_cast<unsigned>(c_37());
+    h = h * 31 + static_cast<unsigned>(c_38());
+    h = h * 31 + static_cast<unsigned>(c_39());
+    h = h * 31 + static_cast<unsigned>(c_40());
+    h = h * 31 + static_cast<unsigned>(c_41());
+    h = h * 31 + static_cast<unsigned>(c_42());
+    h = h * 31 + static_cast<unsigned>(c_43());
+    h = h * 31 + static_cast<unsigned>(c_44());
+    h = h * 31 + static_cast<unsigned>(c_45());
+    h = h * 31 + static_cast<unsigned>(c_46());
+    h = h * 31 + static_cast<unsigned>(c_47());
+    h = h * 31 + static_cast<unsigned>(c_48());
+    h = h * 31 + static_cast<unsigned>(c_49());
+    h = h * 31 + static_cast<unsigned>(c_50());
+    h = h * 31 + static_cast<unsigned>(c_51());
+    h = h * 31 + static_cast<unsigned>(c_52());
+    h = h * 31 + static_cast<unsigned>(c_53());
+    h = h * 31 + static_cast<unsigned>(c_54());
+    return static_cast<int>(h & 0x7fffffff);
+}

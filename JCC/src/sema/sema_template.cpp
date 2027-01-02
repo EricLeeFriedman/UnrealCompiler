@@ -6028,6 +6028,10 @@ static u32 disjunction_operands(Sema* s, const Normalized* from, u32 at, u32* be
 static void append_normalized(Sema* s, const Normalized* from, u32 at, u32 begin, u32 end, Normalized* out) {
     out->in_concept = from->written[at] ? 0 : 1;
     out->origin = from->origins[at];
+    if (from->params != nullptr) {
+        out->params = from->params;
+        out->param_count = from->param_count;
+    }
     normalize_into(s, from->scopes[at], from->toks + from->starts[at] + begin, end - begin, out, 0);
 }
 

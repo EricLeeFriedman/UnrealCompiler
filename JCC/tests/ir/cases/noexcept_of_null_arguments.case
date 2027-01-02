@@ -1,0 +1,49 @@
+// noexcept of an object made from a 0, which a constructor may take as a null pointer.
+struct S; typedef decltype(nullptr) np;
+struct F { F(S* const&) noexcept; F(int) noexcept(false); int v; };
+struct G { explicit G(np&) noexcept; G(S* const& p) noexcept; G(int, int) noexcept(false); };
+struct K { K(const np&) noexcept; K(short&, int) ; template <class T> K(bool, T); };
+struct Z { static constexpr int zero = 0; static const int cz = 0; static const long l = 0; static int a[3]; static const bool b = false; };
+enum { ez = 0 };
+template <class T> constexpr bool g_ok = requires { T(Z::zero); };
+template <class T, class Y> constexpr int all() { int n = 0;
+  n = n*3 + (requires { T(Y::zero); } ? 1 : 0); n = n*3 + (requires { T(Y::cz); } ? 1 : 0); n = n*3 + (requires { T(Y::l); } ? 1 : 0); n = n*3 + (requires { T(Y::b); } ? 1 : 0);
+  n = n*3 + (requires { static_cast<const T&>(Y::zero); } ? 1 : 0);n = n*3 + (requires { T{Y::zero}; } ? 1 : 0); return n; }
+template <class T, class Y> constexpr int nt() { int n = 0;
+  n = n*3 + noexcept(T(Y::zero)); n = n*3 + noexcept(T(Y::cz)); 
+  n = n*3 + noexcept(static_cast<const T&>(Y::zero)); n = n*3 + noexcept(static_cast<T>(Y::zero)); n = n*3 + noexcept(new T(Y::zero)); n = n*3 + noexcept(new ((void*)0) T(Y::zero));return n; }
+void* operator new(decltype(sizeof 0), void*) noexcept;
+int c_0() { constexpr int made = all<G, Z>(); return made; }
+int c_1() { constexpr int made = all<K, Z>(); return made; }
+int c_2() { constexpr int made = all<F, Z>(); return made; }
+int c_3() { constexpr int made = nt<G, Z>(); return made; }
+int c_4() { constexpr int made = nt<K, Z>(); return made; }
+int c_5() { constexpr int made = nt<F, Z>(); return made; }
+int c_6() { constexpr int made = g_ok<G>; return made; }
+int c_7() { constexpr int made = noexcept(G(Z::zero)) + 2 * noexcept(K(Z::zero)) + 4 * noexcept(F(Z::zero)) + 8 * noexcept(G(Z::cz)); return made; }
+int c_8() { constexpr int made = noexcept(static_cast<G>(Z::zero)) + 2 * noexcept(static_cast<const K&>(Z::zero)) + 4 * noexcept(static_cast<F>(Z::zero)) + 8 * noexcept(static_cast<const G&>(Z::cz)); return made; }
+struct A1 { template <class T, int N> explicit A1(const T (&)[N]) noexcept(false); template <class T> A1(T&&) noexcept; A1() noexcept; };
+struct A2 { template <class T, int N> explicit A2(const T (&)[N]) noexcept; template <class T> A2(T&&) noexcept(false); A2() noexcept; };
+struct A3 { template <class T> explicit A3(T&&) noexcept; A3(auto&) noexcept(false); A3() noexcept; };
+template <class T, class Y> constexpr int ar() { int n = 0; n = n*2 + noexcept(static_cast<const T&>(Y::a)); n = n*2 + noexcept(static_cast<T&&>(Y::a)); n = n*2 + noexcept(static_cast<T>(Y::a)); n = n*2 + noexcept(T(Y::a)); n = n*2+noexcept(static_cast<const T&>(Y::zero)); return n; }
+int c_9() { constexpr int made = ar<A1, Z>(); return made; } int c_10() { constexpr int made = ar<A2, Z>(); return made; } int c_11() { constexpr int made = ar<A3, Z>(); return made; }
+void tf(F) noexcept; void tk(const K&) noexcept;
+template <class Y> constexpr int ca() { int n = noexcept(tf(Y::zero)); n = n*2 + noexcept(tk(Y::zero)); n = n*2 + noexcept(tf({Y::zero})); n = n*2 + noexcept(tk({Y::zero})); n = n*2 + noexcept(tf(Y::cz)); n = n*2 + noexcept(tk(0)); n = n*2 + noexcept(F{Y::zero}); n = n*2 + noexcept(K{Y::zero}); n = n*2 + noexcept(K({Y::zero})); n = n*2 + noexcept(true ? F(0) : F(Y::zero));return n; }
+int c_12() { constexpr int made = ca<Z>(); return made; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    return static_cast<int>(h & 0x7fffffff);
+}

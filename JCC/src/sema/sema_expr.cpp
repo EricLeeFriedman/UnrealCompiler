@@ -32038,6 +32038,8 @@ int lambda_noexcept(Sema* s, u32 lambda) {
 
 static int expression_throws(Typer* t, u32 node, u32 depth);
 static int list_throws(Typer* t, QualType type, u32 list, u32 depth);
+static int nothing_throws(Typer* t, QualType to, u32 nested);
+static OverloadResult constructor_of_args(Typer* t, QualType type, u32 list, const Expr* args, u32 argc, bool copy_init, bool braces, u32 depth);
 static int one_throws(Typer* t, QualType to, u32 node, const Expr& given, bool base = false);
 static int list_arguments_throw(Typer* t, QualType self, u32 node, u32 first);
 static bool construct_has_list(const Parser* p, u32 node);
@@ -33185,7 +33187,7 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 }
                 // (A value of the class already: it is the result itself, nothing made.)
                 bool itself = count == 2 && given[0].category == kPrvalue && canonical(s, types[1]) == types[0];
-                int r = itself ? 0 : constructing_throws(s, types, count);
+                int r = itself ? 0 : braces && count == 1 ? nothing_throws(t, types[0], 0) : constructing_throws(s, types, count);
                 if (const int by_null = itself ? 2 : null_given_throws(s, types[0], given, count - 1, braces, depth); by_null != 2) {
                     r = by_null;
                 } else if (r == 1 && given_new_object(s, given, count - 1)) {
@@ -33312,7 +33314,28 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             } else {
                 return placement == 0 ? 1 : -1;
             }
-            for (u32 a = placement != 0 ? p->nodes.data[placement].first : 0; a != 0; a = p->nodes.data[a].next) child(a);
+            // (What makes the parameters of the one chosen from the arguments too, after the size.)
+            const QualType allocates = fn != 0 ? expr_decl_type(s, fn, inst) : 0;
+            const Type ft = allocates != 0 && !is_unresolved(s, allocates) ? canonical_type(s, allocates) : Type{};
+            u32 at = 1;
+            for (u32 a = placement != 0 ? p->nodes.data[placement].first : 0; a != 0; a = p->nodes.data[a].next, ++at) {
+                const bool listed = p->nodes.data[a].kind == NodeKind::InitList;
+                const bool taken = ft.kind == TypeKind::Function && at < ft.c && p->nodes.data[a].kind != NodeKind::Pack;
+                if (!taken) {
+                    child(a);
+                    continue;
+                }
+                const QualType param = s->type_lists.data[ft.b + at];
+                Expr e = {};
+                if (!listed) e = type_expr(t, a, 0);
+                e.is_list = listed;
+                e.list_count = p->nodes.data[a].first != 0 ? 1 : 0;
+                const int makes = listed ? list_throws(t, param, a, 0) : one_throws(t, param, a, e);
+                const int ends = makes != 1 ? parameter_ending_throws(s, param, e) : 0;
+                if (makes == 1 || ends == 1) return 1;
+                if (makes < 0 || ends < 0) result = -1;
+            }
+            if (fn != 0 && placement != 0 && default_arguments_throw(s, fn, inst, at) == 1) return 1;
             if (paren != 0 && p->nodes.data[paren].kind == NodeKind::InitList) {
                 const int r = list_throws(t, object, paren, 0);
                 return r == 1 || (r < 0 && result == 0) ? r : result;
@@ -33821,7 +33844,13 @@ static int nothing_throws(Typer* t, QualType to, u32 nested) {
     const QualType made = canonical(s, to) & ~kQualMask;
     // (The elements of an array clang does not count.)
     if (tc.kind != TypeKind::Record) return tc.kind == TypeKind::Closure && !lambda_captures_nothing(s, tc.a) ? -1 : 0;
-    if (nested > 16 || std_list_element(s, made) != 0 || !truly_aggregate(s, made)) return constructing_throws(s, &made, 1);
+    if (nested > 16 || std_list_element(s, made) != 0 || !truly_aggregate(s, made)) {
+        // (By a constructor that takes a std::initializer_list, of no elements, where the class has no default one.)
+        const OverloadResult by = constructor_of_args(t, made, 0, nullptr, 0, false, true, 0);
+        if (by.kind != Overload::Chosen || by.decl == 0 || by.list_element == 0) return constructing_throws(s, &made, 1);
+        const int throws = function_throws(s, by.decl, by.inst, 0);
+        return throws == 0 && default_arguments_throw(s, by.decl, by.inst, 1) == 1 ? 1 : throws;
+    }
     ListItems none = {};
     none.t = t;
     parts_throw(&none, made, nested + 1);
@@ -33944,8 +33973,11 @@ static int chosen_throws(ListItems* items, QualType self, const OverloadResult& 
     }
     if (chosen.kind == Overload::Chosen && (chosen.implicit == kImplicitCopy || chosen.implicit == kImplicitMove) && items->count == 1 &&
         items->pack[0] == 0) {
-        // ("T{d}" of an object d of a class derived from T.)
-        note_throws(items, one_throws(t, self, items->nodes[0], type_expr(t, items->nodes[0], 0), true));
+        // ("T{d}" of an object d of a class derived from T, or that a conversion function makes one of.)
+        const bool moved = chosen.implicit == kImplicitMove;
+        const QualType from_itself[2] = {self, type_reference(s, moved ? self : self | kQualConst, moved)};
+        note_throws(items, one_throws(t, from_itself[1], items->nodes[0], type_expr(t, items->nodes[0], 0)));
+        note_throws(items, constructing_throws(s, from_itself, 2));
         return items->result;
     }
     if (chosen.kind != Overload::Chosen || chosen.decl == 0) return -1;

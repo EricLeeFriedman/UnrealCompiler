@@ -439,6 +439,7 @@ struct Module {
     Array<u32> global_init_apart;       //   whether it is an entry of its own, as those with a key are, and not run in order with the others
     Array<u32> global_init_priorities;  //   and the priority its variable's "__attribute__((init_priority(n)))" gives, 65535 if none
     Array<u32> global_init_orders;      //   and its variable's declaration, ~0u for a template's instance and the like
+    Array<Str> written_used;             // what is defined and written "__attribute__((used))" or "retain": kept though nothing names it
     Array<Str> attribute_ctors;    // C functions declared "__attribute__((constructor))", which run when the program starts too
     Array<u32> attribute_ctor_priorities;  // ... and the priority each gives, 65535 if none
     Array<Str> attribute_dtors;    // C functions declared "__attribute__((destructor))", which run when it ends
@@ -16969,6 +16970,21 @@ struct AtomicCell {
 };
 UC_ASSERT_PLAIN_DATA(AtomicCell);
 
+// The alignment written for the variable or member whose address `node` takes, "&p" or "&s.p"; 0 for anything else.
+static u32 address_declared_align(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    if (node == 0 || n.kind != NodeKind::Unary || static_cast<Tok>(n.op) != Tok::Amp || n.first == 0) return 0;
+    const Node& of = p->nodes.data[n.first];
+    u32 decl = 0;
+    u32 inst = 0;
+    if (of.kind == NodeKind::Name && of.ref != 0 && of.ref < p->decls.count && p->decls.data[of.ref].kind == DeclKind::Var) return sema_decl_align(s, of.ref, e->typer.body_inst);
+    if (of.kind == NodeKind::Member && body_member(&e->typer, n.first, &decl, &inst) && decl != 0) return sema_decl_align(s, decl, inst);
+    return 0;
+}
+
 // That of what the pointer `node` points to. (`whole_object`: of any type, which is only read, written or exchanged.)
 static bool atomic_cell(Emit* e, u32 node, bool whole_object, AtomicCell* out) {
     Sema* s = e->s;
@@ -16989,6 +17005,8 @@ static bool atomic_cell(Emit* e, u32 node, bool whole_object, AtomicCell* out) {
     u32 align = 0;
     Why why = Why::None;
     if (!whole_object || !sema_size_align(s, cell.held, &size, &align, &why)) return false;
+    // (Or what is pointed to is declared aligned so, "alignas(8) Pair p; __atomic_load(&p, ...)".)
+    if (align < size) align = max_of(align, address_declared_align(e, node));
     // (Of another size, or aligned less, clang calls a library Windows does not have.)
     if ((size != 1 && size != 2 && size != 4 && size != 8 && size != 16) || align < size) return false;
     cell.align = align;
@@ -38863,12 +38881,25 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
     m->global_init_orders.push(~0u);
 }
 
+static bool written_used_or_retained(Sema* s, u32 decl) {
+    return (sema_writes_gnu_attribute(s, str_lit("used")) && gnu_attribute(s, decl, str_lit("used"))) ||
+           (sema_writes_gnu_attribute(s, str_lit("retain")) && gnu_attribute(s, decl, str_lit("retain")));
+}
+
+// Notes `name`, a definition's, among what is kept though nothing names it.
+static void keep_name(Module* m, Str name) {
+    const u64 at = arena_pos(m->scratch);
+    putf(m->scratch, "@\"%.*s\"", S(name));
+    m->written_used.push(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
+}
+
 // The section #pragma data_seg, bss_seg or const_seg puts the variable in, written into its definition among what was written
 // from `from` on, where it names none itself.
 static void put_segment(Module* m, u32 var, u64 from) {
     Sema* s = m->s;
     const Parser* p = s->p;
-    if (p->segment_pragmas.count == 0 && !sema_writes_gnu_attribute(s, str_lit("allocate"))) return;
+    const bool kept = written_used_or_retained(s, var);
+    if (!kept && p->segment_pragmas.count == 0 && !sema_writes_gnu_attribute(s, str_lit("allocate"))) return;
     const Decl& d = p->decls.data[var];
     Str written = Str{reinterpret_cast<const char*>(m->out->base) + from, arena_pos(m->out) - from};
     // (The definition is the line "@name = ... global|constant ..." of the variable's own name, which is the last such of its name.)
@@ -38897,6 +38928,13 @@ static void put_segment(Module* m, u32 var, u64 from) {
         at = stop + 1;
     }
     if (!found) return;
+    if (kept) {
+        u64 name_end = line + 1;
+        const bool quoted_name = written.data[name_end] == '"';
+        for (++name_end; name_end < end && written.data[name_end] != (quoted_name ? '"' : ' '); ++name_end) {
+        }
+        keep_name(m, Str{written.data + line + (quoted_name ? 2 : 1), name_end - line - (quoted_name ? 2 : 1)});
+    }
     for (u64 k = line; k + 9 < end; ++k) {
         if (std::memcmp(written.data + k, ", section ", 10) == 0) return;
     }
@@ -38912,11 +38950,11 @@ static void put_segment(Module* m, u32 var, u64 from) {
         }
     }
     const u64 tail = written.len - at;
-    char* kept = push_array<char>(m->scratch, tail);
-    std::memcpy(kept, written.data + at, tail);
+    char* after = push_array<char>(m->scratch, tail);
+    std::memcpy(after, written.data + at, tail);
     arena_reset_to(m->out, from + at);
     putf(m->out, ", section %.*s", S(quoted));
-    put(m->out, Str{kept, tail});
+    put(m->out, Str{after, tail});
 }
 
 void emit_variable(Module* m, u32 var) {
@@ -46621,6 +46659,7 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
             const u32 told = static_cast<u32>(s->diags.count);
             m->emitting = index + 1;
             const bool emitted = emit_function(m, decl, inst, name, &why);
+            if (emitted && written_used_or_retained(s, decl)) keep_name(m, name);
             m->emitting = around;
             if (s->diags.count != told) say_what_used(m, index, told);
             if (emitted) {
@@ -47004,8 +47043,9 @@ static void emit_static_member(Module* m, u32 decl) {
     // not, which may have no value written.)
     const bool given = d.init != 0 || has_specifier(s, decl, Kw::inline_);
     if (given && owner != 0 && !(p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) && !(d.flags & kDeclTemplated) &&
-        !decl_is_dependent(s, owner) && (class_is_exported(s, owner) || sema_declspec_own(s, decl, str_lit("dllexport"))) &&
-        !class_has_declspec(s, owner, str_lit("dllimport")) && !in_unnamed_namespace(s, decl)) {
+        !decl_is_dependent(s, owner) &&
+        (written_used_or_retained(s, decl) || ((class_is_exported(s, owner) || sema_declspec_own(s, decl, str_lit("dllexport"))) &&
+                                               !class_has_declspec(s, owner, str_lit("dllimport")) && !in_unnamed_namespace(s, decl)))) {
         emit_variable(m, decl);
         return;
     }
@@ -47185,6 +47225,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->global_init_apart.init(scratch, 16);
     m->global_init_priorities.init(scratch, 16);
     m->global_init_orders.init(scratch, 16);
+    m->written_used.init(scratch, 4);
     m->attribute_ctors.init(scratch, 4);
     m->attribute_ctor_priorities.init(scratch, 4);
     m->attribute_dtors.init(scratch, 4);
@@ -47373,7 +47414,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             emit_one(m, decl, 0, stats);
             continue;
         }
-        if (linkage[0] != 'd' && linkage[0] != 'w') {
+        // (Or one written "used", which is kept though nothing here calls it.)
+        if (linkage[0] != 'd' && linkage[0] != 'w' && !written_used_or_retained(s, decl)) {
             if (m->reaching_names.count != 0 && body_writes_one(m, quick, decl)) m->roots.push(IrNamedMember{decl, spec_inst});
             continue;
         }
@@ -47676,11 +47718,12 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     }
     u32 kept_keys = 0;
     for (u32 i = 0; i < m->global_inits; ++i) kept_keys += m->global_init_keys.data[i].len != 0;
-    if (kept_keys + thread_keyed != 0 || thread_shared) {
+    if (kept_keys + thread_keyed + m->written_used.count != 0 || thread_shared) {
         // What the linker keeps though nothing names it (/OPT:REF drops the rest): an inline or
         // selectany variable, with which its initialization would go, and the entries of ".CRT$XDU".
-        putf(out, "@llvm.used = appending global [%u x ptr] [", kept_keys + thread_keyed + (thread_shared ? 1 : 0));
+        putf(out, "@llvm.used = appending global [%u x ptr] [", kept_keys + thread_keyed + (thread_shared ? 1 : 0) + m->written_used.count);
         u32 written = 0;
+        for (u32 i = 0; i < m->written_used.count; ++i) putf(out, "%sptr %.*s", written++ != 0 ? ", " : "", S(m->written_used.data[i]));
         for (u32 i = 0; i < m->global_inits; ++i) {
             if (m->global_init_keys.data[i].len != 0) putf(out, "%sptr @\"%.*s\"", written++ != 0 ? ", " : "", S(m->global_init_keys.data[i]));
         }

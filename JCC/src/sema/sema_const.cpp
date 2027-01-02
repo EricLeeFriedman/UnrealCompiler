@@ -9999,8 +9999,11 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
     }
     const Decl fd = p->decls.data[ctor];
     // (A constructor that is not constexpr is certainly no constant's, defined here or not.)
-    if (!is_constexpr_function(s, ctor)) return not_constant(e);
-    if (fd.init == 0) return fail(e, Why::Call);
+    // (Not "= default", which may be constexpr with nothing saying so, nor "= delete", which a
+    // disabled specialization of "std::formatter" has.)
+    const DeclSyntax* fx = syntax_or_null(s, ctor);
+    if (!is_constexpr_function(s, ctor) && !(fx != nullptr && (fx->extra & (kSyntaxDefaulted | kSyntaxDeleted)))) return not_constant(e);
+    if (fd.init == 0 || !is_constexpr_function(s, ctor)) return fail(e, Why::Call);
     {
         // A base's constructor the class inherits ("using _Base128::_Base128;"): the base made by
         // it, the class's own members by their default initializers.

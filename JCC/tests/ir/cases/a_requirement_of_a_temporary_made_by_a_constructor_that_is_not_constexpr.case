@@ -1,0 +1,17 @@
+// A requirement that names a value only a constant has, of a temporary made by a constructor that
+// is not constexpr, is false; a variable that a declaration only names is not made.
+template<int N> struct ic { static constexpr int value = N; };
+struct M { M() {} constexpr int size() const { return 1; } };
+struct N { constexpr N() {} constexpr int size() const { return 2; } };
+template<class T> concept sized = requires { requires ic<T{}.size()>::value != 0; };
+struct NonLiteral { NonLiteral() {} };
+NonLiteral nl;
+constexpr NonLiteral &named() { extern NonLiteral nl; return nl; }
+static_assert(&named() == &nl, "");
+
+int run() {
+  int a = 0;
+  if constexpr (sized<M>) a += 1;
+  if constexpr (sized<N>) a += 10;
+  return a;
+}

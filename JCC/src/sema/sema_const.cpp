@@ -10137,6 +10137,11 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
     }
     const Decl fd = p->decls.data[ctor];
     // (A constructor that is not constexpr is certainly no constant's, defined here or not.)
+    // A temporary of a constructor that is not constexpr, "T{}.size()" in a requirement and in no call: certainly
+    // no constant's. (Not "= default", which may be constexpr with nothing saying so, "= delete",
+    // or a variable, which may be one a declaration only names, "extern T v;".)
+    const DeclSyntax* fx = syntax_or_null(s, ctor);
+    if (into == 0 && e->calls == 0 && !is_constexpr_function(s, ctor) && !(fx != nullptr && (fx->extra & (kSyntaxDefaulted | kSyntaxDeleted)))) return not_constant(e);
     if (fd.init == 0 || !is_constexpr_function(s, ctor)) return fail(e, Why::Call);
     {
         // A base's constructor the class inherits ("using _Base128::_Base128;"): the base made by

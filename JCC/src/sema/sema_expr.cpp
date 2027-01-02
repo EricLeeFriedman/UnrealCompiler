@@ -8202,6 +8202,7 @@ static bool marked_unavailable(Typer* t, u32 decl) {
 
 // -Wdeprecated-declarations: a function, variable, member or enumerator marked deprecated is used by name,
 // outside a deprecated function (which may use it, as it may use itself).
+static bool deprecated_by_name(Sema* s, u32 named);
 static void report_deprecated_use(Typer* t, u32 tok, u32 decl, bool by_name = false) {
     Sema* s = t->s;
     if (t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
@@ -8210,7 +8211,9 @@ static void report_deprecated_use(Typer* t, u32 tok, u32 decl, bool by_name = fa
     // ("__attribute__((unavailable))": no use of it at all.)
     // (Not of one of several functions of a name, of which another may be the one chosen.)
     if (marked_unavailable(t, decl) && !((by_name || s->p->lang_c) && d.kind == DeclKind::Function && one_of_several_functions(s, decl))) sema_report(s, tok, DiagSeverity::Error, DiagCode::UnavailableUse);
-    if (!(s->options.warnings.words[0] & kWarnDeprecatedDeclarations) || !decl_is_deprecated(s, decl)) return;
+    // (An enumerator of an enumeration marked deprecated is used as one marked itself.)
+    const bool of_deprecated = d.kind == DeclKind::Enumerator && d.parent != 0 && s->p->decls.data[d.parent].kind == DeclKind::Enum && deprecated_by_name(s, d.parent);
+    if (!(s->options.warnings.words[0] & kWarnDeprecatedDeclarations) || !(of_deprecated || decl_is_deprecated(s, decl))) return;
     if (t->function != 0 && in_deprecated(s, t->function)) return;
     if (parse_warnings_off_at(s->p, tok).words[0] & kWarnDeprecatedDeclarations) return;
     report_deprecated(s, tok, decl);

@@ -1234,6 +1234,17 @@ bool body_closure_members(Sema* s, QualType closure, QualType* types, u32 cap, u
 // (body_closure_function's): where the lambda is written, inside it, its "auto" parameters
 // standing for that call's types. False if where it is written is not known.
 bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function);
+// What the parameters of the lambda of `closure` and its own template parameters stand for where it is called from its own body, set
+// aside while another call of it is looked at; lambda_subs_show puts them back where they were.
+const u32 kMaxHiddenSubs = 24;
+struct HiddenSubs {
+    PackSub subs[kMaxHiddenSubs];
+    u32 at[kMaxHiddenSubs];  // their places in Sema::pack_subs
+    u32 count;
+};
+UC_ASSERT_PLAIN_DATA(HiddenSubs);
+void lambda_subs_hide(Sema* s, QualType closure, HiddenSubs* hidden);
+void lambda_subs_show(Sema* s, const HiddenSubs& hidden);
 // "abc"_x in a body: the literal operator that is called, the instance it is in, and the type
 // the string has without its suffix, an array of characters. False if the node is not such a
 // literal or the operator is not chosen.

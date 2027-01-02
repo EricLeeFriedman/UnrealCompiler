@@ -1977,7 +1977,9 @@ static bool other_argument(Sema* s, const TArg& p, const TArg& q, u32 depth) {
     if (p.kind != q.kind) return false;
     if (p.kind == ArgKind::Type) return p.type != 0 && q.type != 0 && !is_unresolved(s, p.type) && !is_unresolved(s, q.type) && canonical(s, p.type) != canonical(s, q.type);
     if (p.kind == ArgKind::Value) {
-        if (p.reserved != 0 || q.reserved != 0) return false;
+        if (p.reserved == kArgBraced || q.reserved == kArgBraced) return false;
+        // (Objects of classes, addresses, floating numbers: equal ones are held once, as the instances they make are.)
+        if (p.reserved != 0 || q.reserved != 0) return p.reserved != q.reserved || p.value != q.value;
         // (Given to a parameter declared "auto", "Au<1>" and "Au<1u>": two types are two arguments.)
         if (p.reserved2 == kArgAutoType && q.reserved2 == kArgAutoType && p.type != q.type) return true;
         // (A negative number may be held with its upper half filled or not.)
@@ -23916,6 +23918,12 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
             first = init;
             is_list = true;
         }
+        if (is_list && empty_pack) {
+            // ("T{{vs}...}" of a pack that has nothing here: "T{}".)
+            e->part = part;
+            default_into(e, type, to, true, 0);
+            return;
+        }
         if (!is_list || first == 0) {
             fail(e, "an aggregate made from parentheses written this way");
             return;
@@ -36347,10 +36355,24 @@ static void put_needed_features(Emit* e) {
     std::memcpy(e->out->base + e->features_at, e->scratch->base + mark, len);
 }
 
+static bool emit_lambda_here(Emit* outer, u32 index, const char** why);
+
 // The function of the lambda Module::lambdas has at `index`, written before the function it
 // is in: that one's text so far is set aside, and put back after it. False, with *why set and
 // nothing written, if it cannot be generated.
 bool emit_lambda(Emit* outer, u32 index, const char** why) {
+    Sema* s = outer->s;
+    const LambdaInfo& info = outer->m->lambdas.data[index];
+    if (!info.remote || s->pack_subs.count == 0) return emit_lambda_here(outer, index, why);
+    // (Called from its own body, "self(self, I<N - 1>{})": generated for what its parameters are in that call.)
+    HiddenSubs hidden;  // plain-data-ok: filled up to `count`
+    lambda_subs_hide(s, type_closure(s, info.node, info.inst, info.bind), &hidden);
+    const bool made = emit_lambda_here(outer, index, why);
+    lambda_subs_show(s, hidden);
+    return made;
+}
+
+static bool emit_lambda_here(Emit* outer, u32 index, const char** why) {
     Module* m = outer->m;
     Sema* s = m->s;
     const Parser* p = s->p;

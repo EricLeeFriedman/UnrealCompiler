@@ -1,0 +1,17 @@
+// A lambda that calls itself to pick the last of its arguments, and returns a member of it by reference.
+template <auto M> struct col_ { static constexpr auto ptr = M; }; struct user { int id = 4; double score = 2.5; int age_ = 30; const int& age() const { return age_; } };
+template <class... C> struct table { template <int I, class F> static constexpr decltype(auto) pick(F f) { auto go = [&]<class H, class... T>(auto self, H h, T... t) -> decltype(auto) { if constexpr (sizeof...(T) + 1 + I == sizeof...(C)) return f(h); else return self(self, t...); }; return go(go, C{}...); }
+ template <int I, class O> static constexpr decltype(auto) get(O& o) { return pick<I>([&](auto c) -> decltype(auto) { if constexpr (requires { (o.*decltype(c)::ptr)(); }) return (o.*decltype(c)::ptr)(); else return (o.*decltype(c)::ptr); }); } template <int I, class O> static constexpr decltype(auto) get2(O& o) { return pick<I>([&](auto c) -> decltype(auto) { return (o.*decltype(c)::ptr); }); } template <int I, class O> static constexpr decltype(auto) get3(O& o) { return pick<I>([&](auto c) -> auto& { return o.*decltype(c)::ptr; }); } };
+template <class C, class O> decltype(auto) g4(O& o) { return [&](auto c) -> decltype(auto) { return (o.*decltype(c)::ptr); }(C{}); } template <class C, class O> decltype(auto) g5(O& o) { return [&](auto c) -> decltype(auto) { if constexpr (requires { (o.*decltype(c)::ptr)(); }) return (o.*decltype(c)::ptr)(); else return (o.*decltype(c)::ptr); }(C{}); } using users = table<col_<&user::id>, col_<&user::score>, col_<&user::age>>; using us = table<col_<&user::id>, col_<&user::score>>;
+int c_1() { user u; users::get<0>(u) = 9; return u.id; } int c_2() { user u; return users::get<2>(u); } int c_3() { user u; us::get2<0>(u) = 9; return u.id; } int c_4() { user u; us::get3<0>(u) = 9; return u.id; } int c_5() { user u; g4<col_<&user::id>>(u) = 9; return u.id; } int c_6() { user u; g5<col_<&user::id>>(u) = 9; return u.id; } int c_7() { user u; us::get<1>(u) = 9; return (int)u.score; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    return static_cast<int>(h & 0x7fffffff);
+}

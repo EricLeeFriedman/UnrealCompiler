@@ -5015,6 +5015,22 @@ UC_OUT_OF_LINE static u32 list_constructor_scope(Sema* s, QualType cls, const Ex
     return made.kind == Overload::Chosen && made.decl != 0 && made.implicit == kImplicitNone ? s->p->decls.data[made.decl].scope : 0;
 }
 
+// Whether the first parameter of the function template `decl` is of a type parameter's own type, "template <class T> C(T t)" and "C(const T& t)":
+// no such template deduces a std::initializer_list from a list.
+static bool takes_any_type_first(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    if (p->decls.data[decl].kind != DeclKind::FunctionTemplate) return false;
+    for (u32 c = p->decls.data[p->decls.data[decl].target].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Param) continue;
+        const DeclSyntax* sx = syntax_or_null(s, c);
+        if (sx == nullptr || sx->spec_end <= sx->spec_first) return false;
+        const u32 at = sx->spec_first + (sx->spec_end - sx->spec_first == 2 && kw_at(s, sx->spec_first) == Kw::const_ ? 1 : 0);
+        const u32 named = at + 1 == sx->spec_end ? p->tok_ref.data[at] : 0;
+        return named != 0 && p->decls.data[named].kind == DeclKind::TemplateTypeParam;
+    }
+    return false;
+}
+
 // The class whose constructor makes a `given` of `list`, where that is a base's and `given` inherits it: of two classes that inherit one
 // constructor, the conversions are by the same function. `given` otherwise.
 static QualType list_constructor_class(Sema* s, QualType given, const Expr& list) {
@@ -5038,6 +5054,7 @@ static QualType list_constructor_class(Sema* s, QualType given, const Expr& list
         }
         const u32* own = s->p->names.find((u64{s->p->decls.data[def].own_scope} << 32) | kNameConstructor);
         for (u32 x = own != nullptr ? *own : 0; x != 0; x = s->p->decls.data[x].prev_named) {
+            if (takes_any_type_first(s, x)) continue;
             const QualType type = decl_type(s, x, c.d);
             if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return given;
             const Type ft = canonical_type(s, type);

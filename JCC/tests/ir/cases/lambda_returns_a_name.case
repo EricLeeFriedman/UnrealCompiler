@@ -1,0 +1,26 @@
+// A lambda declared decltype(auto) that returns a name or a member: the type declared for it.
+struct A { int a; int& r; const long c; static inline short st = 4; }; enum E { e0, e1 = 7 }; int gi = 5; template <class T, class U> constexpr bool same = false; template <class T> constexpr bool same<T, T> = true;
+#define R(f, ...) same<decltype(f), __VA_ARGS__>
+int c_1() { auto f = [](auto x) -> decltype(auto) { return x; }; return f(3) + R(f(3), int) * 10 + R(f('a'), char) * 100; } int c_2() { int i = 4; auto f = [](auto&& x) -> decltype(auto) { return x; }; f(i) = 6; return i + R(f(i), int&) * 10; }
+int c_3() { int i = 4; A a{1, i, 9}; auto f = [](auto x) -> decltype(auto) { return x.r; }; auto g = [&](auto x) -> decltype(auto) { return a.a; }; auto h = [](auto x) -> decltype(auto) { return x.st; }; return f(a) + g(1) + h(a) + R(f(a), int&) * 100 + R(g(1), int) * 200 + R(h(a), short) * 400 + R([](auto x) -> decltype(auto) { return x.c; }(a), long) * 1000; }
+int c_4() { auto f = [](auto x) -> decltype(auto) { return e1; }; return f(1) + R(f(1), E) * 10; } int c_5() { auto f = [](auto x) -> decltype(auto) { return gi; }; return f(1) + R(f(1), int) * 10; } int c_6() { auto f = [](auto x) -> decltype(auto) { auto y = x + 1; return y; }; auto g = [](auto x) -> decltype(auto) { const auto y = x + 1; return y; }; return f(1) + g(2) + R(f(1), int) * 10 + R(f(1.0), double) * 20 + R(g(1.0), double) * 40; }
+int c_7() { int k = 3; int& q = k; auto f = [&, z = 'c'](auto x) -> decltype(auto) { return q; }; auto g = [&, z = 'c'](auto x) -> decltype(auto) { return z; }; f(1) = 5; return k + R(f(1), int&) * 10 + R(g(1), char) * 100; } template <int N, class T> struct S { T m; int go() { auto f = [this](auto x) -> decltype(auto) { return m; }; auto g = [](auto x) -> decltype(auto) { return N; }; return f(1) + g(1) + R(f(1), T) * 10 + R(g(1), int) * 20; } }; int c_8() { int i = 3; return S<4, int>{5}.go() + S<4, int&>{i}.go() * 100; }
+template <class H> int k() { auto f = []<class T>(T h) -> decltype(auto) { return h; }; auto g = [](H h) -> decltype(auto) { return h; }; return f(H(4)) + g(H(5)) + R(f(H(4)), H) * 10 + R(g(H(4)), H) * 20; } int c_9() { return k<int>() + k<char>() * 100; } struct P { int a; double b; }; int c_10() { P p{1, 2}; auto f = [&](auto x) -> decltype(auto) { auto& [a, b] = p; return b; }; return (int)f(1) + R(f(1), double) * 10; }
+template <int N> decltype(auto) fn() { return N; } template <class T> decltype(auto) fe() { return e1; } template <class T> decltype(auto) fb() { auto [a, b] = P{3, 4}; return b; } decltype(auto) fs(auto x) { return x; } template <auto V> decltype(auto) fv() { return V; } int c_11() { return fn<3>() + fe<int>() + (int)fb<int>() + R(fn<3>(), int) * 100 + R(fb<int>(), double) * 200 + R(fe<int>(), E) * 400 + R(fs('a'), char) * 1000 + fv<'a'>() * 10000; }
+int c_12() { auto f = [](auto... x) -> decltype(auto) { return (x + ...); }; int i = 8; auto g = []<class... T>(T&... x) -> decltype(auto) { return (x, ...); }; g(i) = 9; return f(1, 2) + i * 10; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    return static_cast<int>(h & 0x7fffffff);
+}

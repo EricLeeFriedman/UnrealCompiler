@@ -40641,7 +40641,10 @@ int closure_as_operand(Typer* t, const Expr& lambda, bool to_bool, const Expr& o
     }
     if (generic == 1) {
         // (A template, which only the type of a pointer to a function beside it tells the parameters of.)
-        const QualType beside = other.type != 0 && !is_unresolved(s, other.type) ? decayed(s, other) : 0;
+        QualType beside = other.type != 0 && !is_unresolved(s, other.type) ? decayed(s, other) : 0;
+        // (An object that converts to a pointer alone is as one, "gen != a".)
+        Expr given = {};
+        if (beside != 0 && canonical_type(s, beside).kind == TypeKind::Record && class_scalar_conversion(s, other, false, &given) == 1) beside = given.type;
         const Type bc = beside != 0 ? canonical_type(s, beside) : Type{};
         if (bc.kind != TypeKind::Pointer || canonical_type(s, bc.a).kind != TypeKind::Function) return 0;
         const int made = expr_converts(s, lambda, beside & ~kQualMask);

@@ -41,3 +41,8 @@ template <class T> struct Generic {
     template <class U> void take(U);
 };
 template <> template <class U> void Generic<int>::take(U) {}
+
+const char16_t no_room[0] = u"ab"; // error
+char none_either[0] = "ab"; // error
+char fits[3] = "ab";
+template <int N> struct Sized { char text[N] = "ab"; };

@@ -20905,7 +20905,7 @@ static bool string_of_other_characters(Sema* s, QualType type, u32 node) {
 static bool string_overflows(Sema* s, QualType type, u32 node) {
     const Parser* p = s->p;
     const Type c = canonical_type(s, type);
-    if (p->nodes.data[node].kind != NodeKind::String || c.kind != TypeKind::Array || (c.flags & (kTypeIncomplete | kTypeVariable)) || c.b == 0) return false;
+    if (p->nodes.data[node].kind != NodeKind::String || c.kind != TypeKind::Array || (c.flags & (kTypeIncomplete | kTypeVariable))) return false;
     const Type element = canonical_type(s, c.a);
     if (element.kind != TypeKind::Builtin || !builtin_is_integer(element.builtin) || element.builtin == Builtin::Bool) return false;
     const Expr e = string_type(s, p->nodes.data[node]);

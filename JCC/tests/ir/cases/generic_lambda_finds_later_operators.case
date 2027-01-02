@@ -1,0 +1,16 @@
+// A generic lambda's body is looked up in the arguments' namespaces at its instance, [temp.point]: functions and operators
+// declared after the lambda are found, as the standard library's "_Synth_three_way" and "__synth_three_way" need for
+// "std::pair<int, std::string>" compared.
+namespace N {
+inline constexpr auto order = [](const auto& a, const auto& b) { return compare(a, b) * 10 + (a < b) * 2 + (a + b); };
+inline constexpr auto same = [](const auto& a, const auto& b) -> int { return a == b; };
+template <class T> struct Held { T v; };
+template <class T> int compare(const Held<T>& a, const Held<T>& b) { return a.v - b.v; }
+template <class T> bool operator<(const Held<T>& a, const Held<T>& b) { return a.v < b.v; }
+template <class T> bool operator==(const Held<T>& a, const Held<T>& b) { return a.v == b.v; }
+template <class T> int operator+(const Held<T>& a, const Held<T>& b) { return a.v + b.v; }
+}
+int run() {
+    N::Held<int> a{1}, b{5};
+    return N::order(a, b) * 100 + N::order(b, a) * 10 + N::same(a, a) + N::same(a, b) * 2;
+}

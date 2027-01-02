@@ -15079,10 +15079,19 @@ static bool arguments_surely_independent(Sema* s, const Node& n) {
     return true;
 }
 
+// Whether what is typed is the body of a generic lambda written outside every function, for the types of one call.
+static bool in_free_lambda(const Typer* t) {
+    if (t->auto_count == 0) return false;
+    const DeclKind kind = t->function != 0 ? t->s->p->decls.data[t->function].kind : DeclKind::Var;
+    return kind != DeclKind::Function && kind != DeclKind::FunctionTemplate;
+}
+
 // For the next resolve_call, of the call `n`: whether what is declared after it counts in its arguments' namespaces.
 static void look_in_argument_namespaces(const Typer* t, const Node& n) {
     Sema* s = t->s;
-    const bool in_instance = t->body_inst != 0 || t->judging;
+    // (So is the body of a generic lambda of a namespace for the types of one call, [temp.point]; one inside a function finds what
+    // is declared before it, as clang does, which instantiates it there.)
+    const bool in_instance = t->body_inst != 0 || t->judging || in_free_lambda(t);
     s->lookup_settled = in_instance && arguments_surely_independent(s, n);
     s->lookup_adl_all = in_instance && !s->lookup_settled;
 }
@@ -17093,7 +17102,7 @@ static bool other_class_than_ordering(Sema* s, QualType type) {
 // resolve_operator for the operator being typed, which finds what is declared before it.
 static OverloadResult typed_operator(Typer* t, u32 name, const Expr* operands, u32 count, bool with_reversed) {
     t->s->operator_tok = t->op_tok;
-    t->s->operator_adl_all = t->body_inst != 0 || t->env.inst != 0 || t->judging;
+    t->s->operator_adl_all = t->body_inst != 0 || t->env.inst != 0 || t->judging || in_free_lambda(t);
     t->s->operator_node = t->op_node != 0 && t->s->p->nodes.data[t->op_node].tok == t->op_tok ? t->op_node : 0;
     return resolve_operator(t->s, t->function, name, operands, count, with_reversed);
 }

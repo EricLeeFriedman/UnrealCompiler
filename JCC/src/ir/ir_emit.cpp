@@ -46903,9 +46903,17 @@ static bool export_instance_specials(Module* m, IrStats* stats, u32* scanned) {
         const u32 pattern = layout->decl;
         for (u32 child = p->decls.data[pattern].first_child; child != 0; child = p->decls.data[child].next) {
             const Decl& cd = p->decls.data[child];
-            if (cd.kind != DeclKind::Var || (cd.flags & kDeclTemplated) || !(cd.init != 0 || has_specifier(s, child, Kw::inline_) || has_specifier(s, child, Kw::constexpr_))) continue;
+            if (cd.kind != DeclKind::Var || (cd.flags & kDeclTemplated)) continue;
+            const bool given = cd.init != 0 || has_specifier(s, child, Kw::inline_) || has_specifier(s, child, Kw::constexpr_);
+            // (One defined outside the template too, "template <class T> M S<T>::sm;", unless an "extern template" leaves it to another file.)
+            if (!given && (!has_specifier(s, child, Kw::static_) || sema_instantiated_extern(s, i) != 0 || sema_template_member_definition(s, child) == 0)) continue;
             const QualType type = decl_type(s, child, i);
             if (type == 0 || is_unresolved(s, type)) continue;
+            if (!given) {
+                const u32 outside = sema_template_member_definition(s, child);
+                define_instantiated(m, child, p->decls.data[outside].init != 0 ? outside : child, i, decl_type(s, p->decls.data[outside].init != 0 ? outside : child, i));
+                continue;
+            }
             if (const TypeKind kind = canonical_type(s, type).kind; kind == TypeKind::Record || kind == TypeKind::Array) {
                 made_at_start(m, child, i, type);
                 continue;

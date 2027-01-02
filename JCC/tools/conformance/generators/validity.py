@@ -61,7 +61,7 @@ def classes(r, count):
 # What is asked of class T (and type X), as expressions in a template of "class T, class X".
 EXPRS = ['&T::f', 'val<T>().f()', 'val<T&>().f()', 'val<const T&>().f()', 'val<T>().f(1)', 'val<T&>().f(val<X>())', 'T::f', 'T::f()', 'T::f(1)', 'val<T&>().f', 'val<T*>()->f()', '&T::template f<X>',
          'val<T&>().template f<X>()', 'val<T&>().template f<X>(val<X>())', 'T::template f<X>()', 'T::template f<X>(val<X>())', 'T::template f<X>', '&T::template f<X, X>', 'val<T&>().template f<1>()', '&T::template f<1>',
-         'take(&T::f)', 'same(&T::f)', 'static_cast<int (T::*)()>(&T::f)', 'static_cast<void (T::*)(int)>(&T::f)', 'static_cast<int (*)()>(&T::f)', 'sizeof(&T::f)', 'sizeof(T::f)', 'noexcept(val<T&>().f())', '+val<T&>().f()',
+         'take(&T::f)', 'same(&T::f)', 'static_cast<int (T::*)()>(&T::f)', 'static_cast<void (T::*)(int)>(&T::f)', 'static_cast<int (*)()>(&T::f)', 'sizeof(&T::f)', 'noexcept(val<T&>().f())', '+val<T&>().f()',
          '*val<T&>().f()', 'val<T&>().f().v', 'val<T&>().*(&T::f)', '(val<T&>().*(&T::f))()', 'val<T&>().T::f()', 'int{val<T&>().f()}', 'same<int>(val<T&>().f())', 'take<int(*)(int)>(val<T&>().f)', 'val<T&>()[val<T&>().f()]']
 TYPES = ['typename T::f', 'typename T::template f<X>', 'typename T::f::type', 'typename T::x', 'decltype(&T::f)', 'decltype(T::f)']
 

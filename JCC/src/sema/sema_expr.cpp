@@ -23051,7 +23051,7 @@ static void check_declaration_forms(Sema* s, u32 decl) {
         return;
     }
     // ("enum E : Id<E>::type {}": the enumeration is not there yet to be named.)
-    if (d.kind == DeclKind::Enum && d.name != 0 && d.name < kNameSpecial && d.prev_named == 0 && tok_is(s, d.tok + 1, Tok::Colon)) {
+    if (d.kind == DeclKind::Enum && (d.flags & kDeclDefinition) && d.name != 0 && d.name < kNameSpecial && d.prev_named == 0 && tok_is(s, d.tok + 1, Tok::Colon)) {
         for (u32 t = d.tok + 2; t < p->tok_ref.count && !tok_is(s, t, Tok::LBrace) && !tok_is(s, t, Tok::Semi) && !tok_is(s, t, Tok::Eof); ++t) {
             if (tok_at(s, t).kind != Tok::Identifier || tok_at(s, t).ident != d.name || tok_is(s, t - 1, Tok::ColonColon)) continue;
             if (p->tok_ref.data[t] != decl && p->tok_ref.data[t] != 0) continue;

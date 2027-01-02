@@ -1707,6 +1707,11 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth, u32 hold
             // (A volatile object of a class is taken by no copy constructor that is trivial.)
             if (type_of(s, held).kind == TypeKind::Record && ((quals & kQualVolatile) || ((part & kCopyOfPlainOnly) && (quals & kQualConst))))
                 return false;
+            // (A const one is always copied from a const object, whatever its class does with others.)
+            if (quals & kQualConst) {
+                if (part & kCopyOfConstWritten) return false;
+                part &= ~kCopyOfPlainWritten;
+            }
             parts |= part;
             // (A mutable member is copied from an object that is not const: by a constructor template
             // that takes it as it is, not by the copy constructor.)
@@ -1980,7 +1985,9 @@ static bool other_argument(Sema* s, const TArg& p, const TArg& q, u32 depth) {
     if (p.kind != q.kind) return false;
     if (p.kind == ArgKind::Type) return p.type != 0 && q.type != 0 && !is_unresolved(s, p.type) && !is_unresolved(s, q.type) && canonical(s, p.type) != canonical(s, q.type);
     if (p.kind == ArgKind::Value) {
-        if (p.reserved != 0 || q.reserved != 0) return false;
+        if (p.reserved == kArgBraced || q.reserved == kArgBraced) return false;
+        // (Objects of classes, addresses, floating numbers: equal ones are held once, as the instances they make are.)
+        if (p.reserved != 0 || q.reserved != 0) return p.reserved != q.reserved || p.value != q.value;
         // (Given to a parameter declared "auto", "Au<1>" and "Au<1u>": two types are two arguments.)
         if (p.reserved2 == kArgAutoType && q.reserved2 == kArgAutoType && p.type != q.type) return true;
         // (A negative number may be held with its upper half filled or not.)
@@ -2547,6 +2554,8 @@ Val complex_part_val(Emit* e, Scalar sc, Str value, u32 index) {
 // The value `v` as a value of the machine type `to`. `is_explicit` for a cast that is written,
 // which may turn a pointer into an integer or back.
 
+Str vector_splat(Emit* e, Scalar vec, Val v);
+
 Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
     if (e->why != nullptr) return Str{};
     Scalar from = v.scalar;
@@ -2563,6 +2572,8 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
         putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(made), reg_type(from), S(v.text), reg_type(to));
         return made;
     }
+    if (to.kind == kVector && (from.kind == kInt || from.kind == kFloat || from.kind == kBool))
+        return vector_splat(e, to, v);  // (to an ext_vector_type: each lane is the number)
     if (from.kind == kVector || to.kind == kVector) {
         // One vector as another of the same size is the same bits.
         if (from.kind != kVector || to.kind != kVector || from.bits * from.lanes != to.bits * to.lanes) {
@@ -15002,6 +15013,16 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     if (e->why != nullptr) return Val{};
                     push_temp(e, converted, made_type);
                 }
+                if (converted.len == 0 && canonical_type(s, made_type).kind == TypeKind::Closure) {
+                    // (A lambda's closure, made by default or of another one.)
+                    u32 bytes = 0;
+                    u32 align = 1;
+                    if (!closure_size(e, made_type, &bytes, &align)) return Val{};
+                    converted = temp_slot(e, bytes, align);
+                    closure_into(e, arg, converted, made_type);
+                    if (e->why != nullptr) return Val{};
+                    if (needs_destruction(s, made_type, 0)) push_temp(e, converted, made_type);
+                }
                 const RecordLayout* made_layout = converted.len == 0 && canonical_type(s, made_type).kind == TypeKind::Record ? plain_layout(s, made_type) : nullptr;
                 if (converted.len == 0 && made_layout == nullptr) return fail(e, "a list of initializers given_here to a reference to this");
                 if (made_layout != nullptr) {
@@ -15080,6 +15101,9 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     const Val from = closure_part(e, given_here[at], param);
                     if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument that is another lambda's closure");
                     copy_closure(e, copy, from.text, param & ~kQualMask);
+                } else if (given_here == nullptr && canonical_type(s, param).kind == TypeKind::Closure &&
+                           p->nodes.data[arg].kind == NodeKind::InitList) {
+                    closure_into(e, arg, copy, param & ~kQualMask);  // ("f({})": made by default)
                 } else if (canonical_type(s, param).kind == TypeKind::Closure) {
                     // A closure: its bytes.
                     Val from = closure_part(e, given_here != nullptr ? given_here[at] : expr(e, arg), param);
@@ -23936,6 +23960,12 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
             first = init;
             is_list = true;
         }
+        if (is_list && empty_pack) {
+            // ("T{{vs}...}" of a pack that has nothing here: "T{}".)
+            e->part = part;
+            default_into(e, type, to, true, 0);
+            return;
+        }
         if (!is_list || first == 0) {
             fail(e, "an aggregate made from parentheses written this way");
             return;
@@ -31928,7 +31958,15 @@ void statement_inner(Emit* e, u32 node) {
                     return;
                 }
                 Str into = pass.how == kPassAddress ? str_lit("%ret") : temp_slot(e, pass.size, pass.align);
-                Val from = closure_made(e, n.first, into, e->result);
+                Val from = {};
+                if (n.first != 0 && p->nodes.data[n.first].kind == NodeKind::InitList) {
+                    closure_into(e, n.first, into, e->result & ~kQualMask);  // ("return {};": made by default)
+                    from.text = into;
+                    from.type = e->result;
+                    from.is_lvalue = true;
+                } else {
+                    from = closure_made(e, n.first, into, e->result);
+                }
                 if (e->why != nullptr) return;
                 if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, e->result & ~kQualMask)) {
                     fail(e, "a closure returned from another lambda's");
@@ -34846,6 +34884,15 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
                 bound_types = e->pack2_type_at;
                 bound_count = e->pack2_count;
             }
+            // (A second one of the function around the lambda, or one of that through a generic lambda between: as the function's type has them.)
+            if (!bound && decl != e->pack_param && d.kind == DeclKind::Param) {
+                u32 first_of = 0;
+                u32 types_of = 0;
+                if (param_pack_range(s, decl, e->typer.env.inst, &first_of, &bound_count, &types_of)) {
+                    bound = true;
+                    bound_types = types_of + first_of;
+                }
+            }
             if (decl != e->pack_param && !bound) {
                 fail(e, "a lambda that captures a parameter pack whose elements are not known");
                 return;
@@ -36378,10 +36425,24 @@ static void put_needed_features(Emit* e) {
     insert_written(e, e->features_at, mark);
 }
 
+static bool emit_lambda_here(Emit* outer, u32 index, const char** why);
+
 // The function of the lambda Module::lambdas has at `index`, written before the function it
 // is in: that one's text so far is set aside, and put back after it. False, with *why set and
 // nothing written, if it cannot be generated.
 bool emit_lambda(Emit* outer, u32 index, const char** why) {
+    Sema* s = outer->s;
+    const LambdaInfo& info = outer->m->lambdas.data[index];
+    if (!info.remote || s->pack_subs.count == 0) return emit_lambda_here(outer, index, why);
+    // (Called from its own body, "self(self, I<N - 1>{})": generated for what its parameters are in that call.)
+    HiddenSubs hidden;  // plain-data-ok: filled up to `count`
+    lambda_subs_hide(s, type_closure(s, info.node, info.inst, info.bind), &hidden);
+    const bool made = emit_lambda_here(outer, index, why);
+    lambda_subs_show(s, hidden);
+    return made;
+}
+
+static bool emit_lambda_here(Emit* outer, u32 index, const char** why) {
     Module* m = outer->m;
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -36432,7 +36493,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         // (The other packs it captures, their slots after the first's.)
         for (u32 i = 0, slots = info.pack_count; i < info.capture_count && e->why == nullptr; ++i) {
             const Capture& c = m->captures.data[info.first_capture + i];
-            if (c.element == 0 || c.decl == info.pack_param || info.pack_param == 0) continue;
+            if (c.element == 0 || c.decl == info.pack_param) continue;
             bool registered = false;
             for (u32 h = 0; h < e->held_packs; ++h) registered = registered || e->held[h].param == c.decl;
             if (registered) continue;
@@ -36530,7 +36591,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 }
                 e->pack_param = param;
                 // (Past the slots of a pack it captures.)
-                e->pack_first_slot = p->decls.count + 1 + (info.pack_param != 0 ? u32{kMaxCallArgs} : 0u);
+                e->pack_first_slot = p->decls.count + 1 + (info.pack_param != 0 || e->held_packs != 0 ? u32{kMaxCallArgs} : 0u);
                 e->pack_count = elements;
                 e->pack_type_at = ft.b + count;
             }
@@ -37608,10 +37669,15 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             Why size_why = Why::None;
             u64 size = 0;
             u32 align = 0;
-            if (rc.kind == TypeKind::Record && !sema_size_align(s, returned, &size, &align, &size_why) && size_why == Why::Closure) closures_in_args(e, returned, 0);
+            const bool holds_closures =
+                rc.kind == TypeKind::Record && !sema_size_align(s, returned, &size, &align, &size_why) && size_why == Why::Closure;
+            if (holds_closures) {
+                if (inst != 0) closure_packs(e, fn, inst);
+                closures_in_args(e, returned, 0);
+            }
             if (rc.kind == TypeKind::Closure && e->why == nullptr) returned_closure(e, returned, d.init);
             // (The parameters set them again.)
-            if (rc.kind == TypeKind::Closure) {
+            if (rc.kind == TypeKind::Closure || holds_closures) {
                 e->pack_param = 0;
                 e->pack_count = 0;
             }

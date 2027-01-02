@@ -1,0 +1,22 @@
+// Lambdas that capture parameter packs, held in a class that what makes them returns
+template <class T> struct H { T t; };
+template <class... A> auto n1(A... a) { return [=](auto b) { auto h = [=] { return (a + ... + b); }; return H<decltype(h)>{h}; }; } int c_0() { return n1(1, 2)(3).t(); }
+template <class... A> auto n2(A... a) { return [=](auto b) { auto h = [=] { return (a + ... + b); }; return h; }; } int c_1() { return n2(1, 2)(3)(); }
+template <class... A> auto n3(A... a) { return [=](int b) { auto h = [=] { return (a + ... + b); }; return H<decltype(h)>{h}; }; } int c_2() { return n3(1, 2)(3).t(); }
+template <class... A> auto n4(A... a) { return [=](auto b) { auto h = [=] { return (a + ... + b); }; return h(); }; } int c_3() { return n4(1, 2)(3); }
+template <class... A> auto n5(A... a) { return [=](auto b) { auto h = [=](auto c) { return (a + ... + b) * c; }; return H<decltype(h)>{h}; }; } int c_4() { return n5(1, 2)(3).t(5); }
+template <class... A> auto n6(A... a) { return [a...](auto b) { auto h = [=] { return (a + ... + b); }; return H<decltype(h)>{h}; }; } int c_5() { return n6(1, 2)(3).t(); }
+template <class... A> auto n7(A... a) { return [... c = a](auto b) { auto h = [=] { return (c + ... + b); }; return H<decltype(h)>{h}; }; } int c_6() { return n7(1, 2)(3).t(); }
+template <class... A> auto n8(A... a) { return [&](auto b) { auto h = [=] { return (a + ... + b); }; return H<decltype(h)>{h}; }(3).t(); } int c_7() { return n8(1, 2); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    return static_cast<int>(h & 0x7fffffff);
+}

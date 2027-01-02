@@ -1,0 +1,18 @@
+// The same of packs, in a template and outside one.
+template <class T> struct W { T v; }; template <int N> struct I {}; 
+template <class X> int a() { auto go = []<class... T>(auto self, int n, W<T>... t) -> int { if (n == 0) return (0 + ... + (int)sizeof(T)); else return self(self, n - 1, W<char>{(t, 'a')}...) * 100 + (0 + ... + (int)sizeof(T)); }; return go(go, 1, W<int>{}, W<double>{}); } int c_1() { return a<int>(); }
+template <class X> int b() { auto go = []<class T>(auto self, int n, W<T> t) -> int { if (n == 0) return sizeof(T); else return self(self, n - 1, W<char>{'a'}) * 100 + sizeof(T); }; return go(go, 1, W<int>{}); } int c_2() { return b<int>(); }
+template <class X> int c() { auto go = []<int... N>(auto self, I<N>... i) -> int { if constexpr (sizeof...(N) == 1) return (N + ...); else return self(self, I<(N + ...)>{}) * 2; }; return go(go, I<4>{}, I<5>{}); } int c_3() { return c<int>(); }
+template <class X> int d() { auto go = []<int N, class... T>(auto self, I<N>, T... t) -> int { if constexpr (N == 0) return (0 + ... + (int)sizeof(t)); else return self(self, I<N - 1>{}, (t, 'a')..., 1.0) * 10 + N + sizeof...(T); }; return go(go, I<2>{}, 7, 8); } int c_4() { return d<int>(); }
+template <class... X> int f() { auto go = [](auto self, int n, X... x) -> int { return n == 0 ? (0 + ... + (int)sizeof(x)) : self(self, n - 1, (x, 'a')...) * 100 + 1; }; return go(go, 1, X{}...); } int c_6() { return f<int, char>(); }
+template <class X> int h() { auto go = [](auto self, int n, auto... t) -> int { if (n == 0) return (0 + ... + (int)sizeof(t)); else return self(self, n - 1, (t, 'a')...) * 100 + (0 + ... + (int)sizeof(t)); }; return go(go, 1, 1, 2.0); } int c_7() { return h<int>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    return static_cast<int>(h & 0x7fffffff);
+}

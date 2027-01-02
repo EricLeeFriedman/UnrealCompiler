@@ -5015,6 +5015,22 @@ UC_OUT_OF_LINE static u32 list_constructor_scope(Sema* s, QualType cls, const Ex
     return made.kind == Overload::Chosen && made.decl != 0 && made.implicit == kImplicitNone ? s->p->decls.data[made.decl].scope : 0;
 }
 
+// Whether the first parameter of the function template `decl` is of a type parameter's own type, "template <class T> C(T t)" and "C(const T& t)":
+// no such template deduces a std::initializer_list from a list.
+static bool takes_any_type_first(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    if (p->decls.data[decl].kind != DeclKind::FunctionTemplate) return false;
+    for (u32 c = p->decls.data[p->decls.data[decl].target].first_child; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind != DeclKind::Param) continue;
+        const DeclSyntax* sx = syntax_or_null(s, c);
+        if (sx == nullptr || sx->spec_end <= sx->spec_first) return false;
+        const u32 at = sx->spec_first + (sx->spec_end - sx->spec_first == 2 && kw_at(s, sx->spec_first) == Kw::const_ ? 1 : 0);
+        const u32 named = at + 1 == sx->spec_end ? p->tok_ref.data[at] : 0;
+        return named != 0 && p->decls.data[named].kind == DeclKind::TemplateTypeParam;
+    }
+    return false;
+}
+
 // The class whose constructor makes a `given` of `list`, where that is a base's and `given` inherits it: of two classes that inherit one
 // constructor, the conversions are by the same function. `given` otherwise.
 static QualType list_constructor_class(Sema* s, QualType given, const Expr& list) {
@@ -5038,6 +5054,7 @@ static QualType list_constructor_class(Sema* s, QualType given, const Expr& list
         }
         const u32* own = s->p->names.find((u64{s->p->decls.data[def].own_scope} << 32) | kNameConstructor);
         for (u32 x = own != nullptr ? *own : 0; x != 0; x = s->p->decls.data[x].prev_named) {
+            if (takes_any_type_first(s, x)) continue;
             const QualType type = decl_type(s, x, c.d);
             if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return given;
             const Type ft = canonical_type(s, type);
@@ -5469,7 +5486,7 @@ static int hides_brought(Sema* s, u32 first, u32 scope, u32 inst, u32 brought, u
             continue;
         }
         if (of.c != ft.c || !qualifiers_hide(of.flags, ft.flags, is_static_member(s, x) != is_static_member(s, brought))) continue;
-        bool same = same_trailing_clause(s, x, brought);
+        bool same = same_trailing_clause_read(s, x, inst, brought, brought_inst);
         for (u32 i = 0; i < ft.c && same; ++i) same = canonical(s, s->type_lists.data[ft.b + i]) == canonical(s, s->type_lists.data[of.b + i]);
         if (same) hides = 1;
     }
@@ -6385,7 +6402,7 @@ static int pack_order(Sema* s, const Candidate& a, const Candidate& b) {
         const u32 b_count = canonical_type(s, decl_type_written(s, b_fn)).c;
         if (a_pack ? a_count <= b_count : b_count <= a_count) return 0;
     }
-    if (!a.tmpl_of_instance && !b.tmpl_of_instance && !function_templates_alike(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u))) return 0;
+    if (!function_templates_alike(s, a.tmpl, b.tmpl, a.conv_count - (a.has_object ? 1u : 0u), a.tmpl_owner, b.tmpl_owner)) return 0;
     return a_pack ? 1 : -1;
 }
 
@@ -6848,10 +6865,10 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
             s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) {
             u32 argc = a.conv_count - 1;
             const int order = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, argc);
-            if (order != 0 || !function_templates_alike(s, a.tmpl, b.tmpl, argc)) return order;
+            if (order != 0 || !function_templates_alike(s, a.tmpl, b.tmpl, argc, a.tmpl_owner, b.tmpl_owner)) return order;
             // (Alike but for a pack one ends in, or for what constrains them: as below.)
             const int packs = pack_order(s, a, b);
-            return packs != 0 ? packs : function_template_constraint_order(s, a.tmpl, b.tmpl, argc);
+            return packs != 0 ? packs : function_template_constraint_order(s, a.tmpl, b.tmpl, argc, a.tmpl_owner, b.tmpl_owner);
         }
         const bool apart = (a.tmpl_of_instance || b.tmpl_of_instance) && !friend_beside_free && s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope;
         if (apart && a.has_object) return 0;
@@ -6871,13 +6888,11 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
         // (Two of one class template's instance: read in the instance, where what the class names is told, "typedef pair<T*, bool> nb;
         // template <class S> int f(const nb&, S&)" beside "template <class A, class S> int f(const pair<T*, A>&, S&)", and a parameter's
         // type the class gives is one type, "const AssignOpType&" of Eigen's Assignment beside "const AssignFunc&", the more general.)
-        if (a.tmpl_of_instance && b.tmpl_of_instance && a.tmpl_owner != 0 && a.tmpl_owner == b.tmpl_owner) {
-            const int in_instance = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, given);
-            if (in_instance != 0) return in_instance;
-        }
+        const bool one_instance = a.tmpl_of_instance && b.tmpl_of_instance && a.tmpl_owner != 0 && a.tmpl_owner == b.tmpl_owner;
         // (Friends defined in two class templates, "friend int g(T)" of each: read in their instances.)
-        int order = apart ? function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, a.conv_count)
-                          : function_template_order(s, a.tmpl, b.tmpl, given);
+        int order = apart          ? function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, a.conv_count)
+                    : one_instance ? function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, given)
+                                   : function_template_order(s, a.tmpl, b.tmpl, given);
         if (order != 0) return order;
         // (A friend template that names its class, "friend T conv(const W<Elem>&)", beside a
         // namespace's "template <class T, class E> T conv(const W<E>&)": the class's own
@@ -6894,7 +6909,8 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
         order = pack_order(s, a, b);
         if (order != 0) return order;
         // (Alike but that one is constrained and the other is not: the constrained one.)
-        order = function_template_constraint_order(s, a.tmpl, b.tmpl, given);
+        // (Of two classes, a base's brought by a using-declaration: each read in its instance.)
+        order = function_template_constraint_order(s, a.tmpl, b.tmpl, given, apart ? a.tmpl_owner : 0, apart ? b.tmpl_owner : 0);
         if (order != 0) return order;
         return 0;
     }
@@ -7046,11 +7062,12 @@ static bool templates_tied(Sema* s, const Candidate& a, const Candidate& b) {
         return false;
     if (tied && of_bases) {
         if (of_two_instances(s, a, b)) return true;
-        if (!names_own_parameters_alone(s, a.tmpl, given) || !names_own_parameters_alone(s, b.tmpl, given)) return false;
+        if (!names_own_parameters_alone(s, a.tmpl, given) || !names_own_parameters_alone(s, b.tmpl, given))
+            return member_templates_surely_tied(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, given);
     }
-    if (!tied ||
-        (of_instance && (!names_own_parameters_alone(s, a.tmpl, given, beside_a) || !names_own_parameters_alone(s, b.tmpl, given, beside_b))))
-        return false;
+    if (!tied) return false;
+    if (of_instance && (!names_own_parameters_alone(s, a.tmpl, given, beside_a) || !names_own_parameters_alone(s, b.tmpl, given, beside_b)))
+        return member_templates_surely_tied(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, given);
     if (a.has_object != b.has_object) return member_and_free_apart(s, a, b);
     return function_templates_surely_tied(s, a.tmpl, b.tmpl, given);
 }

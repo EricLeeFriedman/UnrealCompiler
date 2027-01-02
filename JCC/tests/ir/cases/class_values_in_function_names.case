@@ -1,0 +1,44 @@
+// __FUNCTION__ in classes whose arguments are values of classes: no struct before those
+struct Lit { int a; char b; }; template <Lit L> struct Val { static const char* f() { return __FUNCSIG__; } static const char* g() { return __PRETTY_FUNCTION__; } static const char* h() { return __FUNCTION__; } }; template <class T> struct Box { static const char* f() { return __FUNCSIG__; } static const char* g() { return __PRETTY_FUNCTION__; } static const char* h() { return __FUNCTION__; }  };
+enum class E { a, b }; template <E e> struct Ve {}; template <const int* P> struct Vp {}; int gi; struct M { int m; }; template <int M::*P> struct Vm {}; template <template <class> class T> struct Vt {};
+constexpr int sum(const char* s) { int r = 0; while (*s) r = (r * 31 + *s++) % 1000003; return r; }
+#define S(n, ...) int c_##n() { return sum(__VA_ARGS__::f()); } int c_##n##1() { return sum(__VA_ARGS__::g()); } int c_##n##2() { return sum(__VA_ARGS__::h()); } 
+S(0, Val<Lit{1, 2}>) S(1, Box<Val<Lit{1, 2}>>) S(2, Box<Val<Lit{}>*>) S(3, Box<Ve<E::b>>) S(4, Box<Vp<&gi>>) S(5, Box<Vm<&M::m>>) S(6, Box<Vt<Box>>) S(7, Box<Lit>) S(8, Box<Box<Val<Lit{3}>>>)
+template <class T> struct LT { int n; }; struct Q {}; template <LT<Q> L> struct VT { static const char* f() { return __FUNCSIG__; } static const char* g() { return __PRETTY_FUNCTION__; } static const char* h() { return __FUNCTION__; } }; S(9, VT<LT<Q>{4}>) S(10, Box<VT<LT<Q>{5}>>)
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_01());
+    h = h * 31 + static_cast<unsigned>(c_02());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_31());
+    h = h * 31 + static_cast<unsigned>(c_32());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_41());
+    h = h * 31 + static_cast<unsigned>(c_42());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_51());
+    h = h * 31 + static_cast<unsigned>(c_52());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_61());
+    h = h * 31 + static_cast<unsigned>(c_62());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_71());
+    h = h * 31 + static_cast<unsigned>(c_72());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_81());
+    h = h * 31 + static_cast<unsigned>(c_82());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_91());
+    h = h * 31 + static_cast<unsigned>(c_92());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_101());
+    h = h * 31 + static_cast<unsigned>(c_102());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -18,7 +18,7 @@
 
 namespace uc {
 
-static bool lambda_pack_types(Sema* s, u32 param, Env env, QualType* out, u32 cap, u32* count);
+static bool lambda_pack_types(Sema* s, u32 lambda, u32 param, Env env, QualType* out, u32 cap, u32* count);
 
 Str lambda_function_name(Typer* t, const Node& n, Arena* arena);
 Str function_name_of(Typer* t, const Node& n, Arena* arena);
@@ -3351,6 +3351,35 @@ QualType decltype_auto_of(Typer* t, u32 init, u32 decl, u32 depth) {
     return decltype_of_value(s, type_expr(t, init, depth + 1));
 }
 
+// What a function or a lambda declared "decltype(auto)" returns where a name or a member not in parentheses, at `value` and of the
+// value `e`, is what it returns: the type declared for it. 0 if that is not told.
+static QualType returned_by_name(Typer* t, u32 value, const Expr& e) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    u32 named = 0;
+    u32 named_inst = 0;
+    const bool name = p->nodes.data[value].kind == NodeKind::Name && resolve_name(t, p->nodes.data[value], &named, &named_inst);
+    const DeclKind kind = name ? p->decls.data[named].kind : DeclKind::Field;
+    // (A parameter declared "auto x" is of the type this call gives it.)
+    for (u32 i = t->auto_count; i-- > 0 && kind == DeclKind::Param;) {
+        if (t->auto_params[i] == named) return t->auto_types[i];
+    }
+    if (const QualType declared = decltype_auto_of(t, value, 0, 0); declared != 0) return declared;
+    if (name && kind == DeclKind::Var && (p->decls.data[named].flags & kDeclLocal)) {
+        const QualType made = body_auto_type(t, named);
+        return made != 0 && !is_unresolved(s, made) ? made : 0;
+    }
+    if (kind == DeclKind::Var || kind == DeclKind::Field) return declared_type_of_name(t, p->nodes.data[value]);
+    if (kind == DeclKind::TemplateValueParam && e.category == kLvalue && e.type != 0 && !is_unresolved(s, e.type)) {
+        // (A template's parameter: a reference where it is declared one, else an object of a class.)
+        Tok op = Tok::None;
+        const bool refers = simple_declarator(s, named, &op) && op != Tok::None;
+        return refers ? type_reference(s, canonical(s, e.type), false) : canonical(s, e.type) & ~kQualMask;
+    }
+    // (An enumerator, a template's parameter that is a number.)
+    return e.category == kPrvalue ? decltype_of_value(s, e) : 0;
+}
+
 QualType decltype_auto_variable(Typer* t, u32 decl, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
@@ -5326,8 +5355,10 @@ static QualType closure_result_typed(Typer* t, u32 lambda, const QualType* bound
             // expression, Slate's "SNew(...) [ SNew(...) [ ... ] ]", is not cut short. The lambda
             // is not looked at again inside itself, its result being 0 until this is done.)
             Expr e = type_expr(&inner, value, 0);
-            s->pack_subs.truncate(s->pack_subs.count - pushed);
             NodeKind returned = p->nodes.data[value].kind;
+            const bool by_name = decltype_auto && (returned == NodeKind::Name || returned == NodeKind::Member);
+            const QualType declared = by_name && e.type != 0 ? returned_by_name(&inner, value, e) : 0;
+            s->pack_subs.truncate(s->pack_subs.count - pushed);
             if (e.type != 0 && auto_form) {
                 QualType base = canonical(s, e.type);
                 const Type bc = canonical_type(s, base);
@@ -5342,9 +5373,10 @@ static QualType closure_result_typed(Typer* t, u32 lambda, const QualType* bound
                     result = (base & ~kQualMask) | auto_quals;
                 }
             } else if (e.type != 0 && decltype_auto) {
-                // (A name or a member not in parentheses is its declared type, which is not
-                // worked out here.)
-                if (returned != NodeKind::Name && returned != NodeKind::Member) {
+                // (A name or a member not in parentheses is its declared type.)
+                if (by_name) {
+                    result = declared;
+                } else {
                     const Type c = canonical_type(s, e.type);
                     bool is_class = c.kind == TypeKind::Record;
                     result = e.category == kLvalue ? type_reference(s, canonical(s, e.type), false)
@@ -18724,7 +18756,8 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         if (const u32 pack = lambda_pack_param(s, c.a); pack != 0 && c.d != 0) {
             QualType expanded[kMaxCallArgs] = {};
             u32 expanded_count = 0;
-            if (lambda_pack_types(s, pack, Env{c.d, t->env.of}, expanded, kMaxCallArgs, &expanded_count) && expanded_count + ln.op - 1 <= kMaxCallArgs) {
+            if (lambda_pack_types(s, c.a, pack, Env{c.d, t->env.of}, expanded, kMaxCallArgs, &expanded_count) &&
+                expanded_count + ln.op - 1 <= kMaxCallArgs) {
                 takes = expanded_count + ln.op - 1;
             }
         }
@@ -19679,7 +19712,7 @@ static void report_returned_copy(Typer* t, u32 tok, QualType type, u32 value_nod
 static void check_c_offsetof(Typer* t, u32 node);
 static void check_offsetof_member(Typer* t, u32 node);
 
-static bool lambda_pack_types(Sema* s, u32 param, Env env, QualType* out, u32 cap, u32* count);
+static bool lambda_pack_types(Sema* s, u32 lambda, u32 param, Env env, QualType* out, u32 cap, u32* count);
 static bool closure_typer(const Typer* t, QualType closure, Typer* there, bool* here);
 
 namespace {
@@ -30439,7 +30472,7 @@ static bool closure_argument_refused(Typer* t, u32 callee, u32 depth) {
         }
         // ("A&&..." of the template around it: a parameter for each of its types. "auto&&...": one for each argument left.)
         u32 types = 0;
-        if (lambda_pack_types(s, param, there.env, params + count, kMaxCallArgs - count, &types)) {
+        if (lambda_pack_types(s, c.a, param, there.env, params + count, kMaxCallArgs - count, &types)) {
             count += types;
             required = count;
             continue;
@@ -40217,7 +40250,9 @@ static QualType deduce_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualT
             DeclKind kind = named != 0 ? p->decls.data[named].kind : DeclKind::Var;
             // (A data member named alone, "decltype(auto) operator*() const { return x; }": its declared type.)
             if (named != 0 && kind == DeclKind::Field && !(p->decls.data[named].flags & kDeclPack)) return declared_type_of_name(&t, p->nodes.data[value]);
-            if (named == 0 || (kind != DeclKind::Var && kind != DeclKind::Param) || (p->decls.data[named].flags & kDeclPack)) return 0;
+            if (named != 0 && (p->decls.data[named].flags & kDeclPack)) return 0;
+            // (A binding, an enumerator, a template's parameter that is a number.)
+            if (named == 0 || (kind != DeclKind::Var && kind != DeclKind::Param)) return returned_by_name(&t, value, e);
             QualType declared = expr_decl_type(s, named, inst);
             // (A local declared with auto, "auto t = *this; return t;": as the body deduces it.)
             if ((declared == 0 || is_unresolved(s, declared)) && kind == DeclKind::Var && (p->decls.data[named].flags & kDeclLocal)) declared = body_auto_type(&t, named);
@@ -40454,10 +40489,25 @@ static bool closure_site(Sema* s, Typer* there, QualType closure) {
     return true;
 }
 
+// Whether the type of the pack `param` names a template parameter pack of `lambda`'s own, "[]<class... T>(auto self, T... t)". In the
+// lambda's own body that pack is what it is for the call being typed, and a call of the lambda from there deduces it anew.
+static bool pack_of_lambda(Sema* s, u32 lambda, u32 param) {
+    const DeclSyntax* sx = syntax_or_null(s, param);
+    u32 own[8] = {};
+    const u32 count = sx != nullptr ? lambda_template_params(s, lambda, own, 8) : 0;
+    for (u32 tok = count != 0 ? sx->spec_first : 0; count != 0 && tok < sx->decl_end; ++tok) {
+        const u32 named = tok_at(s, tok).kind == Tok::Identifier ? s->p->tok_ref.data[tok] : 0;
+        for (u32 i = 0; named != 0 && i < count; ++i) {
+            if (own[i] == named && (s->p->decls.data[named].flags & kDeclPack)) return true;
+        }
+    }
+    return false;
+}
+
 // A lambda's parameter pack whose type expands a template parameter pack of the function it is
 // written in, "[](ArgsType... Args)": the type of each of its parameters, as `env` has that
 // pack. False if it names no such pack, or that pack has no argument there.
-static bool lambda_pack_types(Sema* s, u32 param, Env env, QualType* out, u32 cap, u32* count) {
+static bool lambda_pack_types(Sema* s, u32 lambda, u32 param, Env env, QualType* out, u32 cap, u32* count) {
     const DeclSyntax* sx = syntax_or_null(s, param);
     if (sx == nullptr || env.inst == 0) return false;
     u32 ellipsis = 0;
@@ -40468,7 +40518,8 @@ static bool lambda_pack_types(Sema* s, u32 param, Env env, QualType* out, u32 ca
     u32 packs[8] = {};
     u32 found = 0;
     u32 n = 0;
-    if (!find_packs(s, sx->spec_first, ellipsis, env, packs, 8, &found, &n) || found == 0 || n > cap) return false;
+    if (!find_packs(s, sx->spec_first, ellipsis, env, packs, 8, &found, &n) || found == 0 || n > cap || pack_of_lambda(s, lambda, param))
+        return false;
     for (u32 i = 0; i < n; ++i) {
         pack_begin(s, packs, found, env, i);
         QualType type = read_type_id(s, sx->spec_first, ellipsis, env);
@@ -40551,7 +40602,8 @@ static u32 closure_param_count(const Typer* t, QualType closure) {
     bool here = false;
     QualType expanded[kMaxCallArgs] = {};
     u32 count = 0;
-    if (pack == 0 || !closure_typer(t, closure, &there, &here) || !lambda_pack_types(s, pack, there.env, expanded, kMaxCallArgs, &count)) return written;
+    if (pack == 0 || !closure_typer(t, closure, &there, &here) || !lambda_pack_types(s, c.a, pack, there.env, expanded, kMaxCallArgs, &count))
+        return written;
     return written - 1 + count;
 }
 
@@ -40640,7 +40692,70 @@ static void check_generic_lambda_members(Sema* s, u32 lambda, const Expr* args, 
     }
 }
 
+// Whether `decl` is a parameter of the lambda at `lambda`, or a template parameter of its own.
+static bool param_of_lambda(Sema* s, u32 lambda, u32 decl) {
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[lambda];
+    for (u32 param = n.ref, i = 0; param != 0 && i < n.op; param = p->decls.data[param].next, ++i) {
+        if (param == decl) return true;
+    }
+    u32 own[8] = {};
+    const u32 count = p->decls.data[decl].kind != DeclKind::Param ? lambda_template_params(s, lambda, own, 8) : 0;
+    for (u32 i = 0; i < count; ++i) {
+        if (own[i] == decl) return true;
+    }
+    return false;
+}
+
+void lambda_subs_hide(Sema* s, QualType closure, HiddenSubs* hidden) {
+    hidden->count = 0;
+    const Type c = canonical_type(s, closure);
+    if (c.kind != TypeKind::Closure) return;
+    u32 kept = 0;
+    for (u32 i = 0; i < s->pack_subs.count; ++i) {
+        const PackSub sub = s->pack_subs.data[i];
+        // (Those of the lambdas it is written in, where the closure says what they are.)
+        bool own = false;
+        for (u32 lambda = c.a, steps = 0; lambda != 0 && !own && steps < 8 && hidden->count < kMaxHiddenSubs; ++steps) {
+            own = param_of_lambda(s, lambda, sub.param);
+            const u64* site = c.b != 0 ? s->lambda_functions.find(lambda) : nullptr;
+            lambda = site != nullptr ? static_cast<u32>(*site >> 32) : 0;
+        }
+        if (own) {
+            hidden->at[hidden->count] = i;
+            hidden->subs[hidden->count++] = sub;
+        } else {
+            s->pack_subs.data[kept++] = sub;
+        }
+    }
+    s->pack_subs.truncate(kept);
+}
+
+void lambda_subs_show(Sema* s, const HiddenSubs& hidden) {
+    if (hidden.count == 0) return;
+    u32 from = s->pack_subs.count;
+    for (u32 i = 0; i < hidden.count; ++i) s->pack_subs.push(hidden.subs[i]);
+    u32 left = hidden.count;
+    for (u32 to = s->pack_subs.count; left != 0;) {
+        --to;
+        s->pack_subs.data[to] = hidden.at[left - 1] == to ? hidden.subs[--left] : s->pack_subs.data[--from];
+    }
+}
+
+static QualType closure_function(Typer* t, QualType closure, const Expr* args, u32 argc);
+
 QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32 argc) {
+    Sema* s = t->s;
+    if (s->pack_subs.count == 0) return closure_function(t, closure, args, argc);
+    // (A lambda that calls itself: what its parameters are for the call being typed is not what they are for the one it makes.)
+    HiddenSubs hidden;  // plain-data-ok: filled up to `count`
+    lambda_subs_hide(s, closure, &hidden);
+    const QualType function = closure_function(t, closure, args, argc);
+    lambda_subs_show(s, hidden);
+    return function;
+}
+
+static QualType closure_function(Typer* t, QualType closure, const Expr* args, u32 argc) {
     Sema* s = t->s;
     const Parser* p = s->p;
     const Type c = canonical_type(s, closure);
@@ -40717,7 +40832,7 @@ QualType body_closure_function(Typer* t, QualType closure, const Expr* args, u32
             generic = true;
             QualType expanded[kMaxCallArgs] = {};
             u32 expanded_count = 0;
-            if (lambda_pack_types(s, param, there.env, expanded, kMaxCallArgs, &expanded_count)) {
+            if (lambda_pack_types(s, c.a, param, there.env, expanded, kMaxCallArgs, &expanded_count)) {
                 // ("ArgsType... Args": the types the enclosing template's pack has, with the
                 // parameters after it, "const Ts&... In, const N& Next", after them.)
                 u32 after = n.op - written - 1;

@@ -1,0 +1,17 @@
+// A list whose elements are an empty pack of lists, T{{vs}...}, makes what T{} makes.
+template <class T> struct L { T v; }; template <class... T> struct P : L<T>... {}; template <class... T> struct J { P<T...> p; }; template <class... T> struct K { P<T...> p; int z; };
+template <class... V> auto a(V... v) { return J<V...>{{{v}...}}; } template <class... V> auto b(V... v) { return P<V...>{{v}...}; } template <class... V> auto c(V... v) { return J<V...>{P<V...>{{v}...}}; } template <class... V> auto d(V... v) { return K<V...>{{{v}...}, 5}; } template <class... V> J<V...> e(V... v) { return {{{v}...}}; } template <class... V> int f(V... v) { J<V...> x{{{v}...}}; return sizeof(x); } template <class... V> auto g(V... v) { return J<V...>{{L<V>{v}...}}; }
+struct A { int x[3]; }; template <class... V> auto h(V... v) { return A{{v...}}; } template <class... V> auto i(V... v) { return A{v...}; }
+int c_1() { a(); return a(1, 'c').p.L<char>::v; } int c_2() { b(); return b(1, 'c').L<char>::v; } int c_3() { c(); return c(1, 'c').p.L<char>::v; } int c_4() { return d().z + d(1, 'c').p.L<char>::v; } int c_5() { e(); return e(1, 'c').p.L<char>::v; } int c_6() { return f() + f(1, 'c'); } int c_7() { g(); return g(1, 'c').p.L<char>::v; } int c_8() { return h().x[1] + h(1, 2).x[1] + i().x[0] + i(1, 2, 3).x[2]; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -581,7 +581,7 @@ void put_value(Sema* s, Buf* out, const TArg& arg, u8 brief) {
         u32 length = 0;
         const Value* slots = constant_object_slots(s, static_cast<u32>(arg.value), &length);
         u32 at = 0;
-        put_type(s, out, arg.type & ~kQualMask, Str{}, brief);
+        put_type(s, out, arg.type & ~kQualMask, Str{}, brief == kPrintTagged ? u8{2} : brief);  // (without "struct" in any of them)
         if (slots == nullptr || !put_object_slots(s, out, arg.type, slots, length, &at, 0)) put(out, "?");
         return;
     }

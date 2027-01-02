@@ -943,6 +943,8 @@ void write_sema_messages(Writer* w, Sema* s, bool errors) {
             if (said_again_by(static_cast<DiagCode>(s->diags.data[order[i]].code), static_cast<DiagCode>(s->diags.data[order[j]].code)) &&
                 pp_line_text(w->p->pp, place_of(w->p, told_at[i]).loc).data == pp_line_text(w->p->pp, place_of(w->p, told_at[j]).loc).data) said = true;
             if (said || told_at[j] != told_at[i]) continue;
+            // (One that says again what this one says is left out itself.)
+            if (said_again_by(static_cast<DiagCode>(s->diags.data[order[j]].code), static_cast<DiagCode>(s->diags.data[order[i]].code))) continue;
             const u32 mine = says_much(static_cast<DiagCode>(s->diags.data[order[i]].code));
             const u32 other = says_much(static_cast<DiagCode>(s->diags.data[order[j]].code));
             said = other > mine || (other == mine && j < i);

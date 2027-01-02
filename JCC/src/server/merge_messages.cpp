@@ -321,6 +321,46 @@ void pair(Array<Message>* ours, Array<Message>* clangs, bool same_column) {
     }
 }
 
+// An error only clang-cl has, in our words where it is one that says a name or a token is wanted: what clang-cl found, as sure
+// as it is. Most of what follows a mistake in the syntax is one of these.
+void put_theirs(Array<char>* text, Str body) {
+    static const struct {
+        const char* theirs;
+        const char* before;  // of what follows their words, the name first
+        bool named;          // "'x'" follows, and may have "; did you mean 'y'?" after it
+    } kSaid[] = {{"use of undeclared identifier ", "", true}, {"unknown type name ", "there is no type named ", true}, {"expected expression", "expected an expression", false}};
+    const Str line = first_line(body);
+    const u64 error = find(line, str_lit(": error: "));
+    if (error < line.len) {
+        const Str words = from(line, error + 9);
+        for (const auto& said : kSaid) {
+            const Str theirs = str_from_cstr(said.theirs);
+            if (!starts_with(words, theirs)) continue;
+            Str rest = from(words, theirs.len);
+            u64 name = 0;
+            if (said.named) {
+                name = 1;
+                while (name < rest.len && rest.data[name] != '\'') ++name;
+                if (rest.len == 0 || rest.data[0] != '\'' || name >= rest.len) continue;
+                ++name;
+            }
+            text->append(line.data, static_cast<u32>(error + 9));
+            const Str before = str_from_cstr(said.before);
+            text->append(before.data, static_cast<u32>(before.len));
+            text->append(rest.data, static_cast<u32>(name));
+            if (said.named && said.before[0] == 0) {
+                const Str after = str_lit(" is not declared");
+                text->append(after.data, static_cast<u32>(after.len));
+            }
+            rest = from(rest, name);
+            text->append(rest.data, static_cast<u32>(rest.len));
+            text->append(body.data + line.len, static_cast<u32>(body.len - line.len));
+            return;
+        }
+    }
+    text->append(body.data, static_cast<u32>(body.len));
+}
+
 // Clang's notes for an error of ours that has none: all but those about macros, which ours has.
 void put_notes(Arena* arena, Array<char>* text, Str notes) {
     bool skipped = false;
@@ -373,7 +413,7 @@ MergedMessages merge_messages(Arena* arena, Str our_text, Str clangs_text) {
         if (theirs.kind == Kind::Error) ++(same != nullptr ? merged.confirmed : merged.only_clangs);
         put(theirs.chain);
         if (same == nullptr) {
-            put(theirs.body);
+            put_theirs(&text, theirs.body);
             put(theirs.notes);
             // (What we say of the line that is something else.)
             for (u32 o = 0; o < ours.count && theirs.kind != Kind::Other; ++o) {

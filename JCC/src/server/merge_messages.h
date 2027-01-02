@@ -2,8 +2,8 @@
 //
 // clang-cl decides what is told. Where it gives an error or warning at a line where our frontend has one of the same kind
 // about the same thing (the same column, or what one marks is within or beside what the other marks), ours takes its place;
-// where ours says something else of that line, both are told. What only clang-cl has stays as it wrote it, once where it
-// repeats itself, and what only we have of other lines is not told, as we may be wrong. Files are named as clang-cl names
+// where ours says something else of that line, both are told. What only clang-cl has stays as it wrote it (but for a few
+// errors put in our words), once where it repeats itself, and what only we have of other lines is not told, as we may be wrong. Files are named as clang-cl names
 // them. An error of ours keeps clang-cl's notes (the functions that do not fit a call, say) if it has none of its own.
 #pragma once
 

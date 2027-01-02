@@ -71,6 +71,9 @@ static void test(Arena* arena) {
     // What clang-cl says again at one place is told once, with the first one's notes.
     CHECK_MERGE("", "a.cpp(9,2): error: expected '}'\na.cpp(3,1): note: to match this '{'\na.cpp(9,2): error: expected '}'\na.cpp(1,1): note: to match this '{'\n2 errors generated.\n",
                 "a.cpp(9,2): error: expected '}'\na.cpp(3,1): note: to match this '{'\n2 errors generated.\n", 0, 0, 1);
+    // The commonest of what clang-cl alone has is put in our words.
+    CHECK_MERGE("", "a.cpp(1,2): error: use of undeclared identifier 'x'; did you mean 'y'?\n    1 | x;\na.cpp(2,1): error: unknown type name 'T'\na.cpp(3,1): error: expected expression\na.cpp(4,1): error: expected '}'\n",
+                "a.cpp(1,2): error: 'x' is not declared; did you mean 'y'?\n    1 | x;\na.cpp(2,1): error: there is no type named 'T'\na.cpp(3,1): error: expected an expression\na.cpp(4,1): error: expected '}'\n", 0, 0, 4);
     // A file is named as clang-cl names it, and "./" begins a name where it does in clang-cl's.
     CHECK_MERGE("In file included from a.cpp:1:\n.\\h.h(1): error: ours\n.\\other.h(2): note: our note\n", "In file included from a.cpp:1:\n./h.h(1): error: theirs\n",
                 "In file included from a.cpp:1:\n./h.h(1): error: ours\n./other.h(2): note: our note\n", 1, 0, 0);

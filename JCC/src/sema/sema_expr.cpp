@@ -23836,6 +23836,16 @@ static void check_declaration_form(Sema* s, u32 decl) {
         return;
     }
     const auto ampersand = [&](u32 t) { return tok_is(s, t, Tok::Amp) || tok_is(s, t, Tok::AmpAmp); };
+    // ("extern void f();" among the members of a class. A variable's is told where its specifiers are judged.)
+    if (d.kind == DeclKind::Function && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class && !(d.flags & kDeclFriend)) {
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        for (u32 t = x != nullptr ? x->spec_first : 0; x != nullptr && t < x->spec_end && t < p->toks.count; ++t) {
+            if (kw_at(s, t) == Kw::extern_ && tok_at(s, t + 1).kind != Tok::StringLiteral) {
+                sema_report(s, t, DiagSeverity::Error, DiagCode::MemberExtern);
+                break;
+            }
+        }
+    }
     // "namespace N { void* operator new(size_t); }", "static void* operator new(size_t, Pool*);": [basic.stc.dynamic.general].
     if (!p->lang_c && d.kind == DeclKind::Function && d.name >= kNameOperatorNew && d.name <= kNameOperatorDeleteArray && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Namespace &&
         !(d.flags & (kDeclFriend | kDeclSpecialization)) && !declarator_is_qualified(s, d)) {
@@ -28791,7 +28801,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     }
                 }
             }
-            if (oc.kind == TypeKind::Pointer) require_complete(t, canonical(s, oc.a), n.tok, DiagCode::IncompletePointee);
+            if (oc.kind == TypeKind::Pointer || oc.kind == TypeKind::Array) require_complete(t, canonical(s, oc.a), n.tok, DiagCode::IncompletePointee);
             // ("n[0]" of two numbers: neither is a pointer or an array.)
             if (checked_here(t) && index.type != 0 && !is_unresolved(s, object.type) && !is_unresolved(s, index.type)) {
                 const TypeKind ik = canonical_type(s, index.type).kind;

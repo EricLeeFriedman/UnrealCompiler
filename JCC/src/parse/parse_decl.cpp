@@ -1445,6 +1445,9 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
             }
         }
         scope = inside;
+        // ("struct N::A {}" among the statements of a function, [class.pre].)
+        if (!p->lang_c && p->scopes.data[n.scope].kind == ScopeKind::Namespace && (p->scopes.data[outer_scope].kind == ScopeKind::Block || p->scopes.data[outer_scope].kind == ScopeKind::Function))
+            fail(p, "a namespace's class cannot be defined inside a function");  // (and read on)
         u32 redirect = scope_push(p, ScopeKind::Redirect, 0);
         Scope* r = &p->scopes.data[redirect];
         r->parent = inside;
@@ -4653,15 +4656,6 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             if (ctx == DeclCtx::Block && d.is_function && !ds.is_typedef && !p->lang_c && p->tentative == 0 && d.name_tok > 0 && p->toks.data[d.name_tok - 1].kind == Tok::ColonColon &&
                 !at(p, Tok::LBrace) && !at(p, Tok::Colon) && !at_kw(p, Kw::try_)) {
                 fail(p, "a qualified function cannot be declared inside a function");  // (and read on)
-            }
-            // ("extern" on a member.)
-            if (ctx == DeclCtx::Class && !p->lang_c && p->tentative == 0 && d.is_function) {
-                for (u32 t = ds.first_tok; t < ds.end_tok; ++t) {
-                    if (kw_of(p->toks.data[t]) == Kw::extern_ && p->toks.data[t + 1].kind != Tok::StringLiteral) {
-                        fail(p, "a member cannot be declared 'extern'");  // (and read on)
-                        break;
-                    }
-                }
             }
             if (d.is_pack && !p->lang_c && p->tentative == 0) fail(p, "only a parameter of a function or of a template can be a pack");  // (and read on)
             if (d.has_trailing_return && d.is_function && ds.has_type && !ds.is_auto && !p->lang_c && p->tentative == 0)

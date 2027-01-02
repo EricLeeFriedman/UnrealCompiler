@@ -7435,7 +7435,9 @@ static bool name_is_undeclared(Typer* t, const Node& n) {
     // function. Declared in a block, only that.)
     const Parser* p = s->p;
     if (left_out_scope(t, n, word.ident)) return true;
-    if (!tok_is(s, n.tok + 1, Tok::LParen) && only_elsewhere(t, word.ident, false)) return true;
+    // (A call with no argument finds nothing by the types of any: in a class with a base that is a specialization, whose
+    // names the parser does not see, the class is asked here.)
+    if ((!tok_is(s, n.tok + 1, Tok::LParen) || tok_is(s, n.tok + 2, Tok::RParen)) && only_elsewhere(t, word.ident, false)) return true;
     // (In a class that is no template, its members' bodies and initializers see all of its members and what is declared before
     // them, and nothing of the namespace declared further down.)
     if (t->cls != 0 && only_declared_after_class_member(t, n, word.ident)) return true;

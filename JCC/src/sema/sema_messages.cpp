@@ -710,7 +710,8 @@ static bool told_initializes(const Parser* p, u32 tok) {
     return word != Kw::return_ && word != Kw::throw_ && word != Kw::new_ && word != Kw::case_;
 }
 
-// The name that "name = ...tok..." initializes, where `tok` stands inside that initializer and in no brackets of its own, or 0.
+// The name that "name = ...tok..." initializes, or the start of what "return ...tok..." gives back, where `tok` stands
+// inside that and in no brackets of its own, or 0.
 static u32 told_initialized_name(const Parser* p, u32 tok) {
     u32 depth = 0;
     for (u32 at = tok - 1, steps = 0; at > 2 && steps < 64; --at, ++steps) {
@@ -721,7 +722,9 @@ static u32 told_initialized_name(const Parser* p, u32 tok) {
             if (depth == 0) return 0;
             --depth;
         } else if (depth == 0) {
-            if (kind == Tok::Semi || kind == Tok::Comma || kind == Tok::Question || kind == Tok::Colon) return 0;
+            // ("return c\n ? a : b;" is told where what is returned starts.)
+            if (kind == Tok::Identifier && kw_of(p->toks.data[at]) == Kw::return_) return at + 1;
+            if (kind == Tok::Semi || kind == Tok::Comma) return 0;
             if (kind != Tok::Equal) continue;
             // (A member's default initializer is told where it is written.)
             if (!told_initializes(p, at + 1)) return 0;

@@ -1424,7 +1424,8 @@ Named read_name(Reader* r, bool* single_param) {
         }
         if (c.kind != TypeKind::Record && c.kind != TypeKind::Enum) {
             r->pos = after;
-            return named_none(s, invalid ? Why::Substitution : Why::Decltype, first);
+            const bool memberless = operand != 0 && !is_unresolved(s, operand);  // "void::value"
+            return named_none(s, invalid || memberless ? Why::Substitution : Why::Decltype, first);
         }
         // (Or of the enumeration: "decltype(f())::Value".)
         cur = named_type(s, c.kind == TypeKind::Record ? type_record(s, c.a, c.d) : bare, first);
@@ -3119,7 +3120,13 @@ bool read_qualifier(Sema* s, u32 first, u32 end, Env env, QualType* type, bool* 
         QualType named = read_type_name_at(s, &at, end, env);
         Type c = named != 0 && at == end && !is_unresolved(s, named) ? canonical_type(s, named) : Type{};
         if (c.kind != TypeKind::Record && c.kind != TypeKind::Enum) {
-            *why = Why::Decltype;
+            // "decltype(x)::type::m" where x's type is known and has no members is a substitution failure.
+            bool invalid = false;
+            QualType operand = decltype_type(s, r.pos, env, &invalid);
+            Type o = operand != 0 && !is_unresolved(s, operand) ? canonical_type(s, operand) : Type{};
+            if (o.kind == TypeKind::LValueRef || o.kind == TypeKind::RValueRef) o = canonical_type(s, o.a);
+            bool memberless = operand != 0 && !is_unresolved(s, operand) && o.kind != TypeKind::Record && o.kind != TypeKind::Enum && o.kind != TypeKind::Closure;
+            *why = invalid || memberless ? Why::Substitution : Why::Decltype;
             return false;
         }
         *type = c.kind == TypeKind::Record ? type_record(s, c.a, c.d) : canonical(s, named) & ~kQualMask;
@@ -3137,7 +3144,8 @@ bool read_qualifier(Sema* s, u32 first, u32 end, Env env, QualType* type, bool* 
         }
         // (Or a lambda's closure, "decltype(f)::operator()".)
         if (c.kind != TypeKind::Record && c.kind != TypeKind::Enum && c.kind != TypeKind::Closure) {
-            *why = invalid ? Why::Substitution : Why::Decltype;
+            // A type that is known and has no members, "void::value", is a substitution failure.
+            *why = invalid || (operand != 0 && !is_unresolved(s, operand)) ? Why::Substitution : Why::Decltype;
             return false;
         }
         *type = c.kind == TypeKind::Record ? type_record(s, c.a, c.d) : bare;

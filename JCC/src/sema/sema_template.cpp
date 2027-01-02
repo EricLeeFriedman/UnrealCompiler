@@ -14594,12 +14594,25 @@ static void check_instantiated_member(Sema* s, u32 decl) {
     bool brought = false;
     bool declared = false;
     bool defined = false;
+    bool templates_alone = true;  // all that is declared by the name is a member template
     const u32* found = p->names.find((u64{inside} << 32) | d.name);
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& o = p->decls.data[x];
         if (steps == 64) return;
         if (x != decl && o.scope == inside && !(o.flags & kDeclFriend) && !(o.reserved & kFunctionInstantiation) && o.kind != DeclKind::UsingDecl) {
             declared = true;
+            templates_alone = templates_alone && o.kind == DeclKind::FunctionTemplate;
+            // (A static data member is defined by what gives it a value for good, or outside; a member template by a body.)
+            if (o.kind == DeclKind::Var) {
+                defined = defined || has_specifier(s, x, Kw::constexpr_) || has_specifier(s, x, Kw::inline_);
+                continue;
+            }
+            if (o.kind == DeclKind::FunctionTemplate && o.target != 0) {
+                const Decl& fn = p->decls.data[o.target];
+                const DeclSyntax* written = syntax_or_null(s, o.target);
+                defined = defined || fn.init != 0 || (fn.flags & kDeclDefinition) || (written != nullptr && (written->extra & (kSyntaxPure | kSyntaxDefaulted | kSyntaxDeleted)));
+                continue;
+            }
             const DeclSyntax* ox = o.kind == DeclKind::Function ? syntax_or_null(s, x) : nullptr;
             // (A body, "= 0" and the like, or what may be a template or no function: one of these may be what is meant.)
             defined = defined || ox == nullptr || o.init != 0 || (ox->extra & (kSyntaxPure | kSyntaxDefaulted | kSyntaxDeleted)) || p->scopes.data[inside].owner != def;
@@ -14620,7 +14633,7 @@ static void check_instantiated_member(Sema* s, u32 decl) {
             const u32* head = s->outside_defs.find((u64{inside} << 32) | d.name);
             defined = head != nullptr && *head != 0;
         }
-        if (!defined && !external && named.d != 0 && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InstantiationUndefined);
+        if (!defined && !external && (named.d != 0 || templates_alone) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InstantiationUndefined);
         return;
     }
     // ("template void D::f(int);" of a base's f is that one's, but not where D names it with "using".)

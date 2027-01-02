@@ -417,7 +417,8 @@ u64 known_rounds(const Vectors* v) {
     if (v->stay != P_NE && !compare_ints(v->stay, start, limit)) return 0;
     const i64 step = v->parts[v->counter].step;
     const u64 far = (step < 0 ? static_cast<u64>(start) - static_cast<u64>(limit) : static_cast<u64>(limit) - static_cast<u64>(start)) & mask_of(int_bits(v->m, type));
-    return far / static_cast<u64>(step < 0 ? -step : step) + !v->of_next;
+    const u64 size = static_cast<u64>(step < 0 ? -step : step);
+    return far / size + (v->of_next ? far % size != 0 : 1);  // (the last step may go past the limit)
 }
 
 struct Question { Operand store, other; u32 store_size, other_size; };
@@ -850,6 +851,8 @@ Operand count_rounds(Vectors* v) {
     }
     u32 log = 0;
     for (u64 size = static_cast<u64>(step < 0 ? -step : step); size > 1; size /= 2) log++;
+    // (The last step may go past the limit, unless the two are to meet.)
+    if (log && v->stay != P_NE) n = reckon(v, OP_ADD, T_I64, n, int_operand(v->m, T_I64, (i64{1} << log) - 1));
     n = reckon(v, OP_LSHR, T_I64, n, int_operand(v->m, T_I64, log));
     return v->of_next ? n : reckon(v, OP_ADD, T_I64, n, int_operand(v->m, T_I64, 1));
 }

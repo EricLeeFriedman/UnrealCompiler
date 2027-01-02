@@ -22286,6 +22286,13 @@ static bool report_main_forms(Sema* s, u32 decl) {
     return true;
 }
 
+// Whether class `cls` is a template's, a partial specialization's too, or is inside one.
+static bool in_templated_class(const Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const Decl& c = p->decls.data[cls];
+    return decl_is_dependent(s, cls) || (c.own_scope != 0 && (p->scopes.data[c.own_scope].flags & kScopeTemplated) != 0);
+}
+
 // Declarations clang rejects on how they are written: a parameter named and of type void, a default argument in C, a virtual constructor or member
 // function template, operator new or delete with no parameter, an enum whose underlying type is float or double.
 static void check_declaration_forms(Sema* s, u32 decl) {
@@ -22313,7 +22320,7 @@ static void check_declaration_forms(Sema* s, u32 decl) {
         const DeclSyntax* sx = syntax_or_null(s, decl);
         if (p->scopes.data[d.scope].kind == ScopeKind::Class && ((sx != nullptr && (sx->extra & kSyntaxVirtual)) || member_is_virtual(s, decl, 0))) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::RequiresClauseVirtual);
-        } else if ((d.flags & kDeclFriend) ? d.parent != 0 && p->decls.data[d.parent].kind != DeclKind::FunctionTemplate && ((d.init == 0 && !(sx != nullptr && (sx->extra & kSyntaxDefaulted))) || !((p->decls.data[d.parent].flags & kDeclTemplated) || decl_is_dependent(s, d.parent))) : !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
+        } else if ((d.flags & kDeclFriend) ? d.parent != 0 && p->decls.data[d.parent].kind != DeclKind::FunctionTemplate && ((d.init == 0 && !(sx != nullptr && (sx->extra & kSyntaxDefaulted))) || !in_templated_class(s, d.parent)) : !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::RequiresClauseNotTemplated);
         }
     }

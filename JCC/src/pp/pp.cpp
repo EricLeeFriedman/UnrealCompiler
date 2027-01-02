@@ -882,7 +882,7 @@ int run_own_pragma(Pp* pp, const PpToken* tokens, u32 count, u32 tu_file, u32 lo
                 const auto is = [&](u32 i, const char* text) { return tokens[i].ident == strtab_intern(&pp->session->idents, str_from_cstr(text)).value; };
                 // ("#pragma clang deprecated(NAME)", "final(NAME)" and "optimize on" or "off".)
                 if ((is(1, "deprecated") || is(1, "final")) && (count < 3 || tokens[2].kind != Tok::LParen)) pp_error(pp, tokens[1].loc + loc_add, "expected '(' after '#pragma clang deprecated' or 'final'");
-                if (is(1, "optimize") && (count != 3 || tokens[2].kind != Tok::Identifier || (!is(2, "on") && !is(2, "off")))) pp_error(pp, tokens[1].loc + loc_add, "'#pragma clang optimize' takes \"on\" or \"off\"");
+                if (is(1, "optimize") && (count < 3 || tokens[2].kind != Tok::Identifier || macro_index(pp, tokens[2].ident) == 0) && (count != 3 || tokens[2].kind != Tok::Identifier || (!is(2, "on") && !is(2, "off")))) pp_error(pp, tokens[1].loc + loc_add, "'#pragma clang optimize' takes \"on\" or \"off\"");
             }
             pragma_warnings(pp, tokens, count, loc_add);
             return kPragmaPassUnexpanded;

@@ -250,7 +250,6 @@ bool may_be_defaulted(u32 name) {
 // The class member function `fn` belongs to, also where it is defined outside of it.
 u32 class_around(const Parser* p, u32 fn) { return p->scopes.data[p->decls.data[fn].scope].owner; }
 
-// A constructor that may be written "= default": one of no parameters, or that copies or moves an object of its class. (Of its name: of a specialization, which is not told apart.)
 // "S(volatile S&) = default;", "S(const S&&) = default;" and their assignments: what no copy or move is written from.
 static bool defaulted_source_is_wrong(Sema* s, const Type& ref) {
     if (!s->p->before_cxx20) return false;  // (since then it is deleted)
@@ -258,6 +257,7 @@ static bool defaulted_source_is_wrong(Sema* s, const Type& ref) {
     return (quals & kQualVolatile) != 0 || (ref.kind == TypeKind::RValueRef && (quals & kQualConst) != 0);
 }
 
+// A constructor that may be written "= default": one of no parameters, or that copies or moves an object of its class. (Of its name: of a specialization, which is not told apart.)
 bool constructor_may_be_defaulted(Sema* s, u32 fn, const Type& type) {
     if (type.c != 1) return type.c == 0;
     const QualType given = s->type_lists.data[type.b];

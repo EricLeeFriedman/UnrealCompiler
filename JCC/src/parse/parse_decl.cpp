@@ -1650,8 +1650,8 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
             fail(p, "an enumeration cannot be declared ahead by a qualified name");  // (and read on)
         }
         ds->type_decl = found != 0 ? found : n.decl;
-        // ("enum T::foo;", "enum T::bar {};": nothing is declared in what a parameter names.)
-        if (qualified && at(p, Tok::Semi) && (n.kind == NameKind::Dependent || n.dependent_scope) && !ds->is_friend && !p->lang_c && p->tentative == 0 && qualifier_names_parameter(p, n.name_tok)) {
+        // ("enum T::foo;", "enum T::bar {};": nothing is declared in what a parameter names. The first only from C++20 on.)
+        if (qualified && !p->before_cxx20 && at(p, Tok::Semi) && (n.kind == NameKind::Dependent || n.dependent_scope) && !ds->is_friend && !p->lang_c && p->tentative == 0 && qualifier_names_parameter(p, n.name_tok)) {
             fail(p, "what a template's parameter qualifies cannot be declared");  // (and read on)
         }
         // ("enum ::T {};" where T is a typedef.)
@@ -2872,8 +2872,6 @@ bool parse_namespace(Parser* p) {
         }
         p->decls.data[ns].own_scope = p->scope;
         p->parent = ns;
-        // ("namespace B [[deprecated]] {}": these are written before the name.)
-        if (at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare && !p->lang_c && p->tentative == 0) fail(p, "an attribute list cannot appear here");  // (and read on)
         attributed = skip_attributes(p) || attributed;
         if (!at(p, Tok::ColonColon)) break;
         // "namespace [[x]] A::B" and "inline namespace A::B".
@@ -4190,7 +4188,7 @@ static bool knr_declarations(Parser* p, u32 fn, u32 open) {
         if (!parse_decl_specifiers(p, &ds, DeclCtx::Param)) return false;
         for (;;) {
             Declarator pd = {};
-            if (!parse_declarator(p, &pd, kDeclaratorNamed)) return false;
+            if (!parse_declarator(p, &pd, kDeclaratorNamed | kDeclaratorParam)) return false;
             u32 param = 0;
             for (u32 c = p->decls.data[fn].first_child; c != 0 && param == 0; c = p->decls.data[c].next) {
                 if (p->decls.data[c].kind == DeclKind::Param && p->decls.data[c].name == pd.name) param = c;
@@ -4704,7 +4702,9 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                 // (Before C++26 the message is a string literal.)
                 if (ok && (p->lang_c || !p->cxx26) && p->tentative == 0 && p->node != 0) {
                     const u32 message = p->nodes.data[p->node].next;
-                    if (message != 0 && p->nodes.data[message].kind != NodeKind::String) fail(p, "the message of static_assert is a string literal");  // (and read on)
+                    const NodeKind kind = message != 0 ? p->nodes.data[message].kind : NodeKind::String;
+                    // (C++ takes an object with "data()" and "size()" before C++26 too, with a warning.)
+                    if (kind != NodeKind::String && (p->lang_c || kind == NodeKind::Number || kind == NodeKind::Paren)) fail(p, "the message of static_assert is a string literal");  // (and read on)
                 }
                 // (The condition is the first of the list; the message after it is not kept.)
                 if (ok && p->tentative == 0 && p->node != 0) {

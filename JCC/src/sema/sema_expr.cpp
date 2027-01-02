@@ -47951,6 +47951,41 @@ static void check_decltype_access(Sema* s, u32 decl, u32 tok) {
     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
 }
 
+// "friend void X::f();" of a function that the class may not name: every "f" of X is hidden from it.
+static void check_friend_access(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Function || !(d.flags & kDeclFriend) || (d.flags & (kDeclTemplated | kDeclHidden)) || d.tok < 3 ||
+        d.name == 0 || d.name >= kNameSpecial || !tok_is(s, d.tok - 1, Tok::ColonColon) || d.parent == 0 || decl_is_dependent(s, d.parent)) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr) return;
+    Entity cls = {};
+    if (tok_is(s, d.tok - 2, Tok::Greater) || tok_is(s, d.tok - 2, Tok::GreaterGreater)) {
+        cls = instance_before(s, decl, x->spec_first, d.tok - 1);
+    } else {
+        const u32 named = p->tok_ref.data[d.tok - 2];
+        if (named != 0 && p->decls.data[named].kind == DeclKind::Class && !(p->decls.data[named].flags & (kDeclTemplated | kDeclSpecialization))) cls.decl = named;
+    }
+    if (cls.decl == 0) return;
+    u32 member = 0;
+    u32 member_inst = 0;
+    Why why = Why::None;
+    if (lookup_in_class(s, cls.decl, cls.inst, d.name, &member, &member_inst, &why, 0) != Found::Yes) return;
+    Typer t = {};
+    t.s = s;
+    t.function = d.parent;
+    const AccessContext c = access_context(s, &t);
+    if (!c.whole) return;
+    u32 hidden = 0;
+    for (u32 at = member, steps = 0; at != 0 && steps < 64; at = p->decls.data[at].prev_named, ++steps) {
+        if (p->decls.data[at].scope != p->decls.data[member].scope) continue;
+        const MemberAccess access = declared_access(p->decls.data[at]);
+        if (p->decls.data[at].kind != DeclKind::Function || (access != MemberAccess::Private && access != MemberAccess::Protected) || !member_hidden(s, at, cls, nullptr, c)) return;
+        hidden = at;
+    }
+    if (hidden != 0) sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible, p->decls.data[hidden].tok, Str{});
+}
+
 // A type, a class or an enumeration that is a private or protected member of a class, named in a declaration where the class's
 // members may not be used, "Class::Type x;".
 static void check_types_accessible(Sema* s, u32 decl) {
@@ -56036,6 +56071,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_decltype_alias(s, decl);
     for (u32 decl : checked.decls) check_decltype_of_overloads(s, decl);
     for (u32 decl : checked.decls) check_types_accessible(s, decl);
+    for (u32 decl : checked.decls) check_friend_access(s, decl);
     for (u32 decl : checked.decls) check_template_default_access(s, decl);
     for (u32 decl : checked.decls) check_virtual_destructor_frees(s, decl);
     if (s->options.warnings.words[0] & (kWarnUnusedVariable | kWarnUnusedButSetVariable | kWarnUnusedButSetParameter | kWarnUnusedParameter | kWarnShadow)) {

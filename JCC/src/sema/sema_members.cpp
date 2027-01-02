@@ -1762,7 +1762,27 @@ void check_type_names_template(Sema* s, u32 first, u32 end, u32 scope) {
 // The member `fn` of a class template, one of Sema::virtual_asked, in the class's instance `inst`.
 void check_instance_override(Sema* s, u32 fn, u32 inst) {
     const u32 cls = s->p->decls.data[fn].parent;
-    if (overrides_nothing(s, cls, inst, Entity{fn, inst})) sema_report(s, s->p->decls.data[fn].tok, DiagSeverity::Error, DiagCode::NotVirtual);
+    if (overrides_nothing(s, cls, inst, Entity{fn, inst})) return sema_report(s, s->p->decls.data[fn].tok, DiagSeverity::Error, DiagCode::NotVirtual);
+    // (And one that overrides a "final" function, or returns another number or nothing: of classes, not looked into here.)
+    Temp temp = temp_begin(&s->scratch);
+    Array<Entity> overridden = {};
+    overridden.init(&s->scratch);
+    bool unknown = false;
+    find_overridden(s, cls, inst, Entity{fn, inst}, &overridden, &unknown, 0);
+    DiagCode code = DiagCode::None;
+    for (u32 i = 0; i < overridden.count && !unknown && code == DiagCode::None; ++i) {
+        const Entity base = overridden.data[i];
+        const DeclSyntax* bx = syntax_or_null(s, base.decl);
+        if (bx != nullptr && (bx->extra & kSyntaxFinal)) code = DiagCode::OverridesFinal;
+        const QualType mine = decl_type(s, fn, inst);
+        const QualType theirs = decl_type(s, base.decl, base.inst);
+        if (code != DiagCode::None || s->p->decls.data[fn].name == kNameDestructor || mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) continue;
+        const QualType a = canonical(s, canonical_type(s, mine).a);
+        const QualType b = canonical(s, canonical_type(s, theirs).a);
+        if (a != b && !is_unresolved(s, a) && !is_unresolved(s, b) && canonical_type(s, a).kind == TypeKind::Builtin && canonical_type(s, b).kind == TypeKind::Builtin) code = DiagCode::OverridesOtherReturn;
+    }
+    temp_end(temp);
+    if (code != DiagCode::None) sema_report(s, s->p->decls.data[fn].tok, DiagSeverity::Error, code);
 }
 
 // Whether `type`, as a declaration writes it, is one that cannot be: an array of references, of functions, of void or of arrays with no

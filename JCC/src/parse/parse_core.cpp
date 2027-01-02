@@ -1175,7 +1175,20 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
         bool scoped = false;
         bool known_scope = false;
         PpToken t = p->toks.data[i];
-        if (!(t.kind == Tok::Identifier)) return;
+        if (t.kind == Tok::Comma) {
+            ++i;
+            continue;
+        }
+        // ("__attribute__((&unused))": an item of the list begins with its name.)
+        if (!(t.kind == Tok::Identifier)) {
+            if (t.kind == Tok::Amp || t.kind == Tok::Star || t.kind == Tok::Exclaim || t.kind == Tok::Minus) {
+                const u32 saved = p->pos;
+                p->pos = i;
+                fail(p, "expected an attribute's name");
+                p->pos = saved;
+            }
+            return;
+        }
         Str name = pp_spelling(p->pp, &p->arena, t);
         if (brackets && str_eq(name, str_lit("using"))) return;
         if (i + 2 < last && p->toks.data[i + 1].kind == Tok::ColonColon && p->toks.data[i + 2].kind == Tok::Identifier) {
@@ -1241,6 +1254,22 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
             fail(p, "use of this expression in an 'assume' attribute requires parentheses");
             p->pos = saved;
         }
+        // ("aligned("s")", "aligned(1.5)", "aligned({})": an alignment is a whole number.)
+        if ((scoped ? known_scope : !brackets) && count == 1 && first_argument != 0 && str_eq(name, str_lit("aligned"))) {
+            const PpToken& value = p->toks.data[first_argument];
+            const bool alone = p->toks.data[first_argument + 1].kind == Tok::RParen;
+            bool wrong = value.kind == Tok::LBrace || (alone && value.kind >= Tok::StringLiteral && value.kind <= Tok::Utf32StringLiteral);
+            if (alone && value.kind == Tok::Number) {
+                const Str written = pp_spelling(p->pp, &p->arena, value);
+                for (u32 c = 0; c < written.len; ++c) wrong = wrong || written.data[c] == '.';
+            }
+            if (wrong) {
+                const u32 saved = p->pos;
+                p->pos = first_argument;
+                fail(p, "'aligned' attribute requires integer constant");
+                p->pos = saved;
+            }
+        }
         if (scoped ? known_scope : (!brackets || standard)) {
             for (u32 at = 0; at < sizeof(kAttrArity) / sizeof(kAttrArity[0]); ++at) {
                 const AttrArity& a = kAttrArity[at];
@@ -1261,6 +1290,13 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
                 p->pos = saved;
                 break;
             }
+        }
+        // ("[[omp.directive]]", "[[gnu->noipa]]": after an item's name and arguments comes the next.)
+        if (brackets && i < last && (p->toks.data[i].kind == Tok::Period || p->toks.data[i].kind == Tok::Arrow)) {
+            const u32 saved = p->pos;
+            p->pos = i;
+            fail(p, "expected ','");
+            p->pos = saved;
         }
         // Skip to the next item: past a pack "..." and the comma.
         while (i < last && p->toks.data[i].kind != Tok::Comma) ++i;
@@ -1368,6 +1404,28 @@ bool skip_attributes(Parser* p) {
             if (!skip_balanced(p)) return any;
             if (p->pos >= start + 4 && is_ident(p->toks.data[start + 2]) && p->toks.data[start + 3].kind == Tok::LParen) p->odd_forms.push(start);
             if (p->pos >= start + 4) check_attribute_list(p, start + 2, p->pos - 2, true);
+            // ("[[...]]" has no attribute to expand, and "[[gnu::aligned(alignof(double)]])" closes a bracket that another opened.)
+            if (p->tentative == 0 && p->pos >= start + 4) {
+                Tok open[32] = {};
+                u32 depth = 0;
+                bool crossed = p->toks.data[start + 2].kind == Tok::Ellipsis;
+                for (u32 i = start; i < p->pos && !crossed; ++i) {
+                    const Tok k = p->toks.data[i].kind;
+                    if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) {
+                        if (depth == 32) break;
+                        open[depth++] = k;
+                    } else if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) {
+                        const Tok wanted = k == Tok::RParen ? Tok::LParen : k == Tok::RSquare ? Tok::LSquare : Tok::LBrace;
+                        crossed = depth == 0 || open[--depth] != wanted;
+                    }
+                }
+                if (crossed) {
+                    const u32 saved = p->pos;
+                    p->pos = start;
+                    fail(p, "the brackets of this attribute list do not match, or it names no attribute");
+                    p->pos = saved;
+                }
+            }
             if (p->tentative == 0 && likelihood != 3) {
                 note_likelihood(p, start, p->pos, &likelihood);
                 if (likelihood == 3) {
@@ -1706,7 +1764,7 @@ u32 lookup_local(Parser* p, u32 scope, u32 name) {
     }
     for (u32 steps = 0; decl != 0 && steps < 64; ++steps) {
         const Decl& d = p->decls.data[decl];
-        bool friend_function = (d.flags & kDeclFriend) && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate) &&
+        bool friend_function = (d.flags & kDeclFriend) && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::ClassTemplate) &&
                                p->scopes.data[scope].kind == ScopeKind::Namespace;
         if (!friend_function) return decl;
         decl = d.prev_named;

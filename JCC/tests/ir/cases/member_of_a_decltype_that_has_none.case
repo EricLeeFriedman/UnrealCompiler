@@ -1,0 +1,22 @@
+// "decltype(e)::name" where e's type has no members, void or int, is a substitution failure: the
+// requirement is false, and the template that names it is no candidate.
+struct P { int a; };
+void v(P&);
+int i(P&);
+
+template<class T> concept has_value = requires(T& item) { requires decltype(v(item))::value != 99; };
+template<class T> concept has_type = requires(T& item) { typename decltype(i(item))::type; };
+template<class T> concept sized = requires(T& item) { requires sizeof(typename decltype(v(item))::type) == 1; };
+template<class T> constexpr int count() {
+    if constexpr (has_value<T>) return 1;
+    else if constexpr (has_type<T>) return 2;
+    else if constexpr (sized<T>) return 3;
+    else return 4;
+}
+template<class T> auto g(int) -> decltype(decltype(v(*static_cast<T*>(0)))::value) { return 1; }
+template<class T> int g(...) { return 5; }
+
+int run() {
+    constexpr int n = count<P>();
+    return n + g<P>(0);
+}

@@ -1625,6 +1625,9 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::UnusedResult: return "the result is thrown away, and the function or its type says it must be used";
         case DiagCode::DeprecatedCopy: return "the implicit copy constructor of this class is deprecated: it declares a copy assignment operator or a destructor";
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
+        case DiagCode::TemplateDefaultNotTemplate: return "the default of a template template parameter is a template";
+        case DiagCode::InstantiatesNoTemplate: return "an explicit instantiation of what is not a template";
+        case DiagCode::MemberHeadNotEmpty: return "a member of a specialization with no parameters of its own takes \"template<>\"";
         case DiagCode::IncompleteType: return "sizeof or alignof of a type that has no size";
         case DiagCode::IncompletePointee: return "arithmetic on a pointer to a class that is never defined";
         case DiagCode::IncompleteCast: return "a value of a class that is never defined is made";
@@ -1758,6 +1761,7 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::NoexceptMissing: return "this function is declared again without the \"noexcept\" it was declared with";
         case DiagCode::ReferenceMemberPointer: return "there is no pointer to a member that is a reference";
         case DiagCode::QualifiedFunctionParameter: return "a parameter cannot have a function type with 'const', 'volatile' or a reference qualifier";
+        case DiagCode::TypeidNeedsTypeinfo: return "include <typeinfo> before using typeid";
         case DiagCode::ConstexprForm: return "a function cannot be constexpr as it is written";
         case DiagCode::ConstexprNoLiteral: return "a constexpr variable or function uses a class that no constant expression can make";
         case DiagCode::ConstexprMismatch: return "one declaration of the function says \"constexpr\" and another does not";
@@ -1890,6 +1894,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->insts.push(no_inst);
     s->inst_hash.init(&s->arena, 1 << 12);
     s->targs.init(&s->targ_arena, 1 << 12);
+    s->wide_args.init(&s->arena);
     s->subobject_places.init(&s->arena, 16);
     TArg no_arg = {};
     s->targs.push(no_arg);

@@ -657,6 +657,7 @@ bool number_as(Sema* s, QualType type, Value* v);  // number *v as one of type `
 void note_lambdas_of_object(Sema* s, u32 object, Env env, u32 first, u32 end);
 TArg arg_of_value(Sema* s, const Value& v);
 bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out);
+bool wide_arg(Sema* s, QualType type, const TArg& in, TArg* out);
 bool number_fits(Sema* s, const Value& v, QualType type);
 // Whether another function of the same scope, name and type differs from `decl` only in a "pass_object_size" parameter.
 bool object_size_twin(Sema* s, u32 decl);
@@ -951,10 +952,29 @@ QualType generic_operand_type(Sema* s, const Expr& e);
 // The type of `e` as a value: qualifiers gone, arrays and functions pointers. (sema_expr.cpp)
 QualType lvalue_converted(Sema* s, const Expr& e);
 inline i64 value_signed(Value v) {
-    if (v.width == 64) return static_cast<i64>(v.bits);
+    if (v.width >= 64) return static_cast<i64>(v.bits);
     return static_cast<i64>(static_cast<i32>(static_cast<u32>(v.bits)));
 }
+// The upper half of `v` as a 128-bit integer.
+inline u64 high_half(Value v) {
+    if (v.width == 128) return v.high;
+    return !v.is_unsigned && value_signed(v) < 0 ? ~u64{0} : 0;
+}
+// Whether the numbers of two Values of one type are the same.
+inline bool same_bits(const Value& a, const Value& b) { return a.bits == b.bits && (a.width != 128 && b.width != 128 ? true : high_half(a) == high_half(b)); }
+// The 128-bit integer with those halves, of type `type`: held as any other 64-bit number where `low` and its sign say it all.
+inline Value wide_number(u64 low, u64 high, bool is_unsigned, QualType type) {
+    Value v = {};
+    v.bits = low;
+    v.is_unsigned = is_unsigned;
+    v.type = type;
+    v.width = high == (!is_unsigned && static_cast<i64>(low) < 0 ? ~u64{0} : 0) ? 64 : 128;
+    if (v.width == 128) v.high = high;
+    return v;
+}
 bool builtin_is_integer(Builtin b);
+// Whether `type` is "unsigned __int128" or an enumeration held as one: a number of it that 64 bits say is not negative.
+bool holds_uint128(const Sema* s, QualType type);
 bool builtin_is_signed(Builtin b);
 u32 builtin_size(Builtin b);
 

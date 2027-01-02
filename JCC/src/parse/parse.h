@@ -797,6 +797,8 @@ void parse_visit_node(Parser* p, u32 function, u32 node, BodyAnnotation annotate
 // Calls `annotate` for each expression in the initializer of `decl`, a variable, a member or a parameter, as parse_print_body does for those
 // of a body. Nothing is written.
 void parse_visit_initializer(Parser* p, u32 decl, BodyAnnotation annotate, void* context, BodyBranch branch = nullptr);
+// A constructor's member initializers, which are not among its body's words: nothing is printed.
+void parse_visit_member_initializers(Parser* p, u32 decl, BodyAnnotation annotate, void* context, BodyBranch branch = nullptr);
 
 // "file:line" of a token, for messages.
 void parse_token_place(Parser* p, u32 tok, Str* file, u32* line);

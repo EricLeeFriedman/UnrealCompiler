@@ -421,6 +421,28 @@ static void check_override_without_base(Sema* s, u32 fn, const DeclSyntax& x) {
 }
 
 // Whether a member function of class `cls` is marked "override".
+// Whether class `fn` is a member of may convert a pointer to class `def` to one to a base that others may not: a friend of `def`, as far
+// as one is written there at all, a class written inside it or one derived from it.
+static bool may_reach_bases(Sema* s, u32 fn, u32 def) {
+    const Parser* p = s->p;
+    const u32 own = p->scopes.data[p->decls.data[fn].scope].owner;
+    for (u32 in = own, steps = 0; in != 0 && steps < 64; in = p->decls.data[in].parent, ++steps) {
+        if (in == def) return true;
+    }
+    Type mine = {};
+    Type theirs = {};
+    mine.a = own;
+    theirs.a = def;
+    if (own == 0 || derives_from(s, mine, theirs)) return true;
+    u32 open = p->decls.data[def].tok;
+    while (open < p->toks.count && !tok_is(s, open, Tok::LBrace) && !tok_is(s, open, Tok::Semi)) ++open;
+    const u32 end = tok_is(s, open, Tok::LBrace) ? skip_group(s, open, p->toks.count) : open;
+    for (u32 tok = open; tok < end; ++tok) {
+        if (kw_at(s, tok) == Kw::friend_) return true;
+    }
+    return false;
+}
+
 static bool another_says_override(Sema* s, u32 cls) {
     const Parser* p = s->p;
     for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
@@ -489,13 +511,9 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
                 code = DiagCode::OverridesOtherReturn;
             else if ((mc.a != tc.a || mc.d != tc.d) && mc.d == 0 && tc.d == 0 && !decl_is_dependent(s, mc.a) && !decl_is_dependent(s, tc.a) &&
                 (p->decls.data[mc.a].flags & kDeclDefinition) && !derives_from(s, mc, tc)) code = DiagCode::OverridesOtherReturn;
-            // (And a base that is there once: not "D*" for "A*" of a D with two A.)
-            else if ((mc.a != tc.a || mc.d != tc.d) && mc.d == 0 && tc.d == 0 && (p->decls.data[mc.a].flags & kDeclDefinition) && !decl_is_dependent(s, mc.a) && !decl_is_dependent(s, tc.a)) {
-                u32 copies = 0;
-                bool virtual_seen = false;
-                const bool counted = base_subobjects(s, Entity{tc.a, 0}, Entity{mc.a, 0}, &copies, &virtual_seen);
-                if (counted && copies > 1 && !virtual_seen) code = DiagCode::OverridesOtherReturn;
-            }
+            // (And the other is one base of it, which all may convert to, [class.virtual]/8.)
+            if (code == DiagCode::None && (mc.a != tc.a || mc.d != tc.d) && mc.d == 0 && tc.d == 0 && !decl_is_dependent(s, mc.a) && !decl_is_dependent(s, tc.a) && (p->decls.data[mc.a].flags & kDeclDefinition) &&
+                (base_is_repeated(s, Entity{mc.a, 0}, Entity{tc.a, 0}) || (base_conversion_barred(s, Entity{mc.a, 0}, Entity{tc.a, 0}) && !may_reach_bases(s, fn, mc.a)))) code = DiagCode::OverridesOtherReturn;
         }
     }
     const bool overrides = overridden.count != 0 && !unknown;
@@ -681,9 +699,12 @@ void check_static_member_value(Sema* s, u32 decl, const Specifiers& spec) {
     const QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type c = canonical_type(s, type);
-    // (A floating-point one too, which clang only warns of.)
     const bool number = c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void && c.builtin != Builtin::NullPtr);
-    if (!number || !(qt_quals(canonical(s, type)) & kQualConst)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
+    if (!number || !(qt_quals(canonical(s, type)) & kQualConst)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
+    // (A floating-point one is an error too, unless turned off: C++11 wants "constexpr". Not in a system header, as clang has it.)
+    if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble) && !s->p->before_cxx20 && !(s->options.warnings.words[2] & kThirdStaticFloatInitOff) &&
+        !pp_in_system_header(s->p->pp, s->p->toks.data[d.tok].loc))
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
 }
 
 // ---- types ----
@@ -1633,6 +1654,14 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
     if (d.kind == DeclKind::Function && !p->lang_c && d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate &&
         (d.name == kNameOperatorNew || d.name == kNameOperatorNewArray || d.name == kNameOperatorDelete || d.name == kNameOperatorDeleteArray) && params_written(s, decl) < 2) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
+    }
+    // ("auto operator delete(void*) {}": what these return is written, [basic.stc.dynamic].)
+    if (d.kind == DeclKind::Function && !p->lang_c && (d.name == kNameOperatorNew || d.name == kNameOperatorNewArray || d.name == kNameOperatorDelete || d.name == kNameOperatorDeleteArray) &&
+        has_specifier(s, decl, Kw::auto_)) {
+        // (Not where it is written after the parameters, "auto operator new(size_t) -> void*".)
+        u32 arrow = d.tok;
+        while (arrow < x.decl_end && !tok_is(s, arrow, Tok::Arrow)) ++arrow;
+        if (arrow >= x.decl_end) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
     }
     if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return;
     if (d.kind == DeclKind::Param && !param_checked_alone(s, decl)) return;

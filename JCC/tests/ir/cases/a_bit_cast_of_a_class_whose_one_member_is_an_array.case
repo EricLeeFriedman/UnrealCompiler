@@ -1,0 +1,11 @@
+// __builtin_bit_cast reads the array that is a class's one member.
+struct B { unsigned char c[4]; };
+struct C { int c[1]; };
+struct D { char c[2][2]; };
+
+int run() {
+  int a = 0;
+  if constexpr (__builtin_bit_cast(int, B{{5, 0, 0, 0}}) == 5) a += 100;
+  if constexpr (__builtin_bit_cast(float, C{{1065353216}}) == 1.0f) a += 1000;
+  return a + __builtin_bit_cast(int, D{{{1, 2}, {3, 4}}});
+}

@@ -1297,6 +1297,17 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
             elaborated = true;
             // A function or variable of that name does not stand in the way.
             declares = found == 0 && !qualified && (n.kind == NameKind::Unknown || n.kind == NameKind::Dependent || n.kind == NameKind::Value || n.kind == NameKind::FuncTemplate);
+            // ("class B *b;" where only a friend declares a template B: the name is the template's, which no class can take.)
+            if (declares && !has_args && p->head_count == 0 && p->tentative == 0 && !p->lang_c) {
+                for (u32 at_scope = p->scope; at_scope != 0; at_scope = p->scopes.data[at_scope].parent) {
+                    if (p->scopes.data[at_scope].kind != ScopeKind::Namespace) continue;
+                    const u32* latest = p->names.find((u64{at_scope} << 32) | n.name);
+                    for (u32 one = latest != nullptr ? *latest : 0, steps = 0; one != 0 && steps < 32; one = p->decls.data[one].prev_named, ++steps) {
+                        if (p->decls.data[one].kind == DeclKind::ClassTemplate && (p->decls.data[one].flags & kDeclFriend)) fail(p, "this name is a class template's");  // (and read on)
+                    }
+                    break;
+                }
+            }
             // "struct X* p" as a parameter or inside a class declares X in the namespace or
             // block around it.
             while (scope > 1 && p->scopes.data[scope].kind != ScopeKind::Namespace && p->scopes.data[scope].kind != ScopeKind::Block) {
@@ -1307,6 +1318,12 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         if (!declares && p->tentative == 0 && !p->lang_c && !has_args && (found != 0 ? p->decls.data[found].kind == DeclKind::Class && !(p->decls.data[found].flags & kDeclHidden) && ((p->decls.data[found].flags & kDeclUnion) != 0) != is_union
                                                                                     : n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Enum)) {
             fail(p, "this name was declared as another kind of tag");  // (and read on)
+        }
+        // ("typedef struct { int a; } B; struct B;": a typedef's name is no tag's, [dcl.typedef]/3.)
+        if (!p->lang_c && p->tentative == 0 && !has_args && !qualified && p->head_count == 0 && !ds->is_friend && at(p, Tok::Semi) && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef &&
+            p->decls.data[n.decl].scope == p->scope && p->scopes.data[p->scope].kind == ScopeKind::Namespace) {
+            const u32 aliased = p->decls.data[n.decl].target;
+            if (aliased != 0 && p->decls.data[aliased].name != n.name) fail(p, "this name is a typedef's");  // (and read on; not of "__m128i" and its like, which we declare ourselves)
         }
         // ("template <class T> friend class B;" of a class B that is no template. Not "template <class T> friend struct B f(T);", a function.)
         if (ds->is_friend && !has_args && at(p, Tok::Semi) && p->head_count != 0 && n.template_qualifiers == 0 && found != 0 && p->decls.data[found].kind == DeclKind::Class &&
@@ -1366,6 +1383,8 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
             adopt(p, &c.quals, cls);
         }
         if (ds->is_friend) p->decls.data[cls].flags |= kDeclFriend;
+        // (A template first declared by a friend is not found by its name, [namespace.memdef]/3, as clang has it even for Microsoft.)
+        if (ds->is_friend && c.is_template && found == 0 && !qualified) p->decls.data[p->decls.data[cls].parent].flags |= kDeclFriend;
         claim_set_owner(p, c, cls);
         if (found == 0) ds->type_decl = c.is_template ? p->decls.data[cls].parent : cls;
         if (model_bits != 0) syntax_of(p, cls)->extra |= model_bits;
@@ -2220,6 +2239,8 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 } else if (k == Kw::throw_) {
                     bump(p);
                     if (throws_storage_class(p)) return fail(p, "expected a type");
+                    // ("throw(0)": types are listed.)
+                    if (p->tentative == 0 && at(p, Tok::LParen) && (peek(p).kind == Tok::Number || (peek(p).kind >= Tok::StringLiteral && peek(p).kind <= Tok::Utf32StringLiteral))) return fail(p, "expected a type");
                     if (at(p, Tok::LParen) && !skip_balanced(p)) return fail(p, "expected ')'");
                 } else if (at(p, Tok::Arrow)) {
                     if (d->has_trailing_return) fail(p, "this function has a return type after '->' already");  // (and read on)
@@ -3503,6 +3524,13 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                 ok = semicolon_missing_after(p, body_close);
                 break;
             }
+            // ("struct B struct A {};": a class's name alone, and another class after it. The ";" was forgotten after the name.)
+            if (body_close == 0 && p->tentative == 0 && !p->lang_c && !ds->is_friend && (k == Kw::struct_ || k == Kw::class_ || k == Kw::union_) && p->pos >= 2 &&
+                p->toks.data[p->pos - 1].kind == Tok::Identifier && p->toks.data[p->pos - 1].reserved == 0 &&
+                (kw_of(p->toks.data[p->pos - 2]) == Kw::struct_ || kw_of(p->toks.data[p->pos - 2]) == Kw::class_ || kw_of(p->toks.data[p->pos - 2]) == Kw::union_)) {
+                ok = semicolon_missing_after(p, p->pos - 1);
+                break;
+            }
             // ("class A { } inline F& G();": nor a specifier that a type's name follows, as clang reads it.)
             if (body_close != 0 && p->tentative == 0 && !p->lang_c && k != Kw::friend_ && is_bare_specifier(t) && type_name_follows(p)) {
                 ok = semicolon_missing_after(p, body_close);
@@ -3531,6 +3559,13 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     bump(p);
                     continue;
                 case Kw::mutable_: case Kw::register_: case Kw::thread_local_: case Kw::thread:
+                    // ("__thread register int r;": a register variable is of no thread.)
+                    if (k == Kw::register_ && p->tentative == 0 && !p->lang_c) {
+                        for (u32 at_tok = ds->first_tok; at_tok < p->pos; ++at_tok) {
+                            const Kw word = kw_of(p->toks.data[at_tok]);
+                            if (word == Kw::thread || word == Kw::thread_local_) fail(p, "cannot combine 'register' with a thread's storage");  // (and read on)
+                        }
+                    }
                     friend_storage(p, ds);
                     bump(p);
                     continue;
@@ -4135,6 +4170,21 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                 if (ok && !ds.has_type) ok = fail(p, "expected a template parameter");
                 if (!ok) break;
                 if (ds.is_typedef && p->tentative == 0 && !p->lang_c) fail(p, "a template parameter cannot be declared 'typedef'");  // (and read on)
+                if (p->tentative == 0 && !p->lang_c) {
+                    // (Of its own words: a lambda inside "decltype(...)" may have a static variable.)
+                    u32 depth = 0;
+                    for (u32 at_tok = ds.first_tok; at_tok < p->pos; ++at_tok) {
+                        const Tok kind = p->toks.data[at_tok].kind;
+                        if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++depth;
+                        if (depth != 0 && (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare)) --depth;
+                        if (depth != 0) continue;
+                        const Kw word = kw_of(p->toks.data[at_tok]);
+                        if (word == Kw::thread || word == Kw::thread_local_ || word == Kw::static_ || word == Kw::extern_) {
+                            fail(p, "a template parameter has no storage class");  // (and read on)
+                            break;
+                        }
+                    }
+                }
                 Declarator d = {};
                 ok = parse_declarator(p, &d, 0);
                 if (!ok) break;
@@ -4759,7 +4809,7 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                     while (p->nodes.data[message].kind == NodeKind::Paren && p->nodes.data[message].first != 0) message = p->nodes.data[message].first;
                     const NodeKind kind = p->nodes.data[message].kind;
                     const bool is_string = kind == NodeKind::String && message == written;
-                    const bool no_object = kind == NodeKind::String || kind == NodeKind::Number || kind == NodeKind::Char || kind == NodeKind::Bool || kind == NodeKind::Nullptr;
+                    const bool no_object = kind == NodeKind::InitList || kind == NodeKind::String || kind == NodeKind::Number || kind == NodeKind::Char || kind == NodeKind::Bool || kind == NodeKind::Nullptr;
                     if (!is_string && (p->lang_c || no_object)) fail(p, "the message of static_assert is a string literal");  // (and read on)
                 }
                 // (The condition is the first of the list; the message after it is not kept.)

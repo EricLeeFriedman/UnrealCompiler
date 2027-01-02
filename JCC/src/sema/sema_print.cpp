@@ -453,7 +453,7 @@ static bool put_object_slots(Sema* s, Buf* out, QualType type, const Value* slot
         put(out, "-");
         put_u64(out, 0 - static_cast<u64>(value_signed(v)));
     } else {
-        put_u64(out, v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v)));
+        put_u64(out, v.width >= 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v)));
     }
     return true;
 }
@@ -632,7 +632,7 @@ void put_value(Sema* s, Buf* out, const TArg& arg, u8 brief) {
             Value v = {};
             Why why = Why::None;
             if (!decl_value(s, e, c.d, &v, &why)) continue;
-            u64 bits = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+            u64 bits = v.width >= 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
             if (bits != arg.value) continue;
             // An unscoped enum's enumerators are named in the scope around the enum.
             bool scoped = (p->decls.data[def].flags & kDeclScoped) != 0;

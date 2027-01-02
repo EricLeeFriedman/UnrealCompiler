@@ -39,6 +39,7 @@ struct SwitchLabels {
     bool unknown;       // a "case" whose value is not told, or a range
     bool narrow;        // the condition is of 32 bits or fewer: a value of 64 is cut to them
     bool is_unsigned;   // and of an unsigned type
+    bool wide;          // a value of 128 bits that needs both halves was among them
 };
 
 // Whether the statement at `node`, "int x = 1;", declares a variable that a jump may not go past: one with an initializer, or one of a
@@ -87,7 +88,7 @@ u32 case_call(StatementWalk* w, u32 node, u32 depth) {
 }
 
 // The value of the expression at `value_node`, a "case"'s, as the switch compares it. False where it has none here.
-bool case_value(StatementWalk* w, const SwitchLabels* labels, u32 value_node, u64* out) {
+bool case_value(StatementWalk* w, SwitchLabels* labels, u32 value_node, u64* out) {
     Sema* s = w->s;
     const Parser* p = s->p;
     Value v = {};
@@ -125,6 +126,11 @@ bool case_value(StatementWalk* w, const SwitchLabels* labels, u32 value_node, u6
     if (v.object != 0) return false;
     u64 bits = v.width == 32 ? (v.is_unsigned ? static_cast<u32>(v.bits) : static_cast<u64>(static_cast<i64>(static_cast<i32>(v.bits)))) : v.bits;
     if (labels->narrow && v.width > 32) bits = labels->is_unsigned ? static_cast<u32>(bits) : static_cast<u64>(static_cast<i64>(static_cast<i32>(bits)));
+    // (One of 128 bits that 64 do not say: a number for both halves, to tell it from the others.)
+    if (v.width == 128) {
+        bits = hash_u64(v.bits) ^ v.high;
+        labels->wide = true;
+    }
     *out = bits;
     return true;
 }
@@ -147,12 +153,14 @@ void case_label(StatementWalk* w, SwitchLabels* labels, u32 node) {
         const u32 last = p->nodes.data[n.first].next;
         if (last == 0 || !case_value(w, labels, last, &high) || !known) return;
         // (An empty range names no value.)
-        if (static_cast<i64>(high) < static_cast<i64>(low)) return;
+        if (!labels->wide && static_cast<i64>(high) < static_cast<i64>(low)) return;
     } else if (!known) {
         labels->unknown = true;
         return;
     }
     for (u32 i = 0; i < labels->count; ++i) {
+        // (Such a number for both halves has no order: no range is compared beside one.)
+        if (labels->wide && (low != high || labels->values[i] != labels->highs[i])) continue;
         if (static_cast<i64>(low) <= static_cast<i64>(labels->highs[i]) && static_cast<i64>(high) >= static_cast<i64>(labels->values[i])) {
             // (A single value within a range: the range is the one said to repeat it.)
             const bool range_first = low == high && labels->values[i] != labels->highs[i];
@@ -388,6 +396,7 @@ void switch_statement(StatementWalk* w, const Node& n, u32 depth) {
     own->has_default = false;
     own->default_tok = 0;
     own->unknown = false;
+    own->wide = false;
     own->narrow = false;
     own->is_unsigned = false;
     if (condition != 0 && !w->t->in_template && p->nodes.data[condition].kind != NodeKind::DeclStmt) {

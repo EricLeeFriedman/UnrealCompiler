@@ -1,0 +1,35 @@
+// x = zero takes the operator= or constructor of a pointer in a template as outside.
+template <int N> struct R { static constexpr int v = N; }; template <class T> constexpr int val = 9; template <int N> constexpr int val<R<N>> = N;
+struct A { R<3> operator=(const A&) &; operator int() const; A(const char*); }; struct B { R<2> operator=(const int*); B& operator=(const B&); }; struct C { C(const char*); }; struct D { R<1> operator=(int*); R<2> operator=(const D&); D(long double); }; struct F { R<1> operator=(decltype(nullptr)); };
+struct G { R<1> operator=(C); };
+struct Z { static A a; static B b; static C c; static D d; static F f; static G g; static const int zero = 0; static constexpr long z2 = 0; };
+#define A(n, ...) template <class Q> constexpr int k##n() { if constexpr (requires { __VA_ARGS__; }) return val<decltype((__VA_ARGS__))>; else return 0; } int c_##n() { return k##n<Z>(); }
+#define B(n, ...) int c_##n() { using Q = Z; return val<decltype((__VA_ARGS__))>; }
+A(0, Q::a = Q::zero) A(1, Q::b = Q::zero) A(2, Q::c = Q::zero) A(3, Q::d = Q::zero) A(4, Q::f = Q::zero) A(5, Q::a = 0) A(6, Q::f = Q::z2) A(7, Q::c = Q::z2) A(8, Q::g = Q::zero) A(9, Q::g = 0) A(18, Q::a = {Q::zero}) A(19, Q::b = {Q::zero})
+B(10, Q::a = Q::zero) B(11, Q::b = Q::zero) B(12, Q::c = Q::zero) B(13, Q::d = Q::zero) B(14, Q::f = Q::zero) B(15, Q::a = 0) B(16, Q::f = Q::z2) B(17, Q::c = Q::z2) B(28, Q::a = {Q::zero}) B(29, Q::b = {Q::zero})
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_28());
+    h = h * 31 + static_cast<unsigned>(c_29());
+    return static_cast<int>(h & 0x7fffffff);
+}

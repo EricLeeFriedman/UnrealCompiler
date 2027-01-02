@@ -1,0 +1,27 @@
+// Placement arguments of "new" that are lists in braces or null pointer constants by their value
+typedef decltype(sizeof 0) size_t; namespace std { template <class T> class initializer_list { const T* b; size_t n; public: constexpr size_t size() const { return n; } const T* begin() const { return b; } }; }
+struct P { int a, b; }; static const int zero = 0;
+struct F1 { int v; static void* operator new(size_t, const void* const& p, ...) { static long long m[4]; m[0] = p == nullptr; return m; } F1() {} };
+struct F2 { int v; static void* operator new(size_t, std::initializer_list<int> l) { static long long m[4]; *(int*)m = (int)l.size() + l.begin()[0]; return m; } F2() {} };
+struct F3 { int v; static void* operator new(size_t, const P& p, int k) { static long long m[4]; *(int*)m = p.a * 10 + p.b + k; return m; }  F3() {} };
+struct F4 { int v; static void* operator new(size_t, int x) { static long long m[4]; *(int*)m = x + 1; return m; } static void* operator new(size_t, const char*) { return nullptr; } F4() {} };
+static long long gm[4]; struct Ar { long long* m; int k; }; void* operator new(size_t, const Ar& a) { *(int*)a.m = a.k; return a.m; }
+int c_0() { return (new (zero) F1)->v; } int c_1() { return (new ({4, 5, 6}) F2)->v; } int c_2() { return (new ({1, 2}, 3) F3)->v; } int c_3() { return (new ({7}) F4)->v; } int c_4() { return (new ({}, 2) F3)->v; }
+struct F5 { int v; F5() {} }; int c_5() { return (new ({gm, 9}) F5)->v; } int c_6() { return *new (Ar{gm, 8}) int; }
+template <class T> int tt(T x) { return (new ({x, 2}, x) F3)->v + (new ({x}) F4)->v; } int c_7() { return tt(5); }
+template <class T> constexpr bool can = requires(T x) { new ({x, 1, 2}) F4; }; template <class T> constexpr bool can2 = requires(T x) { new ({x}) F4; };
+int c_8() { return can<int> * 2 + can2<int>; } int c_9() { return can2<double>; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    return static_cast<int>(h & 0x7fffffff);
+}

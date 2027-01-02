@@ -98,7 +98,7 @@ bool declared_may_throw(Sema* s, u32 fn) {
     u32 after = tok < sx->decl_end ? skip_group(s, tok, sx->decl_end) : 0;
     for (u32 t = after; t != 0 && t + 3 < sx->decl_end; ++t) {
         if (kw_at(s, t) == Kw::noexcept_) return tok_is(s, t + 1, Tok::LParen) && kw_at(s, t + 2) == Kw::false_ && tok_is(s, t + 3, Tok::RParen);
-        if (kw_at(s, t) == Kw::throw_ && tok_is(s, t + 1, Tok::LParen)) return tok_is(s, t + 2, Tok::Ellipsis);
+        if (kw_at(s, t) == Kw::throw_ && tok_is(s, t + 1, Tok::LParen)) return !tok_is(s, t + 2, Tok::RParen);  // ("throw(...)", or a list of types.)
     }
     return false;
 }
@@ -1692,7 +1692,7 @@ static Answer constexpr_end(Sema* s, Entity cls, u32 depth) {
 }
 
 // Whether class `cls` declares a constructor that is written constexpr and is no copy or move.
-static Answer constexpr_constructor(Sema* s, Entity cls) {
+static Answer constexpr_constructor(Sema* s, Entity cls, u32 depth = 0) {
     const Parser* p = s->p;
     u32 def = 0;
     u32 env = 0;
@@ -1721,6 +1721,14 @@ static Answer constexpr_constructor(Sema* s, Entity cls) {
         const Type first = canonical_type(s, s->type_lists.data[ft.b]);
         const Type target = first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef ? canonical_type(s, first.a) : Type{};
         if (target.kind != TypeKind::Record || target.a != cls.decl || target.d != cls.inst) return Answer::Yes;
+    }
+    // (One it inherits, "using B::B;", is constexpr where the base's is.)
+    const BaseSpec* bases = nullptr;
+    u32 base_count = 0;
+    if (class_inherits_constructors(s, def) && class_bases(s, def, env, &bases, &base_count, &why)) {
+        for (u32 i = 0; i < base_count; ++i) {
+            if (bases[i].decl != 0 && depth < kClassDepth && constexpr_constructor(s, Entity{bases[i].decl, bases[i].inst}, depth + 1) == Answer::Yes) return Answer::Yes;
+        }
     }
     return Answer::No;
 }
@@ -4494,8 +4502,8 @@ static bool default_hidden(Sema* s, Entity cls, u32 user, bool as_base) {
     return hidden && (user == 0 || !class_may_use(s, cls, user));
 }
 
-// Whether class `cls` has two default constructors that their constraints alone tell apart, "K() requires A<T> = default; K() requires
-// B<T> = default;", neither of them the stricter: nothing makes one from no arguments.
+// Whether class `cls` has two constructors that take nothing, neither the better: two that their constraints alone tell apart,
+// "K() requires A<T> = default; K() requires B<T> = default;", or "K(int = 0); K(const char* = 0);". Nothing makes one from no arguments.
 static bool default_ambiguous(Sema* s, Entity cls) {
     const Parser* p = s->p;
     u32 def = 0;
@@ -4503,6 +4511,7 @@ static bool default_ambiguous(Sema* s, Entity cls) {
     Why why = Why::None;
     if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
     u32 constrained = 0;
+    u32 plain = 0;
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& member = p->decls.data[c];
         if (member.kind != DeclKind::Function || member.name != kNameConstructor || (member.flags & kDeclFriend)) continue;
@@ -4511,9 +4520,9 @@ static bool default_ambiguous(Sema* s, Entity cls) {
             const Decl& taken = p->decls.data[param];
             takes = taken.kind == DeclKind::Param && taken.init == 0 && !(taken.flags & kDeclPack);
         }
-        if (!takes && has_trailing_requires(s, c)) ++constrained;
+        if (!takes) ++(has_trailing_requires(s, c) ? constrained : plain);
     }
-    if (constrained < 2) return false;
+    if (constrained < 2 && plain < 2) return false;
     const OverloadResult r = constructors_for(s, type_record(s, cls.decl, cls.inst), nullptr, 0, false, false, true);
     return r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous;
 }
@@ -9870,7 +9879,8 @@ static int empty_list_member_inits(Sema* s, QualType member, u32 depth) {
     // (A class with "explicit S() = default;" declares a constructor, though plain_aggregate, which
     // asks for a user-provided one, takes it.)
     OverloadResult r = resolve_constructor(s, canonical(s, member) & ~kQualMask, nullptr, 0, false, false);
-    if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && constructor_is_explicit(s, r.decl, r.inst) == 1) return 0;
+    if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && default_constructor_is_explicit(s, member, r.decl, r.inst) == 1)
+        return 0;
     if (!plain_aggregate(s, member)) {
         if (r.kind == Overload::Chosen) return 1;
         // (Two that are as good, "S(); S(int = 0);".)

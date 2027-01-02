@@ -1,0 +1,25 @@
+// A() = a by a template operator=(U) && beside the copy assignment the class is given, which is no template.
+template <int N> struct R { static constexpr int v = N; }; template <class T> constexpr int val = 9; template <int N> constexpr int val<R<N>> = N;
+struct A { R<1> operator=(auto) &&; }; struct B { template <class U> R<1> operator=(U) &; }; struct C { template <class U> R<1> operator=(U) const; }; struct D { template <class U> R<1> operator=(U&&) &&; }; struct E { template <class U> R<1> operator=(const U&) &&; }; struct F { template <class U> R<1> operator=(U&&); }; struct G { template <class U> R<1> operator=(U) &&; G& operator=(const G&); G& operator=(G&&); };
+struct Z { template <class T> static T&& obj(); template <class T> static T& ref(); template <class T> static const T& c(); };
+#define A(n, T) template <class Q> constexpr int k##n() { return val<decltype(Q::template obj<T>() = Q::template ref<T>())> * 10000 + val<decltype(Q::template obj<T>() = Q::template obj<T>())> * 1000 + val<decltype(Q::template ref<T>() = Q::template ref<T>())> * 100 + val<decltype(Q::template ref<T>() = Q::template obj<T>())> * 10 + val<decltype(Q::template obj<T>() = Q::template c<T>())>; } int c_##n() { return k##n<Z>(); }
+#define B(n, T) int c_1##n() { using Q = Z; return val<decltype(Q::template obj<T>() = Q::template ref<T>())> * 10000 + val<decltype(Q::template obj<T>() = Q::template obj<T>())> * 1000 + val<decltype(Q::template ref<T>() = Q::template ref<T>())> * 100 + val<decltype(Q::template ref<T>() = Q::template obj<T>())> * 10 + val<decltype(Q::template obj<T>() = Q::template c<T>())>; }
+A(1, A) A(2, B) A(3, C) A(4, D) A(5, E) A(6, F) A(7, G) B(1, A) B(2, B) B(3, C) B(4, D) B(5, E) B(6, F) B(7, G)
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    return static_cast<int>(h & 0x7fffffff);
+}

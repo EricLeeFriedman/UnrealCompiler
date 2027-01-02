@@ -1,0 +1,54 @@
+// A pack of values that is given none still has a type, "T&" or "T*", and where the argument allows none the template is not called.
+template <class T, T&... N>
+int ref(T*) {
+    return 1;
+}
+template <class T>
+int ref(...) {
+    return 2;
+}
+template <class T, T*... N>
+int pointer(T&&) {
+    return 1;
+}
+template <class T>
+int pointer(const T&, ...) {
+    return 2;
+}
+template <class T, T (*... F)()>
+int function(int) {
+    return 1;
+}
+template <class T>
+int function(long) {
+    return 2;
+}
+template <class T, T (&... A)[2]>
+int array(int) {
+    return 1;
+}
+template <class T>
+int array(long) {
+    return 2;
+}
+template <class... T, T*... N>
+int each(int) {
+    return 1;
+}
+template <class... T>
+int each(long) {
+    return 2;
+}
+
+int run() {
+    int x = 0;
+    int result = ref<int>(&x);
+    result = result * 3 + ref<void>(nullptr);
+    result = result * 3 + pointer(x);
+    result = result * 3 + pointer(3);
+    result = result * 3 + function<int>(1);
+    result = result * 3 + function<int[2]>(1);
+    result = result * 3 + array<int>(1);
+    result = result * 3 + array<void>(1);
+    return result * 3 + each<int, char>(1);
+}

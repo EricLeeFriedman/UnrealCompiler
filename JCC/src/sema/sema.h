@@ -210,6 +210,8 @@ struct TArg {
     QualType type;
     u64 value;
 };
+// Whether the argument is the address of a function, a variable, a part of one or a data member: a pointer's value.
+inline bool address_arg(const TArg& in) { return in.reserved == kArgFunction || in.reserved == kArgMember || in.reserved == kArgVariable || in.reserved == kArgSubobject; }
 UC_ASSERT_PLAIN_DATA(TArg);
 
 const u16 kArgAutoType = 8;  // TArg::reserved2 of a number given to a parameter declared "auto": `type` is its type, and part of it
@@ -863,6 +865,9 @@ enum class DiagCode : u16 {
     FloatingTemplateParameter,
     TemplateParameterIncomplete,
     ConstructorNamed,
+    InheritFromIndirectBase,
+    PointerDeducedFromNothing,
+    BindingInOwnInitializer,
     InterfaceBase,
     TemplateKindRedeclared,
     TemplateArgumentsNeeded,
@@ -924,7 +929,7 @@ enum class DiagCode : u16 {
     MemberNamedAsItsClass,
     NamespaceAsValue,
     TypedefAsTag,
-    NoreturnNotFunction,
+    NoreturnNotFunction, StorageClassNotHere, ParameterNotDeclared,
     NoreturnNotFirst,
     FallthroughOutsideSwitch,
     FallthroughOnDeclaration,
@@ -1022,6 +1027,7 @@ enum class DiagCode : u16 {
     AttributeNeedsExternalName,
     AttributeIndexOutOfBounds,
     AttributeArgumentCount,
+    FloatTooLarge, FloatTooSmall, FloatNeverEqual, FloatAlwaysUnequal, FreeNotHeap, BitCompareFalse, BitCompareTrue, BitOrAlwaysTrue, OverlapTrue, OverlapFalse,
     ExtraNamespaceQualification,
     MissingDesignatedInitializer,
     PropertyWithoutAccessor,
@@ -1047,6 +1053,8 @@ enum class DiagCode : u16 {
     ComparisonNotFriend, // a defaulted comparison that is no member and no friend
     FriendDefaultArgument,
     PlaceholderConstraint,  // "std::integral auto x = 1.5;"
+    SizeofNotPack,          // "sizeof...(T)" of a name that is no pack
+    VoidForEllipsis,        // "printf(f())" of a function that returns none
     Count,
 };
 struct SemaDiag {
@@ -1268,6 +1276,7 @@ struct Sema {
     u32 typing_variables;         // initializers of constants of instances being typed, one inside another
     u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
     u32 warnings_only;  // the walk for the warnings of an instance, whose errors the reading of its body has said
+    u32 errors_only;    // the reading of a header template's body with the caller's types, whose warnings are not the project's to fix
     // The static data members also declared outside their class (scope and name), gathered when first asked for.
     HashMap<u64, u32> members_outside;
     bool members_outside_gathered;
@@ -1429,6 +1438,7 @@ struct Sema {
     QualType end_let;            // the class class_constructible_from asks about without how an object of it is ended; 0 for none
     u32 copied_depth;             // while it is being answered (a constructor that takes the class by value) has no answer
     bool direct_list;            // the list that constructors_in is given next is "T{x}" or "T t{x}", and no "T t = {x}": explicit conversion functions count
+    bool lists_refused;          // no constructor from a std::initializer_list takes the list that constructors_in is given next, as is told already
     bool makers_judged;           // whether a constructor or a conversion function makes an object for a "T&&" is being told: not told again within
     u32 copied_cut;               // how many had none: a conversion judged by one is not kept
     u32 taken_depth;                    // how many taken_without_throwing ask one another: two classes made of each other never end

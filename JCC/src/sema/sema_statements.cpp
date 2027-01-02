@@ -3893,10 +3893,104 @@ static void check_pointer_comparisons(BugWalk* w, const Node& n) {
     }
 }
 
+// A comparison with a number written: "x < 3", "3 > x" turned around, and "(x & 8) == 4" with its mask.
+struct ComparedNumber {
+    u32 variable;  // the declaration "x" names
+    Tok op;
+    i64 number;
+};
+
+static bool compared_number(BugWalk* w, u32 node, ComparedNumber* out) {
+    const Parser* p = w->s->p;
+    node = unparenthesized(p, node);
+    if (node == 0 || p->nodes.data[node].kind != NodeKind::Binary) return false;
+    const Node& n = p->nodes.data[node];
+    Tok op = p->toks.data[n.tok].kind;
+    if (op != Tok::EqualEqual && op != Tok::ExclaimEqual && op != Tok::Less && op != Tok::LessEqual && op != Tok::Greater && op != Tok::GreaterEqual) return false;
+    u32 named = unparenthesized(p, n.first);
+    u32 number = unparenthesized(p, n.last);
+    if (named != 0 && p->nodes.data[named].kind == NodeKind::Number) {
+        const u32 swap = named;
+        named = number;
+        number = swap;
+        op = op == Tok::Less ? Tok::Greater : op == Tok::Greater ? Tok::Less : op == Tok::LessEqual ? Tok::GreaterEqual : op == Tok::GreaterEqual ? Tok::LessEqual : op;
+    }
+    u64 value = 0;
+    if (named == 0 || number == 0 || p->nodes.data[named].kind != NodeKind::Name || p->nodes.data[number].kind != NodeKind::Number || !written_here(p, p->nodes.data[number].tok) ||
+        !integer_literal(w, number, &value) || value > 0x7FFFFFFF) return false;
+    *out = ComparedNumber{p->nodes.data[named].ref, op, static_cast<i64>(value)};
+    return out->variable != 0;
+}
+
+static bool comparison_holds(const ComparedNumber& c, i64 value) {
+    switch (c.op) {
+        case Tok::EqualEqual: return value == c.number;
+        case Tok::ExclaimEqual: return value != c.number;
+        case Tok::Less: return value < c.number;
+        case Tok::LessEqual: return value <= c.number;
+        case Tok::Greater: return value > c.number;
+        default: return value >= c.number;
+    }
+}
+
+// "x != 2 || x != 3" and "x < 2 && x > 3" (-Wtautological-overlap-compare), and "(x & 8) == 4" (-Wtautological-bitwise-compare).
+static void check_tautological_numbers(BugWalk* w, const Node& n) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    const u64 asked = s->options.warnings.words[2] & (kThirdBitwiseCompare | kThirdOverlapCompare);
+    if (asked == 0 || !written_here(p, n.tok)) return;
+    const Tok op = p->toks.data[n.tok].kind;
+    if ((asked & kThirdBitwiseCompare) && (op == Tok::EqualEqual || op == Tok::ExclaimEqual)) {
+        u32 masked = unparenthesized(p, n.first);
+        u32 number = unparenthesized(p, n.last);
+        if (masked != 0 && p->nodes.data[masked].kind == NodeKind::Number) {
+            const u32 swap = masked;
+            masked = number;
+            number = swap;
+        }
+        if (masked == 0 || number == 0 || p->nodes.data[masked].kind != NodeKind::Binary || p->nodes.data[number].kind != NodeKind::Number) return;
+        const Node& inner = p->nodes.data[masked];
+        const Tok mask_op = p->toks.data[inner.tok].kind;
+        if (mask_op != Tok::Amp && mask_op != Tok::Pipe) return;
+        u32 mask_node = unparenthesized(p, inner.first);
+        if (mask_node == 0 || p->nodes.data[mask_node].kind != NodeKind::Number) mask_node = unparenthesized(p, inner.last);
+        u64 mask = 0;
+        u64 value = 0;
+        if (mask_node == 0 || p->nodes.data[mask_node].kind != NodeKind::Number || !written_here(p, p->nodes.data[mask_node].tok) || !written_here(p, p->nodes.data[number].tok) ||
+            !integer_literal(w, mask_node, &mask) || !integer_literal(w, number, &value)) return;
+        if (mask_op == Tok::Amp ? (value & mask) == value : (value | mask) == value) return;
+        sema_report(s, n.tok, DiagSeverity::Warning, op == Tok::EqualEqual ? DiagCode::BitCompareFalse : DiagCode::BitCompareTrue);
+        return;
+    }
+    if (!(asked & kThirdOverlapCompare) || (op != Tok::AmpAmp && op != Tok::PipePipe)) return;
+    ComparedNumber a = {};
+    ComparedNumber b = {};
+    if (!compared_number(w, n.first, &a) || !compared_number(w, n.last, &b) || a.variable != b.variable || a.variable >= p->decls.count) return;
+    const QualType held = expr_decl_type(s, a.variable, w->t->body_inst);
+    if (held == 0 || is_unresolved(s, held)) return;
+    const Type type = canonical_type(s, held);
+    if (type.kind != TypeKind::Builtin || !builtin_is_integer(type.builtin) || type.builtin == Builtin::Bool) return;
+    const bool negative = type.builtin == Builtin::Int || type.builtin == Builtin::Short || type.builtin == Builtin::Long || type.builtin == Builtin::LongLong || type.builtin == Builtin::SChar || type.builtin == Builtin::Char;
+    // (Each comparison changes only at its number, so the values at and beside the two are all there are to try.)
+    const i64 tried[] = {a.number - 1, a.number, a.number + 1, b.number - 1, b.number, b.number + 1, negative ? -0x80000000ll : 0, 0x80000000ll};
+    bool some = false, all = true, first_varies[2] = {}, second_varies[2] = {};
+    for (const i64 value : tried) {
+        if (!negative && value < 0) continue;
+        const bool one = comparison_holds(a, value), two = comparison_holds(b, value);
+        first_varies[one] = second_varies[two] = true;
+        const bool both = op == Tok::AmpAmp ? one && two : one || two;
+        some |= both;
+        all &= both;
+    }
+    // (One that says the same of every value is another warning's.)
+    if (!first_varies[0] || !first_varies[1] || !second_varies[0] || !second_varies[1] || (some && !all)) return;
+    sema_report(s, n.tok, DiagSeverity::Warning, all ? DiagCode::OverlapTrue : DiagCode::OverlapFalse);
+}
+
 static void check_float_equal(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if (!(s->options.warnings.words[2] & kThirdFloatEqual) || n.first == 0 || n.last == 0 || !own_code(p, n.tok)) return;
+    if (!(s->options.warnings.words[2] & (kThirdFloatEqual | kThirdLiteralRange)) || n.first == 0 || n.last == 0 || !own_code(p, n.tok)) return;
     const Tok op = p->toks.data[n.tok].kind;
     if (op != Tok::EqualEqual && op != Tok::ExclaimEqual) return;
     const u32 sides[2] = {unparenthesized(p, n.first), unparenthesized(p, n.last)};
@@ -3918,7 +4012,10 @@ static void check_float_equal(BugWalk* w, const Node& n) {
             const Type other = canonical_type(s, body_expr(w->t, sides[side == &a ? 1 : 0]).type);
             const bool never = !single && other.kind == TypeKind::Builtin && other.builtin == Builtin::Float && !exact_floating(text, true);
             s->scratch.pos = mark;
-            if (never) return;
+            if (never) {
+                if (s->options.warnings.words[2] & kThirdLiteralRange) sema_report(s, n.tok, DiagSeverity::Warning, op == Tok::EqualEqual ? DiagCode::FloatNeverEqual : DiagCode::FloatAlwaysUnequal);
+                return;
+            }
             if (exact) return;
             break;  // (clang looks at the literal on one side only)
         }
@@ -3928,7 +4025,7 @@ static void check_float_equal(BugWalk* w, const Node& n) {
             if (name.len > 10 && memcmp(name.data, "__builtin_", 10) == 0) return;
         }
     }
-    sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::FloatEqual);
+    if (s->options.warnings.words[2] & kThirdFloatEqual) sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::FloatEqual);
 }
 
 // A value put in the type `to`, of the numbers that lose something on the way.
@@ -5246,7 +5343,7 @@ void check_negative_shift(BugWalk* w, const Node& n) {
 void check_library_call(BugWalk* w, u32 node) {
     Sema* s = w->s;
     const Parser* p = s->p;
-    if (!(s->options.warnings.words[1] & (kMoreTransposedMemset | kMoreAbsoluteValue))) return;
+    if (!(s->options.warnings.words[1] & (kMoreTransposedMemset | kMoreAbsoluteValue)) && !(s->options.warnings.words[2] & kThirdFreeNonheap)) return;
     const Node& n = p->nodes.data[node];
     if (n.first == 0 || !own_code(p, p->nodes.data[n.first].tok)) return;
     const Node& callee = p->nodes.data[n.first];
@@ -5254,6 +5351,26 @@ void check_library_call(BugWalk* w, u32 node) {
     const Str name = ident_text(s, p->toks.data[callee.tok].ident);
     const u32 first = callee.next;
     if (first == 0) return;
+    if (str_eq(name, str_lit("free"))) {
+        if (!(s->options.warnings.words[2] & kThirdFreeNonheap) || p->nodes.data[first].next != 0) return;
+        u32 given = unparenthesized(p, first);
+        const bool address = given != 0 && p->nodes.data[given].kind == NodeKind::Unary && tok_is(s, p->nodes.data[given].tok, Tok::Amp);
+        if (address) given = unparenthesized(p, p->nodes.data[given].first);
+        if (given == 0 || p->nodes.data[given].kind != NodeKind::Name) return;
+        const u32 variable = p->nodes.data[given].ref;
+        if (variable == 0 || variable >= p->decls.count || (p->decls.data[variable].kind != DeclKind::Var && p->decls.data[variable].kind != DeclKind::Param)) return;
+        const QualType held = expr_decl_type(s, variable, w->t->body_inst);
+        if (held == 0 || is_unresolved(s, held)) return;
+        const TypeKind kind = canonical_type(s, held).kind;
+        // ("&r" of a reference may be on the heap, and an array parameter is a pointer.)
+        if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return;
+        if (!address && (kind != TypeKind::Array || p->decls.data[variable].kind == DeclKind::Param)) return;
+        u32 decl = 0;
+        u32 inst = 0;
+        if (!body_callee(w->t, node, &decl, &inst) || decl == 0 || decl >= p->decls.count || !(p->decls.data[decl].reserved & kDeclCLinkage)) return;
+        sema_report(s, p->nodes.data[first].tok, DiagSeverity::Warning, DiagCode::FreeNotHeap);
+        return;
+    }
     if (str_eq(name, str_lit("memset"))) {
         const u32 second = p->nodes.data[first].next;
         const u32 third = second != 0 ? p->nodes.data[second].next : 0;
@@ -5703,6 +5820,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
         case NodeKind::Binary:
             check_operator_arguments(w, node);
             check_bitwise_of_truths(w, n); check_constant_beside_float(w, node); check_int_beside_float(w, n); check_sign_of_operands(w, n, node); check_float_equal(w, n); check_pointer_comparisons(w, n); check_arithmetic(w, n); check_operators(w, n); check_moved_operand(w, node);
+            check_tautological_numbers(w, n);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n);
             check_binary_types(w, node);
             check_zero_operands(w, node);
@@ -6205,6 +6323,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
             check_sign_of_operands(w, n, node);
             check_float_equal(w, n);
             check_pointer_comparisons(w, n);
+            check_tautological_numbers(w, n);
             if (static_cast<Tok>(n.op) != Tok::Plus) check_arithmetic(w, n);
             else if ((w->s->options.warnings.words[1] & kMoreIntegerOverflow) && written_here(p, n.tok)) check_constant_overflow(w, n, Tok::Plus);
             check_unsequenced(w, n); check_xor_as_power(w, n); check_negative_shift(w, n); check_null_dereference(w, n.first); check_null_dereference(w, n.last); break;

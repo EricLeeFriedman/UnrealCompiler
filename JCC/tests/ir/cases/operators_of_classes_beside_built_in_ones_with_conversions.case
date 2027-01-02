@@ -1,0 +1,50 @@
+// Operator functions beside built-in operators that conversion functions reach: deleted ones, null constants, rvalues.
+enum E : short { e0, e1 }; enum class C { c0 }; template <class T, class U> inline constexpr bool same = false; template <class T> inline constexpr bool same<T, T> = true; template <class T> concept Int = same<T, int>; template <class T> concept Small = sizeof(T) <= 4;
+struct Base2 {}; struct A2 { operator E(); }; struct B2 { operator bool(); operator double() const; B2(double); };
+struct R2; struct R3; struct R4; R3& operator*(B2&& p0, bool p1) = delete; 
+struct B5; struct A5 { operator E(); }; struct B5 { B5(double); }; R3& operator*(B5&& p0, bool p1); R3& operator/(B5, int); R3& operator+(B5, A5); R3& operator-(B5, double);
+struct B11; struct A11 { operator int&(); }; struct B11 { operator const A11&() const; operator int&(); }; template <class U> R3& operator>>(const U& p0, A11 p1) = delete; template <class U> R3& operator<<(const U& p0, A11 p1);
+struct B12; struct A12 { template <class T> R4& operator/(T& p0) const; operator int&() const; operator E() const; }; struct B12 : A12 { operator const char*(); }; R3& operator/(const A12&&, const char&);
+struct A13 { R2& operator,(decltype(nullptr)) const; R2& operator+=(const int*) const; operator const char*() const; }; struct A14 { R2& operator^(const int*) const; operator int() const; }; template <class T> R3& operator+=(const A13&&, T);
+struct A15 { template <class U> R4& operator<(U) const; operator const char*() const; }; int operator<=>(const A15&&, Small auto); struct A16 { template <class U> R4& operator+(U) const; }; R3& operator+(const A16&&, Small auto); struct A17 { template <class U> R4& operator+(U) const &; }; R3& operator+(const A17&&, Small auto); struct A18 { template <class U> R4& operator+(U) &&; }; R3& operator+(const A18&&, Small auto);
+struct Z { static const int ci; static A2 a2; static B2 b2; static A5 a5; static int i; static A11 a11; static B11 b11; static A12 a12; static B12 b12; static const int zero = 0; static A13 a13; static A14 a14; static const bool b; template <class T> static T obj(); };
+template <class T> struct V { static constexpr int v = 1; }; template <> struct V<int> { static constexpr int v = 9; }; template <> struct V<bool> { static constexpr int v = 8; };template <> struct V<R2&> { static constexpr int v = 2; }; template <> struct V<R3&> { static constexpr int v = 3; }; template <> struct V<R4&> { static constexpr int v = 4; };
+#define A(n, ...) template <class Q> constexpr int k##n() { if constexpr (requires { __VA_ARGS__; }) return V<decltype((__VA_ARGS__))>::v; else return 0; } int c_##n() { return k##n<Z>(); }
+A(0, Q::ci * Q::a2) A(1, 0 * Q::b2) A(2, Q::ci * Q::a5) A(3, Q::i / Q::a5) A(4, Q::i + Q::a5) A(5, Q::i - Q::a5)
+A(10, Q::i >> Q::template obj<B11>()) A(11, Q::i << Q::template obj<B11>()) A(12, Q::i << Q::a11) A(13, Q::i >> Q::b11)
+A(20, Q::template obj<B12>() / Q::template obj<A12>()) A(21, Q::template obj<A12>() / Q::b12) A(22, Q::template obj<A12>() / Q::template obj<B12>()) A(23, Q::a12 / Q::a12)
+A(30, (Q::a13, Q::zero)) A(31, Q::a13 += Q::zero) A(32, Q::a14 ^ Q::zero) A(33, Q::a14 ^ 0) A(34, (Q::a13, 0)) A(35, Q::a13 += {Q::zero}) A(36, Q::a13 += {0}) A(37, Q::template obj<A13>() += Q::zero)
+A(40, Q::template obj<A15>() < Q::b) A(41, Q::template obj<A16>() + Q::b) A(42, Q::template obj<A17>() + Q::b) A(43, Q::template obj<A18>() + Q::b) A(44, Q::template obj<const A18>() + Q::b) A(45, Q::template obj<const A16>() + Q::b) A(46, Q::template obj<A15>() > Q::b)
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_30());
+    h = h * 31 + static_cast<unsigned>(c_31());
+    h = h * 31 + static_cast<unsigned>(c_32());
+    h = h * 31 + static_cast<unsigned>(c_33());
+    h = h * 31 + static_cast<unsigned>(c_34());
+    h = h * 31 + static_cast<unsigned>(c_35());
+    h = h * 31 + static_cast<unsigned>(c_36());
+    h = h * 31 + static_cast<unsigned>(c_37());
+    h = h * 31 + static_cast<unsigned>(c_40());
+    h = h * 31 + static_cast<unsigned>(c_41());
+    h = h * 31 + static_cast<unsigned>(c_42());
+    h = h * 31 + static_cast<unsigned>(c_43());
+    h = h * 31 + static_cast<unsigned>(c_44());
+    h = h * 31 + static_cast<unsigned>(c_45());
+    h = h * 31 + static_cast<unsigned>(c_46());
+    return static_cast<int>(h & 0x7fffffff);
+}

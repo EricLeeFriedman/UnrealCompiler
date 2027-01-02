@@ -1,0 +1,19 @@
+// "T(x)", "T({x})" and "T{x}" beside a constructor template that takes anything
+typedef decltype(sizeof 0) size_t; inline void* operator new(size_t, void* p) noexcept { return p; }
+struct F5 { int n = 0; template <class T> explicit F5(T&&) noexcept : n(4) {} F5() : n(1) {} F5(const F5& o) : n(9) {} };
+struct F6 { int n = 0; template <class T> F6(T&&) noexcept : n(4) {} F6() : n(1) {} F6(const F6& o) : n(9) {} };
+struct F8 { int n = 0; template <class T> F8(T) noexcept : n(4) {} F8() : n(1) {} F8(const F8& o) : n(9) {} };
+struct Hr { operator F8&() const { static F8 f; f.n = 1; return f; } };
+struct S { int v; };
+struct F0 { int n = 0; F0(const S*) : n(3) {} F0() : n(1) {} F0(const F0& o) : n(o.n * 10 + 9) {} F0(F0&& o) : n(o.n * 10 + 8) {} }; struct H0 { operator F0&() const { static F0 f; return f; } };
+struct FA { int n = 0; FA(const auto&) : n(2) {} template <class T> explicit FA(const T&) requires (sizeof(T) > 2) : n(6) {} FA() : n(1) {} };
+struct FV { int n; FV(const void*) : n(5) {} explicit FV(const auto&) : n(6) {} };
+int take5(F5 f) { return f.n; } int take6(F6 f) { return f.n; } int take8(F8 f) { return f.n; } int take0(F0 f) { return f.n; } int takeA(FA f) { return f.n; } int takeV(FV f) { return f.n; } int refV(const FV& f) { return f.n; }
+#define P(x) printf("%d " #x "\n", x);
+extern "C" int printf(const char*, ...);
+int run() {
+  F5 f5; F6 f6; F8 f8; H0 h0; Hr hr; const F5 c5; void* pv = 0; alignas(8) char mem[64]; int i = 1; struct TI { operator int() const { return 1; } } ti; const Hr chr;
+  P(take5(f5)) P(take5(c5)) P(F5{f5}.n) P(F5{{f5}}.n) P(F5(f5).n) P(take6(f6)) P(F6({f6}).n) P(F6({F6()}).n) P(F6{f6}.n) P(take6({f6})) P(F6{{f6}}.n)
+  P(take8(hr)) P(take8(chr)) P(F8(hr).n) P(F8{hr}.n) P(take0(h0)) P(F0{h0}.n) P(F0(h0).n) P(take0({h0}))  P((new (mem) F5(f5))->n) P((new (mem) F6({f6}))->n) P((new (mem) F6(f6))->n)
+  P(takeA(ti)) P(FA(ti).n) P(takeV(pv)) P(FV(pv).n) P(refV(pv)) P(static_cast<const FV&>(pv).n) P(FV{pv}.n)
+  return 0; }

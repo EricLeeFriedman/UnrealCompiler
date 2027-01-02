@@ -1,0 +1,29 @@
+// The address of a deleted template's function is asked of the specialization those arguments have, deleted or not.
+template <class T> int* stat();
+template <class T> int* gone() = delete;
+enum class E { a }; enum class F { b };
+int kept;
+template <> int* stat<E>();
+template <> int* gone<E>();
+template <> int* gone<E>() { return &kept; }
+template <> int* stat<E>() { return &kept; }
+template <class...> using void_t = void;
+template <class T, class = void> struct asks { static constexpr int value = 1; };
+template <class T> struct asks<T, void_t<decltype(&gone<T>)>> { static constexpr int value = 2; };
+template <class T, class = void> struct asks2 { static constexpr int value = 1; };
+template <class T> struct asks2<T, void_t<decltype(&stat<T>)>> { static constexpr int value = 2; };
+template <class T> int* some() { return &kept; }
+template <> int* some<E>() = delete;
+template <class T, class = void> struct asks3 { static constexpr int value = 1; };
+template <class T> struct asks3<T, void_t<decltype(&some<T>)>> { static constexpr int value = 2; };
+template <class T, decltype(&gone<T>) = &gone<T>> int takes(T) { return 3; }
+int takes(...) { return 4; }
+struct C { template <class T> static int m() = delete; };
+template <> int C::m<E>() { return 5; }
+template <class D, class T> auto member(int) -> decltype(&D::template m<T>, 6) { return D::template m<T>(); }
+template <class D, class T> int member(long) { return 7; }
+int run() {
+    int first = asks<E>::value * 1000 + asks<F>::value * 100 + asks2<E>::value * 10 + asks2<F>::value;
+    int then = asks3<E>::value * 1000 + asks3<F>::value * 100 + takes(E::a) * 10 + takes(F::b);
+    return first * 10 + then + member<C, E>(0) * 100000 + member<C, F>(0) * 1000000 + (*gone<E>() == 0);
+}

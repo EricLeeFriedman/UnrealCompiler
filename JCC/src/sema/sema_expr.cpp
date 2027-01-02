@@ -22263,7 +22263,8 @@ static void check_reference_initialized(Sema* s, u32 decl) {
 static void check_qualified_friend(Sema* s, u32 decl) {
     const Decl& d = s->p->decls.data[decl];
     if (d.kind != DeclKind::Function || !(d.flags & kDeclFriend) || !(d.flags & kDeclDefinition) || (d.flags & kDeclHidden) || d.tok == 0) return;
-    if (tok_is(s, d.tok - 1, Tok::ColonColon)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::QualifiedFriendDefinition);
+    const u32 before = d.tok - (tok_is(s, d.tok - 1, Tok::Tilde) ? 2 : 1);
+    if (tok_is(s, before, Tok::ColonColon)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::QualifiedFriendDefinition);
 }
 
 // What a class defined inside a function may not have: static data members, member templates, and
@@ -22286,6 +22287,18 @@ static void check_local_class_member(Sema* s, u32 decl) {
         code = DiagCode::TemplateInLocalClass;
     } else if (d.kind == DeclKind::Function && (d.flags & kDeclFriend) && (d.flags & kDeclDefinition)) {
         if ((d.flags & (kDeclTemplated | kDeclHidden)) || (home.flags & kScopeTemplated)) return;
+        code = DiagCode::FriendDefinedInLocalClass;
+    } else if (d.kind == DeclKind::Function && (d.flags & kDeclFriend)) {
+        // "struct L { friend void bar(); };" inside a function: the block must have declared "bar".
+        if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || (home.flags & kScopeTemplated) || d.tok == 0 || tok_is(s, d.tok - 1, Tok::ColonColon) || tok_is(s, d.tok + 1, Tok::Less)) return;
+        for (u32 sc = home.parent, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
+            const ScopeKind kind = p->scopes.data[sc].kind;
+            if (kind != ScopeKind::Block && kind != ScopeKind::Function && kind != ScopeKind::Class) break;
+            const u32* latest = p->names.find((u64{sc} << 32) | d.name);
+            for (u32 other = latest != nullptr ? *latest : 0, n = 0; other != 0 && n < 64; other = p->decls.data[other].prev_named, ++n) {
+                if (other != decl && !(p->decls.data[other].flags & kDeclFriend)) return;
+            }
+        }
         code = DiagCode::FriendDefinedInLocalClass;
     } else {
         return;
@@ -52263,11 +52276,25 @@ static void check_using_repeated(Sema* s, u32 decl) {
         return tok >= 3 && tok_at(s, tok).kind == Tok::Identifier && tok_is(s, tok - 1, Tok::ColonColon) && tok_at(s, tok - 2).kind == Tok::Identifier && (kw_at(s, tok - 3) == Kw::using_ || tok_is(s, tok - 3, Tok::Comma)) &&
                (tok_is(s, tok + 1, Tok::Semi) || tok_is(s, tok + 1, Tok::Comma));
     };
-    if (!plain(d.tok)) return;
+    // (And "using B<int>::a;": the first token of the qualifier, 0 when it is written otherwise.)
+    const auto written = [&](u32 tok) -> u32 {
+        if (plain(tok)) return tok - 2;
+        if (tok < 4 || !tok_is(s, tok - 1, Tok::ColonColon) || !tok_is(s, tok - 2, Tok::Greater) || !(tok_is(s, tok + 1, Tok::Semi) || tok_is(s, tok + 1, Tok::Comma))) return 0;
+        const u32 name = template_name_before(s, tok - 2);
+        return name != 0 && kw_at(s, name - 1) == Kw::using_ ? name : 0;
+    };
+    const u32 mine = written(d.tok);
+    if (mine == 0) return;
     const u32 owner = p->scopes.data[d.scope].owner;
     for (u32 c = p->decls.data[owner].first_child; c != 0 && c != decl; c = p->decls.data[c].next) {
         const Decl& o = p->decls.data[c];
-        if (o.kind != DeclKind::UsingDecl || o.scope != d.scope || o.name != d.name || !plain(o.tok) || tok_at(s, o.tok - 2).ident != tok_at(s, d.tok - 2).ident) continue;
+        if (o.kind != DeclKind::UsingDecl || o.scope != d.scope || o.name != d.name) continue;
+        const u32 other = written(o.tok);
+        if (other == 0 || o.tok - other != d.tok - mine) continue;
+        u32 same = 0;
+        while (mine + same < d.tok && tok_at(s, mine + same).kind == tok_at(s, other + same).kind && (tok_at(s, mine + same).kind != Tok::Identifier || tok_at(s, mine + same).ident == tok_at(s, other + same).ident) &&
+               kw_at(s, mine + same) == kw_at(s, other + same) && tok_at(s, mine + same).kind != Tok::Number) ++same;
+        if (mine + same != d.tok) continue;
         return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingRepeated);
     }
 }
@@ -52402,11 +52429,17 @@ static void check_using_conflict(Sema* s, u32 decl) {
     for (u32 other = latest != nullptr ? *latest : 0, steps = 0; other != 0 && steps < 256; other = p->decls.data[other].prev_named, ++steps) {
         const Decl& o = p->decls.data[other];
         if (other == decl || o.scope != d.scope || o.scope == named.scope || o.tok == d.tok || (o.flags & (kDeclHidden | kDeclFriend | kDeclTemplated))) continue;
-        const bool clash = tag(o.kind) ? tag(named.kind) : object(o.kind) && (object(named.kind) || named.kind == DeclKind::Function);
+        bool clash = tag(o.kind) ? tag(named.kind) : object(o.kind) && (object(named.kind) || named.kind == DeclKind::Function);
+        // ("using N::f; void f(int);" beside "N::f(int)": the same name and parameters in one namespace or block.)
+        if (o.kind == DeclKind::Function && named.kind == DeclKind::Function && home != ScopeKind::Class && p->scopes.data[named.scope].kind == ScopeKind::Namespace && !written_extern(s, named.tok) && !written_extern(s, o.tok)) {
+            const QualType mine = decl_type(s, other, 0);
+            const QualType theirs = decl_type(s, target, 0);
+            clash = mine != 0 && theirs != 0 && !is_unresolved(s, mine) && !is_unresolved(s, theirs) && canonical(s, mine) == canonical(s, theirs);
+        }
         // ("using N::S; struct S {};": clang takes a class after one that is only declared, and "struct S;" after any.)
         if (o.tok > d.tok && tag(named.kind) && (tok_is(s, named.tok + 1, Tok::Semi) || tok_is(s, o.tok + 1, Tok::Semi))) continue;
         // (The same variable again, "extern int x;" or "extern \"C\"".)
-        if (clash && !(o.kind == DeclKind::Var && (written_extern(s, o.tok) || written_extern(s, named.tok)))) return sema_report(s, o.tok > d.tok ? o.tok : d.tok, DiagSeverity::Error, DiagCode::UsingConflicts);  // (said at the later of the two)
+        if (clash && !(o.kind == DeclKind::Var && written_extern(s, named.tok))) return sema_report(s, o.tok > d.tok ? o.tok : d.tok, DiagSeverity::Error, DiagCode::UsingConflicts);  // (said at the later of the two)
     }
 }
 

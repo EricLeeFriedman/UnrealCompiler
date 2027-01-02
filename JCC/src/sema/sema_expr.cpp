@@ -46766,7 +46766,7 @@ static void report_unexpanded_head(Sema* s, u32 decl, u32 body) {
     const Decl& d = p->decls.data[decl];
     const u32 count = p->toks.count;
     const DeclSyntax* x = syntax_or_null(s, decl);
-    if (x == nullptr || d.tok >= body || body >= count) return;
+    if (x == nullptr || (d.flags & kDeclLambda) || d.tok >= body || body >= count || tok_at(s, d.tok).kind != Tok::Identifier) return;
     if (d.tok >= 3 && tok_is(s, d.tok - 1, Tok::ColonColon) && tok_is(s, d.tok - 2, Tok::Greater)) {
         u32 depth = 0;
         for (u32 tok = d.tok - 2; tok > x->spec_first; --tok) {
@@ -46785,7 +46785,7 @@ static void report_unexpanded_head(Sema* s, u32 decl, u32 body) {
     if (tok > d.tok + 3 && tok <= body) report_unexpanded_in(s, d.tok + 2, tok - 1);
     while (tok < body && !tok_is(s, tok, Tok::Colon)) tok = tok_is(s, tok, Tok::LParen) ? skip_group(s, tok, count) : tok + 1;
     // (Each mem-initializer, "name(...)" or "name{...}", with the "..." after it.)
-    for (u32 first = tok + 1; tok < count && first < count;) {
+    for (u32 first = tok + 1; tok < count && tok_is(s, tok, Tok::Colon) && first < count;) {
         u32 at = first;
         u32 angles = 0;
         while (at < count && (angles != 0 || (!tok_is(s, at, Tok::LParen) && !tok_is(s, at, Tok::LBrace)))) {

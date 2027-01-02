@@ -716,8 +716,10 @@ L0:
   %t1 = sext i32 %t0 to i64
   %t2 = mul i64 %t1, 3
   %t3 = mul i64 %t1, 12
-  %t4 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t3)
-  ret ptr %t4
+  %t4 = icmp ugt i64 %t1, 1537228672809129301
+  %t5 = select i1 %t4, i64 -1, i64 %t3
+  %t6 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t5)
+  ret ptr %t6
 }
 
 $"??$mk2@$$BY02H@@YA?A_PH@Z" = comdat any

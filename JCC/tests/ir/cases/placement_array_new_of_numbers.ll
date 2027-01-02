@@ -49,45 +49,47 @@ L4:
   %t19 = load i32, ptr %v28, align 4
   %t20 = sext i32 %t19 to i64
   %t21 = mul i64 %t20, 8
-  %t22 = call ptr @"??_U@YAPEAX_KAEAUArena@@@Z"(i64 %t21, ptr %v26)
-  store ptr %t22, ptr %v29, align 8
-  %t23 = load ptr, ptr %v29, align 8
-  %t24 = sext i32 2 to i64
-  %t25 = mul i64 %t24, 8
-  %t26 = getelementptr inbounds i8, ptr %t23, i64 %t25
-  store double 0x4004000000000000, ptr %t26, align 8
-  %t27 = load ptr, ptr %v24, align 8
-  %t28 = sext i32 5 to i64
-  %t29 = mul i64 %t28, 4
-  %t30 = getelementptr inbounds i8, ptr %t27, i64 %t29
-  %t31 = load i32, ptr %t30, align 4
-  %t32 = load ptr, ptr %v24, align 8
-  %t33 = ptrtoint ptr %t32 to i64
-  %t34 = ptrtoint ptr %v23 to i64
-  %t35 = sub i64 %t33, %t34
-  %t36 = trunc i64 %t35 to i32
-  %t37 = add nsw i32 %t31, %t36
-  %t38 = getelementptr inbounds i8, ptr %v26, i64 64
-  %t39 = load i64, ptr %t38, align 8
-  %t40 = trunc i64 %t39 to i32
-  %t41 = mul nsw i32 %t40, 10
-  %t42 = add nsw i32 %t37, %t41
-  %t43 = load ptr, ptr %v29, align 8
-  %t44 = sext i32 2 to i64
-  %t45 = mul i64 %t44, 8
-  %t46 = getelementptr inbounds i8, ptr %t43, i64 %t45
-  %t47 = load double, ptr %t46, align 8
-  %t48 = sitofp i32 2 to double
-  %t49 = fmul double %t47, %t48
-  %t50 = fptosi double %t49 to i32
-  %t51 = add nsw i32 %t42, %t50
-  %t52 = load ptr, ptr %v27, align 8
-  %t53 = ptrtoint ptr %t52 to i64
-  %t54 = ptrtoint ptr %v26 to i64
-  %t55 = sub i64 %t53, %t54
-  %t56 = trunc i64 %t55 to i32
-  %t57 = add nsw i32 %t51, %t56
-  ret i32 %t57
+  %t22 = icmp ugt i64 %t20, 2305843009213693951
+  %t23 = select i1 %t22, i64 -1, i64 %t21
+  %t24 = call ptr @"??_U@YAPEAX_KAEAUArena@@@Z"(i64 %t23, ptr %v26)
+  store ptr %t24, ptr %v29, align 8
+  %t25 = load ptr, ptr %v29, align 8
+  %t26 = sext i32 2 to i64
+  %t27 = mul i64 %t26, 8
+  %t28 = getelementptr inbounds i8, ptr %t25, i64 %t27
+  store double 0x4004000000000000, ptr %t28, align 8
+  %t29 = load ptr, ptr %v24, align 8
+  %t30 = sext i32 5 to i64
+  %t31 = mul i64 %t30, 4
+  %t32 = getelementptr inbounds i8, ptr %t29, i64 %t31
+  %t33 = load i32, ptr %t32, align 4
+  %t34 = load ptr, ptr %v24, align 8
+  %t35 = ptrtoint ptr %t34 to i64
+  %t36 = ptrtoint ptr %v23 to i64
+  %t37 = sub i64 %t35, %t36
+  %t38 = trunc i64 %t37 to i32
+  %t39 = add nsw i32 %t33, %t38
+  %t40 = getelementptr inbounds i8, ptr %v26, i64 64
+  %t41 = load i64, ptr %t40, align 8
+  %t42 = trunc i64 %t41 to i32
+  %t43 = mul nsw i32 %t42, 10
+  %t44 = add nsw i32 %t39, %t43
+  %t45 = load ptr, ptr %v29, align 8
+  %t46 = sext i32 2 to i64
+  %t47 = mul i64 %t46, 8
+  %t48 = getelementptr inbounds i8, ptr %t45, i64 %t47
+  %t49 = load double, ptr %t48, align 8
+  %t50 = sitofp i32 2 to double
+  %t51 = fmul double %t49, %t50
+  %t52 = fptosi double %t51 to i32
+  %t53 = add nsw i32 %t44, %t52
+  %t54 = load ptr, ptr %v27, align 8
+  %t55 = ptrtoint ptr %t54 to i64
+  %t56 = ptrtoint ptr %v26 to i64
+  %t57 = sub i64 %t55, %t56
+  %t58 = trunc i64 %t57 to i32
+  %t59 = add nsw i32 %t53, %t58
+  ret i32 %t59
 }
 
 define linkonce_odr dso_local ptr @"??_U@YAPEAX_KAEAUArena@@@Z"(i64 %a0, ptr %a1) comdat {

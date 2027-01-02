@@ -1,0 +1,27 @@
+// "new (int[n])", which clang takes as "new int[n]", with a warning: as many elements as n says, made and ended.
+typedef decltype(sizeof(0)) size_type;
+static size_type asked;
+static int alive, most;
+struct Counted {
+    int value;
+    Counted() : value(7) { most = ++alive > most ? alive : most; }
+    ~Counted() { --alive; }
+    void* operator new[](size_type size) {
+        asked = size;
+        return ::operator new[](size);
+    }
+    void operator delete[](void* p) { ::operator delete[](p); }
+};
+int run() {
+    int n = 3;
+    Counted* objects = new (Counted[n + 2]);
+    const int first = objects[4].value;
+    delete[] objects;
+    int* zeros = new (int[n])();
+    int(*rows)[2] = new (int[n][2]);
+    rows[2][1] = 5;
+    const int sum = zeros[0] + zeros[2] + rows[2][1];
+    delete[] zeros;
+    delete[] rows;
+    return static_cast<int>(asked) * 10000 + most * 1000 + alive * 100 + first * 10 + sum;
+}

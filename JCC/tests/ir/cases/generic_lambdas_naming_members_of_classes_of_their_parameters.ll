@@ -170,37 +170,39 @@ L0:
   %t1 = load i32, ptr %t0, align 4
   %t2 = sext i32 %t1 to i64
   %t3 = mul i64 %t2, 8
-  %t4 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t3)
-  store ptr %t4, ptr %v44, align 8
-  %t5 = load ptr, ptr %v44, align 8
-  %t6 = load ptr, ptr %v39, align 8
-  %t7 = load i32, ptr %t6, align 4
-  %t8 = sub nsw i32 %t7, 1
-  %t9 = sext i32 %t8 to i64
-  %t10 = mul i64 %t9, 8
-  %t11 = getelementptr inbounds i8, ptr %t5, i64 %t10
-  store double 0x4004000000000000, ptr %t11, align 8
-  %t12 = load ptr, ptr %v44, align 8
-  %t13 = load ptr, ptr %v39, align 8
-  %t14 = load i32, ptr %t13, align 4
-  %t15 = sub nsw i32 %t14, 1
-  %t16 = sext i32 %t15 to i64
-  %t17 = mul i64 %t16, 8
-  %t18 = getelementptr inbounds i8, ptr %t12, i64 %t17
-  %t19 = load double, ptr %t18, align 8
-  %t20 = sitofp i32 4 to double
-  %t21 = fmul double %t19, %t20
-  %t22 = fptosi double %t21 to i32
-  store i32 %t22, ptr %v45, align 4
-  %t23 = load ptr, ptr %v44, align 8
-  %t24 = icmp ne ptr %t23, null
-  br i1 %t24, label %L1, label %L2
+  %t4 = icmp ugt i64 %t2, 2305843009213693951
+  %t5 = select i1 %t4, i64 -1, i64 %t3
+  %t6 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t5)
+  store ptr %t6, ptr %v44, align 8
+  %t7 = load ptr, ptr %v44, align 8
+  %t8 = load ptr, ptr %v39, align 8
+  %t9 = load i32, ptr %t8, align 4
+  %t10 = sub nsw i32 %t9, 1
+  %t11 = sext i32 %t10 to i64
+  %t12 = mul i64 %t11, 8
+  %t13 = getelementptr inbounds i8, ptr %t7, i64 %t12
+  store double 0x4004000000000000, ptr %t13, align 8
+  %t14 = load ptr, ptr %v44, align 8
+  %t15 = load ptr, ptr %v39, align 8
+  %t16 = load i32, ptr %t15, align 4
+  %t17 = sub nsw i32 %t16, 1
+  %t18 = sext i32 %t17 to i64
+  %t19 = mul i64 %t18, 8
+  %t20 = getelementptr inbounds i8, ptr %t14, i64 %t19
+  %t21 = load double, ptr %t20, align 8
+  %t22 = sitofp i32 4 to double
+  %t23 = fmul double %t21, %t22
+  %t24 = fptosi double %t23 to i32
+  store i32 %t24, ptr %v45, align 4
+  %t25 = load ptr, ptr %v44, align 8
+  %t26 = icmp ne ptr %t25, null
+  br i1 %t26, label %L1, label %L2
 L1:
-  call void @"??_V@YAXPEAX@Z"(ptr %t23)
+  call void @"??_V@YAXPEAX@Z"(ptr %t25)
   br label %L2
 L2:
-  %t25 = load i32, ptr %v45, align 4
-  ret i32 %t25
+  %t27 = load i32, ptr %v45, align 4
+  ret i32 %t27
 L3:
   ret i32 7
 }
@@ -231,37 +233,39 @@ L0:
   %t1 = load i32, ptr %t0, align 4
   %t2 = sext i32 %t1 to i64
   %t3 = mul i64 %t2, 8
-  %t4 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t3)
-  store ptr %t4, ptr %v44, align 8
-  %t5 = load ptr, ptr %v44, align 8
-  %t6 = load ptr, ptr %v39, align 8
-  %t7 = load i32, ptr %t6, align 4
-  %t8 = sub nsw i32 %t7, 1
-  %t9 = sext i32 %t8 to i64
-  %t10 = mul i64 %t9, 8
-  %t11 = getelementptr inbounds i8, ptr %t5, i64 %t10
-  store double 0x4004000000000000, ptr %t11, align 8
-  %t12 = load ptr, ptr %v44, align 8
-  %t13 = load ptr, ptr %v39, align 8
-  %t14 = load i32, ptr %t13, align 4
-  %t15 = sub nsw i32 %t14, 1
-  %t16 = sext i32 %t15 to i64
-  %t17 = mul i64 %t16, 8
-  %t18 = getelementptr inbounds i8, ptr %t12, i64 %t17
-  %t19 = load double, ptr %t18, align 8
-  %t20 = sitofp i32 4 to double
-  %t21 = fmul double %t19, %t20
-  %t22 = fptosi double %t21 to i32
-  store i32 %t22, ptr %v45, align 4
-  %t23 = load ptr, ptr %v44, align 8
-  %t24 = icmp ne ptr %t23, null
-  br i1 %t24, label %L1, label %L2
+  %t4 = icmp ugt i64 %t2, 2305843009213693951
+  %t5 = select i1 %t4, i64 -1, i64 %t3
+  %t6 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t5)
+  store ptr %t6, ptr %v44, align 8
+  %t7 = load ptr, ptr %v44, align 8
+  %t8 = load ptr, ptr %v39, align 8
+  %t9 = load i32, ptr %t8, align 4
+  %t10 = sub nsw i32 %t9, 1
+  %t11 = sext i32 %t10 to i64
+  %t12 = mul i64 %t11, 8
+  %t13 = getelementptr inbounds i8, ptr %t7, i64 %t12
+  store double 0x4004000000000000, ptr %t13, align 8
+  %t14 = load ptr, ptr %v44, align 8
+  %t15 = load ptr, ptr %v39, align 8
+  %t16 = load i32, ptr %t15, align 4
+  %t17 = sub nsw i32 %t16, 1
+  %t18 = sext i32 %t17 to i64
+  %t19 = mul i64 %t18, 8
+  %t20 = getelementptr inbounds i8, ptr %t14, i64 %t19
+  %t21 = load double, ptr %t20, align 8
+  %t22 = sitofp i32 4 to double
+  %t23 = fmul double %t21, %t22
+  %t24 = fptosi double %t23 to i32
+  store i32 %t24, ptr %v45, align 4
+  %t25 = load ptr, ptr %v44, align 8
+  %t26 = icmp ne ptr %t25, null
+  br i1 %t26, label %L1, label %L2
 L1:
-  call void @"??_V@YAXPEAX@Z"(ptr %t23)
+  call void @"??_V@YAXPEAX@Z"(ptr %t25)
   br label %L2
 L2:
-  %t25 = load i32, ptr %v45, align 4
-  ret i32 %t25
+  %t27 = load i32, ptr %v45, align 4
+  ret i32 %t27
 L3:
   ret i32 7
 }

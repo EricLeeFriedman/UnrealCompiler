@@ -20302,6 +20302,9 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         const Type array = named != 0 ? canonical_type(s, named) : Type{};
         const bool bare = open >= 2 && tok_is(s, open - 1, Tok::RSquare) && tok_is(s, open - 2, Tok::LSquare);
         const bool counted = bound == 0 && (bare || (named != 0 && (array.flags & kTypeIncomplete)));
+        // ("new (int[n])": clang takes it as "new int[n]", and the bound is the type's too.)
+        if (array.flags & kTypeVariable) bound = array.b;
+        if (contains_variable_array(s, made)) return fail(e, "new of an array of arrays");
         if (bound != 0 || named != 0 || counted) return new_array(e, node, NewParts{typed.type, made, placement, bound, counted ? 0 : array.b, init, counted, global}, check);
     }
     if (canonical_type(s, made).kind == TypeKind::Closure) {

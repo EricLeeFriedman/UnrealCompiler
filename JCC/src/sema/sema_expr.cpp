@@ -23782,6 +23782,42 @@ static void check_specialization_redefinitions(Sema* s, Slice<u32> checked) {
     temp_end(temp);
 }
 
+// "int f(); struct X { friend char f(); };": the friend is the namespace's function, which cannot return another type.
+static void check_friend_return(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || p->lang_c || !(d.flags & kDeclFriend) || d.name == 0 || d.name >= kNameSpecial ||
+        (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclLambda | kDeclPack | kDeclDependent)) || declarator_is_qualified(s, d) || tok_is(s, d.tok + 1, Tok::Less)) return;
+    const u32 home = enclosing_namespace(p, d.scope);
+    const u32* latest = p->names.find((u64{home} << 32) | d.name);
+    if (latest == nullptr || scope_is_templated(p, d.scope) || decl_is_dependent(s, decl)) return;
+    for (u32 in = d.parent, steps = 0; in != 0 && steps < 64; in = p->decls.data[in].parent, ++steps) {
+        if (p->decls.data[in].kind == DeclKind::Function || (p->decls.data[in].flags & kDeclLocal)) return;  // (a local class's friend is the block's)
+    }
+    const QualType mine = decl_type(s, decl, 0);
+    if (mine == 0 || is_unresolved(s, mine) || canonical_type(s, mine).kind != TypeKind::Function) return;
+    for (u32 other = *latest, steps = 0; other != 0 && steps < 256; other = p->decls.data[other].prev_named, ++steps) {
+        const Decl& o = p->decls.data[other];
+        if (other >= decl || o.scope != home || o.kind != DeclKind::Function || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
+        const QualType theirs = decl_type(s, other, 0);
+        if (theirs == 0 || is_unresolved(s, theirs) || canonical_type(s, theirs).kind != TypeKind::Function) continue;
+        const Type& fa = canonical_type(s, mine);
+        const Type& fb = canonical_type(s, theirs);
+        bool same = fa.c == fb.c && !((fa.flags ^ fb.flags) & kTypeVariadic);
+        for (u32 k = 0; k < fa.c && same; ++k) {
+            const QualType pa = s->type_lists.data[fa.b + k];
+            const QualType pb = s->type_lists.data[fb.b + k];
+            same = pa != 0 && pb != 0 && !is_unresolved(s, pa) && !is_unresolved(s, pb) && (canonical(s, pa) & ~kQualMask) == (canonical(s, pb) & ~kQualMask);
+        }
+        if (!same) continue;
+        const QualType a = canonical_type(s, mine).a;
+        const QualType b = canonical_type(s, theirs).a;
+        if (a == 0 || b == 0 || is_unresolved(s, a) || is_unresolved(s, b) || canonical(s, a) == canonical(s, b)) continue;
+        sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionConflicting, o.tok, Str{});
+        return;
+    }
+}
+
 static void check_redefinition(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -54404,6 +54440,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_specifier_use(s, decl);
     for (u32 decl : checked.decls) check_declaration_forms(s, decl);
     for (u32 decl : checked.decls) check_redefinition(s, decl);
+    for (u32 decl : checked.decls) check_friend_return(s, decl);
     check_specialization_redefinitions(s, checked.decls);
     if (p->lang_c) {
         Temp temp = temp_begin(&s->scratch);

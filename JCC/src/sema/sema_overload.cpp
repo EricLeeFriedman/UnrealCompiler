@@ -5572,6 +5572,16 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
         bool declared_before = d.tok < set->until || (is_friend && set->before != 0 && friend_class_encloses(s, x, set->before));
         if (set->phase == 1 && !declared_before) continue;
         if (set->phase == 2 && declared_before) continue;
+        // A function declared only as a friend is found through its class alone: by argument-dependent lookup, if the class is one of the
+        // arguments' classes. (Asked before what follows, which reads tokens: an engine file has thousands of operators that are friends.)
+        u32 cls = 0;
+        if (is_friend && !friends_too) {
+            bool through_class = false;
+            cls = d.parent;
+            while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].parent;
+            for (u32 i = 0; i < friend_def_count && !through_class && cls != 0; ++i) through_class = friend_defs[i] == cls;
+            if (!through_class) continue;
+        }
         // (Nor, there, is one declared further down: the class is not complete in a declarator.)
         bool too_soon = is_friend && set->before != 0 && in_own_declarator(s, x, set->before);
         for (u32 earlier = is_friend && d.tok > set->before ? d.prev_named : 0, hops = 0; earlier != 0 && !too_soon && hops < 64; earlier = p->decls.data[earlier].prev_named, ++hops) {
@@ -5579,13 +5589,6 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
         }
         if (too_soon) continue;
         if (is_friend && !friends_too) {
-            // A function declared only as a friend is found through its class alone: by
-            // argument-dependent lookup, if the class is one of the arguments' classes.
-            bool through_class = false;
-            u32 cls = d.parent;
-            while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].parent;
-            for (u32 i = 0; i < friend_def_count && !through_class && cls != 0; ++i) through_class = friend_defs[i] == cls;
-            if (!through_class) continue;
             // (A class written inside a class template too: it is one of each instance's.)
             if (inst == 0 && set->friend_classes != nullptr && ((p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls))) {
                 // A friend written in a class template is a function of each instance of

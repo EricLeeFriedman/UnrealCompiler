@@ -28,3 +28,5 @@ template <class T> struct Q {
     static const int* p = 0;   // error
     static int* const q = 0;
 };
+template <class T> extern R<T> elsewhere;
+auto* e = &elsewhere<unsigned char>;

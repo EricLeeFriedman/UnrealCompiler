@@ -9927,7 +9927,7 @@ static void check_variable_instance(Typer* t, u32 pattern, u32 inst, u32 depth) 
     if (init != 0) type_expr(&there, init, depth + 1);
     // ("template<class T> R<T> v(1);": the constructor the specialization uses is read.)
     const QualType made = decl_type(s, pattern, inst);
-    if (made != 0 && !is_unresolved(s, made) && canonical_type(s, made).kind == TypeKind::Record && !there.in_template) {
+    if (made != 0 && !is_unresolved(s, made) && canonical_type(s, made).kind == TypeKind::Record && !there.in_template && (init != 0 || !has_specifier(s, pattern, Kw::extern_))) {
         const bool direct = init == 0 || p->nodes.data[init].kind == NodeKind::ParenInit || p->nodes.data[init].kind == NodeKind::InitList;
         const OverloadResult r = constructor_for(&there, canonical(s, made) & ~kQualMask, init, direct, 0);
         if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0) want_body(s, r.decl, r.inst);
@@ -55060,10 +55060,11 @@ static void want_defined_object(Sema* s, u32 decl) {
     const QualType object = objects_in(s, type);
     if (object == 0 || is_unresolved(s, object) || canonical_type(s, object).kind != TypeKind::Record) return;
     s->asking_tok = d.tok;
-    if (d.init == 0) want_made(s, type, 0, true);
     Typer t = {};
     typer_begin(s, &t, decl);
     want_maker(s, &t, decl, type);
+    // (Not where the class's own constructor is chosen: "M() : m(1) {}" says itself how its members are made.)
+    if (d.init == 0) want_compilers(s, type, constructor_for(&t, canonical(s, object) & ~kQualMask, 0, false, 0));
     // (A static member is ended as a variable of a namespace is.)
     if (s->p->scopes.data[d.scope].kind == ScopeKind::Class) want_object(s, type, 0);
 }

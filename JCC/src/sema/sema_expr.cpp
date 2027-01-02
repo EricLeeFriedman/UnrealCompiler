@@ -52395,7 +52395,7 @@ static bool holds_assert(Sema* s, const HashMap<u32, u32>& first, Entity cls, u3
 static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types = false, bool values = false, bool in_body = false);
 
 // Each "T::x" among the tokens [tok, end) that is read with the class they are in.
-static void check_qualified_names(Sema* s, Env env, u32 tok, u32 end, bool in_body = false) {
+static void check_qualified_names(Sema* s, Env env, u32 tok, u32 end, bool in_body) {
     for (; tok < end; ++tok) {
         const PpToken& word = tok_at(s, tok);
         if (word.kind != Tok::Identifier) continue;
@@ -52492,7 +52492,8 @@ void check_used_static(Sema* s, u32 var, u32 inst) {
         const Tok kind = tok_at(s, end).kind;
         if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) end = skip_group(s, end, p->toks.count) - 1;
     }
-    check_qualified_names(s, Env{inst, scope.owner}, sx->spec_first, end);
+    // (The member is used, so clang makes the value: "T::value" of an "int" is wrong there.)
+    check_qualified_names(s, Env{inst, scope.owner}, sx->spec_first, end, true);
 }
 
 // "f(T x = T::nothing)" called without "x": what the default argument of instance `inst` names must be there.
@@ -52625,6 +52626,8 @@ static void gather_made_names(Sema* s, HashMap<u32, u32>* names, Array<MadeName>
     keep_made_names(s, names, kept, cls, open + 1, end);
 }
 
+static void check_qualified_names(Sema* s, Env env, u32 tok, u32 end, bool in_body = false);
+
 // "template <class T> struct C : T {}; C<int> c;": a base that is no class in this use of the template.
 static void check_bases_are_classes(Sema* s, u32 cls, u32 inst) {
     const Parser* p = s->p;
@@ -52642,6 +52645,8 @@ static void check_bases_are_classes(Sema* s, u32 cls, u32 inst) {
         while (t < sx->spec_end && (kw_at(s, t) == Kw::public_ || kw_at(s, t) == Kw::private_ || kw_at(s, t) == Kw::protected_ || kw_at(s, t) == Kw::virtual_)) ++t;
         u32 end = t;
         const QualType base = end < sx->spec_end ? read_type_name_at(s, &end, sx->spec_end, Env{inst, cls}) : 0;
+        // ("struct C : T::base {}" of a T that is no class, or has no "base".)
+        if (tok_is(s, t + 1, Tok::ColonColon)) check_qualified_names(s, Env{inst, cls}, t, t + 1, true);
         if (end == t || base == 0 || is_unresolved(s, base) || tok_is(s, end, Tok::Ellipsis)) continue;
         if (certainly_no_class(s, base)) return sema_report(s, p->decls.data[cls].tok, DiagSeverity::Error, DiagCode::NoBaseClass);
     }
@@ -52715,7 +52720,10 @@ static void check_instance_bases(Sema* s, u32 cls, u32 inst) {
     const BaseSpec* bases = nullptr;
     u32 count = 0;
     Why why = Why::None;
-    if (!class_bases(s, cls, inst, &bases, &count, &why)) return check_bases_are_classes(s, cls, inst);
+    const bool read = class_bases(s, cls, inst, &bases, &count, &why);
+    // (Also where they were read: one that names what is not there may just be left out.)
+    check_bases_are_classes(s, cls, inst);
+    if (!read) return;
     for (u32 i = 0; i < count; ++i) {
         u32 def = 0;
         u32 env = 0;
@@ -52783,6 +52791,8 @@ static void check_instance_members(Sema* s, u32 cls, u32 inst) {
         if (bound != nullptr) {
             Value v = {};
             Why why = Why::None;
+            // ("int a[T::n];" of a T that has no n.)
+            if (!eval_number_node(s, *bound, Env{inst, cls}, &v, &why)) check_qualified_names(s, Env{inst, cls}, d.tok + 2, skip_group(s, d.tok + 1, p->toks.count) - 1, true);
             if (eval_number_node(s, *bound, Env{inst, cls}, &v, &why) && v.object == 0 && !v.is_unsigned && value_signed(v) < 0 && !eval_number_node(s, *bound, Env{0, cls}, &v, &why)) {
                 sema_report(s, d.tok + 1, DiagSeverity::Error, DiagCode::NegativeArraySize);
                 continue;
@@ -53157,6 +53167,8 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
             s->current_ask = around;
         }
     }
+    // ("template struct X<int>;" makes what its members are declared with.)
+    for (u32 i = 0; i < s->instantiated_whole.count; ++i) made_once(s->instantiated_whole.data[i].decl, s->instantiated_whole.data[i].inst);
     // ("typename C<T>::type": what C<T> asserts is told although nothing else is made of it.)
     for (u32 i = 0; first.count != 0 && i < s->named_from.count; ++i) {
         const Entity cls = s->named_from.data[i];
@@ -53966,7 +53978,8 @@ static u32 check_qualified_name(Sema* s, Env env, u32 tok, bool no_types, bool v
         const DeclKind found_kind = p->decls.data[found].kind;
         // (One that the code of this instance may not use. Of several functions of the name, which is chosen says.)
         if (env.inst != 0 && !(s->insts.data[env.inst].flags & (kInstDependent | kInstRaw)) &&
-            (found_kind == DeclKind::Typedef || found_kind == DeclKind::Class || found_kind == DeclKind::Enum || found_kind == DeclKind::Var || found_kind == DeclKind::Field) &&
+            (found_kind == DeclKind::Typedef || found_kind == DeclKind::Class || found_kind == DeclKind::Enum || found_kind == DeclKind::Var || found_kind == DeclKind::Field ||
+             found_kind == DeclKind::ClassTemplate || found_kind == DeclKind::AliasTemplate) &&
             !in_pack_expansion(s, name) && member_type_hidden(s, env.of, found, Entity{c.a, c.d}) &&
             // (A class of the function that derives from T may name T's protected members, in "using T::container;" too, but no private one.)
             ((p->decls.data[found].reserved & kDeclAccessMask) == kDeclPrivate || !(in_body && in_local_class(s, env.of, start)))) {
@@ -54555,6 +54568,94 @@ static void report_typename_initializer(Sema* s, u32 decl) {
             const Tok kind = tok_at(s, i - 1).kind;
             if (kind != Tok::ColonColon && kind != Tok::Identifier && kind != Tok::Less && kind != Tok::Greater) break;
         }
+    }
+}
+
+// "static constexpr int f() { return 4; } static constexpr int n = f();" in one class: where the class is not yet whole, a function
+// defined in it cannot be called for a value that must be known. Reads the tokens [tok, end) of such a value among the members of the
+// class whose scope is `scope`.
+static void check_calls_in_class(Sema* s, u32 scope, u32 tok, u32 end) {
+    const Parser* p = s->p;
+    const u32 owner = p->scopes.data[scope].owner;
+    u32 called = 0;
+    for (; tok < end && tok + 1 < p->toks.count; ++tok) {
+        const Tok kind = tok_at(s, tok).kind;
+        // (What is not run, or may not be.)
+        if (kind == Tok::Question || kind == Tok::AmpAmp || kind == Tok::PipePipe || kind == Tok::LBrace) return;
+        const Kw word = kw_at(s, tok);
+        if ((word == Kw::sizeof_ || word == Kw::decltype_ || word == Kw::noexcept_ || word == Kw::alignof_ || word == Kw::requires_) && tok_is(s, tok + 1, Tok::LParen)) {
+            tok = skip_group(s, tok + 1, p->toks.count) - 1;
+            continue;
+        }
+        if (kind != Tok::Identifier || tok_at(s, tok).reserved != 0 || !tok_is(s, tok + 1, Tok::LParen) || called != 0) continue;
+        if (tok_is(s, tok - 1, Tok::Period) || tok_is(s, tok - 1, Tok::Arrow) || tok_is(s, tok - 1, Tok::ColonColon) || tok_is(s, tok - 1, Tok::Amp)) continue;
+        const u32 ref = tok < p->tok_ref.count ? p->tok_ref.data[tok] : 0;
+        if (ref == 0 || p->decls.data[ref].kind != DeclKind::Function || p->decls.data[ref].scope != scope) continue;
+        // (Each function of the name: which one is called is not asked.)
+        bool all = true;
+        for (u32 c = p->decls.data[owner].first_child; c != 0 && all; c = p->decls.data[c].next) {
+            const Decl& f = p->decls.data[c];
+            if (f.name != p->decls.data[ref].name) continue;
+            all = f.kind == DeclKind::Function && f.init != 0 && p->nodes.data[f.init].kind == NodeKind::Body && has_specifier(s, c, Kw::static_) && has_specifier(s, c, Kw::constexpr_);
+        }
+        if (all) called = tok;
+    }
+    if (called != 0) sema_report(s, called, DiagSeverity::Error, DiagCode::NotConstantExpression);
+}
+
+static bool in_plain_class(const Sema* s, u32 scope) {
+    const Parser* p = s->p;
+    const Scope& in = p->scopes.data[scope];
+    return in.kind == ScopeKind::Class && in.owner != 0 && !(p->decls.data[in.owner].flags & (kDeclTemplated | kDeclSpecialization)) && !scope_is_templated(p, scope);
+}
+
+static void check_class_constant_calls(Sema* s, Slice<u32> checked) {
+    const Parser* p = s->p;
+    if (p->lang_c) return;
+    for (u32 i = 0; i < p->static_asserts.count; ++i) {
+        const u32 scope = p->static_asserts.data[i].scope;
+        if (!in_plain_class(s, scope)) continue;
+        const u32 start = first_token(p, p->static_asserts.data[i].node, 0);
+        u32 open = start;
+        while (open > 0 && !tok_is(s, open, Tok::LParen)) --open;
+        if (open == 0 || pp_in_system_header(p->pp, p->toks.data[open].loc)) continue;
+        u32 end = start;
+        for (u32 depth = 0; end < p->toks.count; ++end) {
+            const Tok kind = tok_at(s, end).kind;
+            if (depth == 0 && (kind == Tok::Comma || kind == Tok::RParen)) break;
+            if (kind == Tok::LParen) ++depth;
+            if (kind == Tok::RParen) --depth;
+        }
+        check_calls_in_class(s, scope, start, end);
+    }
+    for (u32 decl : checked) {
+        const Decl& d = p->decls.data[decl];
+        if ((d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Enumerator) || d.tok == 0 || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) continue;
+        // (An enumerator of a member enum is in the enum's scope, or the class's.)
+        u32 scope = d.scope;
+        if (d.kind == DeclKind::Enumerator && scope != 0 && p->scopes.data[scope].kind == ScopeKind::Enum) scope = p->scopes.data[scope].parent;
+        if (scope == 0 || !in_plain_class(s, scope)) continue;
+        u32 at = d.tok + 1;
+        if (d.kind == DeclKind::Enumerator) {
+            if (!tok_is(s, at, Tok::Equal)) continue;
+        } else {
+            while (tok_is(s, at, Tok::LSquare)) {
+                const u32 after = skip_group(s, at, p->toks.count);
+                check_calls_in_class(s, scope, at + 1, after - 1);
+                at = after;
+            }
+            if (d.kind != DeclKind::Var || !has_specifier(s, decl, Kw::static_)) continue;
+            if (!has_specifier(s, decl, Kw::constexpr_) && (!has_specifier(s, decl, Kw::const_) || has_specifier(s, decl, Kw::inline_))) continue;
+            if (!tok_is(s, at, Tok::Equal) && !tok_is(s, at, Tok::LBrace)) continue;
+        }
+        u32 end = at + 1;
+        for (u32 depth = 0; end < p->toks.count; ++end) {
+            const Tok kind = tok_at(s, end).kind;
+            if (depth == 0 && (kind == Tok::Semi || kind == Tok::Comma || kind == Tok::RBrace)) break;
+            if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) ++depth;
+            if (kind == Tok::RParen || kind == Tok::RSquare || kind == Tok::RBrace) --depth;
+        }
+        check_calls_in_class(s, scope, at + 1, end);
     }
 }
 
@@ -56066,7 +56167,9 @@ static void want_instantiated(Sema* s, Slice<u32> decls) {
         u32 env = 0;
         Why why = Why::None;
         if (class_has_declspec(s, here.decl, str_lit("dllimport")) || !inst_complete(s, here.inst, &why)) continue;
-        if (class_pattern(s, p->decls.data[s->insts.data[here.inst].tmpl].target, here.inst, &def, &env, &why)) want_members(s, def, env, here.decl, 0);
+        if (!class_pattern(s, p->decls.data[s->insts.data[here.inst].tmpl].target, here.inst, &def, &env, &why)) continue;
+        want_members(s, def, env, here.decl, 0);
+        s->instantiated_whole.push(Entity{def, env});
     }
 }
 
@@ -56196,6 +56299,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         }
     }
     for (u32 decl : checked.decls) check_member_initializers(s, decl);
+    check_class_constant_calls(s, checked.decls);
     for (u32 decl : checked.decls) check_member_without_object(s, decl);
     for (u32 decl : checked.decls) check_initializer_order(s, decl);
     for (u32 decl : checked.decls) check_union_member_initializers(s, decl);

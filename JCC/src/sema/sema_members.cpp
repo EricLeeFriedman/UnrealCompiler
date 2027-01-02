@@ -156,7 +156,14 @@ bool specifiers_fit(Sema* s, u32 decl, const Specifiers& spec) {
     if (!in_class) return !(w & kSpecMutable);
     if (d.kind != DeclKind::Field || p->lang_c) return true;
     if (has_specifier(s, decl, Kw::constinit_)) return false;
-    if (w & (kSpecExtern | kSpecRegister | kSpecThreadLocal | kSpecConstexpr | kSpecAuto)) return false;
+    if (w & (kSpecExtern | kSpecRegister | kSpecThreadLocal | kSpecConstexpr)) return false;
+    // ("auto (*m)(int) -> void;": "auto" stands for nothing where the result is written after the "->".)
+    if (w & kSpecAuto) {
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        bool trailing = false;
+        for (u32 tok = d.tok; x != nullptr && !trailing && tok < x->decl_end && !tok_is(s, tok, Tok::Equal) && !tok_is(s, tok, Tok::LBrace); ++tok) trailing = tok_is(s, tok, Tok::Arrow);
+        if (!trailing) return false;
+    }
     if (!(w & kSpecMutable)) return true;
     // (A mutable member is not const. A reference may be one, as MSVC and clang for Windows have it.)
     const QualType type = decl_is_dependent(s, decl) ? 0 : decl_type(s, decl, 0);

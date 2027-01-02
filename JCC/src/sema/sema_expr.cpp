@@ -7703,6 +7703,34 @@ static bool known_when_compiled(Sema* s, u32 decl) {
     return init != 0 && eval_number_node(s, init, Env{0, decl}, &value, &why);
 }
 
+// Whether the constant local `decl`, named at `tok` in a lambda that does not capture it, is used as an object there
+// and not only read for a value: its address is taken, an array of it turns into a pointer, or a member function of it
+// is called. Only what is plain from the words around the name; a reference bound to it is not looked for.
+static bool constant_used_as_object(Sema* s, u32 decl, u32 tok) {
+    if (tok < 2) return false;
+    // (What may stand before an operator that has one operand.)
+    const auto begins = [&](u32 at) {
+        const Tok k = tok_at(s, at).kind;
+        return kw_at(s, at) == Kw::return_ || k == Tok::LParen || k == Tok::Comma || k == Tok::Equal || k == Tok::LBrace || k == Tok::Semi || k == Tok::RBrace || k == Tok::LSquare || k == Tok::Question || k == Tok::Colon;
+    };
+    if (tok_is(s, tok - 1, Tok::Amp) && begins(tok - 2)) return true;
+    const QualType type = decl_type_written(s, decl);
+    if (type == 0 || is_unresolved(s, type)) return false;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Array) {
+        if (tok_is(s, tok + 1, Tok::LSquare) || tok_is(s, tok + 1, Tok::Period)) return false;
+        if (tok_is(s, tok - 1, Tok::Star) && begins(tok - 2)) return true;
+        const bool ends = tok_is(s, tok + 1, Tok::Semi) || tok_is(s, tok + 1, Tok::RParen);
+        return ends && (kw_at(s, tok - 1) == Kw::return_ || (tok_is(s, tok - 1, Tok::Colon) && tok_is(s, tok + 1, Tok::RParen)));
+    }
+    if (c.kind != TypeKind::Record || c.a == 0 || c.d != 0 || !tok_is(s, tok + 1, Tok::Period) || !tok_is(s, tok + 2, Tok::Identifier) || !tok_is(s, tok + 3, Tok::LParen)) return false;
+    u32 member = 0;
+    u32 member_inst = 0;
+    Why why = Why::None;
+    const Found found = lookup_in_class(s, c.a, 0, tok_at(s, tok + 2).ident, &member, &member_inst, &why, 0);
+    return found == Found::Yes && member != 0 && s->p->decls.data[member].kind == DeclKind::Function;
+}
+
 // A local variable or parameter used in a lambda declared inside its scope that neither names
 // it in its captures nor has a capture default ([expr.prim.lambda.capture]/7). Not a variable that
 // may be usable in a constant expression (const, constexpr, a reference), which needs no capture.
@@ -7724,8 +7752,11 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
     if (captured_by_all || in_unevaluated_words(s, n.tok)) return;
     // (A parameter is in no constant expression, whatever its type: a reference and a const one are captured too.)
     if (d.kind == DeclKind::Param) return sema_report_more(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured, p->decls.data[decl].tok, Str{});
-    if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_) ||
-                                    has_specifier(s, decl, Kw::constexpr_))) return;
+    if (d.kind == DeclKind::Var && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_))) return;
+    if (d.kind == DeclKind::Var && has_specifier(s, decl, Kw::constexpr_)) {
+        if (constant_used_as_object(s, decl, n.tok)) sema_report_more(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured, p->decls.data[decl].tok, Str{});
+        return;
+    }
     const QualType type = t->in_template ? decl_type_written(s, decl) : decl_type(s, decl, 0);
     if (type == 0) return;
     // (A range-for's variable is no constant, whatever it is declared.)

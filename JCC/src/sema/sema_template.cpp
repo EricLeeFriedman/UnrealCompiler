@@ -8071,12 +8071,23 @@ bool member_templates_surely_tied(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst,
     deduction_begin(s, &da, a);
     deduction_begin(s, &db, b);
     // (A value's type may order them: see function_templates_surely_tied.)
-    for (u32 i = 0; i < da.count; ++i) {
-        if (p->decls.data[da.params[i]].kind != DeclKind::TemplateTypeParam) return false;
+    // (Where both have values, and not all of one type.)
+    QualType value_type = 0;
+    bool values_in[2] = {};
+    bool several_types = false;
+    const Deduction* const both[2] = {&da, &db};
+    for (const Deduction* d : both) {
+        for (u32 i = 0; i < d->count; ++i) {
+            const DeclKind kind = p->decls.data[d->params[i]].kind;
+            if (kind == DeclKind::TemplateTypeParam) continue;
+            const QualType type = kind == DeclKind::TemplateValueParam ? decl_type_written(s, d->params[i]) : 0;
+            if (type == 0 || is_unresolved(s, type)) return false;
+            values_in[d == &db] = true;
+            several_types = several_types || (value_type != 0 && canonical(s, type) != value_type);
+            value_type = canonical(s, type);
+        }
     }
-    for (u32 i = 0; i < db.count; ++i) {
-        if (p->decls.data[db.params[i]].kind != DeclKind::TemplateTypeParam) return false;
-    }
+    if (values_in[0] && values_in[1] && several_types) return false;
     if (function_template_order_in(s, a, a_inst, b, b_inst, argc) != 0) return false;
     if (!function_templates_alike(s, a, b, argc, a_inst, b_inst)) return true;
     const bool a_constrained = has_constraints(s, a_fn, da);

@@ -1,0 +1,13 @@
+// "T({x})" where a constructor template of T takes x: that one makes the object, whichever conversion functions x has.
+struct S0 { int k; S0(int n) : k(n) {} template <class T> S0(T&&) : k(20) {} }; struct S1 : S0 { using S0::S0; }; S0 s0(1); S1 s1(1);
+template <class K> struct H { K* p; operator K&() const { return *p; } operator K() { return K(3); } }; template <class K> int by_const(const K& x) { return x.k; } template <class K> int by_value(K x) { return x.k; }
+int c_1() { H<S0> h{&s0}; return S0({h}).k; } int c_2() { H<S1> h{&s1}; return S1({h}).k; } int c_3() { H<S0> h{&s0}; return by_const<S0>({h}); } int c_4() { H<S1> h{&s1}; return by_value<S1>({h}); } int c_5() { const H<S1> h{&s1}; return S1({h}).k; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    return static_cast<int>(h & 0x7fffffff);
+}

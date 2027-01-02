@@ -1,0 +1,16 @@
+// The object a cast binds a reference to is made as by "T t = x", for which no explicit constructor counts, a deleted one neither.
+template <class T> T val(); struct W { int v; };
+struct D { D(const W&); explicit D(W&) = delete; }; struct E { E(W); template <class T> explicit E(T&&) = delete; }; struct F { explicit F(W&) = delete; }; struct G { G(const W&) = delete; explicit G(W&); };
+struct H { H(long); H(double); explicit H(int) = delete; };
+template <class T, class G> constexpr int casts() { int r = 0; if constexpr (requires { static_cast<const G&>(val<T&>()); }) r |= 1; if constexpr (requires { static_cast<G&&>(val<T&>()); }) r |= 2;
+  if constexpr (requires { static_cast<G>(val<T&>()); }) r |= 4; if constexpr (requires { (const G&)(val<T&>()); }) r |= 8; if constexpr (requires { (G&&)(val<T>()); }) r |= 16; return r; }
+int c_1() { return casts<W, D>(); } int c_2() { return casts<W, E>(); } int c_3() { return casts<W, F>(); } int c_4() { return casts<W, G>(); } int c_5() { return casts<int, H>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    return static_cast<int>(h & 0x7fffffff);
+}

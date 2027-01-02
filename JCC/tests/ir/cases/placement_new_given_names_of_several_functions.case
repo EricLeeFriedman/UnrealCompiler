@@ -1,0 +1,18 @@
+// The name of several functions is given to no "..." of an operator new: nothing says which of them is meant.
+typedef decltype(sizeof 0) Sz; template <class T> T ft(T); int fo(int); int fo(double); int f1(int); struct Mem { int o(int); int o(double); };
+struct A { int a; static void* operator new(Sz, ...); }; struct B { int a; static void* operator new(Sz, int, ...); }; struct C { int a; static void* operator new(Sz, ...); static void* operator new(Sz, int (*)(int)); };
+#define P(n, K, ...) template <class K> constexpr int x##n() { if constexpr (requires { __VA_ARGS__; }) return 1; else return 0; } int c_##n() { return x##n<K>(); }
+P(1, A, new (fo) A) P(2, A, new (ft) A) P(3, A, new (&Mem::o) A) P(4, A, new (1, fo) A) P(5, A, new (f1) A) P(6, A, new (ft<int>) A) P(7, B, new (1, ft) B) P(8, C, new (fo) C) P(9, C, new (1, fo) C)
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    return static_cast<int>(h & 0x7fffffff);
+}

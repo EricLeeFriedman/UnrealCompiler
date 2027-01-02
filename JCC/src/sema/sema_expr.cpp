@@ -11012,8 +11012,8 @@ static void report_destructor_named(Typer* t, const Node& n, u32 depth) {
     const Parser* p = s->p;
     if (p->lang_c || t->in_template || t->judging || t->body_inst != 0 || t->env.inst != 0 || n.first == 0 || n.tok < 4 || !tok_is(s, n.tok - 1, Tok::Tilde)) return;
     // ("o.D::~D()" of an object whose class is not D and has no D for a base.)
-    const bool through = tok_is(s, n.tok - 2, Tok::ColonColon) && tok_at(s, n.tok - 3).kind == Tok::Identifier && tok_at(s, n.tok - 3).ident == tok_at(s, n.tok).ident &&
-                         (tok_is(s, n.tok - 4, Tok::Period) || tok_is(s, n.tok - 4, Tok::Arrow));
+    const bool through = tok_is(s, n.tok - 2, Tok::ColonColon) && tok_at(s, n.tok - 3).kind == Tok::Identifier && (tok_is(s, n.tok - 4, Tok::Period) || tok_is(s, n.tok - 4, Tok::Arrow));
+    const bool same_word = through && tok_at(s, n.tok - 3).ident == tok_at(s, n.tok).ident;
     if (!through && !tok_is(s, n.tok - 2, Tok::Period) && !tok_is(s, n.tok - 2, Tok::Arrow)) return;
     const PpToken& word = tok_at(s, n.tok);
     if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, n.tok + 1, Tok::Less)) return;
@@ -11026,11 +11026,28 @@ static void report_destructor_named(Typer* t, const Node& n, u32 depth) {
         of = c.a;
         c = canonical_type(s, of);
     }
+    // ("o.D::~C()" of a number, where C and D are typedefs of two types.)
+    if (through && !same_word && c.kind == TypeKind::Builtin) {
+        QualType named[2] = {0, 0};
+        const u32 words[2] = {tok_at(s, n.tok - 3).ident, tok_at(s, n.tok).ident};
+        for (u32 i = 1; i < p->decls.count; ++i) {
+            const Decl& o = p->decls.data[i];
+            for (u32 k = 0; k < 2; ++k) {
+                if (o.name != words[k] || o.kind != DeclKind::Typedef || p->scopes.data[o.scope].kind != ScopeKind::Namespace) continue;
+                const QualType type_of = decl_type(s, i, 0);
+                if (type_of == 0 || is_unresolved(s, type_of) || (named[k] != 0 && named[k] != canonical(s, type_of))) return;
+                named[k] = canonical(s, type_of);
+            }
+        }
+        if (named[0] != 0 && named[1] != 0 && named[0] != named[1]) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DestructorName);
+        return;
+    }
     if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0) return;
     if (never_defined_class(s, of)) return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberOfDeclaredClass);
     const Decl& cls = p->decls.data[c.a];
     if (cls.name == word.ident) return;
     if (through) {
+        if (!same_word) return;
         u32 named = 0;
         for (u32 i = 1; i < p->decls.count; ++i) {
             const Decl& o = p->decls.data[i];
@@ -51745,6 +51762,20 @@ static u32 namespace_around(const Parser* p, u32 scope) {
     return scope;
 }
 
+// "extern int i; extern \"C\" int i;": a variable keeps the language linkage it was first declared with, [dcl.link]/6.
+static void check_linkage_change(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Var || d.name == 0 || d.name >= kNameSpecial || !(d.reserved & kDeclCLinkage) || (d.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization)) || d.scope == 0 ||
+        p->scopes.data[d.scope].kind != ScopeKind::Namespace || p->module_unit != 0 || p->module_imported) return;
+    for (u32 other = d.prev_named, steps = 0; other != 0 && steps < 64; other = p->decls.data[other].prev_named, ++steps) {
+        const Decl& o = p->decls.data[other];
+        if (o.kind != DeclKind::Var || o.scope != d.scope || (o.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization))) continue;
+        if (!(o.reserved & kDeclCLinkage) && !has_specifier(s, other, Kw::static_) && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableConflicting);
+        return;
+    }
+}
+
 // "char c; void f() { extern int c; }" of C++: a block's "extern" declares the variable of the namespace around, which has one type.
 static void check_block_extern(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -54541,6 +54572,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_member_specialization(s, decl);
     for (u32 decl : checked.decls) check_qualified_tag(s, decl);
     for (u32 decl : checked.decls) check_block_extern(s, decl);
+    for (u32 decl : checked.decls) check_linkage_change(s, decl);
     for (u32 decl : checked.decls) check_instance_member_defined(s, decl);
     for (u32 decl : checked.decls) check_specifier_use(s, decl);
     for (u32 decl : checked.decls) check_declaration_forms(s, decl);

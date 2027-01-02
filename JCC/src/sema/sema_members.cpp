@@ -582,6 +582,19 @@ void check_member_again(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.name == 0 || d.name == kNameDeductionGuide || d.name == kNameLiteralOperator || (d.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda))) return;
+    // ("struct type {}; typedef int type;": a member typedef takes a member class's name only for that class.)
+    if (d.kind == DeclKind::Typedef && d.scope != 0 && d.parent == p->scopes.data[d.scope].owner && !p->lang_c) {
+        for (u32 x = d.prev_named; x != 0; x = p->decls.data[x].prev_named) {
+            const Decl& other = p->decls.data[x];
+            if (other.scope != d.scope || other.kind != DeclKind::Class || x == d.parent || (other.flags & (kDeclFriend | kDeclHidden | kDeclSpecialization | kDeclLambda))) continue;
+            const QualType type = decl_type(s, decl, 0);
+            if (type == 0 || is_unresolved(s, type)) return;
+            const Type named = canonical_type(s, type);
+            if (named.kind != TypeKind::Record || p->decls.data[named.a].name != d.name) sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::MemberRedeclared, other.tok, Str{});
+            return;
+        }
+        return;
+    }
     if (d.kind != DeclKind::Field && d.kind != DeclKind::Var && d.kind != DeclKind::Function) return;
     u32 scope = d.scope;
     u32 owner = p->scopes.data[scope].owner;

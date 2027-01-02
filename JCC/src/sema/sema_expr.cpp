@@ -53714,7 +53714,7 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         }
     }
     // ("template struct X<int>;" makes what its members are declared with.)
-    for (u32 i = 0; i < s->instantiated_whole.count; ++i) made_once(s->instantiated_whole.data[i].decl, s->instantiated_whole.data[i].inst);
+    for (u32 i = 0; i < s->instantiated_whole.count; ++i) made_once(s->instantiated_whole.data[i].decl, s->instantiated_whole.data[i].inst, true);
     // ("typename C<T>::type": what C<T> asserts is told although nothing else is made of it.)
     for (u32 i = 0; first.count != 0 && i < s->named_from.count; ++i) {
         const Entity cls = s->named_from.data[i];

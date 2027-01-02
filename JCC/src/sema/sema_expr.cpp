@@ -54343,12 +54343,8 @@ static bool using_of_private_member(Sema* s, QualType type, u32 name, u32 from) 
     u32 env = 0;
     Why why = Why::None;
     if (c.kind != TypeKind::Record || !class_pattern(s, c.a, c.d, &def, &env, &why) || def == 0) return false;
-    // (A friend of a class declared before leaves no declaration: the word in the class's tokens.)
     const DeclSyntax* sx = syntax_or_null(s, def);
     if (sx == nullptr || sx->spec_end == 0) return false;
-    for (u32 t = sx->spec_end; t < sx->decl_end; ++t) {
-        if (kw_at(s, t) == Kw::friend_) return false;
-    }
     for (u32 around = from; around != 0; around = p->scopes.data[around].parent) {
         if (around == p->decls.data[def].own_scope) return false;
     }
@@ -54362,7 +54358,12 @@ static bool using_of_private_member(Sema* s, QualType type, u32 name, u32 from) 
         if ((m.reserved & kDeclAccessMask) != kDeclPrivate) return false;
         any = true;
     }
-    return any;
+    if (!any) return false;
+    // (A friend of a class declared before leaves no declaration: the word in the class's tokens. Last: it reads the whole class.)
+    for (u32 t = sx->spec_end; t < sx->decl_end; ++t) {
+        if (kw_at(s, t) == Kw::friend_) return false;
+    }
+    return true;
 }
 
 // "S::member" of a field that is not static, named for its value where there is no object of S: in a function of no class, or

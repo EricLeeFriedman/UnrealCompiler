@@ -22568,6 +22568,28 @@ static void check_specifier_use(Sema* s, u32 decl) {
     }
     // (A block's variable, in C++ too.)
     bool block_variable = d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Block;
+    if (block_variable && !p->lang_c && !p->cxx23 && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::thread)) &&
+        !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
+        // ("constexpr int f() { static int i; ... }": C++23 allows it.)
+        u32 sc = d.scope;
+        for (u32 steps = 0; sc != 0 && steps < 64 && p->scopes.data[sc].kind == ScopeKind::Block; ++steps) sc = p->scopes.data[sc].parent;
+        const u32 function = sc != 0 && p->scopes.data[sc].kind == ScopeKind::Function ? p->scopes.data[sc].owner : 0;
+        if (function != 0 && p->decls.data[function].kind == DeclKind::Function && !(p->decls.data[function].flags & (kDeclTemplated | kDeclSpecialization | kDeclLambda)) &&
+            has_specifier(s, function, Kw::constexpr_)) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecifiersDoNotFit);
+            return;
+        }
+    }
+    if (d.kind == DeclKind::Var && !p->lang_c && has_specifier(s, decl, Kw::thread_local_)) {
+        // ("thread_local __thread int x;": one of the two is written.)
+        const DeclSyntax* sx = syntax_or_null(s, decl);
+        u32 said = 0;
+        for (u32 t = sx != nullptr ? sx->spec_first : 0; sx != nullptr && t < sx->spec_end; ++t) said += kw_at(s, t) == Kw::thread_local_ || kw_at(s, t) == Kw::thread;
+        if (said >= 2) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecifiersDoNotFit);
+            return;
+        }
+    }
     bool inline_here = (d.kind == DeclKind::Typedef || d.kind == DeclKind::Param || d.kind == DeclKind::Field || block_variable || (d.kind == DeclKind::Var && p->lang_c)) &&
                        has_specifier(s, decl, Kw::inline_);
     if (inline_here && !decl_is_dependent(s, decl)) {
@@ -26611,6 +26633,11 @@ Expr cast_expr(Typer* t, const Node& n) {
     require_complete(t, type, n.tok, DiagCode::IncompleteCast);
     // ("(int())a": no cast gives a function or an array.)
     if (n.kind == NodeKind::CStyleCast && !t->judging && !t->in_template && t->body_inst == 0 && !is_unresolved(s, type) && (c.kind == TypeKind::Function || c.kind == TypeKind::Array)) {
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+    }
+    // ("typedef int A[2]; A(1)": no array is made from values in parentheses, but for a whole initializer in C++20's "A(1, 2)".)
+    if (n.kind == NodeKind::Construct && c.kind == TypeKind::Array && c.b != 0 && !s->p->lang_c && typed_for_code(t) && value_node != 0 && s->p->nodes.data[value_node].next == 0 && tok_is(s, s->p->nodes.data[n.first].tok + 1, Tok::LParen) &&
+        (s->p->nodes.data[value_node].kind == NodeKind::Number)) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
     }
     if (n.kind == NodeKind::NamedCast && typed_for_code(t) && value_node != 0 &&

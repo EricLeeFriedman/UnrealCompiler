@@ -1,12 +1,15 @@
 // "T(f<0>());" makes a T and ends it: no block declares a specialization of a function, whatever its "()" looks like.
+static int made;
+static int ended;
 struct Counted {
-    Counted(int n);
-    ~Counted();
+    Counted(int n) { made = made * 10 + n; }
+    ~Counted() { ++ended; }
 };
 template <int N> int value() { return N; }
-namespace names { template <class T> int given(T); }
-void statements(int a) {
+namespace names { template <class T> int given(T t) { return t; } }
+int run() {
     Counted(value<5>());
     Counted((value<6>()));
-    Counted(names::given<int>(a));
+    Counted(names::given<int>(7));
+    return made == 567 && ended == 3 ? 0 : 1;
 }

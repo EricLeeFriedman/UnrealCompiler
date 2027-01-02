@@ -6710,6 +6710,26 @@ static int nearer_conversion(Sema* s, QualType a, QualType b) {
     return base_distance(s, Entity{ac.a, ac.d}, Entity{bc.a, bc.d}, 0) > 0 ? 1 : 0;
 }
 
+// How many parameters the order of two function templates is told by, where the call gives `given`. Clang compares one more of allocation and
+// deallocation functions: "operator new(size_t, P*...)" is before "operator new(size_t, P...)" for "new T", as "f(size_t, P*...)" is not for "f(n)".
+// 0 where one has a parameter there and the other has none, which leaves them unordered: "(size_t, T*)" and "(size_t, T, int = 0)".
+static u32 compared_parameters(Sema* s, const Candidate& a, const Candidate& b, u32 given) {
+    const u32 name = s->p->decls.data[a.tmpl].name;
+    if (name < kNameOperatorNew || name > kNameOperatorDeleteArray) return given;
+    bool ends[2] = {};
+    bool packs[2] = {};
+    for (u32 i = 0; i < 2; ++i) {
+        const Candidate& c = i == 0 ? a : b;
+        const QualType type = templated_type(s, c.tmpl, c.tmpl_owner);
+        const Type f = type != 0 ? canonical_type(s, type) : Type{};
+        if (f.kind != TypeKind::Function) return given;
+        ends[i] = f.c <= given;
+        packs[i] = !ends[i] && type_of(s, canonical(s, s->type_lists.data[f.b + given])).kind == TypeKind::PackExpansion;
+    }
+    if (!ends[0] && !ends[1]) return given + 1;
+    return (ends[0] || packs[0]) && (ends[1] || packs[1]) ? given : 0;
+}
+
 int compare_candidates(Sema* s, const Candidate& a, const Candidate& b) {
     const int order = compare_candidates_as_functions(s, a, b);
     if (order == 0 && a.rewritten != b.rewritten && converted_alike(a, b)) return a.rewritten ? 1 : -1;
@@ -6886,7 +6906,8 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
                                                        other.tmpl_owner, a.conv_count, false);
             return b_object ? order : -order;
         }
-        const u32 given = a.conv_count - (a.has_object && !a_object ? 1u : 0u);
+        const u32 given = compared_parameters(s, a, b, a.conv_count - (a.has_object && !a_object ? 1u : 0u));
+        if (given == 0 && a.conv_count > 1) return 0;
         // (Two of one class template's instance: read in the instance, where what the class names is told, "typedef pair<T*, bool> nb;
         // template <class S> int f(const nb&, S&)" beside "template <class A, class S> int f(const pair<T*, A>&, S&)", and a parameter's
         // type the class gives is one type, "const AssignOpType&" of Eigen's Assignment beside "const AssignFunc&", the more general.)
@@ -7039,7 +7060,8 @@ static bool of_two_instances(const Sema* s, const Candidate& a, const Candidate&
 
 // Whether two candidates, each a function template, are certainly as good as each other for the arguments and as specialized.
 static bool templates_tied(Sema* s, const Candidate& a, const Candidate& b) {
-    const u32 given = a.conv_count - (a.has_object ? 1u : 0u);
+    const u32 compared = a.conv_count - (a.has_object ? 1u : 0u);
+    const u32 given = a.tmpl != 0 && b.tmpl != 0 ? compared_parameters(s, a, b, compared) : compared;
     // (Members of a class template's instance: of the one class, and with nothing of the class's own parameters in theirs.)
     const bool own_alone = a.has_object == b.has_object && (!a.tmpl_of_instance && !b.tmpl_of_instance);
     const bool of_instance = !own_alone && a.has_object && b.has_object && a.tmpl != 0 && b.tmpl != 0 && a.tmpl_owner == b.tmpl_owner &&
@@ -7068,6 +7090,7 @@ static bool templates_tied(Sema* s, const Candidate& a, const Candidate& b) {
             return member_templates_surely_tied(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, given);
     }
     if (!tied) return false;
+    if (given == 0 && compared != 0) return true;
     if (of_instance && (!names_own_parameters_alone(s, a.tmpl, given, beside_a) || !names_own_parameters_alone(s, b.tmpl, given, beside_b)))
         return member_templates_surely_tied(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, given);
     if (a.has_object != b.has_object) return member_and_free_apart(s, a, b);

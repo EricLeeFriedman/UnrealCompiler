@@ -266,6 +266,8 @@ enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as 
 // operators, one tried with its operands swapped, so each parameter is set against the other's
 // other one.
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false);
+// The type of the function that the function template `tmpl` makes, read in the instance `inst` of its class.
+QualType templated_type(Sema* s, u32 tmpl, u32 inst);
 int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
 // A template that a call of an object may mean: the call operator of a generic lambda, `closure` its type, or else the member template `tmpl`
 // of the class in instance `inst`.

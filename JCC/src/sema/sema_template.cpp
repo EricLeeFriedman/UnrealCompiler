@@ -6617,11 +6617,15 @@ static u32 templated_function(const Parser* p, u32 tmpl) {
     return 0;
 }
 
+}  // namespace
+
 // The type of the function that function template `tmpl` declares, in instance `inst` of its class; for 0 as it is written.
-static QualType templated_type(Sema* s, u32 tmpl, u32 inst) {
+QualType templated_type(Sema* s, u32 tmpl, u32 inst) {
     const u32 fn = templated_function(s->p, tmpl);
     return fn == 0 ? 0 : inst != 0 ? decl_type(s, fn, inst) : decl_type_written(s, fn);
 }
+
+namespace {
 
 // Whether one of the first `argc` parameters of function `fn` is written with the template parameter `param`.
 static bool named_by_parameters(const Sema* s, u32 fn, u32 argc, u32 param) {

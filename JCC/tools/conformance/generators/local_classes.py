@@ -5,7 +5,8 @@
 # Left out, as clang 20 does not take them: "using X = T; X own = X(2);" in a class of a generic lambda (clang never ends), decltype of the lambda's
 # parameter in such a class, an object of such a class made in a lambda inside the lambda (clang crashes),
 # a T and a U that differ in "template <class T> auto g() { return []<class U>(U x) {...}; }" (clang reads T as U in the members' initializers),
-# nor an enumeration there (an enumerator whose value depends on U is read as if sizeof(U) were not known, in the members' initializers).
+# nor an enumeration there (an enumerator whose value depends on U is read as if sizeof(U) were not known, in the members' initializers),
+# and in any lambda of a template an enumerator with no value of its own (it reads as 1 in the members' initializers).
 import random
 import sys
 
@@ -62,7 +63,7 @@ class Gen:
             text.append('constexpr int c0 = int(sizeof(%s)) * 2 + 1;' % r.choice(types))
             ints += ['c0', 'c0']
         if enums and r.random() < .3:
-            text.append('enum { ea = int(sizeof(%s)) + 20, eb };' % r.choice(types))
+            text.append('enum { ea = int(sizeof(%s)) + 20, eb%s };' % (r.choice(types), ' = 31' if in_lambda else ''))
             ints += ['eb']
         statics = ''
         if r.random() < .3:

@@ -364,6 +364,8 @@ programs found two with a wrong result, from an argument that only a handler use
 `--backends` says what is compared: our optimizer, our code generator alone or on LLVM `-O2`'s module, and `mixed`, a program with
 half its functions from us and half from LLVM. `--jcc-frontend` runs each program from our frontend's module too, with
 stand-ins for the intrinsics it does not know in clang's headers. CI gives it three minutes with new seeds every time.
+Its loops also hand the address of an array's element to their next round, since Csmith found a fault there on 2 January 2027:
+with the fault still in, 23 of 1,499 programs of `--only loop` show it.
 
 `tests/backend/ir_fuzz.py` writes LLVM IR itself, with what a frontend seldom gives: integers of any width, vectors and
 numbers mixed freely, values that nothing uses, more of them at once than there are registers. LLVM `-O0` and our backend,

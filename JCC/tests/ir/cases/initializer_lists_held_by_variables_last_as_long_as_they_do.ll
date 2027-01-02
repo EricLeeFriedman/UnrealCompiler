@@ -1457,6 +1457,7 @@ define dso_local i32 @"t40"() {
 L0:
   %t0 = call ptr @llvm.threadlocal.address.p0(ptr @"static.194.4")
   %t1 = call ptr @llvm.threadlocal.address.p0(ptr @"static.194.4.thread")
+  %v194 = getelementptr inbounds i8, ptr %t0, i64 0
   %t2 = load i32, ptr %t1, align 4
   %t3 = and i32 %t2, 1
   %t4 = icmp eq i32 %t3, 0
@@ -1464,7 +1465,6 @@ L0:
 L1:
   %t5 = or i32 %t2, 1
   store i32 %t5, ptr %t1, align 4
-  %v194 = getelementptr inbounds i8, ptr %t0, i64 0
   call void @llvm.memset.p0.i64(ptr align 8 %v194, i8 0, i64 24, i1 false)
   store i32 1, ptr %v194, align 4
   %t6 = getelementptr inbounds i8, ptr %v194, i64 8
@@ -1480,6 +1480,7 @@ L1:
 L2:
   %t11 = call ptr @llvm.threadlocal.address.p0(ptr @"static.195.5")
   %t12 = call ptr @llvm.threadlocal.address.p0(ptr @"static.194.4.thread")
+  %v195 = getelementptr inbounds i8, ptr %t11, i64 0
   %t13 = load i32, ptr %t12, align 4
   %t14 = and i32 %t13, 2
   %t15 = icmp eq i32 %t14, 0
@@ -1487,7 +1488,6 @@ L2:
 L3:
   %t16 = or i32 %t13, 2
   store i32 %t16, ptr %t12, align 4
-  %v195 = getelementptr inbounds i8, ptr %t11, i64 0
   %t17 = call ptr @llvm.threadlocal.address.p0(ptr @"static.194.4")
   store ptr %t17, ptr %v195, align 8
   br label %L4
@@ -1503,6 +1503,7 @@ define dso_local i32 @"t41"() {
 L0:
   %t0 = call ptr @llvm.threadlocal.address.p0(ptr @"static.197.6")
   %t1 = call ptr @llvm.threadlocal.address.p0(ptr @"static.197.6.thread")
+  %v197 = getelementptr inbounds i8, ptr %t0, i64 0
   %t2 = load i32, ptr %t1, align 4
   %t3 = and i32 %t2, 1
   %t4 = icmp eq i32 %t3, 0
@@ -1510,7 +1511,6 @@ L0:
 L1:
   %t5 = or i32 %t2, 1
   store i32 %t5, ptr %t1, align 4
-  %v197 = getelementptr inbounds i8, ptr %t0, i64 0
   %t6 = call i32 @"?f@@YAHH@Z"(i32 2)
   store i32 %t6, ptr @"static.197.6.rt1", align 4
   %t7 = getelementptr inbounds i8, ptr @"static.197.6.rt1", i64 4

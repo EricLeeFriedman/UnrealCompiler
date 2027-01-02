@@ -139,6 +139,7 @@ define dso_local i32 @"?tl@@YAHXZ"() {
 L0:
   %t0 = call ptr @llvm.threadlocal.address.p0(ptr @"static.61.11")
   %t1 = call ptr @llvm.threadlocal.address.p0(ptr @"static.61.11.thread")
+  %v61 = getelementptr inbounds i8, ptr %t0, i64 0
   %t2 = load i32, ptr %t1, align 4
   %t3 = and i32 %t2, 1
   %t4 = icmp eq i32 %t3, 0
@@ -146,7 +147,6 @@ L0:
 L1:
   %t5 = or i32 %t2, 1
   store i32 %t5, ptr %t1, align 4
-  %v61 = getelementptr inbounds i8, ptr %t0, i64 0
   %t6 = call ptr @llvm.threadlocal.address.p0(ptr @"static.61.11")
   store ptr %t6, ptr %v61, align 8
   br label %L2

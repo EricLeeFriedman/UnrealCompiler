@@ -42,6 +42,7 @@ L3:
   %t8 = call ptr @llvm.threadlocal.address.p0(ptr @"static.46.4")
   %t9 = call ptr @llvm.threadlocal.address.p0(ptr @"static.47.5")
   %t10 = call ptr @llvm.threadlocal.address.p0(ptr @"static.47.5.thread")
+  %v47 = getelementptr inbounds i8, ptr %t9, i64 0
   %t11 = load i32, ptr %t10, align 4
   %t12 = and i32 %t11, 1
   %t13 = icmp eq i32 %t12, 0
@@ -49,13 +50,13 @@ L3:
 L4:
   %t14 = or i32 %t11, 1
   store i32 %t14, ptr %t10, align 4
-  %v47 = getelementptr inbounds i8, ptr %t9, i64 0
   %t15 = call ptr @"?at_run_time@@YAAEAHH@Z"(i32 1)
   store ptr %t15, ptr %v47, align 8
   br label %L5
 L5:
   %t16 = call ptr @llvm.threadlocal.address.p0(ptr @"static.48.6")
   %t17 = call ptr @llvm.threadlocal.address.p0(ptr @"static.47.5.thread")
+  %v48 = getelementptr inbounds i8, ptr %t16, i64 0
   %t18 = load i32, ptr %t17, align 4
   %t19 = and i32 %t18, 2
   %t20 = icmp eq i32 %t19, 0
@@ -63,7 +64,6 @@ L5:
 L6:
   %t21 = or i32 %t18, 2
   store i32 %t21, ptr %t17, align 4
-  %v48 = getelementptr inbounds i8, ptr %t16, i64 0
   store ptr @"?own@@3HA", ptr %v48, align 8
   br label %L7
 L7:

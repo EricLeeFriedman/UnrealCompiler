@@ -2140,6 +2140,124 @@ void parse_three_way(Reader* r, Inst* inst, TypeId type, bool sign) {
     inst->b = ways[1];
 }
 
+// The arguments of a call after its "(", up to its ")": pushed as CallArgs, and counted. Those of a `constrained` intrinsic that
+// say what an optimiser may not do are left out. False when it failed.
+bool parse_call_args(Reader* r, Inst* inst, bool intrinsic, bool constrained, u32* arg_count) {
+    Module* m = r->m;
+    skip(r);
+    while (*r->p != ')' && !r->failed) {
+        if (r->p[0] == '.' && r->p[1] == '.' && r->p[2] == '.') {
+            // (A musttail call of a variadic function forwards them.)
+            inst->flags |= CALL_FORWARDS_VARARGS;
+            r->p += 3;
+            skip(r);
+            continue;
+        }
+        TypeId arg_type = parse_pointer_type(r);
+        if (arg_type == T_METADATA) {
+            if (constrained) {
+                parse_metadata_string(r);
+                skip(r);
+                if (*r->p == ',') r->p++;
+                skip(r);
+                continue;
+            }
+            fail(r, "a call with a metadata argument");
+            return false;
+        }
+        u32 attrs = parse_param_attrs(r);
+        u32 loc = next_extra_loc(r);
+        u32* words = m->extra.push_n(CALL_ARG_WORDS);
+        u32 at = static_cast<u32>(words - m->extra.data);
+        Operand value = 0;
+        if (intrinsic && narrow_space(r->space)) {
+            // (llvm.memcpy.p0.p270 and the like take an address like any other here.)
+            value = parse_address(r, loc);
+            arg_type = T_PTR;
+        } else {
+            value = parse_operand(r, arg_type, loc);
+        }
+        CallArg arg = {value, arg_type, attrs};
+        memcpy(m->extra.data + at, &arg, sizeof(arg));
+        ++*arg_count;
+        skip(r);
+        if (*r->p == ',') r->p++;
+        skip(r);
+    }
+    return true;
+}
+
+// The plain function that a constrained intrinsic is now a call of, which the module may not declare: by the arguments of the
+// call whose words are at `header_at`.
+void declare_called(Reader* r, u32 symbol_at, TypeId type, u32 header_at, u32 arg_count) {
+    Module* m = r->m;
+    Scratch scratch = scratch_begin(r->scratch);
+    TypeId* members = push_array<TypeId>(scratch.arena, arg_count + 1);
+    members[0] = type;
+    for (u32 k = 0; k < arg_count; k++) members[k + 1] = m->extra.data[header_at + CALL_WORDS + k * CALL_ARG_WORDS + 1];
+    Symbol* symbol = &m->symbols.data[symbol_at];
+    symbol->kind = SYM_FUNCTION;
+    symbol->linkage = L_EXTERNAL;
+    symbol->intrinsic = I_OTHER;
+    symbol->type = type_function(m, members, arg_count + 1, false);
+    scratch_end(scratch);
+}
+
+// (The words of a call's header whose places are given by number: 0, 5, 6 and 7.)
+static_assert(offsetof(CallWords, callee) == 0 && offsetof(CallWords, funclet) == 20 && offsetof(CallWords, normal) == 24 && offsetof(CallWords, unwind) == 28);
+
+// Passes over operand bundles, `["tag"(...), ...]`: those of llvm.assume say what an optimiser may believe.
+void skip_bundles(Reader* r) {
+    do {
+        r->p++;
+        skip(r);
+        parse_quoted_raw(r);
+        skip(r);
+        skip_parens(r);
+        skip(r);
+    } while (*r->p == ',' && !r->failed);
+    expect(r, ']');
+}
+
+// The operand bundle of a call: only `["funclet"(token %pad)]` means something to us. False when it failed.
+bool parse_funclet(Reader* r, u32 header_at, CallWords* words) {
+    r->p++;
+    skip(r);
+    Str tag = parse_quoted_raw(r);
+    if (!(tag.len == 7 && memcmp(tag.data, "funclet", 7) == 0)) {
+        fail(r, "an operand bundle we do not read", tag);
+        return false;
+    }
+    expect(r, '(');
+    TypeId token = parse_type(r);
+    // (The pad is always defined before the call it holds, so there is no link to leave here.)
+    u32 funclet_loc = LOC_EXTRA | (header_at - r->fn.first_extra + 5);
+    words->funclet = parse_operand(r, token, funclet_loc);
+    expect(r, ')');
+    expect(r, ']');
+    return true;
+}
+
+// Where an invoke goes on: `to label %normal unwind label %pad`. False when it failed.
+bool parse_invoke_ends(Reader* r, u32 header_at, CallWords* words) {
+    skip(r);
+    if (!AT_WORD(r, "to")) {
+        fail(r, "expected 'to' in an invoke");
+        return false;
+    }
+    r->p += 2;
+    u32 base = header_at - r->fn.first_extra;
+    words->normal = parse_label(r, LOC_EXTRA | (base + 6));
+    skip(r);
+    if (!AT_WORD(r, "unwind")) {
+        fail(r, "expected 'unwind' in an invoke");
+        return false;
+    }
+    r->p += 6;
+    words->unwind = parse_label(r, LOC_EXTRA | (base + 7));
+    return true;
+}
+
 // A call or invoke after its word (and after any `tail`): the instruction is filled, its extra words pushed.
 // False when the call is one the module does not keep (a debug intrinsic's).
 bool parse_call(Reader* r, Inst* inst) {
@@ -2225,60 +2343,9 @@ bool parse_call(Reader* r, Inst* inst) {
     }
     r->p++;
     u32 arg_count = 0;
-    skip(r);
-    while (*r->p != ')' && !r->failed) {
-        if (r->p[0] == '.' && r->p[1] == '.' && r->p[2] == '.') {
-            // (A musttail call of a variadic function forwards them.)
-            inst->flags |= CALL_FORWARDS_VARARGS;
-            r->p += 3;
-            skip(r);
-            continue;
-        }
-        TypeId arg_type = parse_pointer_type(r);
-        if (arg_type == T_METADATA) {
-            if (constrained) {
-                parse_metadata_string(r);
-                skip(r);
-                if (*r->p == ',') r->p++;
-                skip(r);
-                continue;
-            }
-            fail(r, "a call with a metadata argument");
-            return false;
-        }
-        u32 attrs = parse_param_attrs(r);
-        u32 loc = next_extra_loc(r);
-        u32* words = m->extra.push_n(CALL_ARG_WORDS);
-        u32 at = static_cast<u32>(words - m->extra.data);
-        Operand value = 0;
-        if (intrinsic && narrow_space(r->space)) {
-            // (llvm.memcpy.p0.p270 and the like take an address like any other here.)
-            value = parse_address(r, loc);
-            arg_type = T_PTR;
-        } else {
-            value = parse_operand(r, arg_type, loc);
-        }
-        CallArg arg = {value, arg_type, attrs};
-        memcpy(m->extra.data + at, &arg, sizeof(arg));
-        arg_count++;
-        skip(r);
-        if (*r->p == ',') r->p++;
-        skip(r);
-    }
+    if (!parse_call_args(r, inst, intrinsic, constrained, &arg_count)) return false;
     expect(r, ')');
-    if (constrained && !m->symbols.data[op_payload(callee)].kind) {
-        // The plain function it now calls, which the module may not declare.
-        Scratch scratch = scratch_begin(r->scratch);
-        TypeId* members = push_array<TypeId>(scratch.arena, arg_count + 1);
-        members[0] = type;
-        for (u32 k = 0; k < arg_count; k++) members[k + 1] = m->extra.data[header_at + CALL_WORDS + k * CALL_ARG_WORDS + 1];
-        Symbol* symbol = &m->symbols.data[op_payload(callee)];
-        symbol->kind = SYM_FUNCTION;
-        symbol->linkage = L_EXTERNAL;
-        symbol->intrinsic = I_OTHER;
-        symbol->type = type_function(m, members, arg_count + 1, false);
-        scratch_end(scratch);
-    }
+    if (constrained && !m->symbols.data[op_payload(callee)].kind) declare_called(r, op_payload(callee), type, header_at, arg_count);
     CallWords words = {};
     words.callee = callee;
     words.fn_type = fn_type;
@@ -2289,59 +2356,18 @@ bool parse_call(Reader* r, Inst* inst) {
     words.normal = words.unwind = NO_BLOCK;
     skip_inline(r);
     if (*r->p == '[') {
-        // Operand bundles: only "funclet"(token %pad) means something to us. Those of llvm.assume say what
-        // an optimiser may believe.
-        r->p++;
-        skip(r);
-        Str tag = parse_quoted_raw(r);
         if (intrinsic && str_eq(symbol_name(m, op_payload(callee)), str_lit("llvm.assume"))) {
-            for (;;) {
-                skip(r);
-                skip_parens(r);
-                skip(r);
-                if (*r->p != ',' || r->failed) break;
-                r->p++;
-                skip(r);
-                parse_quoted_raw(r);
-            }
-            expect(r, ']');
+            skip_bundles(r);
             memcpy(m->extra.data + header_at, &words, sizeof(words));
             return !r->failed;
         }
-        if (!(tag.len == 7 && memcmp(tag.data, "funclet", 7) == 0)) {
-            fail(r, "an operand bundle we do not read", tag);
-            return false;
-        }
-        expect(r, '(');
-        TypeId token = parse_type(r);
-        // (The pad is always defined before the call it holds, so there is no link to leave here.)
-        u32 funclet_loc = LOC_EXTRA | (header_at - r->fn.first_extra + 5);
-        words.funclet = parse_operand(r, token, funclet_loc);
-        expect(r, ')');
-        expect(r, ']');
+        if (!parse_funclet(r, header_at, &words)) return false;
     }
-    if (inst->op == OP_INVOKE) {
-        skip(r);
-        if (!AT_WORD(r, "to")) {
-            fail(r, "expected 'to' in an invoke");
-            return false;
-        }
-        r->p += 2;
-        u32 base = header_at - r->fn.first_extra;
-        words.normal = parse_label(r, LOC_EXTRA | (base + 6));
-        skip(r);
-        if (!AT_WORD(r, "unwind")) {
-            fail(r, "expected 'unwind' in an invoke");
-            return false;
-        }
-        r->p += 6;
-        words.unwind = parse_label(r, LOC_EXTRA | (base + 7));
-    }
+    if (inst->op == OP_INVOKE && !parse_invoke_ends(r, header_at, &words)) return false;
     // (The callee, funclet and blocks may have left links in the header's slots: those are what is stored.)
     memcpy(m->extra.data + header_at, &words, sizeof(words));
     return true;
 }
-static_assert(offsetof(CallWords, callee) == 0 && offsetof(CallWords, funclet) == 20 && offsetof(CallWords, normal) == 24 && offsetof(CallWords, unwind) == 28);
 
 // The arguments of a pad: `[type value, ...]`, pushed as n, then pairs.
 void parse_pad_args(Reader* r) {

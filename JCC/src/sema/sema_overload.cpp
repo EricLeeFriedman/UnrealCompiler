@@ -174,6 +174,8 @@ int compare_conv(const Conv& a, const Conv& b) {
     // better whatever their ranks, [over.ics.rank]/3.1.)
     if (a.to_initializer_list != b.to_initializer_list && a.rank <= Rank::Conversion && b.rank <= Rank::Conversion) return a.to_initializer_list ? -1 : 1;
     if (a.rank != b.rank) return a.rank < b.rank ? -1 : 1;
+    // (Not told from a class that two conversions make alike, "{1}" for a class with "F(bool)" and "F(long)".)
+    if (a.to_initializer_list != b.to_initializer_list && a.rank == Rank::User && a.user_several != b.user_several) return 0;
     if (a.to_initializer_list != b.to_initializer_list) return a.to_initializer_list ? -1 : 1;
     // (Arrays of one element type: the smaller one, or of the same size the one of a known bound, whatever how a
     // reference binds them would say, [over.ics.rank]/3.1: "const int (&)[2]" before "const int (&&)[]".)
@@ -4399,6 +4401,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                 if (constructors_for(s, target, elements, arg.list_count, false, true, true).kind == Overload::None) return conv_of(Rank::None);
             }
         }
+        bool several = false;
         const OverloadResult of_none = arg.list_count == 0 ? constructors_for(s, target, nullptr, 0, true, true, true) : OverloadResult{};
         // (Nor by an explicit constructor that takes an empty std::initializer_list, the class having no default constructor.)
         if (arg.list_count == 0 && of_none.kind == Overload::Chosen && of_none.list_element != 0 && explicit_in(s, of_none.decl, of_none.inst) == 1)
@@ -4417,7 +4420,10 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             // of it, "FLinkerInstancingContext({Tag})" by its copy constructor beside its
             // explicit one from a TSet<FName>.)
             const Expr element = list_element(s, arg);
-            if (constructors_for(s, target, &element, 1, true, true, true).kind == Overload::None && !starts_base(s, element, target & ~kQualMask)) return conv_of(Rank::None);
+            const OverloadResult made = constructors_for(s, target, &element, 1, true, true, true);
+            if (made.kind == Overload::None && !starts_base(s, element, target & ~kQualMask)) return conv_of(Rank::None);
+            // (By two constructors alike: as good as any other conversion through a function.)
+            several = made.kind != Overload::Chosen && made.surely_ambiguous;
         }
         if (arg.list_count == 1 && arg.list_inner != 0) {
             // (One initializer that is a list of one, "{{i}}": not, where no constructor of the
@@ -4465,6 +4471,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         c.ref_quals = static_cast<u8>(is_ref ? target_quals : 0);
         // (Lists among its initializers: whether they fit was not looked into past their number.)
         c.list_not_judged = arg.list_items != 0 || (arg.list_count > 1 && arg.list_lists != 0) || elided;
+        c.user_several = several;
         if (list_not_constructed(s, arg, target, is_ref)) c.deleted_copy = true;
         return c;
     }
@@ -6782,8 +6789,7 @@ static u32 compared_parameters(Sema* s, const Candidate& a, const Candidate& b, 
         // (A pack that began before goes on there: "(size_t, W<P>...)" beside "(size_t, W<T>, P*...)" for one argument.)
         const bool goes_on = f.c != 0 && f.c <= given && type_of(s, canonical(s, s->type_lists.data[f.b + f.c - 1])).kind == TypeKind::PackExpansion;
         ends[i] = f.c <= given && !goes_on;
-        if (goes_on) continue;
-        packs[i] = !ends[i] && type_of(s, canonical(s, s->type_lists.data[f.b + given])).kind == TypeKind::PackExpansion;
+        packs[i] = goes_on || (!ends[i] && type_of(s, canonical(s, s->type_lists.data[f.b + given])).kind == TypeKind::PackExpansion);
     }
     if (!ends[0] && !ends[1]) return given + 1;
     return (ends[0] || packs[0]) && (ends[1] || packs[1]) ? given : 0;

@@ -1429,7 +1429,7 @@ static void note_likelihood(Parser* p, u32 start, u32 end, u32* seen) {
     }
 }
 
-bool skip_attributes(Parser* p) {
+bool skip_attributes_here(Parser* p) {
     bool any = false;
     u32 likelihood = 0;
     for (;;) {

@@ -16252,88 +16252,152 @@ static Str x86_shuffle(Emit* e, X86Shuffle form, const char* type, Str a, Str b,
     return x86_shuffle_line(e, type, a, second, places, lanes);
 }
 
+// The constant that the argument `node` of a built-in function is, a place or an immediate; false if it is none.
+static bool constant_argument(Emit* e, u32 node, u64* out) {
+    Value value = {};
+    Why why = Why::None;
+    if (!scalar_node(e->s, node, e->typer.env, &value, &why)) return false;
+    *out = value.bits;
+    return true;
+}
+
+// __builtin_shufflevector, its places after two vectors in the call of `callee`; or, where that is 0, SSE's shufps (`shufps`) or shufpd, whose places an immediate
+// holds. `v`: the result's type, with no value yet.
+static Val shuffle_builtin(Emit* e, Val v, const u32* args, u32 argc, u32 callee, bool shufps) {
+    const Parser* p = e->s->p;
+    i64 places[64] = {};
+    u32 count = 0;
+    Val a = argc >= 2 ? rvalue(e, args[0]) : Val{};
+    Val b = argc >= 2 ? rvalue(e, args[1]) : Val{};
+    if (e->why != nullptr) return Val{};
+    if (argc < 2 || a.scalar.kind != kVector || b.scalar.kind != kVector || a.scalar.lanes != b.scalar.lanes) return fail(e, "a shuffle of these");
+    if (callee != 0) {
+        u32 third = p->nodes.data[p->nodes.data[p->nodes.data[callee].next].next].next;
+        for (u32 arg = third; arg != 0; arg = p->nodes.data[arg].next) {
+            u64 at = 0;
+            if (p->nodes.data[arg].kind == NodeKind::Pack) {
+                // (Places written as a pack, "__builtin_shufflevector(a, b, args...)": one for each element.)
+                PackUse use = {};
+                if (!body_pack_use(&e->typer, arg, &use)) return fail(e, "a shuffle whose places are not constants");
+                for (u32 k = 0; k < use.count; ++k) {
+                    u32 before = body_pack_begin(&e->typer, use, k);
+                    bool got = count < 64 && constant_argument(e, p->nodes.data[arg].first, &at);
+                    body_pack_end(&e->typer, use, before);
+                    if (!got) return fail(e, "a shuffle whose places are not constants");
+                    places[count++] = static_cast<i64>(static_cast<i32>(static_cast<u32>(at)));
+                }
+                continue;
+            }
+            if (count == 64 || !constant_argument(e, arg, &at)) return fail(e, "a shuffle whose places are not constants");
+            places[count++] = static_cast<i64>(static_cast<i32>(static_cast<u32>(at)));
+        }
+    } else {
+        u64 imm = 0;
+        if (argc != 3 || !constant_argument(e, args[2], &imm)) return fail(e, "a shuffle whose immediate is not a constant");
+        u32 lanes = a.scalar.lanes;
+        if (shufps && (lanes == 4 || lanes == 8)) {
+            // In each 128 bits: two elements of the first vector, then two of the second.
+            for (u32 half = 0; half < lanes; half += 4) {
+                places[count++] = half + (imm & 3);
+                places[count++] = half + ((imm >> 2) & 3);
+                places[count++] = lanes + half + ((imm >> 4) & 3);
+                places[count++] = lanes + half + ((imm >> 6) & 3);
+            }
+        } else if (!shufps && (lanes == 2 || lanes == 4)) {
+            // In each 128 bits: one element of the first vector, then one of the second.
+            for (u32 half = 0; half < lanes; half += 2) {
+                places[count++] = half + ((imm >> half) & 1);
+                places[count++] = lanes + half + ((imm >> (half + 1)) & 1);
+            }
+        } else {
+            return fail(e, "a shuffle of vectors of this size");
+        }
+    }
+    if (count != v.scalar.lanes) return fail(e, "a shuffle whose result is not as wide as its places");
+    ensure_block(e);
+    v.text = temp_name(e);
+    putf(e->out, "  %.*s = shufflevector %s %.*s, %s %.*s, <%u x i32> <", S(v.text), reg_type(a.scalar), S(a.text), reg_type(b.scalar), S(b.text), count);
+    for (u32 i = 0; i < count; ++i) {
+        if (places[i] < 0) {
+            putf(e->out, "%si32 poison", i != 0 ? ", " : "");
+        } else {
+            putf(e->out, "%si32 %lld", i != 0 ? ", " : "", static_cast<long long>(places[i]));
+        }
+    }
+    put(e->out, str_lit(">\n"));
+    return v;
+}
+
+// The low 32 bits of each 64-bit half, multiplied to 64 bits (as unsigned, or signed for
+// pmuldq): as clang writes it, in the halves, and given back as the first argument's type.
+// (`wider`: of 256 bits. `v`: the result's type, with no value yet.)
+static Val multiplied_low_halves(Emit* e, Val v, const u32* args, bool is_signed, bool wider) {
+    const char* halved = wider ? "<4 x i64>" : "<2 x i64>";
+    const char* by32 = wider ? "<i64 32, i64 32, i64 32, i64 32>" : "<i64 32, i64 32>";
+    const char* low = wider ? "<i64 4294967295, i64 4294967295, i64 4294967295, i64 4294967295>" : "<i64 4294967295, i64 4294967295>";
+    Val a = rvalue(e, args[0]);
+    Val b = rvalue(e, args[1]);
+    if (e->why != nullptr) return Val{};
+    if (a.scalar.kind != kVector || b.scalar.kind != kVector) return fail(e, "an argument of this type to one of the compiler's own functions");
+    ensure_block(e);
+    Str halves[2] = {};
+    for (u32 i = 0; i < 2; ++i) {
+        const Val& arg = i == 0 ? a : b;
+        Str wide = temp_name(e);
+        halves[i] = temp_name(e);
+        putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(wide), reg_type(arg.scalar), S(arg.text), halved);
+        if (is_signed) {
+            Str up = temp_name(e);
+            putf(e->out, "  %.*s = shl %s %.*s, %s\n", S(up), halved, S(wide), by32);
+            putf(e->out, "  %.*s = ashr %s %.*s, %s\n", S(halves[i]), halved, S(up), by32);
+        } else {
+            putf(e->out, "  %.*s = and %s %.*s, %s\n", S(halves[i]), halved, S(wide), low);
+        }
+    }
+    Str product = temp_name(e);
+    putf(e->out, "  %.*s = mul %s %.*s, %.*s\n", S(product), halved, S(halves[0]), S(halves[1]));
+    v.scalar = a.scalar;
+    v.text = temp_name(e);
+    putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(v.text), halved, S(product), reg_type(a.scalar));
+    return v;
+}
+
+// The vector argument `vector` of a built-in function in *a, the type of its elements, and which of its lanes the constant `place` names, counted around them.
+// False where that fails, with e->why.
+static bool vector_and_lane(Emit* e, u32 vector, u32 place, Val* a, QualType* element, u64* lane) {
+    Sema* s = e->s;
+    if (!constant_argument(e, place, lane)) {
+        fail(e, "a lane that is not a constant");
+        return false;
+    }
+    *a = rvalue(e, vector);
+    if (e->why != nullptr) return false;
+    const Type vc = canonical_type(s, canonical(s, body_expr(&e->typer, vector).type));
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    if (a->scalar.kind != kVector || vc.kind != TypeKind::Vector || !sema_size_align(s, vc.a, &size, &align, &why) || size == 0) {
+        fail(e, "an argument of this type to one of the compiler's own functions");
+        return false;
+    }
+    const u64 lanes = vc.b / size;
+    *lane = lanes != 0 ? *lane % lanes : 0;
+    *element = vc.a;
+    return true;
+}
+
 Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, u32 callee, bool* handled) {
     Sema* s = e->s;
-    const Parser* p = s->p;
     *handled = true;
     Val v = {};
     v.type = type;
     v.scalar = scalar_of(s, type);
     Scalar sc = v.scalar;
     const char* ty = reg_type(sc);
-    auto immediate = [&](u32 node, u64* out) -> bool {
-        Value value = {};
-        Why why = Why::None;
-        if (!scalar_node(s, node, e->typer.env, &value, &why)) return false;
-        *out = value.bits;
-        return true;
-    };
     bool shufps = str_eq(name, str_lit("__builtin_ia32_shufps")) || str_eq(name, str_lit("__builtin_ia32_shufps256"));
     bool shufpd = str_eq(name, str_lit("__builtin_ia32_shufpd")) || str_eq(name, str_lit("__builtin_ia32_shufpd256"));
     bool general = str_eq(name, str_lit("__builtin_shufflevector"));
-    if (shufps || shufpd || general) {
-        i64 places[64] = {};
-        u32 count = 0;
-        Val a = argc >= 2 ? rvalue(e, args[0]) : Val{};
-        Val b = argc >= 2 ? rvalue(e, args[1]) : Val{};
-        if (e->why != nullptr) return Val{};
-        if (argc < 2 || a.scalar.kind != kVector || b.scalar.kind != kVector || a.scalar.lanes != b.scalar.lanes) return fail(e, "a shuffle of these");
-        if (general) {
-            u32 third = p->nodes.data[p->nodes.data[p->nodes.data[callee].next].next].next;
-            for (u32 arg = third; arg != 0; arg = p->nodes.data[arg].next) {
-                u64 at = 0;
-                if (p->nodes.data[arg].kind == NodeKind::Pack) {
-                    // (Places written as a pack, "__builtin_shufflevector(a, b, args...)": one for each element.)
-                    PackUse use = {};
-                    if (!body_pack_use(&e->typer, arg, &use)) return fail(e, "a shuffle whose places are not constants");
-                    for (u32 k = 0; k < use.count; ++k) {
-                        u32 before = body_pack_begin(&e->typer, use, k);
-                        bool got = count < 64 && immediate(p->nodes.data[arg].first, &at);
-                        body_pack_end(&e->typer, use, before);
-                        if (!got) return fail(e, "a shuffle whose places are not constants");
-                        places[count++] = static_cast<i64>(static_cast<i32>(static_cast<u32>(at)));
-                    }
-                    continue;
-                }
-                if (count == 64 || !immediate(arg, &at)) return fail(e, "a shuffle whose places are not constants");
-                places[count++] = static_cast<i64>(static_cast<i32>(static_cast<u32>(at)));
-            }
-        } else {
-            u64 imm = 0;
-            if (argc != 3 || !immediate(args[2], &imm)) return fail(e, "a shuffle whose immediate is not a constant");
-            u32 lanes = a.scalar.lanes;
-            if (shufps && (lanes == 4 || lanes == 8)) {
-                // In each 128 bits: two elements of the first vector, then two of the second.
-                for (u32 half = 0; half < lanes; half += 4) {
-                    places[count++] = half + (imm & 3);
-                    places[count++] = half + ((imm >> 2) & 3);
-                    places[count++] = lanes + half + ((imm >> 4) & 3);
-                    places[count++] = lanes + half + ((imm >> 6) & 3);
-                }
-            } else if (shufpd && (lanes == 2 || lanes == 4)) {
-                // In each 128 bits: one element of the first vector, then one of the second.
-                for (u32 half = 0; half < lanes; half += 2) {
-                    places[count++] = half + ((imm >> half) & 1);
-                    places[count++] = lanes + half + ((imm >> (half + 1)) & 1);
-                }
-            } else {
-                return fail(e, "a shuffle of vectors of this size");
-            }
-        }
-        if (count != sc.lanes) return fail(e, "a shuffle whose result is not as wide as its places");
-        ensure_block(e);
-        v.text = temp_name(e);
-        putf(e->out, "  %.*s = shufflevector %s %.*s, %s %.*s, <%u x i32> <", S(v.text), reg_type(a.scalar), S(a.text), reg_type(b.scalar), S(b.text), count);
-        for (u32 i = 0; i < count; ++i) {
-            if (places[i] < 0) {
-                putf(e->out, "%si32 poison", i != 0 ? ", " : "");
-            } else {
-                putf(e->out, "%si32 %lld", i != 0 ? ", " : "", static_cast<long long>(places[i]));
-            }
-        }
-        put(e->out, str_lit(">\n"));
-        return v;
-    }
+    if (shufps || shufpd || general) return shuffle_builtin(e, v, args, argc, general ? callee : 0, shufps);
     if (name.len > 20 && std::memcmp(name.data, "__builtin_ia32_sqrtp", 20) == 0 && argc == 1 && sc.lane_float) {
         Val a = rvalue(e, args[0]);
         if (e->why != nullptr) return Val{};
@@ -16445,7 +16509,7 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         }
         if (shuffle != nullptr && (argc == 2 || argc == 3)) {
             u64 imm = 0;
-            if (!immediate(args[argc - 1], &imm)) return fail(e, "a shuffle whose immediate is not a constant");
+            if (!constant_argument(e, args[argc - 1], &imm)) return fail(e, "a shuffle whose immediate is not a constant");
             Val a = rvalue(e, args[0]);
             Val b = argc == 3 ? rvalue(e, args[1]) : Val{};
             if (e->why != nullptr) return Val{};
@@ -16476,7 +16540,7 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
             // (By the predicate's low four bits: the upper sixteen differ only in which signal.)
             static const char* const predicates[16] = {"oeq", "olt", "ole", "uno", "une", "uge", "ugt", "ord", "ueq", "ult", "ule", "false", "one", "oge", "ogt", "true"};
             u64 imm = 0;
-            if (!immediate(args[2], &imm) || imm > 31) return fail(e, "a comparison whose predicate is not a constant below 32");
+            if (!constant_argument(e, args[2], &imm) || imm > 31) return fail(e, "a comparison whose predicate is not a constant below 32");
             Val a = rvalue(e, args[0]);
             Val b = rvalue(e, args[1]);
             if (e->why != nullptr) return Val{};
@@ -16596,38 +16660,8 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
         return v;
     }
     if (ia32 && (str_eq(rest, str_lit("pmuludq128")) || str_eq(rest, str_lit("pmuldq128")) || str_eq(rest, str_lit("pmuludq256")) || str_eq(rest, str_lit("pmuldq256"))) && argc == 2) {
-        // The low 32 bits of each 64-bit half, multiplied to 64 bits (as unsigned, or signed for
-        // pmuldq): as clang writes it, in the halves, and given back as the first argument's type.
-        bool is_signed = str_eq(rest, str_lit("pmuldq128")) || str_eq(rest, str_lit("pmuldq256"));
-        bool wider = rest.data[rest.len - 3] == '2';
-        const char* halved = wider ? "<4 x i64>" : "<2 x i64>";
-        const char* by32 = wider ? "<i64 32, i64 32, i64 32, i64 32>" : "<i64 32, i64 32>";
-        const char* low = wider ? "<i64 4294967295, i64 4294967295, i64 4294967295, i64 4294967295>" : "<i64 4294967295, i64 4294967295>";
-        Val a = rvalue(e, args[0]);
-        Val b = rvalue(e, args[1]);
-        if (e->why != nullptr) return Val{};
-        if (a.scalar.kind != kVector || b.scalar.kind != kVector) return fail(e, "an argument of this type to one of the compiler's own functions");
-        ensure_block(e);
-        Str halves[2] = {};
-        for (u32 i = 0; i < 2; ++i) {
-            const Val& arg = i == 0 ? a : b;
-            Str wide = temp_name(e);
-            halves[i] = temp_name(e);
-            putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(wide), reg_type(arg.scalar), S(arg.text), halved);
-            if (is_signed) {
-                Str up = temp_name(e);
-                putf(e->out, "  %.*s = shl %s %.*s, %s\n", S(up), halved, S(wide), by32);
-                putf(e->out, "  %.*s = ashr %s %.*s, %s\n", S(halves[i]), halved, S(up), by32);
-            } else {
-                putf(e->out, "  %.*s = and %s %.*s, %s\n", S(halves[i]), halved, S(wide), low);
-            }
-        }
-        Str product = temp_name(e);
-        putf(e->out, "  %.*s = mul %s %.*s, %.*s\n", S(product), halved, S(halves[0]), S(halves[1]));
-        v.scalar = a.scalar;
-        v.text = temp_name(e);
-        putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(v.text), halved, S(product), reg_type(a.scalar));
-        return v;
+        const bool is_signed = str_eq(rest, str_lit("pmuldq128")) || str_eq(rest, str_lit("pmuldq256"));
+        return multiplied_low_halves(e, v, args, is_signed, rest.data[rest.len - 3] == '2');
     }
     if (ia32 && str_eq(rest, str_lit("vcvtph2ps256")) && argc == 1) {
         // Eight half-precision numbers widened to floats.
@@ -16658,45 +16692,27 @@ Val vector_builtin(Emit* e, Str name, QualType type, const u32* args, u32 argc, 
     }
     if (ia32 && rest.len > 8 && std::memcmp(rest.data, "vec_ext_", 8) == 0 && argc == 2) {
         // One of the vector's lanes.
+        Val a = {};
+        QualType element = 0;
         u64 lane = 0;
-        if (!immediate(args[1], &lane)) return fail(e, "a lane that is not a constant");
-        Val a = rvalue(e, args[0]);
-        if (e->why != nullptr) return Val{};
-        QualType vector_type = canonical(s, body_expr(&e->typer, args[0]).type);
-        const Type vc = canonical_type(s, vector_type);
-        u64 element_size = 0;
-        u32 element_align = 0;
-        Why size_why = Why::None;
-        if (a.scalar.kind != kVector || vc.kind != TypeKind::Vector || !sema_size_align(s, vc.a, &element_size, &element_align, &size_why) || element_size == 0) {
-            return fail(e, "an argument of this type to one of the compiler's own functions");
-        }
-        u64 lanes = vc.b / element_size;
+        if (!vector_and_lane(e, args[0], args[1], &a, &element, &lane)) return Val{};
         ensure_block(e);
         v.text = temp_name(e);
-        putf(e->out, "  %.*s = extractelement %s %.*s, i64 %llu\n", S(v.text), reg_type(a.scalar), S(a.text), static_cast<unsigned long long>(lanes != 0 ? lane % lanes : 0));
+        putf(e->out, "  %.*s = extractelement %s %.*s, i64 %llu\n", S(v.text), reg_type(a.scalar), S(a.text), static_cast<unsigned long long>(lane));
         return v;
     }
     if (ia32 && rest.len > 8 && std::memcmp(rest.data, "vec_set_", 8) == 0 && argc == 3) {
         // The vector with one lane replaced (_mm_insert_epi8/16/32/64), the value made the lane's type.
+        Val a = {};
+        QualType element = 0;
         u64 lane = 0;
-        if (!immediate(args[2], &lane)) return fail(e, "a lane that is not a constant");
-        Val a = rvalue(e, args[0]);
+        if (!vector_and_lane(e, args[0], args[2], &a, &element, &lane)) return Val{};
+        Val x = convert(e, rvalue(e, args[1]), element, false);
         if (e->why != nullptr) return Val{};
-        QualType vector_type = canonical(s, body_expr(&e->typer, args[0]).type);
-        const Type vc = canonical_type(s, vector_type);
-        u64 element_size = 0;
-        u32 element_align = 0;
-        Why size_why = Why::None;
-        if (a.scalar.kind != kVector || vc.kind != TypeKind::Vector || !sema_size_align(s, vc.a, &element_size, &element_align, &size_why) || element_size == 0) {
-            return fail(e, "an argument of this type to one of the compiler's own functions");
-        }
-        Val x = convert(e, rvalue(e, args[1]), vc.a, false);
-        if (e->why != nullptr) return Val{};
-        u64 lanes = vc.b / element_size;
         ensure_block(e);
         v.text = temp_name(e);
         putf(e->out, "  %.*s = insertelement %s %.*s, %s %.*s, i64 %llu\n", S(v.text), reg_type(a.scalar), S(a.text), reg_type(x.scalar), S(x.text),
-             static_cast<unsigned long long>(lanes != 0 ? lane % lanes : 0));
+             static_cast<unsigned long long>(lane));
         return v;
     }
     // The rest are LLVM's intrinsics for the instruction, called with the arguments as they

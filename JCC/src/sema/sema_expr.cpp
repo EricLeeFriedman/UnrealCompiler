@@ -53810,12 +53810,44 @@ static void check_using_in_template_class(Sema* s, u32 decl) {
     if (!of_operator && class_has_no_member(s, type, word.ident)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMember);
 }
 
+// "using A::x; using B::A::x;": the same class, named two ways. Of "using a::b::x;" written with names alone.
+static bool using_named_again(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const auto class_named = [&](u32 of) -> u32 {
+        const u32 tok = p->decls.data[of].tok;
+        if (tok < 3 || !tok_is(s, tok - 1, Tok::ColonColon) || !(tok_is(s, tok + 1, Tok::Semi) || tok_is(s, tok + 1, Tok::Comma))) return 0;
+        u32 first = tok;
+        while (first >= 2 && tok_is(s, first - 1, Tok::ColonColon) && tok_at(s, first - 2).kind == Tok::Identifier) first -= 2;
+        if (first == tok) return 0;
+        if (first != 0 && tok_is(s, first - 1, Tok::ColonColon)) --first;  // ("::N::A::x")
+        if (first == 0 || !(kw_at(s, first - 1) == Kw::using_ || tok_is(s, first - 1, Tok::Comma))) return 0;
+        QualType type = 0;
+        bool is_namespace = false;
+        Why why = Why::None;
+        if (!read_qualifier(s, tok - 2, tok - 1, Env{0, of}, &type, &is_namespace, &why) || is_namespace) return 0;
+        const Type named = canonical_type(s, type);
+        return named.kind == TypeKind::Record && named.d == 0 && named.a != 0 && !decl_is_dependent(s, named.a) ? named.a : 0;
+    };
+    const u32 owner = p->scopes.data[d.scope].owner;
+    u32 mine = 0;
+    for (u32 c = p->decls.data[owner].first_child; c != 0 && c != decl; c = p->decls.data[c].next) {
+        const Decl& o = p->decls.data[c];
+        if (o.kind != DeclKind::UsingDecl || o.scope != d.scope || o.name != d.name) continue;
+        if (mine == 0) mine = class_named(decl);
+        if (mine != 0 && class_named(c) == mine) return true;
+    }
+    return false;
+}
+
 // "using B::a; using B::a;": a class declares a name it takes from a base once.
 static void check_using_repeated(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::UsingDecl || d.name == 0 || d.name >= kNameSpecial || p->lang_c || (d.flags & (kDeclSpecialization | kDeclInheriting))) return;
+    if (d.kind != DeclKind::UsingDecl || d.name == 0 || d.name >= kNameSpecial || p->lang_c || (d.flags & kDeclSpecialization)) return;
     if (d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
+    if (!scope_is_templated(p, d.scope) && using_named_again(s, decl)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingRepeated);
+    if (d.flags & kDeclInheriting) return;
     // (The plain "using B::a;".)
     const auto plain = [&](u32 tok) {
         return tok >= 3 && tok_at(s, tok).kind == Tok::Identifier && tok_is(s, tok - 1, Tok::ColonColon) && tok_at(s, tok - 2).kind == Tok::Identifier && (kw_at(s, tok - 3) == Kw::using_ || tok_is(s, tok - 3, Tok::Comma)) &&

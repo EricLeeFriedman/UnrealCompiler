@@ -32,3 +32,7 @@ int value, gnu;
 template <class T> struct Found { typename T::value::type x; };
 template <class T> void look(T t) { typename T::value::type z; (void)z; (void)t; }
 [[gnu::always_inline]] inline void attributed() {}
+// A variable made from itself is no function.
+struct Itself { Itself(const Itself&); };
+Itself itself(itself);
+int number(number);

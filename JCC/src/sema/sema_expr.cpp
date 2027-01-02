@@ -48986,6 +48986,8 @@ static void check_qualifiers_are_scopes(Sema* s, u32 end) {
             if (depth == 0) defaulted = kind == Tok::Comma ? false : defaulted || kind == Tok::Equal;
             if (depth != 0 || defaulted || kind != Tok::Identifier || p->toks.data[t].reserved != 0 || tok_at(s, t).ident >= idents || declared[tok_at(s, t).ident] != 1) continue;
             const Tok before = tok_at(s, t - 1).kind;
+            // ("S v(v);", read as a function: a variable made from itself.)
+            if (tok_at(s, t).ident == d.name && p->scopes.data[d.scope].kind != ScopeKind::Class) continue;
             const Tok after = tok_at(s, t + 1).kind;
             // (A C list of bare names, "int f(a, b) int a; {...}", is of no prototype: C is judged by what follows the name.)
             const bool typed = after == Tok::Star || after == Tok::Identifier || (!p->lang_c && (after == Tok::RParen || after == Tok::Comma || after == Tok::Amp));

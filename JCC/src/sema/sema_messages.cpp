@@ -284,7 +284,7 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::MemberInTwoBases: return "a member named '%' is in two base classes of the object's class";
         case DiagCode::DefinesNoMember: return "'%' is defined here, but its class or namespace does not declare it so";
         case DiagCode::FunctionRedefined: return "the function '%' is defined twice with the same type";
-        case DiagCode::NeedsCompareHeader: return "a defaulted operator<=> needs std::strong_ordering: include <compare>";
+        case DiagCode::NeedsCompareHeader: return "operator<=> needs std::strong_ordering: include <compare>";
         case DiagCode::SpaceshipSigns: return "'<=>' of a signed and an unsigned number: convert one of them";
         case DiagCode::ComparisonNotFriend: return "a defaulted comparison has to be a member or a friend of the class";
         case DiagCode::PlaceholderConstraint: return "the type deduced for this 'auto' does not satisfy its concept";

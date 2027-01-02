@@ -8027,7 +8027,7 @@ static void report_deprecated(Sema* s, u32 tok, u32 decl) {
 }
 
 // "struct T { ... } __attribute__((deprecated));": the attribute after the class's body.
-static bool deprecated_after_body(Sema* s, u32 decl) {
+static bool deprecated_after_body(Sema* s, u32 decl, bool unavailable = false) {
     const Parser* p = s->p;
     if (p->decls.data[decl].kind != DeclKind::Class) return false;
     u32 t = p->decls.data[decl].tok;
@@ -8037,7 +8037,7 @@ static bool deprecated_after_body(Sema* s, u32 decl) {
         else if (tok_is(s, t, Tok::RBrace) && --depth == 0) break;
         else if (depth == 0) return false;
     }
-    return t + 1 < p->toks.count && kw_at(s, t + 1) == Kw::attribute && attribute_names(s, t + 1, t + 16, str_lit("deprecated"), str_lit("__deprecated__"));
+    return t + 1 < p->toks.count && kw_at(s, t + 1) == Kw::attribute && attribute_names(s, t + 1, t + 16, unavailable ? str_lit("unavailable") : str_lit("deprecated"), unavailable ? str_lit("__unavailable__") : str_lit("__deprecated__"));
 }
 
 // Whether what `function` writes is itself deprecated: it, its declaration in the class or a class around it.
@@ -8052,7 +8052,7 @@ static bool in_deprecated(Sema* s, u32 function, bool unavailable = false) {
     }
     for (u32 scope = p->decls.data[function].scope, steps = 0; scope != 0 && steps < 64; scope = p->scopes.data[scope].parent, ++steps) {
         const u32 owner = p->scopes.data[scope].owner;
-        if (owner != 0 && owner < p->decls.count && (decl_is_deprecated(s, owner, nullptr, unavailable) || (!unavailable && deprecated_after_body(s, owner)))) return true;
+        if (owner != 0 && owner < p->decls.count && (decl_is_deprecated(s, owner, nullptr, unavailable) || deprecated_after_body(s, owner, unavailable))) return true;
     }
     return false;
 }
@@ -8085,10 +8085,15 @@ static bool one_of_several_functions(Sema* s, u32 function) {
     return false;
 }
 
-// Whether `decl` is marked "__attribute__((unavailable))", and the code that uses it is not.
+static bool limited_by_enable_if(Sema* s, u32 decl);
+
+// Whether `decl` is marked "__attribute__((unavailable))", and the code that uses it is not. Not a function an "enable_if"
+// may take out of the choice, which is not looked into: abseil's "unavailable" traps for a call with the wrong arguments.
 static bool marked_unavailable(Typer* t, u32 decl) {
     u32 marked = 0;
-    return decl_is_deprecated(t->s, decl, &marked, true) && !said_for_a_platform(t->s, marked) && !(t->function != 0 && in_deprecated(t->s, t->function, true));
+    return decl_is_deprecated(t->s, decl, &marked, true) && !said_for_a_platform(t->s, marked) &&
+           !(t->s->p->decls.data[decl].kind == DeclKind::Function && limited_by_enable_if(t->s, decl)) &&
+           !(t->function != 0 && in_deprecated(t->s, t->function, true));
 }
 
 // -Wdeprecated-declarations: a function, variable, member or enumerator marked deprecated is used by name,
@@ -19148,6 +19153,14 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
     if (s->p->lang_c && !t->judging && s->unevaluated == 0) check_pointer_integer(t, n, operands);
     if (op == Tok::Spaceship && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) check_spaceship_signs(t, n, operands);
     const bool checked_as_written = !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0;
+    // ("1 <=> 2" with no std::strong_ordering declared.)
+    if (op == Tok::Spaceship && checked_as_written && operands[0].type != 0 && operands[1].type != 0 && !is_unresolved(s, operands[0].type) && !is_unresolved(s, operands[1].type)) {
+        const Type a = canonical_type(s, operands[0].type);
+        const Type b = canonical_type(s, operands[1].type);
+        if (a.kind == TypeKind::Builtin && b.kind == TypeKind::Builtin && builtin_is_integer(a.builtin) && builtin_is_integer(b.builtin) && std_ordering(s, str_lit("strong_ordering")) == 0) {
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NeedsCompareHeader);
+        }
+    }
     if (s->p->cxx26 && checked_as_written && operands[0].type != 0 && operands[1].type != 0 &&
         (op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual) &&
         canonical_type(s, operands[0].type).kind == TypeKind::Array && canonical_type(s, operands[1].type).kind == TypeKind::Array) {
@@ -22684,9 +22697,13 @@ static void check_specifier_use(Sema* s, u32 decl) {
     if (d.kind == DeclKind::Var && !p->lang_c && has_specifier(s, decl, Kw::thread_local_)) {
         // ("thread_local __thread int x;": one of the two is written.)
         const DeclSyntax* sx = syntax_or_null(s, decl);
-        u32 said = 0;
-        for (u32 t = sx != nullptr ? sx->spec_first : 0; sx != nullptr && t < sx->spec_end; ++t) said += kw_at(s, t) == Kw::thread_local_ || kw_at(s, t) == Kw::thread;
-        if (said >= 2) {
+        bool keyword = false;
+        bool other = false;  // (the same one twice is only warned of)
+        for (u32 t = sx != nullptr ? sx->spec_first : 0; sx != nullptr && t < sx->spec_end; ++t) {
+            keyword = keyword || kw_at(s, t) == Kw::thread_local_;
+            other = other || kw_at(s, t) == Kw::thread;
+        }
+        if (keyword && other) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecifiersDoNotFit);
             return;
         }
@@ -26744,7 +26761,14 @@ Expr cast_expr(Typer* t, const Node& n) {
     const u32 value_node = n.first != 0 ? s->p->nodes.data[n.first].next : 0;
     require_complete(t, type, n.tok, DiagCode::IncompleteCast);
     // ("(int())a": no cast gives a function or an array.)
-    if (n.kind == NodeKind::CStyleCast && !t->judging && !t->in_template && t->body_inst == 0 && !is_unresolved(s, type) && (c.kind == TypeKind::Function || c.kind == TypeKind::Array)) {
+    // (But "(int[])(42)" and "(int[2])42" are C++20's arrays, made of what converts to an element as from values in parentheses.)
+    const auto of_element = [&]() {
+        if (s->p->before_cxx20 || s->p->lang_c || value_node == 0) return false;
+        const Expr given = type_expr(t, value_node, 0);
+        return given.type != 0 && (is_unresolved(s, given.type) || expr_converts(s, given, c.a) != 0);
+    };
+    if (n.kind == NodeKind::CStyleCast && !t->judging && !t->in_template && t->body_inst == 0 && !is_unresolved(s, type) &&
+        (c.kind == TypeKind::Function || (c.kind == TypeKind::Array && !of_element()))) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
     }
     // ("typedef int A[2]; A(1)": no array is made from values in parentheses before C++20.)
@@ -52848,6 +52872,12 @@ static void check_using_conflict(Sema* s, u32 decl) {
         bool clash = tag(o.kind) ? tag(named.kind) : object(o.kind) && (object(named.kind) || named.kind == DeclKind::Function);
         // (A member that is no function and one that is, of one name, in a class: "void A(); using bar::A;" of an "int A".)
         if (home == ScopeKind::Class && ((object(named.kind) && o.kind == DeclKind::Function) || (object(o.kind) && named.kind == DeclKind::Function))) clash = true;
+        // ("void f(int = 1); using N::f;" in a function of N: the block's declaration is of N's own f.)
+        if (o.kind == DeclKind::Function && named.kind == DeclKind::Function && (home == ScopeKind::Block || home == ScopeKind::Function)) {
+            u32 around = d.scope;
+            for (u32 up = 0; up < 64 && around != 0 && p->scopes.data[around].kind != ScopeKind::Namespace; ++up) around = p->scopes.data[around].parent;
+            if (around == named.scope) continue;
+        }
         // ("using N::f; void f(int);" beside "N::f(int)": the same name and parameters in one namespace or block.)
         if (o.kind == DeclKind::Function && named.kind == DeclKind::Function && home != ScopeKind::Class && p->scopes.data[named.scope].kind == ScopeKind::Namespace && !written_extern(s, named.tok) && !written_extern(s, o.tok)) {
             const QualType mine = decl_type(s, other, 0);

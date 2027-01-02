@@ -1081,6 +1081,30 @@ bool gen_min_max(FnCg* c, u32 i, const Inst& inst) {
 
 }  // namespace
 
+// "c ? 8 : 0" and "c ? 0 : 8" are the condition, moved up: no register for either number, and no choice.
+static bool gen_one_bit(FnCg* c, u32 i, const Inst& inst) {
+    Asm* a = &c->a;
+    const u32* x = c->extra + inst.b;
+    const Value* v = &c->values[i];
+    i64 yes = 0, no = 0;
+    if (v->size > 8 || !const_int(c, x[0], inst.type, &yes) || !const_int(c, x[1], inst.type, &no) || (yes != 0) == (no != 0)) return false;
+    const u32 bits = type_info(c, inst.type).bits;
+    const u64 one_of = static_cast<u64>(yes | no) & (bits >= 64 ? ~u64{0} : (u64{1} << bits) - 1);
+    if (!is_pow2(one_of)) return false;
+    Flags fl = gen_condition(c, inst.a);
+    if (no != 0) {
+        // (The other way round: each flag, and how they are joined.)
+        fl.a = cond_not(fl.a);
+        fl.b = cond_not(fl.b);
+        if (fl.mode != FL_ONE) fl.mode = fl.mode == FL_AND ? FL_OR : FL_AND;
+    }
+    const Reg to = def_reg(c, i);
+    flags_to_reg(c, fl, to);
+    if (const u32 by = static_cast<u32>(std::countr_zero(one_of)); by != 0) shift_ri(a, SH_SHL, by < 32 ? 4 : 8, to, static_cast<u8>(by));
+    def_done(c, i, VF_ZX);
+    return true;
+}
+
 void gen_select(FnCg* c, u32 i, const Inst& inst) {
     Asm* a = &c->a;
     const u32* x = c->extra + inst.b;
@@ -1106,6 +1130,7 @@ void gen_select(FnCg* c, u32 i, const Inst& inst) {
         return;
     }
     if (v->cls == C_XMM && gen_min_max(c, i, inst)) return;
+    if (v->cls == C_GPR && gen_one_bit(c, i, inst)) return;
     const u8 clean = v->cls == C_GPR && has_zeroes_above(c, x[0], inst.type) && has_zeroes_above(c, x[1], inst.type) ? VF_ZX : u8{0};
     // Both values are in registers before the compare: loading one could need the flags' place.
     c->flags_free = true;

@@ -258,7 +258,7 @@ L0:
 
 $"??0H@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?1??call6@@YAHXZ@@B6@@QEAA@V<lambda_1>@?1??call6@@YAHXZ@@Z"(ptr %this, i8 %a0) comdat {
+define internal ptr @"??$?0V<lambda_1>@?1??call6@@YAHXZ@@B6@@QEAA@V<lambda_1>@?1??call6@@YAHXZ@@Z"(ptr %this, i8 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v62 = alloca [1 x i8], align 1
@@ -270,8 +270,6 @@ L0:
   %t2 = load ptr, ptr %this.addr, align 8
   ret ptr %t2
 }
-
-$"??$?0V<lambda_1>@?1??call6@@YAHXZ@@B6@@QEAA@V<lambda_1>@?1??call6@@YAHXZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

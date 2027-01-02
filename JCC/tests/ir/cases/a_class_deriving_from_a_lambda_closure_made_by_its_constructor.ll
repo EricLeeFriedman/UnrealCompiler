@@ -43,7 +43,7 @@ L0:
 
 $"?invoker_of@@YA@U?$identity@X@@@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$make_invoker@V<lambda_1>@?1??run@@YAHXZ@U?$identity@H@@@@YA?A_P$$QEAV<lambda_1>@?1??run@@YAHXZ@U?$identity@H@@@Z"(ptr sret([8 x i8]) align 4 %ret, ptr %a0, i8 %a1) comdat {
+define internal void @"??$make_invoker@V<lambda_1>@?1??run@@YAHXZ@U?$identity@H@@@@YA?A_P$$QEAV<lambda_1>@?1??run@@YAHXZ@U?$identity@H@@@Z"(ptr sret([8 x i8]) align 4 %ret, ptr %a0, i8 %a1) {
 L0:
   %m0 = alloca [8 x i8], align 4
   %v31 = alloca ptr, align 8
@@ -56,8 +56,6 @@ L0:
   %t2 = call ptr @"??0?$invoker@V<lambda_1>@?1??run@@YAHXZ@U?$identity@H@@@@QEAA@V<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %ret, i64 %t1)
   ret void
 }
-
-$"??$make_invoker@V<lambda_1>@?1??run@@YAHXZ@U?$identity@H@@@@YA?A_P$$QEAV<lambda_1>@?1??run@@YAHXZ@U?$identity@H@@@Z" = comdat any
 
 define linkonce_odr dso_local void @"??$make_invoker@V<lambda_1>@?1??invoker_of@@YA@U?$identity@X@@@Z@U?$identity@$$V@@@@YA?A_P$$QEAV<lambda_1>@?1??invoker_of@@YA@U?$identity@X@@@Z@U?$identity@$$V@@@Z"(ptr sret([1 x i8]) align 1 %ret, ptr %a0, i8 %a1) comdat {
 L0:
@@ -75,7 +73,7 @@ L0:
 
 $"??$make_invoker@V<lambda_1>@?1??invoker_of@@YA@U?$identity@X@@@Z@U?$identity@$$V@@@@YA?A_P$$QEAV<lambda_1>@?1??invoker_of@@YA@U?$identity@X@@@Z@U?$identity@$$V@@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??0?$invoker@V<lambda_1>@?1??run@@YAHXZ@U?$identity@H@@@@QEAA@V<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %this, i64 %a0) comdat {
+define internal ptr @"??0?$invoker@V<lambda_1>@?1??run@@YAHXZ@U?$identity@H@@@@QEAA@V<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %this, i64 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v25 = alloca [8 x i8], align 4
@@ -88,8 +86,6 @@ L0:
   %t3 = load ptr, ptr %this.addr, align 8
   ret ptr %t3
 }
-
-$"??0?$invoker@V<lambda_1>@?1??run@@YAHXZ@U?$identity@H@@@@QEAA@V<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0?$invoker@V<lambda_1>@?1??invoker_of@@YA@U?$identity@X@@@Z@U?$identity@$$V@@@@QEAA@V<lambda_1>@?1??invoker_of@@YA@U?$identity@X@@@Z@@Z"(ptr %this, i8 %a0) comdat {
 L0:
@@ -106,15 +102,13 @@ L0:
 
 $"??0?$invoker@V<lambda_1>@?1??invoker_of@@YA@U?$identity@X@@@Z@U?$identity@$$V@@@@QEAA@V<lambda_1>@?1??invoker_of@@YA@U?$identity@X@@@Z@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$move@V<lambda_1>@?1??run@@YAHXZ@@std@@YA$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAV1?1??2@YAHXZ@@Z"(ptr %a0) comdat {
+define internal ptr @"??$move@V<lambda_1>@?1??run@@YAHXZ@@std@@YA$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAV1?1??2@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v13 = alloca ptr, align 8
   store ptr %a0, ptr %v13, align 8
   %t0 = load ptr, ptr %v13, align 8
   ret ptr %t0
 }
-
-$"??$move@V<lambda_1>@?1??run@@YAHXZ@@std@@YA$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAV1?1??2@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$move@V<lambda_1>@?1??invoker_of@@YA@U?$identity@X@@@Z@@std@@YA$$QEAV<lambda_1>@?1??invoker_of@@YA@U?$identity@X@@@Z@AEAV1?1??2@YA@0@Z@@Z"(ptr %a0) comdat {
 L0:

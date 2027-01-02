@@ -44,7 +44,7 @@ L0:
   ret i32 %t8
 }
 
-define linkonce_odr dso_local i32 @"??$Invoke@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@PEAXUGuid@@USeqId@@@Z"(ptr %a0, ptr %a1, ptr %a2, i32 %a3) comdat {
+define internal i32 @"??$Invoke@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@PEAXUGuid@@USeqId@@@Z"(ptr %a0, ptr %a1, ptr %a2, i32 %a3) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [16 x i8], align 4
@@ -65,8 +65,6 @@ L0:
   %t4 = call i32 (ptr, ...) @"lambda.0"(ptr %t0, ptr %t3, ptr %m1, i32 %t1)
   ret i32 %t4
 }
-
-$"??$Invoke@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@PEAXUGuid@@USeqId@@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

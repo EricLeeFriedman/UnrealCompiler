@@ -28,7 +28,7 @@ L0:
   ret i32 3
 }
 
-define linkonce_odr dso_local i32 @"??$call_@V<lambda_1>@?1??run@@YAHXZ@@Fn@@SAHPEAX@Z"(ptr %a0) comdat {
+define internal i32 @"??$call_@V<lambda_1>@?1??run@@YAHXZ@@Fn@@SAHPEAX@Z"(ptr %a0) {
 L0:
   %v17 = alloca ptr, align 8
   %v25 = alloca ptr, align 8
@@ -40,14 +40,12 @@ L0:
   ret i32 %t2
 }
 
-$"??$call_@V<lambda_1>@?1??run@@YAHXZ@@Fn@@SAHPEAX@Z" = comdat any
-
 define internal i32 @"lambda.1"(ptr %closure) {
 L0:
   ret i32 40
 }
 
-define linkonce_odr dso_local i32 @"??$call_@V<lambda_2>@?1??run@@YAHXZ@@Fn@@SAHPEAX@Z"(ptr %a0) comdat {
+define internal i32 @"??$call_@V<lambda_2>@?1??run@@YAHXZ@@Fn@@SAHPEAX@Z"(ptr %a0) {
 L0:
   %v17 = alloca ptr, align 8
   %v25 = alloca ptr, align 8
@@ -58,8 +56,6 @@ L0:
   %t2 = call i32 @"lambda.1"(ptr %t1)
   ret i32 %t2
 }
-
-$"??$call_@V<lambda_2>@?1??run@@YAHXZ@@Fn@@SAHPEAX@Z" = comdat any
 
 @"static.27.0" = internal global <{ ptr, [8 x i8] }> <{ ptr @"??$call_@V<lambda_1>@?1??run@@YAHXZ@@Fn@@SAHPEAX@Z", [8 x i8] c"\00\00\00\00\00\00\00\00" }>, align 8
 

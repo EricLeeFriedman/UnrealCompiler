@@ -21,7 +21,7 @@ L0:
   ret i32 %t1
 }
 
-define linkonce_odr dso_local void @"??$make_continuable@HV<lambda_1>@?1??on_value@@YA@H@Z@@@YA?A_P$$QEAV<lambda_1>@?1??on_value@@YA@H@Z@@Z"(ptr sret([8 x i8]) align 4 %ret, ptr %a0) comdat {
+define internal void @"??$make_continuable@HV<lambda_1>@?1??on_value@@YA@H@Z@@@YA?A_P$$QEAV<lambda_1>@?1??on_value@@YA@H@Z@@Z"(ptr sret([8 x i8]) align 4 %ret, ptr %a0) {
 L0:
   %v23 = alloca ptr, align 8
   store ptr %a0, ptr %v23, align 8
@@ -32,8 +32,6 @@ L0:
   store i32 1, ptr %t1, align 4
   ret void
 }
-
-$"??$make_continuable@HV<lambda_1>@?1??on_value@@YA@H@Z@@@YA?A_P$$QEAV<lambda_1>@?1??on_value@@YA@H@Z@@Z" = comdat any
 
 define linkonce_odr dso_local void @"??$on_thread@H@@YA?A_PH$$QEAH@Z"(ptr sret([12 x i8]) align 4 %ret, i32 %a0, ptr %a1) comdat {
 L0:

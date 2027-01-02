@@ -14,7 +14,7 @@ namespace uc::be {
 namespace {
 
 // Instructions of a callee, less what the call itself would take, up to which it is copied.
-constexpr i32 SIZE_PLAIN = 45, SIZE_HINT = 65, SIZE_ONLY_ONCE = 400, SIZE_COLD = 0;
+constexpr i32 SIZE_PLAIN = 45, SIZE_HINT = 65, SIZE_ONLY_ONCE = 4000, SIZE_COLD = 0;
 // For a call in a clean-up. It seldom runs, but an object whose destructor is copied in need not be in memory.
 constexpr i32 SIZE_CLEAN_UP = 25;
 // What each call but one counts for that the callee makes itself, above its own instructions. A function that mostly calls others takes long

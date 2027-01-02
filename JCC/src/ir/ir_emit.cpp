@@ -135,6 +135,8 @@ struct Val {
     bool is_lvalue;
     u8 bit_width;   // an lvalue that is a bit-field: how many bits it is, and `text` is the address
     u8 bit_shift;   // of the byte its lowest bit is in, where it is this many bits up
+    u8 unit;        // the bytes that are written for it, which begin this many before that byte: those of its declared type, which hold nothing but
+    u8 unit_before; // bit-fields. 0: as few as hold it
     bool rvalue;    // an object in memory that the expression gives as an rvalue: what its "&&" conversion functions convert
     bool made_for;  // an object just made, listed with no temporaries: a parameter of its class is that object, no copy
     bool prvalue;   // an object the expression has just made, listed with the temporaries (told only where a conversion may take it)
@@ -234,6 +236,7 @@ struct DebugFn {
     QualType closure;    // a lambda's: its class,
     QualType fn_type;    //   what it is called as,
     QualType this_class; //   and the class of the "this" it captures, or 0
+    QualType given_to;   // what a class is given without being written, and the destructors that "delete" calls: the class
 };
 UC_ASSERT_PLAIN_DATA(DebugFn);
 
@@ -2416,6 +2419,26 @@ void store(Emit* e, Val v, Str address) {
     putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", mem_type(v.scalar), S(text), S(address), address_align(e, address, scalar_align(v.scalar)));
 }
 
+// How many bytes the type is that a member is declared with, or 0.
+static u32 declared_bytes(Sema* s, u32 field, u32 inst) {
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    const QualType type = decl_type(s, field, inst);
+    return type != 0 && !is_unresolved(s, type) && sema_size_align(s, type, &size, &align, &why) && size <= 8 ? static_cast<u32>(size) : 0;
+}
+
+// Where the bytes are that a write of a bit-field takes: bits `bits` of an object of class `layout`, declared with a type of `size` bytes. All of
+// them at once, as clang has it: fields written one after another then come together, and who reads the whole finds it in one piece. (Bytes
+// written one by one and read as a word right after are waited for.)
+static void find_unit(Val* to, const RecordLayout* layout, u64 bits, u32 size) {
+    to->unit = 0;
+    // (In a class that is packed they may begin anywhere, and how one came by an alignment it asks for is not known.)
+    if (size < 2 || size > 8 || layout == nullptr || layout->align < size || layout->required_align >= size) return;
+    to->unit = static_cast<u8>(size);
+    to->unit_before = static_cast<u8>(bits / 8 % size);
+}
+
 // Stores the value `v`, already of the object's type, in the object `to` is. In a bit-field:
 // the bytes that hold it are read, its bits replaced, and the bytes written back.
 void store_in(Emit* e, Val v, Val to) {
@@ -2458,6 +2481,15 @@ void store_in(Emit* e, Val v, Val to) {
     ensure_block(e);
     u32 width = to.bit_width;
     u32 held = (to.bit_shift + width + 7u) / 8u * 8u;
+    if (to.unit != 0 && to.unit * 8u > held) {
+        held = to.unit * 8u;
+        to.bit_shift = static_cast<u8>(to.bit_shift + to.unit_before * 8u);
+        if (to.unit_before != 0) {
+            const Str start = temp_name(e);
+            putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 -%u\n", S(start), S(to.text), static_cast<unsigned>(to.unit_before));
+            to.text = start;
+        }
+    }
     u32 have = v.scalar.kind == kBool ? 1u : v.scalar.bits;
     Str value = v.text;
     if (have != held) {
@@ -2497,6 +2529,7 @@ void store_member(Emit* e, Val value, Str address, const RecordLayout* layout, u
         }
         to.bit_width = static_cast<u8>(width);
         to.bit_shift = static_cast<u8>(bits % 8);
+        find_unit(&to, layout, bits, declared_bytes(e->s, field, layout->inst));
     }
     store_in(e, value, to);
 }
@@ -5984,6 +6017,7 @@ static void copy_members(Emit* e, Str to, Str from, QualType type, const RecordL
             }
             source.bit_width = static_cast<u8>(width);
             source.bit_shift = static_cast<u8>(bits % 8);
+            find_unit(&source, &layout, bits, declared_bytes(s, field, layout.inst));
             Val target = source;
             target.text = a;
             store_in(e, load(e, source), target);
@@ -6648,6 +6682,15 @@ Val field_of(Emit* e, Str address, QualType cls, u32 field, QualType type, u8 bi
     v.is_lvalue = true;
     v.bit_width = bit_width;
     v.bit_shift = static_cast<u8>(bit);
+    if (bit_width != 0) {
+        u32 owner = s->p->decls.data[field].parent;
+        const RecordLayout* own = owner == layout->decl && owner_inst == layout->inst ? layout : owner != 0 ? layout_of(s, owner, owner_inst, &why) : nullptr;
+        for (u32 i = 0; own != nullptr && i < own->field_count; ++i) {
+            if (s->field_decls.data[own->first_field + i] != field) continue;
+            find_unit(&v, own, s->field_offsets.data[own->first_field + i], declared_bytes(s, field, owner_inst));
+            break;
+        }
+    }
     return v;
 }
 
@@ -26796,6 +26839,31 @@ static void debug_begin(Emit* e, u32 tok, Str name, Str linkage, u32 decl = 0, u
     putf(e->out, ";dbgfn %u\n", m->debug_fns.count - 1);
 }
 
+// The same before what class `type` is given without being written, or a destructor that "delete" calls: shown as a member of the class, which
+// is declared where the class is. `before` is "~" for a destructor; `word` is a name in place of the class's own.
+static void debug_begin_given(Emit* e, QualType type, const char* before, const char* word, Str linkage) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    if (!e->m->debug || c.kind != TypeKind::Record) return;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, type, &why);
+    const u32 written = layout != nullptr && layout->decl != 0 ? layout->decl : c.a;
+    const u64 at = arena_pos(e->m->scratch);
+    put(e->m->scratch, str_from_cstr(before));
+    if (word != nullptr) {
+        put(e->m->scratch, str_from_cstr(word));
+    } else if (const u32 name = p->decls.data[c.a].name; name != 0 && name < kNameSpecial) {
+        put(e->m->scratch, ident_text(s, name));
+    } else {
+        put(e->m->scratch, str_lit("<unnamed-tag>"));
+    }
+    const Str shown = Str{reinterpret_cast<const char*>(e->m->scratch->base) + at, arena_pos(e->m->scratch) - at};
+    const u32 count = e->m->debug_fns.count;
+    debug_begin(e, p->decls.data[written].tok, shown, linkage);
+    if (e->m->debug_fns.count != count) e->m->debug_fns.data[count].given_to = canonical(s, type) & ~kQualMask;
+}
+
 // What is generated next comes from the token `tok`: its line, if it is in the function's file. (A token of a
 // macro's body is where the macro was used.)
 static void debug_at(Emit* e, u32 tok) {
@@ -28071,6 +28139,9 @@ static void debug_finish(Module* m, u64 start) {
                 if (angle == 0 && shown.data[k] == ':' && shown.data[k + 1] == ':') own = k + 2;
             }
             if (around != 0) shown = Str{shown.data + own, shown.len - own};
+        }
+        if (f.given_to != 0) {
+            if (const u32 around = debug_type(&t, f.given_to); around != 0) scope = around;
         }
         if (f.closure != 0) {
             // (With the "this" it captures it is described as that class's own, so that a debugger finds the class's
@@ -32748,7 +32819,13 @@ static bool own_file_type(Sema* s, QualType type, u32 depth) {
             // (Or a lambda of an alias template: named by a number of this object file's own.)
             if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Typedef && (s->p->decls.data[owner].flags & kDeclTemplated)) return true;
             // (Or a lambda in a static function: the same name in another object file is another.)
-            return static_namespace_function(s, owner) || (owner != 0 && in_unnamed_namespace(s, owner));
+            if (static_namespace_function(s, owner) || (owner != 0 && in_unnamed_namespace(s, owner))) return true;
+            // (Or in a function or a namespace's variable that is not inline, which only this object file defines: a template given it is
+            // made for this file alone, and may be copied into its only caller whatever its size.)
+            if (owner == 0) return false;
+            const Decl& around = s->p->decls.data[owner];
+            return (around.kind == DeclKind::Function || (around.kind == DeclKind::Var && s->p->scopes.data[around.scope].kind == ScopeKind::Namespace)) &&
+                   body_in_one_file(s, owner, c.d);
         }
         case TypeKind::Record:
             // (A class of an unnamed namespace, or declared in a function that is this object file's.)
@@ -42352,6 +42429,7 @@ static void emit_deleter(Module* m, QualType type) {
     e->labels = 3;
     const Type deleted = canonical_type(s, type);
     bool own = deleted.kind == TypeKind::Record && object_file_class(s, deleted.a, deleted.d);
+    debug_begin_given(e, type, "~", nullptr, name);
     putf(m->out, "define %s ptr @\"%.*s\"(ptr %%this, i32 %%flags) %s{\nL0:\n", own ? "internal" : "linkonce_odr dso_local", S(name), own ? "" : "comdat ");
     e->slots_at = arena_pos(m->out);
     if (found->vbase_count != 0 && class_abstract(s, found)) {
@@ -43368,6 +43446,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     // (Of a class that is this object file's alone, as its other members are, or of an instance given one, "TArray<FMine>": another file may give
     // another class the same name.)
     const bool own_file = names_this_file(name) || (layout != nullptr && layout->decl != 0 && (in_unnamed_namespace(s, layout->decl) || object_file_class(s, layout->decl, layout->inst)));
+    debug_begin_given(e, type, destructor ? "~" : "", destructor || constructor ? nullptr : "operator=", name);
     putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) %s{\nL0:\n",
          own_file ? "internal" : strong ? (exported ? "dso_local dllexport" : "dso_local") : exported ? "weak_odr dso_local dllexport" : kept ? "weak_odr dso_local" : "linkonce_odr dso_local",
          destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "", strong || own_file ? "" : "comdat ");

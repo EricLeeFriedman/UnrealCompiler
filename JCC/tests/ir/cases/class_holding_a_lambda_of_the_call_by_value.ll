@@ -70,7 +70,7 @@ L0:
   ret i32 %t6
 }
 
-define linkonce_odr dso_local void @"??$make@V<lambda_1>@?1??run@@YAHXZ@@@YA?AU?$Range@U?$Filter@V<lambda_1>@?1??run@@YAHXZ@@@@@PEAHV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr sret([32 x i8]) align 8 %ret, ptr %a0, i64 %a1) comdat {
+define internal void @"??$make@V<lambda_1>@?1??run@@YAHXZ@@@YA?AU?$Range@U?$Filter@V<lambda_1>@?1??run@@YAHXZ@@@@@PEAHV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr sret([32 x i8]) align 8 %ret, ptr %a0, i64 %a1) {
 L0:
   %m0 = alloca [16 x i8], align 8
   %m1 = alloca [16 x i8], align 8
@@ -95,9 +95,7 @@ L0:
   ret void
 }
 
-$"??$make@V<lambda_1>@?1??run@@YAHXZ@@@YA?AU?$Range@U?$Filter@V<lambda_1>@?1??run@@YAHXZ@@@@@PEAHV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$sum@U?$Filter@V<lambda_1>@?1??run@@YAHXZ@@@@@YAHU?$Range@U?$Filter@V<lambda_1>@?1??run@@YAHXZ@@@@@@Z"(ptr %a0) comdat {
+define internal i32 @"??$sum@U?$Filter@V<lambda_1>@?1??run@@YAHXZ@@@@@YAHU?$Range@U?$Filter@V<lambda_1>@?1??run@@YAHXZ@@@@@@Z"(ptr %a0) {
 L0:
   %v32 = alloca ptr, align 8
   store ptr %a0, ptr %v32, align 8
@@ -119,9 +117,7 @@ L0:
   ret i32 %t14
 }
 
-$"??$sum@U?$Filter@V<lambda_1>@?1??run@@YAHXZ@@@@@YAHU?$Range@U?$Filter@V<lambda_1>@?1??run@@YAHXZ@@@@@@Z" = comdat any
-
-define linkonce_odr dso_local void @"??$make@V<lambda_2>@?1??run@@YAHXZ@@@YA?AU?$Range@U?$Filter@V<lambda_2>@?1??run@@YAHXZ@@@@@PEAHV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr sret([48 x i8]) align 8 %ret, ptr %a0, ptr %a1) comdat {
+define internal void @"??$make@V<lambda_2>@?1??run@@YAHXZ@@@YA?AU?$Range@U?$Filter@V<lambda_2>@?1??run@@YAHXZ@@@@@PEAHV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr sret([48 x i8]) align 8 %ret, ptr %a0, ptr %a1) {
 L0:
   %m0 = alloca [24 x i8], align 8
   %m1 = alloca [24 x i8], align 8
@@ -148,9 +144,7 @@ L0:
   ret void
 }
 
-$"??$make@V<lambda_2>@?1??run@@YAHXZ@@@YA?AU?$Range@U?$Filter@V<lambda_2>@?1??run@@YAHXZ@@@@@PEAHV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$sum@U?$Filter@V<lambda_2>@?1??run@@YAHXZ@@@@@YAHU?$Range@U?$Filter@V<lambda_2>@?1??run@@YAHXZ@@@@@@Z"(ptr %a0) comdat {
+define internal i32 @"??$sum@U?$Filter@V<lambda_2>@?1??run@@YAHXZ@@@@@YAHU?$Range@U?$Filter@V<lambda_2>@?1??run@@YAHXZ@@@@@@Z"(ptr %a0) {
 L0:
   %v32 = alloca ptr, align 8
   store ptr %a0, ptr %v32, align 8
@@ -172,9 +166,7 @@ L0:
   ret i32 %t14
 }
 
-$"??$sum@U?$Filter@V<lambda_2>@?1??run@@YAHXZ@@@@@YAHU?$Range@U?$Filter@V<lambda_2>@?1??run@@YAHXZ@@@@@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$Range@U?$Filter@V<lambda_1>@?1??run@@YAHXZ@@@@@QEAA@U?$Filter@V<lambda_1>@?1??run@@YAHXZ@@@0@Z"(ptr %this, ptr %a0, ptr %a1) comdat {
+define internal ptr @"??0?$Range@U?$Filter@V<lambda_1>@?1??run@@YAHXZ@@@@@QEAA@U?$Filter@V<lambda_1>@?1??run@@YAHXZ@@@0@Z"(ptr %this, ptr %a0, ptr %a1) {
 L0:
   %this.addr = alloca ptr, align 8
   %v23 = alloca ptr, align 8
@@ -193,9 +185,7 @@ L0:
   ret ptr %t5
 }
 
-$"??0?$Range@U?$Filter@V<lambda_1>@?1??run@@YAHXZ@@@@@QEAA@U?$Filter@V<lambda_1>@?1??run@@YAHXZ@@@0@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$Range@U?$Filter@V<lambda_2>@?1??run@@YAHXZ@@@@@QEAA@U?$Filter@V<lambda_2>@?1??run@@YAHXZ@@@0@Z"(ptr %this, ptr %a0, ptr %a1) comdat {
+define internal ptr @"??0?$Range@U?$Filter@V<lambda_2>@?1??run@@YAHXZ@@@@@QEAA@U?$Filter@V<lambda_2>@?1??run@@YAHXZ@@@0@Z"(ptr %this, ptr %a0, ptr %a1) {
 L0:
   %this.addr = alloca ptr, align 8
   %v23 = alloca ptr, align 8
@@ -213,8 +203,6 @@ L0:
   %t5 = load ptr, ptr %this.addr, align 8
   ret ptr %t5
 }
-
-$"??0?$Range@U?$Filter@V<lambda_2>@?1??run@@YAHXZ@@@@@QEAA@U?$Filter@V<lambda_2>@?1??run@@YAHXZ@@@0@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

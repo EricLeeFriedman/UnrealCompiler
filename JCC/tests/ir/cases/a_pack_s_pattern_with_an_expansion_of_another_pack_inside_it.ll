@@ -48,7 +48,7 @@ L0:
   ret i32 %t5
 }
 
-define linkonce_odr dso_local void @"??$Do@V<lambda_1>@?1??run@@YAHXZ@AEAUT2@@AEAU3@@?$Visit@U?$Seq@$0A@$00@@@@SAX$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@1@Z"(ptr %a0, ptr %a1, ptr %a2) comdat {
+define internal void @"??$Do@V<lambda_1>@?1??run@@YAHXZ@AEAUT2@@AEAU3@@?$Visit@U?$Seq@$0A@$00@@@@SAX$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@1@Z"(ptr %a0, ptr %a1, ptr %a2) {
 L0:
   %v37 = alloca ptr, align 8
   %v56 = alloca ptr, align 8
@@ -73,8 +73,6 @@ L0:
   store i32 0, ptr %t4, align 4
   ret void
 }
-
-$"??$Do@V<lambda_1>@?1??run@@YAHXZ@AEAUT2@@AEAU3@@?$Visit@U?$Seq@$0A@$00@@@@SAX$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@1@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$Sums@UT2@@U1@@?$Visit@U?$Seq@$0A@$00@@@@SAHAEAUT2@@0@Z"(ptr %a0, ptr %a1) comdat {
 L0:
@@ -139,7 +137,7 @@ L4:
 
 $"??$Sums@UT2@@U1@@?$Visit@U?$Seq@$0A@$00@@@@SAHAEAUT2@@0@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$Invoke@$0A@AEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@AEAU3@@?$Visit@U?$Seq@$0A@$00@@@@SAXAEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@1@Z"(ptr %a0, ptr %a1, ptr %a2) comdat {
+define internal void @"??$Invoke@$0A@AEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@AEAU3@@?$Visit@U?$Seq@$0A@$00@@@@SAXAEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@1@Z"(ptr %a0, ptr %a1, ptr %a2) {
 L0:
   %v31 = alloca ptr, align 8
   %v56 = alloca ptr, align 8
@@ -158,9 +156,7 @@ L0:
   ret void
 }
 
-$"??$Invoke@$0A@AEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@AEAU3@@?$Visit@U?$Seq@$0A@$00@@@@SAXAEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@1@Z" = comdat any
-
-define linkonce_odr dso_local void @"??$Invoke@$00AEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@AEAU3@@?$Visit@U?$Seq@$0A@$00@@@@SAXAEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@1@Z"(ptr %a0, ptr %a1, ptr %a2) comdat {
+define internal void @"??$Invoke@$00AEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@AEAU3@@?$Visit@U?$Seq@$0A@$00@@@@SAXAEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@1@Z"(ptr %a0, ptr %a1, ptr %a2) {
 L0:
   %v31 = alloca ptr, align 8
   %v56 = alloca ptr, align 8
@@ -178,8 +174,6 @@ L0:
   call void @"lambda.0"(ptr %t0, i32 %t6, i32 %t3)
   ret void
 }
-
-$"??$Invoke@$00AEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@AEAU3@@?$Visit@U?$Seq@$0A@$00@@@@SAXAEAV<lambda_1>@?1??run@@YAHXZ@AEAUT2@@1@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$Get@$0A@@T2@@QEAAAEAHXZ"(ptr %this) comdat {
 L0:

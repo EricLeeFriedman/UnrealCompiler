@@ -53,16 +53,14 @@ L0:
   ret i32 %t10
 }
 
-define linkonce_odr dso_local i32 @"??$check@V<lambda_1>@?1??run@@YAHXZ@@@YAH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$check@V<lambda_1>@?1??run@@YAHXZ@@@YAH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v44 = alloca ptr, align 8
   store ptr %a0, ptr %v44, align 8
   ret i32 3
 }
 
-$"??$check@V<lambda_1>@?1??run@@YAHXZ@@@YAH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$check@V<lambda_2>@?1??run@@YAHXZ@@@YAH$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$check@V<lambda_2>@?1??run@@YAHXZ@@@YAH$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v44 = alloca ptr, align 8
@@ -86,18 +84,14 @@ L4:
   ret i32 3
 }
 
-$"??$check@V<lambda_2>@?1??run@@YAHXZ@@@YAH$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$check@V<lambda_3>@?1??run@@YAHXZ@@@YAH$$QEAV<lambda_3>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$check@V<lambda_3>@?1??run@@YAHXZ@@@YAH$$QEAV<lambda_3>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v44 = alloca ptr, align 8
   store ptr %a0, ptr %v44, align 8
   ret i32 3
 }
 
-$"??$check@V<lambda_3>@?1??run@@YAHXZ@@@YAH$$QEAV<lambda_3>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$truth@V<lambda_4>@?1??run@@YAHXZ@@@YAH$$QEAV<lambda_4>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$truth@V<lambda_4>@?1??run@@YAHXZ@@@YAH$$QEAV<lambda_4>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v49 = alloca ptr, align 8
   store ptr %a0, ptr %v49, align 8
@@ -112,9 +106,7 @@ L3:
   ret i32 %t1
 }
 
-$"??$truth@V<lambda_4>@?1??run@@YAHXZ@@@YAH$$QEAV<lambda_4>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$proxy@V<lambda_2>@?1??run@@YAHXZ@@@QEAA@V<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %this, i8 %a0) comdat {
+define internal ptr @"??0?$proxy@V<lambda_2>@?1??run@@YAHXZ@@@QEAA@V<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %this, i8 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v38 = alloca [1 x i8], align 1
@@ -125,8 +117,6 @@ L0:
   %t2 = load ptr, ptr %this.addr, align 8
   ret ptr %t2
 }
-
-$"??0?$proxy@V<lambda_2>@?1??run@@YAHXZ@@@QEAA@V<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

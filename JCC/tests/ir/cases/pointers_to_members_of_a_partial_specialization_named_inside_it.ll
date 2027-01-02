@@ -43,7 +43,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?1??run@@YAHXZ@@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAA@PEB_WH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %this, ptr %a0, i32 %a1, ptr %a2) comdat {
+define internal ptr @"??$?0V<lambda_1>@?1??run@@YAHXZ@@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAA@PEB_WH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %this, ptr %a0, i32 %a1, ptr %a2) {
 L0:
   %m0 = alloca [16 x i8], align 8
   %this.addr = alloca ptr, align 8
@@ -78,8 +78,6 @@ L0:
   ret ptr %t14
 }
 
-$"??$?0V<lambda_1>@?1??run@@YAHXZ@@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAA@PEB_WH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local void @"??1FBase@@UEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -94,7 +92,7 @@ L1:
 
 $"??1FBase@@UEAA@XZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??0?$TDeleter@V?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@$1?Finish@1@QEAAXXZ@LL@@QEAA@PEAV?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??0?$TDeleter@V?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@$1?Finish@1@QEAAXXZ@LL@@QEAA@PEAV?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v19 = alloca ptr, align 8
@@ -108,9 +106,7 @@ L0:
   ret ptr %t3
 }
 
-$"??0?$TDeleter@V?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@$1?Finish@1@QEAAXXZ@LL@@QEAA@PEAV?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@@Z" = comdat any
-
-define linkonce_odr dso_local void @"??$Init@V<lambda_1>@?1???$?0V<lambda_1>@?1??run@@YAHXZ@@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAA@PEB_WH$$QEAV1?1??run@@YAHXZ@@Z@@Task@@QEAAXPEB_WH$$QEAV<lambda_1>@?1???$?0V<lambda_1>@?1??run@@YAHXZ@@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAA@0H$$QEAV1?1??run@@YAHXZ@@Z@@Z"(ptr %this, ptr %a0, i32 %a1, ptr %a2) comdat {
+define internal void @"??$Init@V<lambda_1>@?1???$?0V<lambda_1>@?1??run@@YAHXZ@@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAA@PEB_WH$$QEAV1?1??run@@YAHXZ@@Z@@Task@@QEAAXPEB_WH$$QEAV<lambda_1>@?1???$?0V<lambda_1>@?1??run@@YAHXZ@@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAA@0H$$QEAV1?1??run@@YAHXZ@@Z@@Z"(ptr %this, ptr %a0, i32 %a1, ptr %a2) {
 L0:
   %this.addr = alloca ptr, align 8
   %v29 = alloca ptr, align 8
@@ -125,9 +121,7 @@ L0:
   ret void
 }
 
-$"??$Init@V<lambda_1>@?1???$?0V<lambda_1>@?1??run@@YAHXZ@@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAA@PEB_WH$$QEAV1?1??run@@YAHXZ@@Z@@Task@@QEAAXPEB_WH$$QEAV<lambda_1>@?1???$?0V<lambda_1>@?1??run@@YAHXZ@@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAA@0H$$QEAV1?1??run@@YAHXZ@@Z@@Z" = comdat any
-
-define linkonce_odr dso_local void @"??1?$TDeleter@V?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@$1?Finish@1@QEAAXXZ@LL@@QEAA@XZ"(ptr %this) comdat {
+define internal void @"??1?$TDeleter@V?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@$1?Finish@1@QEAAXXZ@LL@@QEAA@XZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -147,9 +141,7 @@ L1:
   ret void
 }
 
-$"??1?$TDeleter@V?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@$1?Finish@1@QEAAXXZ@LL@@QEAA@XZ" = comdat any
-
-define linkonce_odr dso_local void @"?Finish@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAAXXZ"(ptr %this) comdat {
+define internal void @"?Finish@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAAXXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -159,15 +151,11 @@ L0:
   ret void
 }
 
-$"?Finish@?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@QEAAXXZ" = comdat any
-
 @"??_7FBase@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"??_GFBase@@UEAAPEAXI@Z"], comdat, align 8
 
 $"??_7FBase@@6B@" = comdat any
 
-@"??_7?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"??_G?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@UEAAPEAXI@Z"], comdat, align 8
-
-$"??_7?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@6B@" = comdat any
+@"??_7?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@6B@" = internal unnamed_addr constant [1 x ptr] [ptr @"??_G?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@UEAAPEAXI@Z"], align 8
 
 define linkonce_odr dso_local ptr @"??_GFBase@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
@@ -183,7 +171,7 @@ L2:
 
 $"??_GFBase@@UEAAPEAXI@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??_G?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
+define internal ptr @"??_G?$TPromise@XV<lambda_1>@?1??run@@YAHXZ@@@UEAAPEAXI@Z"(ptr %this, i32 %flags) {
 L0:
   call void @"??1FBase@@UEAA@XZ"(ptr %this)
   %keep = icmp eq i32 %flags, 0

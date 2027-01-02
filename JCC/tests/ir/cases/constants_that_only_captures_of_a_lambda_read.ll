@@ -279,7 +279,7 @@ L3:
 
 $"??$larger@H@@YAAEBHAEBH0@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$called@V<lambda_1>@?1??one@@YAHXZ@@@YAHV<lambda_1>@?1??one@@YAHXZ@@Z"(i32 %a0) comdat {
+define internal i32 @"??$called@V<lambda_1>@?1??one@@YAHXZ@@@YAHV<lambda_1>@?1??one@@YAHXZ@@Z"(i32 %a0) {
 L0:
   %v21 = alloca [4 x i8], align 4
   store i32 %a0, ptr %v21, align 4
@@ -287,9 +287,7 @@ L0:
   ret i32 %t0
 }
 
-$"??$called@V<lambda_1>@?1??one@@YAHXZ@@@YAHV<lambda_1>@?1??one@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$called@V<lambda_1>@?1??sum@@YAHXZ@@@YAHV<lambda_1>@?1??sum@@YAHXZ@@Z"(i32 %a0) comdat {
+define internal i32 @"??$called@V<lambda_1>@?1??sum@@YAHXZ@@@YAHV<lambda_1>@?1??sum@@YAHXZ@@Z"(i32 %a0) {
 L0:
   %v21 = alloca [4 x i8], align 4
   store i32 %a0, ptr %v21, align 4
@@ -297,9 +295,7 @@ L0:
   ret i32 %t0
 }
 
-$"??$called@V<lambda_1>@?1??sum@@YAHXZ@@@YAHV<lambda_1>@?1??sum@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$called@V<lambda_1>@?1??parts@@YAHXZ@@@YAHV<lambda_1>@?1??parts@@YAHXZ@@Z"(i64 %a0) comdat {
+define internal i32 @"??$called@V<lambda_1>@?1??parts@@YAHXZ@@@YAHV<lambda_1>@?1??parts@@YAHXZ@@Z"(i64 %a0) {
 L0:
   %v21 = alloca [8 x i8], align 4
   store i64 %a0, ptr %v21, align 4
@@ -307,9 +303,7 @@ L0:
   ret i32 %t0
 }
 
-$"??$called@V<lambda_1>@?1??parts@@YAHXZ@@@YAHV<lambda_1>@?1??parts@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$called@V<lambda_1>@?1??referred@@YAHXZ@@@YAHV<lambda_1>@?1??referred@@YAHXZ@@Z"(i64 %a0) comdat {
+define internal i32 @"??$called@V<lambda_1>@?1??referred@@YAHXZ@@@YAHV<lambda_1>@?1??referred@@YAHXZ@@Z"(i64 %a0) {
 L0:
   %v21 = alloca [8 x i8], align 8
   store i64 %a0, ptr %v21, align 8
@@ -317,9 +311,7 @@ L0:
   ret i32 %t0
 }
 
-$"??$called@V<lambda_1>@?1??referred@@YAHXZ@@@YAHV<lambda_1>@?1??referred@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$called_and_size@V<lambda_1>@?1??converted@@YAHXZ@@@YAHV<lambda_1>@?1??converted@@YAHXZ@@Z"(i8 %a0) comdat {
+define internal i32 @"??$called_and_size@V<lambda_1>@?1??converted@@YAHXZ@@@YAHV<lambda_1>@?1??converted@@YAHXZ@@Z"(i8 %a0) {
 L0:
   %v25 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v25, align 1
@@ -330,9 +322,7 @@ L0:
   ret i32 %t3
 }
 
-$"??$called_and_size@V<lambda_1>@?1??converted@@YAHXZ@@@YAHV<lambda_1>@?1??converted@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$called_and_size@V<lambda_1>@?1??bound@@YAHXZ@@@YAHV<lambda_1>@?1??bound@@YAHXZ@@Z"(i32 %a0) comdat {
+define internal i32 @"??$called_and_size@V<lambda_1>@?1??bound@@YAHXZ@@@YAHV<lambda_1>@?1??bound@@YAHXZ@@Z"(i32 %a0) {
 L0:
   %v25 = alloca [4 x i8], align 4
   store i32 %a0, ptr %v25, align 4
@@ -342,8 +332,6 @@ L0:
   %t3 = add nsw i32 %t1, %t2
   ret i32 %t3
 }
-
-$"??$called_and_size@V<lambda_1>@?1??bound@@YAHXZ@@@YAHV<lambda_1>@?1??bound@@YAHXZ@@Z" = comdat any
 
 define internal void @"?part0@@YAXXZ"() {
 L0:

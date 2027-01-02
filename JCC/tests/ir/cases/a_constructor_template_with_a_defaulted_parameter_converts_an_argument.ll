@@ -103,15 +103,13 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local i32 @"??$WithType@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat {
+define internal i32 @"??$WithType@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) {
 L0:
   %v52 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v52, align 1
   %t0 = call i32 @"lambda.1"(ptr %v52, i32 0)
   ret i32 %t0
 }
-
-$"??$WithType@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0FName@@QEAA@W4EName@@@Z"(ptr %this, i32 %a0) comdat {
 L0:

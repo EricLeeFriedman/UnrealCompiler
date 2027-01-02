@@ -1229,7 +1229,7 @@ L2:
 
 $"??0All@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_1>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_1>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_1>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_1>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -1268,9 +1268,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_1>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_2>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_2>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_2>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_2>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -1308,8 +1306,6 @@ L5:
   %t9 = phi i1 [ false, %L2 ], [ %t8, %L4 ]
   ret i1 %t9
 }
-
-$"??$gives@V<lambda_2>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??_UAll@@SAPEAX_KW4align_val_t@std@@@Z"(i64 %a0, i64 %a1) comdat {
 L0:
@@ -1351,7 +1347,7 @@ L0:
 
 $"??_VAll@@SAXPEAXW4align_val_t@std@@@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_3>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_3>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_3>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_3>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -1390,9 +1386,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_3>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_3>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_4>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_4>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_4>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_4>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -1431,9 +1425,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_4>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_4>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_5>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_5>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_5>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_5>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -1472,8 +1464,6 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_5>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_5>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??2All@@SAPEAX_KW4align_val_t@std@@AEAUArena@@@Z"(i64 %a0, i64 %a1, ptr %a2) comdat {
 L0:
   %v37 = alloca i64, align 8
@@ -1490,7 +1480,7 @@ L0:
 
 $"??2All@@SAPEAX_KW4align_val_t@std@@AEAUArena@@@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_6>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_6>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_6>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_6>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -1529,9 +1519,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_6>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_6>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_7>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_7>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_7>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_7>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -1570,8 +1558,6 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_7>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_7>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??_UAll@@SAPEAX_KW4align_val_t@std@@AEAUArena@@@Z"(i64 %a0, i64 %a1, ptr %a2) comdat {
 L0:
   %v52 = alloca i64, align 8
@@ -1588,7 +1574,7 @@ L0:
 
 $"??_UAll@@SAPEAX_KW4align_val_t@std@@AEAUArena@@@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_8>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_8>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_8>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_8>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -1627,9 +1613,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_8>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_8>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_9>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_9>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, ptr %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_9>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_9>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, ptr %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -1669,9 +1653,7 @@ L5:
   ret i1 %t10
 }
 
-$"??$gives@V<lambda_9>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_9>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_10>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_10>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_10>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_10>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -1710,8 +1692,6 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_10>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_10>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??2All@@SAPEAX_KAEAUOther@@@Z"(i64 %a0, ptr %a1) comdat {
 L0:
   %v41 = alloca i64, align 8
@@ -1726,7 +1706,7 @@ L0:
 
 $"??2All@@SAPEAX_KAEAUOther@@@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_11>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_11>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_11>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_11>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -1765,9 +1745,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_11>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_11>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_12>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_12>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_12>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_12>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -1806,8 +1784,6 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_12>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_12>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??_UAll@@SAPEAX_KAEAUOther@@@Z"(i64 %a0, ptr %a1) comdat {
 L0:
   %v56 = alloca i64, align 8
@@ -1822,7 +1798,7 @@ L0:
 
 $"??_UAll@@SAPEAX_KAEAUOther@@@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_13>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_13>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_13>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_13>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -1861,9 +1837,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_13>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_13>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_14>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_14>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_14>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_14>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -1902,9 +1876,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_14>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_14>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_15>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_15>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_15>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_15>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -1943,9 +1915,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_15>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_15>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_16>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_16>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_16>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_16>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -1984,9 +1954,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_16>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_16>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_17>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_17>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_17>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_17>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2025,9 +1993,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_17>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_17>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_18>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_18>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_18>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_18>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2066,8 +2032,6 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_18>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_18>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??2Few@@SAPEAX_K@Z"(i64 %a0) comdat {
 L0:
   %v92 = alloca i64, align 8
@@ -2105,7 +2069,7 @@ L2:
 
 $"??0Few@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_19>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_19>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_19>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_19>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2144,9 +2108,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_19>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_19>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_20>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_20>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_20>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_20>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2185,8 +2147,6 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_20>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_20>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??2Few@@SAPEAX_KW4Tag@@@Z"(i64 %a0, i32 %a1) comdat {
 L0:
   %v94 = alloca i64, align 8
@@ -2201,7 +2161,7 @@ L0:
 
 $"??2Few@@SAPEAX_KW4Tag@@@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_21>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_21>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_21>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_21>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2240,8 +2200,6 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_21>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_21>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??2Few@@SAPEAX_KAEAUArena@@@Z"(i64 %a0, ptr %a1) comdat {
 L0:
   %v97 = alloca i64, align 8
@@ -2256,7 +2214,7 @@ L0:
 
 $"??2Few@@SAPEAX_KAEAUArena@@@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_22>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_22>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_22>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_22>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2295,8 +2253,6 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_22>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_22>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??_UFew@@SAPEAX_K@Z"(i64 %a0) comdat {
 L0:
   %v108 = alloca i64, align 8
@@ -2323,7 +2279,7 @@ L0:
 
 $"??_VFew@@SAXPEAX_K@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_23>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_23>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_23>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_23>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2362,8 +2318,6 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_23>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_23>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??2Default@@SAPEAX_KW4align_val_t@std@@H@Z"(i64 %a0, i64 %a1, i32 %a2) comdat {
 L0:
   %v118 = alloca i64, align 8
@@ -2381,7 +2335,7 @@ L0:
 
 $"??2Default@@SAPEAX_KW4align_val_t@std@@H@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_24>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_24>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_24>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_24>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2420,9 +2374,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_24>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_24>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_25>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_25>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_25>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_25>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2461,8 +2413,6 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_25>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_25>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??$?2W4align_val_t@std@@@Any@@SAPEAX_KW4align_val_t@std@@@Z"(i64 %a0, i64 %a1) comdat {
 L0:
   %v128 = alloca i64, align 8
@@ -2478,7 +2428,7 @@ L0:
 
 $"??$?2W4align_val_t@std@@@Any@@SAPEAX_KW4align_val_t@std@@@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_26>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_26>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_26>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_26>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2517,8 +2467,6 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_26>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_26>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??$?2W4align_val_t@std@@H@Any@@SAPEAX_KW4align_val_t@std@@H@Z"(i64 %a0, i64 %a1, i32 %a2) comdat {
 L0:
   %v128 = alloca i64, align 8
@@ -2541,7 +2489,7 @@ L0:
 
 $"??$?2W4align_val_t@std@@H@Any@@SAPEAX_KW4align_val_t@std@@H@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_27>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_27>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_27>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_27>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2580,8 +2528,6 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_27>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_27>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??2Small@@SAPEAX_KAEAUArena@@@Z"(i64 %a0, ptr %a1) comdat {
 L0:
   %v135 = alloca i64, align 8
@@ -2596,7 +2542,7 @@ L0:
 
 $"??2Small@@SAPEAX_KAEAUArena@@@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_28>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_28>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_28>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_28>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2635,8 +2581,6 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_28>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_28>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??2Small@@SAPEAX_KW4align_val_t@std@@@Z"(i64 %a0, i64 %a1) comdat {
 L0:
   %v138 = alloca i64, align 8
@@ -2651,7 +2595,7 @@ L0:
 
 $"??2Small@@SAPEAX_KW4align_val_t@std@@@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_29>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_29>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_29>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_29>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i8 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2690,8 +2634,6 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_29>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_29>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??0Free@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
@@ -2717,7 +2659,7 @@ L2:
 
 $"??0Free@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_30>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_30>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_30>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_30>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2756,9 +2698,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_30>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_30>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_31>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_31>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_31>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_31>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2797,9 +2737,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_31>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_31>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_32>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_32>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_32>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_32>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2838,9 +2776,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_32>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_32>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_33>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_33>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_33>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_33>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2879,9 +2815,7 @@ L5:
   ret i1 %t9
 }
 
-$"??$gives@V<lambda_33>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_33>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$gives@V<lambda_34>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_34>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) comdat personality ptr @__CxxFrameHandler3 {
+define internal zeroext i1 @"??$gives@V<lambda_34>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_34>@?1??run@@YAHXZ@@Z"(i32 %a0, i64 %a1, i64 %a2) personality ptr @__CxxFrameHandler3 {
 L0:
   %v177 = alloca i32, align 4
   %v178 = alloca i64, align 8
@@ -2919,8 +2853,6 @@ L5:
   %t9 = phi i1 [ false, %L2 ], [ %t8, %L4 ]
   ret i1 %t9
 }
-
-$"??$gives@V<lambda_34>@?1??run@@YAHXZ@@@YA_NH_KV<lambda_34>@?1??run@@YAHXZ@@Z" = comdat any
 
 define internal void @"lambda.34"(ptr %closure) {
 L0:

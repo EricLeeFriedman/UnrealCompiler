@@ -1704,6 +1704,11 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth, u32 hold
             // (A volatile object of a class is taken by no copy constructor that is trivial.)
             if (type_of(s, held).kind == TypeKind::Record && ((quals & kQualVolatile) || ((part & kCopyOfPlainOnly) && (quals & kQualConst))))
                 return false;
+            // (A const one is always copied from a const object, whatever its class does with others.)
+            if (quals & kQualConst) {
+                if (part & kCopyOfConstWritten) return false;
+                part &= ~kCopyOfPlainWritten;
+            }
             parts |= part;
             // (A mutable member is copied from an object that is not const: by a constructor template
             // that takes it as it is, not by the copy constructor.)

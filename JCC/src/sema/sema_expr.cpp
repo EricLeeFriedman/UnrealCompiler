@@ -14835,6 +14835,11 @@ static bool names_template_function(Sema* s, u32 node, QualType type) {
     return n.kind == NodeKind::Name && tok_is(s, n.tok + 1, Tok::Less) && (n.ref == 0 || p->decls.data[n.ref].kind != DeclKind::VarTemplate);
 }
 
+// (The operand `e` of an operator, beside `other` of a class: "f<int>" of a template is made no "void*" for the operator's function.)
+static void mark_template_function(Sema* s, u32 node, const Expr& other, Expr* e) {
+    if (canonical_type(s, other.type).kind == TypeKind::Record && !is_unresolved(s, e->type) && names_template_function(s, node, e->type)) e->takes_address = true;
+}
+
 // Whether the call of `callee`, written in a template, is the same in every instance: every argument's type, and what is
 // called: a member of an object whose type is stated, or a function named through its class or namespace, "N::f("t")". (An
 // unqualified name's call is left to the instance, as clang-cl leaves it.)
@@ -17454,6 +17459,11 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         return builtin;
     }
     OverloadResult r = typed_operator(t, name, operands, count, op == Tok::EqualEqual || op == Tok::Spaceship);
+    if (r.to_bit_field && op == Tok::Comma && t->judging) {
+        // (The function chosen takes a reference to a bit-field: no other, nor the built-in one, is looked for.)
+        t->invalid = true;
+        return unknown();
+    }
     // (A built-in "+=" takes its left operand as it stands, or what a conversion function refers to: none takes a class with none.)
     if (r.kind == Overload::None && count == 2 && !t->judging && (op == Tok::PlusEqual || op == Tok::MinusEqual || op == Tok::StarEqual || op == Tok::SlashEqual) &&
         operands[0].type != 0 && !is_unresolved(s, operands[0].type) && canonical_type(s, operands[0].type).kind == TypeKind::Record && class_has_no_conversions(s, canonical_type(s, operands[0].type))) {
@@ -18689,6 +18699,8 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
     const bool of_functions = operands[1].type == 0 && op != Tok::ArrowStar && op != Tok::PeriodStar && operands[0].type != 0 && canonical_type(s, operands[0].type).kind == TypeKind::Record &&
                               functions_as_operand(t, right_node, &named, &operands[1]);
     if (operands[0].type == 0 || operands[1].type == 0) return unknown();
+    mark_template_function(s, n.first, operands[1], &operands[0]);
+    mark_template_function(s, right_node, operands[0], &operands[1]);
     if (op != Tok::Comma && !s->p->lang_c && !t->judging && s->unevaluated == 0) {
         for (u32 i = 0; i < 2; ++i) {
             const Type c = canonical_type(s, operands[i].type);
@@ -27105,6 +27117,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             Expr object = type_expr(t, n.first, depth + 1);
             Expr index = comma_index.type != 0 ? comma_index : type_expr(t, index_node, depth + 1);
             if (object.type == 0) return unknown();
+            if (comma_index.type == 0 && index.type != 0) mark_template_function(s, index_node, object, &index);
             const Type oc = canonical_type(s, object.type);
             if (t->judging && index.type != 0 && !p->lang_c && (oc.kind == TypeKind::Record || oc.kind == TypeKind::Closure || canonical_type(s, index.type).kind == TypeKind::Record)) {
                 Expr operands[2] = {object, index};

@@ -44,7 +44,7 @@ L0:
 
 @llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?made@?$Made@US@@@@2HA@@YAXXZ", ptr @"?made@?$Made@US@@@@2HA" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?made@?$Made@F@@2HA@@YAXXZ", ptr @"?made@?$Made@F@@2HA" }]
 
-@llvm.used = appending global [2 x ptr] [ptr @"?made@?$Made@US@@@@2HA", ptr @"?made@?$Made@F@@2HA"], section "llvm.metadata"
+@llvm.used = appending global [4 x ptr] [ptr @"?force@?$Reg@PEAUS@@@@QEAAXXZ", ptr @"?force@In@?$Around@F@@SAXXZ", ptr @"?made@?$Made@US@@@@2HA", ptr @"?made@?$Made@F@@2HA"], section "llvm.metadata"
 
 define linkonce_odr dso_local void @"??__E?made@?$Made@US@@@@2HA@@YAXXZ"() comdat {
 L0:

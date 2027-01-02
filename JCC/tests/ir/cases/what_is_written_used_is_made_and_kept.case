@@ -1,0 +1,10 @@
+// (__attribute__((used)) and retain on statics nothing names, among them a static function and an inline static member.)
+static int a __attribute__((used)) = 1;
+__attribute__((retain)) static int r = 2;
+__attribute__((used)) static void sf() {}
+struct S {
+    __attribute__((used)) static inline int in = 4;
+};
+__attribute__((used)) inline int iv = 3;
+
+int run() { return 1; }

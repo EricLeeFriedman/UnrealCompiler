@@ -2958,7 +2958,7 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 fraction = fraction || (number && not_a_whole_number_literal(s, t));
                 arithmetic = number || tok_is(s, t, Tok::Plus) || tok_is(s, t, Tok::Minus) || tok_is(s, t, Tok::Star) || tok_is(s, t, Tok::Slash) || tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::RParen);
             }
-            if (arithmetic && fraction) {
+            if ((arithmetic && fraction) || (!s->p->lang_c && one.close == one.open + 3 && not_a_whole_number_literal(s, one.open + 1))) {
                 sema_report(s, one.open + 1, DiagSeverity::Error, DiagCode::ArraySizeNotInteger);
                 base = type_unresolved(s, Why::Substitution, one.open);
                 continue;

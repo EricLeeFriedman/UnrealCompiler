@@ -46,6 +46,9 @@ def main():
             unsaid = [m.group(1) for l in lines if (m := re.search(r"// says: (.*)$", l)) and m.group(1) not in r.stdout]
             # "// not said: text": the messages do not hold it (what follows from another error and is left out of them).
             unsaid += [f"not {m.group(1)}" for l in lines if (m := re.search(r"// not said: (.*)$", l)) and m.group(1) in r.stdout]
+            # "// first: text": the first error written holds the text (with "// flags: --messages").
+            opening = re.search(r"^\S.*?\(\d+,\d+\): error: .*$", r.stdout, re.M)
+            unsaid += [f"first: {m.group(1)}" for l in lines if (m := re.search(r"// first: (.*)$", l)) and (not opening or m.group(1) not in opening.group(0))]
             # "// asked": where an error in a template or a generic lambda is said to have been asked for (with "// flags: --messages").
             asked = {i + 1 for i, l in enumerate(lines) if "// asked" in l}
             noted = {int(n) for n in re.findall(r"\((\d+),\d+\): note: asked for here", r.stdout)}

@@ -417,7 +417,7 @@ static u32 gnu_attribute_in(Sema* s, u32 first, u32 end, Str word) {
 }
 
 // The words sema_writes_gnu_attribute answers for by looking, a bit each in Sema::gnu_words.
-static constexpr Str kGnuWords[] = {str_lit("weak"), str_lit("internal_linkage"), str_lit("section"), str_lit("sysv_abi"), str_lit("naked"), str_lit("mode"), str_lit("noinline"), str_lit("always_inline"), str_lit("optnone"), str_lit("used")};
+static constexpr Str kGnuWords[] = {str_lit("weak"), str_lit("internal_linkage"), str_lit("section"), str_lit("sysv_abi"), str_lit("naked"), str_lit("mode"), str_lit("noinline"), str_lit("always_inline"), str_lit("optnone"), str_lit("used"), str_lit("allocate"), str_lit("code_seg"), str_lit("retain")};
 constexpr u32 kGnuWordCount = sizeof(kGnuWords) / sizeof(kGnuWords[0]);
 
 u32 gnu_words_written(Sema* s) {
@@ -427,13 +427,16 @@ u32 gnu_words_written(Sema* s) {
     s->gnu_words = s->p->look_gnu_words;
     const u32 count = s->p->toks.count;
     for (u32 tok = s->p->looked_tokens; tok < count; ++tok) {
-        if (kw_at(s, tok) != Kw::attribute) continue;
+        const Kw kw = kw_at(s, tok);
+        if (kw != Kw::attribute && kw != Kw::declspec) continue;
+        // (GNU's words are inside a second pair of parentheses, a __declspec's inside one.)
+        const u32 inside = kw == Kw::attribute ? 2 : 1;
         u32 depth = 0;
         for (u32 i = tok + 1; i < count; ++i) {
             const PpToken& t = tok_at(s, i);
             if (t.kind == Tok::LParen) ++depth;
             else if (depth == 0 || (t.kind == Tok::RParen && --depth == 0)) break;
-            else if (depth == 2 && t.kind == Tok::Identifier) {
+            else if (depth == inside && t.kind == Tok::Identifier) {
                 Str name = ident_text(s, t.ident);
                 for (u32 k = 0; k < kGnuWordCount; ++k) {
                     if (attribute_spells(name, kGnuWords[k])) s->gnu_words |= 1u << k;
@@ -3388,13 +3391,21 @@ static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written) 
         }
     }
     u32 type_cuts = 0;
+    u32 value_cuts = 0;
     if (!as_written && !bound) {
         if (info->state & kInfoTypeDone) return info->type;
         // (An enumeration's, asked for by one of the values that tell it, "enum E { a, b = sizeof(a) };": up to its closing brace an int's.)
         if ((info->state & kInfoTypeBusy) && d.kind == DeclKind::Enum && in_instance_of_template(s, decl, inst) && !enum_type_written(s, decl)) return type_builtin(s, Builtin::Int);
+        if ((info->state & kInfoTypeBusy) && d.kind == DeclKind::Function && d.name == kNameConstructor && inst != 0 && s->deducing != 0) {
+            // (A constructor template's, whose enable_if asks whether its argument converts to the class: by the constructors but this one.)
+            ++s->models_cut;
+            ++s->value_cuts;
+            return type_unresolved(s, Why::Substitution, d.tok);
+        }
         if (info->state & kInfoTypeBusy) return type_unresolved(s, Why::Cycle, d.tok);
         info->state |= kInfoTypeBusy;
         type_cuts = s->depth_cuts;
+        value_cuts = s->value_cuts;
     }
     // (A type that is remembered is the declaration's in its instance, and not the elements of
     // packs being expanded where it is first asked for: those may be the same template's own,
@@ -3770,7 +3781,8 @@ static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written) 
     info->align = max_of(info->align, align);
     info->state = static_cast<u16>((info->state & ~kInfoTypeBusy) | kInfoTypeDone);
     // (Not kept where the limit on judged operands cut it short: asked again.)
-    if ((result == 0 || is_unresolved(s, result)) && cut_short(s, type_cuts)) info->state = static_cast<u16>(info->state & ~kInfoTypeDone);
+    if ((result == 0 || is_unresolved(s, result)) && (s->value_cuts != value_cuts || cut_short(s, type_cuts)))
+        info->state = static_cast<u16>(info->state & ~kInfoTypeDone);
     return result;
 }
 

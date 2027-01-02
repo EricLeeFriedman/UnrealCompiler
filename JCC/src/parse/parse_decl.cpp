@@ -3945,6 +3945,15 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
         if (ctx == DeclCtx::Block && p->tentative == 0 && !p->lang_c && (n.flags & kNameQualified) && !ds->has_type && is_ident(after) && of_another_specialization(p, n.name_tok)) {
             fail(p, "a dependent name needs 'typename' to be a type");  // (and read on)
         }
+        // ("B::B* p;": the qualified name is B's constructor, [class.qual], and no type. "struct B::B" is one, and "N::N" of
+        // a namespace is whatever it declares.)
+        if (p->tentative == 0 && !p->lang_c && (n.flags & kNameQualified) && !n.dependent_scope && (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate) &&
+            n.name_tok >= 2 && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Class && p->toks.data[n.name_tok - 1].kind == Tok::ColonColon &&
+            is_ident(p->toks.data[n.name_tok - 2]) && p->toks.data[n.name_tok - 2].ident == p->toks.data[n.name_tok].ident && p->pos == n.name_tok + 1 && !at(p, Tok::ColonColon) && !at(p, Tok::LParen)) {
+            const u32 around = p->decls.data[n.decl].scope;
+            const u32 owner = around != 0 ? p->scopes.data[around].owner : 0;
+            if (owner == 0 || p->decls.data[owner].kind != DeclKind::Namespace || p->decls.data[owner].name != p->decls.data[n.decl].name) fail(p, "the qualified name is the class's constructor, not a type");  // (and read on)
+        }
         if (guessed && p->tentative == 0) {
             ++p->stats.guessed_types;
             if (p->guesses.count < 64) p->guesses.push(ds->has_type ? p->pos : n.name_tok);
@@ -4175,8 +4184,18 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                 if (p->tentative == 0 && !p->lang_c) {
                     // (Of its own words: a lambda inside "decltype(...)" may have a static variable.)
                     u32 depth = 0;
+                    const Kw head_word = kw_of(p->toks.data[ds.first_tok]);
+                    const bool tagged = head_word == Kw::class_ || head_word == Kw::struct_ || head_word == Kw::union_ || head_word == Kw::enum_;
                     for (u32 at_tok = ds.first_tok; at_tok < p->pos; ++at_tok) {
                         const Tok kind = p->toks.data[at_tok].kind;
+                        // ("template <class D : B {}>": no type is defined in a template parameter.)
+                        if (depth == 0 && tagged && kind == Tok::LBrace) {
+                            const u32 past = p->pos;
+                            p->pos = at_tok;  // (told where the body opens)
+                            fail(p, "a type cannot be defined in a type specifier");  // (and read on)
+                            p->pos = past;
+                            break;
+                        }
                         if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++depth;
                         if (depth != 0 && (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare)) --depth;
                         if (depth != 0) continue;
@@ -4391,6 +4410,17 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     if (word != Kw::struct_ && word != Kw::class_) continue;
                     fail(p, "anonymous structs and classes must be class members");  // (and read on)
                     break;
+                }
+                if (!p->lang_c && (tag->flags & kDeclUnion)) {
+                    // (One in an unnamed namespace is the file's own without the word.)
+                    bool in_unnamed = false;
+                    for (u32 sc = p->scope, steps = 0; sc != 0 && p->scopes.data[sc].parent != 0 && steps < 64 && !in_unnamed; sc = p->scopes.data[sc].parent, ++steps) {
+                        const u32 owner = p->scopes.data[sc].owner;
+                        in_unnamed = p->scopes.data[sc].kind == ScopeKind::Namespace && owner != 0 && (p->decls.data[owner].name == 0 || p->decls.data[owner].name == kNameAnonNamespace);
+                        break;  // (the namespace it is written in, not one further out)
+                    }
+                    if (ctx == DeclCtx::Namespace && !ds.is_static && !in_unnamed) fail(p, "anonymous unions at namespace or global scope must be declared 'static'");  // (and read on)
+                    if (ctx == DeclCtx::Class && ds.is_static) fail(p, "an anonymous union in a class cannot be declared 'static'");  // (and read on)
                 }
             }
         }
@@ -4878,6 +4908,12 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                         sc->flags = static_cast<u8>((sc->flags & ~kScopeAccessMask) | (code << 2));
                     }
                     bump(p);
+                    // ("public __attribute__((unavailable)):": only an annotation may be written there.)
+                    if (p->tentative == 0 && at_kw(p, Kw::attribute) && peek(p).kind == Tok::LParen && p->toks.data[p->pos + 2].kind == Tok::LParen) {
+                        const PpToken& said = p->toks.data[p->pos + 3];
+                        const Str word = said.kind == Tok::Identifier ? strtab_get(&p->pp->session->idents, StrId{said.ident}) : Str{};
+                        if (word.len != 0 && !str_eq(word, str_lit("annotate")) && !str_eq(word, str_lit("__annotate__"))) fail(p, "an access specifier takes only annotation attributes");  // (and read on)
+                    }
                     skip_attributes(p);
                     return expect(p, Tok::Colon, "expected ':' after the access specifier");
                 }

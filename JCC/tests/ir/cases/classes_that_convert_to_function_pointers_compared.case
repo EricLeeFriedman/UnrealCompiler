@@ -1,0 +1,42 @@
+// Built-in comparisons of classes that convert to pointers to functions, beside pointers to void, lambdas and each other.
+typedef int (*F)(int); int fi(int); typedef void (*G)(); typedef int (*FN)(int) noexcept; struct S { int v; }; struct D : S { };
+struct C0 { operator F() const; }; struct C1 { operator F() const; operator const char*() const; }; struct C2 { operator F(); operator int&() const; }; struct C3 { operator void*() const; }; struct C4 { operator F() const; operator void*() const; }; struct C5 { explicit operator bool() const; operator void*() const; }; struct C6 { operator const char*() const; }; struct C7 { operator F() const; operator int*() const; }; struct C8 { operator FN() const; }; struct C9 { operator F() const; operator bool() const; }; struct C10 { operator F&() const; }; struct C11 { operator const void*() const; operator int*(); };
+template <class T> T mk();
+struct A0 { typedef C0 C; }; struct A1 { typedef C1 C; }; struct A2 { typedef C2 C; }; struct A3 { typedef C3 C; }; struct A4 { typedef C4 C; }; struct A5 { typedef C5 C; }; struct A6 { typedef C6 C; }; struct A7 { typedef C7 C; }; struct A8 { typedef C8 C; }; struct A9 { typedef C9 C; }; struct A10 { typedef C10 C; }; struct A11 { typedef C11 C; }; struct A12 { typedef F C; }; struct A13 { typedef void* C; }; struct A14 { typedef int* C; };
+#define X(n, ...) template <class Z, class K> constexpr bool k##n() { typedef typename Z::C C; return requires (C c, const C cc, void* pv, const void* pcv, int* pi, F f, G g, const char* pc, FN fn, C5 c5, C0 c0, C3 c3, C8 c8, long nn) { __VA_ARGS__; }; }
+X(0, c == pv) X(1, c == pcv) X(2, c < pv) X(3, pv > c) X(4, c == f) X(5, c < f) X(6, c == g) X(7, c < g) X(8, c == fn) X(9, c == fi) X(10, c <= &fi) X(11, c == nullptr) X(12, c == 0) X(13, c < nullptr) X(14, c == [](int) { return 1; }) X(15, c > [](int) { return 1; }) X(16, c == [](auto x) { return x; }) X(17, c > [](auto x) { return x; }) X(18, c == c5) X(19, c == c0) X(20, c == c3) X(21, c < c5) X(22, c < c0) X(23, c < c3) X(24, c == pi) X(25, c == pc) X(26, c - c) X(27, c == c) X(28, c < cc) X(29, c == c8) X(30, c < c8) X(31, c == [](int) noexcept { return 1; }) X(32, c == [](long) { return 1; }) X(33, c == nn) X(34, c != pv) X(35, c <=> pv) X(36, c <=> c0) X(37, c <=> c) X(38, c + 1) X(39, c - f) X(40, c == [](auto x) { return 1L; })
+template <class T> constexpr unsigned long long all_of() {
+    unsigned long long bits = 0;
+    bits |= (unsigned long long)k0<T, int>() << 0; bits |= (unsigned long long)k1<T, int>() << 1; bits |= (unsigned long long)k2<T, int>() << 2; bits |= (unsigned long long)k3<T, int>() << 3; bits |= (unsigned long long)k4<T, int>() << 4; bits |= (unsigned long long)k5<T, int>() << 5; bits |= (unsigned long long)k6<T, int>() << 6; bits |= (unsigned long long)k7<T, int>() << 7; bits |= (unsigned long long)k8<T, int>() << 8; bits |= (unsigned long long)k9<T, int>() << 9; bits |= (unsigned long long)k10<T, int>() << 10; bits |= (unsigned long long)k11<T, int>() << 11; bits |= (unsigned long long)k12<T, int>() << 12; bits |= (unsigned long long)k13<T, int>() << 13; bits |= (unsigned long long)k14<T, int>() << 14; bits |= (unsigned long long)k15<T, int>() << 15; bits |= (unsigned long long)k16<T, int>() << 16; bits |= (unsigned long long)k17<T, int>() << 17; bits |= (unsigned long long)k18<T, int>() << 18; bits |= (unsigned long long)k19<T, int>() << 19; bits |= (unsigned long long)k20<T, int>() << 20; bits |= (unsigned long long)k21<T, int>() << 21; bits |= (unsigned long long)k22<T, int>() << 22; bits |= (unsigned long long)k23<T, int>() << 23; bits |= (unsigned long long)k24<T, int>() << 24; bits |= (unsigned long long)k25<T, int>() << 25; bits |= (unsigned long long)k26<T, int>() << 26; bits |= (unsigned long long)k27<T, int>() << 27; bits |= (unsigned long long)k28<T, int>() << 28; bits |= (unsigned long long)k29<T, int>() << 29; bits |= (unsigned long long)k30<T, int>() << 30; bits |= (unsigned long long)k31<T, int>() << 31; bits |= (unsigned long long)k32<T, int>() << 32; bits |= (unsigned long long)k33<T, int>() << 33; bits |= (unsigned long long)k34<T, int>() << 34; bits |= (unsigned long long)k35<T, int>() << 35; bits |= (unsigned long long)k36<T, int>() << 36; bits |= (unsigned long long)k37<T, int>() << 37; bits |= (unsigned long long)k38<T, int>() << 38; bits |= (unsigned long long)k39<T, int>() << 39; bits |= (unsigned long long)k40<T, int>() << 40;
+    return bits;
+}
+unsigned long long c_0() { constexpr unsigned long long n = all_of<A0>(); return n; }
+unsigned long long c_1() { constexpr unsigned long long n = all_of<A1>(); return n; }
+unsigned long long c_2() { constexpr unsigned long long n = all_of<A2>(); return n; }
+unsigned long long c_3() { constexpr unsigned long long n = all_of<A3>(); return n; }
+unsigned long long c_4() { constexpr unsigned long long n = all_of<A4>(); return n; }
+unsigned long long c_5() { constexpr unsigned long long n = all_of<A5>(); return n; }
+unsigned long long c_6() { constexpr unsigned long long n = all_of<A6>(); return n; }
+unsigned long long c_7() { constexpr unsigned long long n = all_of<A7>(); return n; }
+unsigned long long c_9() { constexpr unsigned long long n = all_of<A9>(); return n; }
+unsigned long long c_10() { constexpr unsigned long long n = all_of<A10>(); return n; }
+unsigned long long c_12() { constexpr unsigned long long n = all_of<A12>(); return n; }
+unsigned long long c_13() { constexpr unsigned long long n = all_of<A13>(); return n; }
+unsigned long long c_14() { constexpr unsigned long long n = all_of<A14>(); return n; }
+int run() {
+    unsigned long long n = 0;
+    n = n * 31 + c_0();
+    n = n * 31 + c_1();
+    n = n * 31 + c_2();
+    n = n * 31 + c_3();
+    n = n * 31 + c_4();
+    n = n * 31 + c_5();
+    n = n * 31 + c_6();
+    n = n * 31 + c_7();
+    n = n * 31 + c_9();
+    n = n * 31 + c_10();
+    n = n * 31 + c_12();
+    n = n * 31 + c_13();
+    n = n * 31 + c_14();
+    return (int)(n % 100003);
+}

@@ -1,0 +1,20 @@
+// (__atomic_load, store and exchange of a struct aligned less than its size, in a variable and a member declared aligned.)
+struct Pair {
+    int a, b;
+};
+alignas(8) Pair m = {1, 2};
+struct Holder {
+    int before;
+    alignas(8) Pair second;
+};
+Holder h = {0, {3, 4}};
+
+int run() {
+    Pair got;
+    __atomic_load(&m, &got, 0);
+    Pair next = {5, 6};
+    __atomic_store(&h.second, &next, 5);
+    Pair old;
+    __atomic_exchange(&m, &next, &old, 5);
+    return got.a * 1000 + got.b * 100 + h.second.a * 10 + old.b + m.b;
+}

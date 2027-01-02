@@ -1,0 +1,54 @@
+// What is made of an object whose class has conversion functions and a template of one that is deleted.
+struct O1 { int v; explicit O1(int x) : v(x) {} }; struct O2 { int v; }; struct O3 { int v; O3(int*) : v(9) {} O3(const O3& o) : v(o.v + 1) {} };
+struct W { explicit operator O1() const { return O1(1); } explicit operator O2() const { return O2{2}; } explicit operator O3() const { return O3((int*)0); } template <class T> explicit operator T() const = delete; };
+struct V { operator O1() const { return O1(1); } operator O2() const { return O2{2}; } operator O3() const { return O3((int*)0); } template <class T> operator T() const = delete; };
+struct B { operator bool() const { return true; } template <class T> operator T() const = delete; }; struct XB { explicit operator bool() const { return true; } template <class T> operator T() const = delete; };
+template <class T> T mk() { return T(); } template <class T> int take(T t) { return t.v; }
+int c_0() { const W c{}; return O1(c).v; }
+int c_1() { const W c{}; return O2(c).v; }
+int c_2() { const W c{}; return O3(c).v; }
+int c_3() { const W c{}; return static_cast<O1>(c).v; }
+int c_4() { const W c{}; O1 x(c); return x.v; }
+int c_5() { const W c{}; O3 x{c}; return x.v; }
+int c_6() { const V c{}; return take<O1>(c); }
+int c_7() { const V c{}; return take<O2>(c); }
+int c_8() { const V c{}; O1 x = c; return x.v; }
+int c_9() { const V c{}; O3 x(c); return x.v; }
+int c_10() { const V c{}; return take<O1>({c}); }
+int c_11() { const V c{}; return O1(c).v; }
+int c_12() { const V c{}; return static_cast<O2>(c).v; }
+int c_13() { const B c{}; if (c) return 1; return 0; }
+int c_14() { const B c{}; bool b = c; return b; }
+int c_15() { const B c{}; return c ? 4 : 5; }
+int c_16() { const B c{}; return !c; }
+int c_17() { const B c{}; return c && c; }
+int c_18() { const XB c{}; if (c) return 1; return 0; }
+int c_19() { const XB c{}; return !c; }
+int c_20() { const XB c{}; return c && c; }
+int c_21() { const V c{}; const O1& x = c; return x.v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -1,0 +1,62 @@
+// Type traits that make or assign an object from one of a class derived from it, whose move is deleted or not given.
+struct T0 { T0(); explicit T0(const T0&) = default; private: template <class W> T0(W&&); };
+struct T1 : protected T0 { int m1; }; struct T1b : T0 { int m; }; struct T1c { T0 t; };
+struct L1 { L1& operator=(const L1&) &; L1& operator=(L1&&) noexcept; }; class L2 : L1 { public: ~L2() = default; }; class L2b : protected L1 { public: ~L2b() = default; };
+struct A0 { using F = T1; struct G final : T1 {}; }; struct A1 { using F = T1b; struct G : T1b {}; }; struct A2 { using F = T1c; struct G : T1c {}; }; struct A3 { using F = T1; using G = F; };
+struct A4 { struct F : L2 {}; using G = F; }; struct A5 { struct F : L2b {}; using G = F; }; struct A6 { using F = T0; using G = T0; }; struct A7 { using F = T0; struct G : T0 {}; };
+#define X(n, ...) template <class T, class K> constexpr bool k##n = requires(K k) { __VA_ARGS__; };
+X(0, __is_constructible(typename T::F, typename T::G))
+X(1, __is_constructible(typename T::F, typename T::G&))
+X(2, __is_constructible(typename T::F, const typename T::G&))
+X(3, __is_constructible(typename T::F, const typename T::G))
+X(4, __is_nothrow_constructible(typename T::F, typename T::G))
+X(5, __is_nothrow_constructible(typename T::F, typename T::G&))
+X(6, __is_nothrow_constructible(typename T::F, const typename T::G&))
+X(7, __is_nothrow_constructible(typename T::F, const typename T::G))
+X(8, __is_trivially_constructible(typename T::F, typename T::G))
+X(9, __is_trivially_constructible(typename T::F, typename T::G&))
+X(10, __is_trivially_constructible(typename T::F, const typename T::G&))
+X(11, __is_trivially_constructible(typename T::F, const typename T::G))
+X(12, __is_assignable(typename T::F&, typename T::G))
+X(13, __is_assignable(typename T::F&, typename T::G&))
+X(14, __is_assignable(typename T::F&, const typename T::G&))
+X(15, __is_assignable(typename T::F&, const typename T::G))
+X(16, __is_nothrow_assignable(typename T::F&, typename T::G))
+X(17, __is_nothrow_assignable(typename T::F&, typename T::G&))
+X(18, __is_nothrow_assignable(typename T::F&, const typename T::G&))
+X(19, __is_nothrow_assignable(typename T::F&, const typename T::G))
+X(20, __is_trivially_assignable(typename T::F&, typename T::G))
+X(21, __is_trivially_assignable(typename T::F&, typename T::G&))
+X(22, __is_trivially_assignable(typename T::F&, const typename T::G&))
+X(23, __is_trivially_assignable(typename T::F&, const typename T::G))
+X(24, __is_convertible(typename T::G, typename T::F))
+X(25, __is_convertible(typename T::G&, typename T::F))
+X(26, __is_convertible(const typename T::G&, typename T::F))
+X(27, __is_convertible(const typename T::G, typename T::F))
+X(28, __is_nothrow_convertible(typename T::G, typename T::F))
+X(29, __is_nothrow_convertible(typename T::G&, typename T::F))
+X(30, __is_nothrow_convertible(const typename T::G&, typename T::F))
+X(31, __is_nothrow_convertible(const typename T::G, typename T::F))
+template <class T> constexpr unsigned long long all_of() {
+    unsigned long long bits = 0;
+    bits |= (unsigned long long)k0<T, int> << 0; bits |= (unsigned long long)k1<T, int> << 1; bits |= (unsigned long long)k2<T, int> << 2; bits |= (unsigned long long)k3<T, int> << 3; bits |= (unsigned long long)k4<T, int> << 4; bits |= (unsigned long long)k5<T, int> << 5; bits |= (unsigned long long)k6<T, int> << 6; bits |= (unsigned long long)k7<T, int> << 7; bits |= (unsigned long long)k8<T, int> << 8; bits |= (unsigned long long)k9<T, int> << 9; bits |= (unsigned long long)k10<T, int> << 10; bits |= (unsigned long long)k11<T, int> << 11; bits |= (unsigned long long)k12<T, int> << 12; bits |= (unsigned long long)k13<T, int> << 13; bits |= (unsigned long long)k14<T, int> << 14; bits |= (unsigned long long)k15<T, int> << 15; bits |= (unsigned long long)k16<T, int> << 16; bits |= (unsigned long long)k17<T, int> << 17; bits |= (unsigned long long)k18<T, int> << 18; bits |= (unsigned long long)k19<T, int> << 19; bits |= (unsigned long long)k20<T, int> << 20; bits |= (unsigned long long)k21<T, int> << 21; bits |= (unsigned long long)k22<T, int> << 22; bits |= (unsigned long long)k23<T, int> << 23; bits |= (unsigned long long)k24<T, int> << 24; bits |= (unsigned long long)k25<T, int> << 25; bits |= (unsigned long long)k26<T, int> << 26; bits |= (unsigned long long)k27<T, int> << 27; bits |= (unsigned long long)k28<T, int> << 28; bits |= (unsigned long long)k29<T, int> << 29; bits |= (unsigned long long)k30<T, int> << 30; bits |= (unsigned long long)k31<T, int> << 31;
+    return bits;
+}
+unsigned long long c_0() { constexpr unsigned long long n = all_of<A0>(); return n; }
+unsigned long long c_2() { constexpr unsigned long long n = all_of<A2>(); return n; }
+unsigned long long c_3() { constexpr unsigned long long n = all_of<A3>(); return n; }
+unsigned long long c_4() { constexpr unsigned long long n = all_of<A4>(); return n; }
+unsigned long long c_5() { constexpr unsigned long long n = all_of<A5>(); return n; }
+unsigned long long c_6() { constexpr unsigned long long n = all_of<A6>(); return n; }
+unsigned long long c_7() { constexpr unsigned long long n = all_of<A7>(); return n; }
+int run() {
+    unsigned long long n = 0;
+    n = n * 31 + c_0();
+    n = n * 31 + c_2();
+    n = n * 31 + c_3();
+    n = n * 31 + c_4();
+    n = n * 31 + c_5();
+    n = n * 31 + c_6();
+    n = n * 31 + c_7();
+    return (int)(n % 100003);
+}

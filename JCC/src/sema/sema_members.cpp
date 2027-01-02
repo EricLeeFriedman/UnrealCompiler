@@ -237,8 +237,13 @@ bool allocation_form_fits(Sema* s, u32 fn, const Type& type) {
     const QualType first = s->type_lists.data[type.b];
     const Type given = canonical_type(s, first);
     if (!allocates) {
-        // (C++20's destroying delete takes a pointer to its class.)
-        return result.kind == TypeKind::Builtin && result.builtin == Builtin::Void && (is_unresolved(s, first) || given.kind == TypeKind::Pointer);
+        if (result.kind != TypeKind::Builtin || result.builtin != Builtin::Void) return false;
+        if (is_unresolved(s, first)) return true;
+        if (given.kind != TypeKind::Pointer) return false;
+        // (It takes a "void*"; only C++20's destroying delete of a class takes a pointer to its class.)
+        const Type freed = canonical_type(s, given.a);
+        return (freed.kind == TypeKind::Builtin && freed.builtin == Builtin::Void && qt_quals(canonical(s, given.a)) == 0) || is_unresolved(s, given.a) ||
+               (s->p->scopes.data[s->p->decls.data[fn].scope].kind != ScopeKind::Namespace && s->p->decls.data[fn].scope != 0 && is_destroying_delete(s, type));
     }
     const Type pointee = result.kind == TypeKind::Pointer ? canonical_type(s, result.a) : Type{};
     return pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void && (is_unresolved(s, first) || (given.kind == TypeKind::Builtin && given.builtin == Builtin::ULongLong));
@@ -599,9 +604,42 @@ u32 params_written(const Sema* s, u32 fn) {
     return count;
 }
 
+// "int h(int); int h(this S&, int);" [over.load]: one with an explicit object parameter clashes with one without where the
+// rest is the same and that parameter is what the other's object is, "S&" or "S" beside "h(int)". Two with one clash where all is.
+static bool explicit_object_clash(Sema* s, u32 a, u32 b) {
+    const bool of_a = has_explicit_object_param(s->p, a);
+    const bool of_b = has_explicit_object_param(s->p, b);
+    if (of_b && !of_a) return explicit_object_clash(s, b, a);
+    // (One with an explicit object parameter counts as static.)
+    if ((!of_b && is_static_member(s, b)) || has_trailing_requires(s, a) || has_trailing_requires(s, b)) return false;
+    Type ta = {};
+    Type tb = {};
+    const u32 beside = of_b ? 0u : 1u;
+    if (!number_of_params(s, a, &ta) || !number_of_params(s, b, &tb) || ta.c != tb.c + beside || ((ta.flags ^ tb.flags) & kTypeVariadic)) return false;
+    for (u32 i = of_b ? 0u : 1u; i < ta.c; ++i) {
+        const QualType pa = s->type_lists.data[ta.b + i];
+        const QualType pb = s->type_lists.data[tb.b + i - beside];
+        if (is_unresolved(s, pa) || is_unresolved(s, pb) || (i != 0 ? (canonical(s, pa) & ~kQualMask) != (canonical(s, pb) & ~kQualMask) : canonical(s, pa) != canonical(s, pb))) return false;
+    }
+    if (of_b) return true;
+    const QualType self = s->type_lists.data[ta.b];
+    if (is_unresolved(s, self)) return false;
+    const Type given = canonical_type(s, self);
+    const bool by_reference = given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef;
+    const QualType object = by_reference ? canonical(s, given.a) : canonical(s, self);
+    const Type of = canonical_type(s, object);
+    if (of.kind != TypeKind::Record || of.a != s->p->scopes.data[s->p->decls.data[a].scope].owner) return false;
+    const u32 cv = (qt_quals(object) & kQualConst ? static_cast<u32>(kTypeConst) : 0u) | (qt_quals(object) & kQualVolatile ? static_cast<u32>(kTypeVolatile) : 0u);
+    if (cv != static_cast<u32>(tb.flags & (kTypeConst | kTypeVolatile))) return false;
+    if (tb.flags & kTypeRefLValue) return given.kind == TypeKind::LValueRef;
+    if (tb.flags & kTypeRefRValue) return given.kind == TypeKind::RValueRef;
+    return true;
+}
+
 // Whether functions `a` and `b` of one class cannot both be declared there, [over.load]: the same parameters, and
 // the same qualifiers of the object, or one of them static, or only one with a "&" or "&&".
 bool functions_clash(Sema* s, u32 a, u32 b) {
+    if (has_explicit_object_param(s->p, a) || has_explicit_object_param(s->p, b)) return explicit_object_clash(s, a, b);
     // (By how many parameters are written, before any type is read. "(void)" has one that is none.)
     const u32 of_a = params_written(s, a);
     const u32 of_b = params_written(s, b);
@@ -614,7 +652,7 @@ bool functions_clash(Sema* s, u32 a, u32 b) {
         const QualType pb = s->type_lists.data[tb.b + i];
         if ((canonical(s, pa) & ~kQualMask) != (canonical(s, pb) & ~kQualMask) || is_unresolved(s, pa) || is_unresolved(s, pb)) return false;
     }
-    if (has_trailing_requires(s, a) || has_trailing_requires(s, b) || has_explicit_object_param(s->p, a) || has_explicit_object_param(s->p, b)) return false;
+    if (has_trailing_requires(s, a) || has_trailing_requires(s, b)) return false;
     if (s->p->decls.data[a].name == kNameConversion) {
         // (What each converts to is no part of its type as it is declared.)
         const QualType to_a = conversion_target(s, a, 0);
@@ -1627,7 +1665,10 @@ void check_templated_static_value(Sema* s, u32 decl, const Specifiers& spec) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[decl];
     if (d.init == 0 || d.parent != p->scopes.data[d.scope].owner || !(p->scopes.data[d.scope].flags & kScopeTemplated) || (d.flags & kDeclSpecialization)) return;
-    if ((spec.words & kSpecConstexpr) || has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::const_)) return;
+    // ("static const int* p = 0;": the "const" is of what is pointed at, not of the member.)
+    const bool pointer = d.tok > 0 && tok_is(s, d.tok - 1, Tok::Star);
+    if (d.tok > 1 && kw_at(s, d.tok - 1) == Kw::const_ && tok_is(s, d.tok - 2, Tok::Star)) return;  // ("int* const q = 0;")
+    if ((spec.words & kSpecConstexpr) || has_specifier(s, decl, Kw::inline_) || (has_specifier(s, decl, Kw::const_) && !pointer)) return;
     const NodeKind value = p->nodes.data[d.init].kind;
     const bool literal = value == NodeKind::Number || value == NodeKind::Bool;
     const bool judged = (spec.words & (kSpecInt | kSpecFloating | kSpecDouble | kSpecChar | kSpecOtherChar | kSpecSizedInt | kSpecShort | kSpecSigned | kSpecUnsigned)) != 0 || (literal && (spec.words & kSpecAuto));
@@ -1757,7 +1798,27 @@ void check_type_names_template(Sema* s, u32 first, u32 end, u32 scope) {
 // The member `fn` of a class template, one of Sema::virtual_asked, in the class's instance `inst`.
 void check_instance_override(Sema* s, u32 fn, u32 inst) {
     const u32 cls = s->p->decls.data[fn].parent;
-    if (overrides_nothing(s, cls, inst, Entity{fn, inst})) sema_report(s, s->p->decls.data[fn].tok, DiagSeverity::Error, DiagCode::NotVirtual);
+    if (overrides_nothing(s, cls, inst, Entity{fn, inst})) return sema_report(s, s->p->decls.data[fn].tok, DiagSeverity::Error, DiagCode::NotVirtual);
+    // (And one that overrides a "final" function, or returns another number or nothing: of classes, not looked into here.)
+    Temp temp = temp_begin(&s->scratch);
+    Array<Entity> overridden = {};
+    overridden.init(&s->scratch);
+    bool unknown = false;
+    find_overridden(s, cls, inst, Entity{fn, inst}, &overridden, &unknown, 0);
+    DiagCode code = DiagCode::None;
+    for (u32 i = 0; i < overridden.count && !unknown && code == DiagCode::None; ++i) {
+        const Entity base = overridden.data[i];
+        const DeclSyntax* bx = syntax_or_null(s, base.decl);
+        if (bx != nullptr && (bx->extra & kSyntaxFinal)) code = DiagCode::OverridesFinal;
+        const QualType mine = decl_type(s, fn, inst);
+        const QualType theirs = decl_type(s, base.decl, base.inst);
+        if (code != DiagCode::None || s->p->decls.data[fn].name == kNameDestructor || mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs)) continue;
+        const QualType a = canonical(s, canonical_type(s, mine).a);
+        const QualType b = canonical(s, canonical_type(s, theirs).a);
+        if (a != b && !is_unresolved(s, a) && !is_unresolved(s, b) && canonical_type(s, a).kind == TypeKind::Builtin && canonical_type(s, b).kind == TypeKind::Builtin) code = DiagCode::OverridesOtherReturn;
+    }
+    temp_end(temp);
+    if (code != DiagCode::None) sema_report(s, s->p->decls.data[fn].tok, DiagSeverity::Error, code);
 }
 
 // Whether `type`, as a declaration writes it, is one that cannot be: an array of references, of functions, of void or of arrays with no

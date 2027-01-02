@@ -1010,7 +1010,7 @@ bool parse_functional_cast_tail(Parser* p, u32 type) {
         // ("if (void)")
         if (before == Tok::LParen && at(p, Tok::RParen)) {
             const Kw head = kw_of(p->toks.data[first - 2]);
-            no_value = no_value || head == Kw::if_ || head == Kw::while_ || head == Kw::switch_;
+            no_value = no_value || head == Kw::if_ || head == Kw::while_ || head == Kw::switch_ || head == Kw::decltype_;  // ("decltype(int)")
         }
         if (before == Tok::Amp || before == Tok::Star || before == Tok::Exclaim || before == Tok::Minus) {
             const Tok further = p->toks.data[first - 2].kind;
@@ -1833,7 +1833,10 @@ bool parse_primary(Parser* p) {
         }
         case Kw::builtin_va_arg: return parse_builtin_operands(p, NodeKind::Builtin, "et");
         case Kw::builtin_bit_cast: return parse_builtin_operands(p, NodeKind::Builtin, "te");
-        case Kw::builtin_types_compatible_p: return parse_builtin_operands(p, NodeKind::Builtin, "tt");
+        case Kw::builtin_types_compatible_p:
+            // (C only: in C++ it is no word of the language.)
+            if (!p->lang_c && p->tentative == 0 && !pp_in_system_header(p->pp, cur(p).loc)) fail(p, "'__builtin_types_compatible_p' is not available in C++");  // (and read on)
+            return parse_builtin_operands(p, NodeKind::Builtin, "tt");
         case Kw::builtin_available:
             // "__builtin_available(macos 10.12, *)": platforms and their versions, which name nothing.
             p->node = node_new(p, NodeKind::Builtin, p->pos);
@@ -2056,6 +2059,30 @@ static bool parse_postfix_after(Parser* p, u32 left);
 bool parse_postfix(Parser* p) {
     if (!parse_primary(p)) return false;
     return parse_postfix_after(p, p->node);
+}
+
+// "[y = 0]<typename y>(y) {}": a template parameter of the lambda may not take the name of a capture. `open`: the lambda's "["; `scope`: the parameters'.
+static void report_capture_shadowed(Parser* p, u32 open, u32 scope) {
+    u32 depth = 0;
+    for (u32 tok = open + 1; tok < p->pos; ++tok) {
+        const Tok kind = p->toks.data[tok].kind;
+        if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++depth;
+        if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) {
+            if (depth == 0) break;
+            --depth;
+        }
+        const Tok before = p->toks.data[tok - 1].kind;
+        if (depth != 0 || kind != Tok::Identifier || (before != Tok::LSquare && before != Tok::Comma && before != Tok::Amp)) continue;
+        if (before == Tok::Amp && tok - 2 != open && p->toks.data[tok - 2].kind != Tok::Comma) continue;  // ("[y = a & x]")
+        const u32* named = p->names.find((u64{scope} << 32) | p->toks.data[tok].ident);
+        if (named != nullptr && *named != 0) {
+            const u32 at = p->pos;
+            p->pos = p->decls.data[*named].tok;
+            fail(p, "a template parameter has the name of a capture");  // (and read on)
+            p->pos = at;
+            return;
+        }
+    }
 }
 
 // The postfix operators after `left`, a primary expression or a compound literal.
@@ -2437,6 +2464,10 @@ bool parse_lambda(Parser* p) {
                 }
                 // ("[x({1, 2})]": nor does a list in parentheses.)
                 if (p->tentative == 0 && at(p, Tok::LParen) && peek(p).kind == Tok::LBrace) fail(p, "a lambda's init-capture needs a value");
+                // ("[...x = 0]": a pack is made of what names one.)
+                if (pack && p->tentative == 0 && at(p, Tok::Equal) && peek(p).kind == Tok::Number &&
+                    (p->toks.data[p->pos + 2].kind == Tok::Comma || p->toks.data[p->pos + 2].kind == Tok::RSquare))
+                    fail(p, "an init-capture pack's value names no pack");  // (and read on)
                 if (eat(p, Tok::Equal)) {
                     ok = parse_initializer_clause(p);
                 } else if (at(p, Tok::LBrace)) {
@@ -2490,6 +2521,8 @@ bool parse_lambda(Parser* p) {
         TemplateHead head = {};
         ok = parse_template_parameter_list(p, &head);
         if (ok && head.empty) fail(p, "a lambda's template parameter list cannot be empty");
+        // ("[x]<class x>(x) {}": a capture and a template parameter of one name.)
+        if (ok && p->tentative == 0) report_capture_shadowed(p, p->nodes.data[made].tok, head.scope);
         if (ok) {
             p->scope = head.scope;
             give(p, &head.params);
@@ -2571,8 +2604,21 @@ bool parse_lambda(Parser* p) {
             bump(p);
             u32 saved_scope = p->scope;
             if (d.proto_scope != 0) p->scope = d.proto_scope;
+            const u32 type_first = p->pos;
             ok = parse_return_type_after_arrow(p);
             p->scope = saved_scope;
+            // ("-> int[]", also of a generic lambda that is never called. Not "-> int (&)[]".)
+            if (ok && p->tentative == 0 && p->pos > type_first + 2 && p->toks.data[p->pos - 1].kind == Tok::RSquare && p->toks.data[p->pos - 2].kind == Tok::LSquare &&
+                p->toks.data[type_first].kind == Tok::Identifier && kw_of(p->toks.data[type_first]) != Kw::decltype_ && p->toks.data[p->pos - 3].kind != Tok::RSquare && p->toks.data[p->pos - 3].kind != Tok::RParen)
+                fail(p, "a function cannot return an array");  // (and read on)
+            // ("[]() -> decltype(this) {}" in no function and no class: there is no "this" to name.)
+            const bool file_level = outer_scope == 0 || p->scopes.data[outer_scope].kind == ScopeKind::Namespace;
+            for (u32 t = type_first; ok && file_level && p->tentative == 0 && !p->lang_c && t < p->pos; ++t) {
+                if (kw_of(p->toks.data[t]) == Kw::this_) {
+                    fail(p, "'this' used in a function that is not a non-static member function");  // (and read on)
+                    break;
+                }
+            }
         } else if (at_kw(p, Kw::requires_) && parenthesized) {
             // (It may name the parameters, "[](auto& a) requires requires { a.f(); } {...}".)
             u32 saved_scope = p->scope;

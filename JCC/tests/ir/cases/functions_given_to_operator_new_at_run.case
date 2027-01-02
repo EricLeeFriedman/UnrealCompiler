@@ -1,0 +1,32 @@
+// Overloaded functions given to operator new, and what is called.
+using size_t = decltype(sizeof 0); alignas(16) char mem[64]; int last;
+int fo(int x) { return x + 1; } int fo(double) { return 50; } template <class T> T ft(T x) { return x + 7; } struct M { int m(int a) { return a + 3; } int m(char) { return 9; } };
+struct A { int v; static void* operator new(size_t, int (*f)(int)) { last = f(5); return mem; } static void operator delete(void*) {} static void operator delete(void*, int (*)(int)) {} };
+struct B { int v; static void* operator new(size_t, int (*f)(double), int n) { last = f(1.0) + n; return mem; } static void operator delete(void*) {} static void operator delete(void*, int (*)(double), int) {} };
+struct C { int v; static void* operator new(size_t, int (M::*f)(int)) { M m; last = (m.*f)(8); return mem; } static void operator delete(void*) {} static void operator delete(void*, int (M::*)(int)) {} };
+struct D { int v; D(int (*f)(int)) : v(f(2)) {} };
+template <class T> int tn() { A* a = new (&fo) A{3}; int r = last * 10 + a->v; B* b = new (fo, 4) B{1}; return r + last + b->v; }
+int c_1() { A* a = new (&fo) A{3}; return last * 10 + a->v; }
+int c_2() { A* a = new (fo) A{3}; return last * 10 + a->v; }
+int c_3() { A* a = new (ft<int>) A{4}; return last * 10 + a->v; }
+int c_4() { A* a = new (&ft) A{4}; return last * 10 + a->v; }
+int c_5() { B* a = new (&fo, 3) B{4}; return last * 10 + a->v; }
+int c_6() { C* a = new (&M::m) C{4}; return last * 10 + a->v; }
+int c_7() { return tn<int>(); }
+int c_8() { return D(fo).v + D{&fo}.v + D({fo}).v; }
+int c_9() { A* a = new (((fo))) A{3}; return last * 10 + a->v; }
+int c_10() { A* a = new (&(fo)) A(); return last * 10 + a->v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    return static_cast<int>(h & 0x7fffffff);
+}

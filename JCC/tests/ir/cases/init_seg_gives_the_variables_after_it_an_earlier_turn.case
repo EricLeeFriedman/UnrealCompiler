@@ -1,0 +1,11 @@
+// (Those declared after "#pragma init_seg(lib)" are made before those that say nothing.)
+int order = 1;
+struct A {
+    int v;
+    A(int k) : v(order = order * 10 + k) {}
+};
+A plain(2);
+#pragma init_seg(lib)
+A early(3);
+
+int run() { return order * 10000 + plain.v * 100 + early.v; }

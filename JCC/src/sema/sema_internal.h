@@ -268,6 +268,8 @@ enum : u32 { kMaxLambdaDepth = 16 };  // lambdas written inside one another, as 
 // operators, one tried with its operands swapped, so each parameter is set against the other's
 // other one.
 int function_template_order(Sema* s, u32 a, u32 b, u32 argc, bool swap = false);
+// The type of the function that the function template `tmpl` makes, read in the instance `inst` of its class.
+QualType templated_type(Sema* s, u32 tmpl, u32 inst);
 int function_template_order_in(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
 // A template that a call of an object may mean: the call operator of a generic lambda, `closure` its type, or else the member template `tmpl`
 // of the class in instance `inst`.
@@ -519,7 +521,7 @@ inline u32 checks_begin_tokens(const Sema* s) { return checks_begin(s) > 1 ? s->
 // sema_statements.cpp
 void check_statement_mistakes(Sema* s, u32 decl);
 void check_instance_mistakes(Sema* s, u32 decl, u32 inst);
-void check_call_mistakes(Sema* s, Typer* t, u32 function, u32 lambda);
+void check_call_mistakes(Sema* s, Typer* t, u32 function, u32 lambda, QualType called_as);
 // Reports a class template named without its arguments among the tokens [first, last) of a qualified name, "TA::x", or of a type, "sizeof(TA)".
 void check_name_qualified_by_template(Sema* s, u32 first, u32 last, u32 scope);
 void check_type_names_template(Sema* s, u32 first, u32 end, u32 scope);
@@ -1401,6 +1403,9 @@ u32 clause_expression_end(const Sema* s, u32 req);
 // void if it returns nothing. 0 if that is not known: no body here, a body in a template with
 // no arguments, or an expression that is not typed.
 QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType written);
+// Whether argument-dependent lookup for the arguments `inst` was made with finds a function of the name of function `fn`
+// elsewhere than beside it, which may be preferred to it.
+bool another_found_by_arguments(Sema* s, u32 fn, u32 inst);
 // "Name x(args);" where Name is a class template written with no arguments: the class's
 // arguments, deduced from the constructor's arguments, and the class that makes. Each
 // constructor of the template that is not itself a template is tried: its parameter types
@@ -1745,6 +1750,8 @@ bool body_by_global_new(Typer* t, u32 node);
 // Whether the call at `node` names an allocation function by "operator new" and the like with no
 // declaration in sight, or none that takes these arguments: one every translation unit has.
 bool body_implicit_allocation(Typer* t, u32 node);
+// The allocation function that `n` names without calling it, where no declaration of one is seen, and its type; 0 if it names none.
+u32 implicit_allocation_named(Sema* s, const Node& n, QualType* type);
 // The array type that the New at `node` names with no bound of its own, "new A" of "using A = int[3]". 0 if it is not one.
 QualType body_new_array(Typer* t, u32 node);
 // Whether a function's declaration is written constexpr or consteval.
@@ -1895,6 +1902,7 @@ struct OverloadResult {
     bool far;       // Chosen: no argument fits exactly or by a promotion
     bool deleted_arg;  // Chosen: some argument is a class taken by value that its deleted copy constructor cannot make, or is
                        // converted by a constructor or conversion function that is deleted
+    bool to_bit_field;  // None: the function chosen takes a bit-field by a reference that could change it
     bool all_far;   // not Chosen, by resolve_operator: of every candidate, viable or maybe, the same
     bool template_seen;  // by resolve_call and resolve_literal_operator: a template of the name was looked at
     bool each_user; // not Chosen, by resolve_operator: every candidate, viable or maybe, takes some operand
@@ -2211,8 +2219,10 @@ struct BuiltInChoice {
 };
 UC_ASSERT_PLAIN_DATA(BuiltInChoice);
 BuiltInChoice built_in_choice(Sema* s, Tok op, const Expr* operands, u32 count);
-// (`object`: the operand. `other` of type 0: none. `first`: `object` is the left one.)
-OperandWanted operand_wanted(Sema* s, Tok op, const Expr& object, const Expr& other, bool first);
+// (`object`: the operand. `beside`: the other one, of type 0 for none. `first`: `object` is the left one.)
+OperandWanted operand_wanted(Sema* s, Tok op, const Expr& object, const Expr& beside, bool first);
+// The pointer to a function that implicit conversion functions of `object`'s class make of it, or 0: none does, several do, or it is not told.
+QualType class_function_pointer(Sema* s, const Expr& object);
 // class_scalar_conversion for an operand of a built-in operator: of several implicit ones, the one the operator takes.
 int class_operand_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out, OperandWanted wanted);
 // The function that conversion is by; 0 if there is none, or it is not told.
@@ -2350,6 +2360,7 @@ Unified operand_unified(Sema* s, const Expr& from, const Expr& to, Expr* made);
 // How many conversion functions of a class, explicit ones aside, give something other than a class, or a type of kind `only` alone; -1
 // where that is not told.
 int class_gives_scalars(Sema* s, QualType type, TypeKind only = TypeKind::None);
+bool class_gives_only_bool(Sema* s, QualType type);
 u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst, bool explicit_too, Bound bound);
 u32 class_conversion_to_part(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member
@@ -2405,6 +2416,9 @@ bool class_end_barred(Sema* s, QualType type, u32 user);
 int constructing_throws(Sema* s, const QualType* types, u32 count);
 // Whether "to = from" of two objects of one class may throw, by the assignment operator it takes: 1, 0, or -1 if not told.
 int assigning_throws(Sema* s, const Expr& to, const Expr& from);
+// Whether copying an object of class `to` from a `from` as an argument is, which no explicit constructor does, may throw: 1, 0 or -1 as above; 2
+// where the constructor is the one that "T x(from)" calls.
+int copying_by_another_throws(Sema* s, QualType to, QualType from);
 
 // Whether making a `to`, a parameter's type, from `from` may throw: 1 if it may, 0 if not, -1 if that is not told.
 int making_throws(Sema* s, const Expr& from, QualType to);

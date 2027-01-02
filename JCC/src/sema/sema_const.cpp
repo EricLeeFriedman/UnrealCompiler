@@ -10137,6 +10137,11 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
     }
     const Decl fd = p->decls.data[ctor];
     // (A constructor that is not constexpr is certainly no constant's, defined here or not.)
+    // A temporary of a constructor that is not constexpr, "T{}.size()" in a requirement and in no call: certainly
+    // no constant's. (Not "= default", which may be constexpr with nothing saying so, "= delete",
+    // or a variable, which may be one a declaration only names, "extern T v;".)
+    const DeclSyntax* fx = syntax_or_null(s, ctor);
+    if (into == 0 && e->calls == 0 && !is_constexpr_function(s, ctor) && !(fx != nullptr && (fx->extra & (kSyntaxDefaulted | kSyntaxDeleted)))) return not_constant(e);
     if (fd.init == 0 || !is_constexpr_function(s, ctor)) return fail(e, Why::Call);
     {
         // A base's constructor the class inherits ("using _Base128::_Base128;"): the base made by
@@ -18655,6 +18660,8 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         const bool divides = op == Tok::Slash || op == Tok::Percent;
         const bool shifts = (op == Tok::LessLess || op == Tok::GreaterGreater) && !is_int128(s, a);
         if (!is_floating(s, a) && !is_floating(s, b) && ((divides && b.bits == 0) || (shifts && b.bits >= a.width))) return not_constant(e, shifts ? kNeverArithmetic : kNeverConstant);
+        // (A signed __int128 sum or product that does not fit.)
+        if ((op == Tok::Plus || op == Tok::Minus || op == Tok::Star) && (is_int128(s, a) || is_int128(s, b)) && !is_floating(s, a) && !is_floating(s, b)) return not_constant(e, kNeverArithmetic);
         // (A floating number divided by zero.)
         if (op == Tok::Slash && !s->p->lang_c && a.object == 0 && b.object == 0 && (is_floating(s, a) || is_floating(s, b)) && !is_true(s, b)) return not_constant(e);
         return fail(e, Why::Constant);
@@ -21044,6 +21051,13 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
         }
         if (info->state & kInfoValueBusy) {
             *why = Why::Cycle;
+            if (inst != 0 && s->deducing != 0) {
+                // (A variable is no constant inside its own initializer: what asks there, a template's enable_if that asks whether its argument
+                // converts to the very class, fails to substitute. What is answered so is not kept.)
+                *why = Why::Substitution;
+                ++s->models_cut;
+                ++s->value_cuts;
+            }
             return false;
         }
     }

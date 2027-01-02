@@ -1,0 +1,21 @@
+// A zero in a list given to operator[] in a requirement.
+struct W { int a; }; struct T { T(void*, W); int operator[](T); }; struct V { V(void*, W);  V(W, void*, W); int operator[](V); }; constexpr int zero = 0; template <class T> struct Z { static constexpr int zero = 0; }; template <class T> T& l();
+template <class T> int w() { if constexpr (requires (T& t) { t[{zero, {1}}]; }) return 2; return 0; }
+template <class T> int x() { if constexpr (requires { l<T>()[{zero, {1}}]; }) return 2; return 0; }
+template <class T> int y() { if constexpr (requires { l<T>()[{Z<T>::zero, {1}}]; }) return 2; return 0; }
+int c_1() { return w<T>(); }
+int c_2() { return x<T>(); }
+int c_3() { return y<T>(); }
+int c_4() { return w<V>(); }
+int c_5() { return x<V>(); }
+int c_6() { return y<V>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    return static_cast<int>(h & 0x7fffffff);
+}

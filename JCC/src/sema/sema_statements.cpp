@@ -780,6 +780,7 @@ struct BugWalk {
     u32 tries;        // the "try" statements around, their handlers too
     u32 listed;       // the braced lists around: clang says nothing of an integer beside a floating number in one
     bool of_call;     // a generic lambda's body, typed for one call of it: as an instance's is, whatever `t->body_inst` says
+    u32 called;       // and that lambda
     u32 changed[8];   // the parameters already said to be changed, the first of them
 };
 UC_ASSERT_PLAIN_DATA(BugWalk);
@@ -2794,6 +2795,38 @@ void check_range_copy(BugWalk* w, u32 node) {
     if (!copies_trivially(s, element)) sema_report(s, name, DiagSeverity::Warning, DiagCode::RangeLoopConstruct);
 }
 
+
+
+u32 number_size(Sema* s, QualType type, bool* is_signed);
+
+// "for (int i : values)" of an "unsigned" or a wider element: each one is converted.
+static void check_range_conversion(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings.words[2] & (kThirdIntPrecision | kThirdShorten | kThirdSignConversion))) return;
+    RangeFor loop = {};
+    if (!body_range_for(w->t, node, &loop) || loop.variable == 0 || loop.element.type == 0 || is_unresolved(s, loop.element.type)) return;
+    const QualType type = decl_type(s, loop.variable, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type to = canonical_type(s, type);
+    const Type from = canonical_type(s, loop.element.type);
+    if (to.kind != TypeKind::Builtin || from.kind != TypeKind::Builtin || !builtin_is_integer(to.builtin) || !builtin_is_integer(from.builtin) || to.builtin == Builtin::Bool || from.builtin == Builtin::Bool) return;
+    bool to_signed = false;
+    bool from_signed = false;
+    const u32 room = number_size(s, type, &to_signed);
+    const u32 size = number_size(s, loop.element.type, &from_signed);
+    DiagCode code = DiagCode::SignConversion;
+    u64 wanted = kThirdSignConversion;
+    if (size > room) {
+        const bool halved = size == 8 && room == 4;
+        code = halved ? DiagCode::Shorten64 : DiagCode::IntegerPrecision;
+        wanted = halved ? kThirdShorten : kThirdIntPrecision;
+    } else if (from_signed == to_signed || (size < room && to_signed)) {
+        return;
+    }
+    if (s->options.warnings.words[2] & wanted) sema_report_types_as(s, p->decls.data[loop.variable].tok, DiagSeverity::Warning, code, loop.element.type, type);
+}
+
 void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth);
 
 // The end of a lambda that returns a value is reached.
@@ -3251,6 +3284,19 @@ static bool object_named_among(BugWalk* w, u32 first, u32 end) {
         if (held != 0 && held < p->decls.count && ((p->decls.data[held].flags & kDeclLocal) || p->decls.data[held].kind == DeclKind::Param)) continue;
         const Found how = lookup_in_class(s, scope.owner, 0, tok.ident, &found, &inst, &why, 0);
         if (how == Found::No) continue;
+        // ("IConsoleManager::Get()" and "NS::f()" name another's, "&C::f" takes an address: no object is used.)
+        if (tok_is(s, t - 1, Tok::ColonColon)) {
+            const u32 start = member_qualifier_start(s, t);
+            QualType qualifier = 0;
+            bool is_namespace = false;
+            if (start + 1 < t && read_qualifier(s, start, t - 1, w->t->env, &qualifier, &is_namespace, &why)) {
+                if (is_namespace) continue;
+                const Type of = qualifier != 0 && !is_unresolved(s, qualifier) ? canonical_type(s, qualifier) : Type{};
+                bool derived = false;
+                if (of.kind == TypeKind::Record && of.a != scope.owner && is_base_of(s, Entity{of.a, of.d}, Entity{scope.owner, 0}, &derived, &why, 0) && !derived) continue;
+                if (tok_is(s, start - 1, Tok::Amp) && !tok_is(s, t + 1, Tok::LParen)) continue;
+            }
+        }
         // (A type, an enumerator or a static member is named without an object.)
         const DeclKind kind = how == Found::Yes && found < p->decls.count ? p->decls.data[found].kind : DeclKind::Field;
         if (kind == DeclKind::Field || kind == DeclKind::Function || kind == DeclKind::FunctionTemplate) return true;
@@ -3259,7 +3305,7 @@ static bool object_named_among(BugWalk* w, u32 first, u32 end) {
 }
 
 // -Wunused-lambda-capture: "[x] { return 1; }". Only a name written alone or after "&", that stands nowhere after the list.
-// A copy of a class is kept, which its constructor may be meant for. "this" is unused where no member is named.
+// A copy that runs a constructor or a destructor is kept, which it may be meant for. "this" is unused where no member is named.
 void check_lambda_captures(BugWalk* w, u32 node) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -3288,9 +3334,24 @@ void check_lambda_captures(BugWalk* w, u32 node) {
             const u32 held = p->tok_ref.data[name];
             if (held == 0 || held >= p->decls.count) continue;
             QualType type = decl_type(s, held, 0);
+            // ("auto l = [] {};": the lambda's own type.)
+            const u32 init = p->decls.data[held].init;
+            if (init != 0 && p->nodes.data[init].kind == NodeKind::Lambda) type = body_expr(w->t, init).type;
             if (type == 0 || is_unresolved(s, type)) continue;
             if (canonical_type(s, type).kind == TypeKind::LValueRef) type = canonical_type(s, type).a;
-            if (!holds_number(s, type)) continue;
+            // (A class copied and ended with nothing run is copied for nothing too.)
+            Type held_as = canonical_type(s, type);
+            while (held_as.kind == TypeKind::Array && held_as.a != 0) {
+                type = held_as.a;
+                held_as = canonical_type(s, type);
+            }
+            if (held_as.kind == TypeKind::Closure) {
+                if (!closure_is_plain(s, type)) continue;
+            } else if (held_as.kind == TypeKind::Record) {
+                if (!ends_trivially(s, type) || copies_by_constructor(s, type)) continue;
+            } else if (!holds_number(s, type)) {
+                continue;
+            }
         }
         sema_report(s, name, DiagSeverity::Warning, DiagCode::UnusedLambdaCapture);
     }
@@ -3760,9 +3821,20 @@ static u32 integer_width(BugWalk* w, u32 node, u32 depth, bool* positive) {
 }
 
 // C: a value of an enumeration that is no constant is a signed "int", whatever its enumerators are.
-static bool signed_as_c_enum(BugWalk* w, u32 node, const Type& from) {
+static bool signed_as_c_enum(BugWalk* w, u32 node, const Type& from, u32 depth = 0) {
     Sema* s = w->s;
-    if (!s->p->lang_c || from.kind != TypeKind::Enum) return false;
+    if (!s->p->lang_c) return false;
+    // (So is a sum, a difference or a product that such a value is in.)
+    if (from.kind != TypeKind::Enum) {
+        const u32 bare = unparenthesized(s->p, node);
+        const Node& n = s->p->nodes.data[bare];
+        if (bare == 0 || depth >= 8 || n.kind != NodeKind::Binary || (n.op != static_cast<u16>(Tok::Plus) && n.op != static_cast<u16>(Tok::Minus) && n.op != static_cast<u16>(Tok::Star))) return false;
+        for (u32 side = n.first;; side = n.last) {
+            const QualType type = body_expr(w->t, side).type;
+            if (type != 0 && !is_unresolved(s, type) && signed_as_c_enum(w, side, canonical_type(s, type), depth + 1)) return true;
+            if (side == n.last) return false;
+        }
+    }
     Value found = {};
     Why why = Why::None;
     return never_constant(w, node, 0) || !eval_node(s, node, w->t->env, &found, &why);
@@ -3817,7 +3889,10 @@ static void check_integer_value(BugWalk* w, u32 node, QualType to) {
     bool positive = false;
     const u32 width = integer_width(w, node, 0, &positive);
     if (width == 0 || (to_signed ? !positive || width != room : positive && !signed_as_c_enum(w, node, from))) return;
-    sema_report_types_as(s, p->nodes.data[node].tok, DiagSeverity::Warning, DiagCode::SignConversion, given.type, held);
+    // (A call is told of on the line of its name: "v.Emplace\n(x)".)
+    const Node& told = p->nodes.data[node];
+    const bool wrapped = told.kind == NodeKind::Call && (p->toks.data[told.tok].flags & kTokStartOfLine) != 0;
+    sema_report_types_as(s, wrapped ? told.tok - 1 : told.tok, DiagSeverity::Warning, DiagCode::SignConversion, given.type, held);
 }
 
 // "u + i": the signed side is made unsigned.
@@ -4336,6 +4411,20 @@ static void check_constant_assigned(BugWalk* w, const Node& n) {
     }
 }
 
+// Whether "S {x}" gives "x" to a member of the class `member` whole: no list's braces are left out before a class
+// that is no aggregate, or before one that "x" is an object of.
+static bool fills_one_member(BugWalk* w, u32 item, QualType member) {
+    Sema* s = w->s;
+    if (!class_is_aggregate(s, member)) return true;
+    const QualType given = body_expr(w->t, item).type;
+    if (given == 0 || is_unresolved(s, given)) return false;
+    const Type from = canonical_type(s, given);
+    const Type to = canonical_type(s, member);
+    bool derived = false;
+    Why why = Why::None;
+    return from.kind == TypeKind::Record && ((from.a == to.a && from.d == to.d) || (is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &derived, &why, 0) && derived));
+}
+
 // "S s = {1};" of a class with more members, and "int m[2][2] = {1, 2, 3, 4};".
 void check_listed(BugWalk* w, u32 list, QualType type);
 
@@ -4460,7 +4549,8 @@ void check_converted_arguments(BugWalk* w, u32 node) {
         const u32 named = unparenthesized(p, callee);
         if (named == 0) return;
         const Node& written = p->nodes.data[named];
-        if (written.kind != NodeKind::Lambda) {
+        // (C has no instances, so its "(*p->f)(n)" and "p->f(n)" are asked too.)
+        if (written.kind != NodeKind::Lambda && !p->lang_c) {
             if (written.kind != NodeKind::Name || written.ref == 0 || written.ref >= p->decls.count) return;
             const DeclKind kind = p->decls.data[written.ref].kind;
             if (kind != DeclKind::Var && kind != DeclKind::Param && kind != DeclKind::Field) return;
@@ -4478,6 +4568,7 @@ void check_converted_arguments(BugWalk* w, u32 node) {
             return;
         }
         if (held.kind == TypeKind::Pointer) made = held.a;
+        else if (held.kind == TypeKind::Function) made = body_expr(w->t, callee).type;
     }
     const Type function = made != 0 && !is_unresolved(s, made) ? canonical_type(s, made) : Type{};
     if (function.kind != TypeKind::Function) return;
@@ -4757,7 +4848,7 @@ void check_listed(BugWalk* w, u32 list, QualType type) {
         const TypeKind kind = canonical_type(s, member).kind;
         // (A list within fills one member; one whose braces are left out is followed no further.)
         if (written == NodeKind::InitList) check_listed(w, item, member);
-        else if (kind == TypeKind::Array || kind == TypeKind::Record) return;
+        else if (kind == TypeKind::Array || (kind == TypeKind::Record && !fills_one_member(w, item, member))) return;
     }
     for (; field != 0; field = p->decls.data[field].next) {
         const Decl& d = p->decls.data[field];
@@ -5863,7 +5954,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             }
             break;
         }
-        case NodeKind::RangeFor: check_range_copy(w, node); break;
+        case NodeKind::RangeFor: check_range_copy(w, node); check_range_conversion(w, node); break;
         case NodeKind::Return:
             check_returned_address(w, n.first);
             if (n.first != 0 && w->result != 0 && !is_unresolved(s, w->result)) {
@@ -6417,7 +6508,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
         }
         case NodeKind::If: {
             if (n.op != 0) {
-                if (!may_be_wrong_arithmetic(w, node, 0)) return;
+                if (!w->of_call && !may_be_wrong_arithmetic(w, node, 0)) return;
                 break;
             }
             u32 condition = n.first;
@@ -6443,7 +6534,7 @@ static void instance_walk(BugWalk* w, u32 node, u32 depth) {
             if (n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && n.first == n.last) check_member_value(w, n.ref, n.first);
             break;
         case NodeKind::Return:
-            if (n.first != 0 && w->result != 0 && w->lambda == 0 && p->nodes.data[n.first].kind != NodeKind::InitList) check_constant_conversion(w, n.first, w->result);
+            if (n.first != 0 && w->result != 0 && (w->lambda == 0 || (w->of_call && w->lambda == w->called)) && p->nodes.data[n.first].kind != NodeKind::InitList) check_constant_conversion(w, n.first, w->result);
             break;
         case NodeKind::Binary:
             check_constant_beside_float(w, node);
@@ -6527,7 +6618,7 @@ void check_instance_mistakes(Sema* s, u32 decl, u32 inst) {
 }
 
 // The same of a generic lambda's body, typed by `t` for one call of it: clang makes those checks anew for each.
-void check_call_mistakes(Sema* s, Typer* t, u32 function, u32 lambda) {
+void check_call_mistakes(Sema* s, Typer* t, u32 function, u32 lambda, QualType called_as) {
     const Parser* p = s->p;
     const Node& n = p->nodes.data[lambda];
     if (!(s->options.warnings.words[2] & kThirdConversions) || p->lang_c || n.last == 0) return;
@@ -6537,6 +6628,10 @@ void check_call_mistakes(Sema* s, Typer* t, u32 function, u32 lambda) {
     w.function = function;
     w.lambda = lambda;
     w.of_call = true;
+    w.called = lambda;
+    // ("-> int": what each "return" of its own is converted to.)
+    const Type type = canonical_type(s, called_as);
+    if (type.kind == TypeKind::Function && type.a != 0 && !is_unresolved(s, type.a)) w.result = type.a;
     // (The call may have been found in a header's template: the lambda is the program's all the same.)
     const u32 errors_only = s->errors_only;
     s->errors_only = 0;

@@ -1,0 +1,95 @@
+// Type traits that make an object of a base that is private, protected, or there twice.
+struct B0 { int x; }; struct B1 : B0 {}; struct B2 { virtual void v(); }; struct B3 { B3(const B3&); B3(); }; struct B4 { B4(B4&&) noexcept; B4(); int i; }; struct B5 { B5(const B5&) = delete; }; class B6 { int p; };
+struct A0 : protected B0 { using F = B0; };
+struct A1 : protected B0, protected B1 { using F = B0; };
+struct A2 : B0, B1 { using F = B0; };
+class A3p : private B0 {}; struct A3 : private B0, virtual A3p { using F = ::B0; };
+struct A4 : private B2 { using F = B2; };
+struct A5 : private B3 { using F = B3; };
+struct A6 : protected B4 { using F = B4; };
+struct A7 : private B5 { using F = B5; };
+struct A8 : private B6 { using F = B6; };
+struct A9 : private virtual B0 { using F = B0; };
+struct A10 : B4 { using F = B4; };
+struct A11 : B5 { using F = B5; };
+struct A12q : B3 {}; struct A12r : B3 {}; struct A12 : A12q, A12r { using F = B3; };
+struct A13q : B2 {}; struct A13r : B2 {}; struct A13 : A13q, A13r { using F = B2; };
+struct A14 : private B0 { using F = B0; operator B0(); };
+struct A15 : private B0 { using F = B0; operator B0&(); };
+struct A16 : private B0 { using F = B0; operator const B0&() const; };
+struct A17 : private B3 { using F = B3; operator B3(); };
+struct A18 : private B1 { using F = ::B0; };
+struct A19 : B3 { using F = B3; operator B3(); };
+struct A20q : private B3 {}; struct A20 : A20q { using F = ::B3; };
+#define X(n, ...) template <class T, class K> constexpr bool k##n = requires(K k) { __VA_ARGS__; };
+template <class T> void take(T); template <class T> void take_c(const T&);
+template <class T> T&& rv(); template <class T> T& lv(); template <class T> const T& cl();
+X(0, __is_constructible(typename T::F, T))
+X(1, __is_constructible(typename T::F, T&))
+X(2, __is_constructible(typename T::F, const T&))
+X(3, __is_convertible(T, typename T::F))
+X(4, __is_convertible(T&, typename T::F))
+X(5, __is_constructible(const typename T::F&, T))
+X(6, __is_constructible(typename T::F&&, T))
+X(7, __is_constructible(typename T::F&, T&))
+X(8, __is_nothrow_constructible(typename T::F, T))
+X(9, __is_trivially_constructible(typename T::F, T))
+X(10, __is_assignable(typename T::F&, T))
+X(11, __is_trivially_constructible(const typename T::F, T&))
+X(12, __is_trivially_assignable(typename T::F&, T))
+X(13, __is_nothrow_assignable(typename T::F&, const T&))
+X(14, __is_nothrow_convertible(T, typename T::F))
+X(15, __is_trivially_constructible(typename T::F&&, T))
+X(16, __is_nothrow_constructible(typename T::F, const T&))
+X(17, __is_nothrow_constructible(const typename T::F&, const T&))
+template <class T> constexpr unsigned long long all_of() {
+    unsigned long long bits = 0;
+    bits |= (unsigned long long)k0<T, int> << 0; bits |= (unsigned long long)k1<T, int> << 1; bits |= (unsigned long long)k2<T, int> << 2; bits |= (unsigned long long)k3<T, int> << 3; bits |= (unsigned long long)k4<T, int> << 4; bits |= (unsigned long long)k5<T, int> << 5; bits |= (unsigned long long)k6<T, int> << 6; bits |= (unsigned long long)k7<T, int> << 7; bits |= (unsigned long long)k8<T, int> << 8; bits |= (unsigned long long)k9<T, int> << 9; bits |= (unsigned long long)k10<T, int> << 10; bits |= (unsigned long long)k11<T, int> << 11; bits |= (unsigned long long)k12<T, int> << 12; bits |= (unsigned long long)k13<T, int> << 13; bits |= (unsigned long long)k14<T, int> << 14; bits |= (unsigned long long)k15<T, int> << 15; bits |= (unsigned long long)k16<T, int> << 16; bits |= (unsigned long long)k17<T, int> << 17;
+    return bits;
+}
+unsigned long long c_0() { constexpr unsigned long long n = all_of<A0>(); return n; }
+unsigned long long c_1() { constexpr unsigned long long n = all_of<A1>(); return n; }
+unsigned long long c_2() { constexpr unsigned long long n = all_of<A2>(); return n; }
+unsigned long long c_3() { constexpr unsigned long long n = all_of<A3>(); return n; }
+unsigned long long c_4() { constexpr unsigned long long n = all_of<A4>(); return n; }
+unsigned long long c_5() { constexpr unsigned long long n = all_of<A5>(); return n; }
+unsigned long long c_6() { constexpr unsigned long long n = all_of<A6>(); return n; }
+unsigned long long c_7() { constexpr unsigned long long n = all_of<A7>(); return n; }
+unsigned long long c_8() { constexpr unsigned long long n = all_of<A8>(); return n; }
+unsigned long long c_9() { constexpr unsigned long long n = all_of<A9>(); return n; }
+unsigned long long c_10() { constexpr unsigned long long n = all_of<A10>(); return n; }
+unsigned long long c_11() { constexpr unsigned long long n = all_of<A11>(); return n; }
+unsigned long long c_12() { constexpr unsigned long long n = all_of<A12>(); return n; }
+unsigned long long c_13() { constexpr unsigned long long n = all_of<A13>(); return n; }
+unsigned long long c_14() { constexpr unsigned long long n = all_of<A14>(); return n; }
+unsigned long long c_15() { constexpr unsigned long long n = all_of<A15>(); return n; }
+unsigned long long c_16() { constexpr unsigned long long n = all_of<A16>(); return n; }
+unsigned long long c_17() { constexpr unsigned long long n = all_of<A17>(); return n; }
+unsigned long long c_18() { constexpr unsigned long long n = all_of<A18>(); return n; }
+unsigned long long c_19() { constexpr unsigned long long n = all_of<A19>(); return n; }
+unsigned long long c_20() { constexpr unsigned long long n = all_of<A20>(); return n; }
+int run() {
+    unsigned long long n = 0;
+    n = n * 31 + c_0();
+    n = n * 31 + c_1();
+    n = n * 31 + c_2();
+    n = n * 31 + c_3();
+    n = n * 31 + c_4();
+    n = n * 31 + c_5();
+    n = n * 31 + c_6();
+    n = n * 31 + c_7();
+    n = n * 31 + c_8();
+    n = n * 31 + c_9();
+    n = n * 31 + c_10();
+    n = n * 31 + c_11();
+    n = n * 31 + c_12();
+    n = n * 31 + c_13();
+    n = n * 31 + c_14();
+    n = n * 31 + c_15();
+    n = n * 31 + c_16();
+    n = n * 31 + c_17();
+    n = n * 31 + c_18();
+    n = n * 31 + c_19();
+    n = n * 31 + c_20();
+    return (int)(n % 100003);
+}

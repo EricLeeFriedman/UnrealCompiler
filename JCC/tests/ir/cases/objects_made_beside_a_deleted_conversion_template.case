@@ -1,0 +1,44 @@
+// Objects made of one whose class converts to them by functions, beside a template of a conversion function that is deleted.
+struct O1 { int v; explicit O1(int x); }; struct O2 { int v; }; struct O3 { O3(int*); O3(const O3&); }; struct O4 { explicit O4(int*); };
+struct W { explicit operator O1() const; explicit operator O2() const; explicit operator O3() const; explicit operator O4() const; template <class T> explicit operator T() const = delete; };
+struct V { operator O1() const; operator O2() const; operator O3() const; operator O4() const; template <class T> operator T() const = delete; };
+struct U { explicit operator O1() const; explicit operator O2() const; explicit operator O3() const; explicit operator O4() const; template <class T> explicit operator T() const; };
+template <class T> T mk(); template <class T> void take(T);
+struct A0 { typedef O1 O; typedef W C; }; struct A1 { typedef O2 O; typedef W C; }; struct A2 { typedef O3 O; typedef W C; }; struct A3 { typedef O4 O; typedef W C; };
+struct A4 { typedef O1 O; typedef V C; }; struct A5 { typedef O2 O; typedef V C; }; struct A6 { typedef O3 O; typedef V C; }; struct A7 { typedef O4 O; typedef V C; };
+struct A8 { typedef O1 O; typedef U C; }; struct A9 { typedef O2 O; typedef U C; }; struct A10 { typedef O3 O; typedef U C; }; struct A11 { typedef O4 O; typedef U C; };
+#define X(n, ...) template <class Z, class K> constexpr bool k##n() { typedef typename Z::O O; typedef typename Z::C C; return requires (C c, const C cc) { __VA_ARGS__; }; }
+X(0, static_cast<O>(cc)) X(1, static_cast<O>(c)) X(2, (O)cc) X(3, O(cc)) X(4, O{cc}) X(5, static_cast<O&&>(cc)) X(6, static_cast<const O&>(cc)) X(7, new O(cc)) X(8, new O{cc}) X(9, take<O>(cc)) X(10, take<O>({cc})) X(11, O({cc})) X(12, take<O>(mk<C>())) X(13, O(mk<C>()))
+template <class T> constexpr unsigned long long all_of() {
+    unsigned long long bits = 0;
+    bits |= (unsigned long long)k0<T, int>() << 0; bits |= (unsigned long long)k1<T, int>() << 1; bits |= (unsigned long long)k2<T, int>() << 2; bits |= (unsigned long long)k3<T, int>() << 3; bits |= (unsigned long long)k4<T, int>() << 4; bits |= (unsigned long long)k5<T, int>() << 5; bits |= (unsigned long long)k6<T, int>() << 6; bits |= (unsigned long long)k7<T, int>() << 7; bits |= (unsigned long long)k8<T, int>() << 8; bits |= (unsigned long long)k9<T, int>() << 9; bits |= (unsigned long long)k10<T, int>() << 10; bits |= (unsigned long long)k11<T, int>() << 11; bits |= (unsigned long long)k12<T, int>() << 12; bits |= (unsigned long long)k13<T, int>() << 13;
+    return bits;
+}
+unsigned long long c_0() { constexpr unsigned long long n = all_of<A0>(); return n; }
+unsigned long long c_1() { constexpr unsigned long long n = all_of<A1>(); return n; }
+unsigned long long c_2() { constexpr unsigned long long n = all_of<A2>(); return n; }
+unsigned long long c_3() { constexpr unsigned long long n = all_of<A3>(); return n; }
+unsigned long long c_4() { constexpr unsigned long long n = all_of<A4>(); return n; }
+unsigned long long c_5() { constexpr unsigned long long n = all_of<A5>(); return n; }
+unsigned long long c_6() { constexpr unsigned long long n = all_of<A6>(); return n; }
+unsigned long long c_7() { constexpr unsigned long long n = all_of<A7>(); return n; }
+unsigned long long c_8() { constexpr unsigned long long n = all_of<A8>(); return n; }
+unsigned long long c_9() { constexpr unsigned long long n = all_of<A9>(); return n; }
+unsigned long long c_10() { constexpr unsigned long long n = all_of<A10>(); return n; }
+unsigned long long c_11() { constexpr unsigned long long n = all_of<A11>(); return n; }
+int run() {
+    unsigned long long n = 0;
+    n = n * 31 + c_0();
+    n = n * 31 + c_1();
+    n = n * 31 + c_2();
+    n = n * 31 + c_3();
+    n = n * 31 + c_4();
+    n = n * 31 + c_5();
+    n = n * 31 + c_6();
+    n = n * 31 + c_7();
+    n = n * 31 + c_8();
+    n = n * 31 + c_9();
+    n = n * 31 + c_10();
+    n = n * 31 + c_11();
+    return (int)(n % 100003);
+}

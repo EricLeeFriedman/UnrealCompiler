@@ -425,6 +425,11 @@ struct Module {
     u32 making_variable;           // the variable emit_variable is making, or 0
     u32 instantiating;             // the explicit instantiation whose variables are being made, or 0
     u32 only_if_computed;  // a static member being made though unused: not where its value is a constant
+    // The names of the class templates' static members and variable templates whose initializers are calls, and of the functions of templates
+    // whose bodies name one of these: an inline function nothing calls that names one still instantiates it.
+    HashMap<u32, u32> reaching_names;
+    Array<IrNamedMember> roots;  // those inline functions
+    IrNamedMembers* named;       // IrOptions::named
     Array<u32> anonymous_unions;   // the unnamed unions of namespaces and static ones of blocks this module has defined, each with its function's instance
     Array<u32> failed_globals;     // the variables of namespaces whose value is computed when the program
                                    //   starts and could not be: what names them is not generated
@@ -434,6 +439,7 @@ struct Module {
     Array<u32> global_init_apart;       //   whether it is an entry of its own, as those with a key are, and not run in order with the others
     Array<u32> global_init_priorities;  //   and the priority its variable's "__attribute__((init_priority(n)))" gives, 65535 if none
     Array<u32> global_init_orders;      //   and its variable's declaration, ~0u for a template's instance and the like
+    Array<Str> written_used;             // what is defined and written "__attribute__((used))" or "retain": kept though nothing names it
     Array<Str> attribute_ctors;    // C functions declared "__attribute__((constructor))", which run when the program starts too
     Array<u32> attribute_ctor_priorities;  // ... and the priority each gives, 65535 if none
     Array<Str> attribute_dtors;    // C functions declared "__attribute__((destructor))", which run when it ends
@@ -6541,6 +6547,7 @@ i32 namespace_lambda(Emit* e, const Type& c);
 Val constant_expr(Emit* e, u32 node, QualType type);
 struct Temporaries;
 static bool constant_pointer(Emit* e, u32 var, u32 inst, QualType type, Str* address);
+static bool constant_address(Emit* e, u32 var, u32 inst, QualType type, Str* address);
 static u32 reference_cast_of_temporary(Emit* e, u32 node);
 static bool holds_lambda(const Parser* p, u32 node, u32 depth);
 bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text, Temporaries* temporaries);
@@ -9185,6 +9192,11 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
         return false;
     }
     u64 len = arena_pos(m->out) - at;
+    if (m->named != nullptr && var_inst != 0) {
+        bool listed = false;
+        for (u32 i = 0; i < m->named->count && !listed; ++i) listed = m->named->list[i].decl == pattern && m->named->list[i].inst == var_inst;
+        if (!listed && m->named->count < kMaxNamedMembers) m->named->list[m->named->count++] = IrNamedMember{pattern, var_inst};
+    }
     if (m->only_if_computed == pattern && !has_function(reinterpret_cast<const char*>(m->out->base) + at, len)) {
         // (Constants: made with the first that names it.)
         arena_reset_to(m->out, at);
@@ -10117,6 +10129,151 @@ static bool constant_from_around(Emit* e, u32 decl, Str* address) {
     return true;
 }
 
+// The type of the lvalue at `node`, a name or a member of one ("r", "r.p.x"), where the name's object is of type `whole`; and in *bytes how far
+// into that it is. 0 for anything else, a member that is a reference or one of a base.
+static QualType member_reached(Sema* s, u32 node, QualType whole, u64* bytes) {
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Name) return whole;
+    if (n.kind == NodeKind::Paren) return member_reached(s, n.first, whole, bytes);
+    if (n.kind != NodeKind::Member || n.op == static_cast<u16>(Tok::Arrow)) return 0;
+    const QualType object = member_reached(s, n.first, whole, bytes);
+    if (object == 0 || canonical_type(s, object).kind != TypeKind::Record || tok_at(s, n.tok).kind != Tok::Identifier) return 0;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, object, &why);
+    u64 bits = 0;
+    u32 member = 0;
+    u32 inst = 0;
+    if (layout == nullptr || !find_member_through_unnamed(s, layout, tok_at(s, n.tok).ident, 0, &bits, &member, &inst) || bits % 8 != 0) return 0;
+    const QualType type = decl_type(s, member, inst);
+    if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) return 0;
+    *bytes += bits / 8;
+    return type;
+}
+
+// Whether the lvalue at `node` is one a constant expression may name: no value is read on the way to it but a constexpr one ("*p" of a pointer
+// that is const alone, a member that is a reference and a call of a function that is not constexpr are none).
+static bool constant_place(Emit* e, u32 node, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Paren || n.kind == NodeKind::Construct) return constant_place(e, n.kind == NodeKind::Paren ? n.first : n.last, depth + 1);
+    if ((n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) && n.first == n.last) return constant_place(e, n.first, depth + 1);
+    if (n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast) return constant_place(e, n.last, depth + 1);
+    if (n.kind == NodeKind::String) return true;
+    if (n.kind == NodeKind::Name) {
+        u32 decl = n.ref;
+        u32 inst = 0;
+        if (decl == 0 || p->decls.data[decl].kind != DeclKind::Var) return true;
+        const Decl& d = p->decls.data[decl];
+        if (has_specifier(s, decl, Kw::thread_local_)) return false;
+        const QualType type = (d.flags & kDeclLocal) ? declared_type(e, decl) : decl_type(s, decl, inst);
+        if (type == 0 || is_unresolved(s, type) || !is_reference(s, type)) return true;
+        return d.init != 0 && constant_place(e, d.init, depth + 1);
+    }
+    // A pointer's value: a constexpr variable's, an address, an array's, or one of these and a number.
+    const auto pointer = [&](u32 from) {
+        while (p->nodes.data[from].kind == NodeKind::Paren) from = p->nodes.data[from].first;
+        const Node& v = p->nodes.data[from];
+        if (v.kind == NodeKind::Unary && static_cast<Tok>(v.op) == Tok::Amp) return constant_place(e, v.first, depth + 1);
+        const u32 base = v.kind == NodeKind::Binary ? v.first : from;
+        const QualType type = body_expr(&e->typer, base).type;
+        if (type == 0 || is_unresolved(s, type)) return false;
+        if (canonical_type(s, type).kind == TypeKind::Array) return constant_place(e, base, depth + 1);
+        const Node& b = p->nodes.data[base];
+        return b.kind == NodeKind::Name && b.ref != 0 && has_specifier(s, b.ref, Kw::constexpr_);
+    };
+    if (n.kind == NodeKind::Member) {
+        u32 named = 0;
+        u32 inst = 0;
+        if (!body_member(&e->typer, node, &named, &inst) || named == 0) return false;
+        if (p->decls.data[named].kind != DeclKind::Field) return true;
+        const QualType type = decl_type(s, named, inst);
+        if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) return false;
+        return n.op == static_cast<u16>(Tok::Arrow) ? pointer(n.first) : constant_place(e, n.first, depth + 1);
+    }
+    if (n.kind == NodeKind::Subscript || (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star)) {
+        if (n.kind == NodeKind::Subscript) {
+            Value at = {};
+            Why why = Why::None;
+            if (n.first == 0 || !scalar_node(s, p->nodes.data[n.first].next, e->typer.env, &at, &why)) return false;
+        }
+        return pointer(n.first);
+    }
+    if (n.kind != NodeKind::Call || n.first == 0) return false;
+    u32 function = 0;
+    u32 inst = 0;
+    return body_callee(&e->typer, node, &function, &inst) && function != 0 && function_is_constexpr(s, function);
+}
+
+// What a reference of a block refers to, where that is the same object each time ("int& r = global;"): a lambda that names it captures
+// nothing, and a member of a local class may name it too, as it is never odr-used. False for any other.
+static bool refers_from_around(Emit* e, u32 decl, Str* address) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || d.init == 0 || !(d.flags & kDeclLocal) || has_specifier(s, decl, Kw::static_)) return false;
+    // (Bound to a variable of the block or to a part of one, as most are: told at once.)
+    u32 bound = d.init;
+    for (u32 steps = 0; steps < 32 && bound != 0; ++steps) {
+        const Node& n = p->nodes.data[bound];
+        const bool part =
+            (n.kind == NodeKind::Member && n.op != static_cast<u16>(Tok::Arrow)) || n.kind == NodeKind::Subscript || n.kind == NodeKind::Paren;
+        if (!part) break;
+        bound = n.first;
+    }
+    if (bound == 0 || p->nodes.data[bound].kind == NodeKind::This) return false;
+    const u32 named = p->nodes.data[bound].kind == NodeKind::Name ? p->nodes.data[bound].ref : 0;
+    if (named != 0 && p->decls.data[named].kind == DeclKind::Param) return false;
+    const QualType type = declared_type(e, decl);
+    if (type == 0 || is_unresolved(s, type) || !is_reference(s, type)) return false;
+    if (named != 0 && p->decls.data[named].kind == DeclKind::Var && (p->decls.data[named].flags & kDeclLocal)) {
+        const QualType of = declared_type(e, named);
+        if (of == 0 || is_unresolved(s, of)) return false;
+        const bool refers = is_reference(s, of);
+        if (!refers && !has_specifier(s, named, Kw::static_)) return false;
+        // ("int& q = r.a;": a member of what r refers to, or of a static variable.)
+        u64 bytes = 0;
+        const QualType held = member_reached(s, d.init, refers ? canonical_type(s, of).a : of, &bytes);
+        if (held != 0 && (canonical(s, held) & ~kQualMask) == (canonical(s, canonical_type(s, type).a) & ~kQualMask)) {
+            Str whole = {};
+            if (refers) {
+                if (!refers_from_around(e, named, &whole)) return false;
+            } else if (!has_specifier(s, named, Kw::thread_local_)) {
+                const u32 outer_place = e->place_of;
+                e->place_of = bound;
+                whole = expr(e, bound).text;
+                e->place_of = outer_place;
+                if (e->why != nullptr || whole.len == 0 || whole.data[0] != '@') return false;
+            }
+            if (whole.len != 0) {
+                const u64 at = arena_pos(e->scratch);
+                if (bytes != 0) putf(e->scratch, "getelementptr inbounds (i8, ptr %.*s, i64 %llu)", S(whole), static_cast<unsigned long long>(bytes));
+                *address = bytes == 0 ? whole : Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+                return true;
+            }
+        }
+    }
+    if (p->nodes.data[bound].kind == NodeKind::String && p->nodes.data[d.init].kind != NodeKind::Subscript) {
+        // ("const char (&r)[4] = "abc";")
+        const Type array = canonical_type(s, canonical_type(s, type).a);
+        const QualType literal = body_expr(&e->typer, bound).type;
+        if (array.kind != TypeKind::Array || literal == 0 || canonical_type(s, literal).kind != TypeKind::Array) return false;
+        const Str text = expr(e, bound).text;
+        if (e->why != nullptr || text.len == 0 || text.data[0] != '@') return false;
+        *address = text;
+        return true;
+    }
+    if (!constant_place(e, d.init, 0)) return false;
+    Typer* t = &e->typer;
+    const u32 subs = s->pack_subs.count;
+    bind_auto_subs(t);
+    const bool made = constant_address(e, decl, t->env.inst, canonical(s, type), address);
+    s->pack_subs.truncate(subs);
+    return made && address->len != 0;
+}
+
 // The value of constant number `decl`, a local of the function around the lambda or the local class being generated: what its
 // initializer gives there, with the types of the "auto" parameters of the lambdas around it for this call.
 static bool local_number(Emit* e, u32 decl, Value* out) {
@@ -10679,6 +10836,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     bool outer_local = local && d.kind == DeclKind::Var &&
                        ((e->typer.lambda_count != 0 && d.tok < p->nodes.data[e->typer.lambdas[e->typer.lambda_count - 1]].tok) ||
                         (e->typer.function != 0 && d.tok < p->decls.data[e->typer.function].tok));
+    if (Str referred = {}; outer_local && is_reference(s, declared) && !is_captured(e, decl) && refers_from_around(e, decl, &referred)) {
+        v.text = referred;
+        v.type = canonical_type(s, declared).a;
+        v.scalar = scalar_of(s, v.type);
+        return v;
+    }
     // (Wanted as an object, unless by way of a choice that gives a value, "const int& r = b ? k : 1;".)
     bool as_object = wants_place(e, node);
     if (as_object && outer_local && e->place_of != node && p->nodes.data[e->place_of].kind == NodeKind::Conditional) {
@@ -11761,6 +11924,20 @@ Val name_expr(Emit* e, u32 node) {
     u32 decl = 0;
     u32 inst = 0;
     if (!body_name(&e->typer, node, &decl, &inst)) decl = n.ref;
+    if (QualType type = 0; decl == 0) {
+        const u32 allocation = implicit_allocation_named(e->s, n, &type);
+        if (allocation != 0) {
+            Module* m = e->m;
+            Val named = {};
+            named.type = type;
+            named.is_lvalue = true;
+            if (allocation == kNameOperatorNew) named.text = str_lit("@\"??2@YAPEAX_K@Z\""), m->uses_new = true;
+            if (allocation == kNameOperatorNewArray) named.text = str_lit("@\"??_U@YAPEAX_K@Z\""), m->uses_new_array = true;
+            if (allocation == kNameOperatorDelete) named.text = str_lit("@\"??3@YAXPEAX@Z\""), m->uses_delete_plain = true;
+            if (allocation == kNameOperatorDeleteArray) named.text = str_lit("@\"??_V@YAXPEAX@Z\""), m->uses_delete_array = true;
+            return named;
+        }
+    }
     // (Or found as a function that is not a template beside it, "G<short>" beside "G()".)
     DeclKind named_kind = decl != 0 ? e->s->p->decls.data[decl].kind : DeclKind::None;
     if (named_kind == DeclKind::FunctionTemplate || (named_kind == DeclKind::Function && tok_is(e->s, n.tok + 1, Tok::Less) && skip_template_args(e->s, n.tok + 1) != 0)) {
@@ -14541,6 +14718,11 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to, bool rvalue, bool cas
         return at;
     }
     Expr written = body_expr(&e->typer, arg);
+    if (written.type == 0) {
+        // (The name of several functions, or of a template: of the type of the one that the constructor chosen takes.)
+        const OverloadResult made = body_constructor(&e->typer, canonical(s, to) & ~kQualMask, arg, cast);
+        if (made.kind == Overload::Chosen) written = body_expr(&e->typer, arg);
+    }
     if (written.type == 0) return Str{};
     QualType from = canonical(s, written.type) & ~kQualMask;
     QualType target = canonical(s, to) & ~kQualMask;
@@ -16975,6 +17157,21 @@ struct AtomicCell {
 };
 UC_ASSERT_PLAIN_DATA(AtomicCell);
 
+// The alignment written for the variable or member whose address `node` takes, "&p" or "&s.p"; 0 for anything else.
+static u32 address_declared_align(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    if (node == 0 || n.kind != NodeKind::Unary || static_cast<Tok>(n.op) != Tok::Amp || n.first == 0) return 0;
+    const Node& of = p->nodes.data[n.first];
+    u32 decl = 0;
+    u32 inst = 0;
+    if (of.kind == NodeKind::Name && of.ref != 0 && of.ref < p->decls.count && p->decls.data[of.ref].kind == DeclKind::Var) return sema_decl_align(s, of.ref, e->typer.body_inst);
+    if (of.kind == NodeKind::Member && body_member(&e->typer, n.first, &decl, &inst) && decl != 0) return sema_decl_align(s, decl, inst);
+    return 0;
+}
+
 // That of what the pointer `node` points to. (`whole_object`: of any type, which is only read, written or exchanged.)
 static bool atomic_cell(Emit* e, u32 node, bool whole_object, AtomicCell* out) {
     Sema* s = e->s;
@@ -16995,6 +17192,8 @@ static bool atomic_cell(Emit* e, u32 node, bool whole_object, AtomicCell* out) {
     u32 align = 0;
     Why why = Why::None;
     if (!whole_object || !sema_size_align(s, cell.held, &size, &align, &why)) return false;
+    // (Or what is pointed to is declared aligned so, "alignas(8) Pair p; __atomic_load(&p, ...)".)
+    if (align < size) align = max_of(align, address_declared_align(e, node));
     // (Of another size, or aligned less, clang calls a library Windows does not have.)
     if ((size != 1 && size != 2 && size != 4 && size != 8 && size != 16) || align < size) return false;
     cell.align = align;
@@ -23871,10 +24070,12 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
         // [over.match.copy].)
         if (n.kind == NodeKind::InitList) only = n.first != 0 && n.first == n.last ? n.first : 0;
         const QualType written = n.kind == NodeKind::Construct ? body_expr(&e->typer, init).type : 0;
+        bool cast = false;
         if (written != 0 && (canonical(s, written) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
             // ("T(v)": its one argument, after the type. "S(v)" of another class is the object converted.)
             u32 arg = n.first != 0 ? p->nodes.data[n.first].next : 0;
             only = arg != 0 && p->nodes.data[arg].next == 0 ? arg : 0;
+            cast = only != 0 && r.kind == Overload::Chosen;
         }
         // (Or the one element of a pack, "T(std::forward<Args>(args)...)": its pattern, for that element.)
         PackUse one = {};
@@ -23896,7 +24097,8 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
             if (converter == r.converter) converter_inst = r.converter_inst;
             if (converter != 0) {
                 e->part = part;
-                converted_into(e, only, source, from, type, converter, converter_inst, to, direct || n.kind == NodeKind::InitList ? &r : nullptr);
+                converted_into(e, only, source, from, type, converter, converter_inst, to,
+                               direct || cast || n.kind == NodeKind::InitList ? &r : nullptr);
                 if (element) body_pack_end(&e->typer, one, around);
                 return;
             }
@@ -28998,19 +29200,10 @@ static bool list_makes_referred(Emit* e, u32 first, QualType referred) {
 
 static bool holds_lambda(const Parser* p, u32 node, u32 depth);
 
-// Whether variable `var`, a reference or a pointer of type `type`, has an initializer that is constant and calls a function or names an
-// element; and in *address what a reference is bound to, or the variable or the function that a pointer points to (empty for a string or null).
-static bool constant_pointer(Emit* e, u32 var, u32 inst, QualType type, Str* address) {
+// Whether the initializer of variable `var`, a reference or a pointer of type `type`, is constant; and in *address what it refers to, as
+// constant_pointer() tells it.
+static bool constant_address(Emit* e, u32 var, u32 inst, QualType type, Str* address) {
     const TypeKind kind = canonical_type(e->s, type).kind;
-    const Parser* p = e->s->p;
-    if (p->lang_c || (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef && kind != TypeKind::Pointer)) return false;
-    // (Or a reference bound to an element, "int& r = *(row + 1);".)
-    u32 init = p->decls.data[var].init;
-    while (init != 0 && p->nodes.data[init].kind == NodeKind::Paren) init = p->nodes.data[init].first;
-    const Node n = p->nodes.data[init];
-    const bool element = kind != TypeKind::Pointer && init != 0 &&
-                         (n.kind == NodeKind::Subscript || (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star));
-    if (!element && !calls_something(e->s, p->decls.data[var].init, 0)) return false;
     Str text = {};
     const char* why = e->why;
     const bool made = constant_value_text(e, true, canonical(e->s, type) & ~kQualMask, var, inst, 8, true, &text, nullptr);
@@ -29027,6 +29220,22 @@ static bool constant_pointer(Emit* e, u32 var, u32 inst, QualType type, Str* add
     const Str symbol = names && at + 2 < address->len ? Str{address->data + at, 2} : Str{};
     if (!str_eq(symbol, str_lit("@\"")) || (at + 7 < address->len && std::memcmp(address->data + at, "@\"??_C@", 7) == 0)) *address = Str{};
     return true;
+}
+
+// Whether variable `var`, a reference or a pointer of type `type`, has an initializer that is constant and calls a function or names an
+// element; and in *address what a reference is bound to, or the variable or the function that a pointer points to (empty for a string or null).
+static bool constant_pointer(Emit* e, u32 var, u32 inst, QualType type, Str* address) {
+    const TypeKind kind = canonical_type(e->s, type).kind;
+    const Parser* p = e->s->p;
+    if (p->lang_c || (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef && kind != TypeKind::Pointer)) return false;
+    // (Or a reference bound to an element, "int& r = *(row + 1);".)
+    u32 init = p->decls.data[var].init;
+    while (init != 0 && p->nodes.data[init].kind == NodeKind::Paren) init = p->nodes.data[init].first;
+    const Node n = p->nodes.data[init];
+    const bool element = kind != TypeKind::Pointer && init != 0 &&
+                         (n.kind == NodeKind::Subscript || (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star));
+    if (!element && !calls_something(e->s, p->decls.data[var].init, 0)) return false;
+    return constant_address(e, var, inst, type, address);
 }
 
 // A constexpr variable of a block that is an object, an array, a pointer or a reference, whose initializer calls a function or a constructor: its value,
@@ -33604,11 +33813,95 @@ static bool gnu_attribute(Sema* s, u32 decl, Str word) {
     return gnu_attribute_at(s, decl, word) != 0;
 }
 
-// "section \"name\"" for "__attribute__((section("name")))" on `decl`, after `before`; empty without one.
-static Str section_text(Sema* s, Arena* out, u32 decl, const char* before) {
-    u32 tok = gnu_attribute_at(s, decl, str_lit("section"));
-    if (tok == 0 || !tok_is(s, tok + 1, Tok::LParen) || tok_at(s, tok + 2).kind != Tok::StringLiteral) return Str{};
-    Str quoted = pp_spelling(s->p->pp, out, tok_at(s, tok + 2));
+// The string of "__declspec(word("name"))" on `decl`, as written; empty without one.
+static Str declspec_string(Sema* s, Arena* out, u32 decl, Str word) {
+    if (!sema_writes_gnu_attribute(s, word)) return Str{};
+    u32 all[16] = {};
+    const u32 count = sema_redeclarations(s, decl, all, 16);
+    for (u32 i = 0; i < count; ++i) {
+        const DeclSyntax* sx = syntax_or_null(s, all[i]);
+        if (sx == nullptr) continue;
+        const u32 end = max_of(sx->spec_end, sx->decl_end);
+        for (u32 tok = sx->spec_first; tok < end; ++tok) {
+            const PpToken& t = tok_at(s, tok);
+            if (t.kind == Tok::Identifier && t.reserved == 0 && str_eq(ident_text(s, t.ident), word) && tok_is(s, tok + 1, Tok::LParen) &&
+                tok_at(s, tok + 2).kind == Tok::StringLiteral) {
+                return pp_spelling(s->p->pp, out, tok_at(s, tok + 2));
+            }
+        }
+    }
+    return Str{};
+}
+
+// What #pragma `kind` (data_seg, bss_seg, const_seg, code_seg or init_seg) says where `decl` is defined: the name it gives, as
+// written ("compiler" or "lib" for init_seg), empty where the usual one is meant. (push, pop and their labels are followed.)
+static Str segment_at(Sema* s, Arena* out, u32 decl, const char* kind) {
+    const Parser* p = s->p;
+    if (p->segment_pragmas.count == 0) return Str{};
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr) return Str{};
+    Str held = {};
+    struct Saved {
+        Str name;
+        u32 label;
+    };
+    Saved stack[16] = {};
+    u32 depth = 0;
+    for (u32 i = 0; i + 2 < p->segment_pragmas.count && p->segment_pragmas.data[i] <= sx->spec_first; i += 3) {
+        const PpToken* t = p->pp->out.data + p->segment_pragmas.data[i + 1];
+        const u32 n = p->segment_pragmas.data[i + 2];
+        if (!str_eq(ident_text(s, t[0].ident), str_from_cstr(kind))) continue;
+        if (str_eq(str_from_cstr(kind), str_lit("init_seg"))) {
+            for (u32 k = 1; k < n; ++k) {
+                if (t[k].kind == Tok::Identifier) held = ident_text(s, t[k].ident);
+                if (t[k].kind == Tok::StringLiteral) held = pp_spelling(p->pp, out, t[k]);
+            }
+            continue;
+        }
+        bool push = false;
+        bool pop = false;
+        u32 label = 0;
+        Str named = {};
+        for (u32 k = 2; k < n; ++k) {
+            if (t[k].kind == Tok::Identifier) {
+                const Str word = ident_text(s, t[k].ident);
+                if (str_eq(word, str_lit("push"))) {
+                    push = true;
+                } else if (str_eq(word, str_lit("pop"))) {
+                    pop = true;
+                } else {
+                    label = t[k].ident;
+                }
+            } else if (t[k].kind == Tok::StringLiteral && named.len == 0) {
+                named = pp_spelling(p->pp, out, t[k]);
+            }
+        }
+        if (push && depth < 16) stack[depth++] = Saved{held, label};
+        if (pop && depth != 0) {
+            u32 to = depth - 1;
+            while (label != 0 && to != 0 && stack[to].label != label) --to;
+            if (label == 0 || stack[to].label == label) {
+                held = stack[to].name;
+                depth = to;
+            }
+        }
+        // ("#pragma data_seg()" goes back to the usual one.)
+        if (named.len != 0 || (!push && !pop)) held = named;
+    }
+    return held;
+}
+
+// "section \"name\"" for the section `decl` is put in, after `before`; empty for the usual one. GNU's
+// "__attribute__((section("name")))", "__declspec(allocate("name"))" or "code_seg", and else the #pragma `kind` in effect.
+static Str section_text(Sema* s, Arena* out, u32 decl, const char* before, const char* kind) {
+    Str quoted = {};
+    const u32 tok = gnu_attribute_at(s, decl, str_lit("section"));
+    if (tok != 0 && tok_is(s, tok + 1, Tok::LParen) && tok_at(s, tok + 2).kind == Tok::StringLiteral) quoted = pp_spelling(s->p->pp, out, tok_at(s, tok + 2));
+    // (`kind` is null for a variable, whose #pragma is seen to once it is written: by then it is known whether it is a constant.)
+    const bool function = kind != nullptr && str_eq(str_from_cstr(kind), str_lit("code_seg"));
+    if (quoted.len == 0) quoted = declspec_string(s, out, decl, function ? str_lit("code_seg") : str_lit("allocate"));
+    if (quoted.len == 0 && kind != nullptr) quoted = segment_at(s, out, decl, kind);
+    if (quoted.len == 0) return Str{};
     char* text = static_cast<char*>(arena_push(out, quoted.len + 32, 1));
     int length = std::snprintf(text, quoted.len + 32, "%ssection %.*s", before, static_cast<int>(quoted.len), quoted.data);
     return Str{text, static_cast<u64>(length)};
@@ -34872,7 +35165,9 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     if (const u32 whole = n.kind == NodeKind::Member || n.kind == NodeKind::Subscript ? constant_of_part(e, lambda, node) : 0; whole != 0) {
         // (A number in a constant object or array, only read: the object is not captured, as a constant number is not.)
         const u32 outside = typed_inside_begin(e, lambda);
-        const QualType type = body_expr(&e->typer, node).type;
+        QualType type = body_expr(&e->typer, node).type;
+        // ("a[k]" of a generic lambda's k has no type yet: an element's, as a is an array.)
+        if ((type == 0 || is_unresolved(s, type)) && n.kind == NodeKind::Subscript) type = canonical_type(s, body_expr(&e->typer, n.first).type).a;
         e->typer.lambda_count = outside;
         const TypeKind kind = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type).kind : TypeKind::Record;
         const u32 decl = p->nodes.data[whole].ref;
@@ -35085,6 +35380,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             if (d.tok >= ln.tok) return;  // declared inside the lambda
             if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal)) return;
             if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_)) return;
+            // (Nor a reference to what is the same object each time, however it is named.)
+            if (Str referred = {}; !listed && refers_from_around(e, decl, &referred)) return;
             // (A constant number is its value where it is read: not captured, unless the capture list names it.)
             if (!listed && is_local_constant(e, decl)) {
                 Scalar sc = scalar_of(s, declared_type(e, decl));
@@ -38130,7 +38427,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         e->coroutine = d.init != 0 && has_coroutine_operator(p, d.init, 0);
         if (e->coroutine) put(e->out, str_lit(" presplitcoroutine"));
         e->features_at = put_target_features(e, fn) ? 0 : arena_pos(e->out);
-        Str section = section_text(s, m->scratch, fn, " ");
+        Str section = section_text(s, m->scratch, fn, " ", "code_seg");
         putf(e->out, "%.*s%s {\nL0:\n", S(section), comdat ? " comdat" : "");
         e->labels = 1;
         e->slots_at = arena_pos(e->out);  // where the temporaries' slots go once they are known
@@ -38592,7 +38889,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         emit_global_made(m, var, type, 0);
         return;
     }
-    Str section = section_text(s, m->scratch, var, ", ");
+    Str section = section_text(s, m->scratch, var, ", ", nullptr);
     putf(m->out, "%.*s%s, align %u\n\n", S(section), comdat ? ", comdat" : "", max_of(variable_align(sc), placed_align(s, var, 0)));
     m->used.data[index].defined = true;
 }
@@ -38785,9 +39082,86 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
     m->global_init_orders.push(~0u);
 }
 
+static bool written_used_or_retained(Sema* s, u32 decl) {
+    return (sema_writes_gnu_attribute(s, str_lit("used")) && gnu_attribute(s, decl, str_lit("used"))) ||
+           (sema_writes_gnu_attribute(s, str_lit("retain")) && gnu_attribute(s, decl, str_lit("retain")));
+}
+
+// Notes `name`, a definition's, among what is kept though nothing names it.
+static void keep_name(Module* m, Str name) {
+    const u64 at = arena_pos(m->scratch);
+    putf(m->scratch, "@\"%.*s\"", S(name));
+    m->written_used.push(Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
+}
+
+// The section #pragma data_seg, bss_seg or const_seg puts the variable in, written into its definition among what was written
+// from `from` on, where it names none itself.
+static void put_segment(Module* m, u32 var, u64 from) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    const bool kept = written_used_or_retained(s, var);
+    if (!kept && p->segment_pragmas.count == 0 && !sema_writes_gnu_attribute(s, str_lit("allocate"))) return;
+    const Decl& d = p->decls.data[var];
+    Str written = Str{reinterpret_cast<const char*>(m->out->base) + from, arena_pos(m->out) - from};
+    // (The definition is the line "@name = ... global|constant ..." of the variable's own name, which is the last such of its name.)
+    Str name = ident_text(s, d.name);
+    u64 line = 0;
+    u64 end = 0;
+    bool constant = false;
+    bool found = false;
+    for (u64 at = 0; at < written.len && !found;) {
+        u64 stop = at;
+        while (stop < written.len && written.data[stop] != '\n') ++stop;
+        const Str text = Str{written.data + at, stop - at};
+        if (text.len > name.len + 3 && text.data[0] == '@') {
+            u64 i = text.data[1] == '"' ? 2 : 1;
+            if (i < text.len && text.data[i] == '?') ++i;
+            if (i + name.len < text.len && std::memcmp(text.data + i, name.data, name.len) == 0 &&
+                (text.data[i + name.len] == '@' || text.data[i + name.len] == '"' || text.data[i + name.len] == ' ')) {
+                for (u64 k = 0; k + 9 < text.len && !found; ++k) {
+                    if (std::memcmp(text.data + k, " global ", 8) == 0) found = true;
+                    if (k + 10 < text.len && std::memcmp(text.data + k, " constant ", 10) == 0) found = constant = true;
+                }
+                line = at;
+                end = stop;
+            }
+        }
+        at = stop + 1;
+    }
+    if (!found) return;
+    if (kept) {
+        u64 name_end = line + 1;
+        const bool quoted_name = written.data[name_end] == '"';
+        for (++name_end; name_end < end && written.data[name_end] != (quoted_name ? '"' : ' '); ++name_end) {
+        }
+        keep_name(m, Str{written.data + line + (quoted_name ? 2 : 1), name_end - line - (quoted_name ? 2 : 1)});
+    }
+    for (u64 k = line; k + 9 < end; ++k) {
+        if (std::memcmp(written.data + k, ", section ", 10) == 0) return;
+    }
+    Str quoted = declspec_string(s, m->scratch, var, str_lit("allocate"));
+    if (quoted.len == 0) quoted = segment_at(s, m->scratch, var, constant ? "const_seg" : d.init != 0 ? "data_seg" : "bss_seg");
+    if (quoted.len == 0) return;
+    // (Before ", comdat" and ", align".)
+    u64 at = end;
+    for (u64 k = line; k + 8 < end; ++k) {
+        if (std::memcmp(written.data + k, ", comdat", 8) == 0 || std::memcmp(written.data + k, ", align ", 8) == 0) {
+            at = k;
+            break;
+        }
+    }
+    const u64 tail = written.len - at;
+    char* after = push_array<char>(m->scratch, tail);
+    std::memcpy(after, written.data + at, tail);
+    arena_reset_to(m->out, from + at);
+    putf(m->out, ", section %.*s", S(quoted));
+    put(m->out, Str{after, tail});
+}
+
 void emit_variable(Module* m, u32 var) {
     u64 from = arena_pos(m->out);
     emit_variable_here(m, var);
+    put_segment(m, var, from);
     Sema* s = m->s;
     if (!has_specifier(s, var, Kw::thread_local_) || arena_pos(m->out) == from) return;
     u64 at = arena_pos(m->scratch);
@@ -39174,7 +39548,7 @@ static void emit_variable_here(Module* m, u32 var) {
         Str text = wide_text(m->scratch, sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits, sc, held);
         put(m->out, text);
     }
-    Str section = section_text(s, m->scratch, var, ", ");
+    Str section = section_text(s, m->scratch, var, ", ", nullptr);
     putf(m->out, "%.*s%s, align %u\n\n", S(section), comdat ? ", comdat" : "", max_of(variable_align(sc), placed_align(s, var, 0)));
     m->used.data[index].defined = true;
 }
@@ -41570,7 +41944,7 @@ static bool constant_definition(Emit* e, Str name, const char* linkage, bool com
     Arena* out = e->m->out;
     if (comdat) putf(out, "$\"%.*s\" = comdat any\n\n", S(name));
     align = max_of(align, placed_align(e->s, var, inst));  // (as declared, "alignas(16) static const float T[4]")
-    Str section = section_text(e->s, e->m->scratch, var, ", ");
+    Str section = section_text(e->s, e->m->scratch, var, ", ", nullptr);
     putf(out, "@\"%.*s\" = %s%s %.*s%.*s%s, align %u\n\n", S(name), linkage, is_constant ? "constant" : "global", S(value), S(section), comdat ? ", comdat" : "", align);
     return true;
 }
@@ -42626,7 +43000,14 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         // (A template's too, "template <class T> static T Of = f();": before the variables that may read it, as clang has it.)
         m->global_init_apart.push(is_inline || comdat || (own_inline && inst != 0));
         u32 priority_tok = gnu_attribute_at(s, var, str_lit("init_priority"));
-        m->global_init_priorities.push(priority_tok != 0 ? gnu_attribute_priority(s, priority_tok) : 65535);
+        u32 priority = priority_tok != 0 ? gnu_attribute_priority(s, priority_tok) : 65535;
+        if (priority_tok == 0 && s->p->segment_pragmas.count != 0) {
+            // ("#pragma init_seg(lib)": what is declared after it starts before what says nothing.)
+            const Str segment = segment_at(s, m->scratch, var, "init_seg");
+            if (str_eq(segment, str_lit("compiler"))) priority = 200;
+            if (str_eq(segment, str_lit("lib"))) priority = 400;
+        }
+        m->global_init_priorities.push(priority);
         m->global_init_orders.push(specialized ? var : global_init_order(m, var, inst));
     }
     if (temporary.len != 0) {
@@ -46479,6 +46860,7 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
             const u32 told = static_cast<u32>(s->diags.count);
             m->emitting = index + 1;
             const bool emitted = emit_function(m, decl, inst, name, &why);
+            if (emitted && written_used_or_retained(s, decl)) keep_name(m, name);
             m->emitting = around;
             if (s->diags.count != told) say_what_used(m, index, told);
             if (emitted) {
@@ -46862,8 +47244,9 @@ static void emit_static_member(Module* m, u32 decl) {
     // not, which may have no value written.)
     const bool given = d.init != 0 || has_specifier(s, decl, Kw::inline_);
     if (given && owner != 0 && !(p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) && !(d.flags & kDeclTemplated) &&
-        !decl_is_dependent(s, owner) && (class_is_exported(s, owner) || sema_declspec_own(s, decl, str_lit("dllexport"))) &&
-        !class_has_declspec(s, owner, str_lit("dllimport")) && !in_unnamed_namespace(s, decl)) {
+        !decl_is_dependent(s, owner) &&
+        (written_used_or_retained(s, decl) || ((class_is_exported(s, owner) || sema_declspec_own(s, decl, str_lit("dllexport"))) &&
+                                               !class_has_declspec(s, owner, str_lit("dllimport")) && !in_unnamed_namespace(s, decl)))) {
         emit_variable(m, decl);
         return;
     }
@@ -46887,6 +47270,94 @@ static void emit_static_integers(Module* m, u32 cls, u32 depth) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Class && integer_given_in_class(s, child))
             emit_static_member(m, child);
+    }
+}
+
+// Whether `decl` is in a template, or is one.
+static bool in_a_template(const Parser* p, u32 decl) {
+    for (u32 x = decl; x != 0; x = p->decls.data[x].parent) {
+        const Decl& d = p->decls.data[x];
+        if ((d.flags & (kDeclTemplated | kDeclSpecialization)) != 0 || d.kind == DeclKind::ClassTemplate || d.kind == DeclKind::FunctionTemplate) return true;
+    }
+    return false;
+}
+
+// The names looked for in bodies: a bit for each identifier's low bits, and the names themselves.
+struct ReachingNames {
+    u64 bits[1024];
+};
+
+static void add_reaching_name(Module* m, ReachingNames* quick, u32 name) {
+    m->reaching_names.find_or_add(name, 1);
+    quick->bits[(name >> 6) & 1023] |= u64{1} << (name & 63);
+}
+
+// Whether the body of function `fn` writes one of Module::reaching_names.
+static bool body_writes_one(Module* m, const ReachingNames* quick, u32 fn) {
+    const Parser* p = m->s->p;
+    const u32 body = p->decls.data[fn].init;
+    if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) return false;
+    const u32 block = p->nodes.data[body].last;
+    if (block == 0) return false;
+    const u32 open = p->nodes.data[block].tok;
+    u32 depth = 0;
+    for (u32 tok = p->nodes.data[body].tok; tok < p->toks.count; ++tok) {
+        const PpToken& t = p->toks.data[tok];
+        if (t.kind == Tok::Identifier) {
+            if ((quick->bits[(t.ident >> 6) & 1023] >> (t.ident & 63) & 1) != 0 && m->reaching_names.find(t.ident) != nullptr) return true;
+        } else if (tok >= open && t.kind == Tok::LBrace) {
+            ++depth;
+        } else if (tok >= open && t.kind == Tok::RBrace && --depth == 0) {
+            break;
+        }
+    }
+    return false;
+}
+
+// [temp.inst] has a static member of a class template instantiated by what names it, an inline function that is never
+// called among them, and one whose initializer does something is then in the object file, as clang has it: how cereal
+// registers its polymorphic types. This notes the name of `var` if it is such a member (one whose initializer is a call).
+static void note_reaching_member(Module* m, ReachingNames* quick, u32 var) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[var];
+    if (d.init == 0 || d.name == 0 || p->nodes.data[d.init].kind != NodeKind::Call) return;
+    // (Or a variable template.)
+    const bool member = p->scopes.data[d.scope].kind == ScopeKind::Class;
+    const u32 owner = member ? p->scopes.data[d.scope].owner : 0;
+    if ((d.flags & kDeclTemplated) == 0 && (owner == 0 || !in_a_template(p, owner))) return;
+    if (has_specifier(s, var, Kw::constexpr_) || (member && d.parent == owner && !has_specifier(s, var, Kw::inline_))) return;
+    add_reaching_name(m, quick, d.name);
+}
+
+// Adds to Module::reaching_names the names of the functions of templates that name one, and of those that name these.
+static void find_reaching_names(Module* m, ReachingNames* quick, const DeclWalk& functions) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    if (m->reaching_names.count == 0) return;
+    // (The functions of templates that may yet be found to lead to one.)
+    Array<u32> left = {};
+    left.init(m->scratch, 1024);
+    for (u32 i = 0; i < functions.count; ++i) {
+        const u32 x = walk_decl(functions, i);
+        const Decl& d = p->decls.data[x];
+        if (d.kind == DeclKind::Function && d.init != 0 && d.name != 0 && in_a_template(p, x)) left.push(x);
+    }
+    for (u32 round = 0, added = 1; round < 8 && added != 0; ++round) {
+        added = 0;
+        u32 kept = 0;
+        for (u32 i = 0; i < left.count; ++i) {
+            const u32 x = left.data[i];
+            const u32 name = p->decls.data[x].name;
+            if (m->reaching_names.find(name) != nullptr) continue;
+            if (body_writes_one(m, quick, x)) {
+                add_reaching_name(m, quick, name);
+                ++added;
+            } else {
+                left.data[kept++] = x;
+            }
+        }
+        left.truncate(kept);
     }
 }
 
@@ -46949,11 +47420,15 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->thunks.init(scratch, 16);
     m->failed_globals.init(scratch, 16);
     m->anonymous_unions.init(scratch, 4);
+    m->reaching_names.init(scratch, 16);
+    m->roots.init(scratch, 8);
+    m->named = options.named;
     m->making_globals.init(scratch, 8);
     m->global_init_names.init(scratch, 16);
     m->global_init_apart.init(scratch, 16);
     m->global_init_priorities.init(scratch, 16);
     m->global_init_orders.init(scratch, 16);
+    m->written_used.init(scratch, 4);
     m->attribute_ctors.init(scratch, 4);
     m->attribute_ctor_priorities.init(scratch, 4);
     m->attribute_dtors.init(scratch, 4);
@@ -46977,7 +47452,10 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     put(out, str_lit("target triple = \"x86_64-pc-windows-msvc\"\n\n"));
     // The variables first: each one whose value is computed when the program starts is then
     // known, made or not, before a function names it.
-    const DeclWalk variables = walk_decls(p, looked_over(m), p->look_variables, scratch);
+    const bool only_roots = options.roots != nullptr;
+    const DeclWalk variables = only_roots ? DeclWalk{} : walk_decls(p, looked_over(m), p->look_variables, scratch);
+    ReachingNames* quick = push_array_zero<ReachingNames>(scratch, 1);
+    const bool reaching = !only_roots && m->look_over == nullptr && !m->pch_object;
     LookMark mark = look_mark(m, stats);
     u32 integers_of = 0;  // the outermost class whose static members that are integers were made last
     for (u32 i = 0; i < variables.count; ++i) {
@@ -46992,6 +47470,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             continue;
         }
         if (d.kind != DeclKind::Var || (where != ScopeKind::Namespace && where != ScopeKind::Class)) continue;
+        if (reaching) note_reaching_member(m, quick, decl);
         // (A partial specialization of a member template, "template <class A> int C<int>::w<A*> = 1;", is made where it is used.)
         if (where == ScopeKind::Class && (d.flags & kDeclSpecialization) && has_template_parameters(p, decl)) continue;
         // An explicit specialization of a variable template is a variable like any other, used here
@@ -47053,7 +47532,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         if (!integer_given_in_class(s, decl)) emit_static_member(m, decl);
     }
     if (m->look_over != nullptr && variables.count != 0) look_note(m, stats, walk_decl(variables, variables.count - 1), &mark, &m->look_over->look_variables);
-    const DeclWalk functions = walk_decls(p, looked_over(m), p->look_functions, scratch);
+    const DeclWalk functions = only_roots ? DeclWalk{} : walk_decls(p, looked_over(m), p->look_functions, scratch);
+    find_reaching_names(m, quick, functions);
     for (u32 i = 0; i < functions.count; ++i) {
         if (m->look_over != nullptr && i != 0) look_note(m, stats, walk_decl(functions, i - 1), &mark, &m->look_over->look_functions);
         u32 decl = walk_decl(functions, i);
@@ -47069,6 +47549,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             u32 owner = p->scopes.data[d.scope].owner;
             if (owner == 0 || (d.flags & kDeclFriend)) continue;
             if ((p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, owner) || member_of_explicit_specialization(s, decl)) {
+                // (A member an explicit specialization defines in its class is made where it is called, and is a root where not.)
+                if (d.kind == DeclKind::Function && d.parent == owner && !(d.flags & kDeclTemplated) && m->reaching_names.count != 0 &&
+                    member_of_explicit_specialization(s, decl) && body_writes_one(m, quick, decl)) {
+                    m->roots.push(IrNamedMember{decl, specialized_member_inst(s, decl)});
+                }
                 if (d.kind != DeclKind::Function || d.parent == owner || (d.flags & kDeclTemplated)) continue;
                 member_inst = specialized_member_inst(s, decl);
                 if (member_inst == 0) continue;
@@ -47132,20 +47617,52 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             emit_one(m, decl, 0, stats);
             continue;
         }
-        if (linkage[0] != 'd' && linkage[0] != 'w') continue;
+        // (Or one written "used", which is kept though nothing here calls it.)
+        if (linkage[0] != 'd' && linkage[0] != 'w' && !written_used_or_retained(s, decl)) {
+            if (m->reaching_names.count != 0 && body_writes_one(m, quick, decl)) m->roots.push(IrNamedMember{decl, spec_inst});
+            continue;
+        }
         // (The precompiled prefix's object: only its exported functions, and what they need.)
         if (m->pch_object && std::strstr(linkage, "dllexport") == nullptr) continue;
         emit_one(m, decl, spec_inst, stats);
     }
     if (m->look_over != nullptr && functions.count != 0) look_note(m, stats, walk_decl(functions, functions.count - 1), &mark, &m->look_over->look_functions);
-    emit_exported_specials(m, stats);
+    for (u32 i = 0; i < options.root_count; ++i) {
+        m->is_wanted.find_or_add((u64{options.roots[i].inst} << 32) | options.roots[i].decl, 1);
+        m->wanted.push(Entity{options.roots[i].decl, options.roots[i].inst});
+    }
+    if (!only_roots) emit_exported_specials(m, stats);
     if (m->look_over != nullptr) {
         // (Going over the prefix for its image: the module itself is not wanted.)
         temp_end(temp);
         arena_reset_to(out, start);
         return Str{};
     }
-    emit_explicit_instantiations(m, stats);
+    if (!only_roots) emit_explicit_instantiations(m, stats);
+    // The static members of instances that only inline functions nothing calls name: found by generating those
+    // functions and what they want into a module that is thrown away, and made in this one.
+    if (m->roots.count != 0) {
+        IrNamedMembers* named = push_array_zero<IrNamedMembers>(scratch, 1);
+        IrOptions going = options;
+        going.roots = m->roots.data;
+        going.root_count = m->roots.count;
+        going.named = named;
+        const u64 out_at = arena_pos(out);
+        const Temp inner = temp_begin(scratch);
+        IrStats ignored = {};
+        ir_emit_module(s, out, scratch, &ignored, going);
+        temp_end(inner);
+        arena_reset_to(out, out_at);
+        for (u32 i = 0; i < named->count; ++i) {
+            const u32 member = named->list[i].decl;
+            const u32 inst = named->list[i].inst;
+            const QualType type = decl_type(s, member, inst);
+            if (type == 0 || is_unresolved(s, type)) continue;
+            m->only_if_computed = member;
+            made_at_start(m, member, inst, type);
+            m->only_if_computed = 0;
+        }
+    }
     // The members of the class templates' instances an exported class derives from: exported with
     // it, each one, whether used here or not.
     sema_exported_base(s, 1);
@@ -47404,11 +47921,12 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     }
     u32 kept_keys = 0;
     for (u32 i = 0; i < m->global_inits; ++i) kept_keys += m->global_init_keys.data[i].len != 0;
-    if (kept_keys + thread_keyed != 0 || thread_shared) {
+    if (kept_keys + thread_keyed + m->written_used.count != 0 || thread_shared) {
         // What the linker keeps though nothing names it (/OPT:REF drops the rest): an inline or
         // selectany variable, with which its initialization would go, and the entries of ".CRT$XDU".
-        putf(out, "@llvm.used = appending global [%u x ptr] [", kept_keys + thread_keyed + (thread_shared ? 1 : 0));
+        putf(out, "@llvm.used = appending global [%u x ptr] [", kept_keys + thread_keyed + (thread_shared ? 1 : 0) + m->written_used.count);
         u32 written = 0;
+        for (u32 i = 0; i < m->written_used.count; ++i) putf(out, "%sptr %.*s", written++ != 0 ? ", " : "", S(m->written_used.data[i]));
         for (u32 i = 0; i < m->global_inits; ++i) {
             if (m->global_init_keys.data[i].len != 0) putf(out, "%sptr @\"%.*s\"", written++ != 0 ? ", " : "", S(m->global_init_keys.data[i]));
         }

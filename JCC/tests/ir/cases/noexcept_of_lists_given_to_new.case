@@ -1,0 +1,79 @@
+// noexcept of new with a list for operator new, and of classes made from an empty list.
+typedef decltype(sizeof 0) sz; namespace std { template <class E> class initializer_list { const E* b; sz n; public: constexpr initializer_list() noexcept : b(0), n(0) {} }; }
+template <class T> T& ref() noexcept; template <class T> T val() noexcept; int th();
+template <bool N> struct A { A(int) noexcept(N); A(int, int) noexcept(!N); A(const A&) noexcept(N); A(A&&) noexcept(!N); operator int() const noexcept(N); };
+template <bool N> struct Ae { Ae(int) noexcept; ~Ae() noexcept(N); };
+struct T1 {}; struct T2 {}; struct T0 { static void* operator new(sz, int) noexcept; static void* operator new(sz, A<true>, int = 1) noexcept; static void* operator new(sz, A<false>, int, int) noexcept; static void* operator new(sz, const Ae<false>&, T1) noexcept; static void* operator new(sz, const Ae<true>&, T2) noexcept; static void* operator new(sz, std::initializer_list<double>) noexcept; static void* operator new(sz, int, int, int, ...) noexcept;
+ static void* operator new(sz, A<true>, int*, int = th()) noexcept; static void* operator new(sz, int, double, int = 1) noexcept(false); };
+int c_0() { return noexcept(new ({}) T0); }
+int c_1() { return noexcept(new ({1}) T0); }
+int c_2() { return noexcept(new ({1, 2}) T0); }
+int c_3() { return noexcept(new (ref<A<true>>()) T0); }
+int c_4() { return noexcept(new (val<A<true>>()) T0); }
+int c_5() { return noexcept(new (ref<A<false>>(), 1, 2) T0); }
+int c_6() { return noexcept(new (val<A<false>>(), 1, 2) T0); }
+int c_7() { return noexcept(new ({1}, 1, 2) T0); }
+int c_8() { return noexcept(new ({1, 2}, 1, 2) T0); }
+int c_9() { return noexcept(new ({1}, T1()) T0); }
+int c_10() { return noexcept(new (1, T2()) T0); }
+int c_11() { return noexcept(new (1, T1()) T0); }
+int c_12() { return noexcept(new (1, 1, 1, ref<A<true>>()) T0); }
+int c_13() { return noexcept(new (1, 1, 1, ref<A<false>>()) T0); }
+int c_14() { return noexcept(new (1, 1, 1, val<A<false>>()) T0); }
+int c_15() { return noexcept(new (ref<A<true>>(), (int*)0) T0); }
+int c_16() { return noexcept(new (ref<A<true>>(), (int*)0, 1) T0); }
+int c_17() { return noexcept(new (1, 1.0) T0); }
+int c_18() { return noexcept(new (ref<A<false>>()) T0); }
+int c_19() { return noexcept(new ({1.0, 2.0, 3.0}) T0); }
+int c_20() { return noexcept(new (th()) T0); }
+int c_21() { return noexcept(new ({(double)th()}) T0); }
+
+namespace empty {
+struct A { explicit A(...) noexcept(false); A(const std::initializer_list<int>&) noexcept; A(short) noexcept; A() noexcept = delete; };
+struct B { B(std::initializer_list<int>) noexcept; B(int*) noexcept(false); };
+struct C { explicit C(...) noexcept(false); C(const std::initializer_list<int>&) noexcept; C() noexcept(false); };
+struct F; struct H { operator F&() noexcept; }; struct F { F(int*, int); template <class T> F(T&) noexcept(false); explicit F(const C&) noexcept(false); };
+struct F3; struct H3 { explicit operator F3&() noexcept; }; struct F3 { F3(...) noexcept; explicit F3(const auto&) noexcept(false); };
+}
+int c_22() { return noexcept(empty::A{}); }
+int c_23() { return noexcept(empty::B{}); }
+int c_24() { return noexcept(empty::C{}); }
+int c_25() { return noexcept(empty::F{val<empty::H>()}); }
+int c_26() { return noexcept(empty::F(val<empty::H>())); }
+int c_27() { return noexcept(empty::F{ref<empty::H>()}); }
+int c_28() { return noexcept(static_cast<const empty::F3&>([](auto x) { return x; })); }
+int c_29() { return noexcept(static_cast<const empty::F3&>([](int x) { return x; })); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_24());
+    h = h * 31 + static_cast<unsigned>(c_25());
+    h = h * 31 + static_cast<unsigned>(c_26());
+    h = h * 31 + static_cast<unsigned>(c_27());
+    h = h * 31 + static_cast<unsigned>(c_28());
+    h = h * 31 + static_cast<unsigned>(c_29());
+    return static_cast<int>(h & 0x7fffffff);
+}

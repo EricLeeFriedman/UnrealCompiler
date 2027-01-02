@@ -36,3 +36,12 @@ void wrong() {
     Holder<Plain::Nested> h; // error
     int n = number::Handle; // error
 }
+// In a template too, where what stands before "::" does not depend on its parameters.
+namespace in_templates {
+struct Has { int gone; static int kept; };
+struct Lacks { int here; static int kept; };
+template<class T> void required() requires requires { Lacks::gone; } {} // error
+template<class T> concept Named = requires { Lacks::gone; }; // error
+template<class T> int used() { Lacks::gone; return Lacks::kept; } // error
+template<class T> int fine() requires requires { Has::gone; T::gone; } { return Has::kept + T::gone; }
+}

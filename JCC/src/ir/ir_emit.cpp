@@ -16960,6 +16960,21 @@ struct AtomicCell {
 };
 UC_ASSERT_PLAIN_DATA(AtomicCell);
 
+// The alignment written for the variable or member whose address `node` takes, "&p" or "&s.p"; 0 for anything else.
+static u32 address_declared_align(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    const Node& n = p->nodes.data[node];
+    if (node == 0 || n.kind != NodeKind::Unary || static_cast<Tok>(n.op) != Tok::Amp || n.first == 0) return 0;
+    const Node& of = p->nodes.data[n.first];
+    u32 decl = 0;
+    u32 inst = 0;
+    if (of.kind == NodeKind::Name && of.ref != 0 && of.ref < p->decls.count && p->decls.data[of.ref].kind == DeclKind::Var) return sema_decl_align(s, of.ref, e->typer.body_inst);
+    if (of.kind == NodeKind::Member && body_member(&e->typer, n.first, &decl, &inst) && decl != 0) return sema_decl_align(s, decl, inst);
+    return 0;
+}
+
 // That of what the pointer `node` points to. (`whole_object`: of any type, which is only read, written or exchanged.)
 static bool atomic_cell(Emit* e, u32 node, bool whole_object, AtomicCell* out) {
     Sema* s = e->s;
@@ -16980,6 +16995,8 @@ static bool atomic_cell(Emit* e, u32 node, bool whole_object, AtomicCell* out) {
     u32 align = 0;
     Why why = Why::None;
     if (!whole_object || !sema_size_align(s, cell.held, &size, &align, &why)) return false;
+    // (Or what is pointed to is declared aligned so, "alignas(8) Pair p; __atomic_load(&p, ...)".)
+    if (align < size) align = max_of(align, address_declared_align(e, node));
     // (Of another size, or aligned less, clang calls a library Windows does not have.)
     if ((size != 1 && size != 2 && size != 4 && size != 8 && size != 16) || align < size) return false;
     cell.align = align;

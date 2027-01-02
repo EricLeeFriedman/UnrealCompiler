@@ -2366,6 +2366,9 @@ bool class_end_barred(Sema* s, QualType type, u32 user);
 int constructing_throws(Sema* s, const QualType* types, u32 count);
 // Whether "to = from" of two objects of one class may throw, by the assignment operator it takes: 1, 0, or -1 if not told.
 int assigning_throws(Sema* s, const Expr& to, const Expr& from);
+// Whether copying an object of class `to` from a `from` as an argument is, which no explicit constructor does, may throw: 1, 0 or -1 as above; 2
+// where the constructor is the one that "T x(from)" calls.
+int copying_by_another_throws(Sema* s, QualType to, QualType from);
 
 // Whether making a `to`, a parameter's type, from `from` may throw: 1 if it may, 0 if not, -1 if that is not told.
 int making_throws(Sema* s, const Expr& from, QualType to);

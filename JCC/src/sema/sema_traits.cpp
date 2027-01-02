@@ -4775,6 +4775,54 @@ int made_without_throwing(Sema* s, QualType made, u32 fn, u32 inst) {
 // Whether parameter type `param` is made of a value of type `source` without throwing, 1 or 0, or -1 where that is not known: by the constructor or
 // the conversion function that makes what it takes, if one does.
 static int all_taken_without_throwing(Sema* s, u32 fn, u32 inst, const QualType* sources, u32 count);
+
+constexpr int kNotAsked = 2;
+// Whether `value`, no object of the class or of one derived from it, is made the class `to`, or what the reference `to` to a class is bound to, by
+// copy-initialization without throwing: 1 or 0, by the function that it calls, never an explicit one; -1 if that is not known. kNotAsked where `to`
+// is no class, or where it is told by what "T x(value)" calls.
+static int copied_without_throwing(Sema* s, const Expr& value, QualType to) {
+    if (value.type == 0 || value.is_list || is_unresolved(s, value.type) || is_unresolved(s, to) || s->taken_depth >= 8) return kNotAsked;
+    const Type tc = canonical_type(s, to);
+    const bool refers = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
+    const QualType wanted = refers ? canonical(s, tc.a) : canonical(s, to);
+    const QualType cls = wanted & ~kQualMask;
+    const Type made = type_of(s, cls);
+    const Type from = canonical_type(s, value.type);
+    if (made.kind != TypeKind::Record || from.kind == TypeKind::Closure) return kNotAsked;
+    const QualType given = type_reference(s, canonical(s, value.type), value.category != kLvalue);
+    if (from.kind == TypeKind::Record) {
+        bool derived = false;
+        Why why = Why::None;
+        if ((from.a == made.a && from.d == made.d) || !is_base_of(s, Entity{made.a, made.d}, Entity{from.a, from.d}, &derived, &why, 0) || derived)
+            return kNotAsked;
+        u32 inst = 0;
+        const u32 fn = class_converter(s, given, wanted, &inst, false, refers ? bound_by(s, to) : Bound::Value);
+        if (fn != 0) {
+            const QualType gives = conversion_target(s, fn, inst);
+            if (gives == 0 || is_unresolved(s, gives)) return -1;
+            const int quiet = nothrow_in(s, fn, inst);
+            if (quiet == 0 || refers || (canonical(s, gives) & ~kQualMask) == cls) return quiet;
+            // (Then copied or moved from what that refers to.)
+            const QualType copied[2] = {cls, gives};
+            Value one = {};
+            ++s->taken_depth;
+            const bool told = trait_value(s, Trait::IsNothrowConstructible, copied, 2, &one, &why);
+            --s->taken_depth;
+            return !told ? -1 : one.bits == 0 ? 0 : quiet;
+        }
+    }
+    OverloadResult by = constructors_for(s, cls, &value, 1, true, false, true);
+    // (No conversion function gives what the reference is bound to, though one may give an object to copy: a constructor makes it.)
+    if (refers && (by.converter != 0 || by.kind != Overload::Chosen)) by = constructors_by_standard(s, cls, value);
+    if (by.kind != Overload::Chosen || by.implicit != kImplicitNone || by.decl == 0 || by.converter != 0) return kNotAsked;
+    ++s->taken_depth;
+    int quiet = made_without_throwing(s, cls, by.decl, by.inst);
+    if (quiet == 1) quiet = all_taken_without_throwing(s, by.decl, by.inst, &given, 1);
+    --s->taken_depth;
+    if (quiet == 1 && default_arguments_throw(s, by.decl, by.inst, 1) == 1) quiet = 0;
+    return quiet;
+}
+
 static int taken_without_throwing(Sema* s, QualType param, QualType source) {
     if (is_unresolved(s, canonical(s, param))) return -1;
     QualType taken = canonical(s, param);
@@ -4798,23 +4846,12 @@ static int taken_without_throwing(Sema* s, QualType param, QualType source) {
     Value made = {};
     Why why = Why::None;
     if (s->taken_depth >= 8) return -1;
-    if (type_of(s, taken).kind == TypeKind::Record && type_of(s, from).kind != TypeKind::Record && type_of(s, from).kind != TypeKind::Closure) {
-        // (That is copy-initialization: an explicit constructor takes no part in it, though it would take the value better.)
-        const Expr value = expr_of_declared(s, source, false);
-        const OverloadResult implicit = value.type != 0 ? constructors_for(s, taken, &value, 1, true, false, true) : OverloadResult{};
-        const bool chosen = implicit.kind == Overload::Chosen && implicit.implicit == kImplicitNone && implicit.decl != 0;
-        const OverloadResult any = chosen ? constructors_for(s, taken, &value, 1, false, false, true) : OverloadResult{};
+    // (That is copy-initialization: an explicit constructor takes no part in it, though it would take the value better.)
+    const int copied = copied_without_throwing(s, expr_of_declared(s, source, false), param);
+    if (copied != kNotAsked) {
         u32 facts = 0;
         const Type of = type_of(s, taken);
-        if (chosen && (any.kind != Overload::Chosen || any.decl != implicit.decl || any.inst != implicit.inst) &&
-            class_facts(s, of.a, of.d, &facts, &why, 0)) {
-            if (throws_when_ended(s, facts)) return 0;
-            ++s->taken_depth;
-            int no_throw = made_without_throwing(s, taken, implicit.decl, implicit.inst);
-            if (no_throw == 1) no_throw = all_taken_without_throwing(s, implicit.decl, implicit.inst, &source, 1);
-            --s->taken_depth;
-            return no_throw;
-        }
+        return copied == 1 && class_facts(s, of.a, of.d, &facts, &why, 0) && throws_when_ended(s, facts) ? 0 : copied;
     }
     ++s->taken_depth;
     const bool told = trait_value(s, Trait::IsNothrowConstructible, types, 2, &made, &why);
@@ -6811,11 +6848,22 @@ int assigning_throws(Sema* s, const Expr& to, const Expr& from) {
     return trait_value(s, Trait::IsAssignable, types, 2, &possible, &why) && possible.bits != 0 ? 1 : -1;
 }
 
+int copying_by_another_throws(Sema* s, QualType to, QualType from) {
+    Answer quiet = Answer::Unknown;
+    if (!converts_by_another(s, to, from, &quiet)) return 2;
+    return quiet == Answer::Unknown ? -1 : quiet == Answer::Yes ? 0 : 1;
+}
+
 int making_throws(Sema* s, const Expr& from, QualType to) {
     if (from.type == 0 || is_unresolved(s, from.type) || is_unresolved(s, to) || from.is_list) return -1;
     // (A literal 0 is a null pointer too, which its type does not say.)
     Type made = canonical_type(s, to);
     if (made.kind == TypeKind::LValueRef || made.kind == TypeKind::RValueRef) made = canonical_type(s, made.a);
+    if (const int copied = copied_without_throwing(s, from, to); copied != kNotAsked) return copied < 0 ? -1 : 1 - copied;
+    if (const Type tc = canonical_type(s, to); tc.kind == TypeKind::Record && from.category != kPrvalue) {
+        const int other = copying_by_another_throws(s, canonical(s, to), type_reference(s, canonical(s, from.type), from.category != kLvalue));
+        if (other != 2) return other;
+    }
     if (from.is_null && made.kind == TypeKind::Record) {
         const OverloadResult by = resolve_constructor(s, type_record(s, made.a, made.d), &from, 1, true, false);
         if (by.kind == Overload::Chosen && by.decl != 0) return function_never_throws(s, by.decl, by.inst) ? 0 : 1;
@@ -7774,6 +7822,8 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             const Type tc = type_of(s, to);
             if (one.bits == 0 || (tc.kind == TypeKind::Builtin && tc.builtin == Builtin::Void)) {
                 result = answer(one.bits != 0);
+            } else if (const int copied = copied_without_throwing(s, expr_of_declared(s, types[0], false), to); copied != kNotAsked) {
+                result = copied < 0 ? Answer::Unknown : answer(copied == 1);
             } else if (tc.kind == TypeKind::Record && converts_by_another(s, to, types[0], &result)) {
                 break;
             } else if (trait_value(s, Trait::IsNothrowConstructible, made, 2, &one, why)) {

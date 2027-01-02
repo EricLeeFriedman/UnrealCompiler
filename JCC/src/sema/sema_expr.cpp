@@ -32755,7 +32755,11 @@ static int cast_throws(Typer* t, const Node& n, const Expr& typed, u32 operand, 
                                  ? value_conversion(s, object, to_reference ? type_reference(s, typed.type, typed.category == kXvalue) : typed.type,
                                                     true, &fn, &inst, &holder)
                                  : -1;
-            if (told != 1) fn = told == 0 && to_reference ? 0 : class_conversion_to(s, from.type, typed.type, &inst, true);
+            if (told != 1 && !(told == 0 && to_reference)) {
+                fn = to_reference && to.kind == TypeKind::Record
+                         ? class_converter(s, object, canonical(s, typed.type), &inst, true, bound_to(s, typed.type, typed.category != kLvalue))
+                         : class_conversion_to(s, from.type, typed.type, &inst, true);
+            }
             if (fn == 0 && !to_reference) fn = class_scalar_function(s, from.type, true, &inst);
             const bool none = fn == 0 && may_reinterpret &&
                               (to.kind != TypeKind::Record || class_constructible_from(s, canonical(s, typed.type) & ~kQualMask, from) == 0 ||
@@ -32780,6 +32784,9 @@ static int cast_throws(Typer* t, const Node& n, const Expr& typed, u32 operand, 
     child(operand);
     return result;
 }
+
+// Whether the class is an aggregate, and not one that takes its bases' constructors, which class_is_aggregate counts too.
+static bool truly_aggregate(Sema* s, QualType type) { return class_is_aggregate(s, type) && !class_not_aggregate(s, canonical(s, type) & ~kQualMask); }
 
 static int expression_throws(Typer* t, u32 node, u32 depth) {
     Sema* s = t->s;
@@ -33120,7 +33127,7 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 bool braces = first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0 &&
                               n.kind == NodeKind::Construct;
                 if (braces) {
-                    bool lists = first != 0 && class_is_aggregate(s, typed.type);
+                    bool lists = first != 0 && truly_aggregate(s, typed.type);
                     for (u32 a = p->nodes.data[first].first; a != 0 && !lists; a = p->nodes.data[a].next)
                         lists = p->nodes.data[a].kind == NodeKind::InitList || p->nodes.data[a].kind == NodeKind::Designator;
                     if (lists) {
@@ -33165,7 +33172,7 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 // ("T{t}" of an object of the class itself: as "T(t)", [dcl.init.list]/3.2 and 3.7,
                 // an aggregate's included.)
                 bool same_class = count == 2 && given[0].type != 0 && !is_unresolved(s, given[0].type) && (canonical(s, given[0].type) & ~kQualMask) == types[0];
-                if (braces && count > 1 && !(same_class && class_is_aggregate(s, typed.type))) {
+                if (braces && count > 1 && !(same_class && truly_aggregate(s, typed.type))) {
                     OverloadResult listed = resolve_constructor(s, types[0], given, count - 1, false, true);
                     OverloadResult plain = resolve_constructor(s, types[0], given, count - 1, false, false);
                     // (Of an object of the class itself: only where a constructor from a std::initializer_list takes it.)
@@ -33559,7 +33566,8 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                         QualType made_types[2] = {canonical(s, param) & ~kQualMask,
                                                   type_reference(s, bare.kind == TypeKind::LValueRef || bare.kind == TypeKind::RValueRef ? bare.a : given.type,
                                                                  given.category == kXvalue)};
-                        int r = constructing_throws(s, made_types, 2);
+                        int r = copying_by_another_throws(s, made_types[0], made_types[1]);
+                        if (r == 2) r = constructing_throws(s, made_types, 2);
                         if (r < 0 && trivial) r = 0;
                         if (r < 0) {
                             OverloadResult made = resolve_constructor(s, made_types[0], &given, 1, true, false);
@@ -33813,7 +33821,7 @@ static int nothing_throws(Typer* t, QualType to, u32 nested) {
     const QualType made = canonical(s, to) & ~kQualMask;
     // (The elements of an array clang does not count.)
     if (tc.kind != TypeKind::Record) return tc.kind == TypeKind::Closure && !lambda_captures_nothing(s, tc.a) ? -1 : 0;
-    if (nested > 16 || std_list_element(s, made) != 0 || !class_is_aggregate(s, made)) return constructing_throws(s, &made, 1);
+    if (nested > 16 || std_list_element(s, made) != 0 || !truly_aggregate(s, made)) return constructing_throws(s, &made, 1);
     ListItems none = {};
     none.t = t;
     parts_throw(&none, made, nested + 1);
@@ -33855,7 +33863,7 @@ static void part_throws(ListItems* items, QualType to, u32 nested, bool base = f
         within = p->nodes.data[node].kind != NodeKind::String;
     } else {
         const Expr given = type_expr(t, node, 0);
-        const bool aggregate = kind == TypeKind::Record && given.type != 0 && !is_unresolved(s, given.type) && class_is_aggregate(s, to);
+        const bool aggregate = kind == TypeKind::Record && given.type != 0 && !is_unresolved(s, given.type) && truly_aggregate(s, to);
         const int converts = aggregate ? expr_converts(s, given, to) : 1;
         within = converts == 0;
         if (converts < 0) note_throws(items, -1);
@@ -33934,15 +33942,23 @@ static int chosen_throws(ListItems* items, QualType self, const OverloadResult& 
         note_throws(items, constructing_throws(s, from_itself, 2));
         return items->result;
     }
+    if (chosen.kind == Overload::Chosen && (chosen.implicit == kImplicitCopy || chosen.implicit == kImplicitMove) && items->count == 1 &&
+        items->pack[0] == 0) {
+        // ("T{d}" of an object d of a class derived from T.)
+        note_throws(items, one_throws(t, self, items->nodes[0], type_expr(t, items->nodes[0], 0), true));
+        return items->result;
+    }
     if (chosen.kind != Overload::Chosen || chosen.decl == 0) return -1;
     note_throws(items, function_throws(s, chosen.decl, chosen.inst, 0));
     // (Then what makes the constructor's parameters from the elements, one for each, or the elements of its std::initializer_list.)
     const QualType type_of_it = expr_decl_type(s, chosen.decl, chosen.inst);
     const Type ft = type_of_it != 0 && !is_unresolved(s, type_of_it) ? canonical_type(s, type_of_it) : Type{};
-    if (ft.kind != TypeKind::Function || chosen.list_inner || (chosen.list_element == 0 && ft.c < items->count)) return -1;
+    const bool variadic = (ft.flags & kTypeVariadic) != 0;
+    if (ft.kind != TypeKind::Function || chosen.list_inner || (chosen.list_element == 0 && ft.c < items->count && !variadic)) return -1;
     note_throws(items, default_arguments_throw(s, chosen.decl, chosen.inst, chosen.list_element != 0 ? 1 : items->count));
     while (items->at < items->count && items->result == 0) {
-        const QualType to = chosen.list_element != 0 ? chosen.list_element : s->type_lists.data[ft.b + items->at];
+        const bool by_ellipsis = chosen.list_element == 0 && items->at >= ft.c;
+        QualType to = chosen.list_element != 0 ? chosen.list_element : by_ellipsis ? 0 : s->type_lists.data[ft.b + items->at];
         // (And the ending of the parameter, or of the object made for a reference.)
         const u32 node = items->nodes[items->at];
         Expr given = {};
@@ -33953,6 +33969,11 @@ static int chosen_throws(ListItems* items, QualType self, const OverloadResult& 
             const u32 before = pack != nullptr ? body_pack_begin(t, *pack, items->elements[items->at]) : 0;
             given = type_expr(t, node, 0);
             if (pack != nullptr) body_pack_end(t, *pack, before);
+        }
+        // (For a "...": an object of a class is copied, and nothing is made for anything else.)
+        if (by_ellipsis) {
+            if (given.is_list || given.type == 0 || is_unresolved(s, given.type)) return -1;
+            to = decayed(s, given);
         }
         part_throws(items, to, 0);
         if (chosen.list_element == 0) note_throws(items, parameter_ending_throws(s, to, given));
@@ -34012,12 +34033,12 @@ static int list_throws(Typer* t, QualType type, u32 list, u32 depth) {
         // (An aggregate of an object of a class derived from it too, [dcl.init.list]/3.2.)
         const bool copied = !listed && given.type != 0 &&
                             ((canonical(s, given.type) & ~kQualMask) == self ||
-                             (gc.kind == TypeKind::Record && class_is_aggregate(s, self) && class_reaches_base(s, gc.a, gc.d, c.a, c.d, false, 0)));
+                             (gc.kind == TypeKind::Record && truly_aggregate(s, self) && class_reaches_base(s, gc.a, gc.d, c.a, c.d, false, 0)));
         const int throws = copied ? one_throws(t, type, items.nodes[0], given) : 0;
         if (pack != nullptr) body_pack_end(t, *pack, before);
         if (copied) return throws;
     }
-    if (class_is_aggregate(s, self)) {
+    if (truly_aggregate(s, self)) {
         parts_throw(&items, self, 0);
         return items.at != items.count && items.result == 0 ? -1 : items.result;
     }

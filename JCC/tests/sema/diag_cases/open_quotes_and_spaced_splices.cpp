@@ -8,6 +8,9 @@ don't
 skipped words \ 
 here
 #error can't
+#pragma mark Mike's
+#pragma region don't
+#pragma endregion
 #endif
 const char* raw = R"(a \ 
 )";

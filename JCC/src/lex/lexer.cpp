@@ -448,7 +448,8 @@ static const char* past_conflict_marker(const char* p, const char* begin, const 
 
 // ---- the lexer ----------------------------------------------------------------------------
 
-// A quote at `quote` that nothing closes: told, save in the words of "#error" and "#warning", which are not read as tokens.
+// A quote at `quote` that nothing closes: told, save in the words of "#error", "#warning", "#pragma mark" and "#pragma region",
+// which are not read as tokens.
 static void note_open_quote(CommentWarnings* comments, const char* begin, const char* quote) {
     const char* line = quote;
     while (line != begin && line[-1] != '\n') --line;
@@ -457,6 +458,11 @@ static void note_open_quote(CommentWarnings* comments, const char* begin, const 
         ++line;
         while (*line == ' ' || *line == '\t') ++line;
         if (strncmp(line, "error", 5) == 0 || strncmp(line, "warning", 7) == 0) return;
+        if (strncmp(line, "pragma", 6) == 0) {
+            line += 6;
+            while (*line == ' ' || *line == '\t') ++line;
+            if (strncmp(line, "mark", 4) == 0 || strncmp(line, "region", 6) == 0 || strncmp(line, "endregion", 9) == 0) return;
+        }
     }
     note_comment(comments, static_cast<u32>(quote - begin) | kCommentNoQuote);
 }

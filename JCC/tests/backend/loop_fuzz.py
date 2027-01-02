@@ -22,19 +22,19 @@ SIZES = {**WHOLE, "f32": 4, "f64": 8}
 START = """typedef signed char i8; typedef unsigned char u8; typedef short i16; typedef unsigned short u16; typedef int i32;
 typedef unsigned u32; typedef long long i64; typedef unsigned long long u64; typedef float f32; typedef double f64;
 extern "C" int printf(const char*, ...);
-alignas(16) static u8 mem[1024]; alignas(16) static f32 mem32[256]; alignas(16) static f64 mem64[128];
+alignas(16) static u8 mem[6144]; alignas(16) static f32 mem32[1536]; alignas(16) static f64 mem64[768];
 static u64 seed = 1, hash;
 static u32 next() { seed = seed * 6364136223846793005ull + 1442695040888963407ull; return (u32)(seed >> 33); }
 static void fill() {
-    for (int i = 0; i < 1024; i++) mem[i] = (u8)(next() >> 3);
-    for (int i = 0; i < 256; i++) mem32[i] = (f32)((i32)(next() % 2001) - 1000) / 8;
-    for (int i = 0; i < 128; i++) mem64[i] = (f64)((i32)(next() % 20001) - 10000) / 16;
+    for (int i = 0; i < 6144; i++) mem[i] = (u8)(next() >> 3);
+    for (int i = 0; i < 1536; i++) mem32[i] = (f32)((i32)(next() % 2001) - 1000) / 8;
+    for (int i = 0; i < 768; i++) mem64[i] = (f64)((i32)(next() % 20001) - 10000) / 16;
 }
 static void mix(u64 v) { hash = (hash ^ v) * 1099511628211ull; }
 static void look() {
-    for (int i = 0; i < 1024; i++) mix(mem[i]);
-    for (int i = 0; i < 256; i++) { u32 b; __builtin_memcpy(&b, mem32 + i, 4); mix(mem32[i] != mem32[i] ? 1 : b); }
-    for (int i = 0; i < 128; i++) { u64 b; __builtin_memcpy(&b, mem64 + i, 8); mix(mem64[i] != mem64[i] ? 1 : b); }
+    for (int i = 0; i < 6144; i++) mix(mem[i]);
+    for (int i = 0; i < 1536; i++) { u32 b; __builtin_memcpy(&b, mem32 + i, 4); mix(mem32[i] != mem32[i] ? 1 : b); }
+    for (int i = 0; i < 768; i++) { u64 b; __builtin_memcpy(&b, mem64 + i, 8); mix(mem64[i] != mem64[i] ? 1 : b); }
 }
 """
 
@@ -78,8 +78,14 @@ class Program:
             return f"({type})({self.value(type, deep - 1)} {r.choice(['<<', '>>'])} {r.randrange(SIZES[type] * 8)})"
         return f"({type})({self.value(type, deep - 1)} {r.choice(['+', '-', '*', '&', '|', '^', '+', '-'])} {self.value(type, deep - 1)})"
 
-    def element(self, k):
+    def element(self, k, stored=False):
         near = self.near[k] if self.r.random() < 0.8 else self.r.randrange(0, 3)
+        if apart := self.apart.get(k):
+            if stored or self.r.random() < 0.3:
+                return f"p{k}[{near}]" if self.steps else f"p{k}[i + {near}]"
+            if apart == "one":
+                return f"q{k}[{near}]"
+            return f"q{k}[{near}]" if self.steps else f"q{k}[(i64)i * {apart} + {near}]"
         if self.steps:
             return f"p{k}[{near}]" if near else f"*p{k}"
         return f"p{k}[i + {near}]" if near else f"p{k}[i]"
@@ -91,6 +97,8 @@ class Program:
         self.arrays = [r.choice(family) for _ in range(r.randrange(1, 5))]
         if floats and r.random() < 0.3:
             self.arrays.append(r.choice(["i32", "u32"]))
+        # Loads of these go elsewhere by other steps than one element: a column, a field of structs, backwards; or stay where they are.
+        self.apart = {k: r.choice(["one", 2, 3, 4, 7, -1, -2]) for k, _ in enumerate(self.arrays) if r.random() < 0.3}
         self.near = [r.choice([0, 0, 0, 0, 1, 2, 5]) for _ in self.arrays]
         self.steps = r.random() < 0.25
         counter = r.choice(["i32", "i32", "u32", "u64", "i64"])
@@ -100,7 +108,7 @@ class Program:
         lines = []
         for _ in range(r.choice([0, 1, 1, 1, 2, 2, 3])):
             k = r.randrange(len(self.arrays))
-            lines.append(f"{self.element(k)} = {self.value(self.arrays[k], r.randrange(3))};")
+            lines.append(f"{self.element(k, True)} = {self.value(self.arrays[k], r.randrange(3))};")
         if not lines or r.random() < 0.3:
             for _ in range(r.choice([1, 1, 2])):
                 type = r.choice(["i32", "u32", "i64", "u64", "u16", "u8"])
@@ -115,19 +123,22 @@ class Program:
         if last:  # (what the last round had is wanted after the loop)
             sums.append((last, "last"))
             lines.insert(r.randrange(len(lines) + 1), f"last = {self.value(last, r.randrange(2))};")
-        params = ", ".join(f"{t}* p{k}" for k, t in enumerate(self.arrays))
+        params = ", ".join([f"{t}* p{k}" for k, t in enumerate(self.arrays)] + [f"{self.arrays[k]}* q{k}" for k in self.apart])
         text = f"__declspec(noinline) static u64 f{n}({params}, {counter} n, {counter} s, i32 k) {{\n"
         for type, name in sums:
             text += f"    {type} {name} = ({type}){r.choice(['0', '-1', '5', 'k']) if name != 'last' else '0'};\n"
         body = once = " ".join(lines)
+        below = r.choice(["<", "<", "<="])
+        by = r.choice(["i++", "i++", "i++", "i++", "i += 2", "i += 4", "i += 8", "i += 3"])
         if self.steps:
             body += " " + " ".join(f"p{k}++;" for k in range(len(self.arrays)))
-            head = r.choice([f"{self.arrays[0]}* e = p0 + n; while (p0 != e)", "for (; n; n--)", f"for ({counter} i = 0; i < n; i++)"])
+            body += "".join(f" q{k} += {apart};" for k, apart in self.apart.items() if apart != "one")
+            head = r.choice([f"{self.arrays[0]}* e = p0 + n; while (p0 != e)", "for (; n; n--)", f"for ({counter} i = {first}; i {below} n; {by})"])
         else:
-            test = r.choice(["<", "<", "!="]) if first == "0" else "<"
-            head = f"for ({counter} i = {first}; i {test} n; i++)"
+            test = r.choice(["<", "<", "!="]) if first == "0" and by == "i++" else below
+            head = f"for ({counter} i = {first}; i {test} n; {by})"
             if r.random() < 0.15:  # (which goes around once whatever the limit is)
-                head, body = f"{counter} i = {first}; do", f"{body} i++; }} while (i < n); {{"
+                head, body = f"{counter} i = {first}; do", f"{body} {by}; }} while (i {below} n); {{"
         if r.random() < 0.15:
             text += f"    if (n > 0) {{ {counter} m = 0; {once.replace('[i', '[m').replace(')i', ')m')} }}\n" if not self.steps else ""
         text += f"    {head} {{ {body} }}\n"
@@ -144,6 +155,12 @@ class Program:
                 else:
                     at = r.choice([base, base, base + r.randrange(-20, 60), r.randrange(0, 400)])
                     places.append(f"({t}*)(mem + {max(at, 0) // size * size})")
+            for k, apart in self.apart.items():  # (in the middle, as a rule: 70 rounds of 8 bytes, 7 apart, do not fit)
+                size = SIZES[self.arrays[k]]
+                at = r.choice([0, 1, 2, 8, 30, 100]) * (size if self.arrays[k][0] == "f" else 1)
+                down = -apart * 72 * size if apart != "one" and apart < 0 else 0
+                where = "mem" if self.arrays[k][0] != "f" else f"mem{size * 8}"
+                places.append(f"({self.arrays[k]}*)((u8*){where} + {(at + down) // size * size})")
             most = r.choice([20, 40, 70])
             calls += f"    for (int n = 0; n < {most}; n++) {{ fill(); mix(f{n}({', '.join(places)}, ({counter})n, ({counter}){r.choice([0, 1, 2, 9])}, {r.choice([0, 1, 3, -7, 1000])})); look(); }}\n"
         return text, calls + f'    printf("{n} %llx\\n", hash);\n'

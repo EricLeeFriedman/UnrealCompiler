@@ -1,0 +1,20 @@
+// Conversion functions, virtual ones too, to references of arrays and functions, and the pointers made from them.
+int arr[3] = {4, 5, 6}; int fi(int x) { return x; }
+struct A { using F = int (&)(int); using R = int (&)[3]; operator F() { return fi; } operator R() { return arr; } };
+int c_1() { A a; int (*p)(int) = a; return p(3); }
+int c_2() { A a; int* p = a; int (&q)[3] = a; return p[1] + q[2]; }
+struct S { using F = int (&)(int); using R = int (&)[3]; virtual operator F() { return fi; } virtual operator R() { return arr; } };
+int c_3() { S a; int (*p)(int) = a; int* q = a; return p(3) + q[2]; }
+struct T1 { using R = const int (&)[3]; operator R() const { return arr; } operator bool() const { return true; } };
+int c_4() { const T1 a; const int* q = a; return q[2] + (a ? 10 : 0); }
+struct T2 : A { int z; }; int f4(int* p) { return p[1]; } int f5(const int* p) { return p[2]; }
+int c_5() { T2 a; return f4(a) * 10 + f5(a); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    return static_cast<int>(h & 0x7fffffff);
+}

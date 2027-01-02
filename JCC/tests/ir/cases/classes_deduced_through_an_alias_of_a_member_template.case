@@ -1,0 +1,23 @@
+// An alias of a member template of a class: deduced by the constructors and guides of that member.
+template <class T, class U> struct Same { static constexpr bool v = false; }; template <class T> struct Same<T, T> { static constexpr bool v = true; };
+template <class T> struct A { template <class L, class R> struct B { B(const L&, const R&) {} }; template <class L, class R> B(const L&, const R&) -> B<L, R>; };
+template <class L, class R> using C = A<int>::B<L, R>;
+template <class L> using D = A<int>::B<L, char>;
+template <class L, class R> using E = typename A<L>::template B<L, R>;
+template <class T> struct P { T t; P(T x) : t(x) {} }; template <class T> using Q = P<T>; template <class T> using Q2 = P<T*>;
+int c_1() { C x{0, 1.5}; return sizeof(x) + Same<decltype(x), A<int>::B<int, double>>::v; }
+int c_2() { D x{0, 'a'}; return sizeof(x) + Same<decltype(x), A<int>::B<int, char>>::v; }
+int c_3() { A<int>::B x(0, 1.5); return sizeof(x); }
+int c_4() { Q x(3); return sizeof(x); }
+int c_5() { int i = 0; Q2 x(&i); return sizeof(x); }
+int c_6() { C x(0, 'c'); return sizeof(x); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    return static_cast<int>(h & 0x7fffffff);
+}

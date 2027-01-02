@@ -1,0 +1,35 @@
+// {{1, 2}, {3, 4}} for a std::initializer_list whose elements are arrays.
+namespace std { template <class T> class initializer_list { const T* b = nullptr; decltype(sizeof 0) n = 0; public: const T* begin() const { return b; } decltype(sizeof 0) size() const { return n; } const T* end() const { return b + n; } }; }
+struct V { int n; V(std::initializer_list<int[2]> l) : n(int(l.size()) + (*l.begin())[1]) {} };
+int c_1() { V v{{1, 2}}; return v.n; }
+int c_2() { V v{{1, 2}, {3, 4}}; return v.n; }
+int c_3() { V v = {{1, 2}, {3, 4}}; return v.n; }
+int c_4() { V v({{1, 2}, {3, 4}}); return v.n; }
+int f(V); int c_5() { return f({{1, 2}, {3, 4}}); }
+int f(V v) { return v.n; }
+struct W { int n; W(std::initializer_list<int[2]> l, int k = 3) : n(int(l.size()) + k) {} W(int, int) : n(7) {} };
+int c_6() { W v{{1, 2}, {3, 4}}; return v.n; }
+int c_7() { W v{1, 2}; return v.n; }
+int g(std::initializer_list<int[2]>) { return 1; } int g(std::initializer_list<int[3]>) { return 2; }
+int c_8() { return g({{1, 2, 3}, {4}}); }
+int h(std::initializer_list<int[2]>) { return 1; } int h(int) { return 2; }
+int c_9() { return h({{1, 2}}) * 10 + h({1}); }
+template <class T, int N> int k(std::initializer_list<T[N]> l) { return N + int(l.size()) * 10; }
+template <class T> int k2(std::initializer_list<T[2]> l) { return int(l.size()) * 10 + sizeof(T); }
+int c_10() { return k({{1, 2}, {3, 4}, {5, 6}}); }
+int c_12() { int s = 0; for (auto& r : std::initializer_list<int[3]>{{1, 2, 3}, {4}}) s = s * 10 + r[0] + r[2]; return s; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    return static_cast<int>(h & 0x7fffffff);
+}

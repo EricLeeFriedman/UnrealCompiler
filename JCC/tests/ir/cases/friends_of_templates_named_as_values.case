@@ -1,0 +1,34 @@
+// Functions that friends declare in class templates and that are declared again outside, named as values and given to templates.
+template <class T> struct L1 { friend T f1(T*); friend int f2(T, int); friend T f3(T); int v; };
+L1<int> a; L1<long> b;
+int f1(int*); int f2(int, int); int f2(int); int f3(int); long f3(long);
+template <class F> int pass(F f) { return sizeof(f); }
+template <class T> struct Own { friend void swap2(Own& a, Own& b) { int t = a.v; a.v = b.v; b.v = t; } int v; };
+int f1(int* p) { return *p + 1; } int f2(int a, int b) { return a - b; } int f2(int a) { return -a; } int f3(int x) { return x; } long f3(long x) { return x * 2; }
+int c_1() { int x = 4; auto f = f1; int (*g)(int*) = f1; return f(&x) * 10 + g(&x) + (*f1)(&x) * 100; }
+int c_2() { int (*g)(int, int) = f2; int (*h)(int) = &f2; return g(9, 2) * 10 + h(3); }
+int c_3() { long (*g)(long) = f3; return int(g(4)) + f3(1) * 100; }
+int c_4() { Own<int> p{1}, q{2}; swap2(p, q); return p.v * 10 + q.v; }
+int c_5() { return pass(f1) + pass(&f1); }
+int c_6() { return f1 ? 3 : 4; }
+int c_7() { int (&r)(int*) = f1; int x = 8; return r(&x); }
+template <int (*F)(int*)> int by(int x) { return F(&x); }
+int c_8() { return by<f1>(5) + by<&f1>(6) * 10; }
+struct Q { int i; friend int operator-(Q a, Q b) { return a.i - b.i; } friend int nm(Q); }; int nm(Q q) { return q.i; }
+int c_9() { auto* g = &nm; return g(Q{6}) * 10 + (Q{5} - Q{3}); }
+template <class T> struct Two { friend int t2(Two<T>*, T); }; template struct Two<int>; int t2(Two<int>*, int x) { return x; }
+int c_10() { auto* g = t2; return g(nullptr, 5); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -1,0 +1,42 @@
+// Conversion function templates to references of classes, functions and arrays, with written specializations.
+struct F { template <class T> operator const T&(); };
+
+template <class T> struct X { int v; };
+struct Y { int a; template <class T> operator X<T>() && { return {1}; } template <class T> operator X<T> const&() const& { static X<T> x{2}; return x; } };
+int use(X<void> x) { return x.v; }
+template <class T> F::operator const T&() { static T t{}; return t; }
+int c_1() { return use(Y{}); }
+int c_2() { Y y{}; return use(y); }
+int c_3() { const Y y{}; return use(y); }
+int c_4() { Y y{}; X<int> x = y; X<int> z = Y{}; const X<char>& r = y; X<char>&& q = Y{}; return x.v * 1000 + z.v * 100 + r.v * 10 + q.v; }
+int fi(int x) { return x; } float ff(float x) { return x; } int arr[3] = {4, 5, 6};
+struct Z { template <class T> using Fn = T (&)(T); template <class T> using Ar = T (&)[]; template <class T> operator Fn<T>(); template <class T> operator Ar<T>(); };
+template <> Z::operator Fn<int>() { return fi; } template <> Z::operator Ar<int>() { return (int (&)[])arr; }
+int c_5() { Z z; int (*p)(int) = z; return p(7); }
+int c_6() { Z z; int* p = z; return p[1]; }
+int c_7() { Z z; int (&p)(int) = z; return p(8); }
+int c_8() { Z z; int (&p)[] = z; return p[2]; }
+int take(int* p) { return p[0]; } int take2(int (*p)(int)) { return p(3); }
+int c_9() { Z z; return take(z) * 10 + take2(z); }
+struct N { template <class T, int K> using A = T (&)[K]; template <class T, int K> operator A<T, K>() { static T a[K]{T(K), T(9)}; return a; } };
+int c_10() { N n; int (&r)[2] = n; const char (&c)[3] = n; return r[0] * 10 + c[1]; }
+struct G { int v = 5; template <class T> operator T&(); template <class T> operator const T&() const; };
+template <class T> G::operator T&() { return *(T*)&v; } template <class T> G::operator const T&() const { static const T t = T(3); return t; }
+int c_11() { G g; const G c; int i = g; int j = c; return i * 10 + j; }
+int c_12() { G g; int& i = g; const int& j = g; i = 7; return g.v * 10 + j; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    return static_cast<int>(h & 0x7fffffff);
+}

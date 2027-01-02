@@ -22509,7 +22509,7 @@ bool overloads_arg(Sema* s, u32 node, Env env, bool one_read, TArg* out) {
     for (u32 h = 0; h < head_count; ++h) {
         const u32 scope = p->decls.data[heads[h]].scope;
         for (u32 x = heads[h]; x != 0 && others == 0; x = p->decls.data[x].prev_named) {
-            if (x == decl || x == first || p->decls.data[x].scope != scope) continue;
+            if (x == decl || x == first || p->decls.data[x].scope != scope || (p->decls.data[x].flags & kDeclFriend)) continue;
             // (The one function read, declared again, is no other: "F<&open>" of an "auto" parameter has no type to choose by.)
             if (one_read && (p->decls.data[x].kind == DeclKind::UsingDecl || declared_again(s, first, x))) continue;
             others = x;
@@ -22994,7 +22994,7 @@ bool function_address_to(Sema* s, u32 node, Env env, QualType target, TArg* out,
         if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Function) return false;
         for (u32 x = latest_seen(p, d.scope, d.name, name_place(n)), steps = 0; x != 0; x = p->decls.data[x].prev_named) {
             const Decl& other = p->decls.data[x];
-            if (x == decl || other.scope != d.scope) continue;
+            if (x == decl || other.scope != d.scope || (other.flags & kDeclFriend)) continue;  // (a friend declaration is not found by its name)
             // (A function template of that name, "template <bool> static const char*
             // MiniParse(...)" beside protobuf's MiniParse: nothing it could be deduced from, so
             // no candidate, [temp.deduct.funcaddr].)
@@ -23883,17 +23883,23 @@ bool constant_pointer_address(Sema* s, const Value& v, QualType to, ConstString*
     return v.object != 0 && sink_variable(s, &sink, v, to, 0) && sink.count == 1;
 }
 
-bool constant_address_given(Sema* s, u32 node, Env env, QualType to, ConstString* out) {
+static bool constant_place_given(Sema* s, u32 node, Env env, QualType to, bool reference, ConstString* out) {
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     cells_make(&own, &s->scratch, 4096);
     own.for_image = true;
     Eval e = {s, env, Why::None, nullptr, 0, &own};
     Value v = {};
-    const bool ok = eval(&e, node, &v, 0) && v.object != 0 && !is_record_value(s, v) && all_deleted(&e, v) && constant_pointer_address(s, v, to, out);
+    const bool known = reference ? variable_address(&e, node, &v) || opaque_place_address(&e, node, false, &v, 0) || scalar_address(&e, node, &v, 0)
+                                 : eval(&e, node, &v, 0);
+    const bool ok = known && v.object != 0 && !is_record_value(s, v) && all_deleted(&e, v) && constant_pointer_address(s, v, to, out);
     temp_end(temp);
     return ok;
 }
+
+bool constant_address_given(Sema* s, u32 node, Env env, QualType to, ConstString* out) { return constant_place_given(s, node, env, to, false, out); }
+
+bool constant_reference_given(Sema* s, u32 node, Env env, QualType to, ConstString* out) { return constant_place_given(s, node, env, to, true, out); }
 
 bool constant_object_bytes(Sema* s, const Value& object, u8* out, u64 size) {
     u32 count = 0;

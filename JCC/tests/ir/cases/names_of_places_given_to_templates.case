@@ -1,0 +1,25 @@
+// The names of functions whose template arguments are places in objects: of bases that are template instances, static members, calls and casts.
+struct S { int m; static int s; int n; } s; int S::s;
+struct T : S { };
+template <int* p> class X {};
+template <const int S::*> class M {};
+template <const S&> class SP {}; template <const int&> class RI {};
+constexpr int* p = &S::s; constexpr int S::*sp = &T::m; constexpr S& sr = s; constexpr S& sf() { return s; }
+void g(X<&s.s>) {} void f(X<p>) {} void f(M<sp>) {} void f(SP<sr>) {} void g(SP<sf()>) {}
+void h1(X<&s.m>) {} void h2(X<&s.n>) {} void h3(RI<s.n>) {} 
+struct Base { int i; }; template <int N> struct Derived : Derived<N - 1>, Base {}; template <> struct Derived<0> : Base {};
+template <int* P> struct A {}; Derived<4> d; void f(A<&((Derived<0>&)d).i>) {} 
+struct B1 { int a; }; struct B2 { int b; int c[3]; }; struct D2 : B1, B2 { int e; B2 f; }; D2 d2;
+void k1(A<&d2.a>) {} void k2(A<&d2.b>) {} void k3(A<&d2.e>) {} void k4(A<&d2.c[1]>) {} void k5(A<&d2.f.c[2]>) {} void k6(A<&d2.f.b>) {}
+int arr[4]; S sa[3]; void l1(A<&arr[2]>) {} void l2(A<&sa[1].n>) {} void l3(A<arr>) {} void l4(A<&arr[0]>) {}
+template <B2* P> struct AB {};  void m2(AB<&d2.f>) {} 
+template <B2& P> struct AR {};  void n2(AR<d2.f>) {}
+union U { int x; float y; } uu; void o1(A<&uu.x>) {} template <float* P> struct AF {}; void o2(AF<&uu.y>) {}
+template <auto V> struct Au {}; void q1(Au<&d2.b>) {} void q2(Au<&s.n>) {} void q3(Au<&T::n>) {} void q4(Au<&arr[1]>) {}
+template <class T> struct Bt { T v; T w[2]; }; struct Dt : Bt<int> { int z; } dt; struct Du : Dt { int q; } du; Bt<short> bs;
+void r1(A<&dt.v>) {} void r2(A<&dt.w[1]>) {} void r3(A<&du.v>) {} void r4(RI<dt.v>) {} void r5(Au<&du.z>) {} template <short* P> struct Sh {}; void r6(Sh<&bs.v>) {}
+constexpr int& ri(int i) { return arr[i]; } constexpr int* rp(int i) { return arr + i; } constexpr const int& rs() { return s.n; }
+template <int& P> struct IR {}; void s1(IR<ri(2)>) {} void s2(A<&ri(1)>) {} void s3(RI<rs()>) {} void s4(A<rp(3)>) {} void s5(SP<static_cast<const S&>(s)>) {} void s6(IR<(true ? arr[1] : arr[2])>) {}
+template <class T> struct Two : Bt<T>, B1 { }; Two<int> two; void t1(A<&two.a>) {} void t2(A<&two.v>) {} void t3(A<&static_cast<Bt<int>&>(two).w[0]>) {}
+template <auto& R> struct AuR {}; void u1(AuR<ri(0)>) {} void u2(AuR<s>) {} void u3(AuR<d2.f>) {} void u4(AuR<sf()>) {} void u5(AuR<s.s>) {}
+int run() { return 0; }

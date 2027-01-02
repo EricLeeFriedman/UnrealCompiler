@@ -1,0 +1,30 @@
+// A pointer made from an array or a function that a conversion function template refers to.
+int arr[3] = {4, 5, 6}; int fi(int x) { return x; }
+struct A { template <class T> using Ar = T (&)[]; template <class T> operator Ar<T>(); };
+template <> A::operator Ar<int>() { return (int (&)[])arr; }
+int c_1() { A z; int* p = z; return p[1]; }
+int c_2() { A z; int (&p)[] = z; return p[2]; }
+struct B { template <class T> using Ar = T (&)[3]; template <class T> operator Ar<T>(); };
+template <class T> B::operator Ar<T>() { return arr; }
+int c_3() { B z; int* p = z; return p[1]; }
+int c_4() { B z; int (&p)[3] = z; return p[2]; }
+struct C { template <class T> using Fn = T (&)(T); template <class T> operator Fn<T>() { return fi; } };
+int c_5() { C z; int (*p)(int) = z; return p(7); }
+template <class T> using Fn2 = T (&)(T); struct D { template <class T> operator Fn2<T>() { return fi; } };
+int c_6() { D z; int (*p)(int) = z; return p(7); }
+struct F { template <class T> operator T*() { return arr; } }; 
+int c_7() { F z; int* p = z; return p[1]; }
+template <class T> using Arr2 = T (&)[3]; struct G { template <class T> operator Arr2<T>() { return arr; } };
+int c_8() { G z; int* p = z; int (&q)[3] = z; return p[1] * 10 + q[0]; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    return static_cast<int>(h & 0x7fffffff);
+}

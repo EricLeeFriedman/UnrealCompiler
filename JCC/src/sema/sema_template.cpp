@@ -517,6 +517,9 @@ QualType value_param_type(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* 
     return decl_type(s, param, temp);
 }
 
+// Whether the name of a template of this kind with no arguments may stand for the class they are deduced for.
+static bool names_deduced_class(DeclKind kind) { return kind == DeclKind::ClassTemplate || kind == DeclKind::AliasTemplate; }
+
 // The class type of template value parameter `param`, declared as `type`, for an object given
 // to it: that class, or for a class template's name with no arguments ("template <TCharArray
 // S>") the class deduced from the object as a constructor's argument. 0 if neither.
@@ -537,7 +540,7 @@ QualType class_param_type(Sema* s, u32 param, QualType type, const TArg& in, u32
         return canonical(s, in.type) & ~kQualMask;
     }
     u32 named = name_tok < p->tok_ref.count && tok_at(s, name_tok).kind == Tok::Identifier ? p->tok_ref.data[name_tok] : 0;
-    if (named == 0 || p->decls.data[named].kind != DeclKind::ClassTemplate) return 0;
+    if (named == 0 || !names_deduced_class(p->decls.data[named].kind)) return 0;
     bool outside = false;
     u32 owner = owner_inst(s, named, parent, &outside);
     if (outside) return 0;
@@ -682,24 +685,24 @@ static bool add_past_step(Sema* s, Subobject* at, i64 count) {
 }
 
 // Steps `at`, a class, into the base of its that declares `field`: each base on the way is a step.
-static bool add_base_steps(Sema* s, Subobject* at, u32 field, u32 depth) {
+static bool add_base_steps(Sema* s, Subobject* at, u32 field, u32 inst, u32 depth) {
     Why why = Why::None;
     const RecordLayout* layout = sema_type_layout(s, at->type, &why);
     if (layout == nullptr || depth > kMaxPlaceSteps) return false;
-    if (own_field(s, layout, field)) return true;
+    if (layout->inst == inst && own_field(s, layout, field)) return true;
     for (u32 i = 0; i + layout->vbase_count < layout->base_count; ++i) {
         const BasePlace base = s->bases.data[layout->first_base + i];
-        if (base.inst != 0 || at->count == kMaxPlaceSteps) continue;
+        if (at->count == kMaxPlaceSteps) return false;
         Subobject in = *at;
         TArg& step = in.steps[in.count++];
         step = {};
         step.kind = ArgKind::Value;
         step.reserved = kArgPlacePart;
         step.reserved2 = 2;
-        step.value = base.decl;
-        in.type = type_record(s, tag_key(s, base.decl), 0) | qt_quals(at->type);
+        step.value = base.decl | (u64{base.inst} << 32);
+        in.type = type_record(s, tag_key(s, base.decl), base.inst) | qt_quals(at->type);
         in.offset += base.offset;
-        if (add_base_steps(s, &in, field, depth + 1)) {
+        if (add_base_steps(s, &in, field, inst, depth + 1)) {
             *at = in;
             return true;
         }
@@ -732,13 +735,13 @@ static bool step_to_offset(Sema* s, Subobject* at, u64 offset, QualType wanted) 
             const BasePlace base = s->bases.data[layout->first_base + i];
             const QualType type = type_record(s, tag_key(s, base.decl), base.inst);
             if (!sema_size_align(s, type, &size, &align, &why) || offset < base.offset || offset >= base.offset + size) continue;
-            if (base.inst != 0 || at->count != before) return false;
+            if (at->count != before) return false;
             TArg& step = at->steps[at->count++];
             step = {};
             step.kind = ArgKind::Value;
             step.reserved = kArgPlacePart;
             step.reserved2 = 2;
-            step.value = base.decl;
+            step.value = base.decl | (u64{base.inst} << 32);
             at->type = type | qt_quals(from.type);
             at->offset = from.offset + base.offset;
             inside = offset - base.offset;
@@ -771,18 +774,9 @@ static bool step_to_offset(Sema* s, Subobject* at, u64 offset, QualType wanted) 
     return false;
 }
 
-// What the pointer `node`, a constant, points to, `index` elements on: a variable, or an element or a member of one. *type: the pointer's type, where
-// it is known (else 0).
-static bool pointed_place(Sema* s, u32 node, Env env, i64 index, Subobject* at, QualType* type) {
-    bool invalid = false;
-    if (*type == 0) *type = unevaluated_type(s, node, env, &invalid);
-    if (*type != 0 && !invalid && !is_unresolved(s, *type) && canonical_type(s, *type).kind == TypeKind::Array)
-        *type = type_pointer(s, canonical(s, canonical_type(s, *type).a) | qt_quals(canonical(s, *type)));  // (an array: its first element)
-    if (*type == 0 || invalid || is_unresolved(s, *type) || canonical_type(s, *type).kind != TypeKind::Pointer) return false;
-    const QualType pointee = canonical(s, canonical_type(s, *type).a) & ~kQualMask;
-    ConstString place = {};
-    if (canonical_type(s, pointee).kind == TypeKind::Function || !constant_address_given(s, node, env, *type, &place) || place.variable == 0)
-        return false;
+// The object of type `pointee` at the constant address `place`, `index` of them on: a variable, or an element or a member of one.
+static bool place_at_address(Sema* s, const ConstString& place, QualType pointee, i64 index, Subobject* at) {
+    if (place.variable == 0) return false;
     const QualType held = decl_type(s, place.variable, place.variable_inst);
     if (held == 0 || is_unresolved(s, held)) return false;
     u64 offset = place.element * place.unit;
@@ -799,6 +793,52 @@ static bool pointed_place(Sema* s, u32 node, Env env, i64 index, Subobject* at, 
     at->var = u64{place.variable} | (u64{place.variable_inst} << 32);
     at->type = canonical(s, held) | (has_specifier(s, place.variable, Kw::constexpr_) ? u32{kQualConst} : 0u);
     return step_to_offset(s, at, offset, pointee);
+}
+
+// The type of a template argument, an address or a reference. It is typed in a function's own declaration too, "void f(A<r(1)>)", where nothing
+// needs that function's type.
+static Expr argument_expr(Sema* s, u32 node, Env env, bool* invalid) {
+    const bool around = s->types_default_argument;
+    s->types_default_argument = true;
+    const Expr e = unevaluated_expr(s, node, env, invalid);
+    s->types_default_argument = around;
+    return e;
+}
+
+// The place such an argument of type `type` points to; or refers to, where `type` is a pointer to what it refers to.
+static bool address_of_argument(Sema* s, u32 node, Env env, QualType type, bool reference, ConstString* place) {
+    const bool around = s->types_default_argument;
+    s->types_default_argument = true;
+    const bool known = reference ? constant_reference_given(s, node, env, type, place) : constant_address_given(s, node, env, type, place);
+    s->types_default_argument = around;
+    return known;
+}
+
+// What the pointer `node`, a constant, points to, `index` elements on: a variable, or an element or a member of one. *type: the pointer's type, where
+// it is known (else 0).
+static bool pointed_place(Sema* s, u32 node, Env env, i64 index, Subobject* at, QualType* type) {
+    bool invalid = false;
+    if (*type == 0) *type = argument_expr(s, node, env, &invalid).type;
+    if (*type != 0 && !invalid && !is_unresolved(s, *type) && canonical_type(s, *type).kind == TypeKind::Array)
+        *type = type_pointer(s, canonical(s, canonical_type(s, *type).a) | qt_quals(canonical(s, *type)));  // (an array: its first element)
+    if (*type == 0 || invalid || is_unresolved(s, *type) || canonical_type(s, *type).kind != TypeKind::Pointer) return false;
+    ConstString place = {};
+    const QualType pointee = canonical(s, canonical_type(s, *type).a) & ~kQualMask;
+    return canonical_type(s, pointee).kind != TypeKind::Function && address_of_argument(s, node, env, *type, false, &place) &&
+           place_at_address(s, place, pointee, index, at);
+}
+
+// What the expression `node` refers to, a constant one that is no name of it: a call of a function that returns a reference, or a cast to one.
+static bool referred_place(Sema* s, u32 node, Env env, Subobject* at) {
+    const NodeKind kind = s->p->nodes.data[node].kind;
+    if (kind != NodeKind::Call && kind != NodeKind::NamedCast && kind != NodeKind::CStyleCast && kind != NodeKind::Conditional) return false;
+    bool invalid = false;
+    const Expr named = argument_expr(s, node, env, &invalid);
+    if (invalid || named.type == 0 || named.category != kLvalue || is_unresolved(s, named.type)) return false;
+    ConstString place = {};
+    const QualType referred = canonical(s, named.type) & ~kQualMask;
+    return canonical_type(s, referred).kind != TypeKind::Function &&
+           address_of_argument(s, node, env, type_pointer(s, canonical(s, named.type)), true, &place) && place_at_address(s, place, referred, 0, at);
 }
 
 // The object expression `node` names: a variable of static storage, or an element or member of one, "arr[1]", "om.y".
@@ -872,7 +912,7 @@ static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth, b
                 add_element_step(s, at, static_cast<i64>(arg_of_value(s, index).value), past_end)) ||
                pointed_place(s, operand, env, 0, at, &type);
     }
-    if (n.kind != NodeKind::Member || n.first == 0) return false;
+    if (n.kind != NodeKind::Member || n.first == 0) return referred_place(s, node, env, at);
     QualType pointer = 0;
     if (static_cast<Tok>(n.op) == Tok::Arrow ? !pointed_place(s, n.first, env, 0, at, &pointer)
                                              : static_cast<Tok>(n.op) != Tok::Period || !subobject_of(s, n.first, env, at, depth + 1))
@@ -883,17 +923,27 @@ static bool subobject_of(Sema* s, u32 node, Env env, Subobject* at, u32 depth, b
     u64 offset = 0;
     Why why = Why::None;
     if (word.kind != Tok::Identifier || at->count == kMaxPlaceSteps || canonical_type(s, at->type).kind != TypeKind::Record ||
-        !class_member(s, at->type, ident_text(s, word.ident), &field, &inst) || p->decls.data[field].kind != DeclKind::Field) {
+        !class_member(s, at->type, ident_text(s, word.ident), &field, &inst)) {
         return false;
     }
+    if (p->decls.data[field].kind == DeclKind::Var) {
+        // ("om.count" of a static one: that variable, whatever object it is named through.)
+        const QualType held = decl_type(s, field, inst);
+        if (held == 0 || is_unresolved(s, held)) return false;
+        *at = {};
+        at->var = field | (u64{inst} << 32);
+        at->type = canonical(s, held) | (has_specifier(s, field, Kw::constexpr_) ? u32{kQualConst} : 0u);
+        return true;
+    }
+    if (p->decls.data[field].kind != DeclKind::Field) return false;
     bool bit_field = false;
     field_bit_width(s, field, inst, &bit_field);
     const QualType type = decl_type(s, field, inst);
     const RecordLayout* layout = sema_type_layout(s, at->type, &why);
     if (bit_field || type == 0 || is_unresolved(s, type) || layout == nullptr) return false;
     // (A base's member has the base as a step of its own.)
-    if (layout->base_count != 0 && !own_field(s, layout, field)) {
-        if (!add_base_steps(s, at, field, 0) || at->count == kMaxPlaceSteps) return false;
+    if (layout->base_count != 0 && (layout->inst != inst || !own_field(s, layout, field))) {
+        if (!add_base_steps(s, at, field, inst, 0) || at->count == kMaxPlaceSteps) return false;
         layout = sema_type_layout(s, at->type, &why);
         if (layout == nullptr) return false;
     }
@@ -950,7 +1000,9 @@ static bool subobject_arg(Sema* s, u32 node, Env env, bool references, TArg* out
     }
     const NodeKind kind = p->nodes.data[operand].kind;
     const bool star = kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[operand].op) == Tok::Star;
-    if (!sum && !star && kind != NodeKind::Subscript && kind != NodeKind::Member && kind != NodeKind::Paren) return false;
+    const bool refers = kind == NodeKind::Call || kind == NodeKind::NamedCast || kind == NodeKind::CStyleCast || kind == NodeKind::Conditional;
+    if (refers && !address && !references) return false;
+    if (!sum && !star && !refers && kind != NodeKind::Subscript && kind != NodeKind::Member && kind != NodeKind::Paren) return false;
     Subobject at = {};
     // ("&arr[N]", one past the end, is an address as any.)
     if (!subobject_of(s, operand, env, &at, 0, address)) return false;
@@ -969,8 +1021,9 @@ static bool subobject_arg(Sema* s, u32 node, Env env, bool references, TArg* out
         }
         if (object ? !add_past_step(s, &at, by) : !add_element_step(s, &at, by, true)) return false;
     }
-    if (at.count == 0 && (star || kind == NodeKind::Subscript) && (references || address)) {
-        // ("*P" and "P[0]": the variable P points to. "&*P" and "&P[0]": its address.)
+    if (at.count == 0 && !sum && (references || address)) {
+        // ("*P" and "P[0]": the variable P points to. "&*P" and "&P[0]": its address. So "om.count" of a static member and "f()" of a
+        // function that returns a reference to it.)
         *out = {};
         out->kind = ArgKind::Value;
         out->reserved = kArgVariable;
@@ -1311,7 +1364,7 @@ static bool placeholder_not_deduced(Sema* s, u32 param, QualType type, const TAr
     if (sx == nullptr || sx->spec_end <= sx->spec_first || (sx->decl_first < sx->decl_end && tok_at(s, sx->decl_first).kind != Tok::Identifier)) return false;
     const u32 name_tok = sx->spec_end - 1;
     const u32 named = name_tok < p->tok_ref.count && tok_at(s, name_tok).kind == Tok::Identifier ? p->tok_ref.data[name_tok] : 0;
-    if (named == 0 || p->decls.data[named].kind != DeclKind::ClassTemplate) return false;
+    if (named == 0 || !names_deduced_class(p->decls.data[named].kind)) return false;
     bool outside = false;
     const u32 owner = owner_inst(s, named, parent, &outside);
     if (outside) return false;
@@ -1330,7 +1383,7 @@ static bool declared_by_template_name(Sema* s, u32 param) {
     if (sx->decl_first < sx->decl_end && (tok_is(s, sx->decl_first, Tok::Star) || tok_is(s, sx->decl_first, Tok::Amp) || tok_is(s, sx->decl_first, Tok::AmpAmp))) return false;
     const u32 name_tok = sx->spec_end - 1;
     const u32 named = name_tok < p->tok_ref.count && tok_at(s, name_tok).kind == Tok::Identifier ? p->tok_ref.data[name_tok] : 0;
-    return named != 0 && p->decls.data[named].kind == DeclKind::ClassTemplate;
+    return named != 0 && names_deduced_class(p->decls.data[named].kind);
 }
 
 // A number given to a value parameter declared "auto" has the type it was written with: val<0> and val<0u> are two types, and f<0>
@@ -4927,23 +4980,23 @@ static QualType class_of_defaults(Sema* s, u32 tmpl, u32 parent, u32 params, u32
 }
 
 // Whether alias template `alias`, which stands for `pattern`, names class `made` for some arguments that its requires-clause takes.
-static bool alias_names(Sema* s, u32 alias, QualType pattern, QualType made, u32 tok) {
+static bool alias_names(Sema* s, u32 alias, u32 parent, QualType pattern, QualType made, u32 tok) {
     Deduction d = {};
     deduction_begin(s, &d, alias);
     if (made == 0 || is_unresolved(s, made) || d.count == 0 || !deduce_type(&d, pattern, made, 0)) return false;
     for (u32 i = 0; i < d.count; ++i) {
         if (d.slots[i].kind == ArgKind::None) return false;
     }
-    const QualType named = apply_template(s, alias, 0, d.slots, d.count, tok);
+    const QualType named = apply_template(s, alias, parent, d.slots, d.count, tok);
     return named != 0 && !is_unresolved(s, named) && ((canonical(s, named) ^ canonical(s, made)) & ~kQualMask) == 0;
 }
 
 // (`preset`: arguments already given for some of the template's parameters, by position, the
 // rest ArgKind::None; nullptr for none.)
 // (`taken_by`: the copy of a specialization is left out, and this set to the type of the guide or constructor chosen, as deduced.)
-// `alias`: the alias template that names the class, `pattern` the class as it names it: only a guide that makes one it can name is a candidate.
+// `alias`: the alias template that names the class, a member of `alias_parent`, `pattern` the class as it names it: only a guide that makes one it can name is a candidate.
 static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 argc, u32 tok, const TArg* preset, u32 preset_count,
-                                  u32 guides_before, const u32* names = nullptr, Type* taken_by = nullptr, u32 alias = 0, QualType pattern = 0) {
+                                  u32 guides_before, const u32* names = nullptr, Type* taken_by = nullptr, u32 alias = 0, u32 alias_parent = 0, QualType pattern = 0) {
     const Parser* p = s->p;
     u32 cls = p->decls.data[tmpl].target;
     if (p->decls.data[tmpl].kind != DeclKind::ClassTemplate || cls == 0 || p->decls.data[cls].kind != DeclKind::Class) return 0;
@@ -5008,7 +5061,7 @@ static QualType deduce_class_with(Sema* s, u32 tmpl, u32 parent, const Expr* arg
             guides.count = 0;
             for (u32 i = 0; i < all; ++i) {
                 const ClassGuide guide = guides.data[i];
-                if (alias_names(s, alias, pattern, guide.made, tok)) guides.data[guides.count++] = guide;
+                if (alias_names(s, alias, alias_parent, pattern, guide.made, tok)) guides.data[guides.count++] = guide;
             }
         }
         // The one better than each other one. (Two that make one class need no choice between them.)
@@ -5216,25 +5269,33 @@ static QualType deduce_alias_arguments(Sema* s, u32 alias, u32 parent, const Exp
     // The type it stands for, of its own parameters: "R<long, T*>". (Type parameters only.)
     u32 params[kMaxParams] = {};
     u32 count = template_params(s, alias, params, kMaxParams);
-    if (parent != 0 || count == 0 || count >= kMaxParams) return 0;
+    if (count == 0 || count >= kMaxParams) return 0;
     TArg own[kMaxParams] = {};
     for (u32 i = 0; i < count; ++i) {
-        if (p->decls.data[params[i]].kind != DeclKind::TemplateTypeParam || (p->decls.data[params[i]].flags & kDeclPack)) return 0;
-        own[i] = type_arg(type_param(s, params[i]));
+        const DeclKind kind = p->decls.data[params[i]].kind;
+        if ((kind != DeclKind::TemplateTypeParam && kind != DeclKind::TemplateValueParam) || (p->decls.data[params[i]].flags & kDeclPack)) return 0;
+        if (kind == DeclKind::TemplateTypeParam) {
+            own[i] = type_arg(type_param(s, params[i]));
+        } else {
+            own[i].kind = ArgKind::ValueParam;
+            own[i].value = params[i];
+        }
     }
-    QualType pattern = apply_template(s, alias, 0, own, count, tok);
+    QualType pattern = apply_template(s, alias, parent, own, count, tok);
     const Type pt = pattern != 0 ? canonical_type(s, pattern) : Type{};
     if (pt.kind != TypeKind::Record || pt.d == 0 || qt_quals(canonical(s, pattern)) != 0) return 0;
     const Inst in = s->insts.data[pt.d];
-    if (in.parent != 0 || p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || in.arg_count >= kMaxParams) return 0;
+    // (A member template's class is known by now: "A<int>::B<L, R>", not "A<L>::B<L, R>", which no argument tells.)
+    if (in.parent != 0 && (s->insts.data[in.parent].flags & kInstDependent)) return 0;
+    if (p->decls.data[in.tmpl].kind != DeclKind::ClassTemplate || in.arg_count >= kMaxParams) return 0;
     TArg preset[kMaxParams] = {};
     for (u32 i = 0; i < in.arg_count; ++i) {
         const TArg& given = s->targs.data[in.first_arg + i];
         if (given.kind == ArgKind::Type && given.type != 0 && !is_unresolved(s, given.type)) preset[i] = given;
         if (given.kind == ArgKind::Value) preset[i] = given;
     }
-    QualType made = deduce_class_with(s, in.tmpl, 0, args, argc, tok, preset, in.arg_count, guides_before, nullptr, nullptr, alias, pattern);
-    return made != 0 && !is_unresolved(s, made) && alias_names(s, alias, pattern, made, tok) ? made : 0;
+    QualType made = deduce_class_with(s, in.tmpl, in.parent, args, argc, tok, preset, in.arg_count, guides_before, nullptr, nullptr, alias, parent, pattern);
+    return made != 0 && !is_unresolved(s, made) && alias_names(s, alias, parent, pattern, made, tok) ? made : 0;
 }
 
 // Whether class `decl` of instance `inst` may derive from a specialization of class template
@@ -10406,7 +10467,7 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out,
         // ("template <class T> operator T()" to a number, a pointer or a vector, "__m128i": T is that type.)
         if (wanted_kind != TypeKind::Builtin && wanted_kind != TypeKind::Enum && wanted_kind != TypeKind::Pointer &&
             wanted_kind != TypeKind::MemberPointer && wanted_kind != TypeKind::Vector && wanted_kind != TypeKind::Function &&
-            wanted_kind != TypeKind::Closure) {
+            wanted_kind != TypeKind::Closure && wanted_kind != TypeKind::Array) {
             return -1;
         }
         // ("template <class = void> operator bool()" to bool: the type it is written to give,
@@ -10432,7 +10493,9 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out,
     }
     // (A reference to a function is wanted: as an argument the function is its address, and so is what the template gives.)
     if (canonical_type(s, wanted.type).kind == TypeKind::Function && canonical_type(s, deduced_from).kind == TypeKind::Function) deduced_from = type_pointer(s, deduced_from);
-    if (!deduce_from_argument(&d, deduced_from, wanted)) return 0;
+    // (To an array it is an array as it is, not the pointer an argument becomes.)
+    const bool to_array = canonical_type(s, wanted.type).kind == TypeKind::Array;
+    if (to_array ? !deduce_type(&d, deduced_from, wanted.type, 0) : !deduce_from_argument(&d, deduced_from, wanted)) return 0;
     if (const Type pc = canonical_type(s, pattern); reference && (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef)) {
         const QualType referred = canonical(s, pc.a);
         const Type named = type_of(s, referred);
@@ -10465,7 +10528,8 @@ int deduce_conversion(Sema* s, u32 tmpl, u32 parent, QualType to, u32* inst_out,
     if (holds == 1) holds = clause_holds(s, trailing_requires(s, fn), Env{inst, fn});
     if (holds != 1) return holds;
     QualType made = conversion_target(s, fn, inst);
-    if (made == 0 || is_unresolved(s, made)) return -1;
+    // (None is made of an array of functions, "T (&)[]" with a T that is one.)
+    if (made == 0 || is_unresolved(s, made)) return made != 0 && unresolved_why(s, made) == Why::Substitution ? 0 : -1;
     // (No function returns an object of an abstract class: that is deduced for none.)
     if (canonical_type(s, made).kind == TypeKind::Record && class_is_abstract(s, canonical(s, made) & ~kQualMask)) return 0;
     // What it gives, a reference to it or not: the class wanted, or (not followed) one derived

@@ -12265,6 +12265,11 @@ static u32 conversion_search(Sema* s, QualType from, QualType to, u32* inst, boo
         Type tc = canonical_type(s, target);
         QualType made = canonical(s, target);
         if (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) made = canonical(s, tc.a);
+        // (An array or a function referred to is the pointer it becomes, where one is wanted.)
+        const Type mc = type_of(s, made);
+        if ((mc.kind == TypeKind::Array || mc.kind == TypeKind::Function) && type_of(s, wanted).kind == TypeKind::Pointer) {
+            made = canonical(s, type_pointer(s, mc.kind == TypeKind::Array ? mc.a : made));
+        }
         if ((made & ~kQualMask) != wanted) continue;
         if (skipped) {
             hides = true;  // (no part of the conversion, but it hides a base's to the same type)

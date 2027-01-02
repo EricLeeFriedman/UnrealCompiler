@@ -1109,6 +1109,13 @@ static bool specializes(Sema* s, u32 spec, u32 inst) {
     const Parser* p = s->p;
     const Scope& scope = p->scopes.data[p->decls.data[spec].scope];
     u32 owner = s->insts.data[inst].parent;
+    if (p->decls.data[spec].name == kNameConversion) {
+        // (Conversion functions have one name, and are told apart by what they give: "template <> A::operator int&()" is no body of
+        // "operator int*()".)
+        const QualType gives = conversion_target(s, spec, owner);
+        const QualType wanted = conversion_target(s, p->decls.data[s->insts.data[inst].tmpl].target, inst);
+        if (gives != 0 && wanted != 0 && !is_unresolved(s, gives) && !is_unresolved(s, wanted) && canonical(s, gives) != canonical(s, wanted)) return false;
+    }
     if (owner != 0 && scope.kind == ScopeKind::Class && in_a_class_template(s, scope.owner)) {
         // Written in a class template, "template <> void SkipItem<FMarshalledText>()" in
         // TSerializer<Version>: an instance of the member template of the class's instance,
@@ -6469,6 +6476,8 @@ Expr decl_expr(Typer* t, u32 decl, u32 inst, u32 depth) {
                 for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
                     DeclKind k = p->decls.data[x].kind;
                     if (x == decl || p->decls.data[x].scope != d.scope || (k != DeclKind::Function && k != DeclKind::FunctionTemplate)) continue;
+                    // (A friend declaration makes no name that is found here: "friend T make(T*);" of a class template.)
+                    if (p->decls.data[x].flags & kDeclFriend) continue;
                     // (Those of a block or a namespace are seen from where they are declared on.)
                     if (t->use_tok != 0 && p->decls.data[x].tok > t->use_tok &&
                         ((d.flags & kDeclLocal) ||
@@ -8505,7 +8514,7 @@ static bool only_function_of_namespace(Sema* s, u32 decl) {
     const Parser* p = s->p;
     if (p->scopes.data[p->decls.data[decl].scope].kind != ScopeKind::Namespace || decl_is_dependent(s, decl)) return false;
     for (u32 d = p->decls.data[decl].prev_named, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
-        if (is_class_or_enum(p->decls.data[d].kind)) continue;
+        if (is_class_or_enum(p->decls.data[d].kind) || (p->decls.data[d].flags & kDeclFriend)) continue;
         if (p->decls.data[d].kind != DeclKind::Function || canonical(s, decl_type(s, d, 0)) != canonical(s, decl_type(s, decl, 0))) return false;
     }
     const u32* latest = p->names.find((u64{p->decls.data[decl].scope} << 32) | p->decls.data[decl].name);
@@ -16072,7 +16081,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 report_undeclared_name(t, *target);
                 if (target->kind == NodeKind::Name) report_missing_namespace_member(t, *target);
             }
-            if (name.kind != Tok::Identifier || name.reserved != 0 || argc == 0 || argc > kMaxCallArgs || (written_less != 0 && operator_name != 0)) return unknown();
+            if (name.kind != Tok::Identifier || name.reserved != 0 || argc == 0 || argc > kMaxCallArgs) return unknown();
             for (u32 i = 0; i < listed; ++i) {
                 if (arg_type(i).type == 0 && (!names_overloads(i) || !add_named_types(i))) return unknown();
             }
@@ -38268,6 +38277,7 @@ static bool static_member_functions(Typer* t, const Node& nn, u32* fns, u32* ins
 }
 
 static bool list_makes_object(Typer* t, u32 list, QualType type, u32 depth);
+static bool list_makes_element(Typer* t, u32 list, QualType type, u32 depth);
 static bool list_makes_scalar(Typer* t, u32 list, QualType type, u32 depth);
 
 // The initializer `item` of a list in braces, which may name several functions.
@@ -38290,12 +38300,7 @@ static bool list_makes_array(Typer* t, u32 list, const Type& array, u32 depth) {
         if (kind == NodeKind::InitList) {
             // (A row of an array of arrays, "M(const int (&)[2][2])" given {{1, 2}, {3}}.)
             // (Or an object, "{{{1, 2}, {3, 4}}}" for a "std::array<Pair, 2>", or a number in braces of its own.)
-            const Type row = canonical_type(s, element);
-            if (++count > array.b || depth > 16) return false;
-            const bool made = row.kind == TypeKind::Array    ? list_makes_array(t, item, row, depth + 1)
-                              : row.kind == TypeKind::Record ? list_makes_object(t, item, element & ~kQualMask, depth + 1)
-                                                             : list_makes_scalar(t, item, element, depth + 1);
-            if (!made) return false;
+            if (++count > array.b || depth > 16 || !list_makes_element(t, item, element, depth + 1)) return false;
             continue;
         }
         if (kind == NodeKind::Pack) {
@@ -38317,6 +38322,13 @@ static bool list_makes_array(Typer* t, u32 list, const Type& array, u32 depth) {
     return true;
 }
 
+// Whether the list in braces at `list` makes an element of `type`: an array, an object of a class or a number.
+static bool list_makes_element(Typer* t, u32 list, QualType type, u32 depth) {
+    const Type made = canonical_type(t->s, type);
+    if (made.kind == TypeKind::Array) return list_makes_array(t, list, made, depth);
+    return made.kind == TypeKind::Record ? list_makes_object(t, list, canonical(t->s, type) & ~kQualMask, depth) : list_makes_scalar(t, list, type, depth);
+}
+
 // Whether the list in braces at `list` makes an object of class `type`: by a constructor that is
 // chosen or member by member, or a std::initializer_list, each initializer making an element.
 static bool list_makes_object(Typer* t, u32 list, QualType type, u32 depth) {
@@ -38325,12 +38337,12 @@ static bool list_makes_object(Typer* t, u32 list, QualType type, u32 depth) {
     if (depth > 200) return false;
     if (QualType held = std_list_element(s, type); held != 0) {
         const QualType element = canonical(s, held) & ~kQualMask;
-        const bool of_class = canonical_type(s, element).kind == TypeKind::Record;
         bool all = true;
         for (u32 item = p->nodes.data[list].first; item != 0 && all; item = p->nodes.data[item].next) {
             const NodeKind kind = p->nodes.data[item].kind;
             if (kind == NodeKind::InitList) {
-                all = of_class && list_makes_object(t, item, element, depth + 1);
+                const TypeKind made = canonical_type(s, element).kind;
+                all = (made == TypeKind::Record || made == TypeKind::Array) && list_makes_element(t, item, element, depth + 1);
             } else if (kind == NodeKind::Pack || kind == NodeKind::Designator) {
                 all = false;
             } else {
@@ -39056,7 +39068,10 @@ static OverloadResult constructor_chosen_for(Typer* t, QualType type, u32 init, 
                 QualType element = canonical(s, r.list_element) & ~kQualMask;
                 for (u32 i = 0; i < argc; ++i) {
                     if (!args[i].is_list) continue;
-                    if (canonical_type(s, element).kind != TypeKind::Record) {
+                    if (const Type row = canonical_type(s, element); row.kind == TypeKind::Array) {
+                        // (A row, "{{1, 2}, {3, 4}}" of a list of int[2].)
+                        if (list_makes_array(t, list_nodes[i], row, depth)) continue;
+                    } else if (row.kind != TypeKind::Record) {
                         // (An element that is no class, "{{0, 1, 4}}" of a vector of numbers: made
                         // from braces holding no more than one of it, or the list is its own.)
                         u32 first_item = p->nodes.data[list_nodes[i]].first;
@@ -39080,7 +39095,7 @@ static OverloadResult constructor_chosen_for(Typer* t, QualType type, u32 init, 
                         NodeKind kind = p->nodes.data[item].kind;
                         if (kind == NodeKind::Pack || kind == NodeKind::Designator) return unknown_result;
                         if (kind == NodeKind::InitList) {
-                            if (canonical_type(s, element).kind != TypeKind::Record ? !list_makes_scalar(t, item, element, depth) : !list_makes_object(t, item, element, depth)) return unknown_result;
+                            if (!list_makes_element(t, item, element, depth)) return unknown_result;
                             continue;
                         }
                         Expr one = initializer_expr(t, item, depth + 1);
@@ -39131,14 +39146,9 @@ static OverloadResult constructor_chosen_for(Typer* t, QualType type, u32 init, 
                                 }
                                 continue;
                             }
-                            if (p->nodes.data[item].kind == NodeKind::InitList && canonical_type(s, element.type).kind == TypeKind::Record) {
-                                // ("TMap m{{K, {A, B}}, ...}": an element in braces of its own.)
-                                if (!list_makes_object(t, item, canonical(s, element.type) & ~kQualMask, depth)) return unknown_result;
-                                continue;
-                            }
                             if (p->nodes.data[item].kind == NodeKind::InitList) {
-                                // ("{{1}, {2}}" of numbers.)
-                                if (!list_makes_scalar(t, item, element.type, depth)) return unknown_result;
+                                // ("TMap m{{K, {A, B}}, ...}": an element in braces of its own, or "{{1}, {2}}" of numbers.)
+                                if (!list_makes_element(t, item, canonical(s, element.type) & ~kQualMask, depth)) return unknown_result;
                                 continue;
                             }
                             const Expr one = initializer_expr(t, item, depth + 1);

@@ -1,0 +1,24 @@
+// A template parameter of a deduced class, named by an alias of its template: template <Str S> given a string.
+template <class C, unsigned N> struct Fixed { constexpr Fixed(const C* p) { for (unsigned i = 0; i < N; ++i) d[i] = p[i]; } C d[N]{}; };
+template <class C, unsigned N> Fixed(const C (&)[N]) -> Fixed<C, N>;
+template <unsigned N> using Str = Fixed<char, N>;
+template <Str S> constexpr int f() { return sizeof(S); }
+template <Fixed S> constexpr int g() { return sizeof(S); }
+template <class T> struct Num { T n; constexpr Num(T t) : n(t) {} }; template <class T> using NumA = Num<T>;
+template <NumA N> constexpr int h() { return int(N.n); }
+int c_1() { return f<"hello">(); }
+int c_2() { return g<"hello">(); }
+int c_3() { return h<5>() + h<'a'>(); }
+template <unsigned N> struct Plain { char d[N]; constexpr Plain(const char (&p)[N]) { for (unsigned i = 0; i < N; ++i) d[i] = p[i]; } };
+template <unsigned N> using PlainA = Plain<N>; template <PlainA S> struct Box { static constexpr int n = sizeof(S); };
+int c_4() { return Box<"abc">::n + Box<PlainA<3>("ab")>::n; }
+int c_5() { Str x = "abc"; return sizeof(x); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    return static_cast<int>(h & 0x7fffffff);
+}

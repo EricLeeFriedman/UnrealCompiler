@@ -645,6 +645,8 @@ constexpr u64 kWrittenAddress = u64{1} << 31;
 bool value_of_place(Sema* s, const TArg& arg, Value* out, Why* why);
 // The address of a variable, or of a part of it, that the constant expression `node` read in `env`, a pointer of type `to`, gives.
 bool constant_address_given(Sema* s, u32 node, Env env, QualType to, ConstString* out);
+// The same of what `node` refers to, a function's result that is a reference or a cast to one; `to` is a pointer to its type.
+bool constant_reference_given(Sema* s, u32 node, Env env, QualType to, ConstString* out);
 // Pointer `v`, the value of the constant expression `node`, moved to the part of its object that the expression's type names where `to` is
 // a pointer to void, which names none. False where that is not known.
 bool constant_pointer_for_void(Sema* s, u32 node, Env env, QualType to, Value* v);

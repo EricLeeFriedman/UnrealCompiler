@@ -1,0 +1,56 @@
+// Template arguments that are places in objects, named by calls, casts and members of bases: one argument for each place.
+struct S { int m, n; static int shared; };
+int S::shared = 9;
+S s{3, 4};
+int arr[4] = {10, 20, 30, 40};
+int one = 7;
+template <int N> struct Level : Level<N - 1> { int at = N; };
+template <> struct Level<0> { int at = 100; };
+Level<3> levels;
+template <class T> struct Held { T w[2]; };
+struct Two : S, Held<int> {};
+Two two = {{1, 2}, {5, 6}};
+constexpr int* point(int i) { return arr + i; }
+constexpr int& refer(int i) { return arr[i]; }
+constexpr S& whole() { return s; }
+constexpr int* of_one() { return &one; }
+constexpr int& the_one() { return one; }
+template <int* P> struct Pointed { static int get() { return *P; } static void set(int v) { *P = v; } };
+template <int& R> struct Referred { static int get() { return R; } static void set(int v) { R = v; } };
+template <S& R> struct OfS { static int get() { return R.m * 10 + R.n; } };
+template <auto& R> int any() { return sizeof(R); }
+template <class A, class B> constexpr bool same = false;
+template <class A> constexpr bool same<A, A> = true;
+int given(Pointed<point(3)>) { return 1; }
+int given(Pointed<&refer(1)>) { return 2; }
+int given(Referred<refer(2)>) { return 3; }
+int given(Referred<whole().n>) { return 4; }
+int given(OfS<whole()>) { return 5; }
+int given(OfS<static_cast<S&>(two)>) { return 6; }
+int given(Pointed<&static_cast<Level<1>&>(levels).at>) { return 7; }
+int given(Pointed<&static_cast<Held<int>&>(two).w[1]>) { return 8; }
+int given(Referred<s.shared>) { return 9; }
+int c_1() { Pointed<point(3)>::set(41); return arr[3] * 100 + given(Pointed<&arr[3]>{}) * 10 + Pointed<point(2)>::get(); }
+int c_2() { Referred<refer(2)>::set(31); return arr[2] * 10 + given(Referred<arr[2]>{}) + given(Pointed<point(1)>{}); }
+int c_3() { return Referred<whole().n>::get() * 100 + given(Referred<s.n>{}) * 10 + Referred<the_one()>::get() + Pointed<of_one()>::get(); }
+int c_4() { return OfS<whole()>::get() * 10 + given(OfS<s>{}); }
+int c_5() { return OfS<static_cast<S&>(two)>::get() * 10 + given(OfS<static_cast<S&>(two)>{}); }
+int c_6() { return Pointed<&static_cast<Level<1>&>(levels).at>::get() * 100 + given(Pointed<&static_cast<Level<1>&>(levels).at>{}) * 10 + Pointed<&static_cast<Level<0>&>(levels).at>::get(); }
+int c_7() { return Pointed<&static_cast<Held<int>&>(two).w[1]>::get() * 10 + given(Pointed<&two.w[1]>{}); }
+int c_8() { Referred<s.shared>::set(8); return S::shared * 10 + given(Referred<S::shared>{}); }
+int c_9() { return same<Pointed<point(0)>, Pointed<arr>> * 1000 + same<Referred<refer(0)>, Referred<arr[0]>> * 100 + same<Pointed<&s.m>, Pointed<&whole().m>> * 10 + same<Pointed<point(1)>, Pointed<point(2)>>; }
+int c_10() { return any<refer(1)>() * 100 + any<whole()>() * 10 + any<two.w>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    return static_cast<int>(h & 0x7fffffff);
+}

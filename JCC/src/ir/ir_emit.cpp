@@ -9561,7 +9561,10 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
         bool gives_scalar_reference = made != 0 && !is_unresolved(s, made) && is_reference(s, made) && scalar_of(s, canonical_type(s, made).a).kind != kNone &&
                                       scalar_of(s, canonical_type(s, made).a).kind != kVoid && p->decls.data[converter].kind == DeclKind::Function &&
                                       (told || (p->decls.data[converter].flags & kDeclTemplated) != 0);
-        if (made != 0 && (!is_reference(s, made) || gives_scalar_reference)) {
+        // (Or to a function or an array, as a pointer: "operator T (&)[3]()" for an "int*".)
+        const TypeKind referred = made != 0 && !is_unresolved(s, made) && is_reference(s, made) ? canonical_type(s, canonical_type(s, made).a).kind : TypeKind::None;
+        const bool decays = target_c.kind == TypeKind::Pointer && (referred == TypeKind::Function || referred == TypeKind::Array);
+        if (made != 0 && (!is_reference(s, made) || gives_scalar_reference || decays)) {
             Val object = told_made(e, node, expr(e, node));
             if (e->why != nullptr) return Val{};
             if (object.is_lvalue && object.scalar.kind == kNone) {
@@ -10841,7 +10844,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             const Decl& other = p->decls.data[x];
             if (other.scope != d.scope || x == decl) continue;
             // (A class or an enum of the same name, "struct stat" beside "stat()", is hidden by the function.)
-            if (other.kind == DeclKind::Class || other.kind == DeclKind::Enum) continue;
+            // (Nor is a friend declaration one that is found here, "friend T make(T*);" of a class template.)
+            if (other.kind == DeclKind::Class || other.kind == DeclKind::Enum || (other.flags & kDeclFriend)) continue;
             // (A function of a block or a namespace is seen from where it is declared on.)
             if (other.tok > p->nodes.data[node].tok && ((d.flags & kDeclLocal) || p->scopes.data[d.scope].kind == ScopeKind::Namespace)) continue;
             // (A declaration through a typedef of the function's type, "static AesFunc F;", is
@@ -16267,14 +16271,12 @@ Val member_result(Emit* e, Val object, u32 fn, u32 inst, QualType target) {
     object = made_parameter(e, object, fn, inst);
     bool by_reference = is_reference(s, target);
     QualType value_type = by_reference ? canonical_type(s, target).a : target;
-    if (by_reference && canonical_type(s, value_type).kind == TypeKind::Function) {
-        // ("operator F&()": what it gives is the function, and as a value the pointer to it.)
-        bool not_told = false;
-        if ((function_facts(s, fn, inst, &not_told) & kFactVirtual) != 0 || not_told) return fail(e, "a virtual conversion function to a reference to a function");
+    if (const Type given = canonical_type(s, value_type); by_reference && (given.kind == TypeKind::Function || given.kind == TypeKind::Array)) {
+        // ("operator F&()": what it gives is the function, and as a value the pointer to it. An array is the pointer to its first element.)
         Val made = call_given(e, 0, fn, inst, target, &object, 1, Str{});
         if (e->why != nullptr) return Val{};
         made.is_lvalue = false;
-        made.type = type_pointer(s, canonical(s, value_type) & ~kQualMask);
+        made.type = type_pointer(s, given.kind == TypeKind::Array ? canonical(s, given.a) : canonical(s, value_type) & ~kQualMask);
         made.scalar = scalar_of(s, made.type);
         return made;
     }
@@ -24722,7 +24724,8 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     if (e->why != nullptr) return;
     Scalar sc = scalar_of(s, element);
     bool is_class = canonical_type(s, element).kind == TypeKind::Record;
-    if (!is_class && (sc.kind == kNone || sc.kind == kVoid)) {
+    const bool is_array = canonical_type(s, element).kind == TypeKind::Array;
+    if (!is_class && !is_array && (sc.kind == kNone || sc.kind == kVoid)) {
         fail(e, "a list of initializers whose elements are of this type");
         return;
     }
@@ -24731,7 +24734,8 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     const u32 parts = e->temp_count;
     // (Elements of a list that lives on are its block's to end, one by one; the others are counted while they are made.)
     ElementsMade listed = {};
-    if (is_class && !lives) listed = elements_begin(e, array, element);
+    const bool ended = is_class || (is_array && needs_destruction(s, element, 0));
+    if (ended && !lives) listed = elements_begin(e, array, element);
     for (u32 i = 0; i < count && e->why == nullptr; ++i) {
         bool pack = p->nodes.data[nodes[i]].kind == NodeKind::Pack;
         u32 node = pack ? p->nodes.data[nodes[i]].first : nodes[i];
@@ -24747,19 +24751,33 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
                 putf(e->scratch, "@\"nested.%u.%.*s", at, static_cast<int>(array.len - 2), array.data + 2);
                 e->list_backing = Str{reinterpret_cast<const char*>(e->scratch->base) + name_at, arena_pos(e->scratch) - name_at};
             }
-            if (is_class) {
+            if (is_array) {
+                // (A row, "f({{1, 2}, {3, 4}})" of a list of int[2], or "abc" of one of char[4].)
+                if (const u32 literal = literal_for_array(e, node, element); literal != 0) {
+                    ensure_block(e);
+                    e->m->uses_memset = true;
+                    putf(e->out, "  call void @llvm.memset.p0.i64(ptr align %u %.*s, i8 0, i64 %llu, i1 false)\n", align, S(place), static_cast<unsigned long long>(size));
+                    literal_into_array(e, literal, place, size, align);
+                } else if (p->nodes.data[node].kind == NodeKind::InitList) {
+                    array_into(e, node, place, element);
+                } else {
+                    fail(e, "an array in a list of initializers without its own list");
+                }
+            } else if (is_class) {
                 construct_into(e, element, node, false, place);
                 e->list_backing = Str{};
+            } else {
+                Val value = convert(e, rvalue_for(e, node, element), element, false);
+                store(e, value, place);
+            }
+            if (ended && e->why == nullptr) {
                 if (lives && part_listed(e)) {
                     made_part(e, place, 0, element, Str{}, kPartLasting);
                 } else if (lives) {
                     push_clean(e, place, element);
                 } else {
-                    elements_made(e, listed, at + 1);
+                    elements_made(e, listed, (at + 1) * listed.each);
                 }
-            } else {
-                Val value = convert(e, rvalue_for(e, node, element), element, false);
-                store(e, value, place);
             }
             if (pack) body_pack_end(&e->typer, uses[use], before);
             ++at;
@@ -24772,7 +24790,7 @@ void initializer_list_into(Emit* e, QualType list, QualType element, const u32* 
     if (lasting) {
         parts_done(e, parts);
         end_static_member_temporary(e, array, type_array(s, element, total, false));
-    } else if (is_class && !lives) {
+    } else if (ended && !lives) {
         // (The elements end as the one array they are, before what was made to make them.)
         parts_done(e, parts);
         push_temp(e, array, type_array(s, element, total, false));

@@ -1,0 +1,22 @@
+// operator+<T>(a, b): an operator template called by its name with template arguments.
+struct B { int v; }; struct A { int v; template <class T> operator T(); };
+template <class T> T operator+(T a, T b) { return T{}; }
+template <class T> int operator-(T a, T b) { return a.v - b.v; }
+int operator-(B a, B b) { return 77; }
+template <class T, class U> int operator*(T a, U b) { return sizeof(T) * 10 + sizeof(U); }
+int c_1() { B a{1}; operator+<B>(a, a); return 2; }
+int c_2() { B a{5}; return operator-<B>(a, B{3}); }
+int c_3() { B a{5}; return operator-(a, B{3}); }
+int c_4() { B a{5}; return operator*<B, short>(a, 3); }
+int c_5() { B a{5}; return operator*<B>(a, 3LL); }
+int c_6() { A a; return operator*<A>(a, a); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    return static_cast<int>(h & 0x7fffffff);
+}

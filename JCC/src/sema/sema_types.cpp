@@ -1758,7 +1758,6 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::NoexceptMissing: return "this function is declared again without the \"noexcept\" it was declared with";
         case DiagCode::ReferenceMemberPointer: return "there is no pointer to a member that is a reference";
         case DiagCode::QualifiedFunctionParameter: return "a parameter cannot have a function type with 'const', 'volatile' or a reference qualifier";
-        case DiagCode::ReferenceInUnion: return "a member of a union cannot be a reference";
         case DiagCode::TypeidNeedsTypeinfo: return "include <typeinfo> before using typeid";
         case DiagCode::ConstexprForm: return "a function cannot be constexpr as it is written";
         case DiagCode::ConstexprNoLiteral: return "a constexpr variable or function uses a class that no constant expression can make";

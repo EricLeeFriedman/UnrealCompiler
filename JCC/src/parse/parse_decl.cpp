@@ -15,6 +15,8 @@ bool is_builtin_type(Kw k) {
 
 namespace {
 
+constexpr const char* kBracketsBeforeName = "brackets are not allowed here; to declare an array, place the brackets after the name";
+
 bool is_qualifier(Kw k) {
     switch (k) {
         case Kw::const_: case Kw::volatile_: case Kw::restrict_: case Kw::unaligned: case Kw::ptr32: case Kw::ptr64:
@@ -1940,7 +1942,9 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
     p->orphans = saved_orphans;
     p->scope = outer_scope;
     nest_end(p, saved_greater);
-    return ok && expect(p, Tok::RParen, "expected ')' after the parameters");
+    // ("void f(int [] p)": the brackets were read as part of a parameter with no name.)
+    const bool misplaced = ok && p->pos != 0 && p->toks.data[p->pos - 1].kind == Tok::RSquare && at(p, Tok::Identifier);
+    return ok && expect(p, Tok::RParen, misplaced ? kBracketsBeforeName : "expected ')' after the parameters");
 }
 
 // At "(" after a declarator's name: parameters, or the start of an initializer?
@@ -2106,6 +2110,22 @@ bool parse_pointer_operators(Parser* p, bool* any) {
 }
 
 // `first`: what the name's first type operator is: 0 none yet, 1 a parameter list, 2 another.
+// "int []b" and "int [5][2] b", as Java and C# write an array.
+bool brackets_before_name(const Parser* p) {
+    u32 i = p->pos;
+    while (p->toks.data[i].kind == Tok::LSquare) {
+        u32 depth = 0;
+        do {
+            const Tok k = p->toks.data[i].kind;
+            if (k == Tok::Eof || k == Tok::Semi) return false;
+            depth += k == Tok::LSquare;
+            depth -= k == Tok::RSquare;
+            ++i;
+        } while (depth != 0);
+    }
+    return i != p->pos && p->toks.data[i].kind == Tok::Identifier;
+}
+
 bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) {
     bool pointers = false;
     if (!parse_pointer_operators(p, &pointers)) return false;
@@ -2174,7 +2194,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             }
             skip_attributes(p);
         } else if (flags & kDeclaratorNamed) {
-            return fail(p, "expected a name in the declaration");
+            return fail(p, brackets_before_name(p) ? kBracketsBeforeName : "expected a name in the declaration");
         }
     }
     bool after_bound = false;

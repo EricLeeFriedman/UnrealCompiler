@@ -807,6 +807,13 @@ bool fail(Parser* p, const char* message) {
 
 bool expect(Parser* p, Tok kind, const char* message) {
     if (eat(p, kind)) return true;
+    // ("f(a;)" and "x[1;]": the ';' is the one thing wrong, so it is said and passed over.)
+    if ((kind == Tok::RParen || kind == Tok::RSquare) && p->tentative == 0 && at(p, Tok::Semi) && p->toks.data[p->pos + 1].kind == kind) {
+        fail(p, kind == Tok::RParen ? "unexpected ';' before ')'" : "unexpected ';' before ']'");
+        bump(p);
+        bump(p);
+        return true;
+    }
     fail(p, message);
     // A missing ';' is reported and then taken as there, as clang does, so the rest of the file is still
     // checked. (Not while a tentative parse is looking: there it is only a no.)

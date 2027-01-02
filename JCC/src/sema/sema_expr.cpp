@@ -26521,8 +26521,18 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         args[argc++] = prvalue(type_builtin(s, Builtin::ULongLong));
         bool typed = true;
         bool any_list = false;
+        NamedFunctions sets[2] = {};
+        u32 sets_at[2] = {};
+        u32 set_count = 0;
         // ("new (p, args...) T": an argument for each element of the pack.)
         for (u32 arg = s->p->nodes.data[placement].first; arg != 0 && typed; arg = s->p->nodes.data[arg].next) {
+            const NodeKind kind = s->p->nodes.data[arg].kind;
+            if (argc < kMaxCallArgs && set_count < 2 && (kind == NodeKind::Name || kind == NodeKind::Member || kind == NodeKind::Paren || kind == NodeKind::Unary) &&
+                type_expr(t, arg, depth + 1).type == 0 && functions_as_operand(t, arg, &sets[set_count], &args[argc])) {
+                // ("new (f) T" of several functions f: the parameter picks one.)
+                sets_at[set_count++] = argc++;
+                continue;
+            }
             if (argc < kMaxCallArgs && s->p->nodes.data[arg].kind == NodeKind::InitList && !is_designated_list(s, s->p->nodes.data[arg].first)) {
                 lists[argc] = arg;
                 any_list = true;
@@ -26531,8 +26541,11 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
                 continue;
             }
             typed = argc < kMaxCallArgs && typed_arguments(t, arg, args, &argc, depth);
-            for (u32 i = 1; typed && i < argc; ++i) typed = args[i].type != 0 || lists[i] != 0;
+            for (u32 i = 1; typed && i < argc; ++i) typed = args[i].type != 0 || lists[i] != 0 || (set_count != 0 && (i == sets_at[0] || i == sets_at[1]));
         }
+        const auto settle = [&](const OverloadResult& r) {
+            for (u32 i = 0; i < set_count; ++i) settle_argument_functions(t, sets[i], args[sets_at[i]], r.decl, r.inst, sets_at[i]);
+        };
         const u32 pointers_before = s->numbers_to_pointers;
         // (With what is a null pointer constant by its value taken as one, where nothing takes the arguments otherwise.)
         const auto nulls_taken = [&](const OverloadResult& r) {
@@ -26560,9 +26573,11 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
                 return unknown();
             if (r.kind == Overload::Chosen) {
                 note_callee(s, node_key(t, node), r.decl, r.inst);
+                settle(r);
                 report_deleted_allocation(t, n.tok, r.decl, own_type);
                 if (as_written(t)) report_function_access(t, n.tok, r.decl, own_type);
-                if (t->judging && allocation_unusable(t, own_type, r.decl)) t->invalid = true;
+                // (An argument that two functions convert equally well, or one that is not to be used.)
+                if (t->judging && (allocation_unusable(t, own_type, r.decl) || r.deleted_arg || argument_hidden(t, r))) t->invalid = true;
             }
             anywhere = array && r.kind == Overload::None;
             if (t->judging && ((r.kind == Overload::None && !array) || (r.kind != Overload::Chosen && r.surely_ambiguous) ||
@@ -26597,6 +26612,8 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
                 noted = second.kind != TypeKind::None && !(to.kind == TypeKind::Builtin && to.builtin == Builtin::Void);
             }
             if (noted) note_callee(s, node_key(t, node), r.decl, r.inst);
+            if (r.kind == Overload::Chosen) settle(r);
+            if (r.kind == Overload::Chosen && t->judging && (r.deleted_arg || argument_hidden(t, r))) t->invalid = true;
         }
     } else if (placement == 0) {
         // "new T" of a class with an operator new of its own (or a base's): that one, given
@@ -31568,8 +31585,8 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                 }
                 for (u32 arg = list ? part.first : child; arg != 0; arg = list ? p->nodes.data[arg].next : 0) {
                     int one = expr_valid(t, arg, depth + 1);
-                    // (Several functions, for a parameter of a constructor.)
-                    if (one < 0 && (part.kind == NodeKind::ParenInit || part.kind == NodeKind::InitList) && names_several(t, arg)) one = 1;
+                    // (Several functions, for a parameter of a constructor or of the operator new.)
+                    if (one < 0 && list && names_several(t, arg)) one = 1;
                     if (one <= 0) return one;
                 }
                 // (The bound of an array, written in the type: converted to a size_t, [expr.new]/9.)
@@ -33245,7 +33262,11 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 };
                 for (u32 a = first; a != 0; a = p->nodes.data[a].next) {
                     if (p->nodes.data[a].kind != NodeKind::Pack) {
-                        if (!argument(a)) return -1;
+                        if (!argument(a)) {
+                            // ("T(f)" of several functions f: the constructor picks one.)
+                            if (n.kind != NodeKind::Construct || !class_not_aggregate(s, typed.type) || !names_several(t, a)) return -1;
+                            return braces ? list_throws(t, typed.type, p->nodes.data[n.first].next, 0) : list_arguments_throw(t, types[0], node, first);
+                        }
                         continue;
                     }
                     // ("tuple<R...>{invoke(f, vs)...}": an argument for each element, each of which
@@ -33416,6 +33437,9 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 const QualType param = s->type_lists.data[ft.b + at];
                 Expr e = {};
                 if (!listed) e = type_expr(t, a, 0);
+                const TypeKind of = param != 0 && !is_unresolved(s, param) ? canonical_type(s, param).kind : TypeKind::None;
+                // (One of several functions, as a pointer: nothing is called for it.)
+                if (!listed && e.type == 0 && (of == TypeKind::Pointer || of == TypeKind::MemberPointer) && names_several(t, a)) continue;
                 e.is_list = listed;
                 e.list_count = p->nodes.data[a].first != 0 ? 1 : 0;
                 const int makes = listed ? list_throws(t, param, a, 0) : one_throws(t, param, a, e);
@@ -33950,8 +33974,14 @@ static int nothing_throws(Typer* t, QualType to, u32 nested) {
 static int one_throws(Typer* t, QualType to, u32 node, const Expr& value_given, bool base) {
     Sema* s = t->s;
     Expr given = value_given;
-    if (given.type == 0 || is_unresolved(s, given.type)) return -1;
     const Type tc = canonical_type(s, to);
+    if (given.type == 0) {
+        // (One of several functions, as a pointer or a reference to it: nothing is called.)
+        const bool refers = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
+        const TypeKind held = refers ? canonical_type(s, tc.a).kind : tc.kind;
+        return (held == TypeKind::Pointer || held == TypeKind::MemberPointer || held == TypeKind::Function) && names_several(t, node) ? 0 : -1;
+    }
+    if (is_unresolved(s, given.type)) return -1;
     const int value = expression_throws(t, node, 0);
     if (value == 1) return 1;
     const bool same = (canonical(s, to) & ~kQualMask) == (canonical(s, given.type) & ~kQualMask);

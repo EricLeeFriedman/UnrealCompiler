@@ -2809,7 +2809,7 @@ static u32 namespace_in_inline_one(Parser* p, u32 scope, u32 name, u32 depth) {
 static void check_asm_label(Parser* p) {
     if (!at(p, Tok::LParen) || p->tentative != 0 || peek(p).kind < Tok::StringLiteral || peek(p).kind > Tok::Utf32StringLiteral) return;
     const Str written = pp_spelling(p->pp, &p->arena, peek(p));
-    if (written.len != 0 && written.data[0] != '"') fail(p, "the name after asm is not a wide string");
+    if (written.len != 0 && written.data[0] != '"' && written.data[0] != 'R') fail(p, "the name after asm is not a wide string");
     else if (written.len != 0 && written.data[written.len - 1] != '"') fail(p, "the name after asm takes no user-defined suffix");
     else if (written.len == 2 && !(p->pos + 2 < p->toks.count && p->toks.data[p->pos + 2].kind == Tok::StringLiteral)) fail(p, "the name after asm is not empty");  // (glibc: asm("" "name").)
 }

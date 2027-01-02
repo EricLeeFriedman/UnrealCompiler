@@ -87,7 +87,7 @@ bool parse_operator_id(Parser* p, NameInfo* out) {
             // operator"" _x, or operator""_x where the suffix is part of the string token.
             const Str written = pp_spelling(p->pp, &p->arena, cur(p));
             bool suffixed = written.len != 0 && written.data[written.len - 1] != '"';
-            if (written.len < 2 || written.data[0] != '"' || written.data[1] != '"') {
+            if (written.len < 2 || (written.data[0] != 'R' && (written.data[0] != '"' || written.data[1] != '"'))) {
                 if (p->tentative == 0) fail(p, "the string of a literal operator is \"\"");  // (and read on)
             }
             bump(p);

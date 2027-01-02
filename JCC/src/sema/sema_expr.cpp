@@ -24,6 +24,13 @@ Str lambda_function_name(Typer* t, const Node& n, Arena* arena);
 Str function_name_of(Typer* t, const Node& n, Arena* arena);
 static bool at_top_level(const Typer* t, u32 tok);
 static u32 function_around(const Typer* t, u32 tok);
+static u32 c_reads_or_calls(Sema* s, u32 node, u32 depth);
+
+// Whether a C file is read as C89, which has no "__STDC_VERSION__".
+static bool is_c89(const Parser* p) {
+    StrId version = {};
+    return !strtab_find(&p->pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= p->pp->macro_of.count || p->pp->macro_of.data[version.value] == 0;
+}
 
 // A declaration's type in an instance; outside every instance, as it is written, which for a
 // declaration inside a template is Unresolved only if it depends on the template's parameters.
@@ -23309,11 +23316,8 @@ static void check_redefinition(Sema* s, u32 decl) {
     // (C's enumerator takes an integer: C++ says this of a value that narrows.)
     // (C99 took away declaring a function by calling it; clang makes an error of it. The names with "_" are a compiler's own.)
     if (d.kind == DeclKind::Function && p->lang_c && d.name != 0 && d.name < kNameSpecial && !((s->options.warnings.words[1] | parse_warnings_off_at(p, d.tok).words[1]) & kMoreImplicitFunctionOff)) {
-        // (C89 has no "__STDC_VERSION__".)
-        StrId version = {};
-        const bool c89 = !strtab_find(&p->pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= p->pp->macro_of.count || p->pp->macro_of.data[version.value] == 0;
         const DeclSyntax* x = syntax_or_null(s, decl);
-        if (!c89 && x != nullptr && (x->extra & 0xff) == kSyntaxImplicitC && ident_text(s, d.name).data[0] != '_' && tok_at(s, d.tok).ident == d.name) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
+        if (!is_c89(p) && x != nullptr && (x->extra & 0xff) == kSyntaxImplicitC && ident_text(s, d.name).data[0] != '_' && tok_at(s, d.tok).ident == d.name) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
     }
     if (d.kind == DeclKind::Function && p->lang_c && has_specifier(s, decl, Kw::constexpr_)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
@@ -28070,7 +28074,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             if (k == Kw::builtin_choose_expr) {
                 // "__builtin_choose_expr(c, a, b)": a or b, as it is (an lvalue stays one).
                 u32 chosen = chosen_operand(s, node, t->env);
-                if (chosen == 0 && s->p->lang_c && !t->judging && n.first != 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
+                if (chosen == 0 && s->p->lang_c && !t->judging && c_reads_or_calls(s, n.first, 0) != 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
                 return chosen != 0 ? type_expr(t, chosen, depth + 1) : unknown();
             }
             if (k == Kw::generic_) return generic_expr(t, node, depth);
@@ -49548,11 +49552,7 @@ static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note,
     s->asked_early = false;
     s->assert_at = first_token(p, note.node, 0);
     // (C89, with no "__STDC_VERSION__", has other block scopes than the C99 ones everything is looked up in here: not judged.)
-    bool c89 = false;
-    if (p->lang_c) {
-        StrId version = {};
-        c89 = !strtab_find(&p->pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= p->pp->macro_of.count || p->pp->macro_of.data[version.value] == 0;
-    }
+    const bool c89 = p->lang_c && is_c89(p);
     s->trivial_asked.push(Entity{});  // (a mark: what follows was asked for this one, not another; a file asks thousands)
     const u32 asked_before = s->trivial_asked.count;
     // (A condition is a bool, so the addresses of a block's own arrays may be met on the way.)
@@ -53190,7 +53190,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_c_static_variable(s, decl);
     for (u32 decl : checked.decls) check_c_declaration(s, decl);
     // ("int f(x) { ... }": C99 has no "int" for a parameter that nothing declares.)
-    for (u32 i = 0; i < p->knr_untyped_count && !(s->options.warnings.words[2] & kThirdImplicitIntOff); ++i) sema_report(s, p->knr_untyped[i], DiagSeverity::Error, DiagCode::ParameterNotDeclared);
+    for (u32 i = 0; i < p->knr_untyped_count && !(s->options.warnings.words[2] & kThirdImplicitIntOff) && !is_c89(p); ++i) sema_report(s, p->knr_untyped[i], DiagSeverity::Error, DiagCode::ParameterNotDeclared);
     for (u32 decl : checked.decls) check_c_unnamed_members(s, decl);
     for (u32 decl : checked.decls) check_c_enum(s, decl);
     for (u32 decl : checked.decls) check_c_alignment_and_parameters(s, decl);

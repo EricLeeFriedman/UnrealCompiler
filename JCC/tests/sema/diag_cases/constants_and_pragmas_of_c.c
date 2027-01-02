@@ -11,3 +11,7 @@ void f(void) {
     (void)L'ab'; // error
     (void)'ab';
 }
+#define KIND lib
+#pragma comment(KIND, "a")
+#define constant(x) (sizeof(int) == sizeof(*(8 ? ((void*)((long long)(x) * 0ll)) : (int*)8)))
+int g(int b) { return __builtin_choose_expr(constant(b), 1, 2); }

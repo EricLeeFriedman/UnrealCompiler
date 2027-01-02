@@ -2421,6 +2421,9 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         if (ds->is_extern) fail(p, "a destructor is a member of a class");  // (and read on)
         if (ds->is_friend && ds->first_tok > 0 && p->toks.data[ds->first_tok - 1].kind == Tok::Greater) fail(p, "a destructor cannot be declared as a template");  // (and read on)
     }
+    // ("~S(this S&)": neither a constructor nor a destructor takes the object explicitly.)
+    if (kind == DeclKind::Function && (d->flags & (kNameIsConstructor | kNameIsDestructor)) && !ds->has_type && !p->lang_c && p->tentative == 0 && d->name_tok + 2 < p->toks.count &&
+        p->toks.data[d->name_tok + 1].kind == Tok::LParen && kw_of(p->toks.data[d->name_tok + 2]) == Kw::this_) fail(p, "a constructor or destructor cannot have an explicit object parameter");  // (and read on)
     // (A data member may have its class's name, in a class that declares no constructor:
     // "struct List { Item List[4]; };". That is not a constructor. Nor is a function with a type
     // written, "void f::f()" of "typedef struct { void f(); } f;".)
@@ -2442,6 +2445,18 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
         guide_for = name;
         name = kNameDeductionGuide;
         if (ds->is_static && p->tentative == 0) fail(p, "a deduction guide cannot be 'static'");  // (and read on)
+        // (A guide is declared in the scope of its template, and named without a qualifier, [temp.deduct.guide]/3.)
+        if (p->tentative == 0 && !ds->is_friend) {
+            if (d->name_tok > 0 && p->toks.data[d->name_tok - 1].kind == Tok::ColonColon) fail(p, "a deduction guide is named without a qualifier");  // (and read on)
+            else {
+                bool here = false;
+                const u32 at_scope = declaring_scope(p, d);
+                for (u32 one = lookup_local(p, at_scope, guide_for); !here && one != 0; one = p->decls.data[one].prev_named) {
+                    here = p->decls.data[one].kind == DeclKind::ClassTemplate || p->decls.data[one].kind == DeclKind::AliasTemplate;
+                }
+                if (!here) fail(p, "a deduction guide is declared in the scope of its template");  // (and read on)
+            }
+        }
         // At the first guide, clang makes the class's implicit guides from its latest
         // declaration that is not a friend, and that declaration's template parameters become
         // theirs: they are listed without the class's name. (clang does the same at the first
@@ -2925,6 +2940,9 @@ bool parse_using(Parser* p) {
         u32 named = n.decl;
         for (u32 steps = 0; named != 0 && steps < 32 && p->decls.data[named].kind == DeclKind::Typedef && !(p->decls.data[named].flags & kDeclDependent); ++steps) named = p->decls.data[named].target;
         u32 found = find_tag(p, named, true);
+        if (named != 0 && (p->decls.data[named].kind == DeclKind::Class || p->decls.data[named].kind == DeclKind::ClassTemplate || p->decls.data[named].kind == DeclKind::Namespace) && p->tentative == 0) {
+            fail(p, "'using enum' names an enumeration");  // (and read on)
+        }
         if (found != 0 && p->decls.data[found].own_scope == 0) {
             // ("enum class E : int;": the definition.)
             for (u32 other = lookup_local(p, p->decls.data[found].scope, p->decls.data[found].name); other != 0; other = p->decls.data[other].prev_named) {
@@ -2965,6 +2983,7 @@ bool parse_using(Parser* p) {
             Declarator d = {};
             if (!parse_declarator(p, &d, kDeclaratorAbstract)) return false;
             if (p->tentative == 0) {
+                if (ds.is_auto && !d.has_trailing_return && !p->lang_c) fail(p, "'auto' is not allowed in a type alias");  // (and read on)
                 if (d.has_trailing_return && (!ds.is_auto || decltype_written(p, ds)) && !p->lang_c) fail(p, "a function with a return type after '->' is declared 'auto'");  // (and read on)
                 u32 alias = 0;
                 if (c.is_template) {

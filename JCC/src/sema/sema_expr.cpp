@@ -18593,7 +18593,11 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                     QualType declared = expr_decl_type(s, decl, inst);
                     if (declared == 0 || is_unresolved(s, declared)) return unknown();
                     TypeKind kind = canonical_type(s, declared).kind;
-                    if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return unknown();
+                    if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
+                        // (There is no pointer to a member that is a reference, [dcl.mptr]/3.)
+                        sema_report(s, operand.tok, DiagSeverity::Error, DiagCode::ReferenceMemberPointer);
+                        return unknown();
+                    }
                     member_type = lvalue(canonical(s, declared));
                 }
                 if (member_type.type == 0 || is_unresolved(s, member_type.type)) return unknown();
@@ -23374,7 +23378,16 @@ static void check_declaration_form(Sema* s, u32 decl) {
     // ("enum E : int" may name what is no type: a class after the ':' is never an underlying type.)
     if (d.kind == DeclKind::Enum && tok_is(s, d.tok + 1, Tok::Colon) && tok_at(s, d.tok + 2).kind == Tok::Identifier && (tok_is(s, d.tok + 3, Tok::Semi) || tok_is(s, d.tok + 3, Tok::LBrace))) {
         const u32 under = p->tok_ref.data[d.tok + 2];
-        if (under != 0 && under < p->decls.count && p->decls.data[under].kind == DeclKind::Class) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::EnumUnderlyingNotIntegral);
+        bool wrong = under != 0 && under < p->decls.count && p->decls.data[under].kind == DeclKind::Class;
+        // ("typedef float F; enum E : F {}".)
+        if (!wrong && under != 0 && under < p->decls.count && p->decls.data[under].kind == DeclKind::Typedef && !(p->decls.data[under].flags & (kDeclTemplated | kDeclDependent)) && !(p->scopes.data[d.scope].flags & kScopeTemplated)) {
+            const QualType type = decl_type(s, under, 0);
+            if (type != 0 && !is_unresolved(s, type)) {
+                const Type c = canonical_type(s, type);
+                wrong = c.kind != TypeKind::Builtin || c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble || c.builtin == Builtin::Void;
+            }
+        }
+        if (wrong) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::EnumUnderlyingNotIntegral);
     }
     // ("void f(enum { a } x);" and "enum { b } f();": no enumeration is defined there.)
     if (d.kind == DeclKind::Param || d.kind == DeclKind::Function) {

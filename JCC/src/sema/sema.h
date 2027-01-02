@@ -761,6 +761,7 @@ enum class DiagCode : u16 {
     UninitializedSelf,
     UninitializedLocal,
     UnusedLambdaCapture,
+    IgnoredQualifiers,
     UnusedLocalTypedef,
     UnusedPrivateField,
     UnusedConstVariable,
@@ -1084,7 +1085,8 @@ struct SemaDiag {
     Str unfit[4];          // and of an argument that does not convert: "'A' to 'B'"
 };
 UC_ASSERT_PLAIN_DATA(SemaDiag);
-constexpr u32 kMaxDiags = 256;  // errors, and as many warnings
+constexpr u32 kMaxDiags = 256;      // errors
+constexpr u32 kMaxWarnings = 1024;  // (a file of a project built with -Wconversion may well have some hundreds)
 
 enum class CandidateRefused : u8 { Count, TooFew, Argument, Template, Other };
 constexpr u32 kRefusedArgs = 6;  // how many arguments Sema::refused_args keeps
@@ -1569,7 +1571,7 @@ void sema_destroy(Sema* s);
 // Starts on a parsed translation unit; what an earlier one left is dropped.
 void sema_begin(Sema* s, Parser* p, const SemaOptions& options);
 // Records that the program has diagnostic `code` at token `tok`. One for each (token, code); at
-// most kMaxDiags errors and as many warnings. The tokens are in the parser's table; parse_token_place gives the line.
+// most kMaxDiags errors and kMaxWarnings warnings. The tokens are in the parser's table; parse_token_place gives the line.
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code);
 // The same, with the token of a second place it is about (0: none) and what its text ends in (copied; empty: nothing).
 void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u32 note, Str detail);

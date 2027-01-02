@@ -41827,6 +41827,13 @@ void closure_laid_out_at_site(Emit* e, QualType type, bool generated) {
     const Scope& home = p->scopes.data[p->decls.data[function].scope];
     if (home.kind == ScopeKind::Class && home.owner != 0 && !has_specifier(s, function, Kw::static_)) e->this_class = type_record(s, tag_key(s, home.owner), c.d);
     if (body_closure_site(s, &e->typer, type)) {
+        // (The pack of the function being generated, "e(1); T v(args...);" of a closure of another function, is set back after.)
+        const u32 own_pack = e->pack_param;
+        const u32 own_count = e->pack_count;
+        const u32 own_slot = e->pack_first_slot;
+        const u32 own_types = e->pack_type_at;
+        e->pack_param = 0;
+        e->pack_count = 0;
         // ("auto l = List(1, 2);", "return [=] { f(xs...); };": the pack it captures.)
         if (c.d != 0) closure_packs(e, function, c.d);
         const i32 index = lambda_info(e, c.a);
@@ -41835,8 +41842,10 @@ void closure_laid_out_at_site(Emit* e, QualType type, bool generated) {
             const char* why = nullptr;
             if (!emit_lambda(e, static_cast<u32>(index), &why)) fail(e, why != nullptr ? why : "a lambda");
         }
-        e->pack_param = 0;
-        e->pack_count = 0;
+        e->pack_param = own_pack;
+        e->pack_count = own_count;
+        e->pack_first_slot = own_slot;
+        e->pack_type_at = own_types;
     }
     e->typer = around;
     e->this_class = this_before;

@@ -315,6 +315,52 @@ void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, 
     }
 }
 
+// same_signature of a member of a class template, by its type as written: unknown where a parameter's type is not told.
+static bool same_written_signature(Sema* s, u32 a, u32 b, bool* unknown) {
+    const QualType ta = decl_type_written(s, a);
+    const QualType tb = decl_type_written(s, b);
+    if (ta == 0 || tb == 0 || canonical_type(s, ta).kind != TypeKind::Function || canonical_type(s, tb).kind != TypeKind::Function) {
+        *unknown = true;
+        return false;
+    }
+    const Type fa = canonical_type(s, ta);
+    const Type fb = canonical_type(s, tb);
+    const u16 mask = kTypeVariadic | kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue;
+    if ((fa.flags & mask) != (fb.flags & mask) || fa.c != fb.c) return false;
+    for (u32 i = 0; i < fa.c; ++i) {
+        const QualType pa = s->type_lists.data[fa.b + i];
+        const QualType pb = s->type_lists.data[fb.b + i];
+        if (is_unresolved(s, pa) || is_unresolved(s, pb)) {
+            *unknown = true;
+            return false;
+        }
+        if (canonical(s, pa) != canonical(s, pb)) return false;
+    }
+    return true;
+}
+
+void find_overridden_of_templated(Sema* s, Entity fn, Array<Entity>* out, bool* unknown) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[fn.decl];
+    for (u32 link = p->scopes.data[d.scope].first_link, steps = 0; link != 0 && steps < 64 && !*unknown; link = p->links.data[link].next, ++steps) {
+        const ScopeLink& l = p->links.data[link];
+        const u32 base = p->scopes.data[l.scope].owner;
+        if (l.dependent || base == 0 || p->decls.data[base].kind != DeclKind::Class || (p->scopes.data[l.scope].flags & kScopeTemplated)) {
+            *unknown = true;
+            return;
+        }
+        bool found = false;
+        for (u32 at = member_functions(s, base, d.name); at != 0; at = s->member_fn_list.data[at - 1].next) {
+            const u32 m = s->member_fn_list.data[at - 1].decl;
+            bool unsure = false;
+            if ((p->decls.data[m].flags & kDeclFriend) || !(method_facts(s, m, 0, &unsure) & kFactVirtual) || !same_written_signature(s, fn.decl, m, unknown)) continue;
+            out->push(Entity{m, 0});
+            found = true;
+        }
+        if (!found) find_overridden(s, base, 0, fn, out, unknown, 0);
+    }
+}
+
 namespace {
 
 // The virtual functions named as `method` that the bases of class definition `cls` show: on each way up, those of the first

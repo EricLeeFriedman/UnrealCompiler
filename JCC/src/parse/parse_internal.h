@@ -363,6 +363,7 @@ bool parse_expression(Parser* p);             // with the comma operator
 bool parse_assignment_expression(Parser* p);  // without it
 bool parse_constant_expression(Parser* p);    // a conditional-expression
 bool parse_initializer_clause(Parser* p);     // an assignment-expression or a braced list
+void no_braces_in_c(Parser* p);              // fails where a C file writes a braced list that initializes no declaration
 bool parse_braced_init_list(Parser* p);
 bool parse_expression_list(Parser* p, Tok closer);  // comma-separated initializer clauses, then `closer`
 bool parse_compound_statement(Parser* p);

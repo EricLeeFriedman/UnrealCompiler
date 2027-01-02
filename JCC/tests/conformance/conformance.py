@@ -1067,6 +1067,11 @@ def compiles_as_cxx(run, path):
     return bool(re.search(r"-std=(c|gnu)\+\+", run)) or not path.endswith(".c")
 
 
+# clang-verify tests of which only the runs with -fms-compatibility, which this compiler always has, are ours: "__FUNCTION__" in an instance's
+# constructor is the name alone in the others.
+MS_RUNS_ONLY = {"SemaCXX/source_location.cpp"}
+
+
 def run_verify_test(args, relative):
     if relative in OTHER_ABI:
         return "not-counted", "clang rejects it for Windows"
@@ -1079,6 +1084,8 @@ def run_verify_test(args, relative):
     if not runs:
         return "not-counted", "no %clang_cc1 -verify RUN line"
     runs = runs_for_our_targets(runs)
+    if relative in MS_RUNS_ONLY:
+        runs = [r for r in runs if "-fms-compatibility" in r]
     if not runs:
         return "not-counted", "a language, target or mode we do not compile"
     if any(UNSUPPORTED_MODE.search(r) or asks_about_another_target(text, r) for r in runs):
@@ -2053,6 +2060,7 @@ LIBCXX_NOT_COUNTED = (
 # The same, for what clang refuses at the same line, since the machine's headers are written for a 64-bit
 # long and the data model and ABI here are Windows's: (what the whole path matches, why).
 LIBCXX_NOT_COUNTED_LIKE = (
+    (r"libcxx/selftest/.*/compile-error\..*", "is an error in clang too (XFAIL: *): a test of the test runner"),
     (r"std/numerics/rand/rand\.eng/rand\.eng\.(mers|sub)/(assign|copy|ctor_result_type|ctor_sseq|default|discard|eval|io|result_type|seed_result_type|seed_sseq|values)\.pass\.cpp"
      r"|std/numerics/rand/rand\.adapt/rand\.adapt\.disc/(assign|copy|ctor_result_type|ctor_sseq|default|discard|eval|io|result_type|seed_result_type|seed_sseq|values)\.pass\.cpp"
      r"|std/numerics/rand/rand\.adapt/rand\.adapt\.ibits/(assign|copy|ctor_result_type|ctor_sseq|default|discard|io|seed_result_type|seed_sseq|values)\.pass\.cpp"

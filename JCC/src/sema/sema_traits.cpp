@@ -2570,8 +2570,7 @@ static bool publicly_derives(Sema* s, Entity derived, Entity base, u32 depth) {
 }
 
 // Whether a class is certainly not converted to its base `base` from outside the classes: the base
-// is not public, or `derived` has more than one subobject of it and names none of them itself. (One that it names is taken whatever its access is:
-// clang, compatible with cl, looks at no access then.)
+// is not public, or `derived` has more than one subobject of it and names none of them itself.
 bool base_conversion_barred(Sema* s, Entity derived, Entity base) {
     u32 count = 0;
     bool hidden = false;
@@ -2579,8 +2578,9 @@ bool base_conversion_barred(Sema* s, Entity derived, Entity base) {
     u32 seen_count = 0;
     if (!base_subobjects(s, derived, base, 0, &count, &hidden, seen, &seen_count, false)) return false;
     if (count < 2) return count == 1 && hidden && !publicly_derives(s, derived, base, 0);  // (a virtual base may be reached another way)
-    // (One the class itself names is taken before those further away, as cl does and clang when it is compatible with cl.)
-    return !is_direct_base(s, derived, base);
+    // (One the class itself names is taken before those further away, as cl does and clang when it is compatible with cl.
+    // Where no way to the base is public, it is converted to by none.)
+    return !is_direct_base(s, derived, base) || !publicly_derives(s, derived, base, 0);
 }
 
 static bool inherited_deleted(Sema* s, QualType made, u32 fn, u32 inst);

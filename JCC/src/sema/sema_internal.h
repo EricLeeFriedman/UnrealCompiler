@@ -385,6 +385,10 @@ bool using_base_function(Sema* s, u32* decl, u32* inst);
 u32 using_qualifier_start(const Sema* s, u32 tok);  // where the qualifier of a using-declaration's name at `tok` begins, or `tok`
 // A name that the classes around `env.of` inherit: looked for in their bases, as they are in `env.inst`.
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why);
+// Whether "Q::name" at `name_tok`, of a namespace, class or enumeration Q that is known whole, names nothing there.
+bool qualified_name_missing(Sema* s, u32 name_tok);
+// Whether the class or a base of it has "using enum E;", or might: names that lookup in it does not find.
+bool class_uses_enum(Sema* s, Entity cls, u32 depth);
 // "__super::name" in a member of a class: what each of the class's own bases has of that name, at most `cap`, in `found`. As MSVC has
 // it, overload resolution chooses among the functions of them all.
 constexpr u32 kMostSuperBases = 16;
@@ -501,6 +505,9 @@ u32 member_functions(Sema* s, u32 cls, u32 name);
 // Adds to `out` the functions of the bases of class definition `cls` (in `inst`) that `fn` overrides.
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
 bool lacks_final_overrider(Sema* s, u32 cls);
+// The same for a member of a class template, whose bases are not laid out: those written without its parameters are
+// looked in, and `*unknown` is set where there is another.
+void find_overridden_of_templated(Sema* s, Entity fn, Array<Entity>* out, bool* unknown);
 // Reports what is wrong with each declaration whatever it is used for (sema_members.cpp).
 void check_declared(Sema* s);
 void check_trait_operands(Sema* s);  // (sema_traits.cpp)
@@ -512,6 +519,7 @@ inline u32 checks_begin_tokens(const Sema* s) { return checks_begin(s) > 1 ? s->
 // sema_statements.cpp
 void check_statement_mistakes(Sema* s, u32 decl);
 void check_instance_mistakes(Sema* s, u32 decl, u32 inst);
+void check_call_mistakes(Sema* s, Typer* t, u32 function, u32 lambda);
 // Reports a class template named without its arguments among the tokens [first, last) of a qualified name, "TA::x", or of a type, "sizeof(TA)".
 void check_name_qualified_by_template(Sema* s, u32 first, u32 last, u32 scope);
 void check_type_names_template(Sema* s, u32 first, u32 end, u32 scope);
@@ -2209,6 +2217,7 @@ OperandWanted operand_wanted(Sema* s, Tok op, const Expr& object, const Expr& ot
 int class_operand_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out, OperandWanted wanted);
 // The function that conversion is by; 0 if there is none, or it is not told.
 u32 class_operand_function(Sema* s, const Expr& object, bool explicit_too, OperandWanted wanted);
+u32 class_converts_from_base(Sema* s, QualType cls);
 u32 class_operand_function(Sema* s, QualType cls, bool explicit_too, u32* inst, OperandWanted wanted);
 // Whether an object of a class converts to `to`, a number or a pointer, by a conversion function
 // (explicit ones too) or a lambda's closure it derives from: 1, 0, or -1 if that is not known.

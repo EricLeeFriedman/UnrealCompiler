@@ -85,3 +85,38 @@ namespace std {
 bad_cast::bad_cast() noexcept {} bad_cast::~bad_cast() noexcept {} const char* bad_cast::what() const noexcept { return "std::bad_cast"; }
 const char* bad_any_cast::what() const noexcept { return "bad any cast"; }
 }
+#include <functional>
+#include <system_error>
+#include <memory_resource>
+namespace std { inline namespace __1 {
+namespace placeholders { const __ph<1> _1{}; const __ph<2> _2{}; const __ph<3> _3{}; const __ph<4> _4{}; }
+error_category::~error_category() noexcept {}
+error_condition error_category::default_error_condition(int v) const noexcept { return error_condition(v, *this); }
+bool error_category::equivalent(int v, const error_condition& c) const noexcept { return default_error_condition(v) == c; }
+bool error_category::equivalent(const error_code& c, int v) const noexcept { return *this == c.category() && c.value() == v; }
+namespace { struct Category : error_category {
+    const char* the_name; Category(const char* n) : the_name(n) {}
+    const char* name() const noexcept override { return the_name; }
+    string message(int) const override { return "error"; }
+}; }
+const error_category& generic_category() noexcept { static Category c("generic"); return c; }
+const error_category& system_category() noexcept { static Category c("system"); return c; }
+string error_code::message() const { return category().message(value()); }
+system_error::system_error(error_code ec, const char* what) : runtime_error(string(what) + ": " + ec.message()), __ec_(ec) {}
+system_error::system_error(error_code ec, const string& what) : runtime_error(what + ": " + ec.message()), __ec_(ec) {}
+system_error::system_error(error_code ec) : runtime_error(ec.message()), __ec_(ec) {}
+system_error::~system_error() noexcept {}
+const char* bad_expected_access<void>::what() const noexcept { return "bad access to std::expected"; }
+namespace pmr {
+memory_resource::~memory_resource() {}
+namespace { struct NewDelete : memory_resource {
+    void* do_allocate(size_t n, size_t a) override { return ::operator new(n, align_val_t(a)); }
+    void do_deallocate(void* p, size_t, size_t a) override { ::operator delete(p, align_val_t(a)); }
+    bool do_is_equal(const memory_resource& o) const noexcept override { return this == &o; }
+}; }
+memory_resource* new_delete_resource() noexcept { static NewDelete r; return &r; }
+memory_resource* get_default_resource() noexcept { return new_delete_resource(); }
+// (Every request from the system: a program sees only that it is served.)
+void* monotonic_buffer_resource::do_allocate(size_t n, size_t a) { return __res_->allocate(n, a); }
+}
+} }

@@ -226,6 +226,7 @@ const char* text_with_name(DiagCode code) {
     switch (code) {
         case DiagCode::UnusedVariable: return "the variable '%' is never used";
         case DiagCode::UnusedLambdaCapture: return "lambda capture '%' is not used";
+        case DiagCode::IgnoredQualifiers: return "'%' on the type a function returns has no effect";
         case DiagCode::UnusedLocalTypedef: return "unused typedef '%'";
         case DiagCode::UnusedPrivateField: return "private field '%' is not used";
         case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qualifier";
@@ -587,6 +588,41 @@ void write_pp_warning(Writer* w, u32 index) {
     }
 }
 
+// Past the macro that is used at `loc`: past the ")" that closes its arguments, on a later line perhaps, or past its name.
+static u32 after_macro_use(const Parser* p, u32 loc, u32 name_length) {
+    u32 column = 0;
+    if (!pp_column(p->pp, loc, &column) || column == 0) return loc + name_length;
+    u32 line = loc - (column - 1);
+    u32 i = column - 1 + name_length;
+    u32 depth = 0;
+    char quote = 0;
+    for (u32 lines = 0; lines < 32; ++lines) {
+        const Str text = pp_line_text(p->pp, line);
+        for (; i < text.len; ++i) {
+            const char c = text.data[i];
+            if (quote != 0) {
+                if (c == '\\') ++i;
+                else if (c == quote) quote = 0;
+                continue;
+            }
+            if (depth == 0 && c != '(' && c != ' ' && c != '\t') return loc + name_length;
+            if (c == '(') ++depth;
+            if (c == ')' && --depth == 0) return line + i + 1;
+            if (c == '"' || c == '\'') quote = c;
+        }
+        // (The next line, whether this one ends in one character or two.)
+        u32 next = line + static_cast<u32>(text.len) + 1;
+        if (!pp_column(p->pp, next, &column)) break;
+        if (column != 1) {
+            ++next;
+            if (!pp_column(p->pp, next, &column) || column != 1) break;
+        }
+        line = next;
+        i = 0;
+    }
+    return loc + name_length;
+}
+
 // (Where in the macro a message's token is, for one a macro writes.)
 void put_macro_note(Writer* w, u32 tok_index, const Place& place) {
     const PpToken& tok = w->p->toks.data[tok_index];
@@ -602,8 +638,8 @@ void write_parse_error(Writer* w, const ParseDiag& diag) {
     if (strncmp(diag.message, "expected ';' after", 18) == 0 && diag.tok != 0) {
         const PpToken& before = w->p->toks.data[diag.tok - 1];
         const Place use = place_of(w->p, diag.tok - 1);
-        if (use.loc == before.loc) {
-            place = {before.loc + before.length, 1};
+        if (use.loc == before.loc || use.length != 0) {
+            place = {use.loc == before.loc ? before.loc + before.length : after_macro_use(w->p, use.loc, use.length), 1};
             begin_message(w, place.loc, Kind::Error);
             put(w, str_from_cstr(diag.message));
             return put_tail(w, place.loc, place.length, Str{}, false);
@@ -672,6 +708,33 @@ static bool told_initializes(const Parser* p, u32 tok) {
     if (before != Tok::Identifier) return false;
     const Kw word = kw_of(p->toks.data[tok - 3]);
     return word != Kw::return_ && word != Kw::throw_ && word != Kw::new_ && word != Kw::case_;
+}
+
+// The name that "name = ...tok..." initializes, or the start of what "return ...tok..." gives back, where `tok` stands
+// inside that and in no brackets of its own, or 0.
+static u32 told_initialized_name(const Parser* p, u32 tok) {
+    u32 depth = 0;
+    for (u32 at = tok - 1, steps = 0; at > 2 && steps < 64; --at, ++steps) {
+        const Tok kind = p->toks.data[at].kind;
+        if (kind == Tok::RParen || kind == Tok::RSquare || kind == Tok::RBrace) {
+            ++depth;
+        } else if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) {
+            if (depth == 0) return 0;
+            --depth;
+        } else if (depth == 0) {
+            // ("return c\n ? a : b;" is told where what is returned starts.)
+            if (kind == Tok::Identifier && kw_of(p->toks.data[at]) == Kw::return_) return at + 1;
+            if (kind == Tok::Semi || kind == Tok::Comma) return 0;
+            if (kind != Tok::Equal) continue;
+            // (A member's default initializer is told where it is written.)
+            if (!told_initializes(p, at + 1)) return 0;
+            for (u32 i = 1; i < p->decls.count; ++i) {
+                if (p->decls.data[i].tok == at - 1 && p->decls.data[i].kind == DeclKind::Field) return 0;
+            }
+            return at - 1;
+        }
+    }
+    return 0;
 }
 
 static bool told_assigns(const Parser* p, u32 tok) {
@@ -765,6 +828,8 @@ static u32 told_token(const Parser* p, DiagCode code, u32 tok) {
             }
             // ("S s = {1, 2};")
             if (code == DiagCode::NoMatchingConstructor && told_kind(p, tok - 1, Tok::LBrace) && told_kind(p, tok - 2, Tok::Equal) && told_kind(p, tok - 3, Tok::Identifier)) return tok - 3;
+            // ("B b = s.Make();" is told at b wherever the error's own token stands in what b is made from.)
+            if (const u32 name = told_initialized_name(p, tok); name != 0) return name;
             if (!told_initializes(p, tok)) return tok;
             return code == DiagCode::InvalidConversion && told_kind(p, tok - 1, Tok::LBrace) ? tok : tok - 2;
         case DiagCode::NotVirtual:
@@ -997,7 +1062,7 @@ Str sema_write_warnings(Sema* s, Arena* arena, const MessageOptions& options) {
     w.p = s->p;
     for (u32 i = 0; i < pp->warnings.count; ++i) write_pp_warning(&w, i);
     write_sema_messages(&w, s, false);
-    if (pp->warning_count > pp->warnings.count || s->diags.count - s->error_count >= kMaxDiags)
+    if (pp->warning_count > pp->warnings.count || s->diags.count - s->error_count >= kMaxWarnings)
         put(&w, str_lit("note: there may be more warnings than are shown for this file\n"));
     return Str{w.text.data, w.text.count};
 }
@@ -1020,6 +1085,7 @@ Str sema_warning_name(DiagCode code) {
     switch (code) {
         case DiagCode::UnusedVariable: return str_lit("unused-variable");
         case DiagCode::UnusedLambdaCapture: return str_lit("unused-lambda-capture");
+        case DiagCode::IgnoredQualifiers: return str_lit("ignored-qualifiers");
         case DiagCode::UnusedLocalTypedef: return str_lit("unused-local-typedef");
         case DiagCode::UnusedPrivateField: return str_lit("unused-private-field");
         case DiagCode::UnusedConstVariable: return str_lit("unused-const-variable");

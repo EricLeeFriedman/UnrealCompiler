@@ -443,6 +443,48 @@ static bool may_reach_bases(Sema* s, u32 fn, u32 def) {
     return false;
 }
 
+// "static const void n = 1;" or "void x;" in a class template: no instance has an object of type void.
+static void check_templated_void_object(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    if (d.parent != p->scopes.data[d.scope].owner || !(p->scopes.data[d.scope].flags & kScopeTemplated) || (d.flags & kDeclSpecialization)) return;
+    const QualType type = decl_type_written(s, decl);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VoidObject);
+}
+
+// Of a class template's member function whose return type, and that of a function it overrides, depend on nothing: the two
+// are the same, or pointers or references to classes, whichever arguments the template is given.
+static void check_templated_override_return(Sema* s, u32 fn, const DeclSyntax& x) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[fn];
+    if (d.parent == 0 || p->decls.data[d.parent].kind != DeclKind::Class || d.name == kNameConstructor || d.name == kNameDestructor || (x.extra & kSyntaxStatic)) return;
+    if ((d.flags & (kDeclFriend | kDeclTemplated | kDeclSpecialization)) || !(p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    const QualType mine = decl_type_written(s, fn);
+    if (mine == 0 || is_unresolved(s, mine) || !depends_on_nothing(s, mine, 0)) return;
+    Temp temp = temp_begin(&s->scratch);
+    Array<Entity> overridden = {};
+    overridden.init(&s->scratch);
+    bool unknown = false;
+    find_overridden_of_templated(s, Entity{fn, 0}, &overridden, &unknown);
+    bool wrong = false;
+    for (u32 i = 0; i < overridden.count && !unknown && !wrong; ++i) {
+        if (overridden.data[i].inst != 0) continue;
+        const QualType theirs = decl_type_written(s, overridden.data[i].decl);
+        if (theirs == 0 || is_unresolved(s, theirs) || !depends_on_nothing(s, theirs, 0)) continue;
+        const QualType a = canonical(s, canonical_type(s, mine).a);
+        const QualType b = canonical(s, canonical_type(s, theirs).a);
+        const Type ra = canonical_type(s, a);
+        const Type rb = canonical_type(s, b);
+        const bool classes = ra.kind == rb.kind && (ra.kind == TypeKind::Pointer || ra.kind == TypeKind::LValueRef || ra.kind == TypeKind::RValueRef) && canonical_type(s, ra.a).kind == TypeKind::Record &&
+                             canonical_type(s, rb.a).kind == TypeKind::Record;
+        wrong = a != b && !classes;
+    }
+    temp_end(temp);
+    if (wrong) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::OverridesOtherReturn);
+}
+
 static bool another_says_override(Sema* s, u32 cls) {
     const Parser* p = s->p;
     for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
@@ -1579,6 +1621,19 @@ void check_deleted_first(Sema* s, u32 decl) {
     }
 }
 
+// "static bool v = false;" in a class template: no instance makes a number that is not const one that is. Only a type
+// written with the words of a number, or "auto" of a literal, is judged: a named type, a parameter's too, may be const.
+void check_templated_static_value(Sema* s, u32 decl, const Specifiers& spec) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    if (d.init == 0 || d.parent != p->scopes.data[d.scope].owner || !(p->scopes.data[d.scope].flags & kScopeTemplated) || (d.flags & kDeclSpecialization)) return;
+    if ((spec.words & kSpecConstexpr) || has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::const_)) return;
+    const NodeKind value = p->nodes.data[d.init].kind;
+    const bool literal = value == NodeKind::Number || value == NodeKind::Bool;
+    const bool judged = (spec.words & (kSpecInt | kSpecFloating | kSpecDouble | kSpecChar | kSpecOtherChar | kSpecSizedInt | kSpecShort | kSpecSigned | kSpecUnsigned)) != 0 || (literal && (spec.words & kSpecAuto));
+    if (judged) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
+}
+
 void check_one(Sema* s, u32 decl, const OddNames& names) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[decl];
@@ -1631,6 +1686,7 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
         }
     }
     if (in_class && d.kind == DeclKind::Function && !p->lang_c) check_override_without_base(s, decl, x);
+    if (in_class && d.kind == DeclKind::Function && !p->lang_c && ((x.extra & kSyntaxOverride) || (d.name < names.count && names.virtuals[d.name]))) check_templated_override_return(s, decl, x);
     // (A constructor and a template are never virtual: "A() override {}", "template <class T> void f() override;".)
     if (d.kind == DeclKind::Function && !p->lang_c && (x.extra & (kSyntaxOverride | kSyntaxFinal)) && !(d.flags & kDeclFriend) && (d.name == kNameConstructor || (d.flags & kDeclTemplated))) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
@@ -1663,6 +1719,8 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
         while (arrow < x.decl_end && !tok_is(s, arrow, Tok::Arrow)) ++arrow;
         if (arrow >= x.decl_end) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
     }
+    if (!p->lang_c && d.kind == DeclKind::Var && in_class) check_templated_static_value(s, decl, spec);
+    if (!p->lang_c && (d.kind == DeclKind::Var || d.kind == DeclKind::Field) && in_class) check_templated_void_object(s, decl);
     if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return;
     if (d.kind == DeclKind::Param && !param_checked_alone(s, decl)) return;
     const bool plain = (d.kind == DeclKind::Function || d.kind == DeclKind::Field) && plainly_right(s, d, x, spec, names);

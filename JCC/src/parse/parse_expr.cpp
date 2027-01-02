@@ -969,6 +969,18 @@ bool parse_type_in_parens(Parser* p, DeclCtx ctx) {
 }
 
 // After a type in an expression: T(args) or T{args}. `type` is the Type's node.
+// "x = T;", "return T;", "&T)" and ": m(T)" of a template's type parameter: nothing but a value can be written there.
+static bool template_type_as_value(const Parser* p, u32 first) {
+    const Tok before = p->toks.data[first - 1].kind;
+    const bool ends = at(p, Tok::Semi) || at(p, Tok::RParen) || at(p, Tok::Comma);
+    if (at(p, Tok::Semi) && (before == Tok::Equal || kw_of(p->toks.data[first - 1]) == Kw::return_)) return true;
+    const Tok further = p->toks.data[first - 2].kind;
+    if (before == Tok::Amp && ends && (further == Tok::LParen || further == Tok::Equal || further == Tok::Comma)) return true;
+    const Tok third = first > 3 ? p->toks.data[first - 3].kind : Tok::Semi;
+    return before == Tok::LParen && at(p, Tok::RParen) && further == Tok::Identifier && (third == Tok::Colon || third == Tok::Comma) &&
+           (p->toks.data[p->pos + 1].kind == Tok::LBrace || p->toks.data[p->pos + 1].kind == Tok::Comma);
+}
+
 bool parse_functional_cast_tail(Parser* p, u32 type) {
     if (at(p, Tok::LParen)) {
         u32 made = node_wrap(p, NodeKind::Construct, p->pos, type);
@@ -1597,6 +1609,10 @@ bool parse_primary(Parser* p) {
             // ("return T;" or "x = T;" with T a typedef: C makes no value of a type by naming it. Said only there: builtins are given types.)
             if (p->lang_c && p->tentative == 0 && at(p, Tok::Semi) && (before == Tok::Equal || kw_of(p->toks.data[first != 0 ? first - 1 : 0]) == Kw::return_) &&
                 (n.kind == NameKind::Type || (n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef))) fail(p, "a type name cannot be used as an expression");  // (and read on)
+            if (n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::TemplateTypeParam && p->tentative == 0 && first > 2 && template_type_as_value(p, first)) fail(p, "a type cannot be used as an expression");  // (and read on)
+            // ("TString.ts" and "&Instr)" in C: a typedef's name is no value. The compiler's own are given types.)
+            if (p->lang_c && p->tentative == 0 && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef && !(p->decls.data[n.decl].flags & kDeclHidden) &&
+                (at(p, Tok::Period) || (at(p, Tok::RParen) && first > 0 && p->toks.data[first - 1].kind == Tok::Amp))) fail(p, "a type name cannot be used as an expression");  // (and read on)
             if (n.kind == NameKind::Type || unseen_type || (at(p, Tok::LParen) && type_of_base(p, n)) ||
                 (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
                 return parse_functional_cast_tail(p, node_type(p, first));
@@ -2162,11 +2178,39 @@ static bool parse_postfix_after(Parser* p, u32 left) {
 }
 
 // An operator or keyword in front of a cast-expression.
+// "&5", "*true", and "&N" or "*N" of a template's parameter declared with a keyword's type, "int N": such a value is at no
+// place and points at nothing, in a template that is never made too.
+static void report_operand_without_place(Parser* p, u32 made, u32 operand) {
+    const Tok op = static_cast<Tok>(p->nodes.data[made].op);
+    if (p->lang_c || p->nodes.data[made].kind != NodeKind::Unary || (op != Tok::Amp && op != Tok::Star)) return;
+    const Node& n = p->nodes.data[operand];
+    bool none = false;
+    if (n.kind == NodeKind::Bool) {
+        none = true;
+    } else if (n.kind == NodeKind::Number && n.tok < p->toks.count) {
+        const Str written = pp_spelling(p->pp, &p->arena, p->toks.data[n.tok]);
+        none = written.len != 0;
+        for (u32 i = 0; i < written.len && none; ++i) none = (written.data[i] >= '0' && written.data[i] <= '9') || written.data[i] == '.';
+    } else if (n.kind == NodeKind::Name && n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::TemplateValueParam) {
+        const u32 named = p->decls.data[n.ref].tok;
+        if (named > 0 && named < p->toks.count) {
+            const Kw type = kw_of(p->toks.data[named - 1]);
+            none = type == Kw::int_ || type == Kw::bool_ || type == Kw::unsigned_ || type == Kw::long_ || type == Kw::char_ || type == Kw::short_;
+        }
+    }
+    if (!none) return;
+    const u32 saved = p->pos;
+    p->pos = p->nodes.data[made].tok;
+    fail(p, op == Tok::Amp ? "cannot take the address of a value that is at no place" : "indirection requires a pointer operand");
+    p->pos = saved;
+}
+
 bool parse_prefixed(Parser* p, NodeKind kind) {
     u32 made = node_new(p, kind, p->pos);
     if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
     bump(p);
     bool ok = parse_cast_expression(p);
+    if (ok && p->tentative == 0 && made != 0 && p->node != 0) report_operand_without_place(p, made, p->node);
     node_add(p, made, p->node);
     p->node = made;
     return ok;
@@ -2803,6 +2847,7 @@ bool parse_assignment_expression(Parser* p) {
         u32 left = p->node;
         u32 op_tok = p->pos;
         bump(p);
+        no_braces_in_c(p);
         bool ok = parse_initializer_clause(p);
         // (A right side that did not parse, "k = ...", left no node of its own: the left again
         // would be the same node twice in one list.)
@@ -2829,6 +2874,11 @@ bool parse_expression(Parser* p) {
         if (!parse_assignment_expression(p)) return false;
         left = node_binary(p, NodeKind::Comma, op_tok, left, p->node);
     }
+}
+
+void no_braces_in_c(Parser* p) {
+    // ("x = {};", "f({})" and "return {};": C writes braces only where a declaration is initialized.)
+    if (p->lang_c && p->tentative == 0 && at(p, Tok::LBrace)) fail(p, "expected expression");  // (and read on)
 }
 
 bool parse_initializer_clause(Parser* p) {
@@ -2995,6 +3045,7 @@ bool parse_expression_list(Parser* p, Tok closer) {
     u32 last = 0;
     for (;;) {
         const u32 first_node = p->nodes.count;
+        if (closer == Tok::RParen) no_braces_in_c(p);
         if (!parse_initializer_clause(p)) return false;
         u32 element = p->node;
         if (at(p, Tok::Ellipsis)) {

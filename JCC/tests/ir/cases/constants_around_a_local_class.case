@@ -1,0 +1,19 @@
+// Constants of the function or the lambda around a local class, read by its members and by lambdas in them.
+struct P { int a, b; constexpr int sum() const { return a + b; } };
+int c_0() { auto l = [](auto x) { constexpr int c = int(sizeof(x)) + 4; struct L { int m(int k) const { return [=](auto y) { return y * k + c; }(3); } }; return L{}; }; return l(1).m(2) * 100 + l('c').m(3); }
+int c_1() { auto l = [](auto x) { constexpr double c = sizeof(x) + 0.5; struct L { double m(int k) const { return c * k; } double n(int k) const { return [=](auto y) { return y * k + c; }(3); } }; return L{}; }; return int(l(1).m(2) * 100 + l('c').n(3)); }
+int c_2() { auto l = [](int x) { constexpr const char* c = "abc"; struct L { char m(int k) const { return c[k]; } char n(int k) const { return [=] { return c[k]; }(); } }; return L{}; }; return l(1).m(2) * 1000 + l('c').n(1); }
+int c_3() { auto l = [](auto x) { constexpr P p{int(sizeof(x)), 2}; struct L { int m(int k) const { return p.a * k; } int n(int k) const { return [=](auto y) { return p.b * k + y; }(3); } }; return L{}; }; return l(1).m(2) * 1000 + l('c').n(1); }
+template <class T> auto f4() { constexpr P p{int(sizeof(T)), 2}; constexpr int a[3] = {1, 2, int(sizeof(T))}; struct L { int m(int k) const { return p.a * k + a[1]; } int n(int k) const { return [=](auto y) { return p.b * k + y + a[2]; }(3); } }; return L{}; }
+int c_6() { auto l = []<int N>(int x) { struct L { int m(int k) const { return [=](auto y) { return y * k + N; }(3); } int q[N] = {N}; }; return L{}; }; return l.template operator()<3>(2).m(2) * 100 + l.template operator()<4>(1).q[0]; }
+int c_7() { auto l = [](auto... x) { constexpr int n = sizeof...(x); struct L { int m(int k) const { return [&](auto... y) { return (y + ... + k) + n; }(3, 4); } }; return L{}; }; return l(1, 2, 3).m(2) * 100 + l('c').m(3); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    return static_cast<int>(h & 0x7fffffff);
+}

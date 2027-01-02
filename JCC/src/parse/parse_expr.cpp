@@ -87,6 +87,9 @@ bool parse_operator_id(Parser* p, NameInfo* out) {
             // operator"" _x, or operator""_x where the suffix is part of the string token.
             const Str written = pp_spelling(p->pp, &p->arena, cur(p));
             bool suffixed = written.len != 0 && written.data[written.len - 1] != '"';
+            if (written.len < 2 || written.data[0] != '"' || written.data[1] != '"') {
+                if (p->tentative == 0) fail(p, "the string of a literal operator is \"\"");  // (and read on)
+            }
             bump(p);
             // (More empty strings join it, CWG 1473: operator"" "" _x.)
             while (tk(p) == Tok::StringLiteral) {
@@ -745,6 +748,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
 
         bool more = at(p, Tok::ColonColon);
         if (more && (mode & kNameDeclarator) && peek(p).kind == Tok::Star) more = false;
+        if (more && p->lang_c && p->tentative == 0) return fail(p, "'::' is not part of C");  // ("s::member" for "s->member")
         if (more) {
             // What the component names decides where the next one is looked up.
             bool dep = false;
@@ -1062,6 +1066,13 @@ bool parse_new(Parser* p) {
     }
     if (ok && left_out && p->tentative == 0 && !at(p, Tok::LParen) && !at(p, Tok::LBrace))
         fail(p, "an array made by 'new' needs a size or an initializer");  // (and read on)
+    // ("new (int[])".)
+    if (ok && typed && p->tentative == 0 && !at(p, Tok::LParen) && !at(p, Tok::LBrace) && p->pos >= 3 && p->toks.data[p->pos - 1].kind == Tok::RParen && p->toks.data[p->pos - 2].kind == Tok::RSquare && p->toks.data[p->pos - 3].kind == Tok::LSquare)
+        fail(p, "an array made by 'new' needs a size or an initializer");  // (and read on)
+    // ("new int[][]{ ... }": only the first bound may be left to the initializer.)
+    if (ok && !typed && p->tentative == 0 && p->pos >= 3 && p->toks.data[p->pos - 1].kind == Tok::RSquare && p->toks.data[p->pos - 2].kind == Tok::LSquare && p->toks.data[p->pos - 3].kind == Tok::RSquare) {
+        fail(p, "only the first bound of an array made by 'new' may be left out");  // (and read on)
+    }
     if (ok) {
         if (at(p, Tok::LParen)) {
             u32 init = node_new(p, NodeKind::ParenInit, p->pos);
@@ -1135,6 +1146,55 @@ static bool too_large_for_64_bits(Str text, u64 end) {
 
 // What is wrong with a number as it is spelled, "08" or "1abc"; null if nothing is. A suffix is one of C++'s, of its
 // library's literals, of MSVC's or GNU's, or a program's own, which starts with "_".
+// 1 where a decimal floating literal is too large for its type, 2 where it is too small to be anything but zero, else 0.
+static u32 floating_out_of_range(Str text) {
+    if (text.len > 1 && text.data[0] == '0' && (text.data[1] | 0x20) == 'x') return 0;
+    u64 lead = 0;    // its first 19 digits that matter
+    u32 held = 0;
+    i32 power = 0;   // of ten, of the first of them
+    i32 before = 0;  // digits before the point, from the first that matters
+    i32 zeros = 0;   // between the point and the first that matters
+    bool point = false, floating = false;
+    u64 i = 0;
+    for (; i < text.len && ((text.data[i] >= '0' && text.data[i] <= '9') || text.data[i] == '.' || text.data[i] == '\''); ++i) {
+        const char c = text.data[i];
+        if (c == '\'') continue;
+        if (c == '.') {
+            point = floating = true;
+            continue;
+        }
+        if (held == 0 && c == '0') {
+            zeros += point ? 1 : 0;
+            continue;
+        }
+        before += point ? 0 : 1;
+        if (held < 19) {
+            lead = lead * 10 + static_cast<u64>(c - '0');
+            ++held;
+        }
+    }
+    if (i < text.len && (text.data[i] | 0x20) == 'e') {
+        floating = true;
+        ++i;
+        const bool down = i < text.len && text.data[i] == '-';
+        i += i < text.len && (text.data[i] == '-' || text.data[i] == '+') ? 1u : 0u;
+        for (; i < text.len && ((text.data[i] >= '0' && text.data[i] <= '9') || text.data[i] == '\''); ++i) {
+            if (text.data[i] != '\'' && power < 100000) power = power * 10 + (text.data[i] - '0');
+        }
+        if (down) power = -power;
+    }
+    if (!floating || held == 0) return 0;
+    const bool single = i < text.len && (text.data[i] | 0x20) == 'f' && i + 1 == text.len;
+    if (i < text.len && !single && !((text.data[i] | 0x20) == 'l' && i + 1 == text.len) && text.data[i] != '_') return 0;  // (f16 and its like have their own)
+    for (; held < 19; ++held) lead *= 10;
+    power += before != 0 ? before - 1 : -zeros - 1;
+    // (The first value that rounds to infinity, and half the least one above zero.)
+    const i32 most = single ? 38 : 308, least = single ? -46 : -324;
+    const u64 above = single ? 3402823567797336616ull : 1797693134862315808ull, below = single ? 7006492321624085355ull : 2470328229206232721ull;
+    if (power > most || (power == most && lead >= above)) return 1;
+    return power < least || (power == least && lead <= below) ? 2u : 0u;
+}
+
 static const char* wrong_number(Str text) {
     u64 i = 0;
     u32 base = 10;
@@ -1322,8 +1382,7 @@ static const char* literal_error(Str text, Tok kind, bool cpp, u32* odd) {
     if (wrong != nullptr || !character) return wrong;
     // (Four characters are a code such as 'RIFF', which clang warns of only when asked.)
     if (kind == Tok::CharConstant && units > 1 && units != 4) *odd |= kOddMultiCharacter;
-    // (C refuses u8'ab', u'ab' and U'ab' too; L'ab' it takes.)
-    if (units > 1 && (cpp ? kind != Tok::CharConstant : kind == Tok::Utf8CharConstant || kind == Tok::Utf16CharConstant || kind == Tok::Utf32CharConstant)) return "a character literal with a prefix holds one character";
+    if (units > 1 && kind != Tok::CharConstant) return "a character literal with a prefix holds one character";
     if (wide && units == 1 && bits == 8 && cpp) return "the character does not fit in a narrow character literal";
     if (astral && units == 1 && bits == 16 && cpp) return "the character takes two units and does not fit in one character literal";
     return nullptr;
@@ -1378,8 +1437,11 @@ bool parse_primary(Parser* p) {
         case Tok::Number:
             p->node = node_new(p, NodeKind::Number, p->pos);
             if (p->tentative == 0) {
-                const char* wrong = wrong_number(pp_spelling(p->pp, &p->arena, t));
+                const Str spelled = pp_spelling(p->pp, &p->arena, t);
+                const char* wrong = wrong_number(spelled);
                 if (wrong != nullptr) fail(p, wrong);  // (and read on)
+                const u32 out = floating_out_of_range(spelled);
+                if (out != 0 && p->ranged_literal_count < 64) p->ranged_literals[p->ranged_literal_count++] = p->pos * 2 + (out - 1);
             }
             bump(p);
             return true;
@@ -2117,6 +2179,18 @@ bool parse_size_operand(Parser* p, u32 made) {
         ok = parse_type_id(p, DeclCtx::TypeId);
         p->node = ok ? node_type(p, first) : 0;
     } else {
+        // ("sizeof(C, C)": a type in the parentheses is all that may stand there.)
+        if (p->tentative == 0 && at(p, Tok::LParen) && p->pos + 2 < p->toks.count && p->toks.data[p->pos + 2].kind == Tok::Comma) {
+            const PpToken& first = p->toks.data[p->pos + 1];
+            const u32 found = first.kind == Tok::Identifier ? lookup_unqualified(p, first.ident) : 0;
+            const DeclKind kind = found != 0 ? p->decls.data[found].kind : DeclKind::Var;
+            if (is_builtin_type_keyword(kw_of(first)) || (found != 0 && (kind == DeclKind::Class || kind == DeclKind::Typedef || kind == DeclKind::TemplateTypeParam))) {
+                bump(p);
+                bump(p);
+                fail(p, "expected ')'");
+                p->pos -= 2;
+            }
+        }
         ok = parse_cast_expression(p);
     }
     node_add(p, made, p->node);
@@ -2282,6 +2356,10 @@ bool parse_lambda(Parser* p) {
                 const NameKind kind = found != 0 ? classify(p, found) : NameKind::Unknown;
                 const DeclKind of = found != 0 ? p->decls.data[found].kind : DeclKind::Var;
                 if (p->tentative == 0 && (kind == NameKind::Type || kind == NameKind::ClassTemplate || kind == NameKind::Namespace || of == DeclKind::Field || of == DeclKind::Enumerator)) fail(p, "a lambda captures a variable");  // (and read on)
+                // (A variable to capture is a local one, all of which are declared by now: a name that nothing
+                // visible declares is wrong, whatever else in the file has that name. Not "__func__" and its like.)
+                const Str text = found == 0 && p->tentative == 0 ? strtab_get(&p->pp->session->idents, StrId{name}) : Str{};
+                if (text.len != 0 && !(text.len > 1 && text.data[0] == '_' && text.data[1] == '_')) p->lost_captures.push(name_tok);
             }
             if (at(p, Tok::Equal) || at(p, Tok::LBrace) || at(p, Tok::LParen)) {
                 // An init-capture declares a variable, which its own initializer does not see:

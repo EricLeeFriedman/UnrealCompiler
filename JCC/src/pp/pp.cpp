@@ -828,11 +828,12 @@ void pragma_warnings(Pp* pp, const PpToken* tokens, u32 count, u32 loc_add) {
     } else if (count > 3 && tokens[3].kind == Tok::StringLiteral) {
         const Str flag = string_content(pp, tokens[3], loc_add);
         const bool all = str_eq(flag, str_lit("-Weverything"));
-        u32 others = all ? kPpWarnMacroRedefined | kPpWarnExtraTokens | kPpWarnDirective | kPpWarnComment : 0u;
+        u32 others = all ? kPpWarnMacroRedefined | kPpWarnExtraTokens | kPpWarnDirective | kPpWarnComment | kPpWarnIgnoredPragma : 0u;
         if (str_eq(flag, str_lit("-Wmacro-redefined"))) others = kPpWarnMacroRedefined;
         if (str_eq(flag, str_lit("-Wextra-tokens"))) others = kPpWarnExtraTokens;
         if (str_eq(flag, str_lit("-W#warnings")) || str_eq(flag, str_lit("-Wcpp"))) others = kPpWarnDirective;
         if (str_eq(flag, str_lit("-Wcomment")) || str_eq(flag, str_lit("-Wcomments")) || str_eq(flag, str_lit("-Wall")) || str_eq(flag, str_lit("-Wmost"))) others = kPpWarnComment;
+        if (str_eq(flag, str_lit("-Wignored-pragmas"))) others = kPpWarnIgnoredPragma;
         if (str_eq(flag, str_lit("-Winvalid-token-paste"))) others = kPpNoPasteError;
         pp->warnings_off = str_eq(verb, str_lit("ignored")) ? pp->warnings_off | others : pp->warnings_off & ~others;
         if (!all && !str_eq(flag, str_lit("-Wundef"))) return;
@@ -848,6 +849,13 @@ void pragma_warnings(Pp* pp, const PpToken* tokens, u32 count, u32 loc_add) {
 // file). Returns kPragmaDone if it was, else how its tokens go to the output.
 int run_own_pragma(Pp* pp, const PpToken* tokens, u32 count, u32 tu_file, u32 loc_add) {
     if (count == 0 || tokens[0].kind != Tok::Identifier) return kPragmaPass;
+    // ("#pragma comment(libary, ...)": no kind of comment the linker knows.)
+    if (count >= 3 && tokens[1].kind == Tok::LParen && tokens[2].kind == Tok::Identifier && tokens[0].ident == strtab_intern(&pp->session->idents, str_lit("comment")).value) {
+        static const char* const kinds[] = {"compiler", "exestr", "lib", "linker", "user"};
+        bool known = false;
+        for (const char* kind : kinds) known = known || tokens[2].ident == strtab_intern(&pp->session->idents, str_from_cstr(kind)).value;
+        if (!known) pp_error(pp, tokens[2].loc + loc_add, "unknown kind of '#pragma comment'");
+    }
     switch (tokens[0].ident) {
         case kPpName_once:
             pp->tu_files.data[tu_file].once = 1;
@@ -869,6 +877,12 @@ int run_own_pragma(Pp* pp, const PpToken* tokens, u32 count, u32 tu_file, u32 lo
                 // (The file is one of the system's from here on: its warnings are not told. Not the main file.)
                 if (tu_file > 1) pp->tu_files.data[tu_file].system = 1;
                 return kPragmaDone;
+            }
+            if (tokens[0].ident == kPpName_clang && count >= 2 && tokens[1].kind == Tok::Identifier) {
+                const auto is = [&](u32 i, const char* text) { return tokens[i].ident == strtab_intern(&pp->session->idents, str_from_cstr(text)).value; };
+                // ("#pragma clang deprecated(NAME)", "final(NAME)" and "optimize on" or "off".)
+                if ((is(1, "deprecated") || is(1, "final")) && (count < 3 || tokens[2].kind != Tok::LParen)) pp_error(pp, tokens[1].loc + loc_add, "expected '(' after '#pragma clang deprecated' or 'final'");
+                if (is(1, "optimize") && (count != 3 || tokens[2].kind != Tok::Identifier || (!is(2, "on") && !is(2, "off")))) pp_error(pp, tokens[1].loc + loc_add, "'#pragma clang optimize' takes \"on\" or \"off\"");
             }
             pragma_warnings(pp, tokens, count, loc_add);
             return kPragmaPassUnexpanded;
@@ -1299,6 +1313,7 @@ int expand_feature_query(Pp* pp, const PpToken& name, u32 builtin, PpToken* out)
     if (builtin == kPpName_has_embed) {
         value = has_embed(pp, name.loc);
     } else if (builtin == kPpName_has_include || builtin == kPpName_has_include_next) {
+        if (pp->in_condition == 0) pp_error(pp, name.loc, "'__has_include' must be used within a preprocessor directive");
         Str header = {};
         bool angled = false;
         if (pp_read_header_name(pp, &header, &angled)) {
@@ -1325,6 +1340,8 @@ int expand_feature_query(Pp* pp, const PpToken& name, u32 builtin, PpToken* out)
             if (length + t.length <= sizeof(text)) length += write_spelling(pp, t, text + length);
         }
         Str asked = {text, length};
+        if (builtin == kPpName_has_warning && (length == 0 || text[0] != '"')) pp_error(pp, name.loc, "'__has_warning' takes a string, \"-Wname\"");
+        if (builtin != kPpName_has_warning && length != 0 && text[0] == '"') pp_error(pp, name.loc, "a feature-test built-in takes a name, not a string");
         // (Exceptions and RTTI are as this compile has them, which its macros say: clang's answer to these two
         // is its flags'.)
         const bool of_flags = (builtin == kPpName_has_feature || builtin == kPpName_has_extension) &&
@@ -1462,7 +1479,10 @@ int expand_macro(Pp* pp, const PpToken& name, u32 macro_id, PpToken* out) {
     MacroArgs args = {};
     PpToken rparen = {};
     int result = kExpanded;
-    if (collect_args(pp, name, d, &args, &rparen)) {
+    ++pp->collecting_args;
+    const bool collected = collect_args(pp, name, d, &args, &rparen);
+    --pp->collecting_args;
+    if (collected) {
         // Expand the arguments that need it first, in the order the body uses them, so that
         // nothing below lexes while the expansion is being written.
         for (u32 i = 0; i < body_count; ++i) {
@@ -1566,6 +1586,13 @@ void define_macro(Pp* pp, PpContext* c, u32 directive_index) {
         return;
     }
     if (d.flags & kDirHasVaOpt) check_va_opt(pp, c, d, loc);
+    // ("#@" with no parameter after it, in a macro of parameters.)
+    for (u32 i = d.body_tok; d.param_count != 0 && i < d.end_tok; ++i) {
+        if (c->file->tokens[i].kind == Tok::HashAt && (i + 1 >= d.end_tok || c->file->tokens[i + 1].kind != Tok::MacroParam)) {
+            pp_error(pp, loc, "'#@' is not followed by a macro parameter");
+            return;
+        }
+    }
     PpMacro macro = {};
     macro.file = pp->tu_files.data[c->tu_file].file;
     macro.directive = directive_index;
@@ -1909,6 +1936,7 @@ bool run_directive(Pp* pp, PpContext* c, PpToken* out) {
             return false;
         }
         case Dir::Pragma: {
+            if (pp->collecting_args != 0) pp_error(pp, loc, "a \"#pragma\" may not stand among a macro's arguments");
             int how = run_own_pragma(pp, c->file->tokens + d.body_tok, d.end_tok - d.body_tok, c->tu_file, c->loc_base);
             if (how == kPragmaDone) return false;
             // Its tokens go to the output: read the line as ordinary text, bracketed.

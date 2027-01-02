@@ -804,6 +804,16 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::MissingPrototype: return kThirdMissingPrototypes;
         case DiagCode::ShadowedField: return kThirdShadowField;
         case DiagCode::ArrayCompare: return kThirdArrayCompare;
+        case DiagCode::FloatTooLarge: return kThirdLiteralRange;
+        case DiagCode::FloatTooSmall: return kThirdLiteralRange;
+        case DiagCode::FloatNeverEqual: return kThirdLiteralRange;
+        case DiagCode::FloatAlwaysUnequal: return kThirdLiteralRange;
+        case DiagCode::FreeNotHeap: return kThirdFreeNonheap;
+        case DiagCode::BitCompareFalse: return kThirdBitwiseCompare;
+        case DiagCode::BitCompareTrue: return kThirdBitwiseCompare;
+        case DiagCode::BitOrAlwaysTrue: return kThirdBitwiseCompare;
+        case DiagCode::OverlapTrue: return kThirdOverlapCompare;
+        case DiagCode::OverlapFalse: return kThirdOverlapCompare;
         case DiagCode::ArrayParameter: return kThirdArrayParameter;
         case DiagCode::IntegerPrecision: return kThirdIntPrecision;
         case DiagCode::SignConversion: return kThirdSignConversion;
@@ -929,6 +939,7 @@ void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) { sema_
 void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u32 note, Str detail) {
     if (s->report_muted != 0 || (s->instances_too_deep && code != DiagCode::TemplateTooDeep)) return;
     if (s->warnings_only != 0 && severity == DiagSeverity::Error) return;
+    if (s->errors_only != 0 && severity != DiagSeverity::Error) return;
     // A name made by ## has no place of its own (its spelling is in scratch text): the diagnostic goes
     // where the tokens before it are.
     while (tok != 0 && tok < s->p->toks.count && s->p->toks.data[tok].loc >= kPpScratchBase) --tok;
@@ -1340,6 +1351,16 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::StringPlusChar: return "adding a character to a pointer to characters does not append to the text";
         case DiagCode::MissingPrototype: return "this function is defined with no declaration before it: make it \"static\" if no other file calls it";
         case DiagCode::ShadowedField: return "this member has the name of one the class inherits";
+        case DiagCode::FloatTooLarge: return "this floating constant is too large for its type";
+        case DiagCode::FloatTooSmall: return "this floating constant is too small for its type, and is zero";
+        case DiagCode::FloatNeverEqual: return "this is always false: a float cannot hold the constant exactly";
+        case DiagCode::FloatAlwaysUnequal: return "this is always true: a float cannot hold the constant exactly";
+        case DiagCode::FreeNotHeap: return "this frees what was not allocated";
+        case DiagCode::BitCompareFalse: return "this comparison is always false: the bits compared with cannot be what is left";
+        case DiagCode::BitCompareTrue: return "this comparison is always true: the bits compared with cannot be what is left";
+        case DiagCode::BitOrAlwaysTrue: return "\"|\" with a constant that is not zero is always true";
+        case DiagCode::OverlapTrue: return "this is true of every value";
+        case DiagCode::OverlapFalse: return "this is true of no value";
         case DiagCode::ArrayCompare: return "comparing two arrays compares where they are, which C++20 deprecates: write \"+\" before them to say so";
         case DiagCode::ArrayParameter: return "this parameter's array bound is not the one the declaration before wrote";
         case DiagCode::ClassOnlyAttribute: return "this attribute only applies to classes, and is ignored";
@@ -1631,6 +1652,9 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::FloatingTemplateParameter: return "a non-type template parameter cannot be of a floating type before C++20";
         case DiagCode::TemplateParameterIncomplete: return "a non-type template parameter cannot be of void or of a class that is never defined";
         case DiagCode::ConstructorNamed: return "\"C::C\" names the constructor, which cannot be called: write \"C(...)\"";
+        case DiagCode::InheritFromIndirectBase: return "only the constructors of a direct base can be inherited";
+        case DiagCode::PointerDeducedFromNothing: return "\"auto*\" cannot be deduced in a function that returns nothing";
+        case DiagCode::BindingInOwnInitializer: return "a structured binding cannot appear in its own initializer";
         case DiagCode::InterfaceBase: return "an __interface cannot inherit from this class";
         case DiagCode::TemplateArgumentsNeeded: return "a class template is named without its template arguments, where nothing deduces them";
         case DiagCode::TemplateKindRedeclared: return "a class and a class template cannot share one name";
@@ -1734,6 +1758,8 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::ConstevalNotConstant: return "a call of a consteval function is given what is no constant";
         case DiagCode::DeclspecStorage: return "this __declspec cannot be given to a declaration of this kind";
         case DiagCode::NoreturnNotFunction: return "'noreturn' can only be written on a function";
+        case DiagCode::ParameterNotDeclared: return "the parameter is not declared";
+        case DiagCode::StorageClassNotHere: return "'auto' and 'register' are for a variable of a block";
         case DiagCode::NoreturnNotFirst: return "a function declared 'noreturn' must say so on its first declaration";
         case DiagCode::FallthroughOutsideSwitch: return "'fallthrough' is only allowed inside a switch";
         case DiagCode::AttributeNotOfDeclaration: return "this attribute cannot be applied where it is written";

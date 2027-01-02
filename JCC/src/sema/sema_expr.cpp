@@ -31307,6 +31307,10 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                 return all < 0 ? -1 : destructor_call_valid(t, callee, type_expr(t, callee.first, 0));
             }
             for (u32 arg = callee.next; arg != 0 && all != 0; arg = p->nodes.data[arg].next) {
+                // (No parameter takes "x.f" or "p->f" of several functions, static ones too, [over.over].)
+                u32 named = arg;
+                while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
+                if (p->nodes.data[named].kind == NodeKind::Member && !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) && names_several(t, named)) return 0;
                 int one = expr_valid(t, arg, depth + 1);
                 if (one == 0) return 0;
                 // (Of several functions, the call picks one.)

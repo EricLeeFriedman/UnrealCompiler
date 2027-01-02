@@ -2279,6 +2279,11 @@ A bit-field is read from as few bytes as hold it, and written with all those of 
 in `ir_emit.cpp`), which hold nothing but bit-fields. Fields written one after another then join into one
 number, and who reads the whole object next finds it in one piece: a processor waits when a word is read whose
 bytes were just written one by one. Not in a packed class, where those bytes may begin anywhere.
+A volatile one is read a whole unit at a time too, and each access is volatile, as clang has it.
+
+A volatile object is read where its value is not used as well, `*p;` and `(void)*p;` (`ignored`): a device's
+register may be read for what the reading does. [expr.context]/2 has the forms (`read_when_ignored`); an
+assignment or an increment is not read again.
 
 A function used as a value is its address also where it is reached through a reference,
 "Forward<FunctorType>(InFunc)" with FunctorType a reference to a function (a TFunction made

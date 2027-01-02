@@ -13,7 +13,7 @@ int h(void) {
     enum g { G = 7 };
     struct Bar { char c; };
     struct Bar b;
-    Bar d;
+    Bar d = {0};
     d.x = g(Q);
     b.c = 2;
     _Static_assert(sizeof(Bar) == sizeof(int) && sizeof(struct Bar) == 1, "");

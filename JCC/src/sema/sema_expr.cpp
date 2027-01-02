@@ -50343,6 +50343,8 @@ static void check_unused_functions(Sema* s, Slice<u32> decls) {
     arena_reset_to(&s->scratch, mark);
 }
 
+static bool written_extern(Sema* s, u32 tok);
+
 // Attributes that do not fit what they are written on: a weak or "selectany" name that other
 // files cannot see, "selectany" on a function, and an index that names no parameter in "format",
 // "format_arg", "alloc_size", "alloc_align" and "nonnull".
@@ -50362,7 +50364,20 @@ static void check_attribute_subjects(Sema* s, u32 decl) {
     const u32 weak = written[kWeak];
     if (weak != 0 && file_static) sema_report(s, weak, DiagSeverity::Error, DiagCode::AttributeNeedsExternalName);
     const u32 selectany = written[kSelectany];
-    if (selectany != 0 && (file_static || d.kind == DeclKind::Function)) sema_report(s, selectany, DiagSeverity::Error, DiagCode::AttributeNeedsExternalName);
+    if (selectany != 0) {
+        // (A block's variable, one of an unnamed namespace and a "const" one without "extern" are no other file's either.)
+        bool hidden = file_static || d.kind == DeclKind::Function;
+        if (!hidden && !p->lang_c && (scope == ScopeKind::Block || scope == ScopeKind::Function)) hidden = !has_specifier(s, decl, Kw::extern_);
+        for (u32 at = d.scope; !hidden && !p->lang_c && scope == ScopeKind::Namespace && at > 1 && p->scopes.data[at].kind == ScopeKind::Namespace; at = p->scopes.data[at].parent) {
+            const u32 owner = p->scopes.data[at].owner;
+            hidden = owner != 0 && (p->decls.data[owner].name == 0 || p->decls.data[owner].name == kNameAnonNamespace);
+        }
+        if (!hidden && !p->lang_c && scope == ScopeKind::Namespace && d.prev_named == 0 && !has_specifier(s, decl, Kw::extern_) && !written_extern(s, d.tok) && !has_specifier(s, decl, Kw::inline_)) {
+            const QualType type = decl_type(s, decl, 0);
+            hidden = type != 0 && !is_unresolved(s, type) && (object_qualifiers(s, type) & (kQualConst | kQualVolatile)) == kQualConst;
+        }
+        if (hidden) sema_report(s, selectany, DiagSeverity::Error, DiagCode::AttributeNeedsExternalName);
+    }
 
     if (d.kind != DeclKind::Function) return;
     // (Counts that are only judged on a function: on anything else clang warns and drops the attribute.)

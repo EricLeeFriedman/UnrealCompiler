@@ -41226,7 +41226,7 @@ QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType wr
     // (A template's one function of its name whose "return" could not be typed is still the one a call means: its body is looked
     // into, to say what is wrong there. Wherever it is asked, "decltype", "requires" or another body's deduction: a return
     // type is deduced from the body, and what is wrong in it is an error there too.)
-    if ((result == 0 || is_unresolved(s, result)) && inst != 0 && alone_of_its_name(s, fn)) {
+    if ((result == 0 || is_unresolved(s, result)) && inst != 0 && alone_of_its_name(s, fn) && !another_found_by_arguments(s, fn, inst)) {
         const u32 asked = s->returns_asked;
         const u32 unevaluated = s->unevaluated;
         // (Not for a constrained one: it may be no candidate at all here, which is not asked of it first.)

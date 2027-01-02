@@ -13662,4 +13662,41 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst) {
     return deduced != 0 && !is_unresolved(s, deduced) ? deduced : written;
 }
 
+bool another_found_by_arguments(Sema* s, u32 fn, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& own = p->decls.data[fn];
+    if (inst == 0 || own.scope == 0 || p->scopes.data[own.scope].kind != ScopeKind::Namespace) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Associated& assoc = *push_struct<Associated>(&s->scratch);
+    assoc.class_count = 0;
+    assoc.scope_count = 0;
+    assoc.unknown = false;
+    // (The arguments of the call are not at hand: the template arguments, which are deduced from them, stand for them.)
+    const Inst& in = s->insts.data[inst];
+    for (u32 i = 0; i < in.arg_count + in.bind_count; ++i) {
+        const TArg& arg = s->targs.data[i < in.arg_count ? in.first_arg + i : in.first_bind + i - in.arg_count];
+        if (arg.kind == ArgKind::Type && arg.type != 0 && !is_unresolved(s, arg.type)) associate_type(s, &assoc, arg.type, 0);
+    }
+    const auto another = [&](u32 x) {
+        const DeclKind kind = p->decls.data[x].kind;
+        return x != fn && x != own.parent && (kind == DeclKind::Function || kind == DeclKind::FunctionTemplate || kind == DeclKind::UsingDecl);
+    };
+    bool found = false;
+    for (u32 i = 0; i < assoc.scope_count && !found; ++i) {
+        const u32* at = p->names.find((u64{assoc.scopes[i]} << 32) | own.name);
+        for (u32 x = at != nullptr ? *at : 0; x != 0 && !found; x = p->decls.data[x].prev_named) {
+            found = p->decls.data[x].scope == assoc.scopes[i] && !(p->decls.data[x].flags & kDeclFriend) && another(x);
+        }
+    }
+    // (Friends, which only this lookup finds.)
+    for (u32 i = 0; i < assoc.class_count && !found; ++i) {
+        if (assoc.defs[i] == 0) continue;
+        for (u32 x = p->decls.data[assoc.defs[i]].first_child; x != 0 && !found; x = p->decls.data[x].next) {
+            found = p->decls.data[x].name == own.name && (p->decls.data[x].flags & kDeclFriend) && another(x);
+        }
+    }
+    temp_end(temp);
+    return found;
+}
+
 }  // namespace uc

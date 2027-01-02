@@ -1403,6 +1403,9 @@ u32 clause_expression_end(const Sema* s, u32 req);
 // void if it returns nothing. 0 if that is not known: no body here, a body in a template with
 // no arguments, or an expression that is not typed.
 QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType written);
+// Whether argument-dependent lookup for the arguments `inst` was made with finds a function of the name of function `fn`
+// elsewhere than beside it, which may be preferred to it.
+bool another_found_by_arguments(Sema* s, u32 fn, u32 inst);
 // "Name x(args);" where Name is a class template written with no arguments: the class's
 // arguments, deduced from the constructor's arguments, and the class that makes. Each
 // constructor of the template that is not itself a template is tried: its parameter types

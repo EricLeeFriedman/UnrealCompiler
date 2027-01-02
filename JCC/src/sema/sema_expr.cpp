@@ -24355,22 +24355,26 @@ static void check_redefinition(Sema* s, u32 decl) {
         const u32 file = enclosing_namespace(p, d.scope);
         const u32* outer = file != d.scope ? p->names.find((u64{file} << 32) | d.name) : nullptr;
         const u32 earlier = file != d.scope ? (outer != nullptr ? *outer : 0) : d.prev_named;
-        if (!declared_with_attribute_list(s, decl)) {
+        // (With a "__declspec", which changes no type, only the return types are compared.)
+        if (!declared_with_attribute_list(s, decl, false)) {
             QualType mine = decl_type(s, decl, 0);
             if (mine != 0 && !is_unresolved(s, mine) && canonical_type(s, mine).kind == TypeKind::Function) {
                 for (u32 before = earlier, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
                     const Decl& o = p->decls.data[before];
                     if (before >= decl || o.scope != file || o.kind != DeclKind::Function || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
-                    if (declared_with_attribute_list(s, before)) continue;
+                    if (declared_with_attribute_list(s, before, false)) continue;
+                    const bool plain = !declared_with_attribute_list(s, decl) && !declared_with_attribute_list(s, before);
                     QualType theirs = decl_type(s, before, 0);
                     if (theirs == 0 || is_unresolved(s, theirs) || canonical_type(s, theirs).kind != TypeKind::Function) continue;
                     const Type& fa = canonical_type(s, mine);
                     const Type& fb = canonical_type(s, theirs);
                     if (fa.a == 0 || fb.a == 0 || is_unresolved(s, fa.a) || is_unresolved(s, fb.a)) continue;
                     bool conflict = variable_types_conflict(s, canonical(s, fa.a) & ~kQualMask, canonical(s, fb.a) & ~kQualMask, true, 0);
+                    // ("int f(void); const int f(void);": a return type's own qualifiers tell two C types apart.)
+                    conflict = conflict || ((qt_quals(canonical(s, fa.a)) ^ qt_quals(canonical(s, fb.a))) & (kQualConst | kQualVolatile)) != 0;
                     // ("void f(int); void f() {}": a C definition with "()" has no parameters.)
                     if (p->lang_c && fb.c != 0 && !(fb.flags & kTypeNoProto) && tok_is(s, d.tok + 1, Tok::LParen) && tok_is(s, d.tok + 2, Tok::RParen) && tok_is(s, d.tok + 3, Tok::LBrace)) conflict = true;
-                    if (!conflict && !((fa.flags | fb.flags) & kTypeNoProto)) {
+                    if (!conflict && plain && !((fa.flags | fb.flags) & kTypeNoProto)) {
                         if ((fa.flags ^ fb.flags) & kTypeVariadic) conflict = true;
                         else if (fa.c != fb.c) conflict = true;
                         else {
@@ -24385,7 +24389,7 @@ static void check_redefinition(Sema* s, u32 decl) {
                                 conflict = variable_types_conflict(s, canonical(s, pa) & ~kQualMask, canonical(s, pb) & ~kQualMask, true, 0);
                             }
                         }
-                    } else if (!conflict && (fa.flags ^ fb.flags) & kTypeNoProto) {
+                    } else if (!conflict && plain && (fa.flags ^ fb.flags) & kTypeNoProto) {
                         conflict = (fa.flags & kTypeNoProto) ? c_prototype_conflicts(s, theirs, mine, decl, true) : c_prototype_conflicts(s, mine, theirs, before, false);
                     }
                     if (!conflict) continue;
@@ -48940,7 +48944,7 @@ static void check_qualifiers_are_scopes(Sema* s, u32 end) {
         const bool value = d.kind == DeclKind::Var || d.kind == DeclKind::Param || d.kind == DeclKind::Field || d.kind == DeclKind::Function;
         declared[d.name] |= value ? 1 : 2;
     }
-    for (u32 t = checks_begin_tokens(s); t + 1 < end; ++t) {
+    for (u32 t = checks_begin_tokens(s); !p->lang_c && t + 1 < end; ++t) {
         const PpToken& x = tok_at(s, t);
         if (x.kind != Tok::Identifier || p->toks.data[t].reserved != 0 || x.ident >= idents || declared[x.ident] != 1 || !tok_is(s, t + 1, Tok::ColonColon)) continue;
         if (!error_reported_at(s, t)) sema_report(s, t, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
@@ -48963,7 +48967,9 @@ static void check_qualifiers_are_scopes(Sema* s, u32 end) {
             if (depth != 0 || defaulted || kind != Tok::Identifier || p->toks.data[t].reserved != 0 || tok_at(s, t).ident >= idents || declared[tok_at(s, t).ident] != 1) continue;
             const Tok before = tok_at(s, t - 1).kind;
             const Tok after = tok_at(s, t + 1).kind;
-            if ((before == Tok::LParen || before == Tok::Comma) && (after == Tok::RParen || after == Tok::Comma || after == Tok::Star || after == Tok::Amp || after == Tok::Identifier) && !error_reported_at(s, t)) {
+            // (A C list of bare names, "int f(a, b) int a; {...}", is of no prototype: C is judged by what follows the name.)
+            const bool typed = after == Tok::Star || after == Tok::Identifier || (!p->lang_c && (after == Tok::RParen || after == Tok::Comma || after == Tok::Amp));
+            if ((before == Tok::LParen || before == Tok::Comma) && typed && !error_reported_at(s, t)) {
                 sema_report(s, t, DiagSeverity::Error, DiagCode::UnknownTypeName);
             }
         }
@@ -49111,7 +49117,7 @@ static void check_names_declared(Sema* s) {
         if (ident >= idents || !declared[ident]) at.tok = end;  // (judged above)
     }
     check_names_in_reach(s, end);
-    if (!p->lang_c) check_qualifiers_are_scopes(s, end);
+    check_qualifiers_are_scopes(s, end);
 }
 
 // Where the definition whose declarator names `tok` ends: its body's "}", or the ";" of one with none. `*body` is its "{".

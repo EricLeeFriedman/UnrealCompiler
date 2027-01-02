@@ -1610,6 +1610,9 @@ bool parse_primary(Parser* p) {
             if (p->lang_c && p->tentative == 0 && at(p, Tok::Semi) && (before == Tok::Equal || kw_of(p->toks.data[first != 0 ? first - 1 : 0]) == Kw::return_) &&
                 (n.kind == NameKind::Type || (n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef))) fail(p, "a type name cannot be used as an expression");  // (and read on)
             if (n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::TemplateTypeParam && p->tentative == 0 && first > 2 && template_type_as_value(p, first)) fail(p, "a type cannot be used as an expression");  // (and read on)
+            // ("TString.ts" and "&Instr)" in C: a typedef's name is no value. The compiler's own are given types.)
+            if (p->lang_c && p->tentative == 0 && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef && !(p->decls.data[n.decl].flags & kDeclHidden) &&
+                (at(p, Tok::Period) || (at(p, Tok::RParen) && first > 0 && p->toks.data[first - 1].kind == Tok::Amp))) fail(p, "a type name cannot be used as an expression");  // (and read on)
             if (n.kind == NameKind::Type || unseen_type || (at(p, Tok::LParen) && type_of_base(p, n)) ||
                 (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
                 return parse_functional_cast_tail(p, node_type(p, first));
@@ -2844,6 +2847,7 @@ bool parse_assignment_expression(Parser* p) {
         u32 left = p->node;
         u32 op_tok = p->pos;
         bump(p);
+        no_braces_in_c(p);
         bool ok = parse_initializer_clause(p);
         // (A right side that did not parse, "k = ...", left no node of its own: the left again
         // would be the same node twice in one list.)
@@ -2870,6 +2874,11 @@ bool parse_expression(Parser* p) {
         if (!parse_assignment_expression(p)) return false;
         left = node_binary(p, NodeKind::Comma, op_tok, left, p->node);
     }
+}
+
+void no_braces_in_c(Parser* p) {
+    // ("x = {};", "f({})" and "return {};": C writes braces only where a declaration is initialized.)
+    if (p->lang_c && p->tentative == 0 && at(p, Tok::LBrace)) fail(p, "expected expression");  // (and read on)
 }
 
 bool parse_initializer_clause(Parser* p) {
@@ -3036,6 +3045,7 @@ bool parse_expression_list(Parser* p, Tok closer) {
     u32 last = 0;
     for (;;) {
         const u32 first_node = p->nodes.count;
+        if (closer == Tok::RParen) no_braces_in_c(p);
         if (!parse_initializer_clause(p)) return false;
         u32 element = p->node;
         if (at(p, Tok::Ellipsis)) {

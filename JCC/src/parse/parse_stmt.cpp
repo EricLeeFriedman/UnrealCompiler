@@ -677,6 +677,7 @@ bool parse_statement(Parser* p) {
             u32 made = node_new(p, kw_of(t) == Kw::return_ ? NodeKind::Return : NodeKind::CoReturn, first);
             bump(p);
             if (!at(p, Tok::Semi)) {
+                no_braces_in_c(p);
                 if (!parse_initializer_clause(p)) return false;
                 u32 value = p->node;
                 // "return a, b;"

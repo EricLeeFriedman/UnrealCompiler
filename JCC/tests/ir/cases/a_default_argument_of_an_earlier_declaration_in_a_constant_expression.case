@@ -1,0 +1,10 @@
+// A default argument written on a declaration, not again on the definition, in a constant expression.
+constexpr int from(double& v, int fmt = 5);
+constexpr int from(double& v, int fmt) { v = fmt; return 1; }
+template<class T> constexpr int t2(T a, int b = 7, int c = 2);
+template<class T> constexpr int t2(T a, int b, int c) { return a + b * 10 + c * 100; }
+struct S { constexpr int m(int x = 3) const; static constexpr int s(int x = 4); };
+constexpr int S::m(int x) const { return x; }
+constexpr int S::s(int x) { return x; }
+constexpr int t() { double v = 0; from(v); S o{}; return (v == 5) + t2(1) * 10 + o.m() * 10000 + S::s() * 100000; }
+int run() { constexpr int r = t(); return r; }

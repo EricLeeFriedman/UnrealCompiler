@@ -16411,8 +16411,25 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
         if (i++ < argc) continue;
         // (A parameter pack given nothing, "invoke(f, x)" of "invoke(F&&, T1&&, T2&&...)": empty.)
         if (p->decls.data[c].flags & kDeclPack) continue;
-        if (argc >= kMostArgs || p->decls.data[c].init == 0) return fail(e, Why::Call);
-        if (!default_argument(e, c, Env{body_inst, chosen}, 0, call_begins(p, n.first), &args[argc], &converted[argc], depth)) return false;
+        // (Or written on the declaration the call was typed with, and not again on the definition.)
+        u32 param = c;
+        Env where = Env{body_inst, chosen};
+        if (p->decls.data[c].init == 0 && call_node != 0) {
+            u32 fn = 0;
+            u32 fn_inst = 0;
+            if (operator_function(s, call_node, e->env, &fn, &fn_inst, nullptr) && fn != chosen) {
+                u32 at = 1;
+                for (u32 d = p->decls.data[fn].first_child; d != 0; d = p->decls.data[d].next) {
+                    if (p->decls.data[d].kind != DeclKind::Param || foreign_param(p, d)) continue;
+                    if (at++ == i) {
+                        param = d;
+                        where = Env{fn_inst, fn};
+                    }
+                }
+            }
+        }
+        if (argc >= kMostArgs || p->decls.data[param].init == 0) return fail(e, Why::Call);
+        if (!default_argument(e, param, where, 0, call_begins(p, n.first), &args[argc], &converted[argc], depth)) return false;
         arg_nodes[argc] = 0;
         ++argc;
     }

@@ -1447,6 +1447,7 @@ bool declares_logical_operator(Sema* s);
 // Whether the requires-clause after function `fn`'s declarator holds in `inst`: 1 (also if it
 // has none), 0, or -1 if it is not evaluated.
 bool has_trailing_requires(const Sema* s, u32 fn);
+bool is_version_for_target(const Sema* s, u32 fn);
 bool function_template_constrained(const Sema* s, u32 tmpl);
 // Fills Sema::lambda_spans with the lambdas of the nodes made since it was last asked to.
 void lambda_spans_fill(Sema* s);

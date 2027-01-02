@@ -1683,7 +1683,14 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::RequiresClauseDiffers: return "the requires clause differs from that of an earlier declaration of the template";
         case DiagCode::RequiresClauseVirtual: return "a virtual function cannot have a requires clause";
         case DiagCode::RequiresClauseNotTemplated: return "a function that is no template and in none cannot have a requires clause";
-        case DiagCode::MemberTypeNotFormed: return "the template's argument makes no type of this member: a pointer to a reference, or a reference, array or object of void";
+        case DiagCode::MemberTypeNotFormed:
+            return "the template's argument makes no type of this declaration: a pointer to a reference, a reference, array, parameter or object of "
+                   "void, "
+                   "or a function that returns an array or a function";
+        case DiagCode::BuiltinTemplateArgs:
+            return "no such type: a sequence has no negative length, and a pack no element past its end";
+        case DiagCode::OverloadsMadeAlike:
+            return "two functions of this name take the same parameters with the template's arguments";
         case DiagCode::FieldOfFunctionType: return "a data member cannot have the type of a function";
         case DiagCode::UsingNotAType: return "'typename' is written for a member that is no type";
         case DiagCode::UnavailableUse: return "what is marked unavailable is used";
@@ -1937,6 +1944,8 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     for (HashMap<u64, u32>& known : s->special_shapes) known.init(&s->arena);
     s->trait_ids.init(&s->arena, 1 << 8);
     s->spec_insts.init(&s->arena);
+    s->class_asked.init(&s->arena);
+    s->asked_members.init(&s->arena, 64);
     s->written_types.init(&s->arena);
     s->overload_index.init(&s->arena, 1 << 10);
     s->overload_list.init(&s->arena);

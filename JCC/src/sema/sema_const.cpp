@@ -21303,6 +21303,9 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
                     Eval of_object = {s, Env{inst, decl}, Why::None, nullptr, 0};
                     ok = convert_operand(&of_object, init, nullptr, direct ? Tok::Question : Tok::None, &v, 1) && !is_record_value(s, v);
                 }
+                // ("constexpr int c = T::x;" of a variable x: the value of it is read.)
+                if (!ok && e.never == 0 && (kind == TypeKind::Builtin || kind == TypeKind::Enum) && has_specifier(s, decl, Kw::constexpr_))
+                    note_read(&e, init);
                 u64 have = 0;
                 if (ok && kind == TypeKind::Array && v.object != 0 && v.bits == 0 && addressable_array_var(s, decl, inst)) {
                     // (An array from a literal, "constexpr char S[] = "ab";": its own storage, not the literal's.)

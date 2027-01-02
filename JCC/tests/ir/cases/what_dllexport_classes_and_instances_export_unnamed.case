@@ -21,7 +21,11 @@ template <class T> struct __declspec(dllexport) B {
 template <class T> struct __declspec(dllexport) W {
     int a() { return 6; }
     int b() { return 7; }
+    static int sd;
+    static M sm;
 };
+template <class T> int W<T>::sd = 8;
+template <class T> M W<T>::sm;
 template int W<int>::a();
 
 int run() {

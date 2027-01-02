@@ -30,9 +30,9 @@ $"??1?$N@H@@UEAA@XZ" = comdat any
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %v43 = alloca [1 x i8], align 1
+  %v49 = alloca [1 x i8], align 1
   %t0 = load i32, ptr @"?made@K@@2UM@@A", align 4
-  %t1 = call i32 @"?get@?$B@H@@QEAAHXZ"(ptr %v43)
+  %t1 = call i32 @"?get@?$B@H@@QEAAHXZ"(ptr %v49)
   %t2 = add nsw i32 %t0, %t1
   %t3 = add nsw i32 %t2, 5
   ret i32 %t3
@@ -172,9 +172,9 @@ L0:
 
 $"??4?$B@H@@QEAAAEAU0@$$QEAU0@@Z" = comdat any
 
-@llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?made@K@@2UM@@A@@YAXXZ", ptr @"?made@K@@2UM@@A" }]
+@llvm.global_ctors = appending global [2 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"??__E?made@K@@2UM@@A@@YAXXZ", ptr @"?made@K@@2UM@@A" }, { i32, ptr, ptr } { i32 65535, ptr @"??__E?sm@?$W@H@@2UM@@A@@YAXXZ", ptr @"?sm@?$W@H@@2UM@@A" }]
 
-@llvm.used = appending global [1 x ptr] [ptr @"?made@K@@2UM@@A"], section "llvm.metadata"
+@llvm.used = appending global [2 x ptr] [ptr @"?made@K@@2UM@@A", ptr @"?sm@?$W@H@@2UM@@A"], section "llvm.metadata"
 
 declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
@@ -189,6 +189,22 @@ $"??__E?made@K@@2UM@@A@@YAXXZ" = comdat any
 $"?made@K@@2UM@@A" = comdat any
 
 @"?made@K@@2UM@@A" = weak_odr dso_local dllexport global [4 x i8] zeroinitializer, comdat, align 4
+
+$"?sd@?$W@H@@2HA" = comdat any
+
+@"?sd@?$W@H@@2HA" = weak_odr dso_local dllexport global [4 x i8] c"\08\00\00\00", comdat, align 4
+
+define linkonce_odr dso_local void @"??__E?sm@?$W@H@@2UM@@A@@YAXXZ"() comdat {
+L0:
+  %t0 = call ptr @"??0M@@QEAA@XZ"(ptr @"?sm@?$W@H@@2UM@@A")
+  ret void
+}
+
+$"??__E?sm@?$W@H@@2UM@@A@@YAXXZ" = comdat any
+
+$"?sm@?$W@H@@2UM@@A" = comdat any
+
+@"?sm@?$W@H@@2UM@@A" = weak_odr dso_local dllexport global [4 x i8] zeroinitializer, comdat, align 4
 
 $"?arr@?$B@H@@2PAHA" = comdat any
 

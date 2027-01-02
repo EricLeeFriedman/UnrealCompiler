@@ -19277,6 +19277,10 @@ static void check_sign_compare(Typer* t, const Node& n, const Expr* operands) {
         Why why = Why::None;
         if (eval_node(s, signed_node, t->env, &v, &why) && !v.is_unsigned && value_signed(v) == -1) return;
     }
+    // (Two constants: "-1 > 2u" says what is meant, and clang says nothing of it.)
+    Value whole = {};
+    Why why = Why::None;
+    if (eval_node(s, signed_node, t->env, &whole, &why) && eval_node(s, unsigned_node, t->env, &whole, &why)) return;
     report_types(s, n.tok, DiagCode::SignCompare, operands[0].type, operands[1].type);
 }
 
@@ -46222,6 +46226,12 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
     switch (n.kind) {
         case NodeKind::Paren: check_discarded(t, n.first, depth + 1, comparisons); return;
         case NodeKind::Comma:
+            // (One that is a class's own "operator," does what it says: "symbols += "Joel", "Ruby";".)
+            type_expr(t, node, 0);
+            if (const u64* chosen = s->callees.find(node_key(t, node)); chosen != nullptr) {
+                const u32 fn = static_cast<u32>(*chosen);
+                if (fn != 0 && fn < p->decls.count && p->decls.data[fn].kind == DeclKind::Function) return;
+            }
             // ("a == b, a;": clang says nothing of the comparison on the left of a comma.)
             for (u32 c = n.first; c != 0; c = p->nodes.data[c].next) check_discarded(t, c, depth + 1, comparisons && p->nodes.data[c].next == 0);
             return;
@@ -53655,8 +53665,16 @@ static void check_auto_declarators(Sema* s, u32 decl, u32* before) {
     Tok op = Tok::None;
     Tok other_op = Tok::None;
     if (!simple_declarator(s, decl, &op) || !simple_declarator(s, other, &other_op) || op != other_op || decl_is_dependent(s, decl) || decl_is_dependent(s, other)) return;
+    // (Typed as the function around them types: "this" is const in a const member function.)
+    u32 function = decl;
+    for (u32 scope = d.scope; scope != 0; scope = p->scopes.data[scope].parent) {
+        if (p->scopes.data[scope].kind == ScopeKind::Function && p->scopes.data[scope].owner != 0) {
+            function = p->scopes.data[scope].owner;
+            break;
+        }
+    }
     Typer t = {};
-    typer_begin(s, &t, decl);
+    typer_begin(s, &t, function);
     if (t.in_template) return;
     QualType types[2] = {};
     const u32 pair[2] = {other, decl};

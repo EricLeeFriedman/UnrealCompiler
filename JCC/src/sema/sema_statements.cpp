@@ -2569,7 +2569,7 @@ void check_operators(BugWalk* w, const Node& n) {
                 sema_report(s, left.tok, DiagSeverity::Warning, DiagCode::LogicalNotParentheses);
             }
         }
-        if (is_relational(op) && is_relational(bare_operator(w, n.first)) && (s->options.warnings.words[0] & kWarnParentheses) && is_integer(value_type(w, p->nodes.data[n.first].first))) {
+        if (is_relational(op) && is_relational(bare_operator(w, n.first)) && (s->options.warnings.words[0] & kWarnParentheses) && is_integer(value_type(w, p->nodes.data[n.first].first)) && built_in_operator(w, n.first)) {
             sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ComparisonChain);
         }
         if (s->options.warnings.words[0] & kWarnStringCompare) {

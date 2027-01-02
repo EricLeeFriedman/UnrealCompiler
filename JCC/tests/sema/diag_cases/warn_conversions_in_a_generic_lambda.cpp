@@ -17,3 +17,9 @@ void f(Point e, Size v, Buffer b, unsigned long long n, float* out, int i) {
     l(static_cast<int*>(nullptr));
     call([&](auto d) { out[1] = d * 0.5f; int y = n + d; (void)y; }); // error
 }
+void g(long long n) {
+    auto a = [n](auto x) -> int { return n; }; // error
+    auto c = [](auto x) { if constexpr (sizeof(x) == 8) { int y = x; (void)y; } }; // error
+    auto d = [](auto x) { if constexpr (sizeof(x) == 2) { int y = x; (void)y; } };
+    a(1); c(1ll); d(1ll);
+}

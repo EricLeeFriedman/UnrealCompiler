@@ -24911,15 +24911,19 @@ static bool reference_is_told_of(Sema* s, u32 decl, u32 inst) {
     const Parser* p = s->p;
     const u32 init = p->decls.data[decl].init;
     if (init == 0) return false;
-    if (p->nodes.data[init].kind == NodeKind::Name) return true;  // (a member named in its class's function too)
+    const bool named = p->nodes.data[init].kind == NodeKind::Name;
     Typer typer = {};
     if (inst == 0) body_begin_variable(s, &typer, decl);
     else body_begin_variable_inst(s, &typer, decl, inst);
     // (What a "using namespace" of a block around it brings in is not found from here: no error for that.)
     for (u32 up = p->decls.data[decl].parent; up != 0 && !typer.judging; up = p->decls.data[up].parent) typer.judging = block_directives_open(s, up, p->decls.data[decl].tok);
     const Expr e = body_expr(&typer, init);
-    if (e.type == 0 || is_unresolved(s, e.type)) return false;
-    if (e.category != kPrvalue || canonical_type(s, e.type).kind != TypeKind::Record) return true;
+    if (e.type == 0 || is_unresolved(s, e.type)) return named;  // (a member named in its class's function too)
+    // (A class made of what is none, "const FName& n = "x";", is its constructor's work: clang says nothing of that.)
+    const QualType held = decl_type(s, decl, inst);
+    const Type ref = canonical_type(s, held);
+    if ((ref.kind == TypeKind::LValueRef || ref.kind == TypeKind::RValueRef) && ref.a != 0 && canonical_type(s, ref.a).kind == TypeKind::Record && canonical_type(s, e.type).kind != TypeKind::Record) return false;
+    if (named || e.category != kPrvalue || canonical_type(s, e.type).kind != TypeKind::Record) return true;
     const Node& n = p->nodes.data[init];
     return ends_trivially(s, e.type) && (n.kind == NodeKind::Call || ((n.kind == NodeKind::Construct || n.kind == NodeKind::InitList) && class_is_aggregate(s, e.type)));
 }
@@ -53528,7 +53532,7 @@ static void check_generic_call(Sema* s, u64 call) {
         s->lambdas_of_call = a.around_count;
         parse_visit_node(s->p, function, n.last, annotate_expression, &a, annotate_branch);
         s->lambdas_of_call = 0;
-        check_call_mistakes(s, &a.typer, function, c.a);
+        check_call_mistakes(s, &a.typer, function, c.a, static_cast<QualType>(call));
     }
     s->pack_subs.truncate(subs);
 }

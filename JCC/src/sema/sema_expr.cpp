@@ -26267,6 +26267,13 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
             return unknown();
         }
     }
+    // (And GNU's of two numbers, "(x < y) ? 1 : 0": the condition's vector, where its elements are as wide as an "int".)
+    const auto plain_int = [&](QualType q) { return q != 0 && canonical_type(s, q).kind == TypeKind::Builtin && canonical_type(s, q).builtin == Builtin::Int; };
+    if (a.type != 0 && b.type != 0 && !is_unresolved(s, a.type) && !is_unresolved(s, b.type) && plain_int(a.type) && plain_int(b.type)) {
+        const Expr c = type_expr(t, n.first, depth + 1);
+        if (c.type != 0 && !is_unresolved(s, c.type) && canonical_type(s, c.type).kind == TypeKind::Vector && (plain_int(canonical_type(s, c.type).a) || (canonical_type(s, canonical_type(s, c.type).a).kind == TypeKind::Builtin && canonical_type(s, canonical_type(s, c.type).a).builtin == Builtin::Long)))
+            return prvalue(canonical(s, c.type) & ~kQualMask);
+    }
     // (A pointer beside what is a null pointer constant by its value.)
     const auto pointer = [&](const Expr& e) {
         const TypeKind kind = e.type != 0 && !is_unresolved(s, e.type) ? canonical_type(s, e.type).kind : TypeKind::None;

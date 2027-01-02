@@ -3377,19 +3377,12 @@ QualType auto_list_variable(Typer* t, u32 decl) {
         } else {
             one = type_expr(t, first, 1);
         }
-        StrId std_name = {};
-        StrId list_name = {};
-        if (one.type != 0 && !is_unresolved(s, one.type) && strtab_find(&p->pp->session->idents, str_lit("std"), &std_name) &&
-            strtab_find(&p->pp->session->idents, str_lit("initializer_list"), &list_name)) {
+        if (one.type != 0 && !is_unresolved(s, one.type)) {
             QualType element = canonical(s, one.type) & ~kQualMask;
             const Type et = type_of(s, element);
             if (et.kind == TypeKind::Array) element = type_pointer(s, et.a);
-            const u32* space = p->names.find((u64{1} << 32) | std_name.value);
-            u32 ns = space != nullptr ? *space : 0;
-            while (ns != 0 && p->decls.data[ns].kind != DeclKind::Namespace) ns = p->decls.data[ns].prev_named;
-            const u32* found = ns != 0 && p->decls.data[ns].own_scope != 0 ? p->names.find((u64{p->decls.data[ns].own_scope} << 32) | list_name.value) : nullptr;
-            u32 tmpl = found != nullptr ? *found : 0;
-            while (tmpl != 0 && p->decls.data[tmpl].kind != DeclKind::ClassTemplate) tmpl = p->decls.data[tmpl].prev_named;
+            // (In std or, as libc++ has it, in an inline namespace of std.)
+            const u32 tmpl = std_class_template(s, str_lit("initializer_list"));
             if (tmpl != 0) {
                 TArg arg = {};
                 arg.kind = ArgKind::Type;

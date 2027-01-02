@@ -6813,6 +6813,13 @@ int assigning_throws(Sema* s, const Expr& to, const Expr& from) {
 
 int making_throws(Sema* s, const Expr& from, QualType to) {
     if (from.type == 0 || is_unresolved(s, from.type) || is_unresolved(s, to) || from.is_list) return -1;
+    // (A literal 0 is a null pointer too, which its type does not say.)
+    Type made = canonical_type(s, to);
+    if (made.kind == TypeKind::LValueRef || made.kind == TypeKind::RValueRef) made = canonical_type(s, made.a);
+    if (from.is_null && made.kind == TypeKind::Record) {
+        const OverloadResult by = resolve_constructor(s, type_record(s, made.a, made.d), &from, 1, true, false);
+        if (by.kind == Overload::Chosen && by.decl != 0) return function_never_throws(s, by.decl, by.inst) ? 0 : 1;
+    }
     const QualType types[2] = {to, type_reference(s, canonical(s, from.type), from.category != kLvalue)};
     Value quiet = {};
     Why why = Why::None;

@@ -25771,6 +25771,12 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
             if (target.kind != TypeKind::Record) return expr_converts(s, prvalue(decayed(s, from)), to);
             if (class_constructible_from(s, canonical(s, tc.a) & ~kQualMask, prvalue(decayed(s, from))) == 0) return 0;
         }
+        if (is_static && !glvalue && target.kind == TypeKind::Record &&
+            (fc.kind == TypeKind::Builtin || fc.kind == TypeKind::Enum || fc.kind == TypeKind::Pointer)) {
+            if (expr_converts(s, from, to) == 0) return 0;
+            const OverloadResult made = resolve_constructor(s, canonical(s, tc.a) & ~kQualMask, &from, 1, true, false);
+            if (made.kind != Overload::Chosen && made.surely_ambiguous) return 0;
+        }
         if (target.kind == TypeKind::Function || !glvalue) return -1;
         if (!is_static) return word == Kw::const_cast_ && tc.kind == TypeKind::LValueRef && from.category != kLvalue ? 0 : 1;
         const bool taken = tc.kind == TypeKind::RValueRef || from.category == kLvalue || (object_qualifiers(s, tc.a) & kQualMask) == kQualConst;
@@ -26544,7 +26550,9 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
                 if (t->judging && allocation_unusable(t, own_type, r.decl)) t->invalid = true;
             }
             anywhere = array && r.kind == Overload::None;
-            if (t->judging && ((r.kind == Overload::None && !array) || member_in_unrelated_bases(s, made.a, made.d, allocation))) t->invalid = true;
+            if (t->judging && ((r.kind == Overload::None && !array) || (r.kind != Overload::Chosen && r.surely_ambiguous) ||
+                               member_in_unrelated_bases(s, made.a, made.d, allocation)))
+                t->invalid = true;
             report_allocation_found(t, n.tok, own_type, allocation, r.kind == Overload::None && !array);
         }
         if (typed && (in_class == Found::No || anywhere)) {
@@ -26555,7 +26563,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             if (anywhere || (array && r.kind == Overload::None)) r = resolve_call(s, t->function, 0, kNameOperatorNew, 0, nullptr, args, argc, true, nullptr, 0);
             if (r.kind == Overload::Chosen && any_list && t->judging && !told && !lists_make_parameters(t, r, args, lists, argc, depth))
                 return unknown();
-            if (r.kind == Overload::None && t->judging) t->invalid = true;
+            if ((r.kind == Overload::None || (r.kind != Overload::Chosen && r.surely_ambiguous)) && t->judging) t->invalid = true;
             if (r.kind == Overload::None && checked_here(t) && !t->judging) {
                 // (Every program has "operator new(size_t, std::align_val_t)", declared or not.)
                 const Type given = argc == 2 && !is_unresolved(s, args[1].type) ? canonical_type(s, args[1].type) : Type{};
@@ -26593,7 +26601,9 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
                 if (t->judging && allocation_unusable(t, own_type, r.decl)) t->invalid = true;
             }
             // (MSVC's: an array's memory is from the global operator new where no operator new[] of the class takes the size alone.)
-            if (t->judging && (member_in_unrelated_bases(s, made.a, made.d, allocation) || (!array && r.kind == Overload::None))) t->invalid = true;
+            if (t->judging && (member_in_unrelated_bases(s, made.a, made.d, allocation) || (!array && r.kind == Overload::None) ||
+                               (r.kind != Overload::Chosen && r.surely_ambiguous)))
+                t->invalid = true;
             report_allocation_found(t, n.tok, own_type, allocation, !array && r.kind == Overload::None);
             if (array && r.kind == Overload::None) s->callees.put(node_key(t, node), u64{0xFFFFFFFEu} << 32);
         }
@@ -30860,9 +30870,10 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
             if (inner < 0 && canonical_type(s, node_type(t, n.first)).kind == TypeKind::Builtin) inner = alone_valid(t, operand, depth + 1);
             if (inner <= 0) return inner;
             Expr from = with_null(t, operand, type_expr(t, operand, 0), node_type(t, n.first));
-            if (const QualType named = node_type(t, n.first);
-                named != 0 && !is_unresolved(s, named) && canonical_type(s, named).kind == TypeKind::Record) {
-                take_null_by_value(t, operand, &from);
+            if (const QualType named = node_type(t, n.first); named != 0 && !is_unresolved(s, named)) {
+                Type made = canonical_type(s, named);
+                if (made.kind == TypeKind::LValueRef || made.kind == TypeKind::RValueRef) made = canonical_type(s, made.a);
+                if (made.kind == TypeKind::Record) take_null_by_value(t, operand, &from);
             }
             if (!p->lang_c && (n.kind == NodeKind::CStyleCast || kw_at(s, n.tok) == Kw::static_cast_) &&
                 temporary_barred(t, from, node_type(t, n.first), n.kind == NodeKind::CStyleCast))
@@ -32307,6 +32318,19 @@ static int arguments_made_throw(Sema* s, u32 fn, u32 inst, const Expr* args, u32
     return result;
 }
 
+// Whether making an object of class `cls` from arguments, some of them the literal 0, may throw: 0, 1 or -1 as above. It is a null pointer too, which
+// its type, all that the trait is asked with, does not say. 2 where none is, or where no constructor that the class declares is chosen.
+static int null_given_throws(Sema* s, QualType cls, const Expr* args, u32 count, bool braces, u32 depth) {
+    bool nulls = false;
+    for (u32 i = 0; i < count; ++i)
+        nulls = nulls || (args[i].is_null && args[i].type != 0 && canonical_type(s, args[i].type).kind == TypeKind::Builtin);
+    if (!nulls) return 2;
+    const OverloadResult made = resolve_constructor(s, cls, args, count, false, braces);
+    if (made.kind != Overload::Chosen || made.decl == 0 || made.implicit != 0) return 2;
+    const int throws = made_without_throwing(s, cls, made.decl, made.inst) != 0 ? function_throws(s, made.decl, made.inst, depth) : 1;
+    return throws != 0 ? throws : arguments_made_throw(s, made.decl, made.inst, args, count, depth);
+}
+
 // Whether evaluating the expression at `node`, typed by `t`, may throw: 0 if it certainly does
 // not, 1 if it certainly may (something in it may throw and is evaluated), -1 if not told.
 // Whether making a bool of operand `node` of "!", "&&", "||" or "?:" may throw, as expression_throws says it: by the conversion
@@ -32691,6 +32715,7 @@ static int cast_throws(Typer* t, const Node& n, const Expr& typed, u32 operand, 
     // nothing.)
     const bool may_reinterpret = to_reference && n.kind != NodeKind::NamedCast;
     if (to_reference && to.kind == TypeKind::Record && !of_object) {
+        take_null_by_value(t, operand, &from);
         // (No object is made for a plain "&".)
         const bool changes = typed.category == kLvalue && (object_qualifiers(s, typed.type) & (kQualConst | kQualVolatile)) != kQualConst;
         // (Nor by a constructor that is explicit, which no such reference is initialized by.)
@@ -33114,6 +33139,7 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                     if (e.type == 0 || is_unresolved(s, e.type)) return false;
                     Type ec = canonical_type(s, e.type);
                     QualType bare = ec.kind == TypeKind::LValueRef || ec.kind == TypeKind::RValueRef ? ec.a : e.type;
+                    take_null_by_value(t, a, &e);
                     given[count - 1] = e;
                     types[count++] = e.category == kPrvalue ? bare : type_reference(s, bare, e.category == kXvalue);
                     return true;
@@ -33153,7 +33179,9 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 // (A value of the class already: it is the result itself, nothing made.)
                 bool itself = count == 2 && given[0].category == kPrvalue && canonical(s, types[1]) == types[0];
                 int r = itself ? 0 : constructing_throws(s, types, count);
-                if (r == 1 && given_new_object(s, given, count - 1)) {
+                if (const int by_null = itself ? 2 : null_given_throws(s, types[0], given, count - 1, braces, depth); by_null != 2) {
+                    r = by_null;
+                } else if (r == 1 && given_new_object(s, given, count - 1)) {
                     // (A parameter given an object made there is that object, where the trait asks for a copy of one.)
                     const OverloadResult made = resolve_constructor(s, types[0], given, count - 1, false, braces);
                     const int told = made.kind == Overload::Chosen && made.decl != 0 && made_without_throwing(s, types[0], made.decl, made.inst) != 0
@@ -33283,6 +33311,7 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 return r == 1 || (r < 0 && result == 0) ? r : result;
             }
             QualType types[9] = {canonical(s, object) & ~kQualMask};
+            Expr given[8] = {};
             u32 count = 1;
             for (u32 a = paren != 0 ? p->nodes.data[paren].first : 0; a != 0; a = p->nodes.data[a].next) {
                 if (count == 9 || p->nodes.data[a].kind == NodeKind::Pack || p->nodes.data[a].kind == NodeKind::InitList) return -1;
@@ -33290,6 +33319,8 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 if (e.type == 0 || is_unresolved(s, e.type)) return -1;
                 Type ec = canonical_type(s, e.type);
                 QualType bare = ec.kind == TypeKind::LValueRef || ec.kind == TypeKind::RValueRef ? ec.a : e.type;
+                take_null_by_value(t, a, &e);
+                given[count - 1] = e;
                 types[count++] = e.category == kPrvalue ? bare : type_reference(s, bare, e.category == kXvalue);
                 child(a);
                 if (canonical_type(s, bare).kind == TypeKind::Record && canonical_type(s, object).kind != TypeKind::Record) {
@@ -33304,7 +33335,8 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             if (canonical_type(s, object).kind == TypeKind::Record && !elided) {
                 // (What "new" makes is not destroyed by the expression.)
                 ++s->ending_ignored;
-                int r = constructing_throws(s, types, count);
+                int r = null_given_throws(s, types[0], given, count - 1, false, depth);
+                if (r == 2) r = constructing_throws(s, types, count);
                 --s->ending_ignored;
                 if (r == 1) return 1;
                 if (r < 0) result = -1;
@@ -33452,6 +33484,7 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                     }
                     if (pc.kind == TypeKind::Record && !given_class && !given.is_list) {
                         // (An object made from a number or a pointer: by the one constructor that takes it.)
+                        take_null_by_value(t, arg, &given);
                         const OverloadResult made = resolve_constructor(s, canonical(s, by_reference ? canonical_type(s, param).a : param) & ~kQualMask, &given, 1, true, false);
                         if (made.kind != Overload::Chosen || made.decl == 0 || made.implicit != 0) return false;
                         const int r = function_throws(s, made.decl, made.inst, depth);
@@ -33552,6 +33585,7 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 if (!braced && param != 0) given = type_expr(t, arg, 0);
                 if (!made_from(arg)) {
                     // (Made in a way that is not followed above: as is_nothrow_constructible tells.)
+                    take_null_by_value(t, arg, &given);
                     const int r = braced || result == 1 || param == 0 ? -1 : making_throws(s, given, param);
                     if (r < 0) return false;
                     if (r == 1) result = 1;
@@ -33787,8 +33821,9 @@ static int nothing_throws(Typer* t, QualType to, u32 nested) {
 }
 
 // The same from the initializer `node`, which is no list.
-static int one_throws(Typer* t, QualType to, u32 node, const Expr& given, bool base) {
+static int one_throws(Typer* t, QualType to, u32 node, const Expr& value_given, bool base) {
     Sema* s = t->s;
+    Expr given = value_given;
     if (given.type == 0 || is_unresolved(s, given.type)) return -1;
     const Type tc = canonical_type(s, to);
     const int value = expression_throws(t, node, 0);
@@ -33796,6 +33831,7 @@ static int one_throws(Typer* t, QualType to, u32 node, const Expr& given, bool b
     const bool same = (canonical(s, to) & ~kQualMask) == (canonical(s, given.type) & ~kQualMask);
     const TypeKind made = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef ? canonical_type(s, tc.a).kind : tc.kind;
     const bool classes = made == TypeKind::Record || made == TypeKind::Closure || canonical_type(s, given.type).kind == TypeKind::Record;
+    if (classes) take_null_by_value(t, node, &given);
     // (A value of the class already is the object itself, but for a base, which is copied from it.)
     const int making = !classes || (same && given.category == kPrvalue && !base) ? 0 : making_throws(s, given, to);
     return making == 1 ? 1 : making < 0 ? -1 : value;
@@ -33890,8 +33926,11 @@ static int chosen_throws(ListItems* items, QualType self, const OverloadResult& 
     if (chosen.kind == Overload::Chosen && (chosen.implicit == kImplicitCopy || chosen.implicit == kImplicitMove) && items->count == 1 &&
         p->nodes.data[items->nodes[0]].kind == NodeKind::InitList) {
         // ("T{{a}}": an object of the class made of the list, for the parameter of its copy or move.)
-        const QualType from_itself[2] = {self, type_reference(s, self, true)};
-        note_throws(items, list_throws(t, self, items->nodes[0], items->depth + 1));
+        // (Of its copy: bound to an object of the class in the braces, "T({x})".)
+        const bool moved = chosen.implicit == kImplicitMove;
+        const QualType param = type_reference(s, moved ? self : self | kQualConst, moved);
+        const QualType from_itself[2] = {self, param};
+        note_throws(items, list_throws(t, param, items->nodes[0], items->depth + 1));
         note_throws(items, constructing_throws(s, from_itself, 2));
         return items->result;
     }
@@ -33932,7 +33971,9 @@ static int list_throws(Typer* t, QualType type, u32 list, u32 depth) {
     if (type == 0 || is_unresolved(s, type) || depth > 16) return -1;
     Type c = canonical_type(s, type);
     // (A reference: the object made for it.)
-    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, type = c.a);
+    const QualType reference = c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef ? type : 0;
+    const bool to_rvalue = c.kind == TypeKind::RValueRef;
+    if (reference != 0) c = canonical_type(s, type = c.a);
     ListItems items = {};
     if (!list_items(t, p->nodes.data[list].first, depth, &items)) return -1;
     if (c.kind == TypeKind::Array) {
@@ -33960,6 +34001,14 @@ static int list_throws(Typer* t, QualType type, u32 list, u32 depth) {
         const u32 before = pack != nullptr ? body_pack_begin(t, *pack, items.elements[0]) : 0;
         const Expr given = type_expr(t, items.nodes[0], 0);
         const Type gc = given.type != 0 && !is_unresolved(s, given.type) ? canonical_type(s, given.type) : Type{};
+        // (A reference is bound to an object of its class, or of one derived from it, "f({x})" with "f(const T&)": nothing is made.)
+        if (reference != 0 && gc.kind == TypeKind::Record && !drops_qualifiers(s, given.type, type) &&
+            (to_rvalue ? given.category != kLvalue : given.category == kLvalue || (object_qualifiers(s, type) & kQualMask) == kQualConst) &&
+            ((canonical(s, given.type) & ~kQualMask) == self || class_reaches_base(s, gc.a, gc.d, c.a, c.d, false, 0))) {
+            const int bound = expression_throws(t, items.nodes[0], 0);
+            if (pack != nullptr) body_pack_end(t, *pack, before);
+            return bound;
+        }
         // (An aggregate of an object of a class derived from it too, [dcl.init.list]/3.2.)
         const bool copied = !listed && given.type != 0 &&
                             ((canonical(s, given.type) & ~kQualMask) == self ||

@@ -11393,7 +11393,7 @@ static bool report_element_copied(Typer* t, const RangeFor& r, const Expr& eleme
         const Kw before = kw_at(s, name - 1);
         if (before == Kw::auto_ || (before == Kw::const_ && kw_at(s, name - 2) == Kw::auto_)) held = canonical(s, element.type) & ~kQualMask;
     } else {
-        held = decl_type(s, r.variable, 0);
+        held = decl_type(s, r.variable, t->body_inst);
     }
     if (held == 0 || is_unresolved(s, held) || canonical_type(s, held).kind != TypeKind::Record) return false;
     const Type made = canonical_type(s, held);
@@ -11408,15 +11408,27 @@ static void report_range_element(Typer* t, u32 node) {
     const Parser* p = s->p;
     if (!checked_here(t) || p->lang_c) return;
     if (t->body_inst != 0) {
-        // (In an instance, only what is no range at all: neither an array nor of a class with a "begin" and an "end".)
+        // (In an instance, only what is no range at all, neither an array nor of a class with a "begin" and an "end", and an
+        // element that cannot be copied.)
         const Node& loop = p->nodes.data[node];
         u32 range = loop.first;  // (after the statement before it, if any, and the declaration)
         for (u32 steps = (loop.reserved & 1) ? 2 : 1; steps != 0 && range != 0; --steps) range = p->nodes.data[range].next;
         const Expr over = range != 0 ? type_expr(t, range, 0) : Expr{};
         if (over.type == 0 || is_unresolved(s, over.type)) return;
         if (canonical_type(s, over.type).kind == TypeKind::Array ||
-            (range_has_member(s, over, str_lit("begin")) && range_has_member(s, over, str_lit("end"))))
+            (range_has_member(s, over, str_lit("begin")) && range_has_member(s, over, str_lit("end")))) {
+            RangeFor copied = {};
+            if (!body_range_for(t, node, &copied) || p->decls.data[copied.variable].kind != DeclKind::Var || copied.iterator == 0 || is_unresolved(s, copied.iterator)) return;
+            Expr element = copied.element;
+            const Type it = canonical_type(s, copied.iterator);
+            if (copied.is_array && it.kind == TypeKind::Pointer) {
+                element = Expr{};
+                element.type = canonical(s, it.a);
+                element.category = kLvalue;
+            }
+            report_element_copied(t, copied, element);
             return;
+        }
     }
     RangeFor r = {};
     if (!body_range_for(t, node, &r)) {

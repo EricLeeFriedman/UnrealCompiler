@@ -9927,7 +9927,7 @@ static void check_variable_instance(Typer* t, u32 pattern, u32 inst, u32 depth) 
     if (init != 0) type_expr(&there, init, depth + 1);
     // ("template<class T> R<T> v(1);": the constructor the specialization uses is read.)
     const QualType made = decl_type(s, pattern, inst);
-    if (made != 0 && !is_unresolved(s, made) && canonical_type(s, made).kind == TypeKind::Record && !there.in_template) {
+    if (made != 0 && !is_unresolved(s, made) && canonical_type(s, made).kind == TypeKind::Record && !there.in_template && (init != 0 || !has_specifier(s, pattern, Kw::extern_))) {
         const bool direct = init == 0 || p->nodes.data[init].kind == NodeKind::ParenInit || p->nodes.data[init].kind == NodeKind::InitList;
         const OverloadResult r = constructor_for(&there, canonical(s, made) & ~kQualMask, init, direct, 0);
         if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0) want_body(s, r.decl, r.inst);

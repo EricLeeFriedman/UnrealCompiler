@@ -490,6 +490,7 @@ static bool copies_refused(Typer* t, Type ft, const Expr* args, u32 argc);
 static bool end_barred(Typer* t, QualType type);
 static int value_init_valid(Typer* t, QualType made);
 static bool base_hidden(Typer* t, const Type& derived, const Type& base);
+static bool aggregate_base_barred(Typer* t, QualType type, u32 depth);
 
 // Whether the code certainly may not take class `from` for its base `base`: it is hidden from it, or in the class more than once.
 static bool base_barred(Typer* t, Entity from, Entity base) {
@@ -29691,6 +29692,45 @@ static bool braced_value_barred(Typer* t, QualType type) {
     }
 }
 
+// Whether "{}" of the aggregate (or array of aggregates) `type` uses, for a base however far in, a constructor or destructor that
+// the code where `t` is typing may not use, [dcl.init.aggr]/9: a base, and a member with no initializer of its own, is made from
+// "{}" in turn.
+static bool aggregate_base_barred(Typer* t, QualType type, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    Type c = canonical_type(s, type);
+    for (u32 i = 0; c.kind == TypeKind::Array && i < 16; ++i) c = canonical_type(s, c.a);
+    if (c.kind != TypeKind::Record || depth > 16 || !class_is_aggregate(s, type_record(s, tag_key(s, c.a), c.d))) return false;
+    u32 def = 0;
+    u32 env = 0;
+    u32 count = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    for (u32 i = 0;; ++i) {
+        // (Asked again each time: looking into a base may move them.)
+        if (!class_pattern(s, c.a, c.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;
+        if (i >= count) break;
+        if (bases[i].decl == 0) continue;
+        const QualType base = type_record(s, tag_key(s, bases[i].decl), bases[i].inst);
+        if (end_barred(t, base)) return true;
+        if (class_is_aggregate(s, base)) {
+            if (aggregate_base_barred(t, base, depth + 1)) return true;
+        } else if (constructor_barred(t, resolve_constructor(s, base, nullptr, 0, false, false))) {
+            return true;
+        }
+    }
+    const bool of_union = p->decls.data[def].flags & kDeclUnion;
+    for (u32 m = p->decls.data[def].first_child; m != 0; m = p->decls.data[m].next) {
+        if (p->decls.data[m].kind != DeclKind::Field) continue;
+        if (p->decls.data[m].init == 0) {
+            const QualType member = decl_type(s, m, env);
+            if (member != 0 && !is_unresolved(s, member) && aggregate_base_barred(t, member, depth + 1)) return true;
+        }
+        if (of_union) break;
+    }
+    return false;
+}
+
 // The initializers of a list or of parentheses, typed: each beside its node, or the pack it is an element of. A list in braces has
 // no type.
 struct Given {
@@ -30084,6 +30124,7 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     const QualType self = canonical(s, made) & ~kQualMask;
     const Type c = canonical_type(s, made);
     const bool braces = form == Form::Braces || form == Form::CopyBraces;
+    if (braces && first == 0 && aggregate_base_barred(t, made, 0)) return 0;
     if (c.kind == TypeKind::Function || (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void)) return 0;
     if (c.kind == TypeKind::Record && class_is_abstract(s, self)) return 0;
     const QualType listed_element = braces && !is_designated_list(s, first) ? std_list_element(s, self) : 0;

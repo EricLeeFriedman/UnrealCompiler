@@ -1,0 +1,5 @@
+a	Compound DeclStmt@- Assign:=@?Unary Unary:*@?Unary Cond@void~* Number@int Unary:&@int~* CCast@void~* Binary:&&@int Number@int Binary:,@int Call@() Number@int Number@int
+PR49239	Compound Goto DeclStmt@- Label Null DeclStmt@ Goto DeclStmt@- Label Null DeclStmt@
+test1	Compound Assign:=@?Unary Unary:*@?Unary Cond@void~* CCast@void~* Binary:-@int Number@int Number@int Number@int
+test2	Compound Assign:=@?Unary Unary:*@?Unary Cond@void~* CCast@void~* Number@int Number@int
+func	Compound Switch Compound Case Sizeof@unsigned~long~long String@char[4]#L Break Case Sizeof@unsigned~long~long String@char[8]#L Call@(int) Number@int Case Sizeof@unsigned~long~long String@char[9]#L Call@(int) Number@int

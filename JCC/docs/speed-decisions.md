@@ -204,14 +204,16 @@ same bytes with and without them; run that check before suspecting them.
   A function a header's macro writes where a source file uses it counts as the source file's.
   What a declaration alone shows to be wrong (a member declared twice, an `override` that overrides nothing, a pointer to a
   reference) is looked for in the program's own headers too, but not in system headers (`/imsvc`, `/external:I`, `-isystem`).
-  What comes from a precompiled header's image is not checked at all in the compiles that use it: the compile that makes
+  What comes from a precompiled header's image is not checked in the compiles that use it: the compile that makes
   the header checks it, once.
+  The instances of a header's templates (a precompiled one's too) that the source file's code asks for are looked at for
+  errors, not for warnings.
   A `static_assert` in a header is always evaluated; one that is true is not looked at for other mistakes.
 - **When it is on:** every compile of ours through `jcc.exe`.
 - **Turn it off:** `JCC_CHECK=all` checks headers too. (`JCC_CHECK=off` checks nothing.)
 - **Effect on the output:** output-neutral: it only decides which messages are given.
-- **Risks:** an error or warning in a header's code that code generation does not meet, a header template's instance
-  included, is not reported. Nor is a wrong declaration in a system header. A plain `clang-cl` compile reports it.
+- **Risks:** an error or warning in a header's code that code generation does not meet is not reported, nor is a warning
+  in a header template's instance. Nor is a wrong declaration in a system header. A plain `clang-cl` compile reports it.
 - **Measured:** 24 of the engine's unity files with their precompiled headers, processor time on a 4-core machine: the
   checks take 2.3 s beside 24 s for the rest of the frontend. They took 9.5 s when they went over the precompiled
   headers' declarations too.

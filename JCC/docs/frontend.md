@@ -371,6 +371,10 @@ come with semantic analysis, which reads this tree.
 - **Member function bodies wait.** Inside a class, function bodies, default arguments and
   default member initializers are skipped and parsed when the class is complete, as the
   language says, so they see members declared after them.
+- **Template bodies wait too, before C++20.** They are read at the end of the file, as clang-cl does, and so find
+  what is declared after them. `constexpr` functions, and those whose result is
+  deduced from the body, are read where they stand. `/permissive-` and `/Zc:twoPhase` read every
+  body where it stands; `/permissive` and `/Zc:twoPhase-` make the bodies wait in C++20 and later too. The last of these flags counts.
 - **Looking ahead.** Where a statement could be a declaration or an expression, or a `(` could
   start a cast, the parser tries one reading without declaring anything and falls back to the
   other.
@@ -1123,7 +1127,7 @@ and writes our lines into `sema_type_cases.inc`; the test then requires the same
 
 Sema reports an error only where the program is surely wrong. `sema_report(s, tok, severity,
 code)` adds a `SemaDiag` (token, severity, `DiagCode`) to `Sema::diags`, once for each token and
-code, at most 256 errors and as many warnings. `sema_report_more` adds a second place for a note and a detail for the end of the text.
+code, at most 256 errors and 1,024 warnings. `sema_report_more` adds a second place for a note and a detail for the end of the text.
 The list is empty, and costs nothing, unless something is reported. The text
 of a code is our own wording (`sema_diag_text`); the conformance harness compares lines and
 severity, not wording. Where sema cannot tell, it says nothing: a type that depends on a template
@@ -1141,9 +1145,10 @@ parser's as `error <file>(<line>): <text>` (or `warning`). They are counted in t
 of its job line. The clang `-verify` conformance run uses it.
 
 A compile through `jcc.exe` runs these checks after it has generated a file's code, on what is written in source
-files. Function bodies in headers are not checked. Of the declarations in headers, only the program's own are, and only
-for what a declaration alone shows to be wrong; a `static_assert` in any header is evaluated. What comes from a
-precompiled header's image is passed over without a look. `jcc-frontend --ir --check-sources` does the same.
+files. Function bodies in headers are not checked, except that errors are looked for in the instances of header templates that
+the file's own code asks for. Of the declarations in headers, only the program's own are, and only
+for what a declaration alone shows to be wrong; a `static_assert` in any header is evaluated. Of what comes from a
+precompiled header's image, only such instances are looked at. `jcc-frontend --ir --check-sources` does the same.
 
 A file with only warnings keeps its object, and `jcc.exe` writes the warnings to standard error itself (`sema/sema_messages.h`), in the
 form clang-cl gives them, which Visual Studio, Rider, UBT and CMake read:
@@ -1159,7 +1164,8 @@ The words are ours. An unknown name that is one letter off a known one is told w
 'count'?"). The name in brackets is clang's flag, so `-Wno-<name>` and `#pragma clang diagnostic ignored` work as they do
 there. Notes say where a macro wrote the code, what a declaration hides, where a function was marked deprecated or deleted, or where a
 private member is declared. An error in a template's instance or a generic lambda's body has a note for what asked for it, up to three
-steps out. A call that no function takes lists up to four functions or constructors, each with why it was not taken: the number of
+steps out. An error inside a system header that a line of the project leads to is told once, with the notes that lead to that line.
+A call that no function takes lists up to four functions or constructors, each with why it was not taken: the number of
 arguments, the argument that does not convert and the two types, or the part of a constraint that is false ("because 'sizeof(T) > 4' is
 false"). An ambiguous call lists the functions it could mean. A variable is not called unused in a block that has an error, nor a
 function in a file that has one: the error may be why.
@@ -1183,7 +1189,7 @@ A file whose syntax is wrong is told what the preprocessor and the parser found;
 
 `jcc.exe` starts with those of the warnings below that clang has on without a flag. `jcc-frontend` starts with none. clang-cl style flags
 turn them on and off: `-W<name>`, `-Wno-<name>`, and the groups `-Wall`, `-Wextra` (`-Wall`, unused parameters,
-signed/unsigned comparisons and members left out of a list), `-Wunused` (unused variables, functions, labels, values, results, lambda captures, local typedefs and private fields; `-Wall` has these too) and `-Weverything`. `jcc.exe` also takes
+qualifiers that do nothing on a returned type, signed/unsigned comparisons and members left out of a list), `-Wunused` (unused variables, functions, labels, values, results, lambda captures, local typedefs and private fields; `-Wall` has these too) and `-Weverything`. `jcc.exe` also takes
 clang-cl's levels: `/W1` to `/W3` are `-Wall`, `/W4` adds `-Wextra`, `/Wall` is `-Weverything`, and `/W0` and `/w` turn all off.
 `/wd<number>` and `#pragma warning(disable : <number>)` turn off the four of MSVC's that clang knows: 4005 (`-Wmacro-redefined`), 4018
 (`-Wsign-compare`), 4100 (`-Wunused-parameter`) and 4996 (`-Wdeprecated-declarations`). A header found in a system directory (`-isystem`, `/imsvc`, `/external:I`, the
@@ -1248,6 +1254,12 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 - **Literals and comparisons**, on with no flag: `-Wunknown-escape-sequence` (`"\d"`), `-Wmultichar` (`'ab'`; not of four characters),
   `-Wtautological-pointer-compare` (`&x == nullptr`, an array or a function compared with null), `-Wtautological-undefined-compare`
   (`this == nullptr`, `&reference == nullptr`) and `-Wordered-compare-function-pointers` (`f < g`).
+- Also on with no flag: `-Wliteral-range` (`1e39f`, which a `float` cannot hold, and `f == 0.1` of a `float`, which is never true),
+  `-Wfree-nonheap-object` (`free(&x)`), `-Wignored-pragmas` (a `#pragma pack` or `vtordisp` that does nothing) and, in C++20,
+  `-Wdeprecated-comma-subscript` (`a[b, c]`).
+- Only by name or with `-Wtautological-compare`: `-Wtautological-bitwise-compare` (`(x & 8) == 4`) and
+  `-Wtautological-overlap-compare` (`x != 2 || x != 3`).
+- **`-Wignored-qualifiers`** (in `-Wextra` and `-Weverything`): a `const` or `volatile` on a returned type that is no class (`const int f();`).
 - Also on with no flag: `-Winvalid-noreturn` (a `[[noreturn]]` function that can return), `-Wreturn-type-c-linkage` (an `extern "C"`
   function that returns a class C has none of), `-Wclass-conversion` (a conversion function to the class itself or to a base of it, which is
   never called), and `-Winconsistent-dllimport` and `-Wdll-attribute-on-redeclaration` (`dllimport` on a first declaration only, or
@@ -1258,7 +1270,7 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   destructor without `override`), `-Wnon-virtual-dtor`, `-Wswitch-enum` (an enumerator without a `case`, `default` or not),
   `-Wswitch-default` (no `default`), `-Wcovered-switch-default` (a `default` where every enumerator has its `case`) and `-Wfloat-equal`.
 - The same, and with `-Weverything`: `-Wold-style-cast` (`(int)x` in C++), `-Wcast-qual` (a cast that drops a `const` or `volatile`),
-  `-Wextra-semi` with `-Wc++98-compat-extra-semi`, and `-Wextra-semi-stmt` (a `;` that ends nothing), `-Wstring-conversion` (`bool b = "x";`),
+  `-Wextra-semi` with `-Wc++98-compat-extra-semi`, and `-Wextra-semi-stmt` (a `;` that ends nothing), `-Wstring-conversion` (`bool b = "x";`; with `-Wconversion` too),
   `-Wzero-as-null-pointer-constant` (`int* p = 0;`), and `-Wglobal-constructors` and `-Wexit-time-destructors` (a variable whose making or
   ending runs code; not in templates).
 - **Declarations**: `-Wvexing-parse` (`T x();` in a function, which declares a function), `-Wdefaulted-function-deleted`
@@ -1367,9 +1379,10 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 One check is an error rather than a warning, as in clang: a list initializer of a number
 (`T x{e}`, `T x = {e}`, an array's elements) that narrows a variable, parameter or member of a
 wider or other type, or a `case` whose value the type of its `switch` cannot hold (`case -1:` of an unsigned one).
-`-Wno-c++11-narrowing` or `-Wno-narrowing` turns it off. Three more errors can be turned off by a flag: a `##` that makes no token
-(`-Wno-invalid-token-paste`), a specialization of a template marked `[[clang::no_specializations]]` (`-Wno-invalid-specialization`), and
-an object of a class with its own copy constructor or destructor given to `...`, as in `printf("%s", s)` (`-Wno-non-pod-varargs`).
+`-Wno-c++11-narrowing` or `-Wno-narrowing` turns it off. Five more errors can be turned off by a flag: a `##` that makes no token
+(`-Wno-invalid-token-paste`), a specialization of a template marked `[[clang::no_specializations]]` (`-Wno-invalid-specialization`),
+`static const float x = 1.0f;` in a class, which has to be `constexpr` (`-Wno-static-float-init`), in C a parameter of an old-style
+definition that nothing declares (`-Wno-implicit-int`), and an object of a class with its own copy constructor or destructor given to `...`, as in `printf("%s", s)` (`-Wno-non-pod-varargs`).
 
 ### Mangled names
 
@@ -2266,6 +2279,11 @@ A bit-field is read from as few bytes as hold it, and written with all those of 
 in `ir_emit.cpp`), which hold nothing but bit-fields. Fields written one after another then join into one
 number, and who reads the whole object next finds it in one piece: a processor waits when a word is read whose
 bytes were just written one by one. Not in a packed class, where those bytes may begin anywhere.
+A volatile one is read a whole unit at a time too, and each access is volatile, as clang has it.
+
+A volatile object is read where its value is not used as well, `*p;` and `(void)*p;` (`ignored`): a device's
+register may be read for what the reading does. [expr.context]/2 has the forms (`read_when_ignored`); an
+assignment or an increment is not read again.
 
 A function used as a value is its address also where it is reached through a reference,
 "Forward<FunctorType>(InFunc)" with FunctorType a reference to a function (a TFunction made

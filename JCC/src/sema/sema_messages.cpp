@@ -227,6 +227,10 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::UnusedVariable: return "the variable '%' is never used";
         case DiagCode::UnusedLambdaCapture: return "lambda capture '%' is not used";
         case DiagCode::IgnoredQualifiers: return "'%' on the type a function returns has no effect";
+        case DiagCode::TypeStorageIgnored: return "'%' has no effect where only a type is declared";
+        case DiagCode::VirtualTwice: return "'virtual' is written twice";
+        case DiagCode::SwitchNoMatch: return "no case matches the value of this switch";
+        case DiagCode::MutableReference: return "'mutable' on a reference is Microsoft's extension";
         case DiagCode::UnusedLocalTypedef: return "unused typedef '%'";
         case DiagCode::UnusedPrivateField: return "private field '%' is not used";
         case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qualifier";
@@ -481,6 +485,15 @@ void put_text(Writer* w, const SemaDiag& diag) {
     // (A deleted function named where it is called: it is the one that is deleted.)
     if (code == DiagCode::DeletedFunction && named != nullptr && diag.note != 0 && w->p->toks.data[diag.note].kind == Tok::Identifier &&
         w->p->toks.data[diag.note].ident == tok.ident) named = "'%' is deleted";
+    // (Which of '.' and '->' is wrong of what, and a value that is returned goes to no variable.)
+    if (code == DiagCode::MemberOfNonClass && diag.tok != 0) {
+        if (w->p->toks.data[diag.tok - 1].kind == Tok::Period && diag.detail.len > 2 && diag.detail.data[diag.detail.len - 2] == '*')
+            named = "this is a pointer, so its members are reached with '->', not '.'";
+    }
+    if (code == DiagCode::InvalidConversion && diag.tok != 0 && diag.detail.len != 0) {
+        const PpToken& before = w->p->toks.data[diag.tok - 1];
+        if ((before.kind == Tok::Identifier && kw_of(before) == Kw::return_) || (tok.kind == Tok::Identifier && kw_of(tok) == Kw::return_)) named = "the value cannot be converted to what the function returns";
+    }
     for (const char* c = named != nullptr ? named : sema_diag_text(code); *c != 0; ++c) {
         if (named != nullptr && *c == '%') put(w, strtab_get(&w->p->pp->session->idents, StrId{tok.ident}));
         else w->text.push(*c);
@@ -513,6 +526,8 @@ WarningSet pp_warning_bits(u32 which) {
         case kPpWarnDirective: return {{0, kMoreWarningDirective}};
         case kPpWarnPragmaMessage: return {{0, kMorePragmaMessage}};
         case kPpWarnComment: return {{0, 0, kThirdComment}};
+        case kPpWarnInvalidToken: return {{0, 0, kThirdInvalidToken}};
+        case kPpWarnBackslashSpace: return {{0, 0, kThirdBackslashSpace}};
         case kPpWarnIgnoredPragma: return {{0, 0, kThirdIgnoredPragmas}};
         default: return {};
     }
@@ -526,6 +541,8 @@ Str pp_warning_name(u32 which) {
         case kPpWarnDirective: return str_lit("#warnings");
         case kPpWarnPragmaMessage: return str_lit("#pragma-messages");
         case kPpWarnComment: return str_lit("comment");
+        case kPpWarnInvalidToken: return str_lit("invalid-pp-token");
+        case kPpWarnBackslashSpace: return str_lit("backslash-newline-escape");
         case kPpWarnIgnoredPragma: return str_lit("ignored-pragmas");
         default: return Str{};
     }
@@ -646,7 +663,14 @@ void write_parse_error(Writer* w, const ParseDiag& diag) {
         }
     }
     begin_message(w, place.loc, Kind::Error);
-    put(w, str_from_cstr(diag.message));
+    const PpToken& at = w->p->toks.data[diag.tok];
+    if (strcmp(diag.message, "a type name that is not declared") == 0 && at.kind == Tok::Identifier) {
+        put(w, str_lit("there is no type named '"));
+        put(w, strtab_get(&w->p->pp->session->idents, StrId{at.ident}));
+        put(w, str_lit("'"));
+    } else {
+        put(w, str_from_cstr(diag.message));
+    }
     put_tail(w, place.loc, place.length, Str{}, false);
     put_macro_note(w, diag.tok, place);
 }
@@ -1100,6 +1124,9 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::UnusedVariable: return str_lit("unused-variable");
         case DiagCode::UnusedLambdaCapture: return str_lit("unused-lambda-capture");
         case DiagCode::IgnoredQualifiers: return str_lit("ignored-qualifiers");
+        case DiagCode::VirtualTwice: return str_lit("duplicate-decl-specifier");
+        case DiagCode::MutableReference: return str_lit("microsoft-mutable-reference");
+        case DiagCode::SwitchNoMatch: return str_lit("switch");
         case DiagCode::UnusedLocalTypedef: return str_lit("unused-local-typedef");
         case DiagCode::UnusedPrivateField: return str_lit("unused-private-field");
         case DiagCode::UnusedConstVariable: return str_lit("unused-const-variable");
@@ -1276,7 +1303,7 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::ReservedLiteralSuffix: return str_lit("user-defined-literals");
         case DiagCode::SpecializationStorage: return str_lit("explicit-specialization-storage-class");
         case DiagCode::VolatileChanged: case DiagCode::VolatileValue: case DiagCode::VolatileParameter: case DiagCode::VolatileResult: return str_lit("deprecated-volatile");
-        case DiagCode::NothingDeclared: case DiagCode::DeclaresNothing: case DiagCode::TypedefNoName: return str_lit("missing-declarations");
+        case DiagCode::NothingDeclared: case DiagCode::DeclaresNothing: case DiagCode::TypedefNoName: case DiagCode::TypeStorageIgnored: return str_lit("missing-declarations");
         case DiagCode::PureVirtualCall: return str_lit("call-to-pure-virtual-from-ctor-dtor");
         case DiagCode::NullDereference: return str_lit("null-dereference");
         case DiagCode::Unsequenced: return str_lit("unsequenced");

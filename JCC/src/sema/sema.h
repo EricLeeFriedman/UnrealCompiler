@@ -762,6 +762,7 @@ enum class DiagCode : u16 {
     UninitializedLocal,
     UnusedLambdaCapture,
     IgnoredQualifiers,
+    TypeStorageIgnored, VirtualTwice, SwitchNoMatch, MutableReference,
     UnusedLocalTypedef,
     UnusedPrivateField,
     UnusedConstVariable,
@@ -1006,6 +1007,11 @@ enum class DiagCode : u16 {
     ConversionReturnType,
     BoolSigned,
     LeaveOutsideTry,
+    RegisterInCxx17,
+    AllocationInNamespace,
+    AllocationStatic,
+    TagDefinedInResult, MemberExtern, DesignatorMismatch,
+    ExceptionSpecInCxx17,
     TypeDefinedInAlias,
     NewAutoList,
     AutoNotDeduced,
@@ -1316,6 +1322,7 @@ struct Sema {
     u32 looked_into_last[kLookedInto];  // the instance added last, by its number
     Array<Entity> named_from;           // and those of which a member is named, "typename C<int>::type" (names_member_of): some more than once
     u32 named_from_last[kLookedInto];
+    Array<Entity> instantiated_whole;   // the classes that "template struct X<int>;" makes, each as {definition, instance}
     u32 deducing;                 // not 0 while a function template is weighed for a call: what its declaration names may not be instantiated
                                   //   at all, as substitution stops at the first thing the arguments do not fit
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body: the bodies to
@@ -1379,7 +1386,8 @@ struct Sema {
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
     HashMap<u64, u32> overload_index;   // a scope << 32 | a name to its functions in overload_list, + 1, for
     Array<u32> overload_list;           //   sema_redeclarations: how many, then for each its declaration
-                                        //   and canonical type (0 where not known when listed)
+                                        //   canonical type (0 where not known when listed) and that type without
+                                        //   noexcept (0 until first compared)
     HashMap<u64, u64> conversions[4];  // by value category, and string literals: argument type << 32 | parameter type to the
                                        //   implicit conversion sequence between them (sema_overload.cpp)
     HashMap<u64, u32> operator_results;  // a hash of an operator's name, the namespace it is used in and
@@ -1426,6 +1434,7 @@ struct Sema {
     bool outside_templates_built;
     Array<u32> outside_templates;       // the class templates defined outside the class they are members of, in order
     Array<BlockUsing> operator_usings;  // those using-declarations, once local_operator_usings is known
+    Array<u32> compares_not_run;  // the tokens of comparisons that are never run, of which -Wsign-compare says nothing
     Array<BlockUsing> using_directives; // those using-directives, once local_directives is known
     u32 undeduced_fn;    // function_type_declared's: its result is not deduced from its body
     u32 deducing_fn;                    // the function whose result is being worked out from its body, its
@@ -1620,7 +1629,7 @@ bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u3
 // complete, as clang does).
 const RecordLayout* sema_layout_if_done(Sema* s, QualType record);
 
-const Type& type_of(const Sema* s, QualType t);
+inline const Type& type_of(const Sema* s, QualType t) { return s->types.data[qt_index(t)]; }
 inline QualType canonical(const Sema* s, QualType t) { return type_of(s, t).canonical | qt_quals(t); }
 // Size and alignment in bytes. False if not known (an Unresolved type, an incomplete class).
 bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why);

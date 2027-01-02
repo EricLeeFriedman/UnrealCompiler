@@ -1,0 +1,29 @@
+// (Static locals in a #pragma section, and __declspec(code_seg) written on a class reaching its members.)
+#pragma section(".mine", read, write)
+inline int g() {
+    __declspec(allocate(".mine")) static int il = 6;
+    return il++;
+}
+int f() {
+    __declspec(allocate(".mine")) static int sl = 4;
+    return sl++;
+}
+class __declspec(code_seg(".cls")) C {
+public:
+    int in() { return 1; }
+    static int st();
+    struct N {
+        int n() { return 2; }
+    };
+};
+int C::st() { return 3; }
+template <class T> struct __declspec(code_seg(".tc")) W {
+    int w() { return 4; }
+};
+
+int run() {
+    C c;
+    C::N n;
+    W<int> w;
+    return f() + g() + c.in() + C::st() + n.n() + w.w();
+}

@@ -1,0 +1,4 @@
+extern "C" long _InterlockedAddLargeStatistic(long long volatile* counter, long value) {
+    *counter = *counter + (unsigned long)value;
+    return value;
+}

@@ -330,6 +330,11 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
                 const u64 errors_off = sema_apply_more_warning_flag(0, Str{off, text.len + 1}) & kMoreErrorsOff;
                 named.words[1] |= errors_off;
                 if (spelled_as(p, t[2], "warning")) p->diag_off.words[1] |= errors_off, named.words[1] &= ~errors_off;
+                // (And C++'s: "register" from C++17 on.)
+                const u64 third_off = sema_apply_third_warning_flag(0, Str{off, text.len + 1}) & kThirdErrorsOff;
+                named.words[2] |= third_off;
+                if (spelled_as(p, t[2], "warning")) p->diag_off.words[2] |= third_off, named.words[2] &= ~third_off;
+                if (spelled_as(p, t[2], "error") || spelled_as(p, t[2], "fatal")) p->diag_off.words[2] &= ~third_off;
                 if (spelled_as(p, t[2], "error") || spelled_as(p, t[2], "fatal")) p->diag_off.words[1] &= ~errors_off;
             }
             p->arena.pos = mark;
@@ -581,6 +586,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->lang_c = pp->options.lang_c;
     p->c23 = pp_is_c23(pp->options);
     p->before_cxx20 = pp_before_cxx20(pp->options);
+    p->before_cxx11 = pp_before_cxx11(pp->options);
     p->templates_at_end =
         !p->lang_c && (pp->options.templates == kTemplatesAtEnd || (pp->options.templates == kTemplatesAsOfLanguage && p->before_cxx20));
     p->cxx23 = pp_is_cxx23(pp->options);
@@ -737,6 +743,13 @@ bool parse_name_still_unfound(Parser* p, const UnfoundName& at) {
     const u32 found = lookup_unqualified(p, p->toks.data[at.tok].ident);
     p->scope = scope;
     if (p->lookup_dependent || p->lookup_unseen != 0) return false;
+    // (Before "::" a namespace or a class that is declared after it is used. What is not found at all is judged by its name alone.)
+    if (p->toks.data[at.tok + 1].kind == Tok::ColonColon) {
+        if (found == 0) return false;
+        const Decl& q = p->decls.data[found];
+        return (q.kind == DeclKind::Namespace || q.kind == DeclKind::Class || q.kind == DeclKind::ClassTemplate) && p->scopes.data[q.scope].kind == ScopeKind::Namespace &&
+               q.tok > parse_names_until(p, at.tok) && !(q.flags & (kDeclHidden | kDeclFriend));
+    }
     if (at.type != 0) {
         // ("B b; struct B {};": a type of a namespace, declared only further on, or only where it is not looked for, "template <class T> struct S {}; T v;".)
         if (found == 0) return true;
@@ -794,6 +807,10 @@ Str parse_token_use_file(const Parser* p, u32 tok, u32* near) { return tok < p->
 bool fail(Parser* p, const char* message) {
     if (p->tentative != 0) return false;
     ++p->error_count;
+    // (At the end of the file one '}' is said to be missing, not one for each block that is open there.)
+    if (p->diags.count != 0 && p->toks.data[p->pos].kind == Tok::Eof && p->diags.data[p->diags.count - 1].tok == p->pos && strncmp(message, "expected '}'", 12) == 0 &&
+        strncmp(p->diags.data[p->diags.count - 1].message, "expected '}'", 12) == 0)
+        return false;
     if (p->diags.count < 32) {
         ParseDiag diag = {p->pos, message};
         p->diags.push(diag);
@@ -803,6 +820,13 @@ bool fail(Parser* p, const char* message) {
 
 bool expect(Parser* p, Tok kind, const char* message) {
     if (eat(p, kind)) return true;
+    // ("f(a;)" and "x[1;]": the ';' is the one thing wrong, so it is said and passed over.)
+    if ((kind == Tok::RParen || kind == Tok::RSquare || kind == Tok::RBrace) && p->tentative == 0 && at(p, Tok::Semi) && p->toks.data[p->pos + 1].kind == kind) {
+        fail(p, kind == Tok::RParen ? "unexpected ';' before ')'" : kind == Tok::RSquare ? "unexpected ';' before ']'" : "unexpected ';' before '}'");
+        bump(p);
+        bump(p);
+        return true;
+    }
     fail(p, message);
     // A missing ';' is reported and then taken as there, as clang does, so the rest of the file is still
     // checked. (Not while a tentative parse is looking: there it is only a no.)
@@ -1256,7 +1280,8 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
         bool standard = str_eq(name, str_lit("noreturn")) || str_eq(name, str_lit("fallthrough")) || str_eq(name, str_lit("maybe_unused")) ||
                         str_eq(name, str_lit("likely")) || str_eq(name, str_lit("unlikely")) || str_eq(name, str_lit("carries_dependency")) ||
                         str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("nodiscard"));
-        bool replacement = !brackets && str_eq(name, str_lit("deprecated"));
+        // (GNU's takes what to write instead as a second argument; MSVC's "__declspec" does not.)
+        bool replacement = !brackets && str_eq(name, str_lit("deprecated")) && !(first >= 2 && kw_of(p->toks.data[first - 2]) == Kw::declspec);
         if (brackets && !scoped && count > 1 && str_eq(name, str_lit("assume"))) {
             const u32 saved = p->pos;
             p->pos = name_tok;
@@ -1404,7 +1429,7 @@ static void note_likelihood(Parser* p, u32 start, u32 end, u32* seen) {
     }
 }
 
-bool skip_attributes(Parser* p) {
+bool skip_attributes_here(Parser* p) {
     bool any = false;
     u32 likelihood = 0;
     for (;;) {
@@ -1935,6 +1960,14 @@ u32 lookup_member(Parser* p, u32 scope, u32 name) {
     return lookup_linked(p, scope, name);
 }
 
+// C: whether `found` is a struct, a union or an enum, which hides no typedef, variable, function or enumerator of the scopes around:
+// "int f(int n) { struct n {...}; return n; }" returns the parameter. The first tag is kept in `tag`, for where nothing else is found.
+static bool tag_passed_over(const Parser* p, u32 found, u32* tag) {
+    if (!p->lang_c || (p->decls.data[found].kind != DeclKind::Class && p->decls.data[found].kind != DeclKind::Enum)) return false;
+    if (*tag == 0) *tag = found;
+    return true;
+}
+
 u32 lookup_unqualified(Parser* p, u32 name) {
     ++p->stats.lookups;
     ++p->stamp;
@@ -1942,6 +1975,7 @@ u32 lookup_unqualified(Parser* p, u32 name) {
     p->lookup_skip_dependent = true;
     p->lookup_unseen = 0;
     u32 written_in = 0;
+    u32 tag = 0;
     // A using-directive in a block makes the namespace's names as if declared in the nearest
     // namespace around both the function and that namespace, [basic.lookup.unqual], so after the
     // scopes between: the members of the class a member function is of come before them, and so do
@@ -1953,18 +1987,18 @@ u32 lookup_unqualified(Parser* p, u32 name) {
         if ((here->kind == ScopeKind::Block || here->kind == ScopeKind::Function) && here->stamp != p->stamp) {
             in_body |= here->kind == ScopeKind::Block;
             here->stamp = p->stamp;
-            if (u32 found = lookup_local(p, scope, name)) return found;
+            if (u32 found = lookup_local(p, scope, name); found != 0 && !tag_passed_over(p, found, &tag)) return found;
             for (u32 l = here->first_link; l != 0; l = p->links.data[l].next) {
                 u32 to = p->links.data[l].scope;
                 if (p->scopes.data[to].kind == ScopeKind::Namespace) {
                     defer_namespace(&deferred, to);
                     continue;
                 }
-                if (u32 found = lookup_linked(p, to, name)) return found;
+                if (u32 found = lookup_linked(p, to, name); found != 0 && !tag_passed_over(p, found, &tag)) return found;
             }
         } else {
             if (here->kind == ScopeKind::Namespace) {
-                if (u32 found = lookup_at_level(p, scope, scope, name, &deferred)) return found;
+                if (u32 found = lookup_at_level(p, scope, scope, name, &deferred)) return tag != 0 && tag_passed_over(p, found, &tag) ? tag : found;
                 follow_deferred(p, &deferred);
                 for (u32 i = 0; i < deferred.count; ++i) {
                     if (deferred.scope[i] == 0 || !scope_is_within(p, deferred.scope[i], scope)) continue;
@@ -1973,7 +2007,7 @@ u32 lookup_unqualified(Parser* p, u32 name) {
                     follow_deferred(p, &deferred);
                 }
             // (In C a member is in another name space than the types and variables: "typedef int x; struct S { int x; x z; };".)
-            } else if (u32 found = lookup_linked(p, scope, name); found != 0 && !(p->lang_c && p->decls.data[found].kind == DeclKind::Field)) {
+            } else if (u32 found = lookup_linked(p, scope, name); found != 0 && !(p->lang_c && p->decls.data[found].kind == DeclKind::Field) && !tag_passed_over(p, found, &tag)) {
                 // (A member of a base that depends on the template's parameters is not found
                 // where a template parameter of that name is, [temp.local]: "IndexSize" in
                 // "template <int IndexSize> class TBufferArchive : public TMemoryWriter<IndexSize>,
@@ -2039,7 +2073,7 @@ u32 lookup_unqualified(Parser* p, u32 name) {
     for (u32 scope = written_in; scope != 0; scope = p->scopes.data[scope].parent) {
         if (u32 found = lookup_linked(p, scope, name)) return found;
     }
-    return 0;
+    return tag;
 }
 
 // The namespace scopes a lookup sees, each with the namespace around the name it counts as declared in.

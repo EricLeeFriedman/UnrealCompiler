@@ -1,0 +1,8 @@
+// "_InterlockedAddLargeStatistic" adds a long to a counter of 64 bits, carry and all, and gives the long back. (Of cl.exe: clang-cl leaves it undefined.)
+extern "C" long _InterlockedAddLargeStatistic(long long volatile*, long);
+int run() {
+    long long volatile counter = 0xFFFFFFFE;
+    const long given = _InterlockedAddLargeStatistic(&counter, 5);
+    const long long now = counter;
+    return given * 100 + (int)(now >> 32) * 10 + (int)(now & 0xFFFFFFFF);
+}

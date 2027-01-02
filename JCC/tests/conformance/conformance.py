@@ -229,6 +229,7 @@ C_STD = {"89": None, "90": None, "99": "199901L", "9x": "199901L", "11": "201112
 
 # Warnings that are on in clang without a flag, or that its driver turns on: jcc-frontend starts with all of them off.
 CLANG_DEFAULT_WARNINGS = [
+    "-Wduplicate-decl-specifier", "-Wmicrosoft-mutable-reference", "-Winvalid-noreturn", "-Wswitch", "-Wnonnull",
     "-Wignored-pragmas", "-Wliteral-range", "-Wfree-nonheap-object", "-Wparentheses", "-Wno-logical-op-parentheses", "-Wno-bitwise-op-parentheses", "-Wvla-cxx-extension", "-Wincompatible-library-redeclaration", "-Wstring-plus-char", "-Warray-compare", "-Wparentheses-equality", "-Woverloaded-shift-op-parentheses", "-Wreorder", "-Wpointer-bool-conversion",
     "-Wundefined-bool-conversion", "-Wconstant-conversion", "-Wliteral-conversion", "-Wconstant-logical-operand",
     "-Wexceptions", "-Wint-to-pointer-cast", "-Wpointer-to-int-cast", "-Wunknown-attributes",
@@ -242,6 +243,7 @@ CLANG_DEFAULT_WARNINGS = [
     "-Wsizeof-pointer-memaccess", "-Wsizeof-pointer-div", "-Wsizeof-array-argument", "-Wdynamic-class-memaccess", "-Wmismatched-new-delete", "-Wstring-plus-int",
     "-Wself-assign-field", "-Wlogical-not-parentheses", "-Wshift-op-parentheses", "-Wstring-compare", "-Wswitch-bool", "-Wformat-security", "-Wdelete-incomplete",
     "-Wbitfield-constant-conversion",
+    "-Wextra-tokens", "-Wmultichar", "-Wdangling-else", "-Winvalid-pp-token", "-Wbackslash-newline-escape",
 ]
 
 
@@ -273,8 +275,9 @@ def std_defines(run, cxx):
     name = "__cplusplus" if cxx else "__STDC_VERSION__"
     lines = f"#undef {name}\n" + (f"#define {name} {value}\n" if value else "")
     if cxx and value:
-        # (What the frontend reads the standard from, as clang-cl defines it; nothing before C++14 there.)
-        number = max(int(value.rstrip("L")), 201402)
+        # (What the frontend reads the standard from, as clang-cl defines it. clang has none before C++14: C++11 is read as that.)
+        number = int(value.rstrip("L"))
+        number = 201402 if number == 201103 else number
         lines += f"#undef _MSVC_LANG\n#define _MSVC_LANG {number}L\n"
         # (A C++20 language feature the predefines name, which the frontend has from that standard on.)
         if number < 202002:
@@ -973,6 +976,13 @@ OTHER_ABI = {
 
 # clang's tests that are not counted as valid programs for another reason, each with it. (Their expected errors still are looked at.)
 NOT_COUNTED = {
+    "SemaCXX/warn-unused-local-typedef-x86asm.cpp": "MS inline assembly in braces, which is not compiled (x64 MSVC has none): it checks a warning only",
+    "CodeGen/attr-function-return.c": "__attribute__((function_return)), the return thunks of Linux's kernel, which are not generated",
+    "CodeGen/builtin-function-start.cpp": "__builtin_function_start, which is for -fsanitize=cfi, which we do not compile",
+    "CodeGen/pgo-cold-function-coverage.c": "a file made of parts by split-file, which is no program as it stands",
+    "CodeGen/sanitize-ignorelist-mainfile.c": "a file made of parts by split-file, which is no program as it stands",
+    "CodeGenCXX/ubsan-bitfields.cpp": "a bool bit-field of 16 bits: clang rejects it for Windows",
+    "CodeGenCXX/ubsan-new-checks.cpp": "\"operator new\" of an unsigned long, which is no size_t on Windows: clang rejects it",
     "CodeGenCXX/reinterpret-cast.cpp": "needs an 8-byte long (REQUIRES: LP64): clang for Windows rejects a std::nullptr_t read as one of 4 bytes",
     "Layout/no-unique-address.cpp": "a Linux target's sizes: [[no_unique_address]] is ignored for Windows, where clang says its static_asserts are false too",
     "CodeGenCXX/sanitize-dtor-zero-size-field.cpp": "sizes of a Linux target with [[no_unique_address]]: clang says its static_asserts are false for Windows too",
@@ -1566,7 +1576,15 @@ def gxx_compile(args, folder, path, std, defines, run):
     return "pass", ""
 
 
+# Tests clang builds that ask for what we leave out on purpose.
+GXX_NOT_COUNTED = {
+    "torture/darwin-cfstring-3.C": "__builtin___CFStringMakeConstantString, the constant strings of Apple's CoreFoundation",
+}
+
+
 def run_gxx_test(args, relative, run):
+    if relative.replace(os.sep, "/") in GXX_NOT_COUNTED:
+        return "not-counted", GXX_NOT_COUNTED[relative.replace(os.sep, "/")]
     path = os.path.join(args.cache, GXX_TEST, relative)
     std, defines, why = gxx_plan(open(path, encoding="utf-8", errors="replace").read(), "run" if run else "compile", relative)
     if std is None:
@@ -1770,7 +1788,18 @@ def stl_ours(args, folder, sources, flags, link, compile_only):
     return ("llvm", why[:1200]) if why else (status, detail)
 
 
+# Tests that cl.exe builds and clang-cl cannot, where ours does as clang-cl does.
+STL_NOT_COUNTED = {
+    "VSO_0512710_terminate_current_exception_from_unwind": "uncaught_exceptions() in a terminate handler entered from a destructor: clang-cl's program fails the same assertion",
+    "VSO_0512710_terminate_current_exception_from_noexcept_function_2": "uncaught_exceptions() in a terminate handler entered from a destructor: clang-cl's program fails the same assertion",
+    "P1208R6_source_location": "a lambda's function_name() as clang writes it: clang-cl's program fails the same assertion",
+    "VSO_0971246_legacy_await_headers": "the coroutines of cl.exe's old /await option, which clang does not compile (<experimental/generator> says so)",
+}
+
+
 def run_stl_test(args, test):
+    if test in STL_NOT_COUNTED:
+        return "not-counted", STL_NOT_COUNTED[test]
     test_dir = os.path.join(args.stl_tests, test)
     names = sorted(os.listdir(test_dir))
     if any(n in ("custom_format.py", "custombuild.pl", "lit.local.cfg") for n in names):

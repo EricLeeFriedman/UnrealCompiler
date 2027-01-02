@@ -58,6 +58,28 @@ static void test(Arena* arena) {
     // What has no place, or is no message at all, stays. A line of source that reads as a message is none.
     CHECK_MERGE("a.cpp(3): error: ours\n", "clang-cl: warning: argument unused: '/x' [-Wunused-command-line-argument]\na.cpp(3): error: theirs\n    3 | \"b.cpp(3): error: x\"\nLLVM ERROR: out of memory",
                 "clang-cl: warning: argument unused: '/x' [-Wunused-command-line-argument]\na.cpp(3): error: ours\n", 1, 0, 0);
+    // What is marked says whether two messages are about one thing: within the other's marks, or only punctuation between them.
+    CHECK_MERGE("a.cpp(3,3): error: ours\n    3 | s.add();\n      |   ^~~\n", "a.cpp(3,9): error: theirs\n    3 | s.add();\n      | ~~~~~ ^\n",
+                "a.cpp(3,3): error: ours\n    3 | s.add();\n      |   ^~~\n", 1, 0, 0);
+    CHECK_MERGE("a.cpp(3,3): error: ours\n    3 | s.add(at);\n      |   ^~~\n", "a.cpp(3,7): error: theirs\n    3 | s.add(at);\n      |       ^\n",
+                "a.cpp(3,3): error: ours\n    3 | s.add(at);\n      |   ^~~\n", 1, 0, 0);
+    CHECK_MERGE("a.cpp(1,1): error: ours\n    1 | #include \"x.h\"\n      | ^\n", "a.cpp(1,10): error: theirs\n    1 | #include \"x.h\"\n      |          ^~~~~\n",
+                "a.cpp(1,1): error: ours\n    1 | #include \"x.h\"\n      | ^\n", 1, 0, 0);
+    // Else both are told.
+    CHECK_MERGE("a.cpp(3,8): error: ours\n    3 | void f(const T& by {\n      |        ^~~~~\n", "a.cpp(3,21): error: theirs\n    3 | void f(const T& by {\n      |                     ^\n",
+                "a.cpp(3,21): error: theirs\n    3 | void f(const T& by {\n      |                     ^\na.cpp(3,8): error: ours\n    3 | void f(const T& by {\n      |        ^~~~~\n", 0, 0, 1);
+    // What clang-cl says again at one place is told once, with the first one's notes.
+    CHECK_MERGE("", "a.cpp(9,2): error: expected '}'\na.cpp(3,1): note: to match this '{'\na.cpp(9,2): error: expected '}'\na.cpp(1,1): note: to match this '{'\n2 errors generated.\n",
+                "a.cpp(9,2): error: expected '}'\na.cpp(3,1): note: to match this '{'\n2 errors generated.\n", 0, 0, 1);
+    // The commonest of what clang-cl alone has is put in our words.
+    CHECK_MERGE("", "a.cpp(1,2): error: use of undeclared identifier 'x'; did you mean 'y'?\n    1 | x;\na.cpp(2,1): error: unknown type name 'T'\na.cpp(3,1): error: expected expression\na.cpp(4,1): error: expected '}'\n",
+                "a.cpp(1,2): error: 'x' is not declared; did you mean 'y'?\n    1 | x;\na.cpp(2,1): error: there is no type named 'T'\na.cpp(3,1): error: expected an expression\na.cpp(4,1): error: expected '}'\n", 0, 0, 4);
+    // A file is named as clang-cl names it, and "./" begins a name where it does in clang-cl's.
+    CHECK_MERGE("In file included from a.cpp:1:\n.\\h.h(1): error: ours\n.\\other.h(2): note: our note\n", "In file included from a.cpp:1:\n./h.h(1): error: theirs\n",
+                "In file included from a.cpp:1:\n./h.h(1): error: ours\n./other.h(2): note: our note\n", 1, 0, 0);
+    // Ours told twice where clang-cl's two differ: once, and no "In file included from" is left with nothing under it.
+    CHECK_MERGE("In file included from a.cpp:1:\n./h.h(1): error: ours\nIn file included from a.cpp:1:\n./h.h(1): error: ours\n",
+                "In file included from a.cpp:1:\n./h.h(1): error: one\nIn file included from a.cpp:1:\n./h.h(1): error: two\n", "In file included from a.cpp:1:\n./h.h(1): error: ours\n", 2, 0, 0);
 }
 
 int main() {

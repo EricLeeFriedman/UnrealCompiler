@@ -71,7 +71,12 @@ bool at_greater(const Parser* p);
 // Takes one '>' off the current token.
 bool close_angle(Parser* p);
 // [[...]], __declspec(...), __attribute__((...)), alignas(...): skips any that are here.
-bool skip_attributes(Parser* p);
+bool skip_attributes_here(Parser* p);
+// (Asked at every declarator and specifier, and there is nearly never one: told without a call.)
+inline bool skip_attributes(Parser* p) {
+    if (!at(p, Tok::LSquare) && !at_kw(p, Kw::alignas_) && !at_kw(p, Kw::declspec) && !at_kw(p, Kw::attribute)) return false;
+    return skip_attributes_here(p);
+}
 
 // ---- scopes and names -----------------------------------------------------------------------
 
@@ -179,6 +184,7 @@ enum : u32 {
     kNameNoGuess = 1 << 4,         // do not take <...> after an undeclared name as template arguments
     kNameNamespace = 1 << 5,       // only a namespace is meant: "using namespace Generators;" in a class with a member Generators
     kNameTag = 1 << 6,             // the name after "class" or "enum", which may be a new one: not checked for being ambiguous
+    kNameAfterDecltype = 1 << 7,   // with kNameAfterDependent: "decltype(x)::" in an expression, whose class need not be a dependent one
 };
 
 enum : u32 {

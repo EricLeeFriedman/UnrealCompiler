@@ -560,7 +560,6 @@ DeclInfo* info_of(Sema* s, u32 decl, u32 inst) {
     return &s->info.data[*slot];
 }
 
-const DeclSyntax* syntax_or_null(const Sema* s, u32 decl) { return decl < s->p->syntax.count ? &s->p->syntax.data[decl] : nullptr; }
 
 bool decl_is_dependent(const Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -1887,8 +1886,12 @@ QualType read_specifiers(Reader* r) {
                         }
                         Reader sub = {s, at, spec_end, 0, r->env, false};
                         bool single = false;
-                        found = read_name(&sub, &single);
-                        if (found.kind == NamedKind::Type && at + 1 == spec_end && found.type != 0 && type_of(s, found.type).kind == TypeKind::Typedef) {
+                        // (In C the tag may be of another block than the typedef of its name: the parser found it.)
+                        const u32 tag_found = s->p->lang_c ? s->p->tok_ref.data[t] : 0;
+                        const DeclKind tag_kind = s->p->decls.data[tag_found].kind;
+                        const bool c_tag = tag_kind == DeclKind::Class || tag_kind == DeclKind::Enum;
+                        found = c_tag ? resolve_decl(s, tag_found, r->env.inst, t, false) : read_name(&sub, &single);
+                        if (!c_tag && found.kind == NamedKind::Type && at + 1 == spec_end && found.type != 0 && type_of(s, found.type).kind == TypeKind::Typedef) {
                             // "struct S" beside "typedef struct S S;": the tag, not the typedef's name for it, which may have attributes of its own.
                             const Decl& tdef = s->p->decls.data[type_of(s, found.type).a];
                             const u32* head = s->p->names.find((u64{tdef.scope} << 32) | tdef.name);
@@ -2997,6 +3000,15 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 }
                 continue;
             }
+            // ("int a[E::e];" of a scoped enumeration, "constexpr float n = 3; int a[n];".)
+            if (!s->p->lang_c && v.type != 0 && v.object == 0 && !is_unresolved(s, v.type)) {
+                const Type of = canonical_type(s, v.type);
+                if ((of.kind == TypeKind::Enum && expr_is_scoped_enum(s, of)) || (of.kind == TypeKind::Builtin && (of.builtin == Builtin::Float || of.builtin == Builtin::Double || of.builtin == Builtin::LongDouble))) {
+                    if (r->env.inst == 0) sema_report(s, one.open + 1, DiagSeverity::Error, DiagCode::ArraySizeNotInteger);
+                    base = type_unresolved(s, Why::Substitution, one.open);
+                    continue;
+                }
+            }
             if (!v.is_unsigned && value_signed(v) < 0) {
                 // A negative bound: no type, "int(&)[!!B * 2 - 1]" failing to substitute. Written
                 // with numbers alone, "int a[-1];", it is an error whatever the context.
@@ -3328,6 +3340,12 @@ bool nothrow_before(Sema* s, u32 decl, u32 inst, QualType type) {
 }
 
 static QualType read_decl_type(Sema* s, u32 decl, u32 inst, bool as_written) {
+    // (Most are asked of a declaration of no template's instance whose type is kept, with no pack
+    // bound: answered here, without setting up the reading.)
+    if (inst == 0 && !as_written && s->pack_subs.count == 0 && decl != 0 && decl < s->p->decls.count) {
+        const DeclInfo& kept = s->info.data[decl];
+        if (kept.state & kInfoTypeDone) return kept.type;
+    }
     if (inst == 0 || decl == 0 || decl >= s->p->decls.count) return read_decl_type_in(s, decl, inst, as_written);
     if (!instance_begin(s, decl)) return type_unresolved(s, Why::Cycle, s->p->decls.data[decl].tok);
     const QualType type = read_decl_type_in(s, decl, inst, as_written);

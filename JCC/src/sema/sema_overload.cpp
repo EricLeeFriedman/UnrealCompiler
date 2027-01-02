@@ -5597,6 +5597,16 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
         bool declared_before = d.tok < set->until || (is_friend && set->before != 0 && friend_class_encloses(s, x, set->before));
         if (set->phase == 1 && !declared_before) continue;
         if (set->phase == 2 && declared_before) continue;
+        // A function declared only as a friend is found through its class alone: by argument-dependent lookup, if the class is one of the
+        // arguments' classes. (Asked before what follows, which reads tokens: an engine file has thousands of operators that are friends.)
+        u32 cls = 0;
+        if (is_friend && !friends_too) {
+            bool through_class = false;
+            cls = d.parent;
+            while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].parent;
+            for (u32 i = 0; i < friend_def_count && !through_class && cls != 0; ++i) through_class = friend_defs[i] == cls;
+            if (!through_class) continue;
+        }
         // (Nor, there, is one declared further down: the class is not complete in a declarator.)
         bool too_soon = is_friend && set->before != 0 && in_own_declarator(s, x, set->before);
         for (u32 earlier = is_friend && d.tok > set->before ? d.prev_named : 0, hops = 0; earlier != 0 && !too_soon && hops < 64; earlier = p->decls.data[earlier].prev_named, ++hops) {
@@ -5604,13 +5614,6 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
         }
         if (too_soon) continue;
         if (is_friend && !friends_too) {
-            // A function declared only as a friend is found through its class alone: by
-            // argument-dependent lookup, if the class is one of the arguments' classes.
-            bool through_class = false;
-            u32 cls = d.parent;
-            while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].parent;
-            for (u32 i = 0; i < friend_def_count && !through_class && cls != 0; ++i) through_class = friend_defs[i] == cls;
-            if (!through_class) continue;
             // (A class written inside a class template too: it is one of each instance's.)
             if (inst == 0 && set->friend_classes != nullptr && ((p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls))) {
                 // A friend written in a class template is a function of each instance of
@@ -6251,7 +6254,10 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 limit, u32 n
         if (suffix.len != 0 && !has_literal_suffix(s, s->operator_usings.data[i].decl, suffix)) continue;
         if (!using_reaches(s, &s->operator_usings.data[i], before)) continue;
         if (d.kind != DeclKind::Function) {
-            out[count++] = d.target;
+            // (One that names another using-declaration, "using io::operator<<;" where "io" has "using out::operator<<;".)
+            u32 named = d.target;
+            for (u32 steps = 0; steps < 8 && p->decls.data[named].kind == DeclKind::UsingDecl && p->decls.data[named].target != 0; ++steps) named = p->decls.data[named].target;
+            out[count++] = named;
         } else if (!redeclares_namespace_function(s, s->operator_usings.data[i].decl, limit)) {
             out[count++] = s->operator_usings.data[i].decl;
         }
@@ -12617,6 +12623,23 @@ u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explici
     return fn;
 }
 
+// Whether the one thing a class converts to without being asked is "bool", which "++" no longer takes: "b++" of it has nothing.
+bool class_gives_only_bool(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    if (c.kind != TypeKind::Record || may_convert_by_template(s, type, true) || !all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) return false;
+    u32 bools = 0;
+    for (u32 i = 0; i < count; ++i) {
+        if (found[i].is_explicit) continue;
+        Type target = canonical_type(s, found[i].target);
+        if (target.kind == TypeKind::LValueRef || target.kind == TypeKind::RValueRef) target = canonical_type(s, target.a);
+        if (target.kind != TypeKind::Builtin || target.builtin != Builtin::Bool) return false;
+        ++bools;
+    }
+    return bools != 0;
+}
+
 int class_gives_scalars(Sema* s, QualType type, TypeKind only) {
     const Type c = canonical_type(s, type);
     ConversionFound found[kConversionsKept] = {};
@@ -13737,8 +13760,59 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst) {
     bool as_decltype = why == Why::Decltype && kw_at(s, placeholder.b) == Kw::decltype_ && tok_is(s, placeholder.b + 1, Tok::LParen) &&
                        kw_at(s, placeholder.b + 2) == Kw::auto_ && tok_is(s, placeholder.b + 3, Tok::RParen);
     if (why != Why::Auto && !as_decltype) return written;
-    QualType deduced = deduced_return(s, fn, inst, as_decltype, written);
+    // (One only declared in its class is what its definition outside it returns, "A::operator auto() {...}".)
+    u32 body = fn;
+    const auto written_here = [&](u32 x) {
+        const u32 init = s->p->decls.data[x].init;
+        return init != 0 && s->p->nodes.data[init].kind == NodeKind::Body;
+    };
+    if (!written_here(fn)) {
+        const Decl& own = s->p->decls.data[fn];
+        // (A definition outside the class is in no chain of names: looked for among all, as one so written is rare.)
+        for (u32 x = fn + 1; x < s->p->decls.count && body == fn; ++x) {
+            const Decl& d = s->p->decls.data[x];
+            if (d.kind == DeclKind::Function && d.name == own.name && d.scope == own.scope && written_here(x) && decl_type(s, x, inst) == decl_type(s, fn, inst)) body = x;
+        }
+    }
+    QualType deduced = deduced_return(s, body, inst, as_decltype, written);
     return deduced != 0 && !is_unresolved(s, deduced) ? deduced : written;
+}
+
+bool another_found_by_arguments(Sema* s, u32 fn, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& own = p->decls.data[fn];
+    if (inst == 0 || own.scope == 0 || p->scopes.data[own.scope].kind != ScopeKind::Namespace) return false;
+    Temp temp = temp_begin(&s->scratch);
+    Associated& assoc = *push_struct<Associated>(&s->scratch);
+    assoc.class_count = 0;
+    assoc.scope_count = 0;
+    assoc.unknown = false;
+    // (The arguments of the call are not at hand: the template arguments, which are deduced from them, stand for them.)
+    const Inst& in = s->insts.data[inst];
+    for (u32 i = 0; i < in.arg_count + in.bind_count; ++i) {
+        const TArg& arg = s->targs.data[i < in.arg_count ? in.first_arg + i : in.first_bind + i - in.arg_count];
+        if (arg.kind == ArgKind::Type && arg.type != 0 && !is_unresolved(s, arg.type)) associate_type(s, &assoc, arg.type, 0);
+    }
+    const auto another = [&](u32 x) {
+        const DeclKind kind = p->decls.data[x].kind;
+        return x != fn && x != own.parent && (kind == DeclKind::Function || kind == DeclKind::FunctionTemplate || kind == DeclKind::UsingDecl);
+    };
+    bool found = false;
+    for (u32 i = 0; i < assoc.scope_count && !found; ++i) {
+        const u32* at = p->names.find((u64{assoc.scopes[i]} << 32) | own.name);
+        for (u32 x = at != nullptr ? *at : 0; x != 0 && !found; x = p->decls.data[x].prev_named) {
+            found = p->decls.data[x].scope == assoc.scopes[i] && !(p->decls.data[x].flags & kDeclFriend) && another(x);
+        }
+    }
+    // (Friends, which only this lookup finds.)
+    for (u32 i = 0; i < assoc.class_count && !found; ++i) {
+        if (assoc.defs[i] == 0) continue;
+        for (u32 x = p->decls.data[assoc.defs[i]].first_child; x != 0 && !found; x = p->decls.data[x].next) {
+            found = p->decls.data[x].name == own.name && (p->decls.data[x].flags & kDeclFriend) && another(x);
+        }
+    }
+    temp_end(temp);
+    return found;
 }
 
 }  // namespace uc

@@ -417,7 +417,9 @@ static void check_override_without_base(Sema* s, u32 fn, const DeclSyntax& x) {
     u32 tok = p->decls.data[d.parent].tok + 1;
     if (tok_is(s, tok, Tok::Identifier) && tok_is(s, tok + 1, Tok::LBrace)) ++tok;  // ("final")
     if (tok_is(s, tok, Tok::LBrace)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
-    if ((d.flags & kDeclTemplated) || (x.extra & kSyntaxStatic)) return;
+    // (A static member function overrides nothing, whatever the bases are.)
+    if (x.extra & kSyntaxStatic) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
+    if (d.flags & kDeclTemplated) return;
     // (Of a type that depends on the parameters nothing is said here, as clang does, even where no base has the name: Chaos's
     // TImplicitTriangle, which nothing instantiates.)
     const QualType written = decl_type_written(s, fn);
@@ -630,7 +632,7 @@ static bool explicit_object_clash(Sema* s, u32 a, u32 b) {
     const Type of = canonical_type(s, object);
     if (of.kind != TypeKind::Record || of.a != s->p->scopes.data[s->p->decls.data[a].scope].owner) return false;
     const u32 cv = (qt_quals(object) & kQualConst ? static_cast<u32>(kTypeConst) : 0u) | (qt_quals(object) & kQualVolatile ? static_cast<u32>(kTypeVolatile) : 0u);
-    if (cv != (tb.flags & (kTypeConst | kTypeVolatile))) return false;
+    if (cv != static_cast<u32>(tb.flags & (kTypeConst | kTypeVolatile))) return false;
     if (tb.flags & kTypeRefLValue) return given.kind == TypeKind::LValueRef;
     if (tb.flags & kTypeRefRValue) return given.kind == TypeKind::RValueRef;
     return true;
@@ -783,7 +785,7 @@ void check_static_member_value(Sema* s, u32 decl, const Specifiers& spec) {
     if (!number || !(qt_quals(canonical(s, type)) & kQualConst)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
     // (A floating-point one is an error too, unless turned off: C++11 wants "constexpr". Not in a system header, as clang has it.)
     if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble) && !s->p->before_cxx20 && !(s->options.warnings.words[2] & kThirdStaticFloatInitOff) &&
-        !pp_in_system_header(s->p->pp, s->p->toks.data[d.tok].loc))
+        !pp_in_system_header(s->p->pp, s->p->toks.data[d.tok].loc) && !(parse_warnings_off_at(s->p, d.tok).words[2] & kThirdStaticFloatInitOff))
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
 }
 
@@ -1699,6 +1701,12 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UnqualifiedUsing);
     }
     if (d.kind == DeclKind::FunctionTemplate && !p->lang_c) return check_member_template_again(s, decl);
+    // ("template <int int>": a parameter's type is written as any is.)
+    if (d.kind == DeclKind::TemplateValueParam && !p->lang_c) {
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (x != nullptr && !specifiers_fit(s, decl, specifiers_of(s, *x))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecifiersDoNotFit);
+        return;
+    }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef) return;
     const DeclSyntax* found = syntax_or_null(s, decl);
     if (found == nullptr) return;
@@ -1762,7 +1770,14 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
     }
     if (!p->lang_c && d.kind == DeclKind::Var && in_class) check_templated_static_value(s, decl, spec);
     if (!p->lang_c && (d.kind == DeclKind::Var || d.kind == DeclKind::Field) && in_class) check_templated_void_object(s, decl);
-    if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return;
+    if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) {
+        // (Where a default is written and where not does not depend on the template's parameters.)
+        if (d.kind == DeclKind::Function && !p->lang_c && !(d.flags & kDeclSpecialization)) {
+            const u32 bare = parameter_without_default(s, decl);
+            if (bare != 0) sema_report(s, p->decls.data[bare].tok, DiagSeverity::Error, DiagCode::DefaultArgumentMissing);
+        }
+        return;
+    }
     if (d.kind == DeclKind::Param && !param_checked_alone(s, decl)) return;
     const bool plain = (d.kind == DeclKind::Function || d.kind == DeclKind::Field) && plainly_right(s, d, x, spec, names);
     if (!plain) {

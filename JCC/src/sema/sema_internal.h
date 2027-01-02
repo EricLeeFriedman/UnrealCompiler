@@ -151,7 +151,7 @@ bool read_template_name(Sema* s, u32 first, u32 end, Env env, u32* tmpl, u32* pa
 // The value of alignas / __declspec(align) / __attribute__((aligned)) among [first, end), or 0.
 // *why is set if there is an alignas whose operand could not be evaluated.
 u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_address, Why* why);
-const DeclSyntax* syntax_or_null(const Sema* s, u32 decl);
+inline const DeclSyntax* syntax_or_null(const Sema* s, u32 decl) { return decl < s->p->syntax.count ? &s->p->syntax.data[decl] : nullptr; }
 inline constexpr u32 kNonnullAll = 1u << 30;     // every pointer parameter
 inline constexpr u32 kNonnullResult = 1u << 31;  // "returns_nonnull"
 u32 nonnull_of(Sema* s, u32 decl);
@@ -1405,6 +1405,9 @@ u32 clause_expression_end(const Sema* s, u32 req);
 // void if it returns nothing. 0 if that is not known: no body here, a body in a template with
 // no arguments, or an expression that is not typed.
 QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType written);
+// Whether argument-dependent lookup for the arguments `inst` was made with finds a function of the name of function `fn`
+// elsewhere than beside it, which may be preferred to it.
+bool another_found_by_arguments(Sema* s, u32 fn, u32 inst);
 // "Name x(args);" where Name is a class template written with no arguments: the class's
 // arguments, deduced from the constructor's arguments, and the class that makes. Each
 // constructor of the template that is not itself a template is tried: its parameter types
@@ -2362,6 +2365,7 @@ Unified operand_unified(Sema* s, const Expr& from, const Expr& to, Expr* made);
 // How many conversion functions of a class, explicit ones aside, give something other than a class, or a type of kind `only` alone; -1
 // where that is not told.
 int class_gives_scalars(Sema* s, QualType type, TypeKind only = TypeKind::None);
+bool class_gives_only_bool(Sema* s, QualType type);
 u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst, bool explicit_too, Bound bound);
 u32 class_conversion_to_part(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member

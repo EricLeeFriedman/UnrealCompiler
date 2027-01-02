@@ -50219,6 +50219,41 @@ static void check_bases_are_classes(Sema* s, u32 cls, u32 inst) {
     }
 }
 
+// "struct E : public C::Private {};": a base named by a member that the class may not name. (A base
+// written as plain names with "::" between.)
+static void check_base_name_access(Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[cls];
+    if (p->lang_c || d.kind != DeclKind::Class || !(d.flags & kDeclDefinition) || (d.flags & (kDeclSpecialization | kDeclHidden))) return;
+    const DeclSyntax* sx = syntax_or_null(s, cls);
+    if (sx == nullptr || d.tok == 0 || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    bool list = false;
+    u32 depth = 0;
+    for (u32 t = sx->spec_first; t < sx->spec_end;) {
+        if (tok_is(s, t, Tok::Less) || tok_is(s, t, Tok::LParen)) ++depth;
+        if ((tok_is(s, t, Tok::Greater) || tok_is(s, t, Tok::RParen)) && depth != 0) --depth;
+        const bool starts = depth == 0 && (tok_is(s, t, Tok::Colon) || (list && tok_is(s, t, Tok::Comma)));
+        list = list || starts;
+        ++t;
+        if (!starts) continue;
+        while (t < sx->spec_end && (kw_at(s, t) == Kw::public_ || kw_at(s, t) == Kw::private_ || kw_at(s, t) == Kw::protected_ || kw_at(s, t) == Kw::virtual_)) ++t;
+        u32 last = t;
+        while (last + 2 < sx->spec_end && tok_is(s, last + 1, Tok::ColonColon) && tok_at(s, last + 2).kind == Tok::Identifier) last += 2;
+        if (last == t) continue;
+        u32 end = t;
+        const QualType scope = read_type_name_at(s, &end, last - 1, Env{0, cls});
+        if (scope == 0 || end != last - 1 || is_unresolved(s, scope)) continue;
+        const Type c = canonical_type(s, scope);
+        if (c.kind != TypeKind::Record || c.d != 0 || !class_defined(s, c.a, 0)) continue;
+        u32 found = 0;
+        u32 found_inst = 0;
+        Why why = Why::None;
+        if (lookup_in_class(s, c.a, 0, tok_at(s, last).ident, &found, &found_inst, &why, 0) != Found::Yes) continue;
+        const DeclKind kind = p->decls.data[found].kind;
+        if ((kind == DeclKind::Typedef || kind == DeclKind::Class) && member_type_hidden(s, cls, found, Entity{c.a, 0})) sema_report(s, last, DiagSeverity::Error, DiagCode::MemberNotAccessible);
+    }
+}
+
 // "template <class T> struct C : B { using T::x; }; C<int> c;": what the using-declaration names a member of is no class here.
 static void check_instance_usings(Sema* s, u32 cls, u32 inst) {
     const Parser* p = s->p;
@@ -53383,6 +53418,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_constexpr_signature(s, decl);
     for (u32 decl : checked.decls) check_constexpr_import(s, decl);
     for (u32 decl : checked.decls) check_decl_attributes(s, decl);
+    for (u32 decl : checked.decls) check_base_name_access(s, decl);
     for (u32 decl : checked.decls) check_declspec_storage(s, decl);
     for (u32 decl : checked.decls) check_function_statements(s, decl);
     for (u32 decl : checked.decls) check_placeholder_constraint(s, decl);

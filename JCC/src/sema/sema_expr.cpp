@@ -24132,7 +24132,6 @@ static void check_template_block_functions(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (p->lang_c || d.kind != DeclKind::Function || d.prev_named == 0 || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Block || !decl_is_dependent(s, decl)) return;
-    if (p->lang_c || d.kind != DeclKind::Function || d.prev_named == 0 || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Block || !decl_is_dependent(s, decl)) return;
     const Decl& o = p->decls.data[d.prev_named];
     if (o.kind != DeclKind::Function || o.scope != d.scope || d.tok < 2 || o.tok < 2) return;
     // Told by the words: one plain word before each name, "void g(int)" beside "int g(int)", and the same parameters.

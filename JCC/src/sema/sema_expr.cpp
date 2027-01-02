@@ -52597,6 +52597,8 @@ static void check_using_conflict(Sema* s, u32 decl) {
     for (u32 other = latest != nullptr ? *latest : 0, steps = 0; other != 0 && steps < 256; other = p->decls.data[other].prev_named, ++steps) {
         const Decl& o = p->decls.data[other];
         if (other == decl || o.scope != d.scope || o.scope == named.scope || o.tok == d.tok || (o.flags & (kDeclHidden | kDeclFriend | kDeclTemplated))) continue;
+        // (A function or variable with C linkage is the same one in every namespace, also in an 'extern "C" { }'.)
+        if (!tag(o.kind) && o.kind == named.kind && (o.reserved & kDeclCLinkage) && (named.reserved & kDeclCLinkage)) continue;
         bool clash = tag(o.kind) ? tag(named.kind) : object(o.kind) && (object(named.kind) || named.kind == DeclKind::Function);
         // ("using N::f; void f(int);" beside "N::f(int)": the same name and parameters in one namespace or block.)
         if (o.kind == DeclKind::Function && named.kind == DeclKind::Function && home != ScopeKind::Class && p->scopes.data[named.scope].kind == ScopeKind::Namespace && !written_extern(s, named.tok) && !written_extern(s, o.tok)) {

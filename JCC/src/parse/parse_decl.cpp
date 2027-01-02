@@ -4184,8 +4184,18 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                 if (p->tentative == 0 && !p->lang_c) {
                     // (Of its own words: a lambda inside "decltype(...)" may have a static variable.)
                     u32 depth = 0;
+                    const Kw head_word = kw_of(p->toks.data[ds.first_tok]);
+                    const bool tagged = head_word == Kw::class_ || head_word == Kw::struct_ || head_word == Kw::union_ || head_word == Kw::enum_;
                     for (u32 at_tok = ds.first_tok; at_tok < p->pos; ++at_tok) {
                         const Tok kind = p->toks.data[at_tok].kind;
+                        // ("template <class D : B {}>": no type is defined in a template parameter.)
+                        if (depth == 0 && tagged && kind == Tok::LBrace) {
+                            const u32 past = p->pos;
+                            p->pos = at_tok;  // (told where the body opens)
+                            fail(p, "a type cannot be defined in a type specifier");  // (and read on)
+                            p->pos = past;
+                            break;
+                        }
                         if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++depth;
                         if (depth != 0 && (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare)) --depth;
                         if (depth != 0) continue;

@@ -1010,7 +1010,7 @@ bool parse_functional_cast_tail(Parser* p, u32 type) {
         // ("if (void)")
         if (before == Tok::LParen && at(p, Tok::RParen)) {
             const Kw head = kw_of(p->toks.data[first - 2]);
-            no_value = no_value || head == Kw::if_ || head == Kw::while_ || head == Kw::switch_;
+            no_value = no_value || head == Kw::if_ || head == Kw::while_ || head == Kw::switch_ || head == Kw::decltype_;  // ("decltype(int)")
         }
         if (before == Tok::Amp || before == Tok::Star || before == Tok::Exclaim || before == Tok::Minus) {
             const Tok further = p->toks.data[first - 2].kind;
@@ -1833,7 +1833,10 @@ bool parse_primary(Parser* p) {
         }
         case Kw::builtin_va_arg: return parse_builtin_operands(p, NodeKind::Builtin, "et");
         case Kw::builtin_bit_cast: return parse_builtin_operands(p, NodeKind::Builtin, "te");
-        case Kw::builtin_types_compatible_p: return parse_builtin_operands(p, NodeKind::Builtin, "tt");
+        case Kw::builtin_types_compatible_p:
+            // (C only: in C++ it is no word of the language.)
+            if (!p->lang_c && p->tentative == 0 && !pp_in_system_header(p->pp, cur(p).loc)) fail(p, "'__builtin_types_compatible_p' is not available in C++");  // (and read on)
+            return parse_builtin_operands(p, NodeKind::Builtin, "tt");
         case Kw::builtin_available:
             // "__builtin_available(macos 10.12, *)": platforms and their versions, which name nothing.
             p->node = node_new(p, NodeKind::Builtin, p->pos);
@@ -2571,8 +2574,17 @@ bool parse_lambda(Parser* p) {
             bump(p);
             u32 saved_scope = p->scope;
             if (d.proto_scope != 0) p->scope = d.proto_scope;
+            const u32 type_first = p->pos;
             ok = parse_return_type_after_arrow(p);
             p->scope = saved_scope;
+            // ("[]() -> decltype(this) {}" in no function and no class: there is no "this" to name.)
+            const bool file_level = outer_scope == 0 || p->scopes.data[outer_scope].kind == ScopeKind::Namespace;
+            for (u32 t = type_first; ok && file_level && p->tentative == 0 && !p->lang_c && t < p->pos; ++t) {
+                if (kw_of(p->toks.data[t]) == Kw::this_) {
+                    fail(p, "'this' used in a function that is not a non-static member function");  // (and read on)
+                    break;
+                }
+            }
         } else if (at_kw(p, Kw::requires_) && parenthesized) {
             // (It may name the parameters, "[](auto& a) requires requires { a.f(); } {...}".)
             u32 saved_scope = p->scope;

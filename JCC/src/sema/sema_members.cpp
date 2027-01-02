@@ -604,9 +604,42 @@ u32 params_written(const Sema* s, u32 fn) {
     return count;
 }
 
+// "int h(int); int h(this S&, int);" [over.load]: one with an explicit object parameter clashes with one without where the
+// rest is the same and that parameter is what the other's object is, "S&" or "S" beside "h(int)". Two with one clash where all is.
+static bool explicit_object_clash(Sema* s, u32 a, u32 b) {
+    const bool of_a = has_explicit_object_param(s->p, a);
+    const bool of_b = has_explicit_object_param(s->p, b);
+    if (of_b && !of_a) return explicit_object_clash(s, b, a);
+    // (One with an explicit object parameter counts as static.)
+    if ((!of_b && is_static_member(s, b)) || has_trailing_requires(s, a) || has_trailing_requires(s, b)) return false;
+    Type ta = {};
+    Type tb = {};
+    const u32 beside = of_b ? 0u : 1u;
+    if (!number_of_params(s, a, &ta) || !number_of_params(s, b, &tb) || ta.c != tb.c + beside || ((ta.flags ^ tb.flags) & kTypeVariadic)) return false;
+    for (u32 i = of_b ? 0u : 1u; i < ta.c; ++i) {
+        const QualType pa = s->type_lists.data[ta.b + i];
+        const QualType pb = s->type_lists.data[tb.b + i - beside];
+        if (is_unresolved(s, pa) || is_unresolved(s, pb) || (i != 0 ? (canonical(s, pa) & ~kQualMask) != (canonical(s, pb) & ~kQualMask) : canonical(s, pa) != canonical(s, pb))) return false;
+    }
+    if (of_b) return true;
+    const QualType self = s->type_lists.data[ta.b];
+    if (is_unresolved(s, self)) return false;
+    const Type given = canonical_type(s, self);
+    const bool by_reference = given.kind == TypeKind::LValueRef || given.kind == TypeKind::RValueRef;
+    const QualType object = by_reference ? canonical(s, given.a) : canonical(s, self);
+    const Type of = canonical_type(s, object);
+    if (of.kind != TypeKind::Record || of.a != s->p->scopes.data[s->p->decls.data[a].scope].owner) return false;
+    const u32 cv = (qt_quals(object) & kQualConst ? static_cast<u32>(kTypeConst) : 0u) | (qt_quals(object) & kQualVolatile ? static_cast<u32>(kTypeVolatile) : 0u);
+    if (cv != (tb.flags & (kTypeConst | kTypeVolatile))) return false;
+    if (tb.flags & kTypeRefLValue) return given.kind == TypeKind::LValueRef;
+    if (tb.flags & kTypeRefRValue) return given.kind == TypeKind::RValueRef;
+    return true;
+}
+
 // Whether functions `a` and `b` of one class cannot both be declared there, [over.load]: the same parameters, and
 // the same qualifiers of the object, or one of them static, or only one with a "&" or "&&".
 bool functions_clash(Sema* s, u32 a, u32 b) {
+    if (has_explicit_object_param(s->p, a) || has_explicit_object_param(s->p, b)) return explicit_object_clash(s, a, b);
     // (By how many parameters are written, before any type is read. "(void)" has one that is none.)
     const u32 of_a = params_written(s, a);
     const u32 of_b = params_written(s, b);
@@ -619,7 +652,7 @@ bool functions_clash(Sema* s, u32 a, u32 b) {
         const QualType pb = s->type_lists.data[tb.b + i];
         if ((canonical(s, pa) & ~kQualMask) != (canonical(s, pb) & ~kQualMask) || is_unresolved(s, pa) || is_unresolved(s, pb)) return false;
     }
-    if (has_trailing_requires(s, a) || has_trailing_requires(s, b) || has_explicit_object_param(s->p, a) || has_explicit_object_param(s->p, b)) return false;
+    if (has_trailing_requires(s, a) || has_trailing_requires(s, b)) return false;
     if (s->p->decls.data[a].name == kNameConversion) {
         // (What each converts to is no part of its type as it is declared.)
         const QualType to_a = conversion_target(s, a, 0);

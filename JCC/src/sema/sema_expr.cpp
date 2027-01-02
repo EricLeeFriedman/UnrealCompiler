@@ -11188,6 +11188,8 @@ static void report_arrow_on_object(Typer* t, const Node& n, u32 depth) {
     if (c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void) || (c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Pointer) ||
         // (A closure has no "operator->".)
         c.kind == TypeKind::Closure ||
+        // ("struct E; void f(E& e) { e->f(); }": nor a class that is never defined.)
+        (c.kind == TypeKind::Record && c.d == 0 && !class_defined(s, c.a, 0)) ||
         ((plain_class(s, object.type) || (c.kind == TypeKind::Record && c.d != 0 && class_defined(s, c.a, c.d) && !(s->insts.data[c.d].flags & (kInstDependent | kInstRaw)))) && lookup_in_class(s, c.a, c.d, kNameOperatorTok + static_cast<u32>(Tok::Arrow), &found, &found_inst, &why, 0) == Found::No)) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ArrowOnObject);
         return;
@@ -11324,12 +11326,28 @@ static void report_no_range(Typer* t, const RangeFor& r) {
 
 // "auto [a, b] = x;" where x has not that many parts: an array of another size, a number or a pointer, or a class with another number of
 // members or another std::tuple_size.
+// "if (auto [a, b] = x)" of an array "x": the copy of it is no condition. (Not an init-statement, "switch (auto [a, b] = x; a)".)
+static void report_array_condition(Typer* t, u32 whole) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    u32 word = p->decls.data[whole].tok - 1;
+    while (word > 1 && (kw_at(s, word) == Kw::auto_ || kw_at(s, word) == Kw::const_ || kw_at(s, word) == Kw::volatile_)) --word;
+    if (word <= 1 || !tok_is(s, word, Tok::LParen) || (kw_at(s, word - 1) != Kw::if_ && kw_at(s, word - 1) != Kw::while_ && kw_at(s, word - 1) != Kw::switch_)) return;
+    const u32 end = skip_group(s, word, p->toks.count) - 1;
+    for (u32 tok = p->decls.data[whole].tok; tok < end; ++tok) {
+        if (tok_is(s, tok, Tok::Semi)) return;
+    }
+    const QualType declared = body_auto_type(t, whole);
+    if (declared != 0 && !is_unresolved(s, declared) && canonical_type(s, declared).kind == TypeKind::Array) sema_report(s, p->decls.data[whole].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
+}
+
 static void report_bindings(Typer* t, u32 whole) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (!checked_here(t) || p->lang_c) return;
     u32 count = 0;
     while (whole + 1 + count < p->decls.count && p->decls.data[whole + 1 + count].kind == DeclKind::Binding) ++count;
+    if (count != 0) report_array_condition(t, whole);
     // (Not where its initializer names one of them, "auto [a] = a;", which typing would go round and round.)
     bool past_names = false;
     bool past_end = false;
@@ -18606,8 +18624,9 @@ static void report_not_an_lvalue(Typer* t, const Node& n, const Expr& e) {
     Sema* s = t->s;
     const u32 tok = n.tok;
     const Tok op = static_cast<Tok>(n.op);
-    if (t->in_template || t->judging || s->unevaluated != 0 || e.type == 0 || is_unresolved(s, e.type)) return;
+    if (t->in_template || t->judging || s->unevaluated != 0) return;
     if (t->body_inst != 0 && (s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw))) return;
+    if (e.type == 0 || is_unresolved(s, e.type)) return;
     const Type c = canonical_type(s, e.type);
     const bool number = c.kind == TypeKind::Builtin && (builtin_is_integer(c.builtin) || c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble || c.builtin == Builtin::NullPtr);
     if (c.kind == TypeKind::Array && op != Tok::Amp) {
@@ -18636,6 +18655,11 @@ static void report_not_an_lvalue(Typer* t, const Node& n, const Expr& e) {
             if (typed_operator(t, kNameOperatorTok + static_cast<u32>(op), &e, 1, false).kind == Overload::None) sema_report(s, tok, DiagSeverity::Error, DiagCode::NotAnLvalue);
             t->op_tok = outer_tok;
         }
+        return;
+    }
+    // (A whole vector: some of its lanes are assigned to though they are no lvalue, so only its "const" is told.)
+    if (c.kind == TypeKind::Vector) {
+        if (op != Tok::Amp && e.category == kLvalue && (qt_quals(canonical(s, e.type)) & kQualConst)) sema_report(s, tok, DiagSeverity::Error, DiagCode::AssignToConst);
         return;
     }
     if (!number && c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && !(c.kind == TypeKind::Enum && (op == Tok::Equal || s->p->lang_c))) return;
@@ -24090,6 +24114,46 @@ static void check_friend_return(Sema* s, u32 decl) {
     }
 }
 
+// "__attribute__((common)) int x;" in C++.
+static void check_common_attribute(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Var) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    for (u32 tok = x != nullptr ? x->spec_first + 2 : 0; x != nullptr && tok < x->decl_end; ++tok) {
+        if (tok_at(s, tok).kind != Tok::Identifier || !tok_is(s, tok - 1, Tok::LParen) || !tok_is(s, tok - 2, Tok::LParen) || kw_at(s, tok - 3) != Kw::attribute) continue;
+        const Str name = ident_text(s, tok_at(s, tok).ident);
+        if (str_eq(name, str_lit("common")) || str_eq(name, str_lit("__common__"))) return sema_report(s, tok, DiagSeverity::Error, DiagCode::SpecifiersDoNotFit);
+    }
+}
+
+// ("template <class T> void f() { void g(); int g(); }": in one block of a template, where nothing says "T".)
+static void check_template_block_functions(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Function || d.prev_named == 0 || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Block || !decl_is_dependent(s, decl)) return;
+    if (p->lang_c || d.kind != DeclKind::Function || d.prev_named == 0 || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Block || !decl_is_dependent(s, decl)) return;
+    const Decl& o = p->decls.data[d.prev_named];
+    if (o.kind != DeclKind::Function || o.scope != d.scope || d.tok < 2 || o.tok < 2) return;
+    // Told by the words: one plain word before each name, "void g(int)" beside "int g(int)", and the same parameters.
+    const auto plain_result = [&](u32 name) {
+        const Kw word = kw_at(s, name - 1);
+        const bool builtin = word == Kw::void_ || word == Kw::int_ || word == Kw::char_ || word == Kw::bool_ || word == Kw::float_ || word == Kw::double_;
+        const Kw before = kw_at(s, name - 2);
+        return builtin && (before == Kw::extern_ || tok_is(s, name - 2, Tok::Semi) || tok_is(s, name - 2, Tok::LBrace) || tok_is(s, name - 2, Tok::RBrace)) ? word : Kw::none;
+    };
+    const Kw mine = plain_result(d.tok);
+    const Kw theirs = plain_result(o.tok);
+    if (mine == Kw::none || theirs == Kw::none || mine == theirs || !tok_is(s, d.tok + 1, Tok::LParen) || !tok_is(s, o.tok + 1, Tok::LParen)) return;
+    const u32 end = skip_group(s, d.tok + 1, p->toks.count);
+    for (u32 k = 1; d.tok + k < end; ++k) {
+        const PpToken& a = tok_at(s, d.tok + k);
+        const PpToken& b = tok_at(s, o.tok + k);
+        if (a.kind != b.kind || (a.kind == Tok::Identifier && a.ident != b.ident)) return;
+    }
+    sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionConflicting, o.tok, Str{});
+}
+
 static void check_redefinition(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -25419,6 +25483,20 @@ static void report_assigned_narrowing(Typer* t, QualType type, u32 list) {
     if (!report_constant_narrowing(t->s, t, type, only)) report_narrowing(t->s, t, type, only);
 }
 
+// ("v.x = 1" of a const ext_vector_type vector "v", whose lanes have no type of their own here.)
+static void report_const_lane_assigned(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    if (s->p->lang_c || t->in_template || t->judging || s->unevaluated != 0 || (t->body_inst != 0 && (s->insts.data[t->body_inst].flags & (kInstDependent | kInstRaw)))) return;
+    const Node& left = s->p->nodes.data[n.first];
+    if (left.kind != NodeKind::Member || left.op != static_cast<u16>(Tok::Period) || left.first == 0 || tok_at(s, left.tok).kind != Tok::Identifier) return;
+    u32 picked[16] = {};
+    u32 count = 0;
+    if (!vector_swizzle_lanes(ident_text(s, tok_at(s, left.tok).ident), 16, picked, &count)) return;
+    const Expr object = type_expr(t, left.first, 1);
+    if (object.type != 0 && !is_unresolved(s, object.type) && canonical_type(s, object.type).kind == TypeKind::Vector && (qt_quals(canonical(s, object.type)) & kQualConst))
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::AssignToConst);
+}
+
 Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 right_node = s->p->nodes.data[n.first].next;
@@ -25428,7 +25506,10 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         return value.type != 0 ? property_stored(t, use, static_cast<Tok>(n.op) != Tok::Equal, &value, false) : unknown();
     }
     Expr operands[2] = {type_expr(t, n.first, depth + 1), Expr{}};
-    if (operands[0].type == 0) return unknown();
+    if (operands[0].type == 0) {
+        report_const_lane_assigned(t, n);
+        return unknown();
+    }
     const Type ca = canonical_type(s, operands[0].type);
     Tok op = static_cast<Tok>(n.op);
     const bool to_const = modifies_const_scalar(t, operands[0]);
@@ -25915,6 +25996,10 @@ Expr conditional_expr(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     u32 yes = s->p->nodes.data[n.first].next;
     u32 no = yes != 0 ? s->p->nodes.data[yes].next : 0;
+    // ("1 ? e : f" of two enumerations, which C++26 no longer converts: also where no warning walks the statements.)
+    if (s->p->cxx26 && !s->p->lang_c && yes != 0 && no != 0 && !t->in_template && !t->judging && s->unevaluated == 0 && t->body_inst == 0) {
+        check_enum_mix(s, n.tok, type_expr(t, yes, depth + 1), type_expr(t, no, depth + 1), false, true);
+    }
     if (yes != 0 && no == 0 && !is_throw_operand(s->p, yes)) {
         // GNU's "a ?: b": a's value if it is true, else b.
         Expr a = type_expr(t, n.first, depth + 1);
@@ -27405,6 +27490,11 @@ Expr cast_expr(Typer* t, const Node& n) {
             (given.address_count == 0 || (c.kind != TypeKind::Pointer && c.kind != TypeKind::MemberPointer && c.kind != TypeKind::LValueRef))) {
             sema_report_types(s, n.tok, DiagCode::CastNotAllowed, given.type, type);
         }
+    }
+    // ("const_cast<char*>((void)T::x)": nothing is made of no value, whatever "T::x" is.)
+    if (n.kind == NodeKind::NamedCast && t->in_template && !t->judging && value_node != 0 && s->p->nodes.data[value_node].kind == NodeKind::CStyleCast && kw_at(s, n.tok) == Kw::const_cast_) {
+        const Type given = canonical_type(s, node_type(t, s->p->nodes.data[value_node].first));
+        if (given.kind == TypeKind::Builtin && given.builtin == Builtin::Void) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
     }
     // ("static_cast<void (*)(double)>(f)" of no f that takes a double, and a reinterpret_cast of several f's, which picks none.)
     if (n.kind == NodeKind::NamedCast && typed_for_code(t) && !t->in_template && value_node != 0 && s->p->nodes.data[value_node].next == 0 &&
@@ -45338,6 +45428,16 @@ static void report_overload_unused(Sema* s, u32 node) {
     if (function_overloads(s, ref, fns, &count, true, name_place(p->nodes.data[node])) && count > 1) sema_report(s, p->nodes.data[node].tok, DiagSeverity::Error, DiagCode::OverloadedNameUnused);
 }
 
+// Jumps that no loop or switch is around, in what an expression in none holds: "if (({ break; 1; }))".
+static void report_jumps_in_expression(Sema* s, u32 node, bool in_statement, u32 depth) {
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (node == 0 || depth > 64 || n.kind == NodeKind::Lambda || n.kind == NodeKind::While || n.kind == NodeKind::Do || n.kind == NodeKind::For || n.kind == NodeKind::RangeFor || n.kind == NodeKind::Switch) return;
+    in_statement = in_statement || n.kind == NodeKind::StmtExpr;
+    if (in_statement && (n.kind == NodeKind::Break || n.kind == NodeKind::Continue)) return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::JumpOutsideLoop);
+    for (u32 child = n.first, steps = 0; child != 0 && steps < 256; child = p->nodes.data[child].next, ++steps) report_jumps_in_expression(s, child, in_statement, depth + 1);
+}
+
 static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switches, u32 depth) {
     const Parser* p = c->s->p;
     for (; node != 0; node = p->nodes.data[node].next) {
@@ -45441,7 +45541,10 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
                 }
                 continue;
             }
-            default: continue;  // an expression, a declaration: no statement of this function inside
+            default:
+                // An expression: only the statements of a "({ ... })" in it are, "if (({ break; 1; }))" in no loop.
+                if (loops == 0 && switches == 0) report_jumps_in_expression(c->s, node, false, 0);
+                continue;
         }
         if ((n.kind == NodeKind::Compound || n.kind == NodeKind::Body) && c->s->p->lang_c && (c->s->options.warnings.words[0] & kWarnUnusedValue)) {
             // (C: a statement that is an expression with no effect.)
@@ -55669,6 +55772,8 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_member_specialization(s, decl);
     for (u32 decl : checked.decls) check_qualified_tag(s, decl);
     for (u32 decl : checked.decls) check_block_extern(s, decl);
+    for (u32 decl : checked.decls) check_template_block_functions(s, decl);
+    for (u32 decl : checked.decls) check_common_attribute(s, decl);
     for (u32 decl : checked.decls) check_linkage_change(s, decl);
     for (u32 decl : checked.decls) check_instance_member_defined(s, decl);
     for (u32 decl : checked.decls) check_specifier_use(s, decl);

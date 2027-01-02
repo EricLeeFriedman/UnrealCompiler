@@ -30988,6 +30988,8 @@ static int list_assignment_valid(Typer* t, const Expr& left, u32 list, u32 depth
             const int as_itself = declares || weighed.kind == Overload::Chosen ? 0 : object_made(t, self, Form::CopyBraces, first, depth);
             return as_itself == 0 ? 1 : as_itself < 0 ? -1 : 0;
         }
+        // ("c = {}" of a class with "operator=(const C&)" and "operator=(S)", both made of nothing.)
+        if (declares && told == AssignmentTold::Nothing && r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) return 0;
         // (None of them: by the one the class is given, or which takes the class itself, from an object the list makes.)
         if (r.kind != Overload::None && !only_self_assignments(s, self)) return -1;
     }

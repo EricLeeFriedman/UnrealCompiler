@@ -3012,6 +3012,16 @@ QualType std_list_element(Sema* s, QualType type) {
     return element.type;
 }
 
+// An initializer of a list whose initializers are all alike. (An object is const, or about to end, as it is given: that says which
+// conversion functions of its class there are, "{x}" of a const x beside "operator int()".)
+static Expr listed_alike(Sema* s, const Expr& list) {
+    Expr element = expr_of_declared(s, list.type, false);
+    if (canonical_type(s, list.type).kind != TypeKind::Record) return element;
+    element.category = list.list_category;
+    element.type |= list.list_quals;
+    return element;
+}
+
 // The one initializer of a list, "{x}", as an argument itself.
 Expr list_element(Sema* s, const Expr& list) {
     Expr element = expr_of_declared(s, list.type, false);
@@ -3757,7 +3767,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer)) {
             // One initializer of a number or a pointer: its own conversion, [over.ics.list]. (One
             // that narrows is not allowed: a pointer is not made a bool.)
-            Expr element = expr_of_declared(s, arg.type, false);
+            Expr element = listed_alike(s, arg);
             element.is_string = list_string(arg, 0);
             element.is_null = arg.list_zero;
             if (target_kind == TypeKind::Builtin) {
@@ -3812,7 +3822,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             // One pointer of another type, for a reference to a pointer it converts to: a
             // temporary pointer made from it, [dcl.init.list]/3.10, "{ Derived }" given to
             // "const FBase* const&".
-            Expr element = expr_of_declared(s, arg.type, false);
+            Expr element = listed_alike(s, arg);
             Conv c = convert(s, element, target & ~kQualMask, false, false, 0);
             if (c.to_bool) return conv_of(Rank::None);
             if (c.rank == Rank::Unknown || c.rank == Rank::None) return c;
@@ -3895,7 +3905,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             if (at.b != 0 && from_elem.kind == TypeKind::Builtin && to_elem.kind == TypeKind::Builtin && from_elem.builtin != Builtin::Void && to_elem.builtin != Builtin::Void) {
                 // (Numbers all of another type: the conversion of each, [over.ics.list]/6, "{v, v,
                 // v, v}" of uint32 given to "const float (&)[4]" beside "const uint32 (&)[4]".)
-                Expr element = expr_of_declared(s, arg.type, false);
+                Expr element = listed_alike(s, arg);
                 element.is_string = arg.list_strings != 0;
                 element.is_null = arg.list_count == 1 && arg.list_zero;
                 element.bit_width = arg.list_bits;
@@ -4159,7 +4169,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                     worst.list_not_judged = true;
                     continue;
                 }
-                Expr one = is_empty ? empty_list(s) : expr_of_declared(s, held, false);
+                Expr one = is_empty ? empty_list(s) : each ? expr_of_declared(s, held, false) : listed_alike(s, arg);
                 if (!each) one.category = arg.list_category;
                 one.is_null = each ? ((arg.list_nulls >> i) & 1u) != 0 : arg.list_zero;
                 one.bit_width = arg.list_bits;
@@ -9397,6 +9407,7 @@ static bool list_of_arguments(Sema* s, const Expr* args, u32 argc, Expr* list) {
     list->is_list = true;
     list->list_count = static_cast<u8>(argc);
     list->list_category = args[0].category;
+    list->list_quals = args[0].type != 0 ? static_cast<u8>(qt_quals(canonical(s, args[0].type))) : u8{0};
     bool any_list = false;
     for (u32 i = 0; i < argc; ++i) any_list = any_list || args[i].is_list;
     if (any_list) {

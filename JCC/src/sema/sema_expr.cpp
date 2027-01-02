@@ -50554,6 +50554,35 @@ static void check_instantiated_template(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InstantiatesNoTemplate);
 }
 
+// "template<int> int A<0>::i = 0;": the specialization named has no parameter of its own, so a member of it has an empty
+// list or none. A member that is itself a template has one, and no such name is looked into.
+static void check_specialization_member_head(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Function) || d.tok < 8 || d.name == 0) return;
+    if (tok_at(s, d.tok).kind != Tok::Identifier || !tok_is(s, d.tok - 1, Tok::ColonColon) || !tok_is(s, d.tok - 2, Tok::Greater) || tok_is(s, d.tok + 1, Tok::Less)) return;
+    // The arguments: numbers and built-in types alone, which nothing makes depend on a parameter.
+    u32 t = d.tok - 3;
+    for (u32 steps = 0; t > 2 && steps < 16 && (tok_at(s, t).kind == Tok::Number || tok_is(s, t, Tok::Comma) || kw_at(s, t) == Kw::int_ || kw_at(s, t) == Kw::char_ || kw_at(s, t) == Kw::bool_); ++steps) --t;
+    if (t == d.tok - 3 || !tok_is(s, t, Tok::Less) || tok_at(s, t - 1).kind != Tok::Identifier || tok_is(s, t - 2, Tok::ColonColon)) return;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr || sx->spec_first < 4 || !tok_is(s, sx->spec_first - 1, Tok::Greater)) return;
+    u32 open = sx->spec_first - 2;
+    for (u32 steps = 0; open > 1 && steps < 32 && !tok_is(s, open, Tok::Less); ++steps) {
+        const Tok kind = tok_at(s, open).kind;
+        const Kw kw = kw_at(s, open);
+        if (kind != Tok::Identifier && kind != Tok::Comma && kw != Kw::int_ && kw != Kw::char_ && kw != Kw::bool_) return;
+        --open;
+    }
+    // (One list, with something in it.)
+    if (!tok_is(s, open, Tok::Less) || open + 2 > sx->spec_first - 1 || kw_at(s, open - 1) != Kw::template_ || tok_is(s, open - 2, Tok::Greater)) return;
+    for (u32 other = 1; other < p->decls.count; ++other) {
+        const Decl& o = p->decls.data[other];
+        if (o.name == d.name && o.tok != d.tok && (o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::VarTemplate)) return;
+    }
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberHeadNotEmpty);
+}
+
 // "double operator+(double, double);": an operator function of a namespace needs a parameter that is a class or an enumeration.
 static void check_operator_parameters(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -53072,6 +53101,7 @@ static void report_initializers_of_no_member(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.name != kNameConstructor || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class) return;
+    if (p->before_cxx20) return;  // (MSVC's way: a template's body, its initializers with it, is not read)
     const u32 owner = p->scopes.data[d.scope].owner;
     if (owner == 0) return;
     // ("template <> S<char*>::S(int) : z(5) {}": z may be a member that only a specialization declares.)
@@ -54767,6 +54797,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     }
     for (u32 decl : checked.decls) check_string_fits(s, decl);
     for (u32 decl : checked.decls) check_operator_parameters(s, decl);
+    for (u32 decl : checked.decls) check_specialization_member_head(s, decl);
     for (u32 decl = 1; decl < s->p->decls.count; ++decl) check_template_template_default(s, decl);
     for (u32 decl : checked.decls) check_instantiated_template(s, decl);
     for (u32 decl : checked.decls) check_literal_operator(s, decl);

@@ -28,3 +28,16 @@ template <class T> struct Members {
     void member(int) {}
 };
 template void Members<int>::member(int);
+
+template <int> struct Numbered {
+    static int count;
+    void run();
+};
+template <int I> int Numbered<0>::count = 0; // error
+template <int I> void Numbered<1>::run() {} // error
+template <> void Numbered<2>::run() {}
+template <int I> void Numbered<I>::run() {}
+template <class T> struct Generic {
+    template <class U> void take(U);
+};
+template <> template <class U> void Generic<int>::take(U) {}

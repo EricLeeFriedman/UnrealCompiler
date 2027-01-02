@@ -920,6 +920,7 @@ enum class DiagCode : u16 {
     StringTooLong,
     OperatorNeedsClassParameter,
     TemplateDefaultNotTemplate,
+    MemberHeadNotEmpty,
     InstantiatesNoTemplate,
     LiteralOperatorParameters,
     LiteralOperatorPlace,

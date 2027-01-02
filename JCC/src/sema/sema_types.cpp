@@ -1627,6 +1627,7 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::IncompleteObject: return "a variable or field has the type of a class that is never defined";
         case DiagCode::TemplateDefaultNotTemplate: return "the default of a template template parameter is a template";
         case DiagCode::InstantiatesNoTemplate: return "an explicit instantiation of what is not a template";
+        case DiagCode::MemberHeadNotEmpty: return "a member of a specialization with no parameters of its own takes \"template<>\"";
         case DiagCode::IncompleteType: return "sizeof or alignof of a type that has no size";
         case DiagCode::IncompletePointee: return "arithmetic on a pointer to a class that is never defined";
         case DiagCode::IncompleteCast: return "a value of a class that is never defined is made";

@@ -8262,13 +8262,26 @@ static QualType under_declarators(Sema* s, QualType type) {
     return 0;
 }
 
+// Whether "deprecated" stands between the class-key and the name at `name`, "class [[deprecated]] A".
+static bool deprecated_before_name(Sema* s, u32 name) {
+    for (u32 t = name; t > 0 && name - t < 16; --t) {
+        const Kw kw = kw_at(s, t - 1);
+        if (kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_) break;
+        const PpToken& word = tok_at(s, t - 1);
+        if (word.kind == Tok::Identifier && (str_eq(ident_text(s, word.ident), str_lit("deprecated")) || str_eq(ident_text(s, word.ident), str_lit("__deprecated__")))) return true;
+    }
+    return false;
+}
+
 // Where the class template specialization `inst` names was first marked deprecated; 0xFFFFFFFF where it is not. An explicit
 // specialization says for itself, else any declaration of the template does, from there on: "A<int>* p;". (clang asks no
 // partial specialization.)
 static u32 specialization_deprecated_at(Sema* s, u32 cls, u32 inst) {
     const Parser* p = s->p;
     const u32 said = explicit_specialization_of(s, inst);
-    if (said != 0) return decl_is_deprecated(s, said) ? p->decls.data[said].tok : 0xFFFFFFFFu;
+    if (said != 0 && !(p->decls.data[said].reserved & kClassInstantiation)) return decl_is_deprecated(s, said) ? p->decls.data[said].tok : 0xFFFFFFFFu;
+    // "extern template class __attribute__((deprecated)) codecvt_byname<char16_t, char, mbstate_t>;", which libc++ says it by.
+    if (said != 0 && deprecated_before_name(s, p->decls.data[said].tok)) return p->decls.data[said].tok;
     u32 first = 0xFFFFFFFFu;
     const u32* latest = p->names.find((u64{p->decls.data[cls].scope} << 32) | p->decls.data[cls].name);
     for (u32 d = latest != nullptr ? *latest : 0, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
@@ -8277,15 +8290,14 @@ static u32 specialization_deprecated_at(Sema* s, u32 cls, u32 inst) {
         for (u32 c = d + 1; c < d + 32 && c < p->decls.count; ++c) {
             const Decl& it = p->decls.data[c];
             if (it.kind != DeclKind::Class || it.name != p->decls.data[d].name) continue;
-            // ("class [[deprecated]] A;": the attribute stands between the class-key and the name.)
-            for (u32 t = it.tok; t > 0 && it.tok - t < 16 && it.tok < first; --t) {
-                const Kw kw = kw_at(s, t - 1);
-                if (kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_) break;
-                const PpToken& word = tok_at(s, t - 1);
-                if (word.kind == Tok::Identifier && (str_eq(ident_text(s, word.ident), str_lit("deprecated")) || str_eq(ident_text(s, word.ident), str_lit("__deprecated__")))) first = it.tok;
-            }
+            if (it.tok < first && deprecated_before_name(s, it.tok)) first = it.tok;
             break;
         }
+    }
+    // (And an explicit instantiation's definition, which is in no chain of names.)
+    for (u32 x : noted_decls(s)) {
+        const Decl& it = p->decls.data[x];
+        if (it.kind == DeclKind::Class && (it.reserved & kClassInstantiation) && it.tok < first && it.name == p->decls.data[cls].name && specialization_inst(s, x) == inst && deprecated_before_name(s, it.tok)) first = it.tok;
     }
     return first;
 }

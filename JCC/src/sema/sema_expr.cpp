@@ -32558,6 +32558,8 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
                 // ("-> decltype(Member)": the member's declared type.)
                 DeclKind kind = p->decls.data[named].kind;
                 QualType declared = kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field ? expr_decl_type(s, named, named_inst) : 0;
+                // (A variable template's specialization, "-> decltype(T::template f<int>)".)
+                if (kind == DeclKind::VarTemplate) declared = declared_type_of_name(&t, n);
                 if (declared != 0 && !is_unresolved(s, declared)) out = declared;
                 // ("-> decltype(T::NumPrealloc)" of an enumerator: its enumeration, the value's type.)
                 if (kind == DeclKind::Enumerator) out = e.type;
@@ -32569,8 +32571,12 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
                 // ("-> decltype(f->x)": the data member's declared type.)
                 u32 quals = 0;
                 u8 category = kLvalue;
-                if (member_decl(&t, n, &named, &named_inst, &quals, &category, 0)) {
-                    if (p->decls.data[named].kind == DeclKind::Field || p->decls.data[named].kind == DeclKind::Var) {
+                u32 written_less = 0;
+                if (member_decl(&t, n, &named, &named_inst, &quals, &category, 0, &written_less)) {
+                    if (p->decls.data[named].kind == DeclKind::VarTemplate) {
+                        const QualType declared = declared_type_of_name(&t, n);
+                        if (declared != 0) out = declared;
+                    } else if (p->decls.data[named].kind == DeclKind::Field || p->decls.data[named].kind == DeclKind::Var) {
                         // (A static one's too, "decltype(a.s)".)
                         QualType declared = expr_decl_type(s, named, named_inst);
                         if (declared != 0 && !is_unresolved(s, declared)) out = declared;
@@ -35175,8 +35181,18 @@ static QualType declared_type_of_name(Typer* t, const Node& n) {
         // (A member access, "decltype(std::declval<T>().Value)": the data member's declared type.)
         u32 quals = 0;
         u8 category = 0;
-        if (!member_decl(t, n, &decl, &inst, &quals, &category, 0)) return 0;
+        u32 written_less = 0;
+        if (!member_decl(t, n, &decl, &inst, &quals, &category, 0, &written_less)) return 0;
         DeclKind member_kind = s->p->decls.data[decl].kind;
+        // ("a.v<int>" of a variable template: its specialization's.)
+        if (member_kind == DeclKind::VarTemplate) {
+            u32 pattern = 0;
+            u32 var_inst = 0;
+            if (!variable_instance(t, n, &pattern, &var_inst)) return 0;
+            decl = pattern;
+            inst = var_inst;
+            member_kind = DeclKind::Var;
+        }
         if (member_kind != DeclKind::Field && member_kind != DeclKind::Var && member_kind != DeclKind::Property) return 0;
         QualType declared = expr_decl_type(s, decl, inst);
         return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
@@ -35983,10 +35999,14 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         u32 inst = 0;
         u32 quals = 0;
         u8 category = kLvalue;
-        if (member_decl(&t, n, &decl, &inst, &quals, &category, 0)) {
+        u32 written_less = 0;
+        if (member_decl(&t, n, &decl, &inst, &quals, &category, 0, &written_less)) {
             if (p->decls.data[decl].kind == DeclKind::Field) {
                 QualType declared = expr_decl_type(s, decl, inst);
                 if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+            } else if (p->decls.data[decl].kind == DeclKind::VarTemplate) {
+                const QualType declared = declared_type_of_name(&t, n);
+                if (declared != 0) out = declared;
             } else if (p->decls.data[decl].kind == DeclKind::Var) {
                 // "decltype(a.s)" of a static data member: as declared, too.
                 QualType declared = expr_decl_type(s, decl, inst);

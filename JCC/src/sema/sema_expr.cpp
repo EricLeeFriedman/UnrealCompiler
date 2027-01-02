@@ -9912,17 +9912,27 @@ static bool typed_for_code(const Typer* t) {
 
 // A variable template's specialization used in code is instantiated: its initializer is typed with the arguments, for what is wrong
 // there, "constexpr int v = size<T>::value;" of a `size` with no such member.
+static void want_object(Sema* s, QualType type, u32 depth);
+
 static void check_variable_instance(Typer* t, u32 pattern, u32 inst, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (!typed_for_code(t) || s->returns_asked != 0 || s->report_muted != 0 || (s->insts.data[inst].flags & (kInstDependent | kInstRaw))) return;
     const u32 init = p->decls.data[pattern].init;
-    if (init == 0 || s->typing_variables >= 32) return;
+    if (s->typing_variables >= 32) return;
     Typer there = {};
     typer_begin_inst(s, &there, pattern, inst);
     if (there.in_template) return;
     ++s->typing_variables;
-    type_expr(&there, init, depth + 1);
+    if (init != 0) type_expr(&there, init, depth + 1);
+    // ("template<class T> R<T> v(1);": the constructor the specialization uses is read.)
+    const QualType made = decl_type(s, pattern, inst);
+    if (made != 0 && !is_unresolved(s, made) && canonical_type(s, made).kind == TypeKind::Record && !there.in_template) {
+        const bool direct = init == 0 || p->nodes.data[init].kind == NodeKind::ParenInit || p->nodes.data[init].kind == NodeKind::InitList;
+        const OverloadResult r = constructor_for(&there, canonical(s, made) & ~kQualMask, init, direct, 0);
+        if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0) want_body(s, r.decl, r.inst);
+        want_object(s, made, 0);  // (and its destructor)
+    }
     --s->typing_variables;
 }
 
@@ -10242,6 +10252,18 @@ static void want_made(Sema* s, QualType type, u32 depth, bool chosen) {
     for (u32 child = p->decls.data[def].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         if (d.kind == DeclKind::Field && d.init == 0 && !(p->decls.data[def].flags & kDeclUnion)) want_made(s, decl_type(s, child, env), depth + 1, false);
+        // ("R<int> m{1};": the constructor the member's own initializer uses is read.)
+        if (d.kind == DeclKind::Field && d.init != 0 && !(p->decls.data[def].flags & kDeclUnion)) {
+            const QualType held = decl_type(s, child, env);
+            if (held == 0 || is_unresolved(s, held) || canonical_type(s, held).kind != TypeKind::Record) continue;
+            Typer there = {};
+            if (env != 0) typer_begin_inst(s, &there, child, env);
+            else body_typer_begin(s, &there, child);
+            if (there.in_template) continue;
+            const bool direct = p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList;
+            const OverloadResult r = constructor_for(&there, canonical(s, held) & ~kQualMask, d.init, direct, 0);
+            if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0) want_body(s, r.decl, r.inst);
+        }
     }
     const BaseSpec* bases = nullptr;
     u32 count = 0;
@@ -51416,7 +51438,11 @@ void check_instance_assert(Sema* s, u32 index, Env env) {
 // Whether a variable's declaration needs no whole class: "extern" with no initializer, or a static member that is not inline.
 static bool only_declares_variable(Sema* s, u32 decl) {
     const Decl& d = s->p->decls.data[decl];
-    if (s->p->scopes.data[d.scope].kind == ScopeKind::Class) return !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_);
+    // ("R<int> H::a(1);" of a class that is no template defines its static member.)
+    if (s->p->scopes.data[d.scope].kind == ScopeKind::Class) {
+        if (declarator_is_qualified(s, d) && !(s->p->scopes.data[d.scope].flags & kScopeTemplated)) return false;
+        return !has_specifier(s, decl, Kw::inline_) && !has_specifier(s, decl, Kw::constexpr_);
+    }
     return d.init == 0 && has_specifier(s, decl, Kw::extern_);
 }
 
@@ -51494,6 +51520,12 @@ static void check_static_definition(Sema* s, u32 var, u32 inst) {
     QualType element = type;
     while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
     const bool object = canonical_type(s, element).kind == TypeKind::Record;
+    // (The constructor that makes it is read, for what is wrong in its body.)
+    if (object && !is_unresolved(s, element) && canonical_type(s, type).kind == TypeKind::Record) {
+        const NodeKind how = o.init != 0 ? p->nodes.data[o.init].kind : NodeKind::None;
+        const OverloadResult r = constructor_for(&t, canonical(s, type) & ~kQualMask, o.init, o.init == 0 || how == NodeKind::ParenInit || how == NodeKind::InitList, 0);
+        if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0) want_body(s, r.decl, r.inst);
+    }
     if (o.init == 0) {
         if (object && !is_unresolved(s, element)) report_no_constructor(s, &t, o.tok, constructor_for(&t, element, 0, true, 0));
     } else if (const NodeKind how = p->nodes.data[o.init].kind; how != NodeKind::InitList && how != NodeKind::Body) {
@@ -55022,7 +55054,8 @@ static void want_virtuals(Sema* s, u32 ctor, u32 inst) {
 static void want_defined_object(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (p->lang_c || d.kind != DeclKind::Var || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLocal)) || decl_is_dependent(s, decl) || only_declares_variable(s, decl)) return;
+    if (p->lang_c || d.kind != DeclKind::Var || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLocal)) || decl_is_dependent(s, decl)) return;
+    if (only_declares_variable(s, decl)) return;
     const QualType type = decl_type(s, decl, 0);
     const QualType object = objects_in(s, type);
     if (object == 0 || is_unresolved(s, object) || canonical_type(s, object).kind != TypeKind::Record) return;
@@ -55031,6 +55064,8 @@ static void want_defined_object(Sema* s, u32 decl) {
     Typer t = {};
     typer_begin(s, &t, decl);
     want_maker(s, &t, decl, type);
+    // (A static member is ended as a variable of a namespace is.)
+    if (s->p->scopes.data[d.scope].kind == ScopeKind::Class) want_object(s, type, 0);
 }
 
 // The explicit instantiation definitions, "template void f<int>(int);", "template class X<int>;" and "template void X<int>::f();", use

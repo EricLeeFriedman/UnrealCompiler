@@ -43033,6 +43033,24 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
             const Str segment = segment_at(s, m->scratch, var, "init_seg");
             if (str_eq(segment, str_lit("compiler"))) priority = 200;
             if (str_eq(segment, str_lit("lib"))) priority = 400;
+            // (A section of the program's own, "init_seg(\".mine$u\")": a pointer to the function is put there and nothing runs it
+            // but what the program writes to do so.)
+            if (segment.len != 0 && segment.data[0] == '"') {
+                priority = 0;
+                const u64 pointer_at = arena_pos(m->scratch);
+                putf(m->scratch, "__cxx_init_fn_ptr.%u", m->global_inits);
+                const Str pointer = Str{reinterpret_cast<const char*>(m->scratch->base) + pointer_at, arena_pos(m->scratch) - pointer_at};
+                const u64 text_at = arena_pos(m->scratch);
+                putf(m->scratch, "@\"%.*s\" = private constant ptr @\"%.*s\", section %.*s", S(pointer), S(init_name), S(segment));
+                // (That of an inline variable or a template's goes, and is dropped, with its variable.)
+                const Str key = m->global_init_keys.data[m->global_init_keys.count - 1];
+                if (key.len != 0) putf(m->scratch, ", comdat($\"%.*s\")", S(key));
+                put(m->scratch, str_lit("\n\n"));
+                m->static_definitions.push(Str{reinterpret_cast<const char*>(m->scratch->base) + text_at, arena_pos(m->scratch) - text_at});
+                const u64 kept_at = arena_pos(m->scratch);
+                putf(m->scratch, "@\"%.*s\"", S(pointer));
+                m->written_used.push(Str{reinterpret_cast<const char*>(m->scratch->base) + kept_at, arena_pos(m->scratch) - kept_at});
+            }
         }
         m->global_init_priorities.push(priority);
         m->global_init_orders.push(specialized ? var : global_init_order(m, var, inst));
@@ -47862,11 +47880,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         u32 groups = 0;
         for (u32 i = 0; i < m->global_inits; ++i) {
             if (m->global_init_apart.data[i] != 0) {
-                ++keyed;
+                if (m->global_init_priorities.data[i] != 0) ++keyed;
                 continue;
             }
             u32 priority = m->global_init_priorities.data[i];
-            bool seen = false;
+            bool seen = priority == 0;  // (in a section of the program's own, see "init_seg")
             for (u32 j = 0; j < i && !seen; ++j) seen = m->global_init_apart.data[j] == 0 && m->global_init_priorities.data[j] == priority;
             if (seen) continue;
             ++groups;
@@ -47880,41 +47898,44 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             }
             put(out, str_lit("  ret void\n}\n\n"));
         }
-        putf(out, "@llvm.global_ctors = appending global [%u x { i32, ptr, ptr }] [", keyed + groups + m->attribute_ctors.count);
-        u32 written = 0;
-        for (u32 i = 0; i < m->attribute_ctors.count; ++i) {
-            putf(out, "%s{ i32, ptr, ptr } { i32 %u, ptr @\"%.*s\", ptr null }", written++ != 0 ? ", " : "", m->attribute_ctor_priorities.data[i], S(m->attribute_ctors.data[i]));
-        }
-        // (The inline variables in the order they are declared, [basic.start.dynamic]: a class's member, made
-        // here once a use of it is seen, goes before an inline variable declared after it.)
-        u32* by_order = push_array<u32>(m->scratch, keyed + 1);
-        u32 sorted = 0;
-        for (u32 i = 0; i < m->global_inits; ++i) {
-            if (m->global_init_apart.data[i] == 0) continue;
-            u32 at = sorted++;
-            for (; at != 0 && m->global_init_orders.data[by_order[at - 1]] > m->global_init_orders.data[i]; --at) by_order[at] = by_order[at - 1];
-            by_order[at] = i;
-        }
-        for (u32 k = 0; k < sorted; ++k) {
-            const u32 i = by_order[k];
-            Str key = m->global_init_keys.data[i];
-            putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ptr ", written++ != 0 ? ", " : "", S(m->global_init_names.data[i]));
-            if (key.len != 0) putf(out, "@\"%.*s\" }", S(key));
-            if (key.len == 0) put(out, str_lit("null }"));
-        }
-        for (u32 i = 0; i < m->global_inits; ++i) {
-            if (m->global_init_apart.data[i] != 0) continue;
-            u32 priority = m->global_init_priorities.data[i];
-            bool seen = false;
-            for (u32 j = 0; j < i && !seen; ++j) seen = m->global_init_apart.data[j] == 0 && m->global_init_priorities.data[j] == priority;
-            if (seen) continue;
-            if (priority == 65535) {
-                putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"global.init.ordered\", ptr null }", written++ != 0 ? ", " : "");
-            } else {
-                putf(out, "%s{ i32, ptr, ptr } { i32 %u, ptr @\"global.init.ordered.%u\", ptr null }", written++ != 0 ? ", " : "", priority, priority);
+        // (All of them may be in a section of the program's own: then there is no list.)
+        if (keyed + groups + m->attribute_ctors.count != 0) {
+            putf(out, "@llvm.global_ctors = appending global [%u x { i32, ptr, ptr }] [", keyed + groups + m->attribute_ctors.count);
+            u32 written = 0;
+            for (u32 i = 0; i < m->attribute_ctors.count; ++i) {
+                putf(out, "%s{ i32, ptr, ptr } { i32 %u, ptr @\"%.*s\", ptr null }", written++ != 0 ? ", " : "", m->attribute_ctor_priorities.data[i], S(m->attribute_ctors.data[i]));
             }
+            // (The inline variables in the order they are declared, [basic.start.dynamic]: a class's member, made
+            // here once a use of it is seen, goes before an inline variable declared after it.)
+            u32* by_order = push_array<u32>(m->scratch, keyed + 1);
+            u32 sorted = 0;
+            for (u32 i = 0; i < m->global_inits; ++i) {
+                if (m->global_init_apart.data[i] == 0 || m->global_init_priorities.data[i] == 0) continue;
+                u32 at = sorted++;
+                for (; at != 0 && m->global_init_orders.data[by_order[at - 1]] > m->global_init_orders.data[i]; --at) by_order[at] = by_order[at - 1];
+                by_order[at] = i;
+            }
+            for (u32 k = 0; k < sorted; ++k) {
+                const u32 i = by_order[k];
+                Str key = m->global_init_keys.data[i];
+                putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"%.*s\", ptr ", written++ != 0 ? ", " : "", S(m->global_init_names.data[i]));
+                if (key.len != 0) putf(out, "@\"%.*s\" }", S(key));
+                if (key.len == 0) put(out, str_lit("null }"));
+            }
+            for (u32 i = 0; i < m->global_inits; ++i) {
+                if (m->global_init_apart.data[i] != 0) continue;
+                u32 priority = m->global_init_priorities.data[i];
+                bool seen = priority == 0;  // (in a section of the program's own, see "init_seg")
+                for (u32 j = 0; j < i && !seen; ++j) seen = m->global_init_apart.data[j] == 0 && m->global_init_priorities.data[j] == priority;
+                if (seen) continue;
+                if (priority == 65535) {
+                    putf(out, "%s{ i32, ptr, ptr } { i32 65535, ptr @\"global.init.ordered\", ptr null }", written++ != 0 ? ", " : "");
+                } else {
+                    putf(out, "%s{ i32, ptr, ptr } { i32 %u, ptr @\"global.init.ordered.%u\", ptr null }", written++ != 0 ? ", " : "", priority, priority);
+                }
+            }
+            put(out, str_lit("]\n\n"));
         }
-        put(out, str_lit("]\n\n"));
     }
     if (m->attribute_dtors.count != 0) {
         putf(out, "@llvm.global_dtors = appending global [%u x { i32, ptr, ptr }] [", m->attribute_dtors.count);

@@ -1,0 +1,16 @@
+// (Those made in a section the program names are not run at the start: it finds the pointers there itself.)
+int made = 0;
+struct A {
+    int v;
+    A(int k) : v(made += k) {}
+};
+#pragma section(".mine$u", read)
+#pragma init_seg(".mine$u")
+A hidden(3);
+inline int seven() { return made + 7; }
+__declspec(selectany) int chosen = seven();
+template <class T> struct S { static int v; };
+template <class T> int S<T>::v = seven();
+int* p = &S<int>::v;
+
+int run() { return made + hidden.v + chosen + *p; }

@@ -7151,8 +7151,9 @@ static Expr template_id_value(Typer* t, u32 node, const Node& n, u32 decl, u32 i
     }
     // (clang does not ask for access to "&T::template f<int>", and it is followed.)
     if (!(n.kind == NodeKind::Name && n.extra != 0 && tok_is(s, n.extra - 1, Tok::Amp))) report_member_access(t, n, fn, 0);
-    // (A deleted one has no address, "&T::template f<int>".)
-    if (const DeclSyntax* x = syntax_or_null(s, fn); x != nullptr && (x->extra & kSyntaxDeleted) && t->env.inst != 0 && s->unevaluated != 0) {
+    // (A deleted one has no address, "&T::template f<int>". Where these arguments have a specialization of their own, it is the one asked of.)
+    const DeclSyntax* asked = t->env.inst != 0 && s->unevaluated != 0 ? syntax_or_null(s, function_definition(s, fn, made)) : nullptr;
+    if (asked != nullptr && (asked->extra & kSyntaxDeleted)) {
         t->invalid = true;
         return unknown();
     }

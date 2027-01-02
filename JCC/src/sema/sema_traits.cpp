@@ -98,7 +98,7 @@ bool declared_may_throw(Sema* s, u32 fn) {
     u32 after = tok < sx->decl_end ? skip_group(s, tok, sx->decl_end) : 0;
     for (u32 t = after; t != 0 && t + 3 < sx->decl_end; ++t) {
         if (kw_at(s, t) == Kw::noexcept_) return tok_is(s, t + 1, Tok::LParen) && kw_at(s, t + 2) == Kw::false_ && tok_is(s, t + 3, Tok::RParen);
-        if (kw_at(s, t) == Kw::throw_ && tok_is(s, t + 1, Tok::LParen)) return tok_is(s, t + 2, Tok::Ellipsis);
+        if (kw_at(s, t) == Kw::throw_ && tok_is(s, t + 1, Tok::LParen)) return !tok_is(s, t + 2, Tok::RParen);  // ("throw(...)", or a list of types.)
     }
     return false;
 }

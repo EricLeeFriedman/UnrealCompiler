@@ -7646,7 +7646,12 @@ static bool nested_in_own(Sema* s, u32 fn, u32 at) {
     for (u32 tok = first + 1; tok < sx->spec_end; ++tok) {
         if (tok_is(s, tok, Tok::ColonColon)) nested = nested || named;
         if (tok_at(s, tok).kind != Tok::Identifier) continue;
-        for (u32 i = 0; i < own.count; ++i) named = named || p->tok_ref.data[tok] == own.params[i];
+        // (Not a template template parameter's: clang takes "typename P<T>::type" for the more specialized beside "typename P<T, U...>::type".)
+        for (u32 i = 0; i < own.count; ++i) {
+            if (p->tok_ref.data[tok] != own.params[i]) continue;
+            if (p->decls.data[own.params[i]].kind == DeclKind::TemplateTemplateParam) return false;
+            named = true;
+        }
     }
     return nested;
 }

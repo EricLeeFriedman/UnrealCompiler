@@ -7196,7 +7196,10 @@ static Expr template_id_value(Typer* t, u32 node, const Node& n, u32 decl, u32 i
         return unknown();
     }
     // (clang does not ask for access to "&T::template f<int>", and it is followed.)
-    if (!(n.kind == NodeKind::Name && n.extra != 0 && tok_is(s, n.extra - 1, Tok::Amp))) report_member_access(t, n, fn, 0);
+    // (Nor is access asked of one that a substitution names and does not call, "decltype(T::template f<X>, 1)", as clang has it.)
+    const u32 args_end = t->env.inst != 0 && s->unevaluated != 0 && tok_is(s, n.tok + 1, Tok::Less) ? skip_template_args(s, n.tok + 1) : 0;
+    const bool named_only = args_end != 0 && !tok_is(s, args_end, Tok::LParen);
+    if (!named_only && !(n.kind == NodeKind::Name && n.extra != 0 && tok_is(s, n.extra - 1, Tok::Amp))) report_member_access(t, n, fn, 0);
     // (A deleted one has no address, "&T::template f<int>". Where these arguments have a specialization of their own, it is the one asked of.)
     const DeclSyntax* asked = t->env.inst != 0 && s->unevaluated != 0 ? syntax_or_null(s, function_definition(s, fn, made)) : nullptr;
     if (asked != nullptr && (asked->extra & kSyntaxDeleted)) {
@@ -30970,6 +30973,11 @@ static bool qualified_name_refused(Typer* t, const Node& n, bool address, bool a
     }
     // (A member template named without its arguments is several functions too.)
     if (d.kind == DeclKind::FunctionTemplate && address && alone && !tok_is(t->s, n.tok + 1, Tok::Less)) return true;
+    // (A member template with its arguments and not called, "T::template f<X>": clang asks for no access.)
+    if (d.kind == DeclKind::FunctionTemplate && tok_is(t->s, n.tok + 1, Tok::Less)) {
+        const u32 after = skip_template_args(t->s, n.tok + 1);
+        if (after != 0 && !tok_is(t->s, after, Tok::LParen)) return false;
+    }
     if (d.kind != DeclKind::Function) return member_access_denied(t, member, 0);
     // (One defined outside the class is there twice.)
     const QualType own = decl_type(t->s, member, inst);
@@ -30993,7 +31001,7 @@ static bool names_only_methods(Typer* t, u32 member, bool templates = false) {
     const u32 scope = p->decls.data[member].scope;
     for (u32 x = member; x != 0; x = p->decls.data[x].prev_named) {
         const DeclKind kind = p->decls.data[x].kind;
-        if (p->decls.data[x].scope == scope && ((kind != DeclKind::Function && !(templates && kind == DeclKind::FunctionTemplate)) || is_static_member(s, x))) return false;
+        if (p->decls.data[x].scope == scope && ((kind != DeclKind::Function && !(templates && kind == DeclKind::FunctionTemplate)) || is_static_member(s, kind == DeclKind::FunctionTemplate && p->decls.data[x].target != 0 ? p->decls.data[x].target : x))) return false;
     }
     return true;
 }

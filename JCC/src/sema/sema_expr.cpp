@@ -47961,8 +47961,24 @@ static void check_types_accessible(Sema* s, u32 decl) {
     if (x == nullptr) return;
     // (A member specialized, "template <> Temp<K::Private> Temp<int>::make()", may name any type, as an explicit instantiation may.)
     if (x->spec_first >= 2 && tok_is(s, x->spec_first - 1, Tok::Greater) && tok_is(s, x->spec_first - 2, Tok::Less)) return;
-    const u32 ranges[2][2] = {{x->spec_first, x->spec_end}, {x->decl_first, x->decl_end}};
-    for (u32 r = 0; r < 2; ++r) {
+    u32 ranges[3][2] = {{x->spec_first, x->spec_end}, {x->decl_first, x->decl_end}, {0, 0}};
+    // (And what an expression names, "(X::c*)p" and "new X::c": in a function's body and a variable's initializer, of no template.)
+    const bool body = d.kind == DeclKind::Function && d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body;
+    if ((body || d.kind == DeclKind::Var) && !(d.flags & (kDeclTemplated | kDeclLocal)) && !(p->scopes.data[d.scope].flags & kScopeTemplated) && !decl_is_dependent(s, decl)) {
+        ranges[2][0] = x->decl_end;
+        if (body) {
+            ranges[2][1] = closing_bracket(s, p->nodes.data[d.init].tok, p->toks.count);
+        } else {
+            u32 at = x->decl_end;
+            for (u32 open = 0; at < p->toks.count && (open != 0 || !(tok_is(s, at, Tok::Semi) || tok_is(s, at, Tok::Comma))); ++at) {
+                const Tok k = tok_at(s, at).kind;
+                if (k == Tok::LParen || k == Tok::LBrace || k == Tok::LSquare) ++open;
+                else if ((k == Tok::RParen || k == Tok::RBrace || k == Tok::RSquare) && open-- == 0) break;
+            }
+            ranges[2][1] = at;
+        }
+    }
+    for (u32 r = 0; r < 3; ++r) {
         for (u32 at = ranges[r][0]; at < ranges[r][1] && at < p->toks.count; ++at) {
             if (r == 0 && p->toks.data[at].kind == Tok::LBrace) {
                 // (The body of "struct S {...} x;", whose members are looked at themselves, with S's access and not x's.)
@@ -47977,6 +47993,8 @@ static void check_types_accessible(Sema* s, u32 decl) {
             // One named by its class, or a private one named alone, found in a base; the class no
             // template and no other name of it.
             const bool qualified = tok_is(s, at - 1, Tok::ColonColon);
+            if (r == 2 && (!qualified || (named.kind != DeclKind::Class && named.kind != DeclKind::Typedef && named.kind != DeclKind::Enum) || tok_is(s, at + 1, Tok::ColonColon) ||
+                           (s->diags.count != 0 && s->diags.data[s->diags.count - 1].tok + 1 >= at && at + 1 >= s->diags.data[s->diags.count - 1].tok))) continue;
             if (!qualified && (ref == decl || at == d.tok || declared_access(named) != MemberAccess::Private || p->scopes.data[named.scope].kind != ScopeKind::Class || tok_is(s, at - 1, Tok::Period) || tok_is(s, at - 1, Tok::Arrow))) continue;
             // (Alone, the token may instead be a name that is being declared, which lookup also filed
             // with the base's: a type is taken to be used only where one starts a declaration.)

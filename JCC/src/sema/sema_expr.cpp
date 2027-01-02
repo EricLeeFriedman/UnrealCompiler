@@ -23672,6 +23672,14 @@ static void check_written_forms(Sema* s) {
         }
         // (Errors from C++17 on, which -Wno-register and -Wno-dynamic-exception-spec take away.)
         if (kw == Kw::register_ || kw == Kw::throw_) {
+            // ("register int r asm(\"eax\");" names a register, and is nothing of that.)
+            bool named = false;
+            for (u32 u = t + 1; kw == Kw::register_ && u < t + 12 && u < p->toks.count && !tok_is(s, u, Tok::Semi) && !named; ++u) {
+                const PpToken word = tok_at(s, u);
+                const Str text = word.kind == Tok::Identifier ? ident_text(s, word.ident) : Str{};
+                named = kw_at(s, u) == Kw::asm_ || str_eq(text, str_lit("__asm__")) || str_eq(text, str_lit("__asm"));
+            }
+            if (named) continue;
             if (!pp_before_cxx17(p->pp->options) && !(s->options.warnings.words[2] & kThirdOldCxxOff) && !pp_in_system_header(p->pp, tok_at(s, t).loc) && !noted_before(p, i)) {
                 sema_report(s, t, DiagSeverity::Error, kw == Kw::register_ ? DiagCode::RegisterInCxx17 : DiagCode::ExceptionSpecInCxx17);
             }

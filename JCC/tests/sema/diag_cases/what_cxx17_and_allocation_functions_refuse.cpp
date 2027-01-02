@@ -15,3 +15,4 @@ struct V {} make();  // error
 struct U {} u = {}, *pu;
 struct X { static void* operator new(size_type); static void operator delete(void*); };
 void* operator new[](size_type s, long* p);
+void regs() { register int r asm("eax"); (void)r; register long q __asm__("ecx"); (void)q; }

@@ -234,6 +234,8 @@ bool is_explicit_specialization(const Sema* s, u32 class_decl);
 bool has_own_params(const Sema* s, u32 decl);
 // Whether class `class_decl` is a partial specialization for the template's own parameters, "template <class T> struct A<T> {};".
 bool specializes_nothing(Sema* s, u32 class_decl);
+// Whether the expression is a function's name and no more, "f" or "(f)": no number a constant could be.
+bool names_a_function(const Sema* s, u32 node);
 // A class template only ever declared, and defined by its partial specializations, lends the
 // first of those's scope to "A<T>::" qualifiers, so members defined outside any of them are
 // placed there. For that partial specialization: the template's own class. Else 0.

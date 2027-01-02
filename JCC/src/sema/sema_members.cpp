@@ -642,6 +642,8 @@ void check_bit_field(Sema* s, u32 decl, const DeclSyntax& x) {
     Value width = {};
     Why why = Why::None;
     bool wrong = !(c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && builtin_is_integer(c.builtin)));
+    // ("unsigned c : f;" of a function f.)
+    wrong = wrong || (!s->p->lang_c && names_a_function(s, x.extra));
     // ("int b : 2.5;")
     wrong = wrong || (s->p->nodes.data[x.extra].kind == NodeKind::Number && not_a_whole_number_literal(s, s->p->nodes.data[x.extra].tok));
     if (!wrong && eval_number_node(s, x.extra, Env{0, decl}, &width, &why)) {
@@ -1609,6 +1611,10 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
     }
     // ("template <class T> S(const T&) = default;": a template is no special member and no comparison.)
     if (d.kind == DeclKind::Function && (x.extra & kSyntaxDefaulted) && !p->lang_c && d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::FunctionTemplate) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefaultedForm);
+    }
+    // ("template<> void foo<int>(int) = default;": no function of a template is one that may be written for us.)
+    if (d.kind == DeclKind::Function && (x.extra & kSyntaxDefaulted) && !p->lang_c && (d.flags & kDeclSpecialization) && !may_be_defaulted(d.name)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefaultedForm);
     }
     // ("template<class T> void operator delete(void*);": a template of these needs a parameter more to be told from the usual one.)

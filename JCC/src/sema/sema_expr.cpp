@@ -23543,6 +23543,8 @@ static void check_redefinition(Sema* s, u32 decl) {
         const Type value = of != 0 && !is_unresolved(s, of) ? canonical_type(s, of) : Type{};
         if (value.kind == TypeKind::Pointer || (value.kind == TypeKind::Builtin && is_floating(value.builtin))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
     }
+    // ("enum { n = g };" of a function g.)
+    if (d.kind == DeclKind::Enumerator && d.init != 0 && !p->lang_c && names_a_function(s, d.init)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InvalidConversion);
     if (d.kind == DeclKind::Enumerator) {
         // An enumerator named twice where one name is looked up: in one enum, or in two enums of one
         // scope that are not scoped enums.
@@ -45652,6 +45654,13 @@ static void check_c_offsetof(Typer* t, u32 node) {
         type = decl_type(s, member, 0);
     }
     if (bit_field) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::OffsetOfBitField);
+}
+
+bool names_a_function(const Sema* s, u32 node) {
+    const Parser* p = s->p;
+    while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    const u32 decl = node != 0 && p->nodes.data[node].kind == NodeKind::Name ? p->nodes.data[node].ref : 0;
+    return decl != 0 && p->decls.data[decl].kind == DeclKind::Function;
 }
 
 // "__builtin_offsetof(A, x)" in C++ of a member that has no place in an object: a static one, a member function or an

@@ -96,7 +96,7 @@ L0:
   ret i1 %t2
 }
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_2>@?1??f@@YAHH@Z@@?$Ref@$$A6A_NH@Z@@QEAA@$$QEAV<lambda_2>@?1??f@@YAHH@Z@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??$?0V<lambda_2>@?1??f@@YAHH@Z@@?$Ref@$$A6A_NH@Z@@QEAA@$$QEAV<lambda_2>@?1??f@@YAHH@Z@@Z"(ptr %this, ptr %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %this.addr = alloca ptr, align 8
@@ -112,8 +112,6 @@ L0:
   %t4 = load ptr, ptr %this.addr, align 8
   ret ptr %t4
 }
-
-$"??$?0V<lambda_2>@?1??f@@YAHH@Z@@?$Ref@$$A6A_NH@Z@@QEAA@$$QEAV<lambda_2>@?1??f@@YAHH@Z@@Z" = comdat any
 
 define internal zeroext i1 @"lambda.2.invoke"(ptr %a0, i32 %a1) {
 L0:

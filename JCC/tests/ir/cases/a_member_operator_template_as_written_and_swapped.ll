@@ -72,7 +72,7 @@ L0:
 
 $"??$?8$00@?$TV@$00@@QEBA_NAEBU0@@Z" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$any@V<lambda_1>@?1??contains@@YA_NUCV@@@Z@@@YA_NV<lambda_1>@?1??contains@@YA_NUCV@@@Z@@Z"(i32 %a0) comdat {
+define internal zeroext i1 @"??$any@V<lambda_1>@?1??contains@@YA_NUCV@@@Z@@@YA_NV<lambda_1>@?1??contains@@YA_NUCV@@@Z@@Z"(i32 %a0) {
 L0:
   %v36 = alloca [4 x i8], align 4
   %v39 = alloca [1 x i8], align 1
@@ -80,8 +80,6 @@ L0:
   %t0 = call zeroext i1 @"lambda.0"(ptr %v36, ptr %v39)
   ret i1 %t0
 }
-
-$"??$any@V<lambda_1>@?1??contains@@YA_NUCV@@@Z@@@YA_NV<lambda_1>@?1??contains@@YA_NUCV@@@Z@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0CV@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:

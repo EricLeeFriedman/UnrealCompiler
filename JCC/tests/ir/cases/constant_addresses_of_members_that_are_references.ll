@@ -58,7 +58,7 @@ L0:
 
 @"?$RT1@held@@3$$QEAV<lambda_1>@0?A0x74C3D617@@EA" = internal global [4 x i8] zeroinitializer, align 4
 
-@"?held@@3$$QEAV<lambda_1>@0?A0x74C3D617@@EA" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?held@@3$$QEAV<lambda_1>@0?A0x74C3D617@@EA" = internal global [8 x i8] zeroinitializer, align 8
 
 define internal i32 @"lambda.1"(ptr %closure) {
 L0:
@@ -82,7 +82,7 @@ L0:
 
 @"?$RT1@held_too@@3AEBV<lambda_1>@0?A0x74C3D617@@EB" = internal global [8 x i8] zeroinitializer, align 8
 
-@"?held_too@@3AEBV<lambda_1>@0?A0x74C3D617@@EB" = dso_local global [8 x i8] zeroinitializer, align 8
+@"?held_too@@3AEBV<lambda_1>@0?A0x74C3D617@@EB" = internal global [8 x i8] zeroinitializer, align 8
 
 define dso_local i32 @"?f@@YAHPEQM@@Y01H@Z"(i32 %a0) {
 L0:

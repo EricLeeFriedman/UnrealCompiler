@@ -647,6 +647,16 @@ void parse_visit_initializer(Parser* p, u32 decl, BodyAnnotation annotate, void*
     if (p->decls.data[decl].init != 0) put_body(p, &out, p->decls.data[decl].init, Annotator{annotate, context, decl, branch});
 }
 
+void parse_visit_member_initializers(Parser* p, u32 decl, BodyAnnotation annotate, void* context, BodyBranch branch) {
+    Out out = {};
+    out.scratch = &p->arena;
+    const Decl& d = p->decls.data[decl];
+    if (d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return;
+    for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
+        if (p->nodes.data[child].kind == NodeKind::MemInit) put_body(p, &out, child, Annotator{annotate, context, decl, branch});
+    }
+}
+
 Str parse_print_bodies(Parser* p, Arena* arena, BodyAnnotation annotate, void* context, const Slice<u32>* wanted, BodyBranch branch) {
     Out out = {};
     out.arena = arena;

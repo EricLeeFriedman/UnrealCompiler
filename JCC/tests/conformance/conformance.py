@@ -229,7 +229,7 @@ C_STD = {"89": None, "90": None, "99": "199901L", "9x": "199901L", "11": "201112
 
 # Warnings that are on in clang without a flag, or that its driver turns on: jcc-frontend starts with all of them off.
 CLANG_DEFAULT_WARNINGS = [
-    "-Wparentheses", "-Wno-logical-op-parentheses", "-Wno-bitwise-op-parentheses", "-Wvla-cxx-extension", "-Wincompatible-library-redeclaration", "-Wstring-plus-char", "-Warray-compare", "-Wparentheses-equality", "-Woverloaded-shift-op-parentheses", "-Wreorder", "-Wpointer-bool-conversion",
+    "-Wignored-pragmas", "-Wliteral-range", "-Wfree-nonheap-object", "-Wparentheses", "-Wno-logical-op-parentheses", "-Wno-bitwise-op-parentheses", "-Wvla-cxx-extension", "-Wincompatible-library-redeclaration", "-Wstring-plus-char", "-Warray-compare", "-Wparentheses-equality", "-Woverloaded-shift-op-parentheses", "-Wreorder", "-Wpointer-bool-conversion",
     "-Wundefined-bool-conversion", "-Wconstant-conversion", "-Wliteral-conversion", "-Wconstant-logical-operand",
     "-Wexceptions", "-Wint-to-pointer-cast", "-Wpointer-to-int-cast", "-Wunknown-attributes",
     "-Wcall-to-pure-virtual-from-ctor-dtor", "-Wnull-dereference", "-Wunsequenced", "-Wxor-used-as-pow",
@@ -1067,6 +1067,11 @@ def compiles_as_cxx(run, path):
     return bool(re.search(r"-std=(c|gnu)\+\+", run)) or not path.endswith(".c")
 
 
+# clang-verify tests of which only the runs with -fms-compatibility, which this compiler always has, are ours: "__FUNCTION__" in an instance's
+# constructor is the name alone in the others.
+MS_RUNS_ONLY = {"SemaCXX/source_location.cpp"}
+
+
 def run_verify_test(args, relative):
     if relative in OTHER_ABI:
         return "not-counted", "clang rejects it for Windows"
@@ -1079,6 +1084,8 @@ def run_verify_test(args, relative):
     if not runs:
         return "not-counted", "no %clang_cc1 -verify RUN line"
     runs = runs_for_our_targets(runs)
+    if relative in MS_RUNS_ONLY:
+        runs = [r for r in runs if "-fms-compatibility" in r]
     if not runs:
         return "not-counted", "a language, target or mode we do not compile"
     if any(UNSUPPORTED_MODE.search(r) or asks_about_another_target(text, r) for r in runs):
@@ -1211,7 +1218,7 @@ def run_accept_test(args, relative):
                 continue
             compiled = True
             only_pp = preprocesses_only(run)
-            rc, out = run_frontend(args.jcc_frontend, folder, ir=not only_pp, check=only_pp, warn_flags=re.findall(r"\s(-Wno-[\w+-]+)", run))
+            rc, out = run_frontend(args.jcc_frontend, folder, ir=not only_pp, check=only_pp, warn_flags=re.findall(r"\s(-Wno-[\w+=-]+)", run))
             if rc is None:
                 return "crash", out[-800:]
             errors = error_lines_of(out, run)
@@ -1220,7 +1227,7 @@ def run_accept_test(args, relative):
             if errors:
                 return "error", "\n".join(errors)[:800]
             # (And the errors sema reports anywhere in the translation unit, in bodies it does not generate.)
-            rc, out_check = run_frontend(args.jcc_frontend, folder, ir=False, check=True, warn_flags=re.findall(r"\s(-Wno-[\w+-]+)", run))
+            rc, out_check = run_frontend(args.jcc_frontend, folder, ir=False, check=True, warn_flags=re.findall(r"\s(-Wno-[\w+=-]+)", run))
             if rc is None:
                 return "crash", out_check[-800:]
             errors = error_lines_of(out_check, run)

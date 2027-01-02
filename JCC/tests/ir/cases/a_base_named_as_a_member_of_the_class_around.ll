@@ -9,25 +9,23 @@ L0:
   store ptr %a0, ptr %v32, align 8
   %t0 = load ptr, ptr %this.addr, align 8
   %t1 = load ptr, ptr %this.addr, align 8
-  %t2 = trunc i32 1 to i8
-  %t3 = load i8, ptr %t1, align 1
-  %t4 = and i8 %t3, -2
-  %t5 = and i8 %t2, 1
-  %t6 = shl i8 %t5, 0
-  %t7 = or i8 %t4, %t6
-  store i8 %t7, ptr %t1, align 1
-  %t8 = trunc i32 2 to i8
-  %t9 = load i8, ptr %t1, align 1
-  %t10 = and i8 %t9, -7
-  %t11 = and i8 %t8, 3
-  %t12 = shl i8 %t11, 1
-  %t13 = or i8 %t10, %t12
-  store i8 %t13, ptr %t1, align 1
-  %t14 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t15 = load ptr, ptr %v32, align 8
-  store ptr %t15, ptr %t14, align 8
-  %t16 = load ptr, ptr %this.addr, align 8
-  ret ptr %t16
+  %t2 = load i32, ptr %t1, align 1
+  %t3 = and i32 %t2, -2
+  %t4 = and i32 1, 1
+  %t5 = shl i32 %t4, 0
+  %t6 = or i32 %t3, %t5
+  store i32 %t6, ptr %t1, align 1
+  %t7 = load i32, ptr %t1, align 1
+  %t8 = and i32 %t7, -7
+  %t9 = and i32 2, 3
+  %t10 = shl i32 %t9, 1
+  %t11 = or i32 %t8, %t10
+  store i32 %t11, ptr %t1, align 1
+  %t12 = getelementptr inbounds i8, ptr %t1, i64 8
+  %t13 = load ptr, ptr %v32, align 8
+  store ptr %t13, ptr %t12, align 8
+  %t14 = load ptr, ptr %this.addr, align 8
+  ret ptr %t14
 }
 
 define dso_local i32 @"?go@Rec@@QEAAHXZ"(ptr %this) {
@@ -78,26 +76,24 @@ L0:
   %t3 = load ptr, ptr %this.addr, align 8
   %t4 = getelementptr inbounds i8, ptr %t3, i64 16
   %t5 = load i32, ptr %v29, align 4
-  %t6 = trunc i32 %t5 to i8
-  %t7 = load i8, ptr %t4, align 1
-  %t8 = and i8 %t7, -16
-  %t9 = and i8 %t6, 15
-  %t10 = shl i8 %t9, 0
-  %t11 = or i8 %t8, %t10
-  store i8 %t11, ptr %t4, align 1
-  %t12 = getelementptr inbounds i8, ptr %t3, i64 24
-  %t13 = load ptr, ptr %v28, align 8
-  store ptr %t13, ptr %t12, align 8
-  %t14 = load ptr, ptr %this.addr, align 8
-  %t15 = trunc i32 0 to i8
-  %t16 = load i8, ptr %t14, align 1
-  %t17 = and i8 %t16, -2
-  %t18 = and i8 %t15, 1
-  %t19 = shl i8 %t18, 0
-  %t20 = or i8 %t17, %t19
-  store i8 %t20, ptr %t14, align 1
-  %t21 = load ptr, ptr %this.addr, align 8
-  ret ptr %t21
+  %t6 = load i32, ptr %t4, align 1
+  %t7 = and i32 %t6, -16
+  %t8 = and i32 %t5, 15
+  %t9 = shl i32 %t8, 0
+  %t10 = or i32 %t7, %t9
+  store i32 %t10, ptr %t4, align 1
+  %t11 = getelementptr inbounds i8, ptr %t3, i64 24
+  %t12 = load ptr, ptr %v28, align 8
+  store ptr %t12, ptr %t11, align 8
+  %t13 = load ptr, ptr %this.addr, align 8
+  %t14 = load i32, ptr %t13, align 1
+  %t15 = and i32 %t14, -2
+  %t16 = and i32 0, 1
+  %t17 = shl i32 %t16, 0
+  %t18 = or i32 %t15, %t17
+  store i32 %t18, ptr %t13, align 1
+  %t19 = load ptr, ptr %this.addr, align 8
+  ret ptr %t19
 }
 
 $"??0LDD@Rec@@QEAA@PEAU1@PEAUInfo@@I@Z" = comdat any

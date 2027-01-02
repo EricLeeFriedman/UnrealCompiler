@@ -1,0 +1,53 @@
+// A function that shares its name with a class or an enumeration hides it: named alone it is the function, or the set of functions.
+struct stat {
+    int size;
+};
+int stat(int path) { return path + 1; }
+enum mode { kRead };
+int mode(int a) { return a * 2; }
+int mode(int a, int b) { return a - b; }
+
+struct Holder {
+    struct item {
+        int value;
+    };
+    static int item(int a) { return a + 10; }
+    struct part {
+        int value;
+    };
+    int part(int a) { return a + 20; }
+    int part(int a, int b) { return a * b; }
+};
+
+namespace N {
+struct open {
+    int value;
+};
+int open(int a) { return a + 30; }
+}
+using N::open;
+
+template <class F> int call(F f, int a) { return f(a); }
+int given(int (*f)(int), int a) { return f(a); }
+
+int run() {
+    int (*alone)(int) = stat;
+    int (*address)(int) = &stat;
+    int (&bound)(int) = stat;
+    decltype(stat)* typed = stat;
+    auto deduced = stat;
+    int (*one)(int) = mode;
+    int (*two)(int, int) = &mode;
+    int (*member)(int) = Holder::item;
+    int (Holder::*part)(int, int) = &Holder::part;
+    int (*brought)(int) = open;
+    struct stat made = {3};
+    enum mode kind = kRead;
+    struct Holder::item held = {4};
+    struct Holder::part piece = {5};
+    Holder holder;
+    int sum = alone(1) + address(2) * 3 + bound(3) * 5 + typed(4) * 7 + deduced(5) * 11;
+    sum += one(6) * 13 + two(9, 2) * 17 + member(1) * 19 + (holder.*part)(3, 4) * 23 + brought(2) * 29;
+    sum += made.size * 31 + static_cast<int>(kind) + held.value * 37 + piece.value * 41 + call(stat, 6) * 43 + given(mode, 7) * 47 + given(N::open, 1) * 53;
+    return sum;
+}

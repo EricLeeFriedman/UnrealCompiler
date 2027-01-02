@@ -1,0 +1,9 @@
+int run() {
+  long y = 2;
+  int x = 5;
+  auto a = [y = y + 1] -> decltype(y) { return y; };
+  auto b = [z = y + 1]() -> decltype(z) { return z; };
+  auto c = [x](decltype((x)) r) -> decltype((x)) { return r; };
+  int m = 4;
+  return static_cast<int>(a() * 100 + b() * 10) + c(m);
+}

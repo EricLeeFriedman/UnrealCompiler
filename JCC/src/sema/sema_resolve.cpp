@@ -417,7 +417,7 @@ static u32 gnu_attribute_in(Sema* s, u32 first, u32 end, Str word) {
 }
 
 // The words sema_writes_gnu_attribute answers for by looking, a bit each in Sema::gnu_words.
-static constexpr Str kGnuWords[] = {str_lit("weak"), str_lit("internal_linkage"), str_lit("section"), str_lit("sysv_abi"), str_lit("naked"), str_lit("mode"), str_lit("noinline"), str_lit("always_inline"), str_lit("optnone"), str_lit("used")};
+static constexpr Str kGnuWords[] = {str_lit("weak"), str_lit("internal_linkage"), str_lit("section"), str_lit("sysv_abi"), str_lit("naked"), str_lit("mode"), str_lit("noinline"), str_lit("always_inline"), str_lit("optnone"), str_lit("used"), str_lit("allocate"), str_lit("code_seg")};
 constexpr u32 kGnuWordCount = sizeof(kGnuWords) / sizeof(kGnuWords[0]);
 
 u32 gnu_words_written(Sema* s) {
@@ -427,13 +427,16 @@ u32 gnu_words_written(Sema* s) {
     s->gnu_words = s->p->look_gnu_words;
     const u32 count = s->p->toks.count;
     for (u32 tok = s->p->looked_tokens; tok < count; ++tok) {
-        if (kw_at(s, tok) != Kw::attribute) continue;
+        const Kw kw = kw_at(s, tok);
+        if (kw != Kw::attribute && kw != Kw::declspec) continue;
+        // (GNU's words are inside a second pair of parentheses, a __declspec's inside one.)
+        const u32 inside = kw == Kw::attribute ? 2 : 1;
         u32 depth = 0;
         for (u32 i = tok + 1; i < count; ++i) {
             const PpToken& t = tok_at(s, i);
             if (t.kind == Tok::LParen) ++depth;
             else if (depth == 0 || (t.kind == Tok::RParen && --depth == 0)) break;
-            else if (depth == 2 && t.kind == Tok::Identifier) {
+            else if (depth == inside && t.kind == Tok::Identifier) {
                 Str name = ident_text(s, t.ident);
                 for (u32 k = 0; k < kGnuWordCount; ++k) {
                     if (attribute_spells(name, kGnuWords[k])) s->gnu_words |= 1u << k;
@@ -1424,7 +1427,8 @@ Named read_name(Reader* r, bool* single_param) {
         }
         if (c.kind != TypeKind::Record && c.kind != TypeKind::Enum) {
             r->pos = after;
-            return named_none(s, invalid ? Why::Substitution : Why::Decltype, first);
+            const bool memberless = operand != 0 && !is_unresolved(s, operand);  // "void::value"
+            return named_none(s, invalid || memberless ? Why::Substitution : Why::Decltype, first);
         }
         // (Or of the enumeration: "decltype(f())::Value".)
         cur = named_type(s, c.kind == TypeKind::Record ? type_record(s, c.a, c.d) : bare, first);
@@ -1733,6 +1737,10 @@ static QualType apply_type_transform(Sema* s, Str name, QualType operand) {
             case Builtin::Char: case Builtin::SChar: case Builtin::UChar: result = to_unsigned ? Builtin::UChar : Builtin::SChar; break;
             case Builtin::Short: case Builtin::UShort: result = to_unsigned ? Builtin::UShort : Builtin::Short; break;
             case Builtin::Int: case Builtin::UInt: result = to_unsigned ? Builtin::UInt : Builtin::Int; break;
+            // (The character types: the integer of the same size, wchar_t's 16 bits as on Windows.)
+            case Builtin::Char8: result = to_unsigned ? Builtin::UChar : Builtin::SChar; break;
+            case Builtin::WChar: case Builtin::Char16: result = to_unsigned ? Builtin::UShort : Builtin::Short; break;
+            case Builtin::Char32: result = to_unsigned ? Builtin::UInt : Builtin::Int; break;
             case Builtin::Long: case Builtin::ULong: result = to_unsigned ? Builtin::ULong : Builtin::Long; break;
             case Builtin::LongLong: case Builtin::ULongLong: result = to_unsigned ? Builtin::ULongLong : Builtin::LongLong; break;
             case Builtin::Int128: case Builtin::UInt128: result = to_unsigned ? Builtin::UInt128 : Builtin::Int128; break;
@@ -1763,6 +1771,7 @@ QualType read_specifiers(Reader* r) {
     bool is_unsigned = false;
     bool saw_int = false;
     u32 bit_int_width = 0;  // _BitInt(N): N, once read; 0 if the type is not one
+    u32 bit_int_tok = 0;    // its keyword
     bool saw_bit_int = false;
     bool complex = false;  // "_Complex double"
     Builtin base = Builtin::None;
@@ -1815,6 +1824,7 @@ QualType read_specifiers(Reader* r) {
                     Why why = Why::None;
                     if (!eval_number_node(s, *width_node, r->env, &v, &why)) return type_unresolved(s, why == Why::None ? Why::Constant : why, t);
                     saw_bit_int = true;
+                    bit_int_tok = t;
                     bit_int_width = v.bits > 0xFFFFFFFFull ? 0xFFFFFFFFu : static_cast<u32>(v.bits);
                     continue;
                 }
@@ -2032,6 +2042,7 @@ QualType read_specifiers(Reader* r) {
                                 const Type& ct = type_of(s, operand);
                                 if (ct.kind == TypeKind::LValueRef || ct.kind == TypeKind::RValueRef) operand = ct.a;
                             }
+                            if (operand != 0 && !invalid && !is_unresolved(s, operand) && str_eq(ident_text(s, tok_at(s, t).ident), str_lit("typeof_unqual"))) operand = without_quals(s, canonical(s, operand), kQualMask | kQualAtomic);
                             r->pos = *operand_end;
                             named = operand != 0 && !invalid ? operand : type_unresolved(s, invalid ? Why::Substitution : Why::Decltype, t);
                             continue;
@@ -2052,6 +2063,9 @@ QualType read_specifiers(Reader* r) {
                         } else {
                             operand = read_type_id(s, t + 2, r->pos - 1, r->env);
                         }
+                        // ("typeof_unqual": without its "const", "volatile" and "_Atomic".)
+                        if (k == Kw::typeof_ && operand != 0 && !invalid && !is_unresolved(s, operand) && str_eq(ident_text(s, tok_at(s, t).ident), str_lit("typeof_unqual")))
+                            operand = without_quals(s, canonical(s, operand), kQualMask | kQualAtomic);
                         named = operand != 0 && !invalid ? operand : type_unresolved(s, invalid ? Why::Substitution : Why::Decltype, t);
                         // ("_Atomic(T)": T, atomic.)
                         if (k == Kw::atomic_) quals |= kQualAtomic;
@@ -2097,6 +2111,8 @@ QualType read_specifiers(Reader* r) {
 done:
     QualType result = 0;
     if (saw_bit_int) {
+        // (A signed one has a bit for the sign and one more at least.)
+        if (s->p->lang_c && bit_int_width < (is_unsigned ? 1u : 2u)) sema_report(s, bit_int_tok, DiagSeverity::Error, DiagCode::BitIntWidth);
         result = type_bit_int(s, bit_int_width, !is_unsigned);
     } else if (named != 0) {
         result = named;
@@ -2936,6 +2952,20 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 }
                 continue;
             }
+            // ("int x[1.5];", "char s["s"];": no whole number.)
+            // ("int x[2+1.5];": nor is a sum, a difference, a product or a quotient of numbers of which one is none.)
+            bool arithmetic = !s->p->lang_c && one.close > one.open + 2;
+            bool fraction = false;
+            for (u32 t = one.open + 1; t + 1 < one.close && arithmetic; ++t) {
+                const bool number = tok_at(s, t).kind == Tok::Number;
+                fraction = fraction || (number && not_a_whole_number_literal(s, t));
+                arithmetic = number || tok_is(s, t, Tok::Plus) || tok_is(s, t, Tok::Minus) || tok_is(s, t, Tok::Star) || tok_is(s, t, Tok::Slash) || tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::RParen);
+            }
+            if ((arithmetic && fraction) || (!s->p->lang_c && one.close == one.open + 3 && not_a_whole_number_literal(s, one.open + 1))) {
+                sema_report(s, one.open + 1, DiagSeverity::Error, DiagCode::ArraySizeNotInteger);
+                base = type_unresolved(s, Why::Substitution, one.open);
+                continue;
+            }
             Value v = {};
             Why why = Why::None;
             // (A bound is a number, so the addresses of a block's own arrays may be met on the way, "int b[end(a) - a];".)
@@ -3101,7 +3131,13 @@ bool read_qualifier(Sema* s, u32 first, u32 end, Env env, QualType* type, bool* 
         QualType named = read_type_name_at(s, &at, end, env);
         Type c = named != 0 && at == end && !is_unresolved(s, named) ? canonical_type(s, named) : Type{};
         if (c.kind != TypeKind::Record && c.kind != TypeKind::Enum) {
-            *why = Why::Decltype;
+            // "decltype(x)::type::m" where x's type is known and has no members is a substitution failure.
+            bool invalid = false;
+            QualType operand = decltype_type(s, r.pos, env, &invalid);
+            Type o = operand != 0 && !is_unresolved(s, operand) ? canonical_type(s, operand) : Type{};
+            if (o.kind == TypeKind::LValueRef || o.kind == TypeKind::RValueRef) o = canonical_type(s, o.a);
+            bool memberless = operand != 0 && !is_unresolved(s, operand) && o.kind != TypeKind::Record && o.kind != TypeKind::Enum && o.kind != TypeKind::Closure;
+            *why = invalid || memberless ? Why::Substitution : Why::Decltype;
             return false;
         }
         *type = c.kind == TypeKind::Record ? type_record(s, c.a, c.d) : canonical(s, named) & ~kQualMask;
@@ -3119,7 +3155,8 @@ bool read_qualifier(Sema* s, u32 first, u32 end, Env env, QualType* type, bool* 
         }
         // (Or a lambda's closure, "decltype(f)::operator()".)
         if (c.kind != TypeKind::Record && c.kind != TypeKind::Enum && c.kind != TypeKind::Closure) {
-            *why = invalid ? Why::Substitution : Why::Decltype;
+            // A type that is known and has no members, "void::value", is a substitution failure.
+            *why = invalid || (operand != 0 && !is_unresolved(s, operand)) ? Why::Substitution : Why::Decltype;
             return false;
         }
         *type = c.kind == TypeKind::Record ? type_record(s, c.a, c.d) : bare;

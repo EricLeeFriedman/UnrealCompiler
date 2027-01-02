@@ -138,30 +138,29 @@ L4:
   %t73 = mul nsw i32 2, 9
   store i32 %t73, ptr %t72, align 4
   %t74 = getelementptr inbounds i8, ptr %v42, i64 28
-  %t75 = trunc i32 3 to i8
-  %t76 = load i8, ptr %t74, align 1
-  %t77 = and i8 %t76, -16
-  %t78 = and i8 %t75, 15
-  %t79 = shl i8 %t78, 0
-  %t80 = or i8 %t77, %t79
-  store i8 %t80, ptr %t74, align 1
-  %t81 = load i32, ptr %v37, align 4
-  %t82 = mul nsw i32 %t81, 31
-  %t83 = getelementptr inbounds i8, ptr %v42, i64 12
-  %t84 = getelementptr inbounds i8, ptr %t83, i64 4
-  %t85 = load i32, ptr %t84, align 4
-  %t86 = add nsw i32 %t82, %t85
-  %t87 = getelementptr inbounds i8, ptr %v42, i64 24
-  %t88 = load i32, ptr %t87, align 4
-  %t89 = add nsw i32 %t86, %t88
-  %t90 = getelementptr inbounds i8, ptr %v42, i64 28
-  %t91 = load i8, ptr %t90, align 1
-  %t92 = trunc i8 %t91 to i4
-  %t93 = zext i4 %t92 to i32
-  %t94 = add nsw i32 %t89, %t93
-  store i32 %t94, ptr %v37, align 4
-  %t95 = load i32, ptr %v37, align 4
-  ret i32 %t95
+  %t75 = load i32, ptr %t74, align 1
+  %t76 = and i32 %t75, -16
+  %t77 = and i32 3, 15
+  %t78 = shl i32 %t77, 0
+  %t79 = or i32 %t76, %t78
+  store i32 %t79, ptr %t74, align 1
+  %t80 = load i32, ptr %v37, align 4
+  %t81 = mul nsw i32 %t80, 31
+  %t82 = getelementptr inbounds i8, ptr %v42, i64 12
+  %t83 = getelementptr inbounds i8, ptr %t82, i64 4
+  %t84 = load i32, ptr %t83, align 4
+  %t85 = add nsw i32 %t81, %t84
+  %t86 = getelementptr inbounds i8, ptr %v42, i64 24
+  %t87 = load i32, ptr %t86, align 4
+  %t88 = add nsw i32 %t85, %t87
+  %t89 = getelementptr inbounds i8, ptr %v42, i64 28
+  %t90 = load i8, ptr %t89, align 1
+  %t91 = trunc i8 %t90 to i4
+  %t92 = zext i4 %t91 to i32
+  %t93 = add nsw i32 %t88, %t92
+  store i32 %t93, ptr %v37, align 4
+  %t94 = load i32, ptr %v37, align 4
+  ret i32 %t94
 }
 
 define internal i32 @"sum"(ptr %a0) {

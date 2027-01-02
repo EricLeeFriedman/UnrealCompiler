@@ -25,7 +25,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        library: [doctest, fmt, magic_enum]
+        library: [catch2, doctest, entt, fmt, glm, json, magic_enum]
     runs-on: windows-latest
     timeout-minutes: 90
     env:
@@ -59,3 +59,43 @@ jobs:
       - name: The library's tests
         shell: pwsh
         run: python tools/conformance/library_tests.py --only ${{ matrix.library }} --jcc build\bin\jcc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe"
+
+  more:
+    name: ${{ matrix.library }}
+    strategy:
+      fail-fast: false
+      matrix:
+        library: [asio-1of3, asio-2of3, asio-3of3, cereal, range-v3-1of4, range-v3-2of4, range-v3-3of4, range-v3-4of4, taskflow-1of2, taskflow-2of2, spdlog, immer-1of3, immer-2of3, immer-3of3, sol2]
+    runs-on: windows-latest
+    timeout-minutes: 180
+    env:
+      LLVM_VERSION: "20.1.8"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: MSVC environment
+        shell: pwsh
+        run: |
+          $vs = & "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe" -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object { if ($_ -match '^([^=]+)=(.*)$') { "$($matches[1])=$($matches[2])" >> $env:GITHUB_ENV } }
+      # (Only read: what ran in this job must not be what the release's job finds.)
+      - uses: actions/cache/restore@v4
+        id: llvm
+        with:
+          path: JCC/llvm
+          key: llvm-${{ env.LLVM_VERSION }}-win64
+      - name: Fetch LLVM ${{ env.LLVM_VERSION }}
+        if: steps.llvm.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $base = "https://github.com/llvm/llvm-project/releases/download/llvmorg-$($env:LLVM_VERSION)"
+          Invoke-WebRequest "$base/LLVM-$($env:LLVM_VERSION)-win64.exe" -OutFile llvm-setup.exe
+          7z x llvm-setup.exe -ollvm -y | Out-Null
+          Invoke-WebRequest "https://raw.githubusercontent.com/llvm/llvm-project/llvmorg-$($env:LLVM_VERSION)/llvm/LICENSE.TXT" -OutFile llvm/LICENSE.TXT
+      - name: Build jcc.exe
+        shell: pwsh
+        run: python build.py --compiler "$PWD\llvm\bin\clang-cl.exe" --config release --out build
+      - name: The library's tests
+        shell: pwsh
+        run: python tools/conformance/library_tests_more.py --level /O2 --only ${{ matrix.library }} --jcc build\bin\jcc-shim.exe --clang-cl "$PWD\llvm\bin\clang-cl.exe"

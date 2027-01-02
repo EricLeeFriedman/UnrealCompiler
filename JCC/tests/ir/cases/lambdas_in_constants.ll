@@ -102,7 +102,7 @@ L0:
   ret void
 }
 
-@"?d@n22@@3U?$C@V<lambda_1>@d@?A0x74C3D617@n22@@@1@A" = dso_local global [2 x i8] zeroinitializer, align 1
+@"?d@n22@@3U?$C@V<lambda_1>@d@?A0x74C3D617@n22@@@1@A" = internal global [2 x i8] zeroinitializer, align 1
 
 define internal i32 @"lambda.3"(ptr %closure, i32 %a0) {
 L0:
@@ -142,7 +142,7 @@ L0:
   ret void
 }
 
-@"?d@n23@@3U?$C@V<lambda_1>@d@?A0x74C3D617@n23@@@1@A" = dso_local global [4 x i8] zeroinitializer, align 4
+@"?d@n23@@3U?$C@V<lambda_1>@d@?A0x74C3D617@n23@@@1@A" = internal global [4 x i8] zeroinitializer, align 4
 
 define internal i32 @"lambda.5"(ptr %closure, i32 %a0) {
 L0:
@@ -180,7 +180,7 @@ L0:
   ret void
 }
 
-@"?d@n24@@3U?$C@V<lambda_1>@d@?A0x74C3D617@n24@@@1@A" = dso_local global [4 x i8] zeroinitializer, align 4
+@"?d@n24@@3U?$C@V<lambda_1>@d@?A0x74C3D617@n24@@@1@A" = internal global [4 x i8] zeroinitializer, align 4
 
 define internal i32 @"lambda.7"(ptr %closure, i32 %a0) {
 L0:
@@ -219,7 +219,7 @@ L0:
   ret void
 }
 
-@"?d@n25@@3U?$C@V<lambda_1>@c@?A0x74C3D617@n25@@V<lambda_2>@2?A0x74C3D617@3@@1@A" = dso_local global [2 x i8] zeroinitializer, align 1
+@"?d@n25@@3U?$C@V<lambda_1>@c@?A0x74C3D617@n25@@V<lambda_2>@2?A0x74C3D617@3@@1@A" = internal global [2 x i8] zeroinitializer, align 1
 
 define internal void @"global.init.11"() {
 L0:
@@ -841,7 +841,7 @@ L4:
   ret i32 %t72
 }
 
-define linkonce_odr dso_local ptr @"??0?$C@V<lambda_1>@c@?A0x74C3D617@n22@@@n22@@QEAA@V<lambda_1>@c@?A0x74C3D617@1@D@Z"(ptr %this, i8 %a0, i8 %a1) comdat {
+define internal ptr @"??0?$C@V<lambda_1>@c@?A0x74C3D617@n22@@@n22@@QEAA@V<lambda_1>@c@?A0x74C3D617@1@D@Z"(ptr %this, i8 %a0, i8 %a1) {
 L0:
   %this.addr = alloca ptr, align 8
   %v286 = alloca [1 x i8], align 1
@@ -859,9 +859,7 @@ L0:
   ret ptr %t4
 }
 
-$"??0?$C@V<lambda_1>@c@?A0x74C3D617@n22@@@n22@@QEAA@V<lambda_1>@c@?A0x74C3D617@1@D@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$C@V<lambda_1>@d@?A0x74C3D617@n22@@@n22@@QEAA@V<lambda_1>@d@?A0x74C3D617@1@D@Z"(ptr %this, i8 %a0, i8 %a1) comdat {
+define internal ptr @"??0?$C@V<lambda_1>@d@?A0x74C3D617@n22@@@n22@@QEAA@V<lambda_1>@d@?A0x74C3D617@1@D@Z"(ptr %this, i8 %a0, i8 %a1) {
 L0:
   %this.addr = alloca ptr, align 8
   %v286 = alloca [1 x i8], align 1
@@ -879,9 +877,7 @@ L0:
   ret ptr %t4
 }
 
-$"??0?$C@V<lambda_1>@d@?A0x74C3D617@n22@@@n22@@QEAA@V<lambda_1>@d@?A0x74C3D617@1@D@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$U@V<lambda_1>@u@?A0x74C3D617@n27@@@n27@@QEAA@V<lambda_1>@u@?A0x74C3D617@1@@Z"(ptr %this, i8 %a0) comdat {
+define internal ptr @"??0?$U@V<lambda_1>@u@?A0x74C3D617@n27@@@n27@@QEAA@V<lambda_1>@u@?A0x74C3D617@1@@Z"(ptr %this, i8 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v372 = alloca [1 x i8], align 1
@@ -893,8 +889,6 @@ L0:
   %t2 = load ptr, ptr %this.addr, align 8
   ret ptr %t2
 }
-
-$"??0?$U@V<lambda_1>@u@?A0x74C3D617@n27@@@n27@@QEAA@V<lambda_1>@u@?A0x74C3D617@1@@Z" = comdat any
 
 define internal i32 @"lambda.19"(ptr %closure, i32 %a0) {
 L0:
@@ -960,7 +954,7 @@ L0:
 
 $"??$g@J@n13@@YAHJ@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??R?$C@V<lambda_1>@c@?A0x74C3D617@n25@@V<lambda_2>@2?A0x74C3D617@3@@n25@@QEBAHH@Z"(ptr %this, i32 %a0) comdat {
+define internal i32 @"??R?$C@V<lambda_1>@c@?A0x74C3D617@n25@@V<lambda_2>@2?A0x74C3D617@3@@n25@@QEBAHH@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v338 = alloca i32, align 4
@@ -974,8 +968,6 @@ L0:
   %t5 = call i32 @"lambda.8"(ptr %t1, i32 %t4)
   ret i32 %t5
 }
-
-$"??R?$C@V<lambda_1>@c@?A0x74C3D617@n25@@V<lambda_2>@2?A0x74C3D617@3@@n25@@QEBAHH@Z" = comdat any
 
 define internal void @"global.init.ordered"() {
 L0:

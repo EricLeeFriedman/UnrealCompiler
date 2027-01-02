@@ -113,7 +113,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$number_first@V<lambda_1>@?1??passed_on@@YAXH@Z@@@YAXV<lambda_1>@?1??passed_on@@YAXH@Z@@Z"(i32 %a0) comdat {
+define internal void @"??$number_first@V<lambda_1>@?1??passed_on@@YAXH@Z@@@YAXV<lambda_1>@?1??passed_on@@YAXH@Z@@Z"(i32 %a0) {
 L0:
   %m0 = alloca [16 x i8], align 8
   %v23 = alloca [4 x i8], align 4
@@ -123,8 +123,6 @@ L0:
   call void @"lambda.6"(ptr %v23, ptr %m0)
   ret void
 }
-
-$"??$number_first@V<lambda_1>@?1??passed_on@@YAXH@Z@@@YAXV<lambda_1>@?1??passed_on@@YAXH@Z@@Z" = comdat any
 
 define internal void @"lambda.8"(ptr %closure, ptr %a0) {
 L0:
@@ -180,7 +178,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$class_first@V<lambda_1>@?1??passed_on_again@@YAXH@Z@@@YAXV<lambda_1>@?1??passed_on_again@@YAXH@Z@@Z"(i32 %a0) comdat {
+define internal void @"??$class_first@V<lambda_1>@?1??passed_on_again@@YAXH@Z@@@YAXV<lambda_1>@?1??passed_on_again@@YAXH@Z@@Z"(i32 %a0) {
 L0:
   %m0 = alloca [16 x i8], align 8
   %v27 = alloca [4 x i8], align 4
@@ -191,8 +189,6 @@ L0:
   call void @"lambda.12"(ptr %v27, i16 0)
   ret void
 }
-
-$"??$class_first@V<lambda_1>@?1??passed_on_again@@YAXH@Z@@@YAXV<lambda_1>@?1??passed_on_again@@YAXH@Z@@Z" = comdat any
 
 define internal void @"lambda.16"(ptr %closure, ptr %a0) {
 L0:
@@ -262,7 +258,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$number_first@V<lambda_1>@?1??called@@YAXH@Z@@@YAXV<lambda_1>@?1??called@@YAXH@Z@@Z"(i32 %a0) comdat {
+define internal void @"??$number_first@V<lambda_1>@?1??called@@YAXH@Z@@@YAXV<lambda_1>@?1??called@@YAXH@Z@@Z"(i32 %a0) {
 L0:
   %m0 = alloca [16 x i8], align 8
   %v23 = alloca [4 x i8], align 4
@@ -272,8 +268,6 @@ L0:
   call void @"lambda.17"(ptr %v23, ptr %m0)
   ret void
 }
-
-$"??$number_first@V<lambda_1>@?1??called@@YAXH@Z@@@YAXV<lambda_1>@?1??called@@YAXH@Z@@Z" = comdat any
 
 define internal void @"lambda.20"(ptr %closure, i32 %a0) {
 L0:
@@ -311,7 +305,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$number_first@V<lambda_1>@?1??named@@YAXH@Z@@@YAXV<lambda_1>@?1??named@@YAXH@Z@@Z"(i32 %a0) comdat {
+define internal void @"??$number_first@V<lambda_1>@?1??named@@YAXH@Z@@@YAXV<lambda_1>@?1??named@@YAXH@Z@@Z"(i32 %a0) {
 L0:
   %m0 = alloca [16 x i8], align 8
   %v23 = alloca [4 x i8], align 4
@@ -321,8 +315,6 @@ L0:
   call void @"lambda.22"(ptr %v23, ptr %m0)
   ret void
 }
-
-$"??$number_first@V<lambda_1>@?1??named@@YAXH@Z@@@YAXV<lambda_1>@?1??named@@YAXH@Z@@Z" = comdat any
 
 define internal void @"lambda.24"(ptr %closure, ptr %a0) {
 L0:
@@ -339,7 +331,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$with_one@HV<lambda_2_9afcc224ca4997ef>@?1??passed_on@@YAXH@Z@@@YAXV<lambda_2_9afcc224ca4997ef>@?1??passed_on@@YAXH@Z@@Z"(i32 %a0) comdat {
+define internal void @"??$with_one@HV<lambda_2_9afcc224ca4997ef>@?1??passed_on@@YAXH@Z@@@YAXV<lambda_2_9afcc224ca4997ef>@?1??passed_on@@YAXH@Z@@Z"(i32 %a0) {
 L0:
   %v18 = alloca [4 x i8], align 4
   %v21 = alloca i32, align 4
@@ -348,8 +340,6 @@ L0:
   call void @"lambda.24"(ptr %v18, ptr %v21)
   ret void
 }
-
-$"??$with_one@HV<lambda_2_9afcc224ca4997ef>@?1??passed_on@@YAXH@Z@@@YAXV<lambda_2_9afcc224ca4997ef>@?1??passed_on@@YAXH@Z@@Z" = comdat any
 
 define internal void @"lambda.25"(ptr %closure, ptr %a0) {
 L0:
@@ -366,7 +356,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$with_one@UV@@V<lambda_2_be14af7e6ee972e3>@?1??passed_on@@YAXH@Z@@@YAXV<lambda_2_be14af7e6ee972e3>@?1??passed_on@@YAXH@Z@@Z"(i32 %a0) comdat {
+define internal void @"??$with_one@UV@@V<lambda_2_be14af7e6ee972e3>@?1??passed_on@@YAXH@Z@@@YAXV<lambda_2_be14af7e6ee972e3>@?1??passed_on@@YAXH@Z@@Z"(i32 %a0) {
 L0:
   %v18 = alloca [4 x i8], align 4
   %v21 = alloca [16 x i8], align 8
@@ -375,8 +365,6 @@ L0:
   call void @"lambda.25"(ptr %v18, ptr %v21)
   ret void
 }
-
-$"??$with_one@UV@@V<lambda_2_be14af7e6ee972e3>@?1??passed_on@@YAXH@Z@@@YAXV<lambda_2_be14af7e6ee972e3>@?1??passed_on@@YAXH@Z@@Z" = comdat any
 
 define internal void @"lambda.26"(ptr %closure, ptr %a0) {
 L0:
@@ -393,7 +381,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$with_one@UV@@V<lambda_2_be14af7e6ee972e3>@?1??passed_on_again@@YAXH@Z@@@YAXV<lambda_2_be14af7e6ee972e3>@?1??passed_on_again@@YAXH@Z@@Z"(i32 %a0) comdat {
+define internal void @"??$with_one@UV@@V<lambda_2_be14af7e6ee972e3>@?1??passed_on_again@@YAXH@Z@@@YAXV<lambda_2_be14af7e6ee972e3>@?1??passed_on_again@@YAXH@Z@@Z"(i32 %a0) {
 L0:
   %v18 = alloca [4 x i8], align 4
   %v21 = alloca [16 x i8], align 8
@@ -402,8 +390,6 @@ L0:
   call void @"lambda.26"(ptr %v18, ptr %v21)
   ret void
 }
-
-$"??$with_one@UV@@V<lambda_2_be14af7e6ee972e3>@?1??passed_on_again@@YAXH@Z@@@YAXV<lambda_2_be14af7e6ee972e3>@?1??passed_on_again@@YAXH@Z@@Z" = comdat any
 
 define internal void @"lambda.27"(ptr %closure, ptr %a0) {
 L0:
@@ -420,7 +406,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$with_one@HV<lambda_2_9afcc224ca4997ef>@?1??passed_on_again@@YAXH@Z@@@YAXV<lambda_2_9afcc224ca4997ef>@?1??passed_on_again@@YAXH@Z@@Z"(i32 %a0) comdat {
+define internal void @"??$with_one@HV<lambda_2_9afcc224ca4997ef>@?1??passed_on_again@@YAXH@Z@@@YAXV<lambda_2_9afcc224ca4997ef>@?1??passed_on_again@@YAXH@Z@@Z"(i32 %a0) {
 L0:
   %v18 = alloca [4 x i8], align 4
   %v21 = alloca i32, align 4
@@ -429,8 +415,6 @@ L0:
   call void @"lambda.27"(ptr %v18, ptr %v21)
   ret void
 }
-
-$"??$with_one@HV<lambda_2_9afcc224ca4997ef>@?1??passed_on_again@@YAXH@Z@@@YAXV<lambda_2_9afcc224ca4997ef>@?1??passed_on_again@@YAXH@Z@@Z" = comdat any
 
 define internal void @"lambda.28"(ptr %closure, ptr %a0) {
 L0:
@@ -447,7 +431,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$with_one@FV<lambda_2_f5090b4c1974a637>@?1??passed_on_again@@YAXH@Z@@@YAXV<lambda_2_f5090b4c1974a637>@?1??passed_on_again@@YAXH@Z@@Z"(i32 %a0) comdat {
+define internal void @"??$with_one@FV<lambda_2_f5090b4c1974a637>@?1??passed_on_again@@YAXH@Z@@@YAXV<lambda_2_f5090b4c1974a637>@?1??passed_on_again@@YAXH@Z@@Z"(i32 %a0) {
 L0:
   %v18 = alloca [4 x i8], align 4
   %v21 = alloca i16, align 2
@@ -456,8 +440,6 @@ L0:
   call void @"lambda.28"(ptr %v18, ptr %v21)
   ret void
 }
-
-$"??$with_one@FV<lambda_2_f5090b4c1974a637>@?1??passed_on_again@@YAXH@Z@@@YAXV<lambda_2_f5090b4c1974a637>@?1??passed_on_again@@YAXH@Z@@Z" = comdat any
 
 define internal void @"lambda.29"(ptr %closure, ptr %a0) {
 L0:
@@ -476,7 +458,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$with_one@HV<lambda_2_9afcc224ca4997ef>@?1??named@@YAXH@Z@@@YAXV<lambda_2_9afcc224ca4997ef>@?1??named@@YAXH@Z@@Z"(i32 %a0) comdat {
+define internal void @"??$with_one@HV<lambda_2_9afcc224ca4997ef>@?1??named@@YAXH@Z@@@YAXV<lambda_2_9afcc224ca4997ef>@?1??named@@YAXH@Z@@Z"(i32 %a0) {
 L0:
   %v18 = alloca [4 x i8], align 4
   %v21 = alloca i32, align 4
@@ -485,8 +467,6 @@ L0:
   call void @"lambda.29"(ptr %v18, ptr %v21)
   ret void
 }
-
-$"??$with_one@HV<lambda_2_9afcc224ca4997ef>@?1??named@@YAXH@Z@@@YAXV<lambda_2_9afcc224ca4997ef>@?1??named@@YAXH@Z@@Z" = comdat any
 
 define internal void @"lambda.30"(ptr %closure, ptr %a0) {
 L0:
@@ -505,7 +485,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$with_one@UV@@V<lambda_2_be14af7e6ee972e3>@?1??named@@YAXH@Z@@@YAXV<lambda_2_be14af7e6ee972e3>@?1??named@@YAXH@Z@@Z"(i32 %a0) comdat {
+define internal void @"??$with_one@UV@@V<lambda_2_be14af7e6ee972e3>@?1??named@@YAXH@Z@@@YAXV<lambda_2_be14af7e6ee972e3>@?1??named@@YAXH@Z@@Z"(i32 %a0) {
 L0:
   %v18 = alloca [4 x i8], align 4
   %v21 = alloca [16 x i8], align 8
@@ -514,8 +494,6 @@ L0:
   call void @"lambda.30"(ptr %v18, ptr %v21)
   ret void
 }
-
-$"??$with_one@UV@@V<lambda_2_be14af7e6ee972e3>@?1??named@@YAXH@Z@@@YAXV<lambda_2_be14af7e6ee972e3>@?1??named@@YAXH@Z@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

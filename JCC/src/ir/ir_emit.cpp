@@ -135,6 +135,8 @@ struct Val {
     bool is_lvalue;
     u8 bit_width;   // an lvalue that is a bit-field: how many bits it is, and `text` is the address
     u8 bit_shift;   // of the byte its lowest bit is in, where it is this many bits up
+    u8 unit;        // the bytes that are written for it, which begin this many before that byte: those of its declared type, which hold nothing but
+    u8 unit_before; // bit-fields. 0: as few as hold it
     bool rvalue;    // an object in memory that the expression gives as an rvalue: what its "&&" conversion functions convert
     bool made_for;  // an object just made, listed with no temporaries: a parameter of its class is that object, no copy
     bool prvalue;   // an object the expression has just made, listed with the temporaries (told only where a conversion may take it)
@@ -153,6 +155,8 @@ struct Used {
     bool unwanted;    // noted only by a definition that was taken back: neither defined nor declared unless used again
     u8 throws;        // 1: declared not to throw, 2: it may, 0: not asked yet
     bool listed;      // a special member that is among Module::specials
+    u32 by;           // the function that was being generated when this was first used, its place in Module::used + 1; 0: none
+    u32 at;           //   and the token of what used it there: told where what is wrong in it shows only now
 };
 UC_ASSERT_PLAIN_DATA(Used);
 
@@ -234,6 +238,7 @@ struct DebugFn {
     QualType closure;    // a lambda's: its class,
     QualType fn_type;    //   what it is called as,
     QualType this_class; //   and the class of the "this" it captures, or 0
+    QualType given_to;   // what a class is given without being written, and the destructors that "delete" calls: the class
 };
 UC_ASSERT_PLAIN_DATA(DebugFn);
 
@@ -335,6 +340,7 @@ struct Module {
     HashMap<u64, u32> debug_block_of;  // a function's DebugFn + 1 and a statement (<< 32 |) to its DebugBlock + 1
     Array<DebugStatic> debug_statics;  // their static ones, each found by its name where the module defines it
     Array<Used> used;
+    u32 emitting;  // the function being generated: its place in `used` + 1; 0 for none
     HashMap<u64, u32> used_index;  // a name's hash to its place in `used`, + 1
     HashMap<u64, u32> string_of_node;  // a string literal's node to its place in `strings`, + 1: one object for it
     HashMap<u64, u32> under_aligned;  // an address known to be aligned less than its type is (address_key): that alignment
@@ -419,6 +425,11 @@ struct Module {
     u32 making_variable;           // the variable emit_variable is making, or 0
     u32 instantiating;             // the explicit instantiation whose variables are being made, or 0
     u32 only_if_computed;  // a static member being made though unused: not where its value is a constant
+    // The names of the class templates' static members whose initializers are calls, and of the functions of templates
+    // whose bodies name one of these: an inline function nothing calls that names one still instantiates it.
+    HashMap<u32, u32> reaching_names;
+    Array<IrNamedMember> roots;  // those inline functions
+    IrNamedMembers* named;       // IrOptions::named
     Array<u32> anonymous_unions;   // the unnamed unions of namespaces and static ones of blocks this module has defined, each with its function's instance
     Array<u32> failed_globals;     // the variables of namespaces whose value is computed when the program
                                    //   starts and could not be: what names them is not generated
@@ -1057,15 +1068,35 @@ u64 constant_bits(Value value, Scalar sc) {
     return sc.bits >= 64 || sc.kind == kPointer ? bits : bits & ((1ull << sc.bits) - 1);
 }
 
-// Whether a constant is below zero: for a 128-bit integer, whose upper half is then all ones
-// (the evaluator's numbers are 64 bits at most).
+// Whether a constant is below zero: for a 128-bit integer whose low half says it all, whose upper half is then all ones.
 bool constant_negative(Value value) {
     if (value.is_unsigned) return false;
+    if (value.width == 128) return (value.high >> 63) != 0;
     return value.width == 32 ? (value.bits & 0x80000000ull) != 0 : (value.bits >> 63) != 0;
 }
 
-// The text of an integer constant of the type `sc`: a 128-bit one below zero is written so.
-Str wide_text(Arena* scratch, u64 bits, Scalar sc, bool negative) {
+// The text of an integer constant of the type `sc`: a 128-bit one below zero is written so, and one that needs both halves
+// in all its digits.
+Str wide_text(Arena* scratch, u64 bits, Scalar sc, Value value) {
+    const bool negative = constant_negative(value);
+    if (sc.kind == kInt && sc.bits == 128 && value.width == 128) {
+        u64 low = negative ? 0 - value.bits : value.bits;
+        u64 high = negative ? ~value.high + (value.bits == 0 ? 1 : 0) : value.high;
+        u32 parts[4] = {static_cast<u32>(high >> 32), static_cast<u32>(high), static_cast<u32>(low >> 32), static_cast<u32>(low)};
+        char* digits = static_cast<char*>(arena_push(scratch, 48, 1));
+        u32 at = 48;
+        do {
+            u64 rest = 0;
+            for (u32 i = 0; i < 4; ++i) {
+                const u64 one = (rest << 32) | parts[i];
+                parts[i] = static_cast<u32>(one / 10);
+                rest = one % 10;
+            }
+            digits[--at] = static_cast<char>('0' + rest);
+        } while ((parts[0] | parts[1] | parts[2] | parts[3]) != 0);
+        if (negative) digits[--at] = '-';
+        return Str{digits + at, 48 - at};
+    }
     char* text = static_cast<char*>(arena_push(scratch, 24, 1));
     int n = sc.kind == kInt && sc.bits == 128 && negative ? std::snprintf(text, 24, "%lld", static_cast<long long>(bits))
                                                          : std::snprintf(text, 24, "%llu", static_cast<unsigned long long>(bits));
@@ -2425,6 +2456,26 @@ void store(Emit* e, Val v, Str address) {
     putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", mem_type(v.scalar), S(text), S(address), address_align(e, address, scalar_align(v.scalar)));
 }
 
+// How many bytes the type is that a member is declared with, or 0.
+static u32 declared_bytes(Sema* s, u32 field, u32 inst) {
+    u64 size = 0;
+    u32 align = 0;
+    Why why = Why::None;
+    const QualType type = decl_type(s, field, inst);
+    return type != 0 && !is_unresolved(s, type) && sema_size_align(s, type, &size, &align, &why) && size <= 8 ? static_cast<u32>(size) : 0;
+}
+
+// Where the bytes are that a write of a bit-field takes: bits `bits` of an object of class `layout`, declared with a type of `size` bytes. All of
+// them at once, as clang has it: fields written one after another then come together, and who reads the whole finds it in one piece. (Bytes
+// written one by one and read as a word right after are waited for.)
+static void find_unit(Val* to, const RecordLayout* layout, u64 bits, u32 size) {
+    to->unit = 0;
+    // (In a class that is packed they may begin anywhere, and how one came by an alignment it asks for is not known.)
+    if (size < 2 || size > 8 || layout == nullptr || layout->align < size || layout->required_align >= size) return;
+    to->unit = static_cast<u8>(size);
+    to->unit_before = static_cast<u8>(bits / 8 % size);
+}
+
 // Stores the value `v`, already of the object's type, in the object `to` is. In a bit-field:
 // the bytes that hold it are read, its bits replaced, and the bytes written back.
 void store_in(Emit* e, Val v, Val to) {
@@ -2467,6 +2518,15 @@ void store_in(Emit* e, Val v, Val to) {
     ensure_block(e);
     u32 width = to.bit_width;
     u32 held = (to.bit_shift + width + 7u) / 8u * 8u;
+    if (to.unit != 0 && to.unit * 8u > held) {
+        held = to.unit * 8u;
+        to.bit_shift = static_cast<u8>(to.bit_shift + to.unit_before * 8u);
+        if (to.unit_before != 0) {
+            const Str start = temp_name(e);
+            putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 -%u\n", S(start), S(to.text), static_cast<unsigned>(to.unit_before));
+            to.text = start;
+        }
+    }
     u32 have = v.scalar.kind == kBool ? 1u : v.scalar.bits;
     Str value = v.text;
     if (have != held) {
@@ -2506,6 +2566,7 @@ void store_member(Emit* e, Val value, Str address, const RecordLayout* layout, u
         }
         to.bit_width = static_cast<u8>(width);
         to.bit_shift = static_cast<u8>(bits % 8);
+        find_unit(&to, layout, bits, declared_bytes(e->s, field, layout->inst));
     }
     store_in(e, value, to);
 }
@@ -3903,19 +3964,24 @@ Str temp_slot(Emit* e, u32 size, u32 align) {
 // In Emit::slot_aligns: the slot is a byte that is 0 when the function starts.
 inline constexpr u32 kSlotZeroed = 0x80000000u;
 
+// Puts what was written on the scratch arena from `mark` on into the function's text at `at`, before what is there.
+static void insert_written(Emit* e, u64 at, u64 mark) {
+    const u64 len = arena_pos(e->scratch) - mark;
+    const u64 tail = arena_pos(e->out) - at;
+    arena_push(e->out, len, 1);
+    std::memmove(e->out->base + at + len, e->out->base + at, tail);
+    std::memcpy(e->out->base + at, e->scratch->base + mark, len);
+}
+
 // The slots temp_slot gave out, put where the function's slots go (Emit::slots_at).
-void put_temp_slots(Emit* e) {
+static void insert_slots(Emit* e) {
     if (e->why != nullptr || e->slot_count == 0) return;
     u64 mark = arena_pos(e->scratch);
     for (u32 i = 0; i < e->slot_count; ++i) {
         putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i] & ~kSlotZeroed);
         if (e->slot_aligns[i] & kSlotZeroed) putf(e->scratch, "  store i8 0, ptr %%m%u, align 1\n", i);
     }
-    u64 len = arena_pos(e->scratch) - mark;
-    u64 tail = arena_pos(e->out) - e->slots_at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
-    std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
+    insert_written(e, e->slots_at, mark);
 }
 
 // A cleanup or a handler must not be what alone keeps an address from being formed once: LLVM's
@@ -4020,7 +4086,6 @@ static void put_entry_addresses(Emit* e) {
         const ConstantAddress& a = e->m->entry_addresses.data[k];
         putf(e->scratch, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 %s%llu\n", S(made_name(a)), S(made_base(a)), a.down ? "-" : "", static_cast<unsigned long long>(a.offset));
     }
-    const u64 len = arena_pos(e->scratch) - mark;
     // After the last alloca of the first block, found by its lines: eh_end has taken its marks
     // out of them, so an offset kept from before is not where it was.
     const char* text = reinterpret_cast<const char*>(e->out->base);
@@ -4034,10 +4099,7 @@ static void put_entry_addresses(Emit* e) {
         }
         from = end + 1;
     }
-    const u64 tail = arena_pos(e->out) - at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + at + len, e->out->base + at, tail);
-    std::memcpy(e->out->base + at, e->scratch->base + mark, len);
+    insert_written(e, at, mark);
     arena_reset_to(e->scratch, mark);
 }
 
@@ -4819,7 +4881,6 @@ bool on_demand(Sema* s, u32 definition, u32 inst, bool* comdat) {
 u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function);
 static void emit_binding_reference(Module* m, u32 whole, u32 name);
 static Str constant_binding(Emit* e, const BindingOf& b);
-static void insert_slots(Emit* e);
 void emit_variable(Module* m, u32 var);
 Val load(Emit* e, Val lvalue);
 void store(Emit* e, Val v, Str address);
@@ -5997,6 +6058,7 @@ static void copy_members(Emit* e, Str to, Str from, QualType type, const RecordL
             }
             source.bit_width = static_cast<u8>(width);
             source.bit_shift = static_cast<u8>(bits % 8);
+            find_unit(&source, &layout, bits, declared_bytes(s, field, layout.inst));
             Val target = source;
             target.text = a;
             store_in(e, load(e, source), target);
@@ -6021,39 +6083,32 @@ const LambdaInfo* closure_with_objects(const Module* m, Sema* s, QualType type) 
 }
 
 
-// Notes that the variable or parameter of `type` at `address` is alive and is to be destroyed
-// when its block is left.
-void push_clean(Emit* e, Str address, QualType type) {
-    if (e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
+// Lists what is to be done when the block is left, in the fields of Emit's clean_ arrays. (eh_mark is the caller's.) False if there is no room.
+static bool list_clean(Emit* e, Str at, QualType type, Str fn, Str flag, Str held) {
     if (e->clean_count == 128) {
         fail(e, "this many objects with destructors alive at once");
-        return;
+        return false;
     }
-    e->clean_at[e->clean_count] = address;
-    e->clean_made_as[e->clean_count] = ++e->clean_made;
-    e->clean_fn[e->clean_count] = Str{};
-    e->clean_flag[e->clean_count] = Str{};
-    e->clean_held[e->clean_count] = Str{};
-    e->clean_type[e->clean_count++] = type;
-    eh_mark(e);
+    const u32 i = e->clean_count++;
+    e->clean_at[i] = at;
+    e->clean_made_as[i] = ++e->clean_made;
+    e->clean_fn[i] = fn;
+    e->clean_flag[i] = flag;
+    e->clean_held[i] = held;
+    e->clean_type[i] = type;
+    return true;
 }
 
 // Notes that the temporary at `address` (made only where `flag`'s byte says) is alive until its block is left, as a reference
 // that extends it keeps it: destroyed there only if it was made.
 void push_clean_flagged(Emit* e, Str address, QualType type, Str flag, Str held) {
     if (e->why != nullptr || !needs_destruction(e->s, type, 0)) return;
-    if (e->clean_count == 128) {
-        fail(e, "this many objects with destructors alive at once");
-        return;
-    }
-    e->clean_at[e->clean_count] = address;
-    e->clean_made_as[e->clean_count] = ++e->clean_made;
-    e->clean_fn[e->clean_count] = Str{};
-    e->clean_flag[e->clean_count] = flag;
-    e->clean_held[e->clean_count] = held;
-    e->clean_type[e->clean_count++] = type;
-    eh_mark(e);
+    if (list_clean(e, address, type, Str{}, flag, held)) eh_mark(e);
 }
+
+// Notes that the variable or parameter of `type` at `address` is alive and is to be destroyed
+// when its block is left.
+void push_clean(Emit* e, Str address, QualType type) { push_clean_flagged(e, address, type, Str{}, Str{}); }
 
 // (In `clean_held`: the entry is an array's elements, as many as the slot in `clean_flag` says.)
 static const char kCleanElements[] = "*elements";
@@ -6067,17 +6122,7 @@ static void push_clean_elements(Emit* e, Str first, QualType type, Str count) {
 // Notes that the stack kept in the slot `saved` is to be restored when the block is left: what
 // a variable-length array was allocated from. (Listed as an object with no type.)
 void push_stack_restore(Emit* e, Str saved) {
-    if (e->why != nullptr) return;
-    if (e->clean_count == 128) {
-        fail(e, "this many objects with destructors alive at once");
-        return;
-    }
-    e->clean_at[e->clean_count] = saved;
-    e->clean_made_as[e->clean_count] = ++e->clean_made;
-    e->clean_fn[e->clean_count] = Str{};
-    e->clean_flag[e->clean_count] = Str{};
-    e->clean_held[e->clean_count] = Str{};
-    e->clean_type[e->clean_count++] = 0;
+    if (e->why == nullptr) list_clean(e, saved, 0, Str{}, Str{}, Str{});
 }
 
 // Ends the objects of class `type` from `first` on, as many as the slot `count` says, the last one first.
@@ -6116,17 +6161,7 @@ static void end_elements(Emit* e, Str first, QualType type, Str count) {
 // Notes that `fn` (a mangled name) is to be called with the address of the variable at `address`
 // when its block is left: "int x __attribute__((cleanup(f)));".
 void push_cleanup_call(Emit* e, Str address, Str fn) {
-    if (e->why != nullptr) return;
-    if (e->clean_count == 128) {
-        fail(e, "this many objects with destructors alive at once");
-        return;
-    }
-    e->clean_at[e->clean_count] = address;
-    e->clean_made_as[e->clean_count] = ++e->clean_made;
-    e->clean_fn[e->clean_count] = fn;
-    e->clean_flag[e->clean_count] = Str{};
-    e->clean_held[e->clean_count] = Str{};
-    e->clean_type[e->clean_count++] = 0;
+    if (e->why == nullptr) list_clean(e, address, 0, fn, Str{}, Str{});
 }
 
 void use_intrinsic(Emit* e, const char* declaration);
@@ -6689,6 +6724,15 @@ Val field_of(Emit* e, Str address, QualType cls, u32 field, QualType type, u8 bi
     v.is_lvalue = true;
     v.bit_width = bit_width;
     v.bit_shift = static_cast<u8>(bit);
+    if (bit_width != 0) {
+        u32 owner = s->p->decls.data[field].parent;
+        const RecordLayout* own = owner == layout->decl && owner_inst == layout->inst ? layout : owner != 0 ? layout_of(s, owner, owner_inst, &why) : nullptr;
+        for (u32 i = 0; own != nullptr && i < own->field_count; ++i) {
+            if (s->field_decls.data[own->first_field + i] != field) continue;
+            find_unit(&v, own, s->field_offsets.data[own->first_field + i], declared_bytes(s, field, owner_inst));
+            break;
+        }
+    }
     return v;
 }
 
@@ -7852,6 +7896,8 @@ u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function) {
         other.decl = decl;
         other.inst = inst;
         other.is_function = is_function;
+        other.by = m->emitting;
+        other.at = m->emitting != 0 ? m->s->asking_tok : 0;
         return m->used.push(other);
     }
     Used used = {};
@@ -7859,6 +7905,8 @@ u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function) {
     used.decl = decl;
     used.inst = inst;
     used.is_function = is_function;
+    used.by = m->emitting;
+    used.at = m->emitting != 0 ? m->s->asking_tok : 0;
     u32 index = m->used.push(used);
     *m->used_index.find_or_add(hash_str(name), 0) = index + 1;
     return index;
@@ -7997,6 +8045,7 @@ bool inline_member_value(Sema* s, u32 decl, u32 inst, u64* bits) {
     Why why = Why::None;
     // (A pointer only a null one: not one to an object, "= T" of a template parameter object.)
     if (!scalar_node(s, init, Env{inst, decl}, &value, &why) || (sc.kind == kPointer && (value.bits != 0 || value.object != 0))) return false;
+    if (sc.kind == kInt && sc.bits == 128 && value.width == 128) return false;  // (64 bits do not say it)
     *bits = constant_bits(value, sc);
     return true;
 }
@@ -8749,6 +8798,10 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
                     if (null) bits = data_member_null(s, type);
                 }
                 std::snprintf(value, 32, "%llu", static_cast<unsigned long long>(sc.kind == kBool ? (v.bits != 0 ? 1 : 0) : bits));
+                if (sc.kind == kInt && sc.bits == 128) {
+                    const Str whole = wide_text(e->scratch, bits, sc, v);
+                    std::snprintf(value, 48, "%.*s", S(whole));
+                }
             }
         } else if (sc.kind == kPointer) {
             std::snprintf(value, 32, "null");
@@ -9076,7 +9129,7 @@ Val constant_of(Emit* e, QualType type, const Value& value) {
     if (value.object != 0) return fail(e, "an address the evaluator holds, as a constant");
     if (!is_function_address(s, value)) {
         Val made = constant(e, type, value.bits);
-        if (made.scalar.kind == kInt && made.scalar.bits == 128 && e->why == nullptr) made.text = wide_text(e->scratch, value.bits, made.scalar, constant_negative(value));
+        if (made.scalar.kind == kInt && made.scalar.bits == 128 && e->why == nullptr) made.text = wide_text(e->scratch, value.bits, made.scalar, value);
         return made;
     }
     u32 decl = static_cast<u32>(value.bits & 0xFFFFFFFFu);
@@ -9138,6 +9191,11 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
         return false;
     }
     u64 len = arena_pos(m->out) - at;
+    if (m->named != nullptr && var_inst != 0 && s->p->scopes.data[s->p->decls.data[pattern].scope].kind == ScopeKind::Class) {
+        bool listed = false;
+        for (u32 i = 0; i < m->named->count && !listed; ++i) listed = m->named->list[i].decl == pattern && m->named->list[i].inst == var_inst;
+        if (!listed && m->named->count < kMaxNamedMembers) m->named->list[m->named->count++] = IrNamedMember{pattern, var_inst};
+    }
     if (m->only_if_computed == pattern && !has_function(reinterpret_cast<const char*>(m->out->base) + at, len)) {
         // (Constants: made with the first that names it.)
         arena_reset_to(m->out, at);
@@ -11537,11 +11595,7 @@ static void seh_put_escaped(Emit* e) {
         }
     }
     put(e->scratch, str_lit(")\n"));
-    u64 len = arena_pos(e->scratch) - mark;
-    u64 tail = arena_pos(e->out) - e->escape_at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + e->escape_at + len, e->out->base + e->escape_at, tail);
-    std::memcpy(e->out->base + e->escape_at, e->scratch->base + mark, len);
+    insert_written(e, e->escape_at, mark);
 }
 
 // A filter's or a "__finally" block's function is done: at its start, where each slot it names is.
@@ -11576,11 +11630,7 @@ static void seh_put_named(Emit* e) {
         frame = depth == 1 ? str_lit("%seh.f1") : depth == 2 ? str_lit("%seh.f2") : str_lit("%seh.f3");
         if (depth > 3) return (void)fail(e, "__finally blocks nested this deep");
     }
-    u64 len = arena_pos(e->scratch) - mark;
-    u64 tail = arena_pos(e->out) - e->slots_at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
-    std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
+    insert_written(e, e->slots_at, mark);
 }
 
 // The variable `decl`, of the declared type `declared`, of a function around a filter's or a "__finally" block's.
@@ -11810,7 +11860,8 @@ static CastTo cast_refers_to(Emit* e, u32 node, u32 given, const Expr& typed) {
         bool derived = false;
         Why why = Why::None;
         if (!is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &derived, &why, 0) || derived) return CastTo::Operand;
-        if (!is_base_of(s, Entity{fc.a, fc.d}, Entity{tc.a, tc.d}, &derived, &why, 0) || derived) return CastTo::Operand;
+        // (From what is no lvalue no static_cast goes down to a "const D&": a D made of it, where a constructor takes one.)
+        if (!is_base_of(s, Entity{fc.a, fc.d}, Entity{tc.a, tc.d}, &derived, &why, 0) || (derived && (operand.category == kLvalue || typed.category != kLvalue))) return CastTo::Operand;
     }
     const u32 quals = qt_quals(canonical(s, typed.type));
     const bool takes_temporary = typed.category == kXvalue || (quals & (kQualConst | kQualVolatile)) == kQualConst;
@@ -12800,22 +12851,6 @@ Val binary_expr(Emit* e, u32 node) {
 
 static Val changed_place(Emit* e, u32 node, Tok op, u32 other);
 
-Tok compound_operator(Tok op) {
-    switch (op) {
-        case Tok::PlusEqual: return Tok::Plus;
-        case Tok::MinusEqual: return Tok::Minus;
-        case Tok::StarEqual: return Tok::Star;
-        case Tok::SlashEqual: return Tok::Slash;
-        case Tok::PercentEqual: return Tok::Percent;
-        case Tok::AmpEqual: return Tok::Amp;
-        case Tok::PipeEqual: return Tok::Pipe;
-        case Tok::CaretEqual: return Tok::Caret;
-        case Tok::LessLessEqual: return Tok::LessLess;
-        case Tok::GreaterGreaterEqual: return Tok::GreaterGreater;
-        default: return Tok::Eof;
-    }
-}
-
 // Whether `op` is "=", "+=" or another assignment.
 static bool is_assignment(Tok op) { return op == Tok::Equal || compound_operator(op) != Tok::Eof; }
 
@@ -13360,6 +13395,26 @@ static void pointer_through_cast(Emit* e, u32 node, QualType type, Str address) 
     e->m->under_aligned.put(address_key(e, address), known);
 }
 
+// The closure type F where `node` is "&decltype(f)::operator()", the address of a lambda's function; else 0.
+static QualType operator_address_of_closure(Emit* e, u32 node) {
+    Sema* s = e->s;
+    const Node& amp = s->p->nodes.data[node];
+    if (amp.kind != NodeKind::Unary || static_cast<Tok>(amp.op) != Tok::Amp) return 0;
+    const Node& name = s->p->nodes.data[amp.first];
+    if (name.kind != NodeKind::Name || name.ref != 0 || name.extra == 0 || name.tok < name.extra + 2 || !tok_is(s, name.tok - 1, Tok::ColonColon) ||
+        operator_function_name(s, name.tok) != kNameOperatorCall) {
+        return 0;
+    }
+    QualType qualifier = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, name.extra, name.tok - 1, e->typer.env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0 || is_unresolved(s, qualifier) ||
+        canonical_type(s, qualifier).kind != TypeKind::Closure) {
+        return 0;
+    }
+    return canonical(s, qualifier) & ~kQualMask;
+}
+
 Val unary_expr(Emit* e, u32 node) {
     Sema* s = e->s;
     const Node& n = s->p->nodes.data[node];
@@ -13429,6 +13484,10 @@ Val unary_expr(Emit* e, u32 node) {
                     Val member = member_pointer_value(e, node, whole.type);
                     member.is_lvalue = false;
                     return member;
+                }
+                // (A "static" lambda's function is a plain one.)
+                if (whole.type != 0 && canonical_type(e->s, whole.type).kind == TypeKind::Pointer) {
+                    if (const QualType closure = operator_address_of_closure(e, node); closure != 0) return closure_pointer(e, 0, whole.type, closure);
                 }
             }
             u32 outer_place = e->place_of;
@@ -17743,16 +17802,45 @@ static Val number_builtin(Emit* e, Str name, const u32* args, u32 argc, Val v, b
     }
     const bool allocates = str_eq(rest, str_lit("operator_new"));
     if ((allocates || str_eq(rest, str_lit("operator_delete"))) && argc >= 1 && argc <= 3) {
+        // (The values given: each argument is one, a pack expansion as many as its pack has, "__builtin_operator_new(args...)".)
+        struct Given {
+            u32 node;
+            PackUse use;
+            u32 element;
+            bool packed;
+        } given[3] = {};
+        u32 values = 0;
+        for (u32 k = 0; k < argc; ++k) {
+            if (s->p->nodes.data[args[k]].kind != NodeKind::Pack) {
+                if (values == 3) return Val{};
+                given[values++] = Given{args[k], {}, 0, false};
+                continue;
+            }
+            PackUse use = {};
+            if (!body_pack_use(&e->typer, args[k], &use) || values + use.count > 3) return Val{};
+            for (u32 i = 0; i < use.count; ++i) given[values++] = Given{s->p->nodes.data[args[k]].first, use, i, true};
+        }
+        if (values == 0) return Val{};
         // What "::operator new" and "::operator delete" of these arguments are, among those every program has.
-        const bool aligned = argc > 1 && is_alignment_type(s, body_expr(&e->typer, args[argc - 1]).type);
-        const u32 before = argc - (aligned ? 1 : 0);
+        const auto held = [e](const Given& one, auto&& read) {
+            const u32 before = one.packed ? body_pack_begin(&e->typer, one.use, one.element) : 0;
+            auto result = read(one.node);
+            if (one.packed) body_pack_end(&e->typer, one.use, before);
+            return result;
+        };
+        const bool aligned = values > 1 && held(given[values - 1], [e, s](u32 at) { return is_alignment_type(s, body_expr(&e->typer, at).type); });
+        const u32 before = values - (aligned ? 1 : 0);
         if (before > (allocates ? 1u : 2u)) return Val{};
         *handled = true;
         Str texts[3] = {};
-        for (u32 k = argc; k-- > 0;) {
-            const Val arg = rvalue(e, args[k]);
+        for (u32 k = values; k-- > 0;) {
+            const bool pointer = k == 0 && !allocates;
+            texts[k] = held(given[k], [e, pointer](u32 at) {
+                const Val arg = rvalue(e, at);
+                if (e->why != nullptr) return Str{};
+                return pointer ? arg.text : to_scalar(e, arg, Scalar{kInt, 64, false}, false);
+            });
             if (e->why != nullptr) return Val{};
-            texts[k] = k == 0 && !allocates ? arg.text : to_scalar(e, arg, Scalar{kInt, 64, false}, false);
         }
         if (e->why != nullptr) return Val{};
         ensure_block(e);
@@ -17773,7 +17861,7 @@ static Val number_builtin(Emit* e, Str name, const u32* args, u32 argc, Val v, b
          : aligned   ? e->m->uses_delete_plain_aligned
                      : e->m->uses_delete_plain) = true;
         putf(e->out, "  call void @\"%s\"(ptr %.*s", symbol, S(texts[0]));
-        for (u32 k = 1; k < argc; ++k) putf(e->out, ", i64 %.*s", S(texts[k]));
+        for (u32 k = 1; k < values; ++k) putf(e->out, ", i64 %.*s", S(texts[k]));
         put(e->out, str_lit(")\n"));
         return v;
     }
@@ -18692,7 +18780,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         putf(e->out, "  %.*s = phi i32 [ 0, %%L%u ], [ 1, %%L%u ], [ -1, %%L%u ]\n", S(v.text), head, above, below);
         return v;
     }
-    if (str_eq(name, str_lit("__builtin_char_memchr")) && argc == 3) {
+    if ((str_eq(name, str_lit("__builtin_char_memchr")) || str_eq(name, str_lit("__builtin_memchr"))) && argc == 3) {
         // memchr, the C library's.
         Val where = rvalue(e, args[0]);
         if (e->why != nullptr) return Val{};
@@ -21241,6 +21329,16 @@ Val call_expr(Emit* e, u32 node) {
                 Val made = its_own ? Val{} : builtin_expr(e, node, text, body_expr(&e->typer, node).type, &handled);
                 if (handled) return made;
             }
+        }
+    }
+    // ("__builtin_memchr(p, c, n)" is the C library's memchr, whatever functions of that name the program declares: a
+    // "memchr(const void*, ...)" of its own that says it would call itself.)
+    if (const Node& written = p->nodes.data[n.first]; written.kind == NodeKind::Name && !(p->decls.data[callee].reserved & kDeclCLinkage)) {
+        const PpToken word = tok_at(s, written.tok);
+        if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("__builtin_memchr"))) {
+            bool handled = false;
+            Val made = builtin_expr(e, node, ident_text(s, word.ident), body_expr(&e->typer, node).type, &handled);
+            if (handled) return made;
         }
     }
     if (is_immediate_function(s, callee, callee_inst)) {
@@ -25006,7 +25104,8 @@ static Val reference_to_listed(Emit* e, u32 node, u32 list, const Expr& typed) {
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
-    if ((!is_array && plain_layout(s, made) == nullptr) || !sema_size_align(s, made, &size, &align, &why) || size > 0xFFFFFFFFu) {
+    const TypeKind made_kind = canonical_type(s, made).kind;
+    if ((!is_array && made_kind == TypeKind::Record && plain_layout(s, made) == nullptr) || !sema_size_align(s, made, &size, &align, &why) || size > 0xFFFFFFFFu) {
         return fail(e, "a reference made from a list for a type of this form");
     }
     Val v = {};
@@ -25015,8 +25114,16 @@ static Val reference_to_listed(Emit* e, u32 node, u32 list, const Expr& typed) {
     v.is_lvalue = true;
     const u32 site_before = e->object_site;
     e->object_site = kSiteStart | node;
-    if (is_array) array_into(e, list, v.text, made & ~kQualMask);
-    else construct_here(e, made & ~kQualMask, list, true, v.text);
+    const Scalar sc = is_array || made_kind == TypeKind::Record ? Scalar{} : scalar_of(s, made);
+    if (is_array) {
+        array_into(e, list, v.text, made & ~kQualMask);
+    } else if (made_kind != TypeKind::Record && s->p->nodes.data[list].first == 0) {
+        // (A number or a pointer: its value-initialized value.)
+        const bool boolean = sc.kind == kBool;  // (an i8 in memory)
+        putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", boolean ? "i8" : reg_type(sc), S(boolean ? str_lit("0") : zero_text(s, made, sc)), S(v.text), align);
+    } else {
+        construct_here(e, made & ~kQualMask, list, true, v.text);
+    }
     e->object_site = site_before;
     push_temp(e, v.text, made & ~kQualMask);
     return v;
@@ -25035,7 +25142,9 @@ Val cast_expr(Emit* e, u32 node) {
             return reference_to_listed(e, node, operand_node, typed);
         }
         const Node& list = s->p->nodes.data[operand_node];
-        if (list.first == 0 || list.first != list.last) return fail(e, "a reference made from a list of several");
+        // ("R{}" of a reference type: a temporary of the type referred to, value-initialized.)
+        if (list.first == 0) return reference_to_listed(e, node, operand_node, typed);
+        if (list.first != list.last) return fail(e, "a reference made from a list of several");
         operand_node = list.first;
     }
     if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) {
@@ -25080,20 +25189,8 @@ Val cast_expr(Emit* e, u32 node) {
         // the instance the type chooses, a plain function.
         u32 inner = operand_node;
         while (inner != 0 && s->p->nodes.data[inner].kind == NodeKind::Paren) inner = s->p->nodes.data[inner].first;
-        const Node& amp = s->p->nodes.data[inner];
-        if (inner != 0 && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && amp.kind == NodeKind::Unary && static_cast<Tok>(amp.op) == Tok::Amp &&
-            canonical_type(s, typed.type).kind == TypeKind::Pointer) {
-            const Node& name = s->p->nodes.data[amp.first];
-            if (name.kind == NodeKind::Name && name.ref == 0 && name.extra != 0 && name.tok >= name.extra + 2 && tok_is(s, name.tok - 1, Tok::ColonColon) &&
-                operator_function_name(s, name.tok) == kNameOperatorCall) {
-                QualType qualifier = 0;
-                bool is_namespace = false;
-                Why why = Why::None;
-                if (read_qualifier(s, name.extra, name.tok - 1, e->typer.env, &qualifier, &is_namespace, &why) && !is_namespace && qualifier != 0 &&
-                    !is_unresolved(s, qualifier) && canonical_type(s, qualifier).kind == TypeKind::Closure) {
-                    return closure_pointer(e, 0, typed.type, canonical(s, qualifier) & ~kQualMask);
-                }
-            }
+        if (inner != 0 && n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::static_cast_ && canonical_type(s, typed.type).kind == TypeKind::Pointer) {
+            if (const QualType closure = operator_address_of_closure(e, inner); closure != 0) return closure_pointer(e, 0, typed.type, closure);
         }
     }
     {
@@ -25162,6 +25259,8 @@ Val cast_expr(Emit* e, u32 node) {
             Why why = Why::None;
             bool known = is_base_of(s, Entity{tc.a, tc.d}, Entity{fc.a, fc.d}, &up, &why, 0) && is_base_of(s, Entity{fc.a, fc.d}, Entity{tc.a, tc.d}, &down, &why, 0);
             bool related = !known || up || down;
+            // ("(const D&)x" of an x of a base of D that is no lvalue: no cast down goes to a D&, so a D is made of x where a constructor takes one.)
+            if (known && down && !up && typed.category == kLvalue && operand.category != kLvalue && expr_converts(s, operand, typed.type) == 1) related = false;
             // (A conversion function that returns a reference to the class binds it directly,
             // [dcl.init.ref]/5.1.2, an explicit one too: "static_cast<const FInstancedStruct&>(V)"
             // of TInstancedStruct's "explicit operator const FInstancedStruct&() const &".)
@@ -26683,7 +26782,7 @@ static Val expr_here(Emit* e, u32 node) {
                 if (operand != 0 && !packed && p->nodes.data[operand].kind == NodeKind::InitList) {
                     const Node& list = p->nodes.data[operand];
                     if (scalar.kind == kVector && p->nodes.data[operand].next == 0 && lists_elements(e, operand)) return vector_from_list(e, typed.type, operand);
-                    if (list.first != list.last || p->nodes.data[operand].next != 0) return fail(e, "a number made from a list of several");
+                    if ((list.first != 0 && list.first != list.last) || p->nodes.data[operand].next != 0) return fail(e, "a number made from a list of several");
                     operand = list.first;
                     // ("T{args...}" of no arguments: zero.)
                     PackUse none = {};
@@ -26835,10 +26934,18 @@ static Val expr_here(Emit* e, u32 node) {
             if (scalar.kind == kVector) return vector_from_list(e, typed.type, list);
             if (scalar.kind != kNone && scalar.kind != kVoid && !is_reference(s, typed.type)) {
                 const Node& items = p->nodes.data[list];
-                if (items.first == 0 || items.first != items.last) return fail(e, "a number made from a list of several");
-                Val value = rvalue(e, items.first);
-                if (e->why != nullptr) return Val{};
-                Val made = convert(e, value, typed.type & ~kQualMask, true);
+                if (items.first != 0 && items.first != items.last) return fail(e, "a number made from a list of several");
+                Val made = {};
+                if (items.first == 0) {
+                    // (C23's "(int){}": zero.)
+                    made.type = typed.type & ~kQualMask;
+                    made.scalar = scalar;
+                    made.text = zero_text(s, typed.type, scalar);
+                } else {
+                    Val value = rvalue(e, items.first);
+                    if (e->why != nullptr) return Val{};
+                    made = convert(e, value, typed.type & ~kQualMask, true);
+                }
                 if (typed.category != kLvalue || e->why != nullptr) return made;
                 // (C's is an object, whose address may be taken, "&(int){ 5 }".)
                 u64 size = 0;
@@ -27154,6 +27261,31 @@ static void debug_begin(Emit* e, u32 tok, Str name, Str linkage, u32 decl = 0, u
     e->debug_file = file;
     e->debug_line = line;
     putf(e->out, ";dbgfn %u\n", m->debug_fns.count - 1);
+}
+
+// The same before what class `type` is given without being written, or a destructor that "delete" calls: shown as a member of the class, which
+// is declared where the class is. `before` is "~" for a destructor; `word` is a name in place of the class's own.
+static void debug_begin_given(Emit* e, QualType type, const char* before, const char* word, Str linkage) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Type c = canonical_type(s, type);
+    if (!e->m->debug || c.kind != TypeKind::Record) return;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, type, &why);
+    const u32 written = layout != nullptr && layout->decl != 0 ? layout->decl : c.a;
+    const u64 at = arena_pos(e->m->scratch);
+    put(e->m->scratch, str_from_cstr(before));
+    if (word != nullptr) {
+        put(e->m->scratch, str_from_cstr(word));
+    } else if (const u32 name = p->decls.data[c.a].name; name != 0 && name < kNameSpecial) {
+        put(e->m->scratch, ident_text(s, name));
+    } else {
+        put(e->m->scratch, str_lit("<unnamed-tag>"));
+    }
+    const Str shown = Str{reinterpret_cast<const char*>(e->m->scratch->base) + at, arena_pos(e->m->scratch) - at};
+    const u32 count = e->m->debug_fns.count;
+    debug_begin(e, p->decls.data[written].tok, shown, linkage);
+    if (e->m->debug_fns.count != count) e->m->debug_fns.data[count].given_to = canonical(s, type) & ~kQualMask;
 }
 
 // What is generated next comes from the token `tok`: its line, if it is in the function's file. (A token of a
@@ -28432,6 +28564,9 @@ static void debug_finish(Module* m, u64 start) {
             }
             if (around != 0) shown = Str{shown.data + own, shown.len - own};
         }
+        if (f.given_to != 0) {
+            if (const u32 around = debug_type(&t, f.given_to); around != 0) scope = around;
+        }
         if (f.closure != 0) {
             // (With the "this" it captures it is described as that class's own, so that a debugger finds the class's
             // members by their names alone, as the code of the lambda does.)
@@ -28639,7 +28774,9 @@ void params_variable_bounds(Emit* e, const u32* params, u32 count) {
 void variable_array(Emit* e, u32 decl, QualType type) {
     Sema* s = e->s;
     const Type c = canonical_type(s, type);
-    if (s->p->decls.data[decl].init != 0) {
+    // (C23 lets one be "= {}", all zeros, and nothing else.)
+    const u32 init = s->p->decls.data[decl].init;
+    if (init != 0 && (s->p->nodes.data[init].kind != NodeKind::InitList || s->p->nodes.data[init].first != 0)) {
         fail(e, "a variable-length array with an initializer");
         return;
     }
@@ -28659,7 +28796,7 @@ void variable_array(Emit* e, u32 decl, QualType type) {
             return;
         }
     }
-    if (objects || !is_variable_array(s, type) || contains_variable_array(s, element)) {
+    if (objects || init != 0 || !is_variable_array(s, type) || contains_variable_array(s, element)) {
         // "double work[x][y][z]": every bound is evaluated here, outermost first, and the whole is one allocation of
         // bytes (a subscript steps by the size of one element, variable_bytes, from the bounds kept here).
         evaluate_bounds(e, type);
@@ -28681,6 +28818,10 @@ void variable_array(Emit* e, u32 decl, QualType type) {
         note_address(e, 'v', decl, Str{}, 0);
         e->m->uses_stacksave = true;
         push_stack_restore(e, saved);
+        if (init != 0) {
+            e->m->uses_memset = true;
+            putf(e->out, "  call void @llvm.memset.p0.i64(ptr align 16 %%v%u, i8 0, i64 %.*s, i1 false)\n", decl, S(total));
+        }
         if (!objects) return;
         Str count = temp_name(e);
         putf(e->out, "  %.*s = udiv i64 %.*s, %llu\n", S(count), S(total), static_cast<unsigned long long>(one));
@@ -31227,9 +31368,6 @@ void range_for_statement(Emit* e, u32 node) {
     begin_block(e, done);
 }
 
-// A GNU asm statement, "asm volatile("text" : outputs : inputs : clobbers)": LLVM's inline
-// assembly with the same text ("%0" written "$0"), constraints and clobbers. Outputs and inputs
-// are numbers or pointers; at most one output (with "+", also read: an input tied to it).
 // Appends to a constraint string being built (bounded; a longer one is cut, and LLVM refuses it).
 static u32 cons_add(char* buf, u32 len, const char* fmt, ...) {
     if (len >= 255) return len;
@@ -31240,6 +31378,103 @@ static u32 cons_add(char* buf, u32 len, const char* fmt, ...) {
     return added < 0 ? len : len + static_cast<u32>(added) > 255 ? 255 : len + static_cast<u32>(added);
 }
 
+// The text of an asm statement, from `*tok` on: each string literal's characters, run together.
+static Str read_asm_text(Emit* e, u32* tok, u32 end) {
+    Sema* s = e->s;
+    u64 text_at = arena_pos(e->scratch);
+    for (; *tok < end && tok_at(s, *tok).kind == Tok::StringLiteral; ++*tok) {
+        Temp temp = temp_begin(&s->scratch);
+        Str spelled = pp_spelling(s->p->pp, &s->scratch, tok_at(s, *tok));
+        for (u64 i = 1; i + 1 < spelled.len; ++i) {
+            char c = spelled.data[i];
+            if (c == '\\' && i + 2 < spelled.len) {
+                char x = spelled.data[++i];
+                c = x == 'n' ? '\n' : x == 't' ? '\t' : x;
+            }
+            *static_cast<char*>(arena_push(e->scratch, 1, 1)) = c;
+        }
+        temp_end(temp);
+    }
+    return Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at};
+}
+
+// Writes the text of an asm statement as LLVM's string has it: "%0" as "$0", "%[name]" as the number of the operand of that
+// name (`names`: each operand's, or 0). In `basic` assembly a "%" is only that. False when a name in it is no operand's.
+static bool put_asm_text(Emit* e, Str text, bool basic, Slice<const u32> names) {
+    for (u64 i = 0; i < text.len; ++i) {
+        char c = text.data[i];
+        if (c == '%' && basic) {
+            put(e->out, str_lit("%"));
+        } else if (c == '%' && i + 1 < text.len && text.data[i + 1] == '%') {
+            put(e->out, str_lit("%"));
+            ++i;
+        } else if (c == '%' && i + 2 < text.len && (text.data[i + 1] == '[' || (text.data[i + 2] == '[' && ((text.data[i + 1] >= 'a' && text.data[i + 1] <= 'z') || (text.data[i + 1] >= 'A' && text.data[i + 1] <= 'Z'))))) {
+            // A named operand, "%[name]" or with a modifier "%w[name]": by its number.
+            char modifier = text.data[i + 1] == '[' ? 0 : text.data[i + 1];
+            u64 open = modifier != 0 ? i + 2 : i + 1;
+            u64 close = open + 1;
+            while (close < text.len && text.data[close] != ']') ++close;
+            Str wanted = Str{text.data + open + 1, close - open - 1};
+            u32 number = ~0u;
+            for (u32 k = 0; k < names.count && number == ~0u; ++k) {
+                if (names.data[k] != 0 && str_eq(ident_text(e->s, names.data[k]), wanted)) number = k;
+            }
+            if (close >= text.len || number == ~0u) {
+                fail(e, "assembly naming an operand it does not have");
+                return false;
+            }
+            if (modifier != 0) {
+                putf(e->out, "${%u:%c}", number, modifier);
+            } else {
+                putf(e->out, "$%u", number);
+            }
+            i = close;
+        } else if (c == '%' && i + 2 < text.len && ((text.data[i + 1] >= 'a' && text.data[i + 1] <= 'z') || (text.data[i + 1] >= 'A' && text.data[i + 1] <= 'Z')) &&
+                   text.data[i + 2] >= '0' && text.data[i + 2] <= '9') {
+            // An operand with a modifier, "%q1": "${1:q}".
+            char modifier = text.data[i + 1];
+            i += 2;
+            put(e->out, str_lit("${"));
+            for (; i < text.len && text.data[i] >= '0' && text.data[i] <= '9'; ++i) *static_cast<char*>(arena_push(e->out, 1, 1)) = text.data[i];
+            --i;
+            putf(e->out, ":%c}", modifier);
+        } else if (c == '%') {
+            put(e->out, str_lit("$"));
+        } else if (c == '$') {
+            put(e->out, str_lit("$$"));
+        } else if (c >= 32 && c < 127 && c != '"' && c != '\\') {
+            *static_cast<char*>(arena_push(e->out, 1, 1)) = c;
+        } else {
+            putf(e->out, "\\%02X", static_cast<unsigned>(static_cast<u8>(c)));
+        }
+    }
+    return true;
+}
+
+// Stores what an asm statement's call gives, `result`, in its outputs `outs`: several are a structure of type `shape`.
+static void store_asm_outputs(Emit* e, Slice<const Val> outs, Str result, Str shape) {
+    for (u32 k = 0; k < outs.count; ++k) {
+        Val made = {};
+        made.text = result;
+        if (outs.count > 1) {
+            made.text = temp_name(e);
+            putf(e->out, "  %.*s = extractvalue %.*s %.*s, %u\n", S(made.text), S(shape), S(result), k);
+        }
+        if (outs.data[k].scalar.kind == kBool) {
+            // (A bool is given in a byte register, as clang gives it: its low bit, stored.)
+            Str bit = temp_name(e);
+            putf(e->out, "  %.*s = and i8 %.*s, 1\n  store i8 %.*s, ptr %.*s, align 1\n", S(bit), S(made.text), S(bit), S(outs.data[k].text));
+            continue;
+        }
+        made.scalar = outs.data[k].scalar;
+        made.type = outs.data[k].type;
+        store(e, made, outs.data[k].text);
+    }
+}
+
+// A GNU asm statement, "asm volatile("text" : outputs : inputs : clobbers)": LLVM's inline
+// assembly with the same text ("%0" written "$0"), constraints and clobbers. Outputs and inputs
+// are numbers or pointers, or objects in memory; an output with "+" is also read: an input tied to it.
 void gnu_asm(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -31253,22 +31488,7 @@ void gnu_asm(Emit* e, u32 node) {
         return;
     }
     ++tok;
-    // The text: each string literal's characters, run together.
-    u64 text_at = arena_pos(e->scratch);
-    for (; tok < end && tok_at(s, tok).kind == Tok::StringLiteral; ++tok) {
-        Temp temp = temp_begin(&s->scratch);
-        Str spelled = pp_spelling(p->pp, &s->scratch, tok_at(s, tok));
-        for (u64 i = 1; i + 1 < spelled.len; ++i) {
-            char c = spelled.data[i];
-            if (c == '\\' && i + 2 < spelled.len) {
-                char x = spelled.data[++i];
-                c = x == 'n' ? '\n' : x == 't' ? '\t' : x;
-            }
-            *static_cast<char*>(arena_push(e->scratch, 1, 1)) = c;
-        }
-        temp_end(temp);
-    }
-    Str text = Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at};
+    Str text = read_asm_text(e, &tok, end);
     // The operands: their constraints, in order, outputs first; the expressions are the node's children.
     enum : u32 { kMaxOperands = 8 };
     Str constraints[kMaxOperands] = {};
@@ -31566,53 +31786,7 @@ void gnu_asm(Emit* e, u32 node) {
     }
     // (Basic assembly, with no ":" after its text, has no operands: a "%" in it is a register's.)
     const bool basic = section == 0;
-    for (u64 i = 0; i < text.len; ++i) {
-        char c = text.data[i];
-        if (c == '%' && basic) {
-            put(e->out, str_lit("%"));
-        } else if (c == '%' && i + 1 < text.len && text.data[i + 1] == '%') {
-            put(e->out, str_lit("%"));
-            ++i;
-        } else if (c == '%' && i + 2 < text.len && (text.data[i + 1] == '[' || (text.data[i + 2] == '[' && ((text.data[i + 1] >= 'a' && text.data[i + 1] <= 'z') || (text.data[i + 1] >= 'A' && text.data[i + 1] <= 'Z'))))) {
-            // A named operand, "%[name]" or with a modifier "%w[name]": by its number.
-            char modifier = text.data[i + 1] == '[' ? 0 : text.data[i + 1];
-            u64 open = modifier != 0 ? i + 2 : i + 1;
-            u64 close = open + 1;
-            while (close < text.len && text.data[close] != ']') ++close;
-            Str wanted = Str{text.data + open + 1, close - open - 1};
-            u32 number = ~0u;
-            for (u32 k = 0; k < operand_count && number == ~0u; ++k) {
-                if (names[k] != 0 && str_eq(ident_text(s, names[k]), wanted)) number = k;
-            }
-            if (close >= text.len || number == ~0u) {
-                fail(e, "assembly naming an operand it does not have");
-                return;
-            }
-            if (modifier != 0) {
-                putf(e->out, "${%u:%c}", number, modifier);
-            } else {
-                putf(e->out, "$%u", number);
-            }
-            i = close;
-        } else if (c == '%' && i + 2 < text.len && ((text.data[i + 1] >= 'a' && text.data[i + 1] <= 'z') || (text.data[i + 1] >= 'A' && text.data[i + 1] <= 'Z')) &&
-                   text.data[i + 2] >= '0' && text.data[i + 2] <= '9') {
-            // An operand with a modifier, "%q1": "${1:q}".
-            char modifier = text.data[i + 1];
-            i += 2;
-            put(e->out, str_lit("${"));
-            for (; i < text.len && text.data[i] >= '0' && text.data[i] <= '9'; ++i) *static_cast<char*>(arena_push(e->out, 1, 1)) = text.data[i];
-            --i;
-            putf(e->out, ":%c}", modifier);
-        } else if (c == '%') {
-            put(e->out, str_lit("$"));
-        } else if (c == '$') {
-            put(e->out, str_lit("$$"));
-        } else if (c >= 32 && c < 127 && c != '"' && c != '\\') {
-            *static_cast<char*>(arena_push(e->out, 1, 1)) = c;
-        } else {
-            putf(e->out, "\\%02X", static_cast<unsigned>(static_cast<u8>(c)));
-        }
-    }
+    if (!put_asm_text(e, text, basic, Slice<const u32>{names, operand_count})) return;
     putf(e->out, "\", \"%.*s\"(", S(cons));
     // The outputs in memory, by address; the inputs in order; then the values the "+" outputs
     // start with.
@@ -31656,23 +31830,7 @@ void gnu_asm(Emit* e, u32 node) {
         }
         begin_block(e, on);
     }
-    for (u32 k = 0; k < outputs; ++k) {
-        Val made = {};
-        made.text = result;
-        if (outputs > 1) {
-            made.text = temp_name(e);
-            putf(e->out, "  %.*s = extractvalue %.*s %.*s, %u\n", S(made.text), S(shape), S(result), k);
-        }
-        if (outs[k].scalar.kind == kBool) {
-            // (A bool is given in a byte register, as clang gives it: its low bit, stored.)
-            Str bit = temp_name(e);
-            putf(e->out, "  %.*s = and i8 %.*s, 1\n  store i8 %.*s, ptr %.*s, align 1\n", S(bit), S(made.text), S(bit), S(outs[k].text));
-            continue;
-        }
-        made.scalar = outs[k].scalar;
-        made.type = outs[k].type;
-        store(e, made, outs[k].text);
-    }
+    store_asm_outputs(e, Slice<const Val>{outs, outputs}, result, shape);
 }
 
 // The label named `name` that "&&name" takes the address of: its place among the function's
@@ -32549,7 +32707,8 @@ static void collect_label(Emit* e, u32 node, Scalar sc, u32* default_label, Case
         const bool bind = e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0;
         const u32 pushed = bind ? bind_auto_subs(&e->typer) : 0;
         // (An object of a class, "case umax:", is what it converts to of the switch's type.)
-        const QualType wanted = type_builtin(e->s, sc.bits == 64 ? (sc.is_signed ? Builtin::LongLong : Builtin::ULongLong) : (sc.is_signed ? Builtin::Int : Builtin::UInt));
+        const QualType wanted = type_builtin(e->s, sc.bits == 128 ? (sc.is_signed ? Builtin::Int128 : Builtin::UInt128) :
+                                                    sc.bits == 64 ? (sc.is_signed ? Builtin::LongLong : Builtin::ULongLong) : (sc.is_signed ? Builtin::Int : Builtin::UInt));
         auto label_value = [&](u32 given, Value* out) {
             return eval_number_node(e->s, given, e->typer.env, out, &why) ||
                    (!e->s->p->lang_c &&
@@ -32562,8 +32721,13 @@ static void collect_label(Emit* e, u32 node, Scalar sc, u32* default_label, Case
             return;
         }
         u64 bits = constant_bits(value, sc);
-        if (n.op == 0) {
+        if (n.op == 0 && sc.bits == 128) {
+            const Str text = wide_text(e->scratch, bits, sc, value);
+            putf(e->out, "    i128 %.*s, label %%L%u\n", static_cast<int>(text.len), text.data, label);
+        } else if (n.op == 0) {
             putf(e->out, "    %s %llu, label %%L%u\n", reg_type(sc), static_cast<unsigned long long>(bits), label);
+        } else if (sc.bits == 128) {
+            fail(e, "a case range of 128 bits");
         } else {
             // GNU's "case low ... high": each value, or past a few the range tested apart.
             u64 mask = sc.bits >= 64 ? ~0ull : (1ull << sc.bits) - 1;
@@ -33117,7 +33281,13 @@ static bool own_file_type(Sema* s, QualType type, u32 depth) {
             // (Or a lambda of an alias template: named by a number of this object file's own.)
             if (owner != 0 && s->p->decls.data[owner].kind == DeclKind::Typedef && (s->p->decls.data[owner].flags & kDeclTemplated)) return true;
             // (Or a lambda in a static function: the same name in another object file is another.)
-            return static_namespace_function(s, owner) || (owner != 0 && in_unnamed_namespace(s, owner));
+            if (static_namespace_function(s, owner) || (owner != 0 && in_unnamed_namespace(s, owner))) return true;
+            // (Or in a function or a namespace's variable that is not inline, which only this object file defines: a template given it is
+            // made for this file alone, and may be copied into its only caller whatever its size.)
+            if (owner == 0) return false;
+            const Decl& around = s->p->decls.data[owner];
+            return (around.kind == DeclKind::Function || (around.kind == DeclKind::Var && s->p->scopes.data[around.scope].kind == ScopeKind::Namespace)) &&
+                   body_in_one_file(s, owner, c.d);
         }
         case TypeKind::Record:
             // (A class of an unnamed namespace, or declared in a function that is this object file's.)
@@ -33609,11 +33779,95 @@ static bool gnu_attribute(Sema* s, u32 decl, Str word) {
     return gnu_attribute_at(s, decl, word) != 0;
 }
 
-// "section \"name\"" for "__attribute__((section("name")))" on `decl`, after `before`; empty without one.
-static Str section_text(Sema* s, Arena* out, u32 decl, const char* before) {
-    u32 tok = gnu_attribute_at(s, decl, str_lit("section"));
-    if (tok == 0 || !tok_is(s, tok + 1, Tok::LParen) || tok_at(s, tok + 2).kind != Tok::StringLiteral) return Str{};
-    Str quoted = pp_spelling(s->p->pp, out, tok_at(s, tok + 2));
+// The string of "__declspec(word("name"))" on `decl`, as written; empty without one.
+static Str declspec_string(Sema* s, Arena* out, u32 decl, Str word) {
+    if (!sema_writes_gnu_attribute(s, word)) return Str{};
+    u32 all[16] = {};
+    const u32 count = sema_redeclarations(s, decl, all, 16);
+    for (u32 i = 0; i < count; ++i) {
+        const DeclSyntax* sx = syntax_or_null(s, all[i]);
+        if (sx == nullptr) continue;
+        const u32 end = max_of(sx->spec_end, sx->decl_end);
+        for (u32 tok = sx->spec_first; tok < end; ++tok) {
+            const PpToken& t = tok_at(s, tok);
+            if (t.kind == Tok::Identifier && t.reserved == 0 && str_eq(ident_text(s, t.ident), word) && tok_is(s, tok + 1, Tok::LParen) &&
+                tok_at(s, tok + 2).kind == Tok::StringLiteral) {
+                return pp_spelling(s->p->pp, out, tok_at(s, tok + 2));
+            }
+        }
+    }
+    return Str{};
+}
+
+// What #pragma `kind` (data_seg, bss_seg, const_seg, code_seg or init_seg) says where `decl` is defined: the name it gives, as
+// written ("compiler" or "lib" for init_seg), empty where the usual one is meant. (push, pop and their labels are followed.)
+static Str segment_at(Sema* s, Arena* out, u32 decl, const char* kind) {
+    const Parser* p = s->p;
+    if (p->segment_pragmas.count == 0) return Str{};
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr) return Str{};
+    Str held = {};
+    struct Saved {
+        Str name;
+        u32 label;
+    };
+    Saved stack[16] = {};
+    u32 depth = 0;
+    for (u32 i = 0; i + 2 < p->segment_pragmas.count && p->segment_pragmas.data[i] <= sx->spec_first; i += 3) {
+        const PpToken* t = p->pp->out.data + p->segment_pragmas.data[i + 1];
+        const u32 n = p->segment_pragmas.data[i + 2];
+        if (!str_eq(ident_text(s, t[0].ident), str_from_cstr(kind))) continue;
+        if (str_eq(str_from_cstr(kind), str_lit("init_seg"))) {
+            for (u32 k = 1; k < n; ++k) {
+                if (t[k].kind == Tok::Identifier) held = ident_text(s, t[k].ident);
+                if (t[k].kind == Tok::StringLiteral) held = pp_spelling(p->pp, out, t[k]);
+            }
+            continue;
+        }
+        bool push = false;
+        bool pop = false;
+        u32 label = 0;
+        Str named = {};
+        for (u32 k = 2; k < n; ++k) {
+            if (t[k].kind == Tok::Identifier) {
+                const Str word = ident_text(s, t[k].ident);
+                if (str_eq(word, str_lit("push"))) {
+                    push = true;
+                } else if (str_eq(word, str_lit("pop"))) {
+                    pop = true;
+                } else {
+                    label = t[k].ident;
+                }
+            } else if (t[k].kind == Tok::StringLiteral && named.len == 0) {
+                named = pp_spelling(p->pp, out, t[k]);
+            }
+        }
+        if (push && depth < 16) stack[depth++] = Saved{held, label};
+        if (pop && depth != 0) {
+            u32 to = depth - 1;
+            while (label != 0 && to != 0 && stack[to].label != label) --to;
+            if (label == 0 || stack[to].label == label) {
+                held = stack[to].name;
+                depth = to;
+            }
+        }
+        // ("#pragma data_seg()" goes back to the usual one.)
+        if (named.len != 0 || (!push && !pop)) held = named;
+    }
+    return held;
+}
+
+// "section \"name\"" for the section `decl` is put in, after `before`; empty for the usual one. GNU's
+// "__attribute__((section("name")))", "__declspec(allocate("name"))" or "code_seg", and else the #pragma `kind` in effect.
+static Str section_text(Sema* s, Arena* out, u32 decl, const char* before, const char* kind) {
+    Str quoted = {};
+    const u32 tok = gnu_attribute_at(s, decl, str_lit("section"));
+    if (tok != 0 && tok_is(s, tok + 1, Tok::LParen) && tok_at(s, tok + 2).kind == Tok::StringLiteral) quoted = pp_spelling(s->p->pp, out, tok_at(s, tok + 2));
+    // (`kind` is null for a variable, whose #pragma is seen to once it is written: by then it is known whether it is a constant.)
+    const bool function = kind != nullptr && str_eq(str_from_cstr(kind), str_lit("code_seg"));
+    if (quoted.len == 0) quoted = declspec_string(s, out, decl, function ? str_lit("code_seg") : str_lit("allocate"));
+    if (quoted.len == 0 && kind != nullptr) quoted = segment_at(s, out, decl, kind);
+    if (quoted.len == 0) return Str{};
     char* text = static_cast<char*>(arena_push(out, quoted.len + 32, 1));
     int length = std::snprintf(text, quoted.len + 32, "%ssection %.*s", before, static_cast<int>(quoted.len), quoted.data);
     return Str{text, static_cast<u64>(length)};
@@ -36763,11 +37017,7 @@ static void put_needed_features(Emit* e) {
         if (e->features & (1ull << i)) putf(e->scratch, ",+%s", kFeatureNames[i]);
     }
     put(e->scratch, str_lit("\""));
-    u64 len = arena_pos(e->scratch) - mark;
-    u64 tail = arena_pos(e->out) - e->features_at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + e->features_at + len, e->out->base + e->features_at, tail);
-    std::memcpy(e->out->base + e->features_at, e->scratch->base + mark, len);
+    insert_written(e, e->features_at, mark);
 }
 
 static bool emit_lambda_here(Emit* outer, u32 index, const char** why);
@@ -37064,6 +37314,20 @@ static bool emit_lambda_here(Emit* outer, u32 index, const char** why) {
         find_named_returns(e, ln.last);
         put_local_slots(e, ln.last, 0);
         e->escape_at = arena_pos(e->out);
+        // (The closure taken by value, "[n](this auto self) { n += 1; }": what it holds is the parameter's copy, not the object
+        // the call is made on.)
+        char* own_closure = static_cast<char*>(arena_push(e->scratch, 16, 1));
+        std::snprintf(own_closure, 16, "%%closure");
+        if (count != 0 && p->decls.data[params[0] < p->decls.count ? params[0] : 0].reserved & kParamExplicitObject &&
+            canonical_type(s, s->type_lists.data[ft.b]).kind == TypeKind::Closure && passed[0].how != kPassScalar) {
+            if (passed[0].how == kPassAddress) std::snprintf(own_closure, 16, "%%a0");
+            else {
+                std::snprintf(own_closure, 16, "%%v%u", params[0]);
+                // (Stored now: "this" is read from it before the other parameters are stored.)
+                putf(e->out, "  store %s %%a0, ptr %%v%u, align %u\n", reg_type(passed[0].scalar), params[0], passed[0].align);
+            }
+        }
+        const Str closure_at = str_from_cstr(own_closure);
         // What it captures: each slot is given the address of the variable, which the closure
         // holds or holds a copy at.
         for (u32 i = 0; i < info.capture_count && e->why == nullptr; ++i) {
@@ -37072,8 +37336,8 @@ static bool emit_lambda_here(Emit* outer, u32 index, const char** why) {
             for (u32 h = 0; c.element != 0 && h < e->held_packs; ++h) {
                 if (e->held[h].param == c.decl) slot = e->held[h].first_slot + c.element - 1;
             }
-            putf(e->out, "  %%c%u = getelementptr inbounds i8, ptr %%closure, i64 %u\n", i, c.offset);
-            note_address(e, 'c', i, str_lit("%closure"), c.offset);
+            putf(e->out, "  %%c%u = getelementptr inbounds i8, ptr %s, i64 %u\n", i, own_closure, c.offset);
+            note_address(e, 'c', i, closure_at, c.offset);
             if (c.bound != 0) {
                 char* held = static_cast<char*>(arena_push(e->scratch, 16, 1));
                 const int length = std::snprintf(held, 16, "%%b%u", i);
@@ -37095,10 +37359,10 @@ static bool emit_lambda_here(Emit* outer, u32 index, const char** why) {
         if (e->this_class != 0 && e->why == nullptr) {
             if (info.copy_this) {
                 // (The copy in the closure is the object "this" points to.)
-                putf(e->out, "  %%this = getelementptr inbounds i8, ptr %%closure, i64 %u\n", info.this_offset);
-                note_address(e, 0, 0, str_lit("%closure"), info.this_offset);
+                putf(e->out, "  %%this = getelementptr inbounds i8, ptr %s, i64 %u\n", own_closure, info.this_offset);
+                note_address(e, 0, 0, closure_at, info.this_offset);
             } else {
-                putf(e->out, "  %%this.at = getelementptr inbounds i8, ptr %%closure, i64 %u\n  %%this = load ptr, ptr %%this.at, align 8\n", info.this_offset);
+                putf(e->out, "  %%this.at = getelementptr inbounds i8, ptr %s, i64 %u\n  %%this = load ptr, ptr %%this.at, align 8\n", own_closure, info.this_offset);
                 note_address(e, 0, 0, Str{}, 0);
             }
             put(e->out, str_lit("  store ptr %this, ptr %this.addr, align 8\n"));
@@ -38129,7 +38393,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         e->coroutine = d.init != 0 && has_coroutine_operator(p, d.init, 0);
         if (e->coroutine) put(e->out, str_lit(" presplitcoroutine"));
         e->features_at = put_target_features(e, fn) ? 0 : arena_pos(e->out);
-        Str section = section_text(s, m->scratch, fn, " ");
+        Str section = section_text(s, m->scratch, fn, " ", "code_seg");
         putf(e->out, "%.*s%s {\nL0:\n", S(section), comdat ? " comdat" : "");
         e->labels = 1;
         e->slots_at = arena_pos(e->out);  // where the temporaries' slots go once they are known
@@ -38572,7 +38836,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
             } else if (sc.kind == kPointer) {
                 putf(m->out, "%s null", mem_type(sc));
             } else {
-                Str text = wide_text(m->scratch, sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits, sc, constant_negative(value));
+                Str text = wide_text(m->scratch, sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits, sc, value);
                 putf(m->out, "%s %.*s", mem_type(sc), S(text));
             }
         }
@@ -38591,7 +38855,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         emit_global_made(m, var, type, 0);
         return;
     }
-    Str section = section_text(s, m->scratch, var, ", ");
+    Str section = section_text(s, m->scratch, var, ", ", nullptr);
     putf(m->out, "%.*s%s, align %u\n\n", S(section), comdat ? ", comdat" : "", max_of(variable_align(sc), placed_align(s, var, 0)));
     m->used.data[index].defined = true;
 }
@@ -38784,9 +39048,66 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
     m->global_init_orders.push(~0u);
 }
 
+// The section #pragma data_seg, bss_seg or const_seg puts the variable in, written into its definition among what was written
+// from `from` on, where it names none itself.
+static void put_segment(Module* m, u32 var, u64 from) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    if (p->segment_pragmas.count == 0 && !sema_writes_gnu_attribute(s, str_lit("allocate"))) return;
+    const Decl& d = p->decls.data[var];
+    Str written = Str{reinterpret_cast<const char*>(m->out->base) + from, arena_pos(m->out) - from};
+    // (The definition is the line "@name = ... global|constant ..." of the variable's own name, which is the last such of its name.)
+    Str name = ident_text(s, d.name);
+    u64 line = 0;
+    u64 end = 0;
+    bool constant = false;
+    bool found = false;
+    for (u64 at = 0; at < written.len && !found;) {
+        u64 stop = at;
+        while (stop < written.len && written.data[stop] != '\n') ++stop;
+        const Str text = Str{written.data + at, stop - at};
+        if (text.len > name.len + 3 && text.data[0] == '@') {
+            u64 i = text.data[1] == '"' ? 2 : 1;
+            if (i < text.len && text.data[i] == '?') ++i;
+            if (i + name.len < text.len && std::memcmp(text.data + i, name.data, name.len) == 0 &&
+                (text.data[i + name.len] == '@' || text.data[i + name.len] == '"' || text.data[i + name.len] == ' ')) {
+                for (u64 k = 0; k + 9 < text.len && !found; ++k) {
+                    if (std::memcmp(text.data + k, " global ", 8) == 0) found = true;
+                    if (k + 10 < text.len && std::memcmp(text.data + k, " constant ", 10) == 0) found = constant = true;
+                }
+                line = at;
+                end = stop;
+            }
+        }
+        at = stop + 1;
+    }
+    if (!found) return;
+    for (u64 k = line; k + 9 < end; ++k) {
+        if (std::memcmp(written.data + k, ", section ", 10) == 0) return;
+    }
+    Str quoted = declspec_string(s, m->scratch, var, str_lit("allocate"));
+    if (quoted.len == 0) quoted = segment_at(s, m->scratch, var, constant ? "const_seg" : d.init != 0 ? "data_seg" : "bss_seg");
+    if (quoted.len == 0) return;
+    // (Before ", comdat" and ", align".)
+    u64 at = end;
+    for (u64 k = line; k + 8 < end; ++k) {
+        if (std::memcmp(written.data + k, ", comdat", 8) == 0 || std::memcmp(written.data + k, ", align ", 8) == 0) {
+            at = k;
+            break;
+        }
+    }
+    const u64 tail = written.len - at;
+    char* kept = push_array<char>(m->scratch, tail);
+    std::memcpy(kept, written.data + at, tail);
+    arena_reset_to(m->out, from + at);
+    putf(m->out, ", section %.*s", S(quoted));
+    put(m->out, Str{kept, tail});
+}
+
 void emit_variable(Module* m, u32 var) {
     u64 from = arena_pos(m->out);
     emit_variable_here(m, var);
+    put_segment(m, var, from);
     Sema* s = m->s;
     if (!has_specifier(s, var, Kw::thread_local_) || arena_pos(m->out) == from) return;
     u64 at = arena_pos(m->scratch);
@@ -39063,7 +39384,7 @@ static void emit_variable_here(Module* m, u32 var) {
     if (is_extern && d.init == 0) return;  // a declaration: defined elsewhere, or later here
     // The initializer's value, if it is a constant.
     u64 bits = 0;
-    bool below_zero = false;  // (of a 128-bit integer: its upper half all ones)
+    Value held = {};  // (a 128-bit integer's upper half is taken from it)
     Str floating = str_lit("0.0");
     if (d.init != 0) {
         Value value = {};
@@ -39103,7 +39424,7 @@ static void emit_variable_here(Module* m, u32 var) {
             return;
         }
         bits = constant_bits(value, sc);
-        below_zero = constant_negative(value);
+        held = value;
         if (sc.kind == kPointer && bits != 0) {
             // An address ("const TCHAR* const X = TEXT("...")", "&Y"): written as a constant
             // where it is one, else computed when the program starts.
@@ -39170,10 +39491,10 @@ static void emit_variable_here(Module* m, u32 var) {
     } else if (parts) {
         put(m->out, str_lit("zeroinitializer"));
     } else {
-        Str text = wide_text(m->scratch, sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits, sc, below_zero);
+        Str text = wide_text(m->scratch, sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits, sc, held);
         put(m->out, text);
     }
-    Str section = section_text(s, m->scratch, var, ", ");
+    Str section = section_text(s, m->scratch, var, ", ", nullptr);
     putf(m->out, "%.*s%s, align %u\n\n", S(section), comdat ? ", comdat" : "", max_of(variable_align(sc), placed_align(s, var, 0)));
     m->used.data[index].defined = true;
 }
@@ -40622,7 +40943,11 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
     u64 bits = constant_bits(value, sc);
     // (The upper half of a 128-bit integer: its sign.)
     u8 upper = sc.kind == kInt && sc.bits == 128 && constant_negative(value) ? 0xFF : 0;
-    for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = i < 8 ? static_cast<u8>(bits >> (8 * i)) : upper;
+    for (u32 i = 0; i < bytes; ++i) {
+        image->bytes[offset + i] = i < 8                ? static_cast<u8>(bits >> (8 * i))
+                                   : value.width == 128 ? static_cast<u8>(value.high >> (8 * (i - 8)))
+                                                        : upper;
+    }
     return true;
 }
 
@@ -41565,7 +41890,7 @@ static bool constant_definition(Emit* e, Str name, const char* linkage, bool com
     Arena* out = e->m->out;
     if (comdat) putf(out, "$\"%.*s\" = comdat any\n\n", S(name));
     align = max_of(align, placed_align(e->s, var, inst));  // (as declared, "alignas(16) static const float T[4]")
-    Str section = section_text(e->s, e->m->scratch, var, ", ");
+    Str section = section_text(e->s, e->m->scratch, var, ", ", nullptr);
     putf(out, "@\"%.*s\" = %s%s %.*s%.*s%s, align %u\n\n", S(name), linkage, is_constant ? "constant" : "global", S(value), S(section), comdat ? ", comdat" : "", align);
     return true;
 }
@@ -41822,6 +42147,13 @@ void closure_laid_out_at_site(Emit* e, QualType type, bool generated) {
     const Scope& home = p->scopes.data[p->decls.data[function].scope];
     if (home.kind == ScopeKind::Class && home.owner != 0 && !has_specifier(s, function, Kw::static_)) e->this_class = type_record(s, tag_key(s, home.owner), c.d);
     if (body_closure_site(s, &e->typer, type)) {
+        // (The pack of the function being generated, "e(1); T v(args...);" of a closure of another function, is set back after.)
+        const u32 own_pack = e->pack_param;
+        const u32 own_count = e->pack_count;
+        const u32 own_slot = e->pack_first_slot;
+        const u32 own_types = e->pack_type_at;
+        e->pack_param = 0;
+        e->pack_count = 0;
         // ("auto l = List(1, 2);", "return [=] { f(xs...); };": the pack it captures.)
         if (c.d != 0) closure_packs(e, function, c.d);
         const i32 index = lambda_info(e, c.a);
@@ -41830,8 +42162,10 @@ void closure_laid_out_at_site(Emit* e, QualType type, bool generated) {
             const char* why = nullptr;
             if (!emit_lambda(e, static_cast<u32>(index), &why)) fail(e, why != nullptr ? why : "a lambda");
         }
-        e->pack_param = 0;
-        e->pack_count = 0;
+        e->pack_param = own_pack;
+        e->pack_count = own_count;
+        e->pack_first_slot = own_slot;
+        e->pack_type_at = own_types;
     }
     e->typer = around;
     e->this_class = this_before;
@@ -41849,21 +42183,6 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst, bool speciali
     u64 at = arena_pos(m->scratch);
     if (!sema_mangle(s, var, inst, m->scratch)) return;
     definition_per_thread(m, from, Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at});
-}
-
-// The stack slots a function made here wants, put before its body.
-static void insert_slots(Emit* e) {
-    if (e->why != nullptr || e->slot_count == 0) return;
-    u64 mark = arena_pos(e->scratch);
-    for (u32 i = 0; i < e->slot_count; ++i) {
-        putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i] & ~kSlotZeroed);
-        if (e->slot_aligns[i] & kSlotZeroed) putf(e->scratch, "  store i8 0, ptr %%m%u, align 1\n", i);
-    }
-    u64 len = arena_pos(e->scratch) - mark;
-    u64 tail = arena_pos(e->out) - e->slots_at;
-    arena_push(e->out, len, 1);
-    std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
-    std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
 }
 
 // Whether `var` has template parameters of its own: a variable template's partial
@@ -42627,7 +42946,14 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         // (A template's too, "template <class T> static T Of = f();": before the variables that may read it, as clang has it.)
         m->global_init_apart.push(is_inline || comdat || (own_inline && inst != 0));
         u32 priority_tok = gnu_attribute_at(s, var, str_lit("init_priority"));
-        m->global_init_priorities.push(priority_tok != 0 ? gnu_attribute_priority(s, priority_tok) : 65535);
+        u32 priority = priority_tok != 0 ? gnu_attribute_priority(s, priority_tok) : 65535;
+        if (priority_tok == 0 && s->p->segment_pragmas.count != 0) {
+            // ("#pragma init_seg(lib)": what is declared after it starts before what says nothing.)
+            const Str segment = segment_at(s, m->scratch, var, "init_seg");
+            if (str_eq(segment, str_lit("compiler"))) priority = 200;
+            if (str_eq(segment, str_lit("lib"))) priority = 400;
+        }
+        m->global_init_priorities.push(priority);
         m->global_init_orders.push(specialized ? var : global_init_order(m, var, inst));
     }
     if (temporary.len != 0) {
@@ -42827,6 +43153,7 @@ static void emit_deleter(Module* m, QualType type) {
     e->labels = 3;
     const Type deleted = canonical_type(s, type);
     bool own = deleted.kind == TypeKind::Record && object_file_class(s, deleted.a, deleted.d);
+    debug_begin_given(e, type, "~", nullptr, name);
     putf(m->out, "define %s ptr @\"%.*s\"(ptr %%this, i32 %%flags) %s{\nL0:\n", own ? "internal" : "linkonce_odr dso_local", S(name), own ? "" : "comdat ");
     e->slots_at = arena_pos(m->out);
     if (found->vbase_count != 0 && class_abstract(s, found)) {
@@ -42878,7 +43205,7 @@ static void emit_deleter(Module* m, QualType type) {
         ensure_block(e);
         putf(m->out, "  ret ptr %s\nL1:\n", self);
     }
-    put_temp_slots(e);  // (the count of an array member ended in a loop)
+    insert_slots(e);  // (the count of an array member ended in a loop)
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
         putf(m->out, "; not generated: %.*s: %s\n\ndeclare dso_local ptr @\"%.*s\"(ptr, i32)\n\n", S(name), e->why, S(name));
@@ -42959,7 +43286,7 @@ static void emit_static_end(Module* m, u32 index) {
     putf(m->out, "define internal void @\"static.end.%u\"() {\nL0:\n", index);
     e->slots_at = arena_pos(m->out);
     destroy_object(e, m->static_end_names.data[index], m->static_end_types.data[index], 0);
-    put_temp_slots(e);  // (the count of an array ended in a loop)
+    insert_slots(e);  // (the count of an array ended in a loop)
     if (e->why != nullptr) {
         // (Still defined, so that the module is whole: the object is then not ended.)
         arena_reset_to(m->out, start);
@@ -43414,7 +43741,8 @@ static void emit_table(Module* m, QualType type) {
             if (own) {
                 put(m->out, str_lit("] }, align 8\n\n"));
             } else {
-                putf(m->out, "] }, comdat($\"%.*s\"), align 8\n\n$\"%.*s\" = comdat any\n\n", S(table), S(table));
+                // ("largest", as cl.exe and clang-cl have it: a file compiled without RTTI has the same name with no locator before it.)
+                putf(m->out, "] }, comdat($\"%.*s\"), align 8\n\n$\"%.*s\" = comdat largest\n\n", S(table), S(table));
             }
             putf(m->out, "@\"%.*s\" = %sunnamed_addr alias ptr, getelementptr inbounds ({ [%u x ptr] }, ptr @\"%.*s.rtti\", i32 0, i32 0, i32 1)\n\n", S(table),
                  exported ? "dllexport " : own ? "internal " : "", entries.count + 1, S(table));
@@ -43843,6 +44171,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
     // (Of a class that is this object file's alone, as its other members are, or of an instance given one, "TArray<FMine>": another file may give
     // another class the same name.)
     const bool own_file = names_this_file(name) || (layout != nullptr && layout->decl != 0 && (in_unnamed_namespace(s, layout->decl) || object_file_class(s, layout->decl, layout->inst)));
+    debug_begin_given(e, type, destructor ? "~" : "", destructor || constructor ? nullptr : "operator=", name);
     putf(m->out, "define %s %s @\"%.*s\"(ptr %%this%s%s%s) %s{\nL0:\n",
          own_file ? "internal" : strong ? (exported ? "dso_local dllexport" : "dso_local") : exported ? "weak_odr dso_local dllexport" : kept ? "weak_odr dso_local" : "linkonce_odr dso_local",
          destructor ? "void" : "ptr", S(name), shift != 0 ? ".in" : "", takes_other ? ", ptr %other" : "", flagged ? ", i32 %is_most_derived" : "", strong || own_file ? "" : "comdat ");
@@ -43932,18 +44261,7 @@ static void emit_special(Module* m, QualType type, u32 kind, u32 decl, bool is_v
         eh_end(e);
         put_entry_addresses(e);
     }
-    if (e->why == nullptr && e->slot_count != 0) {
-        u64 mark = arena_pos(e->scratch);
-        for (u32 i = 0; i < e->slot_count; ++i) {
-            putf(e->scratch, "  %%m%u = alloca [%u x i8], align %u\n", i, e->slot_sizes[i], e->slot_aligns[i] & ~kSlotZeroed);
-            if (e->slot_aligns[i] & kSlotZeroed) putf(e->scratch, "  store i8 0, ptr %%m%u, align 1\n", i);
-        }
-        u64 len = arena_pos(e->scratch) - mark;
-        u64 tail = arena_pos(e->out) - e->slots_at;
-        arena_push(e->out, len, 1);
-        std::memmove(e->out->base + e->slots_at + len, e->out->base + e->slots_at, tail);
-        std::memcpy(e->out->base + e->slots_at, e->scratch->base + mark, len);
-    }
+    insert_slots(e);
     if (e->eh_begun) eh_give_back(e);
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
@@ -45716,7 +46034,7 @@ static bool emit_seh_helper(Emit* outer, u32 filter, u32 block, Str name) {
         eh_end(e);
         put_entry_addresses(e);
     }
-    put_temp_slots(e);
+    insert_slots(e);
     seh_put_named(e);
     if (e->eh_begun) eh_give_back(e);
     bool ok = e->why == nullptr;
@@ -45790,7 +46108,7 @@ static Str co_suspend_function(Emit* outer, u32 node, const CoAwait& a, const Va
     }
     eh_end(e);
     put_entry_addresses(e);
-    put_temp_slots(e);
+    insert_slots(e);
     eh_give_back(e);
     if (e->why == nullptr) {
         put(e->out, str_lit("}\n\n"));
@@ -46058,7 +46376,7 @@ static void emit_constructor_closure(Module* m, u32 decl, IrStats* stats) {
         ensure_block(e);
         put(m->out, str_lit("  ret void\n}\n\n"));
     }
-    put_temp_slots(e);
+    insert_slots(e);
     if (e->why != nullptr) {
         arena_reset_to(m->out, start);
         putf(m->out, "; not generated: %.*s: %s\n\n", S(name), e->why);
@@ -46437,6 +46755,18 @@ static bool in_pch_object(Module* m, u32 decl, u32 inst) {
     return std::strstr(linkage_of(m->s, decl, 0, true, &comdat), "dllexport") != nullptr;
 }
 
+// The errors from `first` on were found while function `used` of Module::used was generated: a note for each of the two calls nearest to it
+// and for the first of all, which is in the code the reader wrote. (Semantic analysis knows only of the bodies it read itself.)
+static void say_what_used(Module* m, u32 used, u32 first) {
+    u32 asked[3] = {};
+    for (u32 x = used + 1, k = 0; x != 0 && k < 64 && m->used.data[x - 1].at != 0; x = m->used.data[x - 1].by, ++k) asked[k < 2 ? k : 2] = m->used.data[x - 1].at;
+    if (asked[0] == 0) return;
+    for (u32 i = first; i < m->s->diags.count; ++i) {
+        SemaDiag& diag = m->s->diags.data[i];
+        if (diag.severity == static_cast<u8>(DiagSeverity::Error)) std::memcpy(diag.asked, asked, sizeof(asked));
+    }
+}
+
 static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
     Sema* s = m->s;
     const Decl& d = s->p->decls.data[decl];
@@ -46471,10 +46801,18 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
             emit_special(m, type_record(s, s->p->scopes.data[d.scope].owner, inst), of_template, decl, false, stats, false);
             --stats->functions;  // (counted by emit_special too)
             return;
-        } else if (emit_function(m, decl, inst, name, &why)) {
-            m->used.data[index].defined = true;
-            ++stats->generated;
-            return;
+        } else {
+            const u32 around = m->emitting;
+            const u32 told = static_cast<u32>(s->diags.count);
+            m->emitting = index + 1;
+            const bool emitted = emit_function(m, decl, inst, name, &why);
+            m->emitting = around;
+            if (s->diags.count != told) say_what_used(m, index, told);
+            if (emitted) {
+                m->used.data[index].defined = true;
+                ++stats->generated;
+                return;
+            }
         }
         if (m->closure_elsewhere && !m->no_deferring) {
             // (Its lambda's function may be among those still to be generated: tried again then.)
@@ -46879,6 +47217,92 @@ static void emit_static_integers(Module* m, u32 cls, u32 depth) {
     }
 }
 
+// Whether `decl` is in a template, or is one.
+static bool in_a_template(const Parser* p, u32 decl) {
+    for (u32 x = decl; x != 0; x = p->decls.data[x].parent) {
+        const Decl& d = p->decls.data[x];
+        if ((d.flags & (kDeclTemplated | kDeclSpecialization)) != 0 || d.kind == DeclKind::ClassTemplate || d.kind == DeclKind::FunctionTemplate) return true;
+    }
+    return false;
+}
+
+// The names looked for in bodies: a bit for each identifier's low bits, and the names themselves.
+struct ReachingNames {
+    u64 bits[1024];
+};
+
+static void add_reaching_name(Module* m, ReachingNames* quick, u32 name) {
+    m->reaching_names.find_or_add(name, 1);
+    quick->bits[(name >> 6) & 1023] |= u64{1} << (name & 63);
+}
+
+// Whether the body of function `fn` writes one of Module::reaching_names.
+static bool body_writes_one(Module* m, const ReachingNames* quick, u32 fn) {
+    const Parser* p = m->s->p;
+    const u32 body = p->decls.data[fn].init;
+    if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) return false;
+    const u32 block = p->nodes.data[body].last;
+    if (block == 0) return false;
+    const u32 open = p->nodes.data[block].tok;
+    u32 depth = 0;
+    for (u32 tok = p->nodes.data[body].tok; tok < p->toks.count; ++tok) {
+        const PpToken& t = p->toks.data[tok];
+        if (t.kind == Tok::Identifier) {
+            if ((quick->bits[(t.ident >> 6) & 1023] >> (t.ident & 63) & 1) != 0 && m->reaching_names.find(t.ident) != nullptr) return true;
+        } else if (tok >= open && t.kind == Tok::LBrace) {
+            ++depth;
+        } else if (tok >= open && t.kind == Tok::RBrace && --depth == 0) {
+            break;
+        }
+    }
+    return false;
+}
+
+// [temp.inst] has a static member of a class template instantiated by what names it, an inline function that is never
+// called among them, and one whose initializer does something is then in the object file, as clang has it: how cereal
+// registers its polymorphic types. This notes the name of `var` if it is such a member (one whose initializer is a call).
+static void note_reaching_member(Module* m, ReachingNames* quick, u32 var) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[var];
+    if (d.init == 0 || d.name == 0 || p->nodes.data[d.init].kind != NodeKind::Call) return;
+    const u32 owner = p->scopes.data[d.scope].owner;
+    if (owner == 0 || !in_a_template(p, owner)) return;
+    if (has_specifier(s, var, Kw::constexpr_) || (d.parent == owner && !has_specifier(s, var, Kw::inline_))) return;
+    add_reaching_name(m, quick, d.name);
+}
+
+// Adds to Module::reaching_names the names of the functions of templates that name one, and of those that name these.
+static void find_reaching_names(Module* m, ReachingNames* quick, const DeclWalk& functions) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    if (m->reaching_names.count == 0) return;
+    // (The functions of templates that may yet be found to lead to one.)
+    Array<u32> left = {};
+    left.init(m->scratch, 1024);
+    for (u32 i = 0; i < functions.count; ++i) {
+        const u32 x = walk_decl(functions, i);
+        const Decl& d = p->decls.data[x];
+        if (d.kind == DeclKind::Function && d.init != 0 && d.name != 0 && in_a_template(p, x)) left.push(x);
+    }
+    for (u32 round = 0, added = 1; round < 8 && added != 0; ++round) {
+        added = 0;
+        u32 kept = 0;
+        for (u32 i = 0; i < left.count; ++i) {
+            const u32 x = left.data[i];
+            const u32 name = p->decls.data[x].name;
+            if (m->reaching_names.find(name) != nullptr) continue;
+            if (body_writes_one(m, quick, x)) {
+                add_reaching_name(m, quick, name);
+                ++added;
+            } else {
+                left.data[kept++] = x;
+            }
+        }
+        left.truncate(kept);
+    }
+}
+
 Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOptions options) {
     const Parser* p = s->p;
     u64 start = arena_pos(out);
@@ -46938,6 +47362,9 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->thunks.init(scratch, 16);
     m->failed_globals.init(scratch, 16);
     m->anonymous_unions.init(scratch, 4);
+    m->reaching_names.init(scratch, 16);
+    m->roots.init(scratch, 8);
+    m->named = options.named;
     m->making_globals.init(scratch, 8);
     m->global_init_names.init(scratch, 16);
     m->global_init_apart.init(scratch, 16);
@@ -46966,7 +47393,10 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     put(out, str_lit("target triple = \"x86_64-pc-windows-msvc\"\n\n"));
     // The variables first: each one whose value is computed when the program starts is then
     // known, made or not, before a function names it.
-    const DeclWalk variables = walk_decls(p, looked_over(m), p->look_variables, scratch);
+    const bool only_roots = options.roots != nullptr;
+    const DeclWalk variables = only_roots ? DeclWalk{} : walk_decls(p, looked_over(m), p->look_variables, scratch);
+    ReachingNames* quick = push_array_zero<ReachingNames>(scratch, 1);
+    const bool reaching = !only_roots && m->look_over == nullptr && !m->pch_object;
     LookMark mark = look_mark(m, stats);
     u32 integers_of = 0;  // the outermost class whose static members that are integers were made last
     for (u32 i = 0; i < variables.count; ++i) {
@@ -46981,6 +47411,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             continue;
         }
         if (d.kind != DeclKind::Var || (where != ScopeKind::Namespace && where != ScopeKind::Class)) continue;
+        if (where == ScopeKind::Class && reaching) note_reaching_member(m, quick, decl);
         // (A partial specialization of a member template, "template <class A> int C<int>::w<A*> = 1;", is made where it is used.)
         if (where == ScopeKind::Class && (d.flags & kDeclSpecialization) && has_template_parameters(p, decl)) continue;
         // An explicit specialization of a variable template is a variable like any other, used here
@@ -47042,7 +47473,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         if (!integer_given_in_class(s, decl)) emit_static_member(m, decl);
     }
     if (m->look_over != nullptr && variables.count != 0) look_note(m, stats, walk_decl(variables, variables.count - 1), &mark, &m->look_over->look_variables);
-    const DeclWalk functions = walk_decls(p, looked_over(m), p->look_functions, scratch);
+    const DeclWalk functions = only_roots ? DeclWalk{} : walk_decls(p, looked_over(m), p->look_functions, scratch);
+    find_reaching_names(m, quick, functions);
     for (u32 i = 0; i < functions.count; ++i) {
         if (m->look_over != nullptr && i != 0) look_note(m, stats, walk_decl(functions, i - 1), &mark, &m->look_over->look_functions);
         u32 decl = walk_decl(functions, i);
@@ -47058,6 +47490,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             u32 owner = p->scopes.data[d.scope].owner;
             if (owner == 0 || (d.flags & kDeclFriend)) continue;
             if ((p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, owner) || member_of_explicit_specialization(s, decl)) {
+                // (A member an explicit specialization defines in its class is made where it is called, and is a root where not.)
+                if (d.kind == DeclKind::Function && d.parent == owner && !(d.flags & kDeclTemplated) && m->reaching_names.count != 0 &&
+                    member_of_explicit_specialization(s, decl) && body_writes_one(m, quick, decl)) {
+                    m->roots.push(IrNamedMember{decl, specialized_member_inst(s, decl)});
+                }
                 if (d.kind != DeclKind::Function || d.parent == owner || (d.flags & kDeclTemplated)) continue;
                 member_inst = specialized_member_inst(s, decl);
                 if (member_inst == 0) continue;
@@ -47121,20 +47558,51 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             emit_one(m, decl, 0, stats);
             continue;
         }
-        if (linkage[0] != 'd' && linkage[0] != 'w') continue;
+        if (linkage[0] != 'd' && linkage[0] != 'w') {
+            if (m->reaching_names.count != 0 && body_writes_one(m, quick, decl)) m->roots.push(IrNamedMember{decl, spec_inst});
+            continue;
+        }
         // (The precompiled prefix's object: only its exported functions, and what they need.)
         if (m->pch_object && std::strstr(linkage, "dllexport") == nullptr) continue;
         emit_one(m, decl, spec_inst, stats);
     }
     if (m->look_over != nullptr && functions.count != 0) look_note(m, stats, walk_decl(functions, functions.count - 1), &mark, &m->look_over->look_functions);
-    emit_exported_specials(m, stats);
+    for (u32 i = 0; i < options.root_count; ++i) {
+        m->is_wanted.find_or_add((u64{options.roots[i].inst} << 32) | options.roots[i].decl, 1);
+        m->wanted.push(Entity{options.roots[i].decl, options.roots[i].inst});
+    }
+    if (!only_roots) emit_exported_specials(m, stats);
     if (m->look_over != nullptr) {
         // (Going over the prefix for its image: the module itself is not wanted.)
         temp_end(temp);
         arena_reset_to(out, start);
         return Str{};
     }
-    emit_explicit_instantiations(m, stats);
+    if (!only_roots) emit_explicit_instantiations(m, stats);
+    // The static members of instances that only inline functions nothing calls name: found by generating those
+    // functions and what they want into a module that is thrown away, and made in this one.
+    if (m->roots.count != 0) {
+        IrNamedMembers* named = push_array_zero<IrNamedMembers>(scratch, 1);
+        IrOptions going = options;
+        going.roots = m->roots.data;
+        going.root_count = m->roots.count;
+        going.named = named;
+        const u64 out_at = arena_pos(out);
+        const Temp inner = temp_begin(scratch);
+        IrStats ignored = {};
+        ir_emit_module(s, out, scratch, &ignored, going);
+        temp_end(inner);
+        arena_reset_to(out, out_at);
+        for (u32 i = 0; i < named->count; ++i) {
+            const u32 member = named->list[i].decl;
+            const u32 inst = named->list[i].inst;
+            const QualType type = decl_type(s, member, inst);
+            if (type == 0 || is_unresolved(s, type)) continue;
+            m->only_if_computed = member;
+            made_at_start(m, member, inst, type);
+            m->only_if_computed = 0;
+        }
+    }
     // The members of the class templates' instances an exported class derives from: exported with
     // it, each one, whether used here or not.
     sema_exported_base(s, 1);

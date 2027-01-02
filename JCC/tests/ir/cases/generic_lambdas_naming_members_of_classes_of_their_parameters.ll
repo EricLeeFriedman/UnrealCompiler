@@ -83,7 +83,7 @@ L0:
   ret i32 1
 }
 
-define linkonce_odr dso_local i32 @"??$call_with_type@V<lambda_1>@?1??can@@YAHH@Z@@@YAHHV<lambda_1>@?1??can@@YAHH@Z@@Z"(i32 %a0, i8 %a1) comdat {
+define internal i32 @"??$call_with_type@V<lambda_1>@?1??can@@YAHH@Z@@@YAHHV<lambda_1>@?1??can@@YAHH@Z@@Z"(i32 %a0, i8 %a1) {
 L0:
   %v27 = alloca i32, align 4
   %v28 = alloca [1 x i8], align 1
@@ -106,8 +106,6 @@ L4:
 L1:
   unreachable
 }
-
-$"??$call_with_type@V<lambda_1>@?1??can@@YAHH@Z@@@YAHHV<lambda_1>@?1??can@@YAHH@Z@@Z" = comdat any
 
 define internal i32 @"lambda.6"(ptr %closure, i32 %a0) {
 L0:
@@ -134,7 +132,7 @@ L0:
   ret i32 %t0
 }
 
-define linkonce_odr dso_local i32 @"??$call_with_type@V<lambda_1>@?1??direct@@YAHH@Z@@@YAHHV<lambda_1>@?1??direct@@YAHH@Z@@Z"(i32 %a0, i8 %a1) comdat {
+define internal i32 @"??$call_with_type@V<lambda_1>@?1??direct@@YAHH@Z@@@YAHHV<lambda_1>@?1??direct@@YAHH@Z@@Z"(i32 %a0, i8 %a1) {
 L0:
   %v27 = alloca i32, align 4
   %v28 = alloca [1 x i8], align 1
@@ -157,8 +155,6 @@ L4:
 L1:
   unreachable
 }
-
-$"??$call_with_type@V<lambda_1>@?1??direct@@YAHH@Z@@@YAHHV<lambda_1>@?1??direct@@YAHH@Z@@Z" = comdat any
 
 define internal i32 @"lambda.9"(ptr %closure, i32 %a0) {
 L0:
@@ -270,7 +266,7 @@ L3:
   ret i32 7
 }
 
-define linkonce_odr dso_local i32 @"??$call_with_type@V<lambda_1>@?1??allocate@@YAHHH@Z@@@YAHHV<lambda_1>@?1??allocate@@YAHHH@Z@@Z"(i32 %a0, i64 %a1) comdat {
+define internal i32 @"??$call_with_type@V<lambda_1>@?1??allocate@@YAHHH@Z@@@YAHHV<lambda_1>@?1??allocate@@YAHHH@Z@@Z"(i32 %a0, i64 %a1) {
 L0:
   %v27 = alloca i32, align 4
   %v28 = alloca [8 x i8], align 8
@@ -293,8 +289,6 @@ L4:
 L1:
   unreachable
 }
-
-$"??$call_with_type@V<lambda_1>@?1??allocate@@YAHHH@Z@@@YAHHV<lambda_1>@?1??allocate@@YAHHH@Z@@Z" = comdat any
 
 declare dso_local noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64)
 

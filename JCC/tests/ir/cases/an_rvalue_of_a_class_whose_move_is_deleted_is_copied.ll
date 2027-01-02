@@ -644,15 +644,13 @@ L0:
 
 $"??$mv@UH2@@@@YA$$QEAUH2@@AEAU0@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$mv@V<lambda_1>@?3??implicit_ones@@YAHXZ@@@YA$$QEAV<lambda_1>@?3??implicit_ones@@YAHXZ@AEAV0?3??1@YAHXZ@@Z"(ptr %a0) comdat {
+define internal ptr @"??$mv@V<lambda_1>@?3??implicit_ones@@YAHXZ@@@YA$$QEAV<lambda_1>@?3??implicit_ones@@YAHXZ@AEAV0?3??1@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v37 = alloca ptr, align 8
   store ptr %a0, ptr %v37, align 8
   %t0 = load ptr, ptr %v37, align 8
   ret ptr %t0
 }
-
-$"??$mv@V<lambda_1>@?3??implicit_ones@@YAHXZ@@@YA$$QEAV<lambda_1>@?3??implicit_ones@@YAHXZ@AEAV0?3??1@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$mv@UH3@@@@YA$$QEAUH3@@AEAU0@@Z"(ptr %a0) comdat {
 L0:
@@ -1154,15 +1152,13 @@ L0:
 
 $"??4Hidden@@QEAAAEAU0@AEBU0@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$mv@V<lambda_1>@?1??closures@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??closures@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %a0) comdat {
+define internal ptr @"??$mv@V<lambda_1>@?1??closures@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??closures@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v37 = alloca ptr, align 8
   store ptr %a0, ptr %v37, align 8
   %t0 = load ptr, ptr %v37, align 8
   ret ptr %t0
 }
-
-$"??$mv@V<lambda_1>@?1??closures@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??closures@@YAHXZ@AEAV0?1??1@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0A@@QEAA@AEBU0@@Z"(ptr %this, ptr %a0) comdat {
 L0:

@@ -1,0 +1,52 @@
+// What programs that include a real library do: a pack of arguments to __builtin_operator_new and _delete, __builtin_memchr
+// beside a memchr of the program's own, __make_unsigned of the character types. And: a class whose base declares a const
+// copy assignment; a generic lambda compared with an object that converts to a pointer to a function; an operator whose
+// "B&&" takes a constructor; a "unsigned&&" through one of two conversion functions; "f<int>" given to a pointer whose type
+// says the parameter that has a default.
+typedef decltype(sizeof 0) size_type;
+template <class... A> void* get(A... a) { return __builtin_operator_new(a...); }
+template <class... A> void put(A... a) { __builtin_operator_delete(a...); }
+extern "C++" inline const void* memchr(const void* s, int c, size_type n) { return __builtin_memchr(s, c, n); }
+extern "C++" inline void* memchr(void* s, int c, size_type n) { return __builtin_memchr(s, c, n); }
+template <class T> int narrowed(T v) { __make_unsigned(T) u = static_cast<__make_unsigned(T)>(v); __make_signed(T) n = static_cast<__make_signed(T)>(v); return static_cast<int>(sizeof u) * 1000 + (u > 0) * 100 + (n < 0); }
+struct Assigns { int operator=(Assigns) const { return 1; } };
+struct Derived : Assigns { };
+int twice(int x) { return x * 2; }
+using Fn = int (*)(int);
+struct ToFn { operator Fn() const { return twice; } };
+inline constexpr auto same = [](auto x) { return x; };
+struct Made;
+struct Source { operator const Made&() const; };
+struct Made : Source { Made() {} Made(const Source&) {} };
+const Made kept;
+Source::operator const Made&() const { return kept; }
+int operator==(Made&&, const Source&) { return 4; }
+template <class T> T& ref();
+template <class Z> int chosen() { if constexpr (requires { ref<const Z>() == ref<Made>(); }) return 1; else return 0; }
+int seven = 3;
+struct Number { bool operator==(unsigned&& p) const { return p == 7; } };
+struct Two : Number { operator int&() { return seven; } operator int() { return 7; } };
+template <class Z> int bound() { if constexpr (requires { ref<const Z>() == ref<Z>(); }) return 1; else return 0; }
+template <class T = int> T one_more(T a) { return a + 1; }
+template <class R, class T = int> R two_more(T a) { return static_cast<R>(a) + 2; }
+int take(int (*f)(long long)) { return f(4); }
+long long take_wide(long long (*f)(long long)) { return f(1LL << 40); }
+template <class F> int any(F f) { return f(3); }
+int run() {
+    void* p = get(static_cast<size_type>(16));
+    put(p);
+    const char* text = "abc";
+    const char* found = static_cast<const char*>(memchr(static_cast<const void*>(text), 'b', 3));
+    int out = found - text + (p != nullptr) * 10;
+    out = out * 31 + narrowed(U'a') + narrowed(u'b') + narrowed(L'c') + narrowed(u8'd');
+    Derived x, y;
+    out = out * 31 + __is_assignable(Derived&, Derived&); x = y;
+    ToFn t;
+    out = out * 31 + (same != t) * 3 + (t == same) * 5;
+    Source s;
+    out = out * 31 + chosen<Source>() * 7 + (kept == s) * 0;
+    Two two;
+    const Two held;
+    out = out * 31 + bound<Two>() * 11 + (held == two) * 13;
+    return out * 31 + take(two_more<int>) + static_cast<int>(take_wide(one_more<>) >> 38) + take(two_more<int>) * 100 + any(one_more<>) + any(two_more<int>);
+}

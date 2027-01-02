@@ -1802,7 +1802,7 @@ L0:
   ret i32 3
 }
 
-define linkonce_odr dso_local ptr @"??0?$Ov2@V<lambda_1>@?1??c_t@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@QEAA@V<lambda_1>@?1??c_t@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@Z"(ptr %this, i8 %a0, i8 %a1, i8 %a2) comdat {
+define internal ptr @"??0?$Ov2@V<lambda_1>@?1??c_t@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@QEAA@V<lambda_1>@?1??c_t@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@Z"(ptr %this, i8 %a0, i8 %a1, i8 %a2) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [1 x i8], align 1
@@ -1825,8 +1825,6 @@ L0:
   %t6 = load ptr, ptr %this.addr, align 8
   ret ptr %t6
 }
-
-$"??0?$Ov2@V<lambda_1>@?1??c_t@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@QEAA@V<lambda_1>@?1??c_t@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@Z" = comdat any
 
 define internal ptr @"??0X@?1??c_C@@YAHXZ@QEAA@V<lambda_1>@?1??1@YAHXZ@@Z"(ptr %this, i8 %a0) {
 L0:
@@ -1916,7 +1914,7 @@ L0:
 
 $"?f@S@@QEAAJD@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??0?$Ov2@V<lambda_2>@?1??c_t@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@QEAA@V<lambda_2>@?1??c_t@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@Z"(ptr %this, i8 %a0, i8 %a1) comdat {
+define internal ptr @"??0?$Ov2@V<lambda_2>@?1??c_t@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@QEAA@V<lambda_2>@?1??c_t@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@Z"(ptr %this, i8 %a0, i8 %a1) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %this.addr = alloca ptr, align 8
@@ -1935,9 +1933,7 @@ L0:
   ret ptr %t5
 }
 
-$"??0?$Ov2@V<lambda_2>@?1??c_t@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@QEAA@V<lambda_2>@?1??c_t@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$Ov2@V<lambda_3>@?1??c_t@@YAHXZ@@@QEAA@V<lambda_3>@?1??c_t@@YAHXZ@@Z"(ptr %this, i8 %a0) comdat {
+define internal ptr @"??0?$Ov2@V<lambda_3>@?1??c_t@@YAHXZ@@@QEAA@V<lambda_3>@?1??c_t@@YAHXZ@@Z"(ptr %this, i8 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v188 = alloca [1 x i8], align 1
@@ -1948,8 +1944,6 @@ L0:
   %t2 = load ptr, ptr %this.addr, align 8
   ret ptr %t2
 }
-
-$"??0?$Ov2@V<lambda_3>@?1??c_t@@YAHXZ@@@QEAA@V<lambda_3>@?1??c_t@@YAHXZ@@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [1 x i8] c"\00", align 1
 

@@ -237,7 +237,7 @@ L2:
   ret i1 %t5
 }
 
-define linkonce_odr dso_local zeroext i1 @"??$with_type@V<lambda_1>@?1??run@@YAHXZ@@@YA?A_THV<lambda_1>@?1??run@@YAHXZ@@Z"(i32 %a0, ptr %a1) comdat {
+define internal zeroext i1 @"??$with_type@V<lambda_1>@?1??run@@YAHXZ@@@YA?A_THV<lambda_1>@?1??run@@YAHXZ@@Z"(i32 %a0, ptr %a1) {
 L0:
   %v12 = alloca i32, align 4
   %v13 = alloca ptr, align 8
@@ -262,8 +262,6 @@ L1:
   unreachable
 }
 
-$"??$with_type@V<lambda_1>@?1??run@@YAHXZ@@@YA?A_THV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local i32 @"??$make@US1@@H@@YA?AU?$Box@US1@@@@H@Z"(i32 %a0) comdat {
 L0:
   %m0 = alloca [4 x i8], align 4
@@ -285,7 +283,7 @@ L0:
 
 $"?cls@P1@@SAHXZ" = comdat any
 
-define linkonce_odr dso_local void @"??$reg@V<lambda_5_53402251070de44b>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_53402251070de44b>@?1??run@@YAHXZ@@Z"(ptr %this, i32 %a0, i8 %a1) comdat {
+define internal void @"??$reg@V<lambda_5_53402251070de44b>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_53402251070de44b>@?1??run@@YAHXZ@@Z"(ptr %this, i32 %a0, i8 %a1) {
 L0:
   %this.addr = alloca ptr, align 8
   %v53 = alloca i32, align 4
@@ -304,8 +302,6 @@ L0:
   store i32 %t5, ptr %t3, align 4
   ret void
 }
-
-$"??$reg@V<lambda_5_53402251070de44b>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_53402251070de44b>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$make@US2@@H@@YA?AU?$Box@US2@@@@H@Z"(i32 %a0) comdat {
 L0:
@@ -328,7 +324,7 @@ L0:
 
 $"?cls@P2@@SAHXZ" = comdat any
 
-define linkonce_odr dso_local void @"??$reg@V<lambda_5_699cdc353e7d8b57>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_699cdc353e7d8b57>@?1??run@@YAHXZ@@Z"(ptr %this, i32 %a0, i8 %a1) comdat {
+define internal void @"??$reg@V<lambda_5_699cdc353e7d8b57>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_699cdc353e7d8b57>@?1??run@@YAHXZ@@Z"(ptr %this, i32 %a0, i8 %a1) {
 L0:
   %this.addr = alloca ptr, align 8
   %v53 = alloca i32, align 4
@@ -347,8 +343,6 @@ L0:
   store i32 %t5, ptr %t3, align 4
   ret void
 }
-
-$"??$reg@V<lambda_5_699cdc353e7d8b57>@?1??run@@YAHXZ@@UI@@QEAAXHV<lambda_5_699cdc353e7d8b57>@?1??run@@YAHXZ@@Z" = comdat any
 
 define internal zeroext i1 @"lambda.12"(ptr %closure, i32 %a0) {
 L0:
@@ -414,7 +408,7 @@ L0:
   ret i1 true
 }
 
-define linkonce_odr dso_local zeroext i1 @"??$with_type@V<lambda_3_8d2e32824d274ce3>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_8d2e32824d274ce3>@?1??run@@YAHXZ@@Z"(i32 %a0, ptr %a1) comdat {
+define internal zeroext i1 @"??$with_type@V<lambda_3_8d2e32824d274ce3>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_8d2e32824d274ce3>@?1??run@@YAHXZ@@Z"(i32 %a0, ptr %a1) {
 L0:
   %v12 = alloca i32, align 4
   %v13 = alloca ptr, align 8
@@ -438,8 +432,6 @@ L4:
 L1:
   unreachable
 }
-
-$"??$with_type@V<lambda_3_8d2e32824d274ce3>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_8d2e32824d274ce3>@?1??run@@YAHXZ@@Z" = comdat any
 
 define internal zeroext i1 @"lambda.14"(ptr %closure, i32 %a0) {
 L0:
@@ -505,7 +497,7 @@ L0:
   ret i1 true
 }
 
-define linkonce_odr dso_local zeroext i1 @"??$with_type@V<lambda_3_883c47ca5639ff1f>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_883c47ca5639ff1f>@?1??run@@YAHXZ@@Z"(i32 %a0, ptr %a1) comdat {
+define internal zeroext i1 @"??$with_type@V<lambda_3_883c47ca5639ff1f>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_883c47ca5639ff1f>@?1??run@@YAHXZ@@Z"(i32 %a0, ptr %a1) {
 L0:
   %v12 = alloca i32, align 4
   %v13 = alloca ptr, align 8
@@ -529,8 +521,6 @@ L4:
 L1:
   unreachable
 }
-
-$"??$with_type@V<lambda_3_883c47ca5639ff1f>@?1??run@@YAHXZ@@@YA?A_THV<lambda_3_883c47ca5639ff1f>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0S1@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:

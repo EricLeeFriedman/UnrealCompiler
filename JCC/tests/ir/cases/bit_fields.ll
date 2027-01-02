@@ -8,123 +8,117 @@ L0:
   %v53 = alloca [16 x i8], align 4
   %t0 = getelementptr inbounds i8, ptr %v51, i64 4
   %t1 = call ptr @"??0Counted@@QEAA@XZ"(ptr %t0)
-  %t2 = trunc i32 9 to i8
-  %t3 = load i8, ptr %v51, align 1
-  %t4 = and i8 %t3, -16
-  %t5 = and i8 %t2, 15
-  %t6 = shl i8 %t5, 0
-  %t7 = or i8 %t4, %t6
-  store i8 %t7, ptr %v51, align 1
-  %t8 = trunc i32 300 to i16
-  %t9 = load i16, ptr %v51, align 1
-  %t10 = and i16 %t9, -8177
-  %t11 = and i16 %t8, 511
-  %t12 = shl i16 %t11, 4
-  %t13 = or i16 %t10, %t12
-  store i16 %t13, ptr %v51, align 1
-  %t14 = sub nsw i32 0, 7
-  %t15 = getelementptr inbounds i8, ptr %v51, i64 8
-  %t16 = trunc i32 %t14 to i8
-  %t17 = load i8, ptr %t15, align 1
-  %t18 = and i8 %t17, -64
-  %t19 = and i8 %t16, 63
-  %t20 = shl i8 %t19, 0
-  %t21 = or i8 %t18, %t20
-  store i8 %t21, ptr %t15, align 1
-  %t22 = getelementptr inbounds i8, ptr %v51, i64 12
-  %t23 = zext i1 true to i8
-  %t24 = load i8, ptr %t22, align 1
-  %t25 = and i8 %t24, -2
-  %t26 = and i8 %t23, 1
-  %t27 = shl i8 %t26, 0
-  %t28 = or i8 %t25, %t27
-  store i8 %t28, ptr %t22, align 1
+  %t2 = load i32, ptr %v51, align 1
+  %t3 = and i32 %t2, -16
+  %t4 = and i32 9, 15
+  %t5 = shl i32 %t4, 0
+  %t6 = or i32 %t3, %t5
+  store i32 %t6, ptr %v51, align 1
+  %t7 = load i32, ptr %v51, align 1
+  %t8 = and i32 %t7, -8177
+  %t9 = and i32 300, 511
+  %t10 = shl i32 %t9, 4
+  %t11 = or i32 %t8, %t10
+  store i32 %t11, ptr %v51, align 1
+  %t12 = sub nsw i32 0, 7
+  %t13 = getelementptr inbounds i8, ptr %v51, i64 8
+  %t14 = load i32, ptr %t13, align 1
+  %t15 = and i32 %t14, -64
+  %t16 = and i32 %t12, 63
+  %t17 = shl i32 %t16, 0
+  %t18 = or i32 %t15, %t17
+  store i32 %t18, ptr %t13, align 1
+  %t19 = getelementptr inbounds i8, ptr %v51, i64 12
+  %t20 = zext i1 true to i8
+  %t21 = load i8, ptr %t19, align 1
+  %t22 = and i8 %t21, -2
+  %t23 = and i8 %t20, 1
+  %t24 = shl i8 %t23, 0
+  %t25 = or i8 %t22, %t24
+  store i8 %t25, ptr %t19, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v52, ptr align 4 %v51, i64 2, i1 false)
-  %t29 = getelementptr inbounds i8, ptr %v52, i64 4
-  %t30 = getelementptr inbounds i8, ptr %v51, i64 4
-  %t31 = call ptr @"??0Counted@@QEAA@AEBU0@@Z"(ptr %t29, ptr %t30)
-  %t32 = getelementptr inbounds i8, ptr %v52, i64 8
-  %t33 = getelementptr inbounds i8, ptr %v51, i64 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t32, ptr align 4 %t33, i64 5, i1 false)
-  %t34 = getelementptr inbounds i8, ptr %v53, i64 4
-  %t35 = call ptr @"??0Counted@@QEAA@XZ"(ptr %t34)
-  %t36 = trunc i32 1 to i8
-  %t37 = load i8, ptr %v53, align 1
-  %t38 = and i8 %t37, -16
-  %t39 = and i8 %t36, 15
-  %t40 = shl i8 %t39, 0
-  %t41 = or i8 %t38, %t40
-  store i8 %t41, ptr %v53, align 1
-  %t42 = trunc i32 2 to i16
-  %t43 = load i16, ptr %v53, align 1
-  %t44 = and i16 %t43, -8177
-  %t45 = and i16 %t42, 511
-  %t46 = shl i16 %t45, 4
-  %t47 = or i16 %t44, %t46
-  store i16 %t47, ptr %v53, align 1
-  %t48 = getelementptr inbounds i8, ptr %v53, i64 8
-  %t49 = trunc i32 3 to i8
-  %t50 = load i8, ptr %t48, align 1
-  %t51 = and i8 %t50, -64
-  %t52 = and i8 %t49, 63
-  %t53 = shl i8 %t52, 0
-  %t54 = or i8 %t51, %t53
-  store i8 %t54, ptr %t48, align 1
-  %t55 = getelementptr inbounds i8, ptr %v53, i64 12
-  %t56 = zext i1 false to i8
-  %t57 = load i8, ptr %t55, align 1
-  %t58 = and i8 %t57, -2
-  %t59 = and i8 %t56, 1
-  %t60 = shl i8 %t59, 0
-  %t61 = or i8 %t58, %t60
-  store i8 %t61, ptr %t55, align 1
+  %t26 = getelementptr inbounds i8, ptr %v52, i64 4
+  %t27 = getelementptr inbounds i8, ptr %v51, i64 4
+  %t28 = call ptr @"??0Counted@@QEAA@AEBU0@@Z"(ptr %t26, ptr %t27)
+  %t29 = getelementptr inbounds i8, ptr %v52, i64 8
+  %t30 = getelementptr inbounds i8, ptr %v51, i64 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t29, ptr align 4 %t30, i64 5, i1 false)
+  %t31 = getelementptr inbounds i8, ptr %v53, i64 4
+  %t32 = call ptr @"??0Counted@@QEAA@XZ"(ptr %t31)
+  %t33 = load i32, ptr %v53, align 1
+  %t34 = and i32 %t33, -16
+  %t35 = and i32 1, 15
+  %t36 = shl i32 %t35, 0
+  %t37 = or i32 %t34, %t36
+  store i32 %t37, ptr %v53, align 1
+  %t38 = load i32, ptr %v53, align 1
+  %t39 = and i32 %t38, -8177
+  %t40 = and i32 2, 511
+  %t41 = shl i32 %t40, 4
+  %t42 = or i32 %t39, %t41
+  store i32 %t42, ptr %v53, align 1
+  %t43 = getelementptr inbounds i8, ptr %v53, i64 8
+  %t44 = load i32, ptr %t43, align 1
+  %t45 = and i32 %t44, -64
+  %t46 = and i32 3, 63
+  %t47 = shl i32 %t46, 0
+  %t48 = or i32 %t45, %t47
+  store i32 %t48, ptr %t43, align 1
+  %t49 = getelementptr inbounds i8, ptr %v53, i64 12
+  %t50 = zext i1 false to i8
+  %t51 = load i8, ptr %t49, align 1
+  %t52 = and i8 %t51, -2
+  %t53 = and i8 %t50, 1
+  %t54 = shl i8 %t53, 0
+  %t55 = or i8 %t52, %t54
+  store i8 %t55, ptr %t49, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v53, ptr align 4 %v52, i64 2, i1 false)
-  %t62 = getelementptr inbounds i8, ptr %v53, i64 4
-  %t63 = getelementptr inbounds i8, ptr %v52, i64 4
-  %t64 = load i32, ptr %t63, align 4
-  store i32 %t64, ptr %t62, align 4
-  %t65 = getelementptr inbounds i8, ptr %v53, i64 8
-  %t66 = getelementptr inbounds i8, ptr %v52, i64 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t65, ptr align 4 %t66, i64 5, i1 false)
-  %t67 = load i8, ptr %v52, align 1
-  %t68 = trunc i8 %t67 to i4
-  %t69 = zext i4 %t68 to i32
-  %t70 = load i16, ptr %v52, align 1
-  %t71 = lshr i16 %t70, 4
-  %t72 = trunc i16 %t71 to i9
-  %t73 = zext i9 %t72 to i32
-  %t74 = add nsw i32 %t69, %t73
-  %t75 = getelementptr inbounds i8, ptr %v52, i64 4
-  %t76 = load i32, ptr %t75, align 4
-  %t77 = mul nsw i32 %t76, 1000
-  %t78 = add nsw i32 %t74, %t77
-  %t79 = getelementptr inbounds i8, ptr %v52, i64 8
-  %t80 = load i8, ptr %t79, align 1
-  %t81 = trunc i8 %t80 to i6
-  %t82 = sext i6 %t81 to i32
-  %t83 = add nsw i32 %t78, %t82
-  %t84 = getelementptr inbounds i8, ptr %v52, i64 12
-  %t85 = load i8, ptr %t84, align 1
-  %t86 = trunc i8 %t85 to i1
-  br i1 %t86, label %L1, label %L2
+  %t56 = getelementptr inbounds i8, ptr %v53, i64 4
+  %t57 = getelementptr inbounds i8, ptr %v52, i64 4
+  %t58 = load i32, ptr %t57, align 4
+  store i32 %t58, ptr %t56, align 4
+  %t59 = getelementptr inbounds i8, ptr %v53, i64 8
+  %t60 = getelementptr inbounds i8, ptr %v52, i64 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 4 %t59, ptr align 4 %t60, i64 5, i1 false)
+  %t61 = load i8, ptr %v52, align 1
+  %t62 = trunc i8 %t61 to i4
+  %t63 = zext i4 %t62 to i32
+  %t64 = load i16, ptr %v52, align 1
+  %t65 = lshr i16 %t64, 4
+  %t66 = trunc i16 %t65 to i9
+  %t67 = zext i9 %t66 to i32
+  %t68 = add nsw i32 %t63, %t67
+  %t69 = getelementptr inbounds i8, ptr %v52, i64 4
+  %t70 = load i32, ptr %t69, align 4
+  %t71 = mul nsw i32 %t70, 1000
+  %t72 = add nsw i32 %t68, %t71
+  %t73 = getelementptr inbounds i8, ptr %v52, i64 8
+  %t74 = load i8, ptr %t73, align 1
+  %t75 = trunc i8 %t74 to i6
+  %t76 = sext i6 %t75 to i32
+  %t77 = add nsw i32 %t72, %t76
+  %t78 = getelementptr inbounds i8, ptr %v52, i64 12
+  %t79 = load i8, ptr %t78, align 1
+  %t80 = trunc i8 %t79 to i1
+  br i1 %t80, label %L1, label %L2
 L1:
   br label %L3
 L2:
   br label %L3
 L3:
-  %t87 = phi i32 [ 50, %L1 ], [ 0, %L2 ]
-  %t88 = add nsw i32 %t83, %t87
-  %t89 = load i16, ptr %v53, align 1
-  %t90 = lshr i16 %t89, 4
-  %t91 = trunc i16 %t90 to i9
-  %t92 = zext i9 %t91 to i32
-  %t93 = add nsw i32 %t88, %t92
-  %t94 = getelementptr inbounds i8, ptr %v53, i64 8
-  %t95 = load i8, ptr %t94, align 1
-  %t96 = trunc i8 %t95 to i6
-  %t97 = sext i6 %t96 to i32
-  %t98 = add nsw i32 %t93, %t97
-  ret i32 %t98
+  %t81 = phi i32 [ 50, %L1 ], [ 0, %L2 ]
+  %t82 = add nsw i32 %t77, %t81
+  %t83 = load i16, ptr %v53, align 1
+  %t84 = lshr i16 %t83, 4
+  %t85 = trunc i16 %t84 to i9
+  %t86 = zext i9 %t85 to i32
+  %t87 = add nsw i32 %t82, %t86
+  %t88 = getelementptr inbounds i8, ptr %v53, i64 8
+  %t89 = load i8, ptr %t88, align 1
+  %t90 = trunc i8 %t89 to i6
+  %t91 = sext i6 %t90 to i32
+  %t92 = add nsw i32 %t87, %t91
+  ret i32 %t92
 }
 
 define dso_local i32 @"?take@@YAHAEBH@Z"(ptr %a0) {
@@ -298,95 +292,91 @@ L0:
   %t38 = add nsw i32 703710, %t37
   %t39 = load ptr, ptr %v60, align 8
   %t40 = getelementptr inbounds i8, ptr %t39, i64 8
-  %t41 = trunc i32 %t38 to i24
-  %t42 = load i24, ptr %t40, align 1
-  %t43 = and i24 %t42, -1048576
-  %t44 = and i24 %t41, 1048575
-  %t45 = shl i24 %t44, 0
-  %t46 = or i24 %t43, %t45
-  store i24 %t46, ptr %t40, align 1
-  %t47 = load ptr, ptr %v60, align 8
-  %t48 = getelementptr inbounds i8, ptr %t47, i64 10
-  %t49 = trunc i32 4095 to i16
-  %t50 = load i16, ptr %t48, align 1
-  %t51 = and i16 %t50, -65521
-  %t52 = and i16 %t49, 4095
-  %t53 = shl i16 %t52, 4
-  %t54 = or i16 %t51, %t53
-  store i16 %t54, ptr %t48, align 1
-  %t55 = load i32, ptr %v61, align 4
-  %t56 = sub nsw i32 0, %t55
-  %t57 = load ptr, ptr %v60, align 8
-  %t58 = getelementptr inbounds i8, ptr %t57, i64 12
-  %t59 = trunc i32 %t56 to i8
-  %t60 = load i8, ptr %t58, align 1
-  %t61 = and i8 %t60, -32
-  %t62 = and i8 %t59, 31
-  %t63 = shl i8 %t62, 0
-  %t64 = or i8 %t61, %t63
-  store i8 %t64, ptr %t58, align 1
-  %t65 = sub nsw i32 0, 1000
-  %t66 = load ptr, ptr %v60, align 8
-  %t67 = getelementptr inbounds i8, ptr %t66, i64 12
-  %t68 = trunc i32 %t65 to i16
-  %t69 = load i16, ptr %t67, align 1
-  %t70 = and i16 %t69, -65505
-  %t71 = and i16 %t68, 2047
-  %t72 = shl i16 %t71, 5
-  %t73 = or i16 %t70, %t72
-  store i16 %t73, ptr %t67, align 1
-  %t74 = load i32, ptr %v61, align 4
-  %t75 = icmp sgt i32 %t74, 2
-  %t76 = load ptr, ptr %v60, align 8
-  %t77 = getelementptr inbounds i8, ptr %t76, i64 16
-  %t78 = zext i1 %t75 to i8
-  %t79 = load i8, ptr %t77, align 1
-  %t80 = and i8 %t79, -2
-  %t81 = and i8 %t78, 1
-  %t82 = shl i8 %t81, 0
-  %t83 = or i8 %t80, %t82
-  store i8 %t83, ptr %t77, align 1
-  %t84 = load ptr, ptr %v60, align 8
-  %t85 = getelementptr inbounds i8, ptr %t84, i64 16
-  %t86 = load i8, ptr %t85, align 1
-  %t87 = and i8 %t86, -7
-  %t88 = and i8 2, 3
-  %t89 = shl i8 %t88, 1
-  %t90 = or i8 %t87, %t89
-  store i8 %t90, ptr %t85, align 1
-  %t91 = load i32, ptr %v61, align 4
-  %t92 = sext i32 %t91 to i64
-  %t93 = sub i64 1099511627775, %t92
-  %t94 = load ptr, ptr %v60, align 8
-  %t95 = getelementptr inbounds i8, ptr %t94, i64 24
-  %t96 = trunc i64 %t93 to i40
-  %t97 = load i40, ptr %t95, align 1
-  %t98 = and i40 %t97, -1099511627776
-  %t99 = and i40 %t96, 1099511627775
-  %t100 = shl i40 %t99, 0
-  %t101 = or i40 %t98, %t100
-  store i40 %t101, ptr %t95, align 1
-  %t102 = load ptr, ptr %v60, align 8
-  %t103 = getelementptr inbounds i8, ptr %t102, i64 29
-  %t104 = sext i32 9 to i64
-  %t105 = trunc i64 %t104 to i8
-  %t106 = load i8, ptr %t103, align 1
-  %t107 = and i8 %t106, -8
-  %t108 = and i8 %t105, 7
-  %t109 = shl i8 %t108, 0
-  %t110 = or i8 %t107, %t109
-  store i8 %t110, ptr %t103, align 1
-  %t111 = sub nsw i32 0, 123456
-  %t112 = load ptr, ptr %v60, align 8
-  %t113 = getelementptr inbounds i8, ptr %t112, i64 29
-  %t114 = sext i32 %t111 to i64
-  %t115 = trunc i64 %t114 to i24
-  %t116 = load i24, ptr %t113, align 1
-  %t117 = and i24 %t116, -16777209
-  %t118 = and i24 %t115, 2097151
-  %t119 = shl i24 %t118, 3
-  %t120 = or i24 %t117, %t119
-  store i24 %t120, ptr %t113, align 1
+  %t41 = load i32, ptr %t40, align 1
+  %t42 = and i32 %t41, -1048576
+  %t43 = and i32 %t38, 1048575
+  %t44 = shl i32 %t43, 0
+  %t45 = or i32 %t42, %t44
+  store i32 %t45, ptr %t40, align 1
+  %t46 = load ptr, ptr %v60, align 8
+  %t47 = getelementptr inbounds i8, ptr %t46, i64 10
+  %t48 = getelementptr inbounds i8, ptr %t47, i64 -2
+  %t49 = load i32, ptr %t48, align 1
+  %t50 = and i32 %t49, -4293918721
+  %t51 = and i32 4095, 4095
+  %t52 = shl i32 %t51, 20
+  %t53 = or i32 %t50, %t52
+  store i32 %t53, ptr %t48, align 1
+  %t54 = load i32, ptr %v61, align 4
+  %t55 = sub nsw i32 0, %t54
+  %t56 = load ptr, ptr %v60, align 8
+  %t57 = getelementptr inbounds i8, ptr %t56, i64 12
+  %t58 = load i32, ptr %t57, align 1
+  %t59 = and i32 %t58, -32
+  %t60 = and i32 %t55, 31
+  %t61 = shl i32 %t60, 0
+  %t62 = or i32 %t59, %t61
+  store i32 %t62, ptr %t57, align 1
+  %t63 = sub nsw i32 0, 1000
+  %t64 = load ptr, ptr %v60, align 8
+  %t65 = getelementptr inbounds i8, ptr %t64, i64 12
+  %t66 = load i32, ptr %t65, align 1
+  %t67 = and i32 %t66, -65505
+  %t68 = and i32 %t63, 2047
+  %t69 = shl i32 %t68, 5
+  %t70 = or i32 %t67, %t69
+  store i32 %t70, ptr %t65, align 1
+  %t71 = load i32, ptr %v61, align 4
+  %t72 = icmp sgt i32 %t71, 2
+  %t73 = load ptr, ptr %v60, align 8
+  %t74 = getelementptr inbounds i8, ptr %t73, i64 16
+  %t75 = zext i1 %t72 to i8
+  %t76 = load i8, ptr %t74, align 1
+  %t77 = and i8 %t76, -2
+  %t78 = and i8 %t75, 1
+  %t79 = shl i8 %t78, 0
+  %t80 = or i8 %t77, %t79
+  store i8 %t80, ptr %t74, align 1
+  %t81 = load ptr, ptr %v60, align 8
+  %t82 = getelementptr inbounds i8, ptr %t81, i64 16
+  %t83 = load i8, ptr %t82, align 1
+  %t84 = and i8 %t83, -7
+  %t85 = and i8 2, 3
+  %t86 = shl i8 %t85, 1
+  %t87 = or i8 %t84, %t86
+  store i8 %t87, ptr %t82, align 1
+  %t88 = load i32, ptr %v61, align 4
+  %t89 = sext i32 %t88 to i64
+  %t90 = sub i64 1099511627775, %t89
+  %t91 = load ptr, ptr %v60, align 8
+  %t92 = getelementptr inbounds i8, ptr %t91, i64 24
+  %t93 = load i64, ptr %t92, align 1
+  %t94 = and i64 %t93, -1099511627776
+  %t95 = and i64 %t90, 1099511627775
+  %t96 = shl i64 %t95, 0
+  %t97 = or i64 %t94, %t96
+  store i64 %t97, ptr %t92, align 1
+  %t98 = load ptr, ptr %v60, align 8
+  %t99 = getelementptr inbounds i8, ptr %t98, i64 29
+  %t100 = sext i32 9 to i64
+  %t101 = getelementptr inbounds i8, ptr %t99, i64 -5
+  %t102 = load i64, ptr %t101, align 1
+  %t103 = and i64 %t102, -7696581394433
+  %t104 = and i64 %t100, 7
+  %t105 = shl i64 %t104, 40
+  %t106 = or i64 %t103, %t105
+  store i64 %t106, ptr %t101, align 1
+  %t107 = sub nsw i32 0, 123456
+  %t108 = load ptr, ptr %v60, align 8
+  %t109 = getelementptr inbounds i8, ptr %t108, i64 29
+  %t110 = sext i32 %t107 to i64
+  %t111 = getelementptr inbounds i8, ptr %t109, i64 -5
+  %t112 = load i64, ptr %t111, align 1
+  %t113 = and i64 %t112, 8796093022207
+  %t114 = and i64 %t110, 2097151
+  %t115 = shl i64 %t114, 43
+  %t116 = or i64 %t113, %t115
+  store i64 %t116, ptr %t111, align 1
   ret void
 }
 
@@ -413,101 +403,97 @@ L0:
   %t15 = trunc i24 %t14 to i20
   %t16 = zext i20 %t15 to i32
   %t17 = sub nsw i32 %t16, 5
-  %t18 = trunc i32 %t17 to i24
-  %t19 = load i24, ptr %t13, align 1
-  %t20 = and i24 %t19, -1048576
-  %t21 = and i24 %t18, 1048575
-  %t22 = shl i24 %t21, 0
-  %t23 = or i24 %t20, %t22
-  store i24 %t23, ptr %t13, align 1
-  %t24 = load ptr, ptr %v63, align 8
-  %t25 = getelementptr inbounds i8, ptr %t24, i64 12
-  %t26 = load i8, ptr %t25, align 1
-  %t27 = trunc i8 %t26 to i5
-  %t28 = sext i5 %t27 to i32
-  %t29 = add nsw i32 %t28, 1
-  %t30 = trunc i32 %t29 to i8
-  %t31 = load i8, ptr %t25, align 1
-  %t32 = and i8 %t31, -32
-  %t33 = and i8 %t30, 31
-  %t34 = shl i8 %t33, 0
-  %t35 = or i8 %t32, %t34
-  store i8 %t35, ptr %t25, align 1
-  %t36 = load ptr, ptr %v63, align 8
-  %t37 = getelementptr inbounds i8, ptr %t36, i64 12
-  %t38 = load i16, ptr %t37, align 1
-  %t39 = lshr i16 %t38, 5
-  %t40 = trunc i16 %t39 to i11
-  %t41 = sext i11 %t40 to i32
-  %t42 = add nsw i32 %t41, 1
-  %t43 = trunc i32 %t42 to i16
-  %t44 = load i16, ptr %t37, align 1
-  %t45 = and i16 %t44, -65505
-  %t46 = and i16 %t43, 2047
-  %t47 = shl i16 %t46, 5
-  %t48 = or i16 %t45, %t47
-  store i16 %t48, ptr %t37, align 1
-  %t49 = load ptr, ptr %v63, align 8
-  %t50 = getelementptr inbounds i8, ptr %t49, i64 10
-  %t51 = load i16, ptr %t50, align 1
-  %t52 = lshr i16 %t51, 4
-  %t53 = trunc i16 %t52 to i12
-  %t54 = zext i12 %t53 to i32
-  %t55 = ashr i32 %t54, 2
-  %t56 = trunc i32 %t55 to i16
-  %t57 = load i16, ptr %t50, align 1
-  %t58 = and i16 %t57, -65521
-  %t59 = and i16 %t56, 4095
-  %t60 = shl i16 %t59, 4
-  %t61 = or i16 %t58, %t60
-  store i16 %t61, ptr %t50, align 1
-  %t62 = load ptr, ptr %v63, align 8
-  %t63 = getelementptr inbounds i8, ptr %t62, i64 24
-  %t64 = load i40, ptr %t63, align 1
-  %t65 = zext i40 %t64 to i64
-  %t66 = sext i32 1 to i64
-  %t67 = or i64 %t65, %t66
-  %t68 = trunc i64 %t67 to i40
-  %t69 = load i40, ptr %t63, align 1
-  %t70 = and i40 %t69, -1099511627776
-  %t71 = and i40 %t68, 1099511627775
-  %t72 = shl i40 %t71, 0
-  %t73 = or i40 %t70, %t72
-  store i40 %t73, ptr %t63, align 1
-  %t74 = load ptr, ptr %v63, align 8
-  %t75 = getelementptr inbounds i8, ptr %t74, i64 29
-  %t76 = load i24, ptr %t75, align 1
-  %t77 = lshr i24 %t76, 3
-  %t78 = trunc i24 %t77 to i21
-  %t79 = sext i21 %t78 to i32
-  %t80 = mul nsw i32 %t79, 2
-  %t81 = sext i32 %t80 to i64
-  %t82 = trunc i64 %t81 to i24
-  %t83 = load i24, ptr %t75, align 1
-  %t84 = and i24 %t83, -16777209
-  %t85 = and i24 %t82, 2097151
-  %t86 = shl i24 %t85, 3
-  %t87 = or i24 %t84, %t86
-  store i24 %t87, ptr %t75, align 1
-  %t88 = load ptr, ptr %v63, align 8
-  %t89 = trunc i32 2 to i8
-  %t90 = load i8, ptr %t88, align 1
-  %t91 = and i8 %t90, -225
-  %t92 = and i8 %t89, 7
-  %t93 = shl i8 %t92, 5
-  %t94 = or i8 %t91, %t93
-  store i8 %t94, ptr %t88, align 1
-  %t95 = load i8, ptr %t88, align 1
-  %t96 = lshr i8 %t95, 5
-  %t97 = trunc i8 %t96 to i3
-  %t98 = zext i3 %t97 to i32
-  %t99 = load ptr, ptr %v63, align 8
-  %t100 = load i8, ptr %t99, align 1
-  %t101 = lshr i8 %t100, 5
-  %t102 = trunc i8 %t101 to i3
-  %t103 = zext i3 %t102 to i32
-  %t104 = add nsw i32 %t98, %t103
-  ret i32 %t104
+  %t18 = load i32, ptr %t13, align 1
+  %t19 = and i32 %t18, -1048576
+  %t20 = and i32 %t17, 1048575
+  %t21 = shl i32 %t20, 0
+  %t22 = or i32 %t19, %t21
+  store i32 %t22, ptr %t13, align 1
+  %t23 = load ptr, ptr %v63, align 8
+  %t24 = getelementptr inbounds i8, ptr %t23, i64 12
+  %t25 = load i8, ptr %t24, align 1
+  %t26 = trunc i8 %t25 to i5
+  %t27 = sext i5 %t26 to i32
+  %t28 = add nsw i32 %t27, 1
+  %t29 = load i32, ptr %t24, align 1
+  %t30 = and i32 %t29, -32
+  %t31 = and i32 %t28, 31
+  %t32 = shl i32 %t31, 0
+  %t33 = or i32 %t30, %t32
+  store i32 %t33, ptr %t24, align 1
+  %t34 = load ptr, ptr %v63, align 8
+  %t35 = getelementptr inbounds i8, ptr %t34, i64 12
+  %t36 = load i16, ptr %t35, align 1
+  %t37 = lshr i16 %t36, 5
+  %t38 = trunc i16 %t37 to i11
+  %t39 = sext i11 %t38 to i32
+  %t40 = add nsw i32 %t39, 1
+  %t41 = load i32, ptr %t35, align 1
+  %t42 = and i32 %t41, -65505
+  %t43 = and i32 %t40, 2047
+  %t44 = shl i32 %t43, 5
+  %t45 = or i32 %t42, %t44
+  store i32 %t45, ptr %t35, align 1
+  %t46 = load ptr, ptr %v63, align 8
+  %t47 = getelementptr inbounds i8, ptr %t46, i64 10
+  %t48 = load i16, ptr %t47, align 1
+  %t49 = lshr i16 %t48, 4
+  %t50 = trunc i16 %t49 to i12
+  %t51 = zext i12 %t50 to i32
+  %t52 = ashr i32 %t51, 2
+  %t53 = getelementptr inbounds i8, ptr %t47, i64 -2
+  %t54 = load i32, ptr %t53, align 1
+  %t55 = and i32 %t54, -4293918721
+  %t56 = and i32 %t52, 4095
+  %t57 = shl i32 %t56, 20
+  %t58 = or i32 %t55, %t57
+  store i32 %t58, ptr %t53, align 1
+  %t59 = load ptr, ptr %v63, align 8
+  %t60 = getelementptr inbounds i8, ptr %t59, i64 24
+  %t61 = load i40, ptr %t60, align 1
+  %t62 = zext i40 %t61 to i64
+  %t63 = sext i32 1 to i64
+  %t64 = or i64 %t62, %t63
+  %t65 = load i64, ptr %t60, align 1
+  %t66 = and i64 %t65, -1099511627776
+  %t67 = and i64 %t64, 1099511627775
+  %t68 = shl i64 %t67, 0
+  %t69 = or i64 %t66, %t68
+  store i64 %t69, ptr %t60, align 1
+  %t70 = load ptr, ptr %v63, align 8
+  %t71 = getelementptr inbounds i8, ptr %t70, i64 29
+  %t72 = load i24, ptr %t71, align 1
+  %t73 = lshr i24 %t72, 3
+  %t74 = trunc i24 %t73 to i21
+  %t75 = sext i21 %t74 to i32
+  %t76 = mul nsw i32 %t75, 2
+  %t77 = sext i32 %t76 to i64
+  %t78 = getelementptr inbounds i8, ptr %t71, i64 -5
+  %t79 = load i64, ptr %t78, align 1
+  %t80 = and i64 %t79, 8796093022207
+  %t81 = and i64 %t77, 2097151
+  %t82 = shl i64 %t81, 43
+  %t83 = or i64 %t80, %t82
+  store i64 %t83, ptr %t78, align 1
+  %t84 = load ptr, ptr %v63, align 8
+  %t85 = trunc i32 2 to i8
+  %t86 = load i8, ptr %t84, align 1
+  %t87 = and i8 %t86, -225
+  %t88 = and i8 %t85, 7
+  %t89 = shl i8 %t88, 5
+  %t90 = or i8 %t87, %t89
+  store i8 %t90, ptr %t84, align 1
+  %t91 = load i8, ptr %t84, align 1
+  %t92 = lshr i8 %t91, 5
+  %t93 = trunc i8 %t92 to i3
+  %t94 = zext i3 %t93 to i32
+  %t95 = load ptr, ptr %v63, align 8
+  %t96 = load i8, ptr %t95, align 1
+  %t97 = lshr i8 %t96, 5
+  %t98 = trunc i8 %t97 to i3
+  %t99 = zext i3 %t98 to i32
+  %t100 = add nsw i32 %t94, %t99
+  ret i32 %t100
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {

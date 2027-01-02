@@ -1,0 +1,16 @@
+// A function that nothing calls still instantiates what it names: a static member of a class template whose
+// initializer does something is then made when the program starts ([temp.inst], as cereal registers its types).
+// What only an uninstantiated template names is not.
+int n;
+template <class T> struct St { static T& create() { static T t; (void)instance; return t; } static T& get() { return create(); } static T& instance; };
+template <class T> T& St<T>::instance = St<T>::create();
+template <int N> struct VC { VC() { n += N; } };
+template <class B> struct Rg { static void bind() { St<B>::get(); } };
+template <class B> struct Rel;
+template <> struct Rel<VC<1>> { static void bind() { Rg<VC<1>>::bind(); } };
+struct Plain { static void bind() { Rg<VC<10>>::bind(); } };
+inline void free_one() { Rg<VC<100>>::bind(); }
+template <class T> struct Gen { static void bind() { Rg<VC<1000>>::bind(); } };
+static void stat() { Rg<VC<10000>>::bind(); }
+
+int run() { return n; }

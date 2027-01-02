@@ -362,7 +362,7 @@ L0:
 
 $"??$ps@UA@n3@@UD@2@UB9@2@UB8@2@UB7@2@UB6@2@UB5@2@UB4@2@UB3@2@UB2@2@UC1@2@UC2@2@UC3@2@UC4@2@UC5@2@TC6@2@UC7@2@UC8@2@UC9@2@@n3@@YAXXZ" = comdat any
 
-define linkonce_odr dso_local void @"??$ps@V<lambda_1>@l@?A0x74C3D617@n3@@V1l2@?A0x74C3D617@3@HPEAH$$TUD1@3@UD2@3@UD3@3@UD4@3@UD5@3@@n3@@YAXXZ"() comdat {
+define internal void @"??$ps@V<lambda_1>@l@?A0x74C3D617@n3@@V1l2@?A0x74C3D617@3@HPEAH$$TUD1@3@UD2@3@UD3@3@UD4@3@UD5@3@@n3@@YAXXZ"() {
 L0:
   call void @"??$p@V<lambda_1>@l@?A0x74C3D617@n3@@@n3@@YAXXZ"()
   call void @"??$p@V<lambda_1>@l2@?A0x74C3D617@n3@@@n3@@YAXXZ"()
@@ -376,8 +376,6 @@ L0:
   call void @"??$p@UD5@n3@@@n3@@YAXXZ"()
   ret void
 }
-
-$"??$ps@V<lambda_1>@l@?A0x74C3D617@n3@@V1l2@?A0x74C3D617@3@HPEAH$$TUD1@3@UD2@3@UD3@3@UD4@3@UD5@3@@n3@@YAXXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$printf@_N_N_N_N_N@n3@@YAHPEBD_N1111@Z"(ptr %a0, i1 zeroext %a1, i1 zeroext %a2, i1 zeroext %a3, i1 zeroext %a4, i1 zeroext %a5) comdat {
 L0:
@@ -1166,21 +1164,17 @@ L0:
 
 $"??$p@UC9@n3@@@n3@@YAXXZ" = comdat any
 
-define linkonce_odr dso_local void @"??$p@V<lambda_1>@l@?A0x74C3D617@n3@@@n3@@YAXXZ"() comdat {
+define internal void @"??$p@V<lambda_1>@l@?A0x74C3D617@n3@@@n3@@YAXXZ"() {
 L0:
   %t0 = call i32 @"??$printf@_N_N@n3@@YAHPEBD_N1@Z"(ptr @.str.5, i1 zeroext true, i1 zeroext true)
   ret void
 }
 
-$"??$p@V<lambda_1>@l@?A0x74C3D617@n3@@@n3@@YAXXZ" = comdat any
-
-define linkonce_odr dso_local void @"??$p@V<lambda_1>@l2@?A0x74C3D617@n3@@@n3@@YAXXZ"() comdat {
+define internal void @"??$p@V<lambda_1>@l2@?A0x74C3D617@n3@@@n3@@YAXXZ"() {
 L0:
   %t0 = call i32 @"??$printf@_N_N@n3@@YAHPEBD_N1@Z"(ptr @.str.5, i1 zeroext true, i1 zeroext true)
   ret void
 }
-
-$"??$p@V<lambda_1>@l2@?A0x74C3D617@n3@@@n3@@YAXXZ" = comdat any
 
 define linkonce_odr dso_local void @"??$p@H@n3@@YAXXZ"() comdat {
 L0:

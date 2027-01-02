@@ -35,7 +35,7 @@ L0:
 
 $"??$Make@H@@YAHHAEBU?$Arr@H@@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$Make@V<lambda_1>@?1??run@@YAHXZ@H@@YAHH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(i32 %a0, ptr %a1) comdat {
+define internal i32 @"??$Make@V<lambda_1>@?1??run@@YAHXZ@H@@YAHH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(i32 %a0, ptr %a1) {
 L0:
   %v60 = alloca i32, align 4
   %v61 = alloca ptr, align 8
@@ -43,8 +43,6 @@ L0:
   store ptr %a1, ptr %v61, align 8
   ret i32 1
 }
-
-$"??$Make@V<lambda_1>@?1??run@@YAHXZ@H@@YAHH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

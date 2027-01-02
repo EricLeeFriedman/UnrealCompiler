@@ -146,7 +146,7 @@ L0:
   ret i32 %t9
 }
 
-define linkonce_odr dso_local void @"?go@?$T1@V<lambda_1>@?1??a2@@YAHXZ@@@QEAAXXZ"(ptr %this) comdat {
+define internal void @"?go@?$T1@V<lambda_1>@?1??a2@@YAHXZ@@@QEAAXXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -159,9 +159,7 @@ L0:
   ret void
 }
 
-$"?go@?$T1@V<lambda_1>@?1??a2@@YAHXZ@@@QEAAXXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?g2@?$T1@V<lambda_1>@?1??a3@@YAHXZ@@@QEAAHXZ"(ptr %this) comdat {
+define internal i32 @"?g2@?$T1@V<lambda_1>@?1??a3@@YAHXZ@@@QEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -177,9 +175,7 @@ L0:
   ret i32 %t7
 }
 
-$"?g2@?$T1@V<lambda_1>@?1??a3@@YAHXZ@@@QEAAHXZ" = comdat any
-
-define linkonce_odr dso_local void @"?go@?$T1@V<lambda_1>@?1??a5@@YAHXZ@@@QEAAXXZ"(ptr %this) comdat {
+define internal void @"?go@?$T1@V<lambda_1>@?1??a5@@YAHXZ@@@QEAAXXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -190,8 +186,6 @@ L0:
   store i32 %t3, ptr %t1, align 4
   ret void
 }
-
-$"?go@?$T1@V<lambda_1>@?1??a5@@YAHXZ@@@QEAAXXZ" = comdat any
 
 declare dso_local noundef nonnull ptr @"??2@YAPEAX_K@Z"(i64)
 

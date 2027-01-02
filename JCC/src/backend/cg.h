@@ -887,6 +887,7 @@ inline const Str* called_asm(const FnCg* c, const CallWords* call) {
 void gen_edge(FnCg* c, u32 to, bool flags_wanted = false);  // flags_wanted: a jump after it reads them  // what the phis of block `to` get when control comes from the current block
 bool edge_has_moves(FnCg* c, u32 to);
 void jump_to_block(FnCg* c, u32 to);  // nothing when it is generated next
+void gen_invoke_end(FnCg* c, const Inst& inst, const CallWords* call);  // the way on after an invoke; nothing for a call
 void emit_epilogue(FnCg* c);  // up to the return, without it
 void finish_frame(FnCg* c);  // how large it is: when nothing can be added to it any more
 

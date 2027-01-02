@@ -1,0 +1,28 @@
+// (The closure's type is a class's argument: calling it lays the closure out where the pack is being gone through.)
+template <class T> T&& forwarded(T& t) { return static_cast<T&&>(t); }
+
+template <class Eq> struct Table {
+    Eq e;
+    int n = 0;
+    template <class... Args> int put(bool b, Args&&... args) {
+        if (b && e(1, 1)) goto done;
+        {
+            int v(forwarded<Args>(args)...);
+            n += v;
+        }
+    done:
+        return n;
+    }
+    template <class... Args> int sum(Args... args) {
+        int first = e(2, 2) ? 100 : 200;
+        return first + (0 + ... + args) + static_cast<int>(sizeof...(Args));
+    }
+};
+
+int run() {
+    Table<decltype([](int a, int b) { return a == b; })> t;
+    int x = t.put(false, 3);
+    x += t.put(true, 40);
+    x += t.put(false, 500);
+    return x * 10000 + t.sum(1, 2, 3);
+}

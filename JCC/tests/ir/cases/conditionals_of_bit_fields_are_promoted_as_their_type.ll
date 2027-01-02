@@ -8,57 +8,54 @@ L0:
   %v26 = alloca [24 x i8], align 8
   %v27 = alloca i8, align 1
   call void @llvm.memset.p0.i64(ptr align 8 %v26, i8 0, i64 24, i1 false)
-  %t0 = trunc i32 5 to i8
-  %t1 = load i8, ptr %v26, align 1
-  %t2 = and i8 %t1, -16
-  %t3 = and i8 %t0, 15
-  %t4 = shl i8 %t3, 0
-  %t5 = or i8 %t2, %t4
-  store i8 %t5, ptr %v26, align 1
-  %t6 = trunc i32 1 to i8
-  %t7 = load i8, ptr %v26, align 1
-  %t8 = and i8 %t7, -113
-  %t9 = and i8 %t6, 7
-  %t10 = shl i8 %t9, 4
-  %t11 = or i8 %t8, %t10
-  store i8 %t11, ptr %v26, align 1
-  %t12 = trunc i32 7 to i16
-  %t13 = load i16, ptr %v26, align 1
-  %t14 = and i16 %t13, -897
-  %t15 = and i16 %t12, 7
-  %t16 = shl i16 %t15, 7
-  %t17 = or i16 %t14, %t16
-  store i16 %t17, ptr %v26, align 1
-  %t18 = load i8, ptr %v26, align 1
-  %t19 = lshr i8 %t18, 4
-  %t20 = trunc i8 %t19 to i3
-  %t21 = sext i3 %t20 to i32
-  %t22 = icmp ne i32 %t21, 0
-  %t23 = zext i1 %t22 to i8
-  store i8 %t23, ptr %v27, align 1
-  %t24 = load i8, ptr %v27, align 1
-  %t25 = trunc i8 %t24 to i1
-  br i1 %t25, label %L1, label %L2
+  %t0 = load i32, ptr %v26, align 1
+  %t1 = and i32 %t0, -16
+  %t2 = and i32 5, 15
+  %t3 = shl i32 %t2, 0
+  %t4 = or i32 %t1, %t3
+  store i32 %t4, ptr %v26, align 1
+  %t5 = load i32, ptr %v26, align 1
+  %t6 = and i32 %t5, -113
+  %t7 = and i32 1, 7
+  %t8 = shl i32 %t7, 4
+  %t9 = or i32 %t6, %t8
+  store i32 %t9, ptr %v26, align 1
+  %t10 = load i32, ptr %v26, align 1
+  %t11 = and i32 %t10, -897
+  %t12 = and i32 7, 7
+  %t13 = shl i32 %t12, 7
+  %t14 = or i32 %t11, %t13
+  store i32 %t14, ptr %v26, align 1
+  %t15 = load i8, ptr %v26, align 1
+  %t16 = lshr i8 %t15, 4
+  %t17 = trunc i8 %t16 to i3
+  %t18 = sext i3 %t17 to i32
+  %t19 = icmp ne i32 %t18, 0
+  %t20 = zext i1 %t19 to i8
+  store i8 %t20, ptr %v27, align 1
+  %t21 = load i8, ptr %v27, align 1
+  %t22 = trunc i8 %t21 to i1
+  br i1 %t22, label %L1, label %L2
 L1:
-  %t26 = load i8, ptr %v26, align 1
-  %t27 = trunc i8 %t26 to i4
-  %t28 = zext i4 %t27 to i32
-  store i32 %t28, ptr %m0, align 4
+  %t23 = load i8, ptr %v26, align 1
+  %t24 = trunc i8 %t23 to i4
+  %t25 = zext i4 %t24 to i32
+  store i32 %t25, ptr %m0, align 4
   br label %L3
 L2:
-  %t29 = load i16, ptr %v26, align 1
-  %t30 = lshr i16 %t29, 7
-  %t31 = trunc i16 %t30 to i3
-  %t32 = zext i3 %t31 to i32
-  store i32 %t32, ptr %m1, align 4
+  %t26 = load i16, ptr %v26, align 1
+  %t27 = lshr i16 %t26, 7
+  %t28 = trunc i16 %t27 to i3
+  %t29 = zext i3 %t28 to i32
+  store i32 %t29, ptr %m1, align 4
   br label %L3
 L3:
-  %t33 = phi ptr [ %m0, %L1 ], [ %m1, %L2 ]
-  %t34 = load i32, ptr %t33, align 4
-  %t35 = sub i32 %t34, 6
-  %t36 = icmp ult i32 %t35, 0
-  %t37 = zext i1 %t36 to i32
-  ret i32 %t37
+  %t30 = phi ptr [ %m0, %L1 ], [ %m1, %L2 ]
+  %t31 = load i32, ptr %t30, align 4
+  %t32 = sub i32 %t31, 6
+  %t33 = icmp ult i32 %t32, 0
+  %t34 = zext i1 %t33 to i32
+  ret i32 %t34
 }
 
 define dso_local i32 @"?c_7@@YAHXZ"() {
@@ -78,52 +75,49 @@ L0:
   %m1 = alloca [4 x i8], align 4
   %v34 = alloca [24 x i8], align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v34, i8 0, i64 24, i1 false)
-  %t0 = trunc i32 5 to i8
-  %t1 = load i8, ptr %v34, align 1
-  %t2 = and i8 %t1, -16
-  %t3 = and i8 %t0, 15
-  %t4 = shl i8 %t3, 0
-  %t5 = or i8 %t2, %t4
-  store i8 %t5, ptr %v34, align 1
-  %t6 = trunc i32 1 to i8
-  %t7 = load i8, ptr %v34, align 1
-  %t8 = and i8 %t7, -113
-  %t9 = and i8 %t6, 7
-  %t10 = shl i8 %t9, 4
-  %t11 = or i8 %t8, %t10
-  store i8 %t11, ptr %v34, align 1
-  %t12 = trunc i32 7 to i16
-  %t13 = load i16, ptr %v34, align 1
-  %t14 = and i16 %t13, -897
-  %t15 = and i16 %t12, 7
-  %t16 = shl i16 %t15, 7
-  %t17 = or i16 %t14, %t16
-  store i16 %t17, ptr %v34, align 1
-  %t18 = load i8, ptr %v34, align 1
-  %t19 = lshr i8 %t18, 4
-  %t20 = trunc i8 %t19 to i3
-  %t21 = sext i3 %t20 to i32
-  %t22 = icmp ne i32 %t21, 0
-  br i1 %t22, label %L1, label %L2
+  %t0 = load i32, ptr %v34, align 1
+  %t1 = and i32 %t0, -16
+  %t2 = and i32 5, 15
+  %t3 = shl i32 %t2, 0
+  %t4 = or i32 %t1, %t3
+  store i32 %t4, ptr %v34, align 1
+  %t5 = load i32, ptr %v34, align 1
+  %t6 = and i32 %t5, -113
+  %t7 = and i32 1, 7
+  %t8 = shl i32 %t7, 4
+  %t9 = or i32 %t6, %t8
+  store i32 %t9, ptr %v34, align 1
+  %t10 = load i32, ptr %v34, align 1
+  %t11 = and i32 %t10, -897
+  %t12 = and i32 7, 7
+  %t13 = shl i32 %t12, 7
+  %t14 = or i32 %t11, %t13
+  store i32 %t14, ptr %v34, align 1
+  %t15 = load i8, ptr %v34, align 1
+  %t16 = lshr i8 %t15, 4
+  %t17 = trunc i8 %t16 to i3
+  %t18 = sext i3 %t17 to i32
+  %t19 = icmp ne i32 %t18, 0
+  br i1 %t19, label %L1, label %L2
 L1:
-  %t23 = load i8, ptr %v34, align 1
-  %t24 = trunc i8 %t23 to i4
-  %t25 = zext i4 %t24 to i32
-  store i32 %t25, ptr %m0, align 4
+  %t20 = load i8, ptr %v34, align 1
+  %t21 = trunc i8 %t20 to i4
+  %t22 = zext i4 %t21 to i32
+  store i32 %t22, ptr %m0, align 4
   br label %L3
 L2:
-  %t26 = load i16, ptr %v34, align 1
-  %t27 = lshr i16 %t26, 7
-  %t28 = trunc i16 %t27 to i3
-  %t29 = zext i3 %t28 to i32
-  store i32 %t29, ptr %m1, align 4
+  %t23 = load i16, ptr %v34, align 1
+  %t24 = lshr i16 %t23, 7
+  %t25 = trunc i16 %t24 to i3
+  %t26 = zext i3 %t25 to i32
+  store i32 %t26, ptr %m1, align 4
   br label %L3
 L3:
-  %t30 = phi ptr [ %m0, %L1 ], [ %m1, %L2 ]
-  %t31 = load i32, ptr %t30, align 4
-  %t32 = sub i32 0, %t31
-  %t33 = udiv i32 %t32, 2
-  ret i32 %t33
+  %t27 = phi ptr [ %m0, %L1 ], [ %m1, %L2 ]
+  %t28 = load i32, ptr %t27, align 4
+  %t29 = sub i32 0, %t28
+  %t30 = udiv i32 %t29, 2
+  ret i32 %t30
 }
 
 define dso_local i32 @"?c_10@@YAHXZ"() {

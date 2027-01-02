@@ -61,7 +61,7 @@ L0:
   ret i32 %t7
 }
 
-define linkonce_odr dso_local i32 @"??$f@AEAV<lambda_1>@?1??a1@@YAHXZ@AEAH@@YAHAEAV<lambda_1>@?1??a1@@YAHXZ@AEAH@Z"(ptr %a0, ptr %a1) comdat {
+define internal i32 @"??$f@AEAV<lambda_1>@?1??a1@@YAHXZ@AEAH@@YAHAEAV<lambda_1>@?1??a1@@YAHXZ@AEAH@Z"(ptr %a0, ptr %a1) {
 L0:
   %v115 = alloca ptr, align 8
   %v116 = alloca ptr, align 8
@@ -69,8 +69,6 @@ L0:
   store ptr %a1, ptr %v116, align 8
   ret i32 2
 }
-
-$"??$f@AEAV<lambda_1>@?1??a1@@YAHXZ@AEAH@@YAHAEAV<lambda_1>@?1??a1@@YAHXZ@AEAH@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$f@AEAUS@@AEAH@@YAHAEAUS@@AEAH@Z"(ptr %a0, ptr %a1) comdat {
 L0:
@@ -83,7 +81,7 @@ L0:
 
 $"??$f@AEAUS@@AEAH@@YAHAEAUS@@AEAH@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$ApplyAfter@AEAV<lambda_1>@?1??run@@YAHXZ@$$V@?$TB@U?$Seq@$0A@@@H@@QEGAA?A_TAEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
+define internal i32 @"??$ApplyAfter@AEAV<lambda_1>@?1??run@@YAHXZ@$$V@?$TB@U?$Seq@$0A@@@H@@QEGAA?A_TAEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v84 = alloca ptr, align 8
@@ -95,8 +93,6 @@ L0:
   %t3 = call i32 @"??$Invoke@AEAV<lambda_1>@?1??run@@YAHXZ@AEAH@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@AEAH@Z"(ptr %t2, ptr %t1)
   ret i32 %t3
 }
-
-$"??$ApplyAfter@AEAV<lambda_1>@?1??run@@YAHXZ@$$V@?$TB@U?$Seq@$0A@@@H@@QEGAA?A_TAEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$Get@$0A@@?$TB@U?$Seq@$0A@@@H@@QEAAAEAHXZ"(ptr %this) comdat {
 L0:
@@ -111,7 +107,7 @@ L0:
 
 $"??$Get@$0A@@?$TB@U?$Seq@$0A@@@H@@QEAAAEAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$Invoke@AEAV<lambda_1>@?1??run@@YAHXZ@AEAH@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@AEAH@Z"(ptr %a0, ptr %a1) comdat {
+define internal i32 @"??$Invoke@AEAV<lambda_1>@?1??run@@YAHXZ@AEAH@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@AEAH@Z"(ptr %a0, ptr %a1) {
 L0:
   %v37 = alloca ptr, align 8
   %v134 = alloca ptr, align 8
@@ -122,8 +118,6 @@ L0:
   %t2 = call i32 @"lambda.1"(ptr %t0, ptr %t1)
   ret i32 %t2
 }
-
-$"??$Invoke@AEAV<lambda_1>@?1??run@@YAHXZ@AEAH@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@AEAH@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

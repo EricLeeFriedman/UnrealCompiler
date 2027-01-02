@@ -207,19 +207,19 @@ $"??1Ios@@UEAA@XZ" = comdat any
 
 @"??_7Ios@@6B@.rtti" = private unnamed_addr constant { [2 x ptr] } { [2 x ptr] [ptr @"??_R4Ios@@6B@", ptr @"??_GIos@@UEAAPEAXI@Z"] }, comdat($"??_7Ios@@6B@"), align 8
 
-$"??_7Ios@@6B@" = comdat any
+$"??_7Ios@@6B@" = comdat largest
 
 @"??_7Ios@@6B@" = unnamed_addr alias ptr, getelementptr inbounds ({ [2 x ptr] }, ptr @"??_7Ios@@6B@.rtti", i32 0, i32 0, i32 1)
 
 @"??_7Ss@@6B@.rtti" = private unnamed_addr constant { [2 x ptr] } { [2 x ptr] [ptr @"??_R4Ss@@6B@", ptr @"??_GSs@@UEAAPEAXI@Z"] }, comdat($"??_7Ss@@6B@"), align 8
 
-$"??_7Ss@@6B@" = comdat any
+$"??_7Ss@@6B@" = comdat largest
 
 @"??_7Ss@@6B@" = unnamed_addr alias ptr, getelementptr inbounds ({ [2 x ptr] }, ptr @"??_7Ss@@6B@.rtti", i32 0, i32 0, i32 1)
 
 @"??_7Os@@6B@.rtti" = private unnamed_addr constant { [2 x ptr] } { [2 x ptr] [ptr @"??_R4Os@@6B@", ptr @"??_GOs@@UEAAPEAXI@Z"] }, comdat($"??_7Os@@6B@"), align 8
 
-$"??_7Os@@6B@" = comdat any
+$"??_7Os@@6B@" = comdat largest
 
 @"??_7Os@@6B@" = unnamed_addr alias ptr, getelementptr inbounds ({ [2 x ptr] }, ptr @"??_7Os@@6B@.rtti", i32 0, i32 0, i32 1)
 

@@ -111,7 +111,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$guard@V<lambda_1>@?1??plain@@YA_NH@Z@@@YA?AU?$Guard@V<lambda_1>@?1??plain@@YA_NH@Z@@@$$QEAV<lambda_1>@?1??plain@@YA_NH@Z@@Z"(ptr sret([8 x i8]) align 4 %ret, ptr %a0) comdat {
+define internal void @"??$guard@V<lambda_1>@?1??plain@@YA_NH@Z@@@YA?AU?$Guard@V<lambda_1>@?1??plain@@YA_NH@Z@@@$$QEAV<lambda_1>@?1??plain@@YA_NH@Z@@Z"(ptr sret([8 x i8]) align 4 %ret, ptr %a0) {
 L0:
   %v34 = alloca ptr, align 8
   store ptr %a0, ptr %v34, align 8
@@ -119,8 +119,6 @@ L0:
   %t1 = call ptr @"??0?$Guard@V<lambda_1>@?1??plain@@YA_NH@Z@@@QEAA@$$QEAV<lambda_1>@?1??plain@@YA_NH@Z@@Z"(ptr %ret, ptr %t0)
   ret void
 }
-
-$"??$guard@V<lambda_1>@?1??plain@@YA_NH@Z@@@YA?AU?$Guard@V<lambda_1>@?1??plain@@YA_NH@Z@@@$$QEAV<lambda_1>@?1??plain@@YA_NH@Z@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0Type@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:
@@ -270,7 +268,7 @@ L1:
 
 $"??1Type@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local void @"??1?$Guard@V<lambda_1>@?1??plain@@YA_NH@Z@@@QEAA@XZ"(ptr %this) comdat {
+define internal void @"??1?$Guard@V<lambda_1>@?1??plain@@YA_NH@Z@@@QEAA@XZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -290,9 +288,7 @@ L1:
   ret void
 }
 
-$"??1?$Guard@V<lambda_1>@?1??plain@@YA_NH@Z@@@QEAA@XZ" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$Guard@V<lambda_1>@?1??plain@@YA_NH@Z@@@QEAA@$$QEAV<lambda_1>@?1??plain@@YA_NH@Z@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??0?$Guard@V<lambda_1>@?1??plain@@YA_NH@Z@@@QEAA@$$QEAV<lambda_1>@?1??plain@@YA_NH@Z@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v30 = alloca ptr, align 8
@@ -308,8 +304,6 @@ L0:
   %t5 = load ptr, ptr %this.addr, align 8
   ret ptr %t5
 }
-
-$"??0?$Guard@V<lambda_1>@?1??plain@@YA_NH@Z@@@QEAA@$$QEAV<lambda_1>@?1??plain@@YA_NH@Z@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0Type@@QEAA@AEBU0@@Z"(ptr %this, ptr %a0) comdat {
 L0:

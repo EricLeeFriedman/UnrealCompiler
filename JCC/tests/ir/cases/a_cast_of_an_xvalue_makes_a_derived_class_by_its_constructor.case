@@ -1,0 +1,40 @@
+// "(const D&)x" and "static_cast<const D&>(x)" of an x of D's base B that is no lvalue: no static_cast goes down to a D& from one, so a
+// constructor of D that takes a B makes a D. An explicit one does not, nor is one made of an lvalue, or for a D& or a D&&.
+struct Z {
+    int z;
+};
+struct B {
+    int b;
+};
+struct D : Z, B {
+    D(int v) : Z{v}, B{v} {}
+    D(const B& o) : Z{77}, B(o) {}
+};
+struct M : B, Z {
+    M(int v) : B{v}, Z{v} {}
+    M(B&& o) : B(o), Z{99} {}
+};
+struct X : B, Z {
+    X(int v) : B{v}, Z{v} {}
+    explicit X(const B& o) : B(o), Z{88} {}
+};
+B&& moved(B& b) { return static_cast<B&&>(b); }
+
+int run() {
+    D d(1);
+    M m(2);
+    X x(3);
+    B& b = d;
+    B& c = m;
+    B& e = x;
+    int sum = ((const D&)moved(b)).z;                     // 77
+    sum = sum * 3 + static_cast<const D&>(moved(b)).z;    // 77
+    sum = sum * 3 + ((const D&)B{4}).z;                   // 77
+    sum = sum * 3 + ((const M&)moved(c)).z;               // 99
+    sum = sum * 3 + ((const D&)b).z + ((const M&)c).z;    // 1, 2
+    sum = sum * 3 + ((D&&)moved(b)).z + static_cast<D&&>(moved(b)).z;
+    const D& kept = (const D&)moved(b);
+    sum = sum * 3 + kept.z + kept.b;
+    sum = sum * 3 + int((const void*)&(const X&)moved(e) == (const void*)&e);
+    return sum;
+}

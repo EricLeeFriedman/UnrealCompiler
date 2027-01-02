@@ -137,11 +137,46 @@ u32 pragma_number(Parser* p, const PpToken& t) {
     return value;
 }
 
+// One of -Wignored-pragmas at `loc`, unless "#pragma clang diagnostic" has it off there.
+void warn_of_pragma(Parser* p, u32 loc, const char* message) {
+    if ((p->diag_off.words[2] & kThirdIgnoredPragmas) == 0) pp_warn(p->pp, loc, 1, kPpWarnIgnoredPragma, message, Str{}, "", 0);
+}
+
+// -Wignored-pragmas for "#pragma pack": what is wrong with its form, and a "pop" of nothing. `depth` is the pushes held.
+void warn_of_pack(Parser* p, const PpToken* t, u32 count, u32 depth) {
+    const u32* words = p->keywords->words;
+    const auto say = [&](u32 at, const char* message) { warn_of_pragma(p, t[at < count ? at : count - 1].loc, message); };
+    if (count < 2 || t[1].kind != Tok::LParen) return say(count < 2 ? 0 : 1, "missing '(' after '#pragma pack' - ignoring");
+    u32 i = 2;
+    if (i < count && t[i].kind == Tok::Number) {
+        const u32 value = pragma_number(p, t[i]);
+        if (value != 0 && value != 1 && value != 2 && value != 4 && value != 8 && value != 16) say(0, "expected #pragma pack parameter to be '1', '2', '4', '8', or '16'");
+        ++i;
+    } else if (i < count && t[i].kind == Tok::Identifier) {
+        const bool pop = t[i].ident == words[kWord_pop];
+        if (!pop && t[i].ident != words[kWord_push]) {
+            if (str_eq(strtab_get(&p->pp->session->idents, StrId{t[i].ident}), str_lit("show"))) return;
+            return say(i, "unknown action for '#pragma pack' - ignored");
+        }
+        ++i;
+        while (i < count && t[i].kind == Tok::Comma) {
+            if (i + 1 >= count || (t[i + 1].kind != Tok::Number && t[i + 1].kind != Tok::Identifier)) return say(i + 1, "expected integer or identifier in '#pragma pack' - ignored");
+            i += 2;
+            if (t[i - 1].kind == Tok::Number) break;  // nothing follows the value
+        }
+        if (pop && depth == 0) say(0, "#pragma pack(pop, ...) failed: stack empty");
+    }
+    if (i >= count || t[i].kind != Tok::RParen) return say(i, "missing ')' after '#pragma pack' - ignoring");
+    if (i + 1 < count) say(i + 1, "extra tokens at end of '#pragma pack' - ignored");
+}
+
 // One pragma's tokens, after "#pragma": acts on "pack(...)" and records the value it leaves.
 // MSVC's forms: pack(), pack(n), pack(push[, label][, n]), pack(pop[, label | n]), pack(show).
 void pragma_pack(Parser* p, PackState* s, const PpToken* t, u32 count) {
     const u32* words = p->keywords->words;
-    if (count < 3 || t[0].kind != Tok::Identifier || t[0].ident != words[kWord_pack] || t[1].kind != Tok::LParen) return;
+    if (count == 0 || t[0].kind != Tok::Identifier || t[0].ident != words[kWord_pack]) return;
+    warn_of_pack(p, t, count, s->depth);
+    if (count < 3 || t[1].kind != Tok::LParen) return;
     u32 old = s->value;
     u32 i = 2;
     if (t[i].kind == Tok::RParen) {
@@ -202,6 +237,7 @@ void pragma_vtordisp(Parser* p, const PpToken* t, u32 count) {
         if (i + 1 < count && t[i].kind == Tok::Comma) ++i;
     } else if (t[i].kind == Tok::Identifier && t[i].ident == words[kWord_pop]) {
         if (p->vtordisp_depth > 0) p->vtordisp_value = p->vtordisp_stack[--p->vtordisp_depth];
+        else warn_of_pragma(p, t[0].loc, "#pragma vtordisp(pop, ...) failed: stack empty");
         ++i;
     }
     if (t[i].kind == Tok::Number) {
@@ -434,6 +470,14 @@ void take_tokens(Parser* p, u32 from) {
                     p->linker_pragmas.push(pragma_first);
                     p->linker_pragmas.push(i - pragma_first);
                 }
+                // The sections what is defined after them is put in, and the turn it takes at the start.
+                if (i > pragma_first && word.kind == Tok::Identifier &&
+                    (spelled_as(p, word, "data_seg") || spelled_as(p, word, "bss_seg") || spelled_as(p, word, "const_seg") || spelled_as(p, word, "code_seg") ||
+                     spelled_as(p, word, "init_seg"))) {
+                    p->segment_pragmas.push(p->toks.count);
+                    p->segment_pragmas.push(pragma_first);
+                    p->segment_pragmas.push(i - pragma_first);
+                }
             }
             continue;
         }
@@ -551,10 +595,12 @@ void parser_begin(Parser* p, Pp* pp) {
     p->ptms.init(&p->arena);
     p->early_members.init(&p->arena);
     p->pragma_unused.init(&p->arena);
+    p->lost_captures.init(&p->arena);
     p->class_only_declspecs.init(&p->arena);
     p->vtordisp_value = 0;
     p->vtordisp_depth = 0;
     p->linker_pragmas.init(&p->arena);
+    p->segment_pragmas.init(&p->arena);
     p->calls.init(&p->arena, pp->calls.count);
     p->diags.init(&p->arena);
     take_tokens(p, 0);
@@ -1015,7 +1061,7 @@ static constexpr auto kAttrArityLengths = name_lengths(kAttrArity);
 // Whether every argument of the attribute is a string literal in Attr.td.
 static bool attribute_takes_strings(Str name) {
     return str_eq(name, str_lit("alias")) || str_eq(name, str_lit("section")) || str_eq(name, str_lit("visibility")) ||
-           str_eq(name, str_lit("tls_model")) || str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("unavailable")) || str_eq(name, str_lit("warning")) || str_eq(name, str_lit("error"));
+           str_eq(name, str_lit("tls_model")) || str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("nodiscard")) || str_eq(name, str_lit("unavailable")) || str_eq(name, str_lit("warning")) || str_eq(name, str_lit("error"));
 }
 
 // Whether a number written as an alignment is one: a power of two no larger than `most` (0 is left
@@ -1138,7 +1184,20 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
         bool scoped = false;
         bool known_scope = false;
         PpToken t = p->toks.data[i];
-        if (!(t.kind == Tok::Identifier)) return;
+        if (t.kind == Tok::Comma) {
+            ++i;
+            continue;
+        }
+        // ("__attribute__((&unused))": an item of the list begins with its name.)
+        if (!(t.kind == Tok::Identifier)) {
+            if (t.kind == Tok::Amp || t.kind == Tok::Star || t.kind == Tok::Exclaim || t.kind == Tok::Minus) {
+                const u32 saved = p->pos;
+                p->pos = i;
+                fail(p, "expected an attribute's name");
+                p->pos = saved;
+            }
+            return;
+        }
         Str name = pp_spelling(p->pp, &p->arena, t);
         if (brackets && str_eq(name, str_lit("using"))) return;
         if (i + 2 < last && p->toks.data[i + 1].kind == Tok::ColonColon && p->toks.data[i + 2].kind == Tok::Identifier) {
@@ -1198,6 +1257,28 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
                         str_eq(name, str_lit("likely")) || str_eq(name, str_lit("unlikely")) || str_eq(name, str_lit("carries_dependency")) ||
                         str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("nodiscard"));
         bool replacement = !brackets && str_eq(name, str_lit("deprecated"));
+        if (brackets && !scoped && count > 1 && str_eq(name, str_lit("assume"))) {
+            const u32 saved = p->pos;
+            p->pos = name_tok;
+            fail(p, "use of this expression in an 'assume' attribute requires parentheses");
+            p->pos = saved;
+        }
+        // ("aligned("s")", "aligned(1.5)", "aligned({})": an alignment is a whole number.)
+        if ((scoped ? known_scope : !brackets) && count == 1 && first_argument != 0 && str_eq(name, str_lit("aligned"))) {
+            const PpToken& value = p->toks.data[first_argument];
+            const bool alone = p->toks.data[first_argument + 1].kind == Tok::RParen;
+            bool wrong = value.kind == Tok::LBrace || (alone && value.kind >= Tok::StringLiteral && value.kind <= Tok::Utf32StringLiteral);
+            if (alone && value.kind == Tok::Number) {
+                const Str written = pp_spelling(p->pp, &p->arena, value);
+                for (u32 c = 0; c < written.len; ++c) wrong = wrong || written.data[c] == '.';
+            }
+            if (wrong) {
+                const u32 saved = p->pos;
+                p->pos = first_argument;
+                fail(p, "'aligned' attribute requires integer constant");
+                p->pos = saved;
+            }
+        }
         if (scoped ? known_scope : (!brackets || standard)) {
             for (u32 at = 0; at < sizeof(kAttrArity) / sizeof(kAttrArity[0]); ++at) {
                 const AttrArity& a = kAttrArity[at];
@@ -1218,6 +1299,13 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
                 p->pos = saved;
                 break;
             }
+        }
+        // ("[[omp.directive]]", "[[gnu->noipa]]": after an item's name and arguments comes the next.)
+        if (brackets && i < last && (p->toks.data[i].kind == Tok::Period || p->toks.data[i].kind == Tok::Arrow)) {
+            const u32 saved = p->pos;
+            p->pos = i;
+            fail(p, "expected ','");
+            p->pos = saved;
         }
         // Skip to the next item: past a pack "..." and the comma.
         while (i < last && p->toks.data[i].kind != Tok::Comma) ++i;
@@ -1325,6 +1413,28 @@ bool skip_attributes(Parser* p) {
             if (!skip_balanced(p)) return any;
             if (p->pos >= start + 4 && is_ident(p->toks.data[start + 2]) && p->toks.data[start + 3].kind == Tok::LParen) p->odd_forms.push(start);
             if (p->pos >= start + 4) check_attribute_list(p, start + 2, p->pos - 2, true);
+            // ("[[...]]" has no attribute to expand, and "[[gnu::aligned(alignof(double)]])" closes a bracket that another opened.)
+            if (p->tentative == 0 && p->pos >= start + 4) {
+                Tok open[32] = {};
+                u32 depth = 0;
+                bool crossed = p->toks.data[start + 2].kind == Tok::Ellipsis;
+                for (u32 i = start; i < p->pos && !crossed; ++i) {
+                    const Tok k = p->toks.data[i].kind;
+                    if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) {
+                        if (depth == 32) break;
+                        open[depth++] = k;
+                    } else if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) {
+                        const Tok wanted = k == Tok::RParen ? Tok::LParen : k == Tok::RSquare ? Tok::LSquare : Tok::LBrace;
+                        crossed = depth == 0 || open[--depth] != wanted;
+                    }
+                }
+                if (crossed) {
+                    const u32 saved = p->pos;
+                    p->pos = start;
+                    fail(p, "the brackets of this attribute list do not match, or it names no attribute");
+                    p->pos = saved;
+                }
+            }
             if (p->tentative == 0 && likelihood != 3) {
                 note_likelihood(p, start, p->pos, &likelihood);
                 if (likelihood == 3) {
@@ -1340,6 +1450,8 @@ bool skip_attributes(Parser* p) {
         } else if (at_kw(p, Kw::declspec) || at_kw(p, Kw::attribute) || at_kw(p, Kw::alignas_)) {
             bool gnu = at_kw(p, Kw::attribute);
             bool declspec = at_kw(p, Kw::declspec);
+            // ("int f alignas;": "alignas" is written with what it aligns to.)
+            if (at_kw(p, Kw::alignas_) && peek(p).kind != Tok::LParen && p->tentative == 0) fail(p, "expected '(' after 'alignas'");  // (and read on)
             bump(p);
             u32 start = p->pos;
             if (!at(p, Tok::LParen) || !skip_balanced(p)) return any;
@@ -1661,7 +1773,7 @@ u32 lookup_local(Parser* p, u32 scope, u32 name) {
     }
     for (u32 steps = 0; decl != 0 && steps < 64; ++steps) {
         const Decl& d = p->decls.data[decl];
-        bool friend_function = (d.flags & kDeclFriend) && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate) &&
+        bool friend_function = (d.flags & kDeclFriend) && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::ClassTemplate) &&
                                p->scopes.data[scope].kind == ScopeKind::Namespace;
         if (!friend_function) return decl;
         decl = d.prev_named;

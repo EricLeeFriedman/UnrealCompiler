@@ -137,23 +137,19 @@ L0:
 
 $"?Draw@Grid@@QEBAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$pick@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$pick@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v68 = alloca ptr, align 8
   store ptr %a0, ptr %v68, align 8
   ret i32 2
 }
 
-$"??$pick@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$pick@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$pick@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v64 = alloca ptr, align 8
   store ptr %a0, ptr %v64, align 8
   ret i32 1
 }
-
-$"??$pick@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEAV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?1??Draw@Grid@@QEBAHXZ@@?$Ref@$$A6A?AUV@@AEBU1@@Z@@QEAA@AEAV<lambda_1>@?1??Draw@Grid@@QEBAHXZ@@Z"(ptr %this, ptr %a0) comdat {
 L0:

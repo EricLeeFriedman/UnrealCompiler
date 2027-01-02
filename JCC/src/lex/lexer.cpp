@@ -144,12 +144,18 @@ static u32 utf8_decode(const char* p, u32* code_point) {
 static bool is_identifier_code_point(u32 cp) {
     if (cp < 0xC0) return cp == 0xAA || cp == 0xB5 || cp == 0xBA;
     if (cp == 0xD7 || cp == 0xF7) return false;
+    if (cp == 0x1680 || cp == 0x180E) return false;
     if (cp >= 0x2000 && cp <= 0x2BFF) return false;  // punctuation, arrows, operators, symbols
     if (cp >= 0x3000 && cp <= 0x303F) return false;  // CJK punctuation
     if (cp >= 0xE000 && cp <= 0xF8FF) return false;  // private use
     if (cp >= 0xFE00 && cp <= 0xFE0F) return false;
     if (cp == 0xFEFF || cp >= 0xFFF0) return cp > 0xFFFF && (cp & 0xFFFE) != 0xFFFE;
     return true;
+}
+
+// The characters above U+007F that clang takes as white space.
+static bool is_unicode_space(u32 cp) {
+    return cp == 0x85 || cp == 0xA0 || cp == 0x1680 || cp == 0x180E || (cp >= 0x2000 && cp <= 0x200A) || cp == 0x2028 || cp == 0x2029 || cp == 0x202F || cp == 0x205F || cp == 0x3000;
 }
 
 // \uXXXX or \UXXXXXXXX at `p`, with any backslash-newlines among its characters (a UCN written over
@@ -763,6 +769,11 @@ void lex_file(Array<Token>* out, Str text, CommentWarnings* comments) {
                 u32 n = utf8_decode(c.p - 1, &cp);
                 if (n == 0) break;  // one stray byte
                 c.p += n - 1;
+                if (is_unicode_space(cp)) {
+                    pending |= kTokLeadingSpace;
+                    c.p = skip_whitespace(c.p, &pending);
+                    continue;
+                }
                 if (is_identifier_code_point(cp)) {
                     lex_identifier_continue(&c);
                     kind = Tok::Identifier;

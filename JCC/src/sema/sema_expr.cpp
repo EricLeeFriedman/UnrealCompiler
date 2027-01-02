@@ -30876,7 +30876,7 @@ static int operator_of_functions_valid(Typer* t, u32 node, u32 depth) {
     };
     if (type_expr(t, second, 0).type != 0 || !functions_as_operand(t, second, &found, &pair[1])) {
         // (On the left: nothing is assigned to them, nor to what "&f" gives.)
-        if (type_expr(t, n.first, 0).type != 0 || !functions_as_operand(t, n.first, &found, &pair[0]) || pair[0].address_count != 0) return -2;
+        if (type_expr(t, n.first, 0).type != 0 || !functions_as_operand(t, n.first, &found, &pair[0]) || (pair[0].address_count != 0 && !compares)) return -2;
         const int valid = expr_valid(t, second, depth + 1);
         if (valid <= 0) return valid;
         pair[1] = type_expr(t, second, 0);
@@ -30884,7 +30884,6 @@ static int operator_of_functions_valid(Typer* t, u32 node, u32 depth) {
         const TypeKind given = canonical_type(s, pair[1].type).kind;
         if (given == TypeKind::Closure) return -1;
         if ((given != TypeKind::Record && given != TypeKind::Enum) || (n.kind == NodeKind::Assign && op == Tok::Equal)) return 0;
-        if (compares && given == TypeKind::Record && !class_shares_no_type(s, pair[1], pointer)) return -1;
         return none_takes() ? 0 : -1;
     }
     const int valid = expr_valid(t, n.first, depth + 1);
@@ -30905,11 +30904,13 @@ static int operator_of_functions_valid(Typer* t, u32 node, u32 depth) {
         const bool none = r.kind == Overload::None && kind == TypeKind::Record && class_shares_no_type(s, pair[0], pointer);
         return none && expr_converts(s, pair[1], canonical(s, pair[0].type) & ~kQualMask) == 0 ? 0 : -1;
     }
+    // (No built-in comparison takes such a name, as clang has it: only an operator the program declares.)
+    if (compares && none_takes()) return 0;
     const Expr e = type_expr(t, node, 0);
     if (t->invalid) return 0;
     if (e.type != 0 && (n.kind != NodeKind::Subscript || typed_operator(t, name, pair, 2, false).kind == Overload::Chosen)) return 1;
-    // (What the class converts to may be compared with one of them, or be assigned to.)
-    if (pair[1].address_count != 0 || (compares && kind == TypeKind::Record && !class_shares_no_type(s, pair[0], pointer))) return -1;
+    // (What the class converts to may be assigned to one of them.)
+    if (pair[1].address_count != 0 && !compares) return -1;
     return none_takes() || operators_tied(t, typed_operator(t, name, pair, 2, false)) ? 0 : -1;
 }
 

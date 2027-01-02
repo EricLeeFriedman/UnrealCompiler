@@ -37834,9 +37834,14 @@ static void report_class_for_ellipsis(Typer* t, u32 arg) {
     const Parser* p = s->p;
     const Node& n = p->nodes.data[arg];
     if (p->lang_c || s->unevaluated != 0 || t->judging || t->in_template || n.kind == NodeKind::InitList || n.kind == NodeKind::Pack) return;
-    if (s->options.warnings.words[2] & kThirdNonPodVarargsOff) return;
     const Expr given = type_expr(t, arg, 0);
     if (given.type == 0 || is_unresolved(s, given.type)) return;
+    const Type value = canonical_type(s, given.type);
+    if (value.kind == TypeKind::Builtin && value.builtin == Builtin::Void) {
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::VoidForEllipsis);
+        return;
+    }
+    if (s->options.warnings.words[2] & kThirdNonPodVarargsOff) return;
     if (canonical_type(s, given.type).kind != TypeKind::Record || never_defined_class(s, given.type) || !copied_or_ended_by_code(s, given.type)) return;
     if (may_be_unevaluated(s, n.tok)) return;  // (in "sizeof", or a branch that may be discarded)
     sema_report_types(s, n.tok, DiagCode::ClassForEllipsis, given.type, 0);
@@ -47649,6 +47654,12 @@ static void check_names_declared(Sema* s) {
         if (tok.kind != Tok::Identifier || (delayed != nullptr && delayed[t])) continue;
         if (tok.reserved != 0) {
             const Kw kw = kw_at(s, t);
+            if (kw == Kw::sizeof_ && tok_is(s, t + 1, Tok::Ellipsis) && tok_is(s, t + 2, Tok::LParen) && tok_is(s, t + 3, Tok::Identifier)) {
+                const u32 named = p->tok_ref.data[t + 3];
+                if (named != 0 && !(p->decls.data[named].flags & kDeclPack)) sema_report(s, t + 3, DiagSeverity::Error, DiagCode::SizeofNotPack);
+            } else if (kw == Kw::requires_ && tok_is(s, t + 1, Tok::LParen) && (kw_at(s, t + 2) == Kw::const_ || kw_at(s, t + 2) == Kw::volatile_) && kw_at(s, t + 3) == Kw::void_ && tok_is(s, t + 4, Tok::RParen)) {
+                sema_report(s, t + 3, DiagSeverity::Error, DiagCode::VoidParameter);
+            }
             if ((kw == Kw::attribute || kw == Kw::declspec) && tok_is(s, t + 1, Tok::LParen)) {
                 attribute_end = closing_bracket(s, t + 1, end);
             } else if (kw == Kw::asm_) {

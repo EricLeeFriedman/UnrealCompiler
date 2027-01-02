@@ -1053,6 +1053,8 @@ enum class DiagCode : u16 {
     ComparisonNotFriend, // a defaulted comparison that is no member and no friend
     FriendDefaultArgument,
     PlaceholderConstraint,  // "std::integral auto x = 1.5;"
+    SizeofNotPack,          // "sizeof...(T)" of a name that is no pack
+    VoidForEllipsis,        // "printf(f())" of a function that returns none
     Count,
 };
 struct SemaDiag {

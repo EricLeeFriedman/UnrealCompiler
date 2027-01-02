@@ -2375,6 +2375,8 @@ bool parse_lambda(Parser* p) {
                 if (p->tentative == 0 && (at(p, Tok::LParen) || at(p, Tok::LBrace)) && peek(p).kind == (at(p, Tok::LParen) ? Tok::RParen : Tok::RBrace)) {
                     fail(p, "a lambda's init-capture needs a value");  // (and read on)
                 }
+                // ("[x({1, 2})]": nor does a list in parentheses.)
+                if (p->tentative == 0 && at(p, Tok::LParen) && peek(p).kind == Tok::LBrace) fail(p, "a lambda's init-capture needs a value");
                 if (eat(p, Tok::Equal)) {
                     ok = parse_initializer_clause(p);
                 } else if (at(p, Tok::LBrace)) {

@@ -2964,6 +2964,7 @@ bool parse_using(Parser* p) {
             Declarator d = {};
             if (!parse_declarator(p, &d, kDeclaratorAbstract)) return false;
             if (p->tentative == 0) {
+                if (d.has_trailing_return && (!ds.is_auto || decltype_written(p, ds)) && !p->lang_c) fail(p, "a function with a return type after '->' is declared 'auto'");  // (and read on)
                 u32 alias = 0;
                 if (c.is_template) {
                     u32 tmpl = declare(p, DeclKind::AliasTemplate, name, name_tok, scope, 0);
@@ -3252,6 +3253,8 @@ bool parse_type_id(Parser* p, DeclCtx ctx) {
     bool ok = parse_declarator(p, &d, kDeclaratorAbstract | strict);
     // ("sizeof(auto)", "(auto*)p", "U<auto>": nothing is there for "auto" to be told from. "F<auto(int) -> int>" tells it.)
     if (ok && ds.is_auto && !d.has_trailing_return && ctx == DeclCtx::TypeId && !p->lang_c && p->tentative == 0) fail(p, "'auto' is not allowed here");  // (and read on)
+    // ("using T = int () -> decltype(auto);": "auto" alone is written before a return type after "->".)
+    if (ok && d.has_trailing_return && (!ds.is_auto || decltype_written(p, ds)) && !p->lang_c && p->tentative == 0) fail(p, "a function with a return type after '->' is declared 'auto'");  // (and read on)
     // ("S<void(*)(auto)>": a type that is written alone is no template of its own.)
     if (ok && d.auto_params && !p->lang_c && p->tentative == 0) fail(p, "'auto' is not allowed in the parameters of a type");  // (and read on)
     give(p, &ds.orphans);

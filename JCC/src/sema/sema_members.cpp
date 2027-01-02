@@ -1579,6 +1579,22 @@ void check_deleted_first(Sema* s, u32 decl) {
     }
 }
 
+// "static bool v = false;" in a class template: no instance makes a number that is not const one that is. Only a type
+// written with the words of a number, "auto" or a template type parameter is judged: a named type may be const.
+void check_templated_static_value(Sema* s, u32 decl, const Specifiers& spec) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    if (d.init == 0 || d.parent != p->scopes.data[d.scope].owner || !(p->scopes.data[d.scope].flags & kScopeTemplated) || (d.flags & kDeclSpecialization)) return;
+    if ((spec.words & kSpecConstexpr) || has_specifier(s, decl, Kw::inline_) || has_specifier(s, decl, Kw::const_)) return;
+    bool judged = (spec.words & (kSpecInt | kSpecFloating | kSpecDouble | kSpecChar | kSpecOtherChar | kSpecSizedInt | kSpecShort | kSpecSigned | kSpecUnsigned | kSpecAuto)) != 0;
+    if (!judged && d.tok > 0 && p->toks.data[d.tok - 1].kind == Tok::Identifier) {
+        for (u32 x = decl - 1, steps = 0; x != 0 && steps < 4096 && !judged; --x, ++steps) {
+            judged = p->decls.data[x].kind == DeclKind::TemplateTypeParam && p->decls.data[x].name == p->toks.data[d.tok - 1].ident;
+        }
+    }
+    if (judged) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
+}
+
 void check_one(Sema* s, u32 decl, const OddNames& names) {
     const Parser* p = s->p;
     const Decl d = p->decls.data[decl];
@@ -1663,6 +1679,7 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
         while (arrow < x.decl_end && !tok_is(s, arrow, Tok::Arrow)) ++arrow;
         if (arrow >= x.decl_end) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
     }
+    if (!p->lang_c && d.kind == DeclKind::Var && in_class) check_templated_static_value(s, decl, spec);
     if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return;
     if (d.kind == DeclKind::Param && !param_checked_alone(s, decl)) return;
     const bool plain = (d.kind == DeclKind::Function || d.kind == DeclKind::Field) && plainly_right(s, d, x, spec, names);

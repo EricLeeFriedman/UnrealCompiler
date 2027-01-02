@@ -443,6 +443,37 @@ static bool may_reach_bases(Sema* s, u32 fn, u32 def) {
     return false;
 }
 
+// Of a class template's member function whose return type, and that of a function it overrides, depend on nothing: the two
+// are the same, or pointers or references to classes, whichever arguments the template is given.
+static void check_templated_override_return(Sema* s, u32 fn, const DeclSyntax& x) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[fn];
+    if (d.parent == 0 || p->decls.data[d.parent].kind != DeclKind::Class || d.name == kNameConstructor || d.name == kNameDestructor || (x.extra & kSyntaxStatic)) return;
+    if ((d.flags & (kDeclFriend | kDeclTemplated | kDeclSpecialization)) || !(p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    const QualType mine = decl_type_written(s, fn);
+    if (mine == 0 || is_unresolved(s, mine) || !depends_on_nothing(s, mine, 0)) return;
+    Temp temp = temp_begin(&s->scratch);
+    Array<Entity> overridden = {};
+    overridden.init(&s->scratch);
+    bool unknown = false;
+    find_overridden_of_templated(s, Entity{fn, 0}, &overridden, &unknown);
+    bool wrong = false;
+    for (u32 i = 0; i < overridden.count && !unknown && !wrong; ++i) {
+        if (overridden.data[i].inst != 0) continue;
+        const QualType theirs = decl_type_written(s, overridden.data[i].decl);
+        if (theirs == 0 || is_unresolved(s, theirs) || !depends_on_nothing(s, theirs, 0)) continue;
+        const QualType a = canonical(s, canonical_type(s, mine).a);
+        const QualType b = canonical(s, canonical_type(s, theirs).a);
+        const Type ra = canonical_type(s, a);
+        const Type rb = canonical_type(s, b);
+        const bool classes = ra.kind == rb.kind && (ra.kind == TypeKind::Pointer || ra.kind == TypeKind::LValueRef || ra.kind == TypeKind::RValueRef) && canonical_type(s, ra.a).kind == TypeKind::Record &&
+                             canonical_type(s, rb.a).kind == TypeKind::Record;
+        wrong = a != b && !classes;
+    }
+    temp_end(temp);
+    if (wrong) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::OverridesOtherReturn);
+}
+
 static bool another_says_override(Sema* s, u32 cls) {
     const Parser* p = s->p;
     for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
@@ -1647,6 +1678,7 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
         }
     }
     if (in_class && d.kind == DeclKind::Function && !p->lang_c) check_override_without_base(s, decl, x);
+    if (in_class && d.kind == DeclKind::Function && !p->lang_c && ((x.extra & kSyntaxOverride) || (d.name < names.count && names.virtuals[d.name]))) check_templated_override_return(s, decl, x);
     // (A constructor and a template are never virtual: "A() override {}", "template <class T> void f() override;".)
     if (d.kind == DeclKind::Function && !p->lang_c && (x.extra & (kSyntaxOverride | kSyntaxFinal)) && !(d.flags & kDeclFriend) && (d.name == kNameConstructor || (d.flags & kDeclTemplated))) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);

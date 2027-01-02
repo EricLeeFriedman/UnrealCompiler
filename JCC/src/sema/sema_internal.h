@@ -501,6 +501,9 @@ u32 member_functions(Sema* s, u32 cls, u32 name);
 // Adds to `out` the functions of the bases of class definition `cls` (in `inst`) that `fn` overrides.
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
 bool lacks_final_overrider(Sema* s, u32 cls);
+// The same for a member of a class template, whose bases are not laid out: those written without its parameters are
+// looked in, and `*unknown` is set where there is another.
+void find_overridden_of_templated(Sema* s, Entity fn, Array<Entity>* out, bool* unknown);
 // Reports what is wrong with each declaration whatever it is used for (sema_members.cpp).
 void check_declared(Sema* s);
 void check_trait_operands(Sema* s);  // (sema_traits.cpp)

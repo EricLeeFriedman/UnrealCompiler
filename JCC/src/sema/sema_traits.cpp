@@ -7916,9 +7916,22 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             } else if (const int copied = copied_without_throwing(s, expr_of_declared(s, types[0], false), to); copied != kNotAsked) {
                 result = copied < 0 ? Answer::Unknown : answer(copied == 1);
             } else if (tc.kind == TypeKind::Record && converts_by_another(s, to, types[0], &result)) {
-                break;
+                // (as said there)
             } else if (trait_value(s, Trait::IsNothrowConstructible, made, 2, &one, why)) {
                 result = answer(one.bits != 0);
+            }
+            if (result == Answer::Yes) {
+                // (The object that is made of another type's is ended as well, one that a reference is bound to too.)
+                const bool refers = tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef;
+                const Type object = refers ? canonical_type(s, tc.a) : tc;
+                const Expr value = expr_of_declared(s, types[0], false);
+                const Type given = value.type != 0 ? canonical_type(s, value.type) : Type{};
+                u32 facts = 0;
+                Why facts_why = Why::None;
+                if (object.kind == TypeKind::Record && class_facts(s, object.a, object.d, &facts, &facts_why, 0) && throws_when_ended(s, facts) &&
+                    !(given.kind == TypeKind::Record && ((given.a == object.a && given.d == object.d) || derived_from(s, given, object))) &&
+                    !(refers && given.kind == TypeKind::Record && reference_from_temporary(s, value, to, false) == 0))
+                    result = Answer::No;
             }
             break;
         }

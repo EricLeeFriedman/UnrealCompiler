@@ -2429,10 +2429,13 @@ Conv convert(Sema* s, const Expr& arg, QualType to, bool user_ok, bool contextua
         const Type pointee = bare.kind == TypeKind::Pointer ? canonical_type(s, bare.a) : Type{};
         // (Nor is the address of a template's function a "void*", as that of any other function is.)
         if (pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void) return conv_of(Rank::None);
-        Expr one = arg;
-        one.address_set = 0;
-        one.address_count = 0;
-        return convert(s, one, to, user_ok, contextual, depth);
+        // (A class's constructor may take another of them, below, but clang binds no reference to what it makes of it.)
+        if (tc.kind != TypeKind::Record || !user_ok) {
+            Expr one = arg;
+            one.address_set = 0;
+            one.address_count = 0;
+            return convert(s, one, to, user_ok, contextual, depth);
+        }
     }
     if (arg.address_set != 0 && to != 0 && !is_unresolved(s, to)) {
         // "&f" of function templates: to a pointer to a function, or to a member, of a type
@@ -4625,7 +4628,8 @@ bool has_explicit_object_param(const Parser* p, u32 fn) {
 int deduce_call_remembered(Sema* s, u32 decl, u32 inst, const TArg* written, u32 written_count, const Expr* args, u32 argc, u32* made) {
     u64 key = hash_u64((u64{decl} << 32) | inst);
     for (u32 i = 0; i < argc; ++i) {
-        key = hash_u64(key ^ ((u64{args[i].type} << 8) | (u64{args[i].category} << 1) | u64{args[i].is_null}) ^ (u64{args[i].address_set} << 40) ^ (u64{args[i].address_args} << 24) ^ args[i].address_inst);
+        key = hash_u64(key ^ ((u64{args[i].type} << 8) | (u64{args[i].category} << 1) | u64{args[i].is_null} | (u64{args[i].takes_address} << 62)) ^
+                       (u64{args[i].address_set} << 40) ^ (u64{args[i].address_args} << 24) ^ args[i].address_inst);
         // (A list's shape too: "const C (&)[N]" given "{a, b}" and then "{a, b, c}" deduces
         // another N from the same element type.)
         if (args[i].is_list) {
@@ -7688,7 +7692,7 @@ static OverloadResult operator_result(Sema* s, u32 function, u32 name, const Exp
     // (Not one with a list in braces, "v -= {1, 2}", or a set of templates "&f", which the key
     // does not tell from an operand of the type it has.)
     bool remembered = true;
-    for (u32 i = 0; i < count; ++i) remembered = remembered && !operands[i].is_list && operands[i].address_set == 0;
+    for (u32 i = 0; i < count; ++i) remembered = remembered && !operands[i].is_list && operands[i].address_set == 0 && !operands[i].takes_address;
     const u32 words = (sizeof(OverloadResult) + 7) / 8;
     if (const u32* known = remembered ? s->operator_results.find(key) : nullptr) {
         std::memcpy(static_cast<void*>(&out), s->operator_result_words.data + *known, sizeof(OverloadResult));
@@ -10811,7 +10815,7 @@ OverloadResult constructors_for(Sema* s, QualType cls, const Expr* args, u32 arg
     if (s->list_whole) key = hash_u64(~key);
     for (u32 i = 0; i < argc && remembered; ++i) {
         const Expr& a = args[i];
-        remembered = !a.is_list && a.address_set == 0;
+        remembered = !a.is_list && a.address_set == 0 && !a.takes_address;
         key = hash_u64(key ^ ((u64{a.type} << 32) | (u64{a.bit_width} << 8) | (u64{a.category} << 2) | (u64{a.is_string} << 1) | u64{a.is_null}));
     }
     if (!remembered) return constructors_in(s, cls, args, argc, copy_init, braces, sure, false);

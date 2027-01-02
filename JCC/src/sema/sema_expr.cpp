@@ -16068,6 +16068,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (canonical_type(s, taken).kind == TypeKind::Record) {
             // (An object of a class, made of the function by a constructor.)
             const OverloadResult made = constructor_for(t, taken, written_args[given].node, false, 0);
+            // (Or by none, where two take functions of it alike.)
+            if (t->judging && made.kind != Overload::Chosen && made.why == kWhyAmbiguous && made.surely_ambiguous) t->invalid = true;
             if (made.kind != Overload::Chosen || made.implicit != kImplicitNone) return by_count;
             args[given] = prvalue(param);
         } else {
@@ -19212,6 +19214,7 @@ static OverloadResult constructors_for_cast(Typer* t, QualType record, u32 node,
     Sema* s = t->s;
     const QualType made = canonical(s, record) & ~kQualMask;
     const u32 pointers_before = s->numbers_to_pointers;
+    if (from->type != 0 && names_template_function(s, node, from->type)) from->takes_address = true;
     const OverloadResult r = constructors_for(s, made, from, 1, false, false, true);
     if (s->numbers_to_pointers == pointers_before && r.kind != Overload::None) return r;
     return take_null_by_value(t, node, from) ? constructors_for(s, made, from, 1, false, false, true) : r;
@@ -25672,7 +25675,9 @@ static int dynamic_cast_judged(Sema* s, QualType to, const Expr& from) {
         bool is_virtual = false;
         if (!base_subobjects(s, Entity{target.a, target.d}, Entity{oc.a, oc.d}, &up, &is_virtual)) return -1;
         if (up == 1) return base_conversion_barred(s, Entity{oc.a, oc.d}, Entity{target.a, target.d}) ? -1 : 1;
-        if (up > 1) return base_conversion_barred(s, Entity{oc.a, oc.d}, Entity{target.a, target.d}) ? 0 : 1;
+        if (up > 1 && is_direct_base(s, Entity{oc.a, oc.d}, Entity{target.a, target.d}))
+            return base_conversion_barred(s, Entity{oc.a, oc.d}, Entity{target.a, target.d}) ? -1 : 1;
+        if (up > 1) return 0;
     }
     Why why = Why::None;
     const RecordLayout* layout = layout_of(s, oc.a, oc.d, &why);
@@ -35852,6 +35857,8 @@ bool typed_arguments(Typer* t, u32 arg, Expr* args, u32* argc, u32 depth) {
         if (*argc == kMaxCallArgs) return false;
         args[*argc] = type_expr(t, arg, depth + 1);
         offer_given_assignments(t, arg, &args[*argc]);
+        // (One of a template, "f<int>", is made no "void*", as by a call.)
+        if (args[*argc].type != 0 && names_template_function(t->s, arg, args[*argc].type)) args[*argc].takes_address = true;
         return args[(*argc)++].type != 0;
     }
     PackUse use = {};
@@ -36433,6 +36440,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
         } else {
             Expr value = type_expr(t, init, depth + 1);
             offer_given_assignments(t, init, &value);
+            if (value.type != 0 && names_template_function(s, init, value.type)) value.takes_address = true;
             u32 set_name = 0;
             u32 set_fns[8] = {};
             u32 set_insts[8] = {};
@@ -36609,6 +36617,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
         auto by_templates = [&]() -> OverloadResult {
             const OverloadResult r = names_refused(resolve_constructor(s, type, args, argc, copy_init, braces));
             if (r.surely_none && set_total == 0) return r;
+            if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous && !any_list) return r;
             if (r.kind != Overload::Chosen || r.implicit != kImplicitNone) return unknown_result;
             const QualType chosen_type = decl_type(s, r.decl, r.inst);
             const Type ct = chosen_type != 0 && !is_unresolved(s, chosen_type) ? canonical_type(s, chosen_type) : Type{};

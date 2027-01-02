@@ -14658,6 +14658,11 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to, bool rvalue, bool cas
         return at;
     }
     Expr written = body_expr(&e->typer, arg);
+    if (written.type == 0) {
+        // (The name of several functions, or of a template: of the type of the one that the constructor chosen takes.)
+        const OverloadResult made = body_constructor(&e->typer, canonical(s, to) & ~kQualMask, arg, cast);
+        if (made.kind == Overload::Chosen) written = body_expr(&e->typer, arg);
+    }
     if (written.type == 0) return Str{};
     QualType from = canonical(s, written.type) & ~kQualMask;
     QualType target = canonical(s, to) & ~kQualMask;

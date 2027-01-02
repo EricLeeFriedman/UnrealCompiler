@@ -174,6 +174,17 @@ program with the line `// C++23` is compiled as C++23, one with `// C++17` as C+
 20.1.8 and no other: older versions differ from it in ways that look like our mistakes. Failures being worked on
 are in `known_failures.txt`, so that a new one stands out; take the line out with the fix.
 
+No random program includes a standard header. `tools/conformance/libcxx_programs` holds programs that do, with libc++'s
+headers, which run in a container as Microsoft's cannot: containers, ranges, formatting, variants, shared pointers,
+exceptions and the like, each printing what it computes, compiled by us and by clang and run at `/O0` and `/O2`.
+
+```sh
+python3 tools/conformance/libcxx_programs/run.py --jcc-frontend build/release/bin/jcc-frontend \
+    --objrun build/release/bin/jcc-objrun --clang /opt/clang20/bin/clang++ --cache <suite cache> --seed 1 --count 200
+```
+
+Without `--count` it runs the programs kept in `programs/`.
+
 `tests/sema/valid_near_errors` holds valid programs that stand close to an error. Any error we give in one is false.
 They are part of `python3 build.py test`; after adding one, run
 `tests/sema/valid_near_errors_test.py <jcc-frontend> --clang /opt/clang20/bin/clang++` to see that clang accepts it. A

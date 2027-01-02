@@ -411,6 +411,8 @@ struct Module {
     Array<LambdaInfo> lambdas;
     Array<u32> lambda_order;       // those whose function is written, in the order each was done
     Array<Capture> captures;
+    Array<Str> around_texts;       // the constants of functions that lambdas and local classes read without holding them: value and alignment,
+    Array<u32> around_names;       //   and the number of "@.const.N" that is one
     Array<u64> static_keys;        // the static local variables defined: (instance << 32) | declaration,
     Array<Str> static_names;       //   each with the name it has in the module ("@" and all)
     Array<Str> static_definitions; //   and its definition's text
@@ -1710,6 +1712,11 @@ bool copy_trivial_class(Sema* s, const RecordLayout* layout, u32 depth, u32 hold
             // (A volatile object of a class is taken by no copy constructor that is trivial.)
             if (type_of(s, held).kind == TypeKind::Record && ((quals & kQualVolatile) || ((part & kCopyOfPlainOnly) && (quals & kQualConst))))
                 return false;
+            // (A const one is always copied from a const object, whatever its class does with others.)
+            if (quals & kQualConst) {
+                if (part & kCopyOfConstWritten) return false;
+                part &= ~kCopyOfPlainWritten;
+            }
             parts |= part;
             // (A mutable member is copied from an object that is not const: by a constructor template
             // that takes it as it is, not by the copy constructor.)
@@ -1983,7 +1990,9 @@ static bool other_argument(Sema* s, const TArg& p, const TArg& q, u32 depth) {
     if (p.kind != q.kind) return false;
     if (p.kind == ArgKind::Type) return p.type != 0 && q.type != 0 && !is_unresolved(s, p.type) && !is_unresolved(s, q.type) && canonical(s, p.type) != canonical(s, q.type);
     if (p.kind == ArgKind::Value) {
-        if (p.reserved != 0 || q.reserved != 0) return false;
+        if (p.reserved == kArgBraced || q.reserved == kArgBraced) return false;
+        // (Objects of classes, addresses, floating numbers: equal ones are held once, as the instances they make are.)
+        if (p.reserved != 0 || q.reserved != 0) return p.reserved != q.reserved || p.value != q.value;
         // (Given to a parameter declared "auto", "Au<1>" and "Au<1u>": two types are two arguments.)
         if (p.reserved2 == kArgAutoType && q.reserved2 == kArgAutoType && p.type != q.type) return true;
         // (A negative number may be held with its upper half filled or not.)
@@ -2580,6 +2589,8 @@ Val complex_part_val(Emit* e, Scalar sc, Str value, u32 index) {
 // The value `v` as a value of the machine type `to`. `is_explicit` for a cast that is written,
 // which may turn a pointer into an integer or back.
 
+Str vector_splat(Emit* e, Scalar vec, Val v);
+
 Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
     if (e->why != nullptr) return Str{};
     Scalar from = v.scalar;
@@ -2596,6 +2607,8 @@ Str to_scalar(Emit* e, Val v, Scalar to, bool is_explicit) {
         putf(e->out, "  %.*s = bitcast %s %.*s to %s\n", S(made), reg_type(from), S(v.text), reg_type(to));
         return made;
     }
+    if (to.kind == kVector && (from.kind == kInt || from.kind == kFloat || from.kind == kBool))
+        return vector_splat(e, to, v);  // (to an ext_vector_type: each lane is the number)
     if (from.kind == kVector || to.kind == kVector) {
         // One vector as another of the same size is the same bits.
         if (from.kind != kVector || to.kind != kVector || from.bits * from.lanes != to.bits * to.lanes) {
@@ -8362,6 +8375,26 @@ struct StaticName {
 };
 UC_ASSERT_PLAIN_DATA(StaticName);
 
+// The lambda whose own body declares local variable `decl`, 0 for one of a function's.
+static u32 lambda_that_declares(const Parser* p, u32 decl) {
+    u32 at = p->decls.data[decl].scope;
+    while (at > 1 && p->scopes.data[at].kind == ScopeKind::Block && p->lambda_scopes.find(at) == nullptr) at = p->scopes.data[at].parent;
+    const u32* lambda =
+        at > 1 && (p->scopes.data[at].reserved == kScopeOfLambda || p->scopes.data[at].owner == 0) ? p->lambda_scopes.find(at) : nullptr;
+    return lambda != nullptr ? *lambda : 0;
+}
+
+// The instance, for one call's types, of the generic lambda's body that declares `decl`, 0 if it is in none. The same one from that body
+// and from a member of a class the body declares.
+static u32 call_that_declares(Emit* e, u32 decl) {
+    Sema* s = e->s;
+    const u32 subs = s->pack_subs.count;
+    bind_auto_subs(&e->typer);
+    const u32 call = lambda_call_instance(s, decl, e->typer.lambda_count != 0 ? e->typer.body_inst : e->inst);
+    s->pack_subs.truncate(subs);
+    return call;
+}
+
 // The name of the static local variable `decl`; `number` tells this module's own ones apart. None if e->why is set.
 StaticName static_local_name(Emit* e, u32 decl, u32 number) {
     Sema* s = e->s;
@@ -8387,9 +8420,19 @@ StaticName static_local_name(Emit* e, u32 decl, u32 number) {
     // In a lambda's body: the lambda's (not generic, nor generated where it is called).
     u32 lambda = 0;
     u32 lambda_inst = 0;
-    const u32 bind = e->typer.lambda_count != 0 ? body_closure_bind(&e->typer, e->typer.lambdas[e->typer.lambda_count - 1]) : 0;
-    if (e->typer.lambda_count != 0) {
-        u32 node = e->typer.lambdas[e->typer.lambda_count - 1];
+    // (The one that declares it, which a lambda in that one or a member of a class declared there may name it from.)
+    const u32 declaring = lambda_that_declares(p, decl);
+    bool inside = false;
+    for (u32 i = 0; i < e->typer.lambda_count && !inside; ++i) inside = e->typer.lambdas[i] == declaring;
+    const bool of_class_there = declaring != 0 && !inside;
+    const u32 around = inside ? declaring : e->typer.lambda_count != 0 ? e->typer.lambdas[e->typer.lambda_count - 1] : 0;
+    const u32 bind = around != 0 && !of_class_there ? body_closure_bind(&e->typer, around) : 0;
+    if (of_class_there) {
+        lambda = declaring;
+        lambda_inst = call_that_declares(e, decl);
+        if (lambda_inst == 0) lambda_inst = e->typer.lambda_count != 0 ? e->typer.body_inst : e->inst;
+    } else if (e->typer.lambda_count != 0) {
+        const u32 node = around;
         for (u32 i = 0; i < m->lambdas.count; ++i) {
             const LambdaInfo& one = m->lambdas.data[i];
             if (one.node != node || one.inst != e->typer.body_inst || one.generic || one.remote || one.bind != bind) continue;
@@ -8409,8 +8452,8 @@ StaticName static_local_name(Emit* e, u32 decl, u32 number) {
     // (A lambda in a variable's initializer is in no function, though one that calls it may be
     // the one it is generated beside: "inline auto make = [] { static int n; ... };" is shared as
     // the variable is. So is a generic one's, one for each call's types.)
-    if (e->typer.lambda_count != 0 && !p->lang_c) {
-        const u32 node = e->typer.lambdas[e->typer.lambda_count - 1];
+    if (e->typer.lambda_count != 0 && !p->lang_c && !of_class_there) {
+        const u32 node = around;
         const u32 inst = lambda != 0 ? lambda_inst : e->typer.body_inst;
         const u64* home = s->lambda_functions.find(canonical_type(s, type_closure(s, node, inst, 0)).a);
         const u32 variable = home != nullptr ? static_cast<u32>(*home) : 0;
@@ -8599,8 +8642,12 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         variant |= 1;
     }
     // (Or of a lambda in "pattern...", for each element.)
-    if (const u32 element = element_around(s, e->typer.element, d.tok); element != 0) variant = hash_u64(variant ^ (u64{element} << 32)) | 1;
+    const u32 repeated = element_around(s, e->typer.element, d.tok);
+    if (repeated != 0) variant = hash_u64(variant ^ (u64{repeated} << 32)) | 1;
     if (variant != 0) key = hash_u64(key ^ variant) | (u64{1} << 63);
+    // (A member of a class that a generic lambda's body declares has none of those bound, and names the same variable.)
+    if (const u32 call = repeated == 0 && lambda_that_declares(p, decl) != 0 ? call_that_declares(e, decl) : 0; call != 0)
+        key = (u64{call} << 32) | decl;
     // (A thread_local one is one object for each thread, whose first value is a constant.)
     bool per_thread = has_specifier(s, decl, Kw::thread_local_);
     for (u32 i = 0; i < m->static_keys.count; ++i) {
@@ -9973,6 +10020,78 @@ static u32 in_another_function(const Emit* e, u32 decl) {
     return p->decls.data[around.owner].tok != p->decls.data[e->typer.function].tok ? around.owner : 0;
 }
 
+// Whether it is one from around the local class whose member is being generated: of that function, or of a lambda's body, "[](auto x) {
+// constexpr int n = 4; struct L { int m() { return n; } }; }".
+static bool around_local_class(const Emit* e, u32 decl) {
+    if (in_another_function(e, decl) != 0) return true;
+    const Parser* p = e->s->p;
+    const u32 home = p->decls.data[decl].scope;
+    u32 at = e->typer.function != 0 ? p->decls.data[e->typer.function].scope : 0;
+    while (at > 1 && at != home) at = p->scopes.data[at].parent;
+    return at > 1;
+}
+
+// Whether the lambda being generated holds variable `decl`.
+static bool is_captured(const Emit* e, u32 decl) {
+    for (u32 k = 0; k < e->held_count; ++k) {
+        if (e->m->captures.data[e->held_first + k].decl == decl) return true;
+    }
+    return false;
+}
+
+// A constexpr variable of a block, an object, an array, a pointer or a floating number, as a constant of the module's own: what a lambda
+// or a member of a local class that only reads it, or a part of it ("p.a", "a[i]"), reads, as the variable itself is out of its reach.
+// False if its value is not worked out.
+static bool constant_from_around(Emit* e, u32 decl, Str* address) {
+    Sema* s = e->s;
+    const Decl& d = s->p->decls.data[decl];
+    if (d.kind != DeclKind::Var || d.init == 0 || !(d.flags & kDeclLocal) || !has_specifier(s, decl, Kw::constexpr_) ||
+        has_specifier(s, decl, Kw::static_))
+        return false;
+    const QualType type = declared_type(e, decl);
+    if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) return false;
+    const TypeKind kind = canonical_type(s, type).kind;
+    const u8 scalar = scalar_of(s, type).kind;
+    if (kind != TypeKind::Record && kind != TypeKind::Array && scalar != kPointer && scalar != kFloat) return false;
+    u64 size = 0;
+    u32 align = 1;
+    Why why = Why::None;
+    if (!sema_size_align(s, type, &size, &align, &why) || size == 0 || has_mutable_member(s, type, 0) || needs_destruction(s, type, 0)) return false;
+    if (holds_lambda(s->p, d.init, 0)) return false;
+    Typer* t = &e->typer;
+    const u32 subs = s->pack_subs.count;
+    bind_auto_subs(t);
+    const char* before = e->why;
+    Str text = {};
+    const bool made = constant_value_text(e, true, type, decl, t->env.inst, size, false, &text, nullptr);
+    s->pack_subs.truncate(subs);
+    e->why = before;
+    if (!made || text.len == 0) return false;
+    Module* m = e->m;
+    u64 at = arena_pos(e->scratch);
+    putf(e->scratch, "%.*s, align %u\n\n", S(text), align);
+    text = Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+    u32 number = ~0u;
+    for (u32 i = 0; i < m->around_texts.count && number == ~0u; ++i) {
+        if (str_eq(m->around_texts.data[i], text)) number = m->around_names.data[i];
+    }
+    if (number == ~0u) {
+        number = m->static_definitions.count;
+        at = arena_pos(m->scratch);
+        putf(m->scratch, "@.const.%u = private unnamed_addr constant ", number);
+        const u64 text_at = arena_pos(m->scratch);
+        put(m->scratch, text);
+        const Str whole = Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at};
+        m->static_definitions.push(whole);
+        m->around_texts.push(Str{whole.data + (text_at - at), whole.len - (text_at - at)});
+        m->around_names.push(number);
+    }
+    at = arena_pos(e->scratch);
+    putf(e->scratch, "@.const.%u", number);
+    *address = Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+    return true;
+}
+
 // The value of constant number `decl`, a local of the function around the lambda or the local class being generated: what its
 // initializer gives there, with the types of the "auto" parameters of the lambdas around it for this call.
 static bool local_number(Emit* e, u32 decl, Value* out) {
@@ -10548,7 +10667,8 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         Value known = {};
         Scalar known_as = scalar_of(s, declared);
         if ((known_as.kind == kInt || known_as.kind == kBool) && local_number(e, decl, &known)) return constant_of(e, typed.type, known);
-        if ((known_as.kind == kInt || known_as.kind == kBool) && has_specifier(s, decl, Kw::constexpr_) && !has_specifier(s, decl, Kw::static_) && in_another_function(e, decl) != 0) {
+        if ((known_as.kind == kInt || known_as.kind == kBool) && has_specifier(s, decl, Kw::constexpr_) && !has_specifier(s, decl, Kw::static_) &&
+            around_local_class(e, decl)) {
             return fail(e, "a constant of the function around a local class whose value is not worked out");
         }
     }
@@ -10557,7 +10677,7 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
         if (kind == kInt || kind == kBool) return fail(e, "the object of a constant from around a lambda that does not capture it");
     }
     if (local && d.kind == DeclKind::Var && d.init != 0 && has_specifier(s, decl, Kw::constexpr_) && !has_specifier(s, decl, Kw::static_) &&
-        !wants_place(e, node) && e->initializers < 4 && (e->initializers != 0 || in_another_function(e, decl) != 0)) {
+        !wants_place(e, node) && e->initializers < 4 && (e->initializers != 0 || around_local_class(e, decl))) {
         // Or a pointer or a floating number, "constexpr const char* name = __func__;" named by a
         // member function of a local class or by a member's initializer: its initializer's value.
         const Scalar known_as = scalar_of(s, declared);
@@ -10574,6 +10694,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
             e->typer.function = function;
             return made;
         }
+    }
+    if (Str constant = {}; outer_local && !is_captured(e, decl) && constant_from_around(e, decl, &constant)) {
+        v.text = constant;
+        v.type = declared;
+        v.scalar = scalar_of(s, declared);
+        return v;
     }
     if (!local && d.init != 0 && is_reference(s, declared) && d.kind == DeclKind::Var && !variable_is_extern(s, decl)) {
         // A reference bound to a string literal, "static inline decltype(auto) Format =
@@ -15045,6 +15171,16 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     if (e->why != nullptr) return Val{};
                     push_temp(e, converted, made_type);
                 }
+                if (converted.len == 0 && canonical_type(s, made_type).kind == TypeKind::Closure) {
+                    // (A lambda's closure, made by default or of another one.)
+                    u32 bytes = 0;
+                    u32 align = 1;
+                    if (!closure_size(e, made_type, &bytes, &align)) return Val{};
+                    converted = temp_slot(e, bytes, align);
+                    closure_into(e, arg, converted, made_type);
+                    if (e->why != nullptr) return Val{};
+                    if (needs_destruction(s, made_type, 0)) push_temp(e, converted, made_type);
+                }
                 const RecordLayout* made_layout = converted.len == 0 && canonical_type(s, made_type).kind == TypeKind::Record ? plain_layout(s, made_type) : nullptr;
                 if (converted.len == 0 && made_layout == nullptr) return fail(e, "a list of initializers given_here to a reference to this");
                 if (made_layout != nullptr) {
@@ -15123,6 +15259,9 @@ Val emit_call(Emit* e, u32 node, u32 callee, u32 callee_inst, u32 object_node, b
                     const Val from = closure_part(e, given_here[at], param);
                     if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, param & ~kQualMask)) return fail(e, "an argument that is another lambda's closure");
                     copy_closure(e, copy, from.text, param & ~kQualMask);
+                } else if (given_here == nullptr && canonical_type(s, param).kind == TypeKind::Closure &&
+                           p->nodes.data[arg].kind == NodeKind::InitList) {
+                    closure_into(e, arg, copy, param & ~kQualMask);  // ("f({})": made by default)
                 } else if (canonical_type(s, param).kind == TypeKind::Closure) {
                     // A closure: its bytes.
                     Val from = closure_part(e, given_here != nullptr ? given_here[at] : expr(e, arg), param);
@@ -21765,6 +21904,14 @@ u32 array_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided
     return item;
 }
 
+// Whether all that a list or the arguments in parentheses hold is a pack with no elements here.
+static bool only_empty_pack(Emit* e, u32 list) {
+    const Node& n = e->s->p->nodes.data[list];
+    PackUse use = {};
+    return n.first != 0 && n.first == n.last && e->s->p->nodes.data[n.first].kind == NodeKind::Pack && body_pack_use(&e->typer, n.first, &use) &&
+           use.count == 0;
+}
+
 // The fields of an object of a plain class from a list of initializers: zeros, then each
 // initializer in its field, in order. A field that is an object takes a list or an object.
 u32 list_items_into(Emit* e, u32 first_item, Str to, QualType type, bool elided);
@@ -21781,7 +21928,8 @@ static void list_into_at(Emit* e, u32 list, Str to, QualType type) {
     }
     // ("{}" for a class with virtual functions or virtual bases, which is no aggregate: zeros,
     // then what the constructor it is given without declaring one does.)
-    if (layout != nullptr && items.first == 0 && ((layout->flags & kLayoutPolymorphic) || layout->vbase_count != 0)) {
+    // (So is "T{args...}" where the pack has nothing here.)
+    if (layout != nullptr && ((layout->flags & kLayoutPolymorphic) || layout->vbase_count != 0) && (items.first == 0 || only_empty_pack(e, list))) {
         default_into(e, type, to, true, 0);
         return;
     }
@@ -23642,9 +23790,7 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
     bool empty_pack = false;
     if (init != 0) {
         const Node& n = p->nodes.data[init];
-        PackUse use = {};
-        empty_pack = (n.kind == NodeKind::ParenInit || n.kind == NodeKind::MemInit || n.kind == NodeKind::InitList) && n.first != 0 && n.first == n.last &&
-                     p->nodes.data[n.first].kind == NodeKind::Pack && body_pack_use(&e->typer, n.first, &use) && use.count == 0;
+        empty_pack = (n.kind == NodeKind::ParenInit || n.kind == NodeKind::MemInit || n.kind == NodeKind::InitList) && only_empty_pack(e, init);
     }
     OverloadResult r = copies_temporary ? copied : body_constructor(&e->typer, type, init, direct);
     if (init == 0 && r.kind != Overload::Chosen && r.why == kWhyNoCandidate) made_from_no_elements(e, type, &r);
@@ -23978,6 +24124,12 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
         if (!is_list && init != 0 && p->nodes.data[init].next == 0) {
             first = init;
             is_list = true;
+        }
+        if (is_list && empty_pack) {
+            // ("T{{vs}...}" of a pack that has nothing here: "T{}".)
+            e->part = part;
+            default_into(e, type, to, true, 0);
+            return;
         }
         if (!is_list || first == 0) {
             fail(e, "an aggregate made from parentheses written this way");
@@ -32016,7 +32168,15 @@ void statement_inner(Emit* e, u32 node) {
                     return;
                 }
                 Str into = pass.how == kPassAddress ? str_lit("%ret") : temp_slot(e, pass.size, pass.align);
-                Val from = closure_made(e, n.first, into, e->result);
+                Val from = {};
+                if (n.first != 0 && p->nodes.data[n.first].kind == NodeKind::InitList) {
+                    closure_into(e, n.first, into, e->result & ~kQualMask);  // ("return {};": made by default)
+                    from.text = into;
+                    from.type = e->result;
+                    from.is_lvalue = true;
+                } else {
+                    from = closure_made(e, n.first, into, e->result);
+                }
                 if (e->why != nullptr) return;
                 if (!from.is_lvalue || canonical(s, from.type & ~kQualMask) != canonical(s, e->result & ~kQualMask)) {
                     fail(e, "a closure returned from another lambda's");
@@ -34138,11 +34298,48 @@ static bool is_local_constant(Emit* e, u32 decl) {
     return (kind == kInt || kind == kBool) && local_number(e, decl, &known);
 }
 
+static u32 typed_inside_begin(Emit* e, u32 lambda);
+
 // Whether the name `n`, in the lambda at `lambda`, is of such a constant of a function around that lambda. (One declared in it is not
 // captured, and its type cannot be asked for from outside: what it is made of may be const in the lambda alone.)
 static bool names_outer_constant(Emit* e, u32 lambda, const Node& n) {
     const Parser* p = e->s->p;
     return n.ref != 0 && (p->decls.data[n.ref].flags & kDeclLocal) && p->decls.data[n.ref].tok < p->nodes.data[lambda].tok && is_local_constant(e, n.ref);
+}
+
+// The name of such a constant, an object or an array, that the expression at `node` is a part of: "p.a", "a[i]", "p.v[2].x". 0 if it is none.
+static u32 constant_of_part(Emit* e, u32 lambda, u32 node) {
+    const Parser* p = e->s->p;
+    u32 at = node;
+    for (u32 steps = 0; steps < 32; ++steps) {
+        const Node& n = p->nodes.data[at];
+        if (n.kind == NodeKind::Name) break;
+        const bool part = (n.kind == NodeKind::Member && n.op != static_cast<u16>(Tok::Arrow)) || n.kind == NodeKind::Subscript;
+        if ((!part && n.kind != NodeKind::Paren) || n.first == 0) return 0;
+        at = n.first;
+    }
+    if (at == node || p->nodes.data[at].kind != NodeKind::Name || !names_outer_constant(e, lambda, p->nodes.data[at])) return 0;
+    Sema* s = e->s;
+    const u32 outside = typed_inside_begin(e, lambda);
+    bool of_it = e->why == nullptr;
+    bool links = false;
+    for (u32 on = node; on != at && of_it; on = p->nodes.data[on].first) {
+        const Node& n = p->nodes.data[on];
+        if (n.kind == NodeKind::Paren) continue;
+        links = true;
+        if (n.kind == NodeKind::Member) {
+            u32 named = 0;
+            u32 inst = 0;
+            of_it = body_member(&e->typer, on, &named, &inst) && named != 0 && p->decls.data[named].kind == DeclKind::Field;
+            const QualType type = of_it ? decl_type(s, named, inst) : 0;
+            of_it = type != 0 && !is_unresolved(s, type) && !is_reference(s, type);
+        } else {
+            const QualType type = body_expr(&e->typer, n.first).type;
+            of_it = type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array;
+        }
+    }
+    e->typer.lambda_count = outside;
+    return of_it && links ? at : 0;
 }
 
 // Whether the expression at `node` may be the object of a constant number of the function around the lambda at `lambda`.
@@ -34153,6 +34350,7 @@ static bool may_name_constant(Emit* e, u32 lambda, u32 node, u32 depth) {
     if (n.kind == NodeKind::Name) {
         return names_outer_constant(e, lambda, n);
     }
+    if (n.kind == NodeKind::Member || n.kind == NodeKind::Subscript) return constant_of_part(e, lambda, node) != 0;
     if (n.kind == NodeKind::Paren) return may_name_constant(e, lambda, n.first, depth + 1);
     if (n.kind == NodeKind::Comma) return may_name_constant(e, lambda, n.last, depth + 1);
     if (n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast) return n.last != 0 && may_name_constant(e, lambda, n.last, depth + 1);
@@ -34195,6 +34393,7 @@ static void capture_places(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) 
         e->capture_named = n.tok;
         capture_decl(e, lambda, n.ref, first, depth, true);
     }
+    if (n.kind == NodeKind::Member || n.kind == NodeKind::Subscript) capture_places(e, lambda, constant_of_part(e, lambda, node), first, depth + 1);
     if (n.kind == NodeKind::Paren) capture_places(e, lambda, n.first, first, depth + 1);
     if ((n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) && n.first == n.last) capture_places(e, lambda, n.first, first, depth + 1);
     if (n.kind == NodeKind::Comma) capture_places(e, lambda, n.last, first, depth + 1);
@@ -34487,7 +34686,10 @@ static bool tokens_depend(const Sema* s, u32 from, u32 tok, u32 end, u32 depth) 
         if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) {
             // (A lambda's class is a dependent one there.)
             const Tok before = tok_at(s, tok - 1).kind;
-            if (kind == Tok::LSquare && before != Tok::Identifier && before != Tok::RSquare && before != Tok::RParen && before != Tok::LSquare && !tok_is(s, tok + 1, Tok::LSquare)) return true;
+            const bool named = before == Tok::Identifier && kw_at(s, tok - 1) != Kw::return_;
+            if (kind == Tok::LSquare && !named && before != Tok::RSquare && before != Tok::RParen && before != Tok::LSquare &&
+                !tok_is(s, tok + 1, Tok::LSquare))
+                return true;
             ++open;
         } else if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) {
             if (open == 0) break;
@@ -34619,6 +34821,23 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
         e->capture_named = n.tok;
         capture_decl(e, lambda, n.ref, first, depth);
         return;
+    }
+    if (const u32 whole = n.kind == NodeKind::Member || n.kind == NodeKind::Subscript ? constant_of_part(e, lambda, node) : 0; whole != 0) {
+        // (A number in a constant object or array, only read: the object is not captured, as a constant number is not.)
+        const u32 outside = typed_inside_begin(e, lambda);
+        const QualType type = body_expr(&e->typer, node).type;
+        e->typer.lambda_count = outside;
+        const TypeKind kind = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type).kind : TypeKind::Record;
+        const u32 decl = p->nodes.data[whole].ref;
+        Str constant = {};
+        if (kind != TypeKind::Record && kind != TypeKind::Array && kind != TypeKind::Function &&
+            (!e->scans_dependent || !may_capture(s, lambda, decl) || around_local_class(e, decl)) && constant_from_around(e, decl, &constant)) {
+            for (u32 on = node; on != whole; on = p->nodes.data[on].first) {
+                if (p->nodes.data[on].kind == NodeKind::Subscript)
+                    find_captures(e, lambda, p->nodes.data[p->nodes.data[on].first].next, first, depth + 1);
+            }
+            return;
+        }
     }
     if ((n.kind == NodeKind::Pack || n.kind == NodeKind::Fold) && n.first != 0) {
         capture_elements(e, lambda, node, first, depth);
@@ -34824,9 +35043,19 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
                 Scalar sc = scalar_of(s, declared_type(e, decl));
                 // (One whose value is not worked out is captured, so that it is read where it is.)
                 Value known = {};
-                if ((sc.kind == kInt || sc.kind == kBool) && ((!place && !e->scans_dependent) || !may_capture(s, lambda, decl)) && local_number(e, decl, &known)) return;
-                // (Nor a pointer of the function around a local class: there it is its value too.)
-                if ((sc.kind == kPointer || sc.kind == kFloat) && in_another_function(e, decl) != 0) return;
+                if ((sc.kind == kInt || sc.kind == kBool) &&
+                    ((!place && !e->scans_dependent) || !may_capture(s, lambda, decl) || around_local_class(e, decl)) &&
+                    local_number(e, decl, &known))
+                    return;
+                // (Nor a pointer of the function around a local class: there it is its value too, as a number is in a generic lambda.)
+                if ((sc.kind == kPointer || sc.kind == kFloat) && around_local_class(e, decl)) return;
+                // (Any other constexpr one is a constant of the module's: an object or an array out of the lambda's reach in every way, a pointer or
+                // a floating number that is only read.)
+                const bool number = sc.kind == kPointer || sc.kind == kFloat;
+                Str constant = {};
+                if (((number && ((!place && !e->scans_dependent) || !may_capture(s, lambda, decl))) || around_local_class(e, decl)) &&
+                    constant_from_around(e, decl, &constant))
+                    return;
             }
         }
         if (is_init && (d.flags & kDeclPack)) {
@@ -34939,6 +35168,15 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
                 bound = true;
                 bound_types = e->pack2_type_at;
                 bound_count = e->pack2_count;
+            }
+            // (A second one of the function around the lambda, or one of that through a generic lambda between: as the function's type has them.)
+            if (!bound && decl != e->pack_param && d.kind == DeclKind::Param) {
+                u32 first_of = 0;
+                u32 types_of = 0;
+                if (param_pack_range(s, decl, e->typer.env.inst, &first_of, &bound_count, &types_of)) {
+                    bound = true;
+                    bound_types = types_of + first_of;
+                }
             }
             if (decl != e->pack_param && !bound) {
                 fail(e, "a lambda that captures a parameter pack whose elements are not known");
@@ -36472,10 +36710,24 @@ static void put_needed_features(Emit* e) {
     insert_written(e, e->features_at, mark);
 }
 
+static bool emit_lambda_here(Emit* outer, u32 index, const char** why);
+
 // The function of the lambda Module::lambdas has at `index`, written before the function it
 // is in: that one's text so far is set aside, and put back after it. False, with *why set and
 // nothing written, if it cannot be generated.
 bool emit_lambda(Emit* outer, u32 index, const char** why) {
+    Sema* s = outer->s;
+    const LambdaInfo& info = outer->m->lambdas.data[index];
+    if (!info.remote || s->pack_subs.count == 0) return emit_lambda_here(outer, index, why);
+    // (Called from its own body, "self(self, I<N - 1>{})": generated for what its parameters are in that call.)
+    HiddenSubs hidden;  // plain-data-ok: filled up to `count`
+    lambda_subs_hide(s, type_closure(s, info.node, info.inst, info.bind), &hidden);
+    const bool made = emit_lambda_here(outer, index, why);
+    lambda_subs_show(s, hidden);
+    return made;
+}
+
+static bool emit_lambda_here(Emit* outer, u32 index, const char** why) {
     Module* m = outer->m;
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -36526,7 +36778,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
         // (The other packs it captures, their slots after the first's.)
         for (u32 i = 0, slots = info.pack_count; i < info.capture_count && e->why == nullptr; ++i) {
             const Capture& c = m->captures.data[info.first_capture + i];
-            if (c.element == 0 || c.decl == info.pack_param || info.pack_param == 0) continue;
+            if (c.element == 0 || c.decl == info.pack_param) continue;
             bool registered = false;
             for (u32 h = 0; h < e->held_packs; ++h) registered = registered || e->held[h].param == c.decl;
             if (registered) continue;
@@ -36624,7 +36876,7 @@ bool emit_lambda(Emit* outer, u32 index, const char** why) {
                 }
                 e->pack_param = param;
                 // (Past the slots of a pack it captures.)
-                e->pack_first_slot = p->decls.count + 1 + (info.pack_param != 0 ? u32{kMaxCallArgs} : 0u);
+                e->pack_first_slot = p->decls.count + 1 + (info.pack_param != 0 || e->held_packs != 0 ? u32{kMaxCallArgs} : 0u);
                 e->pack_count = elements;
                 e->pack_type_at = ft.b + count;
             }
@@ -37702,10 +37954,15 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             Why size_why = Why::None;
             u64 size = 0;
             u32 align = 0;
-            if (rc.kind == TypeKind::Record && !sema_size_align(s, returned, &size, &align, &size_why) && size_why == Why::Closure) closures_in_args(e, returned, 0);
+            const bool holds_closures =
+                rc.kind == TypeKind::Record && !sema_size_align(s, returned, &size, &align, &size_why) && size_why == Why::Closure;
+            if (holds_closures) {
+                if (inst != 0) closure_packs(e, fn, inst);
+                closures_in_args(e, returned, 0);
+            }
             if (rc.kind == TypeKind::Closure && e->why == nullptr) returned_closure(e, returned, d.init);
             // (The parameters set them again.)
-            if (rc.kind == TypeKind::Closure) {
+            if (rc.kind == TypeKind::Closure || holds_closures) {
                 e->pack_param = 0;
                 e->pack_count = 0;
             }
@@ -46614,6 +46871,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->lambdas.init(scratch, 16);
     m->lambda_order.init(scratch, 16);
     m->static_keys.init(scratch, 16);
+    m->around_texts.init(scratch, 16);
+    m->around_names.init(scratch, 16);
     m->static_names.init(scratch, 16);
     m->static_definitions.init(scratch, 16);
     m->static_guards.init(scratch, 16);

@@ -1,0 +1,25 @@
+// Functions with two parameter packs, the first one written or told by another argument
+template <class T> struct H { T t; }; template <class... A> struct Tp { static constexpr int n = sizeof...(A); };
+template <class... A, class... B> int f0(H<A>..., H<B>...) { return sizeof...(A) * 10 + sizeof...(B); } int c_0() { return f0<int, int>(H<int>{}, H<int>{}, H<char>{}); }
+template <class... A, class... B> int f1(A..., B...) { return sizeof...(A) * 10 + sizeof...(B); } int c_1() { return f1<int, int>(1, 2, 'c'); } int c_2() { return f1<>(1, 2, 'c'); } int c_3() { return f1(1, 2, 'c'); } int c_4() { return f1<int>(1, 2, 'c'); }
+template <class... A> int f2(A..., int x) { return sizeof...(A) * 10 + x; } int c_5() { return f2(1); } int c_6() { return f2<int, int>(1, 2, 3); }
+template <class... A, class B> int f3(A..., B) { return sizeof...(A) * 10 + sizeof(B); } int c_7() { return f3<int, int>(1, 2, 'c'); } int c_8() { return f3('c'); }
+template <class... A, class... B> int f4(Tp<A...>, A..., B...) { return sizeof...(A) * 10 + sizeof...(B); } int c_9() { return f4(Tp<int, int>{}, 1, 2, 'c'); }
+template <class... A> struct S { template <class... B> static int g(A..., B...) { return sizeof...(A) * 10 + sizeof...(B); } }; int c_10() { return S<int, int>::g(1, 2, 3, 4); }
+template <class T> constexpr int k0 = requires { f0<int, int>(H<int>{}, T{}, H<char>{}); } + 2 * requires { f1<int, int>(T{}); } + 4 * requires { f2<int, int>(T{}, 1); } + 8 * requires { f1<T*>(0, 1); }; int c_11() { return k0<H<int>> * 100 + k0<int>; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    return static_cast<int>(h & 0x7fffffff);
+}

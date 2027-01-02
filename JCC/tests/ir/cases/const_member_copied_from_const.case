@@ -1,0 +1,28 @@
+// A class with a const member of a class whose other copy constructor is not trivial goes in a register
+template <class T> T&& dv();
+struct K { short v; explicit K(int n) { v = n; } int get() const { return v; } private: K& operator=(const K& o) { v = o.v + 200; return *this; } public: K(K&& o) { v = o.v + 100; } K(const K& o) = default; private: K(K& o) = delete; };
+class C6 { public: int v; const K m0{1}; explicit C6(int n) : m0(n + 1) { v = n; } int get() const { return v * 5 + m0.get(); } public: C6(C6& o) = default; C6(C6&& o) = delete; };
+class C7 { public: int v; const K m0{1}; explicit C7(int n) : m0(n + 1) { v = n; } int get() const { return v * 5 + m0.get(); } public: C7(C7& o) = default; };
+class C8 { public: int v; const K m0{1}; explicit C8(int n) : m0(n + 1) { v = n; } int get() const { return v * 5 + m0.get(); } public: C8(const C8& o) = default; };
+class C9 { public: int v; K m0{1}; explicit C9(int n) : m0(n + 1) { v = n; } int get() const { return v * 5 + m0.get(); } public: C9(C9& o) = default; };
+class C10 { public: int v; K m0{1}; explicit C10(int n) : m0(n + 1) { v = n; } int get() const { return v * 5 + m0.get(); } public: C10(const C10& o) = default; };
+class C11 { public: int v; const K m0{1}; explicit C11(int n) : m0(n + 1) { v = n; } int get() const { return v * 5 + m0.get(); } };
+struct J { int v; J(int n) : v(n) {} J(J& o) : v(o.v + 1) {} J(const J&) = default; }; class C12 { public: const J m0{1}; explicit C12(int n) : m0(n + 1) { } int get() const { return m0.v; } public: C12(C12& o) = default; };
+#define M(C) int take_##C(int a, C x, int b) { return a * 1000 + x.get() * 7 + b; } C make_##C(int n) { return C(n); } int c_##C##0() { return take_##C(1, C(9), 2); } int c_##C##1() { return make_##C(10).get(); }
+M(C6) M(C7) M(C8) M(C10) M(C11) M(C12)
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_C60());
+    h = h * 31 + static_cast<unsigned>(c_C61());
+    h = h * 31 + static_cast<unsigned>(c_C70());
+    h = h * 31 + static_cast<unsigned>(c_C71());
+    h = h * 31 + static_cast<unsigned>(c_C80());
+    h = h * 31 + static_cast<unsigned>(c_C81());
+    h = h * 31 + static_cast<unsigned>(c_C100());
+    h = h * 31 + static_cast<unsigned>(c_C101());
+    h = h * 31 + static_cast<unsigned>(c_C110());
+    h = h * 31 + static_cast<unsigned>(c_C111());
+    h = h * 31 + static_cast<unsigned>(c_C120());
+    h = h * 31 + static_cast<unsigned>(c_C121());
+    return static_cast<int>(h & 0x7fffffff);
+}

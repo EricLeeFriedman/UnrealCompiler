@@ -1,0 +1,17 @@
+// The same for variables made the first time through, arrays, packs and template parameters that are values.
+struct S { int v; S(int a) : v(a) {} ~S() {} };
+int c_0() { auto l = [](auto x) { static S s(int(x) + 2); struct L { int get() const { return ++s.v; } }; return L{}; }; return l(1).get() * 10 + l('c').get() + l(5).get() + l(1).get(); }
+int c_2() { auto l = [](auto... x) { static int n = 0; n += int(sizeof...(x)); struct L { int get() const { return n; } }; return L{}; }; l(1); l(2, 3); auto a = l(3); l('c'); return a.get() * 100 + l(1, 2).get() * 10 + l('d').get(); }
+int c_3() { auto l = []<int N>() { static int n = 0; n += N; struct L { int get() const { return [] { return n; }(); } }; return L{}; }; l.template operator()<3>(); auto a = l.template operator()<3>(); l.template operator()<4>(); return a.get() * 10 + l.template operator()<4>().get(); }
+int c_4() { auto l = [](auto x) { static int n = 0; ++n; return [](auto y) { static int k = 0; k += 2; ++n; struct L { int get() const { return n * 10 + k; } }; return L{}; }; }; l(1)(2); l(1)('c'); auto a = l('c')(1); return l(1)(2).get() * 100 + a.get(); }
+template <class... T> int f5(T... t) { return ([&] { static int n = 0; n += int(sizeof(T)) + int(t); struct L { int get() const { return n; } }; return L{}.get(); }() * ... * 1); }
+int c_6() { auto l = [](auto x) { static int a[3] = {1, 2, 3}; a[0] += int(x); struct L { int* p = a; int get(int i) const { return a[i] + p[0]; } }; return L{}; }; l(1); return l(2).get(0) * 100 + l('a').get(1); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    return static_cast<int>(h & 0x7fffffff);
+}

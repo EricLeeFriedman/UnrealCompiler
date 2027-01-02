@@ -1,0 +1,16 @@
+// The same where each call has one more argument.
+template <int N> struct I { static constexpr int v = N; };
+template <class X> int a() { auto go = []<int N, class... T>(auto self, I<N>, T... t) -> int { if constexpr (N == 0) return sizeof...(T); else return self(self, I<N - 1>{}, (t, 'a')..., 1.0) * 10 + N; }; return go(go, I<2>{}, 7); } int c_1() { return a<int>(); }
+int c_2() { auto go = []<int N, class... T>(auto self, I<N>, T... t) -> int { if constexpr (N == 0) return sizeof...(T); else return self(self, I<N - 1>{}, t..., 1.0) * 10 + N; }; return go(go, I<2>{}, 7); }
+int c_3() { auto go = []<int N, class... T>(auto self, I<N>, T... t) -> int { if constexpr (N == 0) return sizeof...(T); else return self(self, I<N - 1>{}, 1, 1.0) * 10 + N; }; return go(go, I<2>{}, 7); }
+int c_4() { auto go = [](auto self, auto i, auto... t) -> int { if constexpr (i.v == 0) return sizeof...(t); else return self(self, I<i.v - 1>{}, t..., 1.0) * 10 + i.v; }; return go(go, I<2>{}, 7); }
+int c_5() { auto go = []<int N, class... T>(auto self, I<N>, T... t) -> int { if constexpr (N == 0) return sizeof...(T); else return self(self, I<N - 1>{}, 'a') * 10 + N; }; return go(go, I<2>{}, 7); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    return static_cast<int>(h & 0x7fffffff);
+}

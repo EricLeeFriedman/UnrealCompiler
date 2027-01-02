@@ -1,0 +1,22 @@
+// The same of a template: an enumerator, a binding, a template's own parameter.
+struct P { int a; double b; }; enum E { e0, e1 = 7 }; template <class T, class U> constexpr bool same = false; template <class T> constexpr bool same<T, T> = true;
+template <int N> decltype(auto) fn() { return N; } int c_1() { return fn<3>() + same<decltype(fn<3>()), int> * 10; }
+template <class T> decltype(auto) fe() { return e1; } int c_2() { return fe<int>() + same<decltype(fe<int>()), E> * 10; }
+template <class T> decltype(auto) fb() { auto [a, b] = P{3, 4}; return b; } int c_3() { return (int)fb<int>() + same<decltype(fb<int>()), double> * 10; }
+decltype(auto) fs(auto x) { return x; } int c_4() { return fs('a') + same<decltype(fs('a')), char> * 10000; }
+template <auto V> decltype(auto) fv() { return V; } int c_5() { return fv<'a'>() + same<decltype(fv<'a'>()), char> * 10000; }
+struct Q { int x; }; template <Q V> decltype(auto) fq() { return V; } int c_6() { return fq<Q{4}>().x + same<decltype(fq<Q{4}>()), const Q> * 10; } int gg = 4; template <int& R> decltype(auto) fr() { return R; } int c_7() { fr<gg>() = 9; return gg + same<decltype(fr<gg>()), int&> * 10; }
+decltype(auto) fl() { static int a[3] = {1, 2, 3}; auto& [x, y, z] = a; return y; } int c_8() { return fl() + same<decltype(fl()), int> * 10; } decltype(auto) fo() { const P p{5, 6}; return p.a; } int c_9() { return fo() + same<decltype(fo()), int> * 10; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    return static_cast<int>(h & 0x7fffffff);
+}

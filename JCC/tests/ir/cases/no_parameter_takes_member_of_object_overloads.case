@@ -1,0 +1,11 @@
+// "x.f" and "p->f" of several functions, static ones too, are no argument of any parameter, [over.over].
+template <class T> T&& val() noexcept;
+template <class P> void take(P);
+struct S { template <class V> static int f(V) { return 1; } static int g(int) { return 2; } static int g(char) { return 3; } };
+template <class T> constexpr int a1 = requires { take<int(*)(int)>(val<T&>().f); };
+template <class T> constexpr int a2 = requires { take<int(*)(int)>(T::f); };
+template <class T> constexpr int a3 = requires { take<int(*)(int)>(&T::f); };
+template <class T> constexpr int a4 = requires { take<int(*)(int)>(val<T&>().g); };
+template <class T> constexpr int a5 = requires { take<int(*)(int)>(T::g); };
+template <class T> constexpr int a6 = requires (T t) { take<int(*)(int)>(t.f); };
+int run() { return a1<S> + a2<S> * 2 + a3<S> * 4 + a4<S> * 8 + a5<S> * 16 + a6<S> * 32; }

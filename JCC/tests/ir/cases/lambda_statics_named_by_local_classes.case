@@ -1,0 +1,20 @@
+// A static variable of a lambda, named by a member of a class the lambda declares: one variable, for each call's types.
+inline auto h2 = [](int x) { static int sv = 3; struct L { int k = 1; int bump() const { return sv += k; } }; return L{}; };
+int c_2() { return h2(1).bump(); }
+inline auto h4 = [](auto x) { static int sv = 3; struct L { int k = 1; int bump() const { return sv += k; } }; return L{}; };
+int c_4() { return h4(1).bump() + h4('c').bump(); }
+template <class T> auto f5() { return [](T x) { static int sv = 3; struct L { int k = 1; int bump() const { return sv += k; } }; return L{}; }; }
+int c_5() { return f5<int>()(1).bump() + f5<char>()(2).bump(); }
+template <class T> auto f6() { return [](auto x) { static int sv = 3; struct L { int k = 1; int bump() const { return sv += k; } }; return L{}; }; }
+int c_6() { return f6<int>()(1).bump() + f6<char>()(2).bump() + f6<char>()('c').bump(); }
+template <class T> auto f9() { return [](auto x) { static T sv = 3; struct L { int k = 1; int bump() const { return [&] { return sv += k; }(); } }; sv += 2; return L{}; }; }
+int c_9() { return f9<int>()(1).bump() + f9<char>()('c').bump(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -1,0 +1,31 @@
+// Two specializations whose parameters are written with one concept and other arguments are a tie.
+template <class T> struct Box { using type = T; T t; };
+template <class T> concept Has0 = requires { typename T::type; };
+template <class T, class U> concept A1 = requires { typename U::type; };
+template <class T, class U> concept A2 = Has0<U> || Has0<Box<T>>;
+template <class T, class U> concept A3 = Has0<U>;
+template <class T, class U> concept A4 = Has0<Box<T>>;
+#define C(N, K) template <class T, class U> struct S##N { static constexpr int v = 0; }; \
+ template <class T, K<T> U> struct S##N<T, U> { static constexpr int v = 2; }; \
+ template <class T, K<Box<T>> U> struct S##N<T, U> { static constexpr int v = 3; }; \
+ template <class T, class U> constexpr int ask##N(int) requires requires { S##N<T, U>::v; } { return S##N<T, U>::v; } template <class T, class U> constexpr int ask##N(...) { return -1; }
+C(1, A1) C(2, A2) C(3, A3) C(4, A4)
+int c_1() { return ask1<Box<int>, int>(0); }
+int c_2() { return ask2<Box<int>, int>(0); }
+template <class T, class U> requires A2<U, T> constexpr int g5(T, U) { return 1; }
+template <class T, class U> requires A2<U, Box<T>> constexpr int g5(T, U) { return 2; }
+template <class T, class U> constexpr int a5(T t, U u) { if constexpr (requires { g5(t, u); }) return g5(t, u); else return -1; }
+int c_5() { return a5(Box<int>{}, 1); }
+template <class T, class U> struct S6 { static constexpr int v = 0; };
+template <class T, class U> requires A2<U, T> struct S6<T, U> { static constexpr int v = 2; };
+template <class T, class U> requires A2<U, Box<T>> struct S6<T, U> { static constexpr int v = 3; };
+template <class T, class U> constexpr int ask6(int) requires requires { S6<T, U>::v; } { return S6<T, U>::v; } template <class T, class U> constexpr int ask6(...) { return -1; }
+int c_6() { return ask6<Box<int>, int>(0); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -1,0 +1,24 @@
+// A number made a vector of ext_vector_type: every lane is that number.
+typedef int v4 __attribute__((ext_vector_type(4))); typedef float f4 __attribute__((ext_vector_type(4))); typedef int g4 __attribute__((vector_size(16))); template <class T, int N> using vec = T __attribute__((ext_vector_type(N))); template <class T, int N> using gvec __attribute__((vector_size(N * sizeof(T)))) = T;
+int c_0() { v4 a = 3; return a[2]; } int c_1() { v4 a(3); return a[2]; } struct S { v4 v; S(int x) : v(x) {} }; int c_2() { return S(4).v[1]; } template <class T, int N> struct P { vec<T, N> v; P(T x) : v(x) {} T s() { return v[0] + v[N - 1]; } }; int c_3() { return P<int, 4>(4).s() + P<float, 8>(4.5f).s(); }
+int c_4() { v4 a; a = 5; a += 1; return a[3]; } int c_6() { v4 a = {1, 2, 3, 4}; a = a * 2 + 1; return a[3]; } int c_8() { return ((v4)9)[1] + static_cast<v4>(8)[1] + v4(3)[2] + int(((f4)2.5f)[3] * 2); } int c_9() { f4 a = 3; f4 b = 2.5; return a[1] * 2 + b[1] * 4; } int c_10() { g4 a = {1, 2, 3, 4}; a = a + 2; a *= 3; return a[2]; } int c_11() { v4 a{3}; return a[0] * 10 + a[1]; } int c_12() { v4 a = {3}; return a[0] * 10 + a[1]; } int u_13(bool b) { v4 a = 1, c = 2; v4 d = b ? a : c; return d[1]; }
+struct Q { v4 m = 3; f4 n{1.5f}; }; int c_14() { Q q; return q.m[3] + q.n[0] * 2 + q.n[1] * 8; } int c_15() { v4* p = new v4(4); int r = (*p)[2]; delete p; return r; } v4 glob = 7; int c_16() { return glob[3]; } constexpr v4 cg = 8; int c_17() { constexpr int k = cg[2]; return k; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    return static_cast<int>(h & 0x7fffffff);
+}

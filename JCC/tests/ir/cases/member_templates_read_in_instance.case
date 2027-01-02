@@ -1,0 +1,15 @@
+// Member templates whose parameters name the class's arguments, a pack or not
+template <class T> struct Id { using type = T; }; template <int V> struct N { static constexpr int v = V; };
+template <class A> struct D { template <class T, class... X> N<1> f(T*, A, X...) const; template <class T> static N<2> f(T*, typename Id<A>::type);
+ template <class T, class... X> N<1> g(T*, A, X...); template <class T> N<2> g(T*, typename Id<A>::type);  template <class T, class... X> N<1> h(T*, A, X...); template <class T> N<2> h(T*, A); template <class T, class... X> N<1> k(T*, typename Id<A>::type, X...); template <class T> N<2> k(T*, A);  template <class T> N<1> m(T, typename Id<A>::type); template <class T> N<2> m(T*, A);  template <class T> N<1> n(T, A); template <class T> N<2> n(T*, typename Id<A>::type); };
+int c_0() { D<long long> d; return decltype(d.f(new int, 'c'))::v; } int c_1() { D<long long> d; return decltype(d.g(new int, 'c'))::v; } int c_2() { D<long long> d; return decltype(d.h(new int, 'c'))::v; } int c_3() { D<long long> d; return decltype(d.k(new int, 'c'))::v; } int c_4() { D<long long> d; return decltype(d.m(new int, 'c'))::v; } int c_5() { D<long long> d; return decltype(d.n(new int, 'c'))::v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    return static_cast<int>(h & 0x7fffffff);
+}

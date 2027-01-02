@@ -1,0 +1,19 @@
+// f({}) where a class and its base both take the list by the base's list constructor, which the class inherits, beside a template constructor of its own.
+namespace std { template <class E> struct initializer_list { const E* a; const E* b; }; }
+struct C0 { int v; C0(); C0(const C0&); C0(C0&&); C0(std::initializer_list<int>); }; 
+#define T(N, MORE) namespace a##N { struct C1 : C0 { using C0::C0; C1(); C1(const C1&); MORE }; char w(C0&&); short w(const C0&); long long w(const C1&); int w(C1&); int u() { return sizeof(w({})); } } int c_##N() { return a##N::u(); }
+T(1, ;) T(2, C1(int);) T(3, template <class T> C1(T);) T(4, C1(const C0&);) T(5, explicit C1(double);) T(6, C1(int, int = 2);) T(7, C1(int); C1(int, int = 2); template <class T> C1(T);)
+namespace b1 { struct C1 : C0 { using C0::C0; C1(); C1(const C1&); }; char w(C0&&); short w(const C0&); long long w(const C1&); int u() { return sizeof(w({})); } } int c_8() { return b1::u(); } namespace b2 { struct C1 : C0 { using C0::C0; C1(); C1(const C1&); }; char w(C0&&); short w(const C0&); int w(C1&); int u() { return sizeof(w({})); } } int c_9() { return b2::u(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    return static_cast<int>(h & 0x7fffffff);
+}

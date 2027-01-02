@@ -1,0 +1,31 @@
+// No built-in comparison takes the name of several functions or of a function template, though the class converts to
+// a pointer to function; one the program declares does.
+struct Q {
+    typedef int (*F)(int);
+    operator F() const { return nullptr; }
+};
+struct R {
+    operator int*() const { return nullptr; }
+};
+
+int two(int) { return 0; }
+int two(char) { return 0; }
+int mix(int) { return 0; }
+template <class T> int mix(T*) { return 0; }
+template <class T> int ft(T) { return 0; }
+
+template <class T> constexpr bool less = requires (T t) { t < ft; };
+template <class T> constexpr bool more = requires (T t) { t > ft; };
+template <class T> constexpr bool same = requires (T t) { t == two; };
+template <class T> constexpr bool mixed = requires (T t) { t == mix; };
+template <class T> constexpr bool address = requires (T t) { t != &ft; };
+template <class T> constexpr bool left = requires (T t) { two == t; };
+template <class T> constexpr bool named = requires (T t) { t == ft<int>; };
+
+struct Own {};
+bool operator==(Own, int (*)(int)) { return true; }
+
+int run() {
+    return less<Q> + more<Q> * 2 + same<Q> * 4 + mixed<Q> * 8 + address<Q> * 16 + left<Q> * 32 + less<R> * 64 +
+           named<Q> * 128 + same<Own> * 256;
+}

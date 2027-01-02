@@ -1,0 +1,20 @@
+// A generic lambda called from its own body: its template parameters are deduced anew, not what they are for the call around it.
+template <int N> struct I { static constexpr int v = N; };
+template <class X> int a() { auto go = []<int N>(auto self, I<N>) -> int { if constexpr (N == 0) return 1; else return self(self, I<N - 1>{}) * 10 + N; }; return go(go, I<2>{}); } int c_1() { return a<int>(); }
+int c_2() { auto go = []<int N>(auto self, I<N>) -> int { if constexpr (N == 0) return 1; else return self(self, I<N - 1>{}) * 10 + N; }; return go(go, I<2>{}); }
+template <class X> int b() { auto go = []<int N, class... T>(auto self, I<N>, T...) -> int { if constexpr (N == 0) return 1; else return self(self, I<N - 1>{}, 'a') * 10 + N; }; return go(go, I<2>{}); } int c_3() { return b<int>(); }
+int c_4() { auto go = []<int N, class... T>(auto self, I<N>, T...) -> int { if constexpr (N == 0) return 1; else return self(self, I<N - 1>{}, 'a') * 10 + N; }; return go(go, I<2>{}); }
+template <class X> int c() { auto go = []<int N, class... T>(auto self, I<N>, T...) -> int { if constexpr (N == 0) return 1; else return self(self, I<N - 1>{}) * 10 + N; }; return go(go, I<2>{}); } int c_5() { return c<int>(); }
+template <class X> int d() { auto go = []<int N, class T>(auto self, I<N>, T) -> int { if constexpr (N == 0) return 1; else return self(self, I<N - 1>{}, 2) * 10 + N; }; return go(go, I<2>{}, 1); } int c_6() { return d<int>(); }
+template <class X> int e() { auto go = []<class... T, int N>(auto self, I<N>, T...) -> int { if constexpr (N == 0) return 1; else return self(self, I<N - 1>{}, 'a') * 10 + N; }; return go(go, I<2>{}); } int c_7() { return e<int>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    return static_cast<int>(h & 0x7fffffff);
+}

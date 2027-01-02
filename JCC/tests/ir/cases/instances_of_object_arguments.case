@@ -1,0 +1,13 @@
+// A reference to one instance of a template is not bound to another instance, told apart by an object, an address or a floating number.
+struct N { int a; }; int x1, x2; void f1(); void f1(); void f2(); extern int y1; int y1; struct M { int a, b; void f(); void g(); }; template <int N_> struct S { char c[N_]; constexpr S(const char (&s)[N_]) { for (int i = 0; i < N_; ++i) c[i] = s[i]; } };
+#define T(N_, D, A, B) namespace n##N_ { template <D> struct X { int v_; template <auto W, class = decltype(sizeof(X<W>))> constexpr X(const X<W>& q) : v_(q.v_ * 1000) {} constexpr X(int v, int) : v_(v) {} }; int f(const X<A>& x) { return x.v_; } struct Dd : X<A> { using X<A>::X; }; } int c_##N_() { return n##N_::f(n##N_::X<B>(1, 0)); } int c_1##N_() { n##N_::Dd d(3, 0); return n##N_::f(d) + n##N_::f(n##N_::X<A>(1, 0)); }
+T(0, N V, N{1}, N{2}) T(1, int* V, &x1, &x2) T(2, int* V, &x1, nullptr) T(3, void (*V)(), &f1, &f2) T(4, void (*V)(), &f1, nullptr) T(5, int M::*V, &M::a, &M::b) T(6, void (M::*V)(), &M::f, &M::g) T(7, double V, 1.5, 2.5) T(9, auto V, 1, N{1})
+int c_20() { auto q = [](const n9::X<&y1>& x) { return x.v_; }; return q(n9::X<&x1>(1, 0)) + q(n9::X<&y1>(1, 0)); } template <S V> struct Y { int v_; template <S W> constexpr Y(const Y<W>& q) : v_(q.v_ * 1000) {} constexpr Y(int v, int) : v_(v) {} }; int fy(const Y<"ab">& y) { return y.v_; } int c_21() { return fy(Y<"ac">(1, 0)) + fy(Y<"ab">(2, 0)) + fy(Y<"abc">(1, 0)); }
+template <int& V> struct R { int v_; template <int& W> constexpr R(const R<W>& q) : v_(q.v_ * 1000) {} constexpr R(int v, int) : v_(v) {} }; int fr(const R<x1>& x) { return x.v_; } int c_22() { return fr(R<x2>(1, 0)) + fr(R<x1>(1, 0)); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    return static_cast<int>(h & 0x7fffffff);
+}

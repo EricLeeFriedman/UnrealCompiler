@@ -297,13 +297,16 @@ u32 param_constraint_word(const Sema* s, u32 param, u32* args = nullptr, u32* ar
 // Of two function templates alike but for their constraints, where only one has any: -1 if it
 // is `a`, 1 if `b` ([temp.func.order]: it is the more constrained). 0 otherwise, or where both
 // have constraints (which subsumes which is not worked out).
-int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc);
+int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc, u32 a_inst = 0, u32 b_inst = 0);
 // Whether the first `argc` parameters of two function templates are each deduced from the other's, and refer alike.
-bool function_templates_alike(Sema* s, u32 a, u32 b, u32 argc);
+bool function_templates_alike(Sema* s, u32 a, u32 b, u32 argc, u32 a_inst = 0, u32 b_inst = 0);
 // Whether two function templates are certainly as specialized as each other for a call with
 // `argc` arguments: each deducible from the other, and neither more constrained.
 bool matches_by_pack(Sema* s, u32 decl, u32 first, const TArg* binds, u32 count);
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc);
+// The same of two member templates whose parameters name what their class templates do, "f(const A&, T)", each read in the instance
+// (`a_inst`, `b_inst`) it is a member of.
+bool member_templates_surely_tied(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 argc);
 bool function_ends_in_pack(Sema* s, u32 tmpl);
 // Whether the first `argc` parameters of function template `tmpl` name no parameter but its own: none of the class template it is a
 // member of. (`beside`: another of the same class. A parameter that both have the same is no matter then, "h(const F<U>&, T)" of two friends.)
@@ -1240,6 +1243,17 @@ bool body_closure_members(Sema* s, QualType closure, QualType* types, u32 cap, u
 // (body_closure_function's): where the lambda is written, inside it, its "auto" parameters
 // standing for that call's types. False if where it is written is not known.
 bool body_closure_begin(Sema* s, Typer* t, QualType closure, QualType function);
+// What the parameters of the lambda of `closure` and its own template parameters stand for where it is called from its own body, set
+// aside while another call of it is looked at; lambda_subs_show puts them back where they were.
+const u32 kMaxHiddenSubs = 24;
+struct HiddenSubs {
+    PackSub subs[kMaxHiddenSubs];
+    u32 at[kMaxHiddenSubs];  // their places in Sema::pack_subs
+    u32 count;
+};
+UC_ASSERT_PLAIN_DATA(HiddenSubs);
+void lambda_subs_hide(Sema* s, QualType closure, HiddenSubs* hidden);
+void lambda_subs_show(Sema* s, const HiddenSubs& hidden);
 // "abc"_x in a body: the literal operator that is called, the instance it is in, and the type
 // the string has without its suffix, an array of characters. False if the node is not such a
 // literal or the operator is not chosen.
@@ -1406,6 +1420,8 @@ u32 gnu_words_written(Sema* s);
 // Whether functions `a_fn` and `b_fn` have the same requires-clause after their declarators, written
 // alike, or neither has one: two declarations of one function, as far as that tells.
 bool same_trailing_clause(Sema* s, u32 a_fn, u32 b_fn);
+// The same of two members of class templates, what the clauses name of those read in the instances.
+bool same_trailing_clause_read(Sema* s, u32 a_fn, u32 a_inst, u32 b_fn, u32 b_inst);
 // Whether functions `a_fn` and `b_fn`, a declaration and a definition alike in their types, have the same requires-clauses, before
 // and after their declarators: Differ where one has a clause and the other none, which makes them two functions, Unsure where both
 // have one, written differently.

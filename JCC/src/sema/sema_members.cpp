@@ -482,8 +482,20 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
             // (The overrider's class is the other or derived from it: "AActor* f()" is not overridden by "UObject* f()".)
             const Type mc = canonical_type(s, ra.a);
             const Type tc = canonical_type(s, rb.a);
-            if ((mc.a != tc.a || mc.d != tc.d) && mc.d == 0 && tc.d == 0 && !decl_is_dependent(s, mc.a) && !decl_is_dependent(s, tc.a) &&
+            // (The overrider's class may be no more "const" or "volatile" than the other.)
+            if (qt_quals(canonical(s, ra.a)) & ~qt_quals(canonical(s, rb.a))) code = DiagCode::OverridesOtherReturn;
+            // (A class that is another than the overridden's has to be complete to be known to derive from it.)
+            else if (mc.a != tc.a && mc.d == 0 && tc.d == 0 && !decl_is_dependent(s, mc.a) && !decl_is_dependent(s, tc.a) && !(p->decls.data[mc.a].flags & (kDeclDefinition | kDeclTemplated | kDeclSpecialization)) && tag_definition(s, mc.a) == 0)
+                code = DiagCode::OverridesOtherReturn;
+            else if ((mc.a != tc.a || mc.d != tc.d) && mc.d == 0 && tc.d == 0 && !decl_is_dependent(s, mc.a) && !decl_is_dependent(s, tc.a) &&
                 (p->decls.data[mc.a].flags & kDeclDefinition) && !derives_from(s, mc, tc)) code = DiagCode::OverridesOtherReturn;
+            // (And a base that is there once: not "D*" for "A*" of a D with two A.)
+            else if ((mc.a != tc.a || mc.d != tc.d) && mc.d == 0 && tc.d == 0 && (p->decls.data[mc.a].flags & kDeclDefinition) && !decl_is_dependent(s, mc.a) && !decl_is_dependent(s, tc.a)) {
+                u32 copies = 0;
+                bool virtual_seen = false;
+                const bool counted = base_subobjects(s, Entity{tc.a, 0}, Entity{mc.a, 0}, &copies, &virtual_seen);
+                if (counted && copies > 1 && !virtual_seen) code = DiagCode::OverridesOtherReturn;
+            }
         }
     }
     const bool overrides = overridden.count != 0 && !unknown;

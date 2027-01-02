@@ -1,0 +1,21 @@
+// Arguments given a few at a time
+template <class F, int N> struct cu { F f; template <class... A> constexpr auto operator()(A... a) const { if constexpr (sizeof...(A) >= N) return f(a...); else { auto g = [=, *this](auto... b) { return f(a..., b...); }; return cu<decltype(g), N - sizeof...(A)>{g}; } } };
+int sub3(int a, int b, int c) { return a * 100 + b * 10 + c; }
+int c_0() { cu<int (*)(int, int, int), 3> c{sub3}; return c(1, 2, 3); }
+int c_1() { cu<int (*)(int, int, int), 3> c{sub3}; return c(1, 2)(3); }
+int c_2() { cu<int (*)(int, int, int), 3> c{sub3}; return c(1)(2, 3); }
+int c_3() { cu<int (*)(int, int, int), 3> c{sub3}; return c(1)(2)(3); }
+template <class F, int N> struct cv { F f; template <class... A> constexpr auto operator()(A... a) const { if constexpr (sizeof...(A) >= N) return f(a...); else { auto g = [=, f = f](auto... b) { return f(a..., b...); }; return cv<decltype(g), N - sizeof...(A)>{g}; } } };
+int c_4() { cv<int (*)(int, int, int), 3> c{sub3}; return c(1)(2)(3); }
+template <class F, int N> struct cw { F f; template <class... A> constexpr auto operator()(A... a) const { if constexpr (sizeof...(A) >= N) return f(a...); else { auto g = [=, f = f](auto... b) { return f(a..., b...); }; return cw<decltype(g), N - 1>{g}; } } };
+int c_5() { cw<int (*)(int, int, int), 3> c{sub3}; return c(1)(2)(3); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    return static_cast<int>(h & 0x7fffffff);
+}

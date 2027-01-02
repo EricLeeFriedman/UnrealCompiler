@@ -237,8 +237,13 @@ bool allocation_form_fits(Sema* s, u32 fn, const Type& type) {
     const QualType first = s->type_lists.data[type.b];
     const Type given = canonical_type(s, first);
     if (!allocates) {
-        // (C++20's destroying delete takes a pointer to its class.)
-        return result.kind == TypeKind::Builtin && result.builtin == Builtin::Void && (is_unresolved(s, first) || given.kind == TypeKind::Pointer);
+        if (result.kind != TypeKind::Builtin || result.builtin != Builtin::Void) return false;
+        if (is_unresolved(s, first)) return true;
+        if (given.kind != TypeKind::Pointer) return false;
+        // (It takes a "void*"; only C++20's destroying delete of a class takes a pointer to its class.)
+        const Type freed = canonical_type(s, given.a);
+        return (freed.kind == TypeKind::Builtin && freed.builtin == Builtin::Void && qt_quals(canonical(s, given.a)) == 0) || is_unresolved(s, given.a) ||
+               (s->p->scopes.data[s->p->decls.data[fn].scope].kind != ScopeKind::Namespace && s->p->decls.data[fn].scope != 0 && is_destroying_delete(s, type));
     }
     const Type pointee = result.kind == TypeKind::Pointer ? canonical_type(s, result.a) : Type{};
     return pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void && (is_unresolved(s, first) || (given.kind == TypeKind::Builtin && given.builtin == Builtin::ULongLong));

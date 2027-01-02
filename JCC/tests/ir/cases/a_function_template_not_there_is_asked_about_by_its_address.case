@@ -1,0 +1,39 @@
+// "&C::template Req<T>" where no function takes the argument, whatever parameter is left to be said: not valid, in a decltype, in an operand or given
+// to "..." (Unreal's TModels asks so).
+template <class C, class... Ts> char (&MR(decltype(&C::template Req<Ts...>)*))[2];
+template <class C, class... Ts> char (&MR(...))[1];
+template <class C, class... Ts> constexpr bool Models = sizeof(MR<C, Ts...>(0)) == 2;
+template <bool, class T> struct If {};
+template <class T> struct If<true, T> { using type = T; };
+template <class...> using V = void;
+template <class F> int call(F*);
+template <class C, class T, class = void> struct P { static const int v = 1; };
+template <class C, class T> struct P<C, T, V<decltype(&C::template Req<T>)>> { static const int v = 2; };
+template <class C, class T, class = void> struct Q { static const int v = 1; };
+template <class C, class T> struct Q<C, T, V<decltype((&C::template Req<T>) != nullptr)>> { static const int v = 2; };
+template <class C, class T, class = void> struct R { static const int v = 1; };
+template <class C, class T> struct R<C, T, V<decltype(call(&C::template Req<T>))>> { static const int v = 2; };
+template <class C, class T, class = void> struct S { static const int v = 1; };
+template <class C, class T> struct S<C, T, V<decltype(sizeof(&C::template Req<T>))>> { static const int v = 2; };
+template <class C, class T, class = void> struct U { static const int v = 1; };
+template <class C, class T> struct U<C, T, V<decltype((&C::template Req<T>, 0))>> { static const int v = 2; };
+template <class C, class T, class = void> struct W { static const int v = 1; };
+template <class C, class T> struct W<C, T, V<decltype(true ? &C::template Req<T> : nullptr)>> { static const int v = 2; };
+template <class C, class T, class = void> struct X { static const int v = 1; };
+template <class C, class T> struct X<C, T, V<decltype(static_cast<void>(&C::template Req<T>))>> { static const int v = 2; };
+template <class C, class T, class = void> struct Y { static const int v = 1; };
+template <class C, class T> struct Y<C, T, V<decltype(static_cast<int (*)(T*)>(&C::template Req<T>))>> { static const int v = 2; };
+struct C1 { template <class T, class...> static auto Req(T* x) -> decltype(x->get()); };
+struct C2 { template <class T, class X> static auto Req(T* x) -> decltype(x->get()); };
+struct C3 { template <class T, class... X> static auto Req(T* x, X...) -> decltype(x->get()); };
+struct H { int get(); };
+template <class T> typename If<Models<C1, T>, int>::type f(const T&) { return 1; }
+template <class T> typename If<!Models<C1, T>, int>::type f(const T&) { return 2; }
+int a() { return f(1); }
+int b() { return f(H()); }
+int c() { return sizeof(MR<C1, int>(0)) + 3 * sizeof(MR<C1, H>(0)) + 9 * sizeof(MR<C2, int>(0)) + 27 * sizeof(MR<C2, H>(0)) + 81 * sizeof(MR<C3, H>(0)); }
+template <template <class, class, class> class K> int m() {
+    return K<C1, int, void>::v + 3 * K<C1, H, void>::v + 9 * K<C2, int, void>::v + 27 * K<C2, H, void>::v + 81 * K<C3, int, void>::v + 243 * K<C3, H, void>::v;
+}
+int l() { return m<X>(); } int n() { return m<Y>(); } int d() { return m<P>(); } int e() { return m<Q>(); } int g() { return m<R>(); } int h() { return m<S>(); } int i() { return m<U>(); } int j() { return m<W>(); }
+int run() { return a() + 3 * b() + 9 * (c() + d()) + 5000 * e() + 11 * (g() + h()) + 13 * (i() + j()) + 17 * (l() + 5 * n()); }

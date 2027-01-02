@@ -50,7 +50,7 @@ L0:
   ret i32 %t8
 }
 
-define linkonce_odr dso_local ptr @"??0?$overloader@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@QEAA@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@Z"(ptr %this, i32 %a0, i8 %a1) comdat {
+define internal ptr @"??0?$overloader@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@QEAA@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@Z"(ptr %this, i32 %a0, i8 %a1) {
 L0:
   %this.addr = alloca ptr, align 8
   %v28 = alloca [4 x i8], align 4
@@ -64,8 +64,6 @@ L0:
   %t2 = load ptr, ptr %this.addr, align 8
   ret ptr %t2
 }
-
-$"??0?$overloader@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@QEAA@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

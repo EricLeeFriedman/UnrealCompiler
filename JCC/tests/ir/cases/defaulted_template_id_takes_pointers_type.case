@@ -1,0 +1,27 @@
+// "g<>" that default arguments complete, given to a pointer to a function of another type, is the instance the
+// pointer's type says, [temp.deduct.funcaddr]; and a constructor that takes such a pointer is given it, "C(g<>)".
+template <class T = int> int g(T x) { return static_cast<int>(sizeof(T)) + 10 * static_cast<int>(x); }
+
+struct C {
+    int (*f)(long long);
+    C(int (*p)(long long)) : f(p) {}
+};
+
+struct Held { int (*m)(char); };
+
+int use(C c) { return c.f(2); }
+
+int run() {
+    C a(g<>);
+    C b = g<>;
+    C c{g<>};
+    C d = C(g<>);
+    C e = static_cast<C>(g<>);
+    int (*p)(char) = g<>;
+    int (*q)(char)(g<>);
+    int (*r)(char);
+    r = g<>;
+    Held held{g<>};
+    int (*kept)(int) = g<>;
+    return a.f(1) + b.f(2) + c.f(3) + d.f(4) + e.f(5) + use(C(g<>)) + p(1) * 100 + q(2) * 100 + r(3) * 100 + held.m(4) * 100 + kept(5) * 1000;
+}

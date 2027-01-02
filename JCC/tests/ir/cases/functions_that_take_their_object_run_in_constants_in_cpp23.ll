@@ -305,7 +305,8 @@ L0:
   %v113 = alloca [4 x i8], align 4
   %v114 = alloca i32, align 4
   %v115 = alloca i32, align 4
-  %c0 = getelementptr inbounds i8, ptr %closure, i64 0
+  store i32 %a0, ptr %v113, align 4
+  %c0 = getelementptr inbounds i8, ptr %v113, i64 0
   store ptr %c0, ptr %v108, align 8
   store i32 %a0, ptr %v113, align 4
   store i32 %a1, ptr %v114, align 4

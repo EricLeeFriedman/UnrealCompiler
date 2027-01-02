@@ -12,8 +12,8 @@ struct A4 : Alias {};
 template <class T> struct A5 : T {};
 
 struct S {
-    static const double k = 1.0;
-    static const float f = 2;
+    static const double k = 1.0;  // error
+    static const float f = 2;  // error
     static constexpr double c = 1;
     inline static const double i = 1;
     static const int n = 1;

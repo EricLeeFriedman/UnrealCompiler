@@ -105,7 +105,7 @@ L0:
   ret i32 %t20
 }
 
-define linkonce_odr dso_local i32 @"?go@?$Holds@V<lambda_1>@held@?A0x74C3D617@@@@QEBAHH@Z"(ptr %this, i32 %a0) comdat {
+define internal i32 @"?go@?$Holds@V<lambda_1>@held@?A0x74C3D617@@@@QEBAHH@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v17 = alloca i32, align 4
@@ -120,8 +120,6 @@ L0:
   %t6 = add nsw i32 %t2, %t5
   ret i32 %t6
 }
-
-$"?go@?$Holds@V<lambda_1>@held@?A0x74C3D617@@@@QEBAHH@Z" = comdat any
 
 define internal void @"global.init.ordered"() {
 L0:

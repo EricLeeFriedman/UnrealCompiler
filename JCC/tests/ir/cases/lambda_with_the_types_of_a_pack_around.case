@@ -1,0 +1,13 @@
+// A lambda inside a generic one whose own parameters are written with that one's pack.
+template <class... T>
+int sizes(T... values) {
+    int sum = 0;
+    auto outer = [&](auto... a) -> void {
+        auto inner = [&](decltype(a)... b) -> void { sum = sum * 10 + (int(sizeof(b)) + ...) + (int(b) + ...); };
+        inner(a...);
+    };
+    outer(values...);
+    outer(values..., 'c');
+    return sum;
+}
+int run() { return sizes(1, 2) + sizes('a'); }

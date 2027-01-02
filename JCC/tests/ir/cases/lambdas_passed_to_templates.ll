@@ -144,7 +144,7 @@ L0:
   ret i32 %t9
 }
 
-define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?1??q1@@YAHXZ@@@YAH$$QEAV<lambda_1>@?1??q1@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$call@V<lambda_1>@?1??q1@@YAHXZ@@@YAH$$QEAV<lambda_1>@?1??q1@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v12 = alloca ptr, align 8
   store ptr %a0, ptr %v12, align 8
@@ -153,9 +153,7 @@ L0:
   ret i32 %t1
 }
 
-$"??$call@V<lambda_1>@?1??q1@@YAHXZ@@@YAH$$QEAV<lambda_1>@?1??q1@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$call2@V<lambda_1>@?1??q2@@YAHXZ@@@YAHAEBV<lambda_1>@?1??q2@@YAHXZ@H@Z"(ptr %a0, i32 %a1) comdat {
+define internal i32 @"??$call2@V<lambda_1>@?1??q2@@YAHXZ@@@YAHAEBV<lambda_1>@?1??q2@@YAHXZ@H@Z"(ptr %a0, i32 %a1) {
 L0:
   %v16 = alloca ptr, align 8
   %v17 = alloca i32, align 4
@@ -168,9 +166,7 @@ L0:
   ret i32 %t3
 }
 
-$"??$call2@V<lambda_1>@?1??q2@@YAHXZ@@@YAHAEBV<lambda_1>@?1??q2@@YAHXZ@H@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$call@AEAV<lambda_1>@?1??q3@@YAHXZ@@@YAHAEAV<lambda_1>@?1??q3@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$call@AEAV<lambda_1>@?1??q3@@YAHXZ@@@YAHAEAV<lambda_1>@?1??q3@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v12 = alloca ptr, align 8
   store ptr %a0, ptr %v12, align 8
@@ -179,9 +175,7 @@ L0:
   ret i32 %t1
 }
 
-$"??$call@AEAV<lambda_1>@?1??q3@@YAHXZ@@@YAHAEAV<lambda_1>@?1??q3@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$both@AEAV<lambda_1>@?1??q3@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@YAHAEAV<lambda_1>@?1??q3@@YAHXZ@AEBV<lambda_2>@?1??1@YAHXZ@@Z"(ptr %a0, ptr %a1) comdat {
+define internal i32 @"??$both@AEAV<lambda_1>@?1??q3@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@YAHAEAV<lambda_1>@?1??q3@@YAHXZ@AEBV<lambda_2>@?1??1@YAHXZ@@Z"(ptr %a0, ptr %a1) {
 L0:
   %v22 = alloca ptr, align 8
   %v23 = alloca ptr, align 8
@@ -196,9 +190,7 @@ L0:
   ret i32 %t5
 }
 
-$"??$both@AEAV<lambda_1>@?1??q3@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@YAHAEAV<lambda_1>@?1??q3@@YAHXZ@AEBV<lambda_2>@?1??1@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local void @"??$each@V<lambda_1>@?1??q4@@YAHXZ@@@YAXH$$QEAV<lambda_1>@?1??q4@@YAHXZ@@Z"(i32 %a0, ptr %a1) comdat {
+define internal void @"??$each@V<lambda_1>@?1??q4@@YAHXZ@@@YAXH$$QEAV<lambda_1>@?1??q4@@YAHXZ@@Z"(i32 %a0, ptr %a1) {
 L0:
   %v27 = alloca i32, align 4
   %v28 = alloca ptr, align 8
@@ -225,8 +217,6 @@ L3:
 L4:
   ret void
 }
-
-$"??$each@V<lambda_1>@?1??q4@@YAHXZ@@@YAXH$$QEAV<lambda_1>@?1??q4@@YAHXZ@@Z" = comdat any
 
 define internal void @"lambda.5"(ptr %closure, i32 %a0) {
 L0:

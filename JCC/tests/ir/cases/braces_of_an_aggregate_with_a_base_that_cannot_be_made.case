@@ -1,0 +1,31 @@
+// Which aggregates "{}" makes, in requirements: a base or a member's base whose constructor or destructor the code may not use
+// is made from "{}" too, however far in, [dcl.init.aggr].
+struct B { protected: ~B() = default; B() = default; };
+struct P { protected: P() = default; };
+template<class T> concept C = requires { T{}; };
+template<class T> concept W = requires(T& t) { t = {}; };
+struct D : B { int t; }; struct G : D {}; struct H : G {};
+struct DP : P { int t; }; struct GP : DP {};
+struct Mem { D d; };
+struct Mem2 { G g; int x; };
+struct MemP { DP d; };
+struct Arr { D d[2]; };
+struct NA : B { NA() {} }; struct GNA : NA {};
+struct K { G g = G(); };
+struct U { union { D d; int i; }; };
+struct Opt { int x; G g; };
+template<class T> int f(){ return 0; }
+#define Q(X) C<X>, W<X>
+template<class T> concept BD = requires { T{1}; };
+template<class T> concept I1 = requires { T{1}; };
+template<class T> concept L1 = requires { T{{}, 1}; };
+template<class T> concept NI1 = requires { T{{{}, 1}}; };
+template<class T> concept CP = requires(T d) { G{d}; };
+template<class T> concept N = requires { new T{}; };
+template<class T> concept PA = requires { T(); };
+template<class T> concept DT = requires { T{.t = 1}; };
+template<class T> concept A1 = requires { T{.x = 1}; };
+template<class T> concept PI = requires { T(1); };
+constexpr bool r[] = { Q(D), Q(G), Q(H), Q(DP), Q(GP), Q(Mem), Q(Mem2), Q(MemP), Q(Arr), Q(GNA), Q(K), Q(Opt), Q(D[1]), Q(G[1]), Q(P), Q(B),
+  BD<G>, I1<Opt>, L1<Mem2>, I1<G>, NI1<G>, CP<D>, L1<D>, N<G>, PA<G>, DT<G>, A1<Opt>, PI<G>, PI<Opt>, I1<D>, I1<Mem>, A1<Mem2> };
+int run() { unsigned long long bits = 0; for (int i = 0; i < 48; ++i) bits = bits * 31 + r[i]; return (int)(bits % 1000000); }

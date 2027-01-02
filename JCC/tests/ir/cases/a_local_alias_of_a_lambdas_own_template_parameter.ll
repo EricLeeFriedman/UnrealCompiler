@@ -117,7 +117,7 @@ L0:
   ret i1 %t1
 }
 
-define linkonce_odr dso_local zeroext i1 @"??$CallbackWithRightType@V<lambda_2>@?1???R<lambda_1>@?1??run@@YAHXZ@QEBA@AEAUState@@I@Z@$$V@@YA?A_TGV<lambda_2>@?1???R<lambda_1>@?1??run@@YAHXZ@QEBA@AEAUState@@I@Z@@Z"(i16 %a0, ptr %a1) comdat {
+define internal zeroext i1 @"??$CallbackWithRightType@V<lambda_2>@?1???R<lambda_1>@?1??run@@YAHXZ@QEBA@AEAUState@@I@Z@$$V@@YA?A_TGV<lambda_2>@?1???R<lambda_1>@?1??run@@YAHXZ@QEBA@AEAUState@@I@Z@@Z"(i16 %a0, ptr %a1) {
 L0:
   %v35 = alloca i16, align 2
   %v36 = alloca ptr, align 8
@@ -143,9 +143,7 @@ L1:
   unreachable
 }
 
-$"??$CallbackWithRightType@V<lambda_2>@?1???R<lambda_1>@?1??run@@YAHXZ@QEBA@AEAUState@@I@Z@$$V@@YA?A_TGV<lambda_2>@?1???R<lambda_1>@?1??run@@YAHXZ@QEBA@AEAUState@@I@Z@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$Slice@V<lambda_1>@?1??run@@YAHXZ@@@YA_NV<lambda_1>@?1??run@@YAHXZ@@Z"(i64 %a0) comdat {
+define internal zeroext i1 @"??$Slice@V<lambda_1>@?1??run@@YAHXZ@@@YA_NV<lambda_1>@?1??run@@YAHXZ@@Z"(i64 %a0) {
 L0:
   %v45 = alloca [8 x i8], align 8
   %v48 = alloca [4 x i8], align 4
@@ -155,8 +153,6 @@ L0:
   %t0 = call zeroext i1 @"lambda.0"(ptr %v45, ptr %v48, i32 2)
   ret i1 %t0
 }
-
-$"??$Slice@V<lambda_1>@?1??run@@YAHXZ@@@YA_NV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

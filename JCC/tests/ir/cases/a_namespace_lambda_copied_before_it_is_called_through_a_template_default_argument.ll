@@ -133,7 +133,7 @@ L0:
   ret i32 %t3
 }
 
-define linkonce_odr dso_local i32 @"??$CallbackWithRightType@V<lambda_1>@?1???$Sort@V<lambda_1>@DefaultIndexGetter@Private@@@@YAHHV1DefaultIndexGetter@Private@@@Z@@@YAHHV<lambda_1>@?1???$Sort@V<lambda_1>@DefaultIndexGetter@Private@@@@YAHHV0DefaultIndexGetter@Private@@@Z@@Z"(i32 %a0, i64 %a1) comdat {
+define internal i32 @"??$CallbackWithRightType@V<lambda_1>@?1???$Sort@V<lambda_1>@DefaultIndexGetter@Private@@@@YAHHV1DefaultIndexGetter@Private@@@Z@@@YAHHV<lambda_1>@?1???$Sort@V<lambda_1>@DefaultIndexGetter@Private@@@@YAHHV0DefaultIndexGetter@Private@@@Z@@Z"(i32 %a0, i64 %a1) {
 L0:
   %v15 = alloca i32, align 4
   %v16 = alloca [8 x i8], align 8
@@ -149,8 +149,6 @@ L2:
   %t3 = call i32 @"lambda.4"(ptr %v16, i32 3)
   ret i32 %t3
 }
-
-$"??$CallbackWithRightType@V<lambda_1>@?1???$Sort@V<lambda_1>@DefaultIndexGetter@Private@@@@YAHHV1DefaultIndexGetter@Private@@@Z@@@YAHHV<lambda_1>@?1???$Sort@V<lambda_1>@DefaultIndexGetter@Private@@@@YAHHV0DefaultIndexGetter@Private@@@Z@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

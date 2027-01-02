@@ -1661,7 +1661,12 @@ static Giver class_giver(Sema* s, const Expr& arg, QualType to, bool made, bool 
         if (up < 0 || found[i].repeated || (found[i].is_explicit && !explicit_weighed) || (qt_quals(given) & kQualVolatile)) return Giver::Untold;
         givers[count++] = {i, Entity{gc.a, gc.d}, qt_quals(given), up, reference ? gives.kind : TypeKind::None};
     }
-    if (count == 0) return Giver::Untold;
+    if (count == 0) {
+        // (Every function there is wants another object, "operator T&() &" of a temporary: none gives one, unless a constructor takes it.)
+        bool any = false;
+        for (u32 i = 0; i < found_count && !any; ++i) any = takes_object(found[i], object, arg.category);
+        return found_count != 0 && !any && constructor_conversion(s, arg, wt, depth) == Rank::None ? Giver::None : Giver::Untold;
+    }
     const auto fits = [&](const ClassGiver& g) { return (g.quals & ~quals) == 0; };
     u32 best = 0;
     Giver one = Giver::None;
@@ -7304,6 +7309,7 @@ OverloadResult choose(Set* set) {
             out.to_bit_field = true;
             return out;
         }
+        if (beats_maybes && c.result == 0 && maybe == 0 && c.inst != 0 && c.decl != 0 && s->report_muted == 0) want_undeduced_body(s, c.decl, c.inst);
         if (beats_maybes && c.result != 0) {
             out.kind = Overload::Chosen;
             out.why = kWhyNone;
@@ -8353,19 +8359,8 @@ static void add_built_in(Set* set, const Expr* operands, QualType a, QualType b,
 
 // The operator that "op=" assigns the result of, or None for another operator.
 static Tok assigned_operator(Tok op) {
-    switch (op) {
-        case Tok::PlusEqual: return Tok::Plus;
-        case Tok::MinusEqual: return Tok::Minus;
-        case Tok::StarEqual: return Tok::Star;
-        case Tok::SlashEqual: return Tok::Slash;
-        case Tok::PercentEqual: return Tok::Percent;
-        case Tok::AmpEqual: return Tok::Amp;
-        case Tok::PipeEqual: return Tok::Pipe;
-        case Tok::CaretEqual: return Tok::Caret;
-        case Tok::LessLessEqual: return Tok::LessLess;
-        case Tok::GreaterGreaterEqual: return Tok::GreaterGreater;
-        default: return Tok::None;
-    }
+    const Tok plain = compound_operator(op);
+    return plain != Tok::Eof ? plain : Tok::None;
 }
 
 // The types the built-in "op=" and "++" may assign to: the operand's own, or those its class converts to an lvalue of. Not a const one.
@@ -8718,9 +8713,11 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
             // (A "const char&" of an object with an "operator int&" and an "operator E": weighed as two conversions, and bound by the first.)
             const QualType to = best->built_in ? 0 : parameter_of(s, *best, i);
             const Type bound = to != 0 && !is_unresolved(s, to) ? canonical_type(s, to) : Type{};
-            const bool refers =
-                (bound.kind == TypeKind::LValueRef || bound.kind == TypeKind::RValueRef) && canonical_type(s, bound.a).kind != TypeKind::Record;
-            if (!refers || class_conversion_tied(s, operands[best->reversed ? count - 1 - i : i], to, false)) fits = 0;
+            const bool refers = (bound.kind == TypeKind::LValueRef || bound.kind == TypeKind::RValueRef) && canonical_type(s, bound.a).kind != TypeKind::Record;
+            const Expr& operand = operands[best->reversed ? count - 1 - i : i];
+            // (A "B&&" takes no lvalue that a conversion function returns: a constructor beside such a one is the only way, "B(const A&)".)
+            if (bound.kind == TypeKind::RValueRef && canonical_type(s, bound.a).kind == TypeKind::Record && !class_made_two_ways(s, operand, to)) continue;
+            if (!refers || class_conversion_tied(s, operand, to, false)) fits = 0;
         }
     }
     temp_end(temp);
@@ -8744,6 +8741,58 @@ static void find_makers(Sema* s, OverloadResult* chosen, const Expr* args, u32 a
         chosen->hidden_maker = maker;
         chosen->hidden_from = args[i].type;
     }
+}
+
+bool qualified_name_missing(Sema* s, u32 name_tok) {
+    const Parser* p = s->p;
+    const u32 name = tok_at(s, name_tok).ident;
+    // ("Base::Base", which names the constructors, of an alias too.)
+    if (name_tok < 3 || !tok_is(s, name_tok - 1, Tok::ColonColon) || tok_at(s, name_tok - 2).ident == name) return false;
+    u32 d = p->tok_ref.data[name_tok - 2];
+    for (u32 steps = 0; d != 0 && steps < 4 && p->decls.data[d].kind == DeclKind::NamespaceAlias; ++steps) d = p->decls.data[d].target;
+    if (d == 0) return false;
+    const Decl& q = p->decls.data[d];
+    if (q.kind == DeclKind::Enum) {
+        // ("R::Handle" of no enumerator "Handle".)
+        if (q.own_scope == 0 || scope_is_templated(p, q.own_scope) || (q.flags & (kDeclTemplated | kDeclSpecialization | kDeclDependent))) return false;
+        return declared_there(p, q.own_scope, name, p->toks.count) == 0;
+    }
+    if (q.kind == DeclKind::Class || q.kind == DeclKind::Typedef) {
+        if (q.flags & (kDeclTemplated | kDeclSpecialization | kDeclDependent) || decl_is_dependent(s, d) || (q.scope != 0 && scope_is_templated(p, q.scope))) return false;
+        const QualType type = decl_type(s, d, 0);
+        if (type == 0 || is_unresolved(s, type)) return false;
+        const Type c = canonical_type(s, type);
+        // ("uint32::Consumed": a number has no members.)
+        if (c.kind == TypeKind::Builtin) return q.kind == DeclKind::Typedef;
+        if (c.kind != TypeKind::Record || c.a == 0) return false;
+        // (The class's own name, "S::S".)
+        const Decl& cls = p->decls.data[c.a];
+        if (cls.name == name || (cls.own_scope != 0 && scope_is_templated(p, cls.own_scope)) || class_uses_enum(s, Entity{c.a, c.d}, 0)) return false;
+        u32 found = 0;
+        u32 found_inst = 0;
+        Why why = Why::None;
+        return lookup_in_class(s, c.a, c.d, name, &found, &found_inst, &why, 0) == Found::No;
+    }
+    if (q.kind != DeclKind::Namespace || q.own_scope == 0 || p->module_unit != 0 || p->module_imported) return false;
+    u32 visited[kMostNamespaces] = {};
+    u32 visited_count = 0;
+    u32 out[kMostNamespaces] = {};
+    u32 count = 0;
+    lookup_in_namespace(p, q.own_scope, name, p->toks.count, visited, &visited_count, out, &count);
+    if (count == 0) {
+        // (The name of a declaration, "int N::f() {}", is judged where definitions are.)
+        for (u32 i = 1; i < p->decls.count; ++i) {
+            if (p->decls.data[i].tok == name_tok) return false;
+        }
+        return true;
+    }
+    // ("N::f::x" of a function f: what stands before "::" names a namespace or a type.)
+    if (!tok_is(s, name_tok + 1, Tok::ColonColon)) return false;
+    for (u32 i = 0; i < count; ++i) {
+        const DeclKind kind = p->decls.data[out[i]].kind;
+        if (kind != DeclKind::Function && kind != DeclKind::Var) return false;
+    }
+    return true;
 }
 
 u32 qualified_functions(Sema* s, u32 name_tok, u32 name, u32 first, u32* out) {
@@ -11821,13 +11870,7 @@ int class_scalar_conversion_to(Sema* s, const Expr& object, QualType to) {
 }
 
 // Whether `op` changes its left operand, "+=" and the like, or the postfix "++".
-static bool changes_left(Tok op) {
-    switch (op) {
-        case Tok::PlusPlus: case Tok::MinusMinus: case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual: case Tok::PercentEqual:
-        case Tok::AmpEqual: case Tok::PipeEqual: case Tok::CaretEqual: case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: return true;
-        default: return false;
-    }
-}
+static bool changes_left(Tok op) { return compound_operator(op) != Tok::Eof || op == Tok::PlusPlus || op == Tok::MinusMinus; }
 
 QualType class_function_pointer(Sema* s, const Expr& object) {
     const Type c = canonical_type(s, object.type);
@@ -12000,6 +12043,19 @@ bool class_converts_to_no_number(Sema* s, QualType cls) {
     u32 fn = 0;
     u32 inst = 0;
     return scalar_conversion(s, cls, false, kConvertNumbers, &fn, &inst) == 0;
+}
+
+// The one class whose conversion functions class `cls` has, where that is a base of it: the declaration of that class, or 0.
+u32 class_converts_from_base(Sema* s, QualType cls) {
+    ConversionChoice list[kMostConversions] = {};
+    u32 count = 0;
+    bool templates = false;
+    const Type c = canonical_type(s, cls);
+    if (c.kind != TypeKind::Record || !gather_conversions(s, c, 0, false, list, &count, &templates) || templates || count == 0) return 0;
+    for (u32 i = 0; i < count; ++i) {
+        if (list[i].cls.decl != list[0].cls.decl || list[i].cls.inst != 0 || list[i].cls.decl == c.a) return 0;
+    }
+    return list[0].cls.decl;
 }
 
 bool class_converts_by_templates_only(Sema* s, QualType cls) {

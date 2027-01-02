@@ -93,7 +93,8 @@ For each function:
 1. **Inline.** The function is copied with the bodies of the calls it takes in spliced into place. The
    callee must be defined in the module. `__forceinline` is always taken; otherwise the callee's size
    after its own optimization, less what the call itself costs, must be small: 45 instructions, 65 when the
-   programmer wrote `inline`, and half as many again when it is one block, and when more than a tenth of it is about vectors, or twice that when more than half is, as LLVM has it. The size is counted for this call (`size_here`): what
+   programmer wrote `inline`, and half as many again when it is one block, and when more than a tenth of it is about vectors, or twice that when more than half is, as LLVM has it. A function of this
+   module alone that nothing but one call names is taken in up to 4,000 instructions, for it is written once either way. The size is counted for this call (`size_here`): what
    a constant that is passed decides, and loads and stores through a pointer to one of the caller's own slots, are likely to go. A callee's fixed stack
    slots move to the caller's entry, and one with more than 4 KB of them, or that brings the caller past 4 KB
    taken in, is not inlined: they would be there for as long as the caller runs. In a caller that handles exceptions, the callee's calls unwind to
@@ -199,7 +200,7 @@ indexes took a copy in each step for it.
 
 **Tests and small ifs** (`opt_clean.cpp`). Two tests of one number that lead to one place are one test when the numbers
 that lead there are one row, going around: `c >= '0' && c <= '9'` is `c - '0' < 10`. An `if` whose sides only make
-numbers (two instructions together, no load, division or call) for at most two phis becomes selects. One that chooses the smaller or the larger of two floats does too, which is one
+numbers (two instructions together, no load, division or call; cutting a number off is none) for at most two phis becomes selects. One that chooses the smaller or the larger of two floats does too, which is one
 instruction (`minss`), also when one of them is a constant. A side may compare two floats, so `x < low ? low : x < high ? x : high` of three variables,
 which chooses one of their addresses, chooses one of their numbers and leaves none in memory. What is made on
 a side that was not taken promises nothing, so it loses its `nsw` and `nuw`. Two tests for some
@@ -208,8 +209,14 @@ again, so `x < low ? low : x > high ? high : x` has no branch. Two ranges in one
 each one test (`join_tests`), and `a != 0 || b != 0` is one test of `a | b`. A load that both sides of a branch start with is made once, before it
 (`load_early`): both ways would have made it, so it cannot fault where neither did.
 
+**Not done: a branch in place of a choice that an address depends on.** A heap or a binary search chooses the next place to read, and with `cmov` the
+next load waits for this one; a branch guesses it and reads ahead. clang writes the branch. Measured (Intel Xeon, 2.6 GHz): with `cmov` a heap sort takes
+0.5 to 0.8 of clang's time up to 30,000 elements, a search without branches in its source 0.2 to 0.3, and they only get slower than clang's between
+1 and 8 million elements (2.1 and 1.2 times at 8 million), where nothing is in the cache.
+
 **Bit-fields.** Fields that are copied one after another from one number to another are copied at once (`join_masks`): a chain of `and` and `or` that takes some
-bits of one number and some of another becomes two masks and one `or`, or the number itself when all its bits are taken.
+bits of one number and some of another becomes two masks and one `or`, or the number itself when all its bits are taken. So are fields that are
+written one after another to one number: one that none of the bits is left of goes, as what was in memory does when a constructor writes every field.
 What a bit-field is compared with is moved to where the field is, rather than the field down (`compare_in_place`,
 `opt_rebuild.cpp`), and `(x | some) & others` masks first, so that the constants of fields written one after another come
 together. A store that another one in its block writes over goes, when nothing between them can read what it wrote (`find_overwritten`,
@@ -392,14 +399,17 @@ finished, as in a function that is copied into another single members are easier
 **Several elements at once** (`opt_loops.cpp`). A loop of one block that does the same to one element of an array after the other does it to 16
 bytes of them, and to 32 in a round when little is done and there are at most four in a vector: a copy, a fill, bytes made characters of 16 bits
 or the other way, a sum, `a[i] = a[i] * k + b[i]`. How often it goes around has to be known when it starts, from a counter or an address
-that goes to a limit which stays the same. Everything in it is then a number or address that grows by the same amount in each round, something worked out from elements that lie
+that goes to a limit which stays the same, the limit itself included or not. Everything in it is then a number or address that grows by the same amount in each round, something worked out from elements that lie
 next to each other, or a sum of such (also with `&`, `|` or `^`; not of floating-point numbers, whose order matters), or a flag that
 a round can only set (`Any |= C > 127`), which is as wide as what it asks about there. Anything else, a call or a second way out
 of the loop among it, and it stays as it is. Numbers that are narrower than the widest take the first part of a register.
 - *What is asked first*: whether there are enough rounds, and for two arrays that nothing is known of whether they are far enough apart: when both go
   on by the same, by a subtraction and one compare. A "no" goes to the loop as it was, which also does the rounds that are left over.
+- *Loads may be some way apart*: a column of a matrix, a field of structs, or backwards (`step != size` in `write_vector`). Each lane is loaded by itself, so this is
+  only for numbers as wide as the widest and of 32 bits at least, and where such loads are a third at most of what is done in vectors. What a store might change
+  but is one place (`*factor`) is asked about, and then loaded once before the loop. Both are compared with a store as whole ranges.
 - *When none are left over*, the way goes on behind the loop. If something after it uses more than its sums and counters, at least one round is left for it.
-- It is done when every function is finished, before numbers are packed. LLVM does more: arrays read backwards or in steps, loops with an `if` around a store,
+- It is done when every function is finished, before numbers are packed. LLVM does more: arrays written backwards or in steps, loops with an `if` around a store,
   the smallest or largest, and more rounds in one. In the Unreal modules looked at nearly every loop that it does in vectors is one of those above.
 
 What a function writes its result to (`sret`) is taken to be none of the memory whose address it is passed, nor a variable, as clang has it with `noalias`: an

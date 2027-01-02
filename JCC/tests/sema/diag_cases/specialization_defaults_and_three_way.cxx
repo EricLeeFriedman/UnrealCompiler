@@ -9,7 +9,7 @@ template<class T> void k(T, int = 3);
 template<> void k<int>(int, int) {}
 template<> struct X<long> { void m(long, int = 3); };
 void order(int* p, int* q, int i) {
-    (void)(i <=> i);
+    (void)(i <=> i);  // error
     (void)(i <=> p);  // error
     (void)(p <=> 1);  // error
 }

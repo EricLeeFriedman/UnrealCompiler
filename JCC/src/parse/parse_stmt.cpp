@@ -26,9 +26,9 @@ bool parse_declaration_statement(Parser* p) {
 
 // After "(" of if, switch or while: [init-statement] condition, up to the ")". Both become
 // children of `parent`; *has_init says whether there was an init-statement.
-// An alias, or "using enum", may stand in an init-statement; "using N::x;" may not. (Reads on.)
+// An alias may stand in an init-statement; "using N::x;" and, as clang has it, "using enum E;" may not. (Reads on.)
 static void refuse_using_declaration(Parser* p) {
-    if (at_kw(p, Kw::using_) && kw_of(peek(p)) != Kw::enum_ && p->tentative == 0 && p->pos + 2 < p->toks.count && p->toks.data[p->pos + 2].kind != Tok::Equal && p->toks.data[p->pos + 2].kind != Tok::LSquare)
+    if (at_kw(p, Kw::using_) && p->tentative == 0 && p->pos + 2 < p->toks.count && p->toks.data[p->pos + 2].kind != Tok::Equal && p->toks.data[p->pos + 2].kind != Tok::LSquare)
         fail(p, "expected '=': only a declaration of an alias can stand here");
 }
 
@@ -155,6 +155,15 @@ bool parse_for(Parser* p) {
                     other = other || d.kind == DeclKind::Function || d.kind == DeclKind::Typedef;
                 }
                 if (other || !variable) fail(p, "a for loop declares only variables");  // (and read on)
+            }
+            if (range && p->tentative == 0 && !p->lang_c) {
+                // ("for (struct S {} s : a)": a range-for's declaration defines no type, [stmt.ranged].)
+                const Kw word = kw_of(p->toks.data[tok]);
+                if (word == Kw::struct_ || word == Kw::class_ || word == Kw::union_ || word == Kw::enum_) {
+                    u32 at = tok + 1;
+                    while (at < p->pos && (p->toks.data[at].kind == Tok::Identifier || p->toks.data[at].kind == Tok::ColonColon)) ++at;
+                    if (at < p->pos && p->toks.data[at].kind == Tok::LBrace) fail(p, "a range-for's declaration cannot define a type");  // (and read on)
+                }
             }
             if (range) {
                 range_decl = made;
@@ -668,6 +677,7 @@ bool parse_statement(Parser* p) {
             u32 made = node_new(p, kw_of(t) == Kw::return_ ? NodeKind::Return : NodeKind::CoReturn, first);
             bump(p);
             if (!at(p, Tok::Semi)) {
+                no_braces_in_c(p);
                 if (!parse_initializer_clause(p)) return false;
                 u32 value = p->node;
                 // "return a, b;"
@@ -751,7 +761,11 @@ bool parse_statement(Parser* p) {
             p->node = node_new(p, NodeKind::Asm, first);
             bump(p);
             if (at_gnu_asm(p)) {
-                while (!at(p, Tok::LParen)) bump(p);
+                bool jumps = false;
+                while (!at(p, Tok::LParen)) {
+                    jumps = jumps || at_kw(p, Kw::goto_);
+                    bump(p);
+                }
                 // The GNU form: "text" : outputs : inputs : clobbers : labels. An output or an
                 // input is [name] "constraint" (expression).
                 u32 made = p->node;
@@ -763,6 +777,7 @@ bool parse_statement(Parser* p) {
                 while (ok && (at(p, Tok::Colon) || at(p, Tok::ColonColon))) {
                     section += at(p, Tok::ColonColon) ? 2 : 1;
                     bump(p);
+                    if (section > (jumps ? 4u : 3u) && p->tentative == 0) fail(p, "expected ')' after the asm statement's lists");  // (and read on)
                     if (section > 2) {
                         while (!at(p, Tok::RParen) && !at(p, Tok::Colon) && !at(p, Tok::ColonColon) && !at(p, Tok::Eof)) bump(p);
                         continue;

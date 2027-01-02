@@ -99,41 +99,38 @@ L0:
   store i32 %a0, ptr %v38, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v40, i8 0, i64 4, i1 false)
   %t0 = load i32, ptr %v38, align 4
-  %t1 = trunc i32 %t0 to i8
-  %t2 = load i8, ptr %v40, align 1
-  %t3 = and i8 %t2, -2
-  %t4 = and i8 %t1, 1
-  %t5 = shl i8 %t4, 0
-  %t6 = or i8 %t3, %t5
-  store i8 %t6, ptr %v40, align 1
-  %t7 = trunc i32 2 to i8
-  %t8 = load i8, ptr %v40, align 1
-  %t9 = and i8 %t8, -7
-  %t10 = and i8 %t7, 3
-  %t11 = shl i8 %t10, 1
-  %t12 = or i8 %t9, %t11
-  store i8 %t12, ptr %v40, align 1
-  %t13 = trunc i32 3 to i8
-  %t14 = load i8, ptr %v40, align 1
-  %t15 = and i8 %t14, -57
-  %t16 = and i8 %t13, 7
-  %t17 = shl i8 %t16, 3
-  %t18 = or i8 %t15, %t17
-  store i8 %t18, ptr %v40, align 1
+  %t1 = load i32, ptr %v40, align 1
+  %t2 = and i32 %t1, -2
+  %t3 = and i32 %t0, 1
+  %t4 = shl i32 %t3, 0
+  %t5 = or i32 %t2, %t4
+  store i32 %t5, ptr %v40, align 1
+  %t6 = load i32, ptr %v40, align 1
+  %t7 = and i32 %t6, -7
+  %t8 = and i32 2, 3
+  %t9 = shl i32 %t8, 1
+  %t10 = or i32 %t7, %t9
+  store i32 %t10, ptr %v40, align 1
+  %t11 = load i32, ptr %v40, align 1
+  %t12 = and i32 %t11, -57
+  %t13 = and i32 3, 7
+  %t14 = shl i32 %t13, 3
+  %t15 = or i32 %t12, %t14
+  store i32 %t15, ptr %v40, align 1
+  %t16 = load i8, ptr %v40, align 1
+  %t17 = trunc i8 %t16 to i1
+  %t18 = zext i1 %t17 to i32
   %t19 = load i8, ptr %v40, align 1
-  %t20 = trunc i8 %t19 to i1
-  %t21 = zext i1 %t20 to i32
-  %t22 = load i8, ptr %v40, align 1
-  %t23 = lshr i8 %t22, 1
-  %t24 = trunc i8 %t23 to i2
-  %t25 = zext i2 %t24 to i32
-  %t26 = add nsw i32 %t21, %t25
-  %t27 = load i8, ptr %v40, align 1
-  %t28 = lshr i8 %t27, 3
-  %t29 = trunc i8 %t28 to i3
-  %t30 = zext i3 %t29 to i32
-  %t31 = add nsw i32 %t26, %t30
-  ret i32 %t31
+  %t20 = lshr i8 %t19, 1
+  %t21 = trunc i8 %t20 to i2
+  %t22 = zext i2 %t21 to i32
+  %t23 = add nsw i32 %t18, %t22
+  %t24 = load i8, ptr %v40, align 1
+  %t25 = lshr i8 %t24, 3
+  %t26 = trunc i8 %t25 to i3
+  %t27 = zext i3 %t26 to i32
+  %t28 = add nsw i32 %t23, %t27
+  ret i32 %t28
 }
 
 define dso_local i32 @"elided"() {
@@ -143,48 +140,46 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 4 %v42, i8 0, i64 12, i1 false)
   store i32 1, ptr %v42, align 4
   %t0 = getelementptr inbounds i8, ptr %v42, i64 4
-  %t1 = trunc i32 2 to i16
-  %t2 = load i16, ptr %t0, align 1
-  %t3 = and i16 %t2, -512
-  %t4 = and i16 %t1, 511
-  %t5 = shl i16 %t4, 0
-  %t6 = or i16 %t3, %t5
-  store i16 %t6, ptr %t0, align 1
-  %t7 = getelementptr inbounds i8, ptr %v42, i64 8
-  store i32 3, ptr %t7, align 4
-  %t8 = getelementptr inbounds i8, ptr %v42, i64 12
-  call void @llvm.memset.p0.i64(ptr align 4 %t8, i8 0, i64 12, i1 false)
-  store i32 4, ptr %t8, align 4
-  %t9 = getelementptr inbounds i8, ptr %t8, i64 4
-  %t10 = trunc i32 5 to i16
-  %t11 = load i16, ptr %t9, align 1
-  %t12 = and i16 %t11, -512
-  %t13 = and i16 %t10, 511
-  %t14 = shl i16 %t13, 0
-  %t15 = or i16 %t12, %t14
-  store i16 %t15, ptr %t9, align 1
-  %t16 = getelementptr inbounds i8, ptr %t8, i64 8
-  store i32 6, ptr %t16, align 4
-  %t17 = getelementptr inbounds i8, ptr %v42, i64 24
-  call void @llvm.memset.p0.i64(ptr align 4 %t17, i8 0, i64 12, i1 false)
-  store i32 7, ptr %t17, align 4
-  %t18 = udiv i64 36, 12
-  %t19 = trunc i64 %t18 to i32
-  %t20 = mul nsw i32 %t19, 100
-  %t21 = sext i32 1 to i64
-  %t22 = mul i64 %t21, 12
-  %t23 = getelementptr inbounds i8, ptr %v42, i64 %t22
-  %t24 = getelementptr inbounds i8, ptr %t23, i64 4
-  %t25 = load i16, ptr %t24, align 1
-  %t26 = trunc i16 %t25 to i9
-  %t27 = sext i9 %t26 to i32
-  %t28 = add nsw i32 %t20, %t27
-  %t29 = sext i32 2 to i64
-  %t30 = mul i64 %t29, 12
-  %t31 = getelementptr inbounds i8, ptr %v42, i64 %t30
-  %t32 = load i32, ptr %t31, align 4
-  %t33 = add i32 %t28, %t32
-  ret i32 %t33
+  %t1 = load i32, ptr %t0, align 1
+  %t2 = and i32 %t1, -512
+  %t3 = and i32 2, 511
+  %t4 = shl i32 %t3, 0
+  %t5 = or i32 %t2, %t4
+  store i32 %t5, ptr %t0, align 1
+  %t6 = getelementptr inbounds i8, ptr %v42, i64 8
+  store i32 3, ptr %t6, align 4
+  %t7 = getelementptr inbounds i8, ptr %v42, i64 12
+  call void @llvm.memset.p0.i64(ptr align 4 %t7, i8 0, i64 12, i1 false)
+  store i32 4, ptr %t7, align 4
+  %t8 = getelementptr inbounds i8, ptr %t7, i64 4
+  %t9 = load i32, ptr %t8, align 1
+  %t10 = and i32 %t9, -512
+  %t11 = and i32 5, 511
+  %t12 = shl i32 %t11, 0
+  %t13 = or i32 %t10, %t12
+  store i32 %t13, ptr %t8, align 1
+  %t14 = getelementptr inbounds i8, ptr %t7, i64 8
+  store i32 6, ptr %t14, align 4
+  %t15 = getelementptr inbounds i8, ptr %v42, i64 24
+  call void @llvm.memset.p0.i64(ptr align 4 %t15, i8 0, i64 12, i1 false)
+  store i32 7, ptr %t15, align 4
+  %t16 = udiv i64 36, 12
+  %t17 = trunc i64 %t16 to i32
+  %t18 = mul nsw i32 %t17, 100
+  %t19 = sext i32 1 to i64
+  %t20 = mul i64 %t19, 12
+  %t21 = getelementptr inbounds i8, ptr %v42, i64 %t20
+  %t22 = getelementptr inbounds i8, ptr %t21, i64 4
+  %t23 = load i16, ptr %t22, align 1
+  %t24 = trunc i16 %t23 to i9
+  %t25 = sext i9 %t24 to i32
+  %t26 = add nsw i32 %t18, %t25
+  %t27 = sext i32 2 to i64
+  %t28 = mul i64 %t27, 12
+  %t29 = getelementptr inbounds i8, ptr %v42, i64 %t28
+  %t30 = load i32, ptr %t29, align 4
+  %t31 = add i32 %t26, %t30
+  ret i32 %t31
 }
 
 define dso_local i32 @"run"() {

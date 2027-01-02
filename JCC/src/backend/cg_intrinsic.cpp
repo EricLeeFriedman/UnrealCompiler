@@ -793,10 +793,7 @@ void gen_intrinsic(FnCg* c, u32 i, const Inst& inst, const CallWords* call, cons
         case IN_READCYCLES: gen_x86_intrinsic(c, i, inst, call, args, find_x86_intrinsic(str_lit("rdtsc"))); break;
         default: cg_fail(c, "%.*s", static_cast<int>(name.len), name.data); break;
     }
-    if (inst.op == OP_INVOKE) {
-        gen_edge(c, call->normal);
-        jump_to_block(c, call->normal);
-    }
+    gen_invoke_end(c, inst, call);
 }
 
 }  // namespace uc::be

@@ -38,6 +38,7 @@ L0:
   %v15 = alloca i32, align 4
   %v16 = alloca i32, align 4
   store i8 %a0, ptr %v14, align 1
+  store i8 %a0, ptr %v14, align 1
   store i32 %a1, ptr %v15, align 4
   store i32 %a2, ptr %v16, align 4
   %t0 = load i32, ptr %v15, align 4

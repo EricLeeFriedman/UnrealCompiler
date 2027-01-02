@@ -1,0 +1,42 @@
+// A write of a bit-field takes all the bytes of its declared type, which hold nothing but bit-fields: one piece for who reads the whole after.
+// Not in a class that is packed, where the unit may begin anywhere, and nothing beside the unit is touched.
+typedef unsigned long long u64;
+typedef unsigned int u32;
+union Id {
+    Id(u64 raw, int category, bool name, bool count) { f.name = name; f.raw = raw; f.category = category; f.count = count ? 1 : 0; }
+    struct { u64 name : 1; u64 count : 1; u64 category : 11; u64 raw : 51; } f;
+    u64 hash;
+};
+struct Base { char c; u32 a : 3, b : 9, d : 20; u32 e : 7; char after; };
+struct Derived : Base { short s : 5; short t : 11; bool x : 1; bool y : 1; bool : 0; bool z : 1; enum E : u64 { k = 5 } en : 40; int tail; };
+#pragma pack(push, 1)
+struct Packed { char c; u32 a : 3, b : 29; char d; };
+struct alignas(8) Asked { char c; u32 a : 3, b : 9; char d; };
+#pragma pack(pop)
+struct alignas(16) Wide { int first; u32 a : 12, b : 20; char last; };
+struct Inner { Packed p; u32 q : 4; union { u32 r : 6; struct { u32 : 6; u32 s : 10; }; }; };
+struct Made { u32 a : 5 = 3; u32 b : 27 = 77; int n; Made(int v) : n(v) {} Made(int v, int w) : a(v), b(w), n(1) {} };
+struct Virtual : virtual Base { u64 p : 33; u64 q : 31; };
+template <class T> struct Of { T a : 4; T b : 4; T c : 3; };
+static u64 sum(const void* at, int size) { u64 n = 0; for (int i = 0; i < size; i++) n = n * 31 + ((const unsigned char*)at)[i]; return n; }
+template <class T> u64 set(T* t) { for (u64 i = 0; i < sizeof(T); i++) ((unsigned char*)t)[i] = 0xA5; return 0; }
+Base table[3];
+u64 run_all(int v) {
+    u64 n = Id(0x1234567 + v, 77, true, v > 2).hash;
+    Derived d; set(&d);
+    d.a = v; d.b = 300; d.d = -v; d.e = 9; d.s = -3; d.t = 1000; d.x = true; d.y = false; d.z = v != 0; d.en = Derived::k; d.b += 5; d.e++;
+    n = n * 31 + sum(&d, sizeof d) + d.s + d.t + d.d;
+    Packed p; set(&p); p.a = v; p.b = 12345; n = n * 31 + sum(&p, sizeof p);
+    Asked k; set(&k); k.a = v; k.b = 300; n = n * 31 + sum(&k, sizeof k);
+    Wide w; set(&w); w.a = v; w.b = 99999; n = n * 31 + sum(&w, sizeof w);
+    Inner in[2]; set(&in[0]); set(&in[1]); in[v & 1].p.b = 7; in[v & 1].q = 9; in[1].r = 33; in[1].s = 1000; n = n * 31 + sum(in, sizeof in);
+    Made m(v), o(v, 9); n = n * 31 + sum(&m, sizeof m) + sum(&o, sizeof o);
+    Of<char> c; set(&c); c.b = 5; c.c = 2; n = n * 31 + sum(&c, sizeof c);
+    Of<u64> l; set(&l); l.c = 5; l.a = 2; n = n * 31 + sum(&l, sizeof l);
+    table[v & 1].b = 99; table[2].d = 77; n = n * 31 + sum(table, sizeof table);
+    Virtual r; r.p = 0x1FFFFFFFFull; r.q = v; r.d = 5; r.b = 6; r.a = 7; n = n * 31 + r.p + r.q + r.d + r.b * r.a;
+    Base copy = d; copy.b = 1; copy = table[2]; copy.a--; n = n * 31 + sum(&copy, sizeof copy);
+    auto& [x0, x1, x2, x3, x4, x5] = copy; x2 = v; n = n * 31 + sum(&copy, sizeof copy);
+    return n;
+}
+int run() { u64 n = run_all(3) * 7 + run_all(0); return (int)(n ^ (n >> 32)) & 0x7FFFFFFF; }

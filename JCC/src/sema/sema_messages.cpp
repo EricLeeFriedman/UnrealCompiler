@@ -5,6 +5,7 @@
 #include <cstring>
 
 #include "parse/parse.h"
+#include "parse/parse_internal.h"
 
 namespace uc {
 
@@ -225,6 +226,7 @@ const char* text_with_name(DiagCode code) {
     switch (code) {
         case DiagCode::UnusedVariable: return "the variable '%' is never used";
         case DiagCode::UnusedLambdaCapture: return "lambda capture '%' is not used";
+        case DiagCode::IgnoredQualifiers: return "'%' on the type a function returns has no effect";
         case DiagCode::UnusedLocalTypedef: return "unused typedef '%'";
         case DiagCode::UnusedPrivateField: return "private field '%' is not used";
         case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qualifier";
@@ -241,6 +243,9 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::OrderedFunctionPointers: return "functions have no order: compare their pointers only with == and !=";
         case DiagCode::NoreturnReturns: return "a function declared never to return, returns";
         case DiagCode::ClassReturnedToC: return "extern \"C\" function returns a class that C code cannot take";
+        case DiagCode::DllAttributeDropped: return "'%' is declared again without 'dllimport', so it is no longer only imported";
+        case DiagCode::DllAttributeAdded: return "'%' was first declared with no 'dllimport' or 'dllexport', which a later declaration should not add";
+        case DiagCode::ConversionNeverUsed: return "this conversion function is never used: the class itself or its base needs none";
         case DiagCode::GlobalConstructor: return "declaration requires a global constructor";
         case DiagCode::GlobalDestructor: return "declaration requires a global destructor";
         case DiagCode::ExitTimeDestructor: return "declaration requires an exit-time destructor";
@@ -257,7 +262,7 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::OverloadedVirtual: return "'%' hides a virtual function of a base class of the same name";
         case DiagCode::ReorderCtor: return "'%' is initialized after what is written next here, which the class declares first";
         case DiagCode::LoopConditionNotModified: return "nothing in the loop changes '%', which its condition reads";
-        case DiagCode::UninitializedLocal: return "variable '%' is uninitialized when used here";
+        case DiagCode::UninitializedLocal: return "variable '%' is uninitialized when used here: give it a value where it is declared";
         case DiagCode::UninitializedSelf: return "'%' is used within its own initialization, before it has a value";
         case DiagCode::UninitializedMember: return "the member '%' is used before it has a value";
         case DiagCode::DesignatorOutOfOrder: return "the member '%' is named out of the order the class declares it in";
@@ -280,6 +285,11 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::MemberInTwoBases: return "a member named '%' is in two base classes of the object's class";
         case DiagCode::DefinesNoMember: return "'%' is defined here, but its class or namespace does not declare it so";
         case DiagCode::FunctionRedefined: return "the function '%' is defined twice with the same type";
+        case DiagCode::NeedsCompareHeader: return "operator<=> needs std::strong_ordering: include <compare>";
+        case DiagCode::SpaceshipSigns: return "'<=>' of a signed and an unsigned number: convert one of them";
+        case DiagCode::ComparisonNotFriend: return "a defaulted comparison has to be a member or a friend of the class";
+        case DiagCode::PlaceholderConstraint: return "the type deduced for this 'auto' does not satisfy its concept";
+        case DiagCode::FriendDefaultArgument: return "a friend declaration with a default argument has to define the function";
         case DiagCode::VariableRedefined: return "the variable '%' is defined twice";
         case DiagCode::LocalRedefined: return "'%' is declared twice in one block";
         case DiagCode::ClassRedefined: return "'%' is defined twice in one scope";
@@ -307,6 +317,8 @@ const char* note_text(DiagCode code) {
     switch (code) {
         case DiagCode::DeprecatedDeclaration: return "it is marked deprecated here";
         case DiagCode::MismatchedNewDelete: return "it is made here";
+        case DiagCode::DeletedFunction: return "it is declared deleted here";
+        case DiagCode::MemberNotAccessible: return "it is declared here, not as a public member";
         case DiagCode::OverloadedVirtual: return "the hidden function is declared here";
         case DiagCode::ShadowedLocal: case DiagCode::ShadowedMember: case DiagCode::ShadowedGlobal: return "the hidden one is declared here";
         case DiagCode::FunctionRedefined: case DiagCode::VariableRedefined: case DiagCode::LocalRedefined: case DiagCode::ClassRedefined:
@@ -446,15 +458,40 @@ Str meant_name(const Parser* p, const SemaDiag& diag, DiagCode code) {
     return cls != 0 ? near_member(p, cls, written) : Str{};
 }
 
+// kDeclPrivate or kDeclProtected, as the member named at token `tok` is declared; 0 where that is not told.
+static u8 access_of_member_at(const Parser* p, u32 tok) {
+    for (u32 i = 1; tok != 0 && i < p->decls.count; ++i) {
+        const Decl& d = p->decls.data[i];
+        const u8 access = d.reserved & kDeclAccessMask;
+        if (d.tok == tok && (access == kDeclPrivate || access == kDeclProtected)) return access;
+    }
+    return 0;
+}
+
 void put_text(Writer* w, const SemaDiag& diag) {
     const DiagCode code = static_cast<DiagCode>(diag.code);
     const PpToken& tok = w->p->toks.data[diag.tok];
-    const char* named = tok.kind == Tok::Identifier ? text_with_name(code) : nullptr;
+    // ("operator" alone is the name of none.)
+    const char* named = tok.kind == Tok::Identifier && kw_of(tok) != Kw::operator_ ? text_with_name(code) : nullptr;
+    const u8 access = code == DiagCode::MemberNotAccessible && named != nullptr ? access_of_member_at(w->p, diag.note) : 0;
+    // (The name at the token is not the member's where that is a constructor or destructor of what is made there.)
+    const bool other_name = access != 0 && (w->p->toks.data[diag.note].kind != Tok::Identifier || w->p->toks.data[diag.note].ident != tok.ident);
+    if (access != 0 && !other_name) named = access == kDeclPrivate ? "'%' is a private member and not accessible here" : "'%' is a protected member and not accessible here";
+    if (other_name) named = access == kDeclPrivate ? "a private member is needed here, where it is not accessible" : "a protected member is needed here, where it is not accessible";
+    // (A deleted function named where it is called: it is the one that is deleted.)
+    if (code == DiagCode::DeletedFunction && named != nullptr && diag.note != 0 && w->p->toks.data[diag.note].kind == Tok::Identifier &&
+        w->p->toks.data[diag.note].ident == tok.ident) named = "'%' is deleted";
     for (const char* c = named != nullptr ? named : sema_diag_text(code); *c != 0; ++c) {
         if (named != nullptr && *c == '%') put(w, strtab_get(&w->p->pp->session->idents, StrId{tok.ident}));
         else w->text.push(*c);
     }
     if (code == DiagCode::StaticAssertFailed) put_assert_message(w, diag.tok);
+    // (Which class the member was looked for in.)
+    if (code == DiagCode::NoMember && diag.among != 0 && w->p->decls.data[diag.among].name != 0) {
+        put(w, str_lit(" in '"));
+        put(w, strtab_get(&w->p->pp->session->idents, StrId{w->p->decls.data[diag.among].name}));
+        put(w, str_lit("'"));
+    }
     const Str meant = meant_name(w->p, diag, code);
     if (meant.len != 0) {
         put(w, str_lit("; did you mean '"));
@@ -476,6 +513,7 @@ WarningSet pp_warning_bits(u32 which) {
         case kPpWarnDirective: return {{0, kMoreWarningDirective}};
         case kPpWarnPragmaMessage: return {{0, kMorePragmaMessage}};
         case kPpWarnComment: return {{0, 0, kThirdComment}};
+        case kPpWarnIgnoredPragma: return {{0, 0, kThirdIgnoredPragmas}};
         default: return {};
     }
 }
@@ -488,6 +526,7 @@ Str pp_warning_name(u32 which) {
         case kPpWarnDirective: return str_lit("#warnings");
         case kPpWarnPragmaMessage: return str_lit("#pragma-messages");
         case kPpWarnComment: return str_lit("comment");
+        case kPpWarnIgnoredPragma: return str_lit("ignored-pragmas");
         default: return Str{};
     }
 }
@@ -549,6 +588,41 @@ void write_pp_warning(Writer* w, u32 index) {
     }
 }
 
+// Past the macro that is used at `loc`: past the ")" that closes its arguments, on a later line perhaps, or past its name.
+static u32 after_macro_use(const Parser* p, u32 loc, u32 name_length) {
+    u32 column = 0;
+    if (!pp_column(p->pp, loc, &column) || column == 0) return loc + name_length;
+    u32 line = loc - (column - 1);
+    u32 i = column - 1 + name_length;
+    u32 depth = 0;
+    char quote = 0;
+    for (u32 lines = 0; lines < 32; ++lines) {
+        const Str text = pp_line_text(p->pp, line);
+        for (; i < text.len; ++i) {
+            const char c = text.data[i];
+            if (quote != 0) {
+                if (c == '\\') ++i;
+                else if (c == quote) quote = 0;
+                continue;
+            }
+            if (depth == 0 && c != '(' && c != ' ' && c != '\t') return loc + name_length;
+            if (c == '(') ++depth;
+            if (c == ')' && --depth == 0) return line + i + 1;
+            if (c == '"' || c == '\'') quote = c;
+        }
+        // (The next line, whether this one ends in one character or two.)
+        u32 next = line + static_cast<u32>(text.len) + 1;
+        if (!pp_column(p->pp, next, &column)) break;
+        if (column != 1) {
+            ++next;
+            if (!pp_column(p->pp, next, &column) || column != 1) break;
+        }
+        line = next;
+        i = 0;
+    }
+    return loc + name_length;
+}
+
 // (Where in the macro a message's token is, for one a macro writes.)
 void put_macro_note(Writer* w, u32 tok_index, const Place& place) {
     const PpToken& tok = w->p->toks.data[tok_index];
@@ -564,8 +638,8 @@ void write_parse_error(Writer* w, const ParseDiag& diag) {
     if (strncmp(diag.message, "expected ';' after", 18) == 0 && diag.tok != 0) {
         const PpToken& before = w->p->toks.data[diag.tok - 1];
         const Place use = place_of(w->p, diag.tok - 1);
-        if (use.loc == before.loc) {
-            place = {before.loc + before.length, 1};
+        if (use.loc == before.loc || use.length != 0) {
+            place = {use.loc == before.loc ? before.loc + before.length : after_macro_use(w->p, use.loc, use.length), 1};
             begin_message(w, place.loc, Kind::Error);
             put(w, str_from_cstr(diag.message));
             return put_tail(w, place.loc, place.length, Str{}, false);
@@ -596,19 +670,208 @@ static void put_unmet(Writer* w, const UnmetText& unmet) {
     }
 }
 
+// The token the message of `code` about `tok` is put at: where clang puts its own. (Asked only of a diagnostic that is
+// written, so what it looks at costs code without one nothing.)
+static bool told_kind(const Parser* p, u32 tok, Tok kind) { return tok < p->toks.count && p->toks.data[tok].kind == kind; }
+
+// "override" or "final", which are words only there.
+static bool told_virt_word(const Parser* p, u32 tok) {
+    const Str text = pp_line_text(p->pp, p->toks.data[tok].loc);
+    u32 column = 0;
+    if (!pp_column(p->pp, p->toks.data[tok].loc, &column) || column == 0 || column - 1 + p->toks.data[tok].length > text.len) return false;
+    const Str word = {text.data + column - 1, p->toks.data[tok].length};
+    return str_eq(word, str_lit("override")) || str_eq(word, str_lit("final"));
+}
+
+// Where the name "a.b", "(h).x" or "N::f" that ends at `tok` starts.
+static u32 told_start(const Parser* p, u32 tok) {
+    for (u32 steps = 0; steps < 32 && tok >= 2 && (told_kind(p, tok - 1, Tok::ColonColon) || told_kind(p, tok - 1, Tok::Period) || told_kind(p, tok - 1, Tok::Arrow)); ++steps) {
+        u32 at = tok - 2;
+        if (told_kind(p, at, Tok::RParen) || told_kind(p, at, Tok::RSquare)) {
+            for (u32 depth = 0; at > 1; --at) {
+                const Tok kind = p->toks.data[at].kind;
+                if (kind == Tok::RParen || kind == Tok::RSquare) ++depth;
+                if ((kind == Tok::LParen || kind == Tok::LSquare) && --depth == 0) break;
+            }
+            if (told_kind(p, at - 1, Tok::Identifier)) --at;
+        }
+        tok = at;
+    }
+    return tok;
+}
+
+// Whether the tokens before `tok`, "T x =", "T* x{" or "T x(", declare the name two before it.
+static bool told_initializes(const Parser* p, u32 tok) {
+    if (tok < 3 || !(told_kind(p, tok - 1, Tok::Equal) || told_kind(p, tok - 1, Tok::LBrace) || told_kind(p, tok - 1, Tok::LParen)) || !told_kind(p, tok - 2, Tok::Identifier)) return false;
+    const Tok before = p->toks.data[tok - 3].kind;
+    if (before == Tok::Star || before == Tok::Amp || before == Tok::AmpAmp || before == Tok::Greater) return true;
+    if (before != Tok::Identifier) return false;
+    const Kw word = kw_of(p->toks.data[tok - 3]);
+    return word != Kw::return_ && word != Kw::throw_ && word != Kw::new_ && word != Kw::case_;
+}
+
+// The name that "name = ...tok..." initializes, or the start of what "return ...tok..." gives back, where `tok` stands
+// inside that and in no brackets of its own, or 0.
+static u32 told_initialized_name(const Parser* p, u32 tok) {
+    u32 depth = 0;
+    for (u32 at = tok - 1, steps = 0; at > 2 && steps < 64; --at, ++steps) {
+        const Tok kind = p->toks.data[at].kind;
+        if (kind == Tok::RParen || kind == Tok::RSquare || kind == Tok::RBrace) {
+            ++depth;
+        } else if (kind == Tok::LParen || kind == Tok::LSquare || kind == Tok::LBrace) {
+            if (depth == 0) return 0;
+            --depth;
+        } else if (depth == 0) {
+            // ("return c\n ? a : b;" is told where what is returned starts.)
+            if (kind == Tok::Identifier && kw_of(p->toks.data[at]) == Kw::return_) return at + 1;
+            if (kind == Tok::Semi || kind == Tok::Comma) return 0;
+            if (kind != Tok::Equal) continue;
+            // (A member's default initializer is told where it is written.)
+            if (!told_initializes(p, at + 1)) return 0;
+            for (u32 i = 1; i < p->decls.count; ++i) {
+                if (p->decls.data[i].tok == at - 1 && p->decls.data[i].kind == DeclKind::Field) return 0;
+            }
+            return at - 1;
+        }
+    }
+    return 0;
+}
+
+static bool told_assigns(const Parser* p, u32 tok) {
+    if (tok >= p->toks.count) return false;
+    switch (p->toks.data[tok].kind) {
+        case Tok::Equal: case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual: case Tok::PercentEqual:
+        case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: case Tok::AmpEqual: case Tok::CaretEqual: case Tok::PipeEqual: return true;
+        default: return false;
+    }
+}
+
+// The bracket that opens the list "(a, b" or "{a, b" that `tok` is an item of, or 0.
+static u32 told_open(const Parser* p, u32 tok) {
+    u32 depth = 0;
+    for (u32 at = tok - 1, steps = 0; at > 1 && steps < 256; --at, ++steps) {
+        const Tok kind = p->toks.data[at].kind;
+        if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) ++depth;
+        if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) {
+            if (depth == 0) return at;
+            --depth;
+        }
+        if (kind == Tok::Semi) break;
+    }
+    return 0;
+}
+
+static u32 told_token(const Parser* p, DiagCode code, u32 tok) {
+    if (tok < 3 || tok + 3 >= p->toks.count) return tok;
+    const bool member = told_kind(p, tok - 1, Tok::Period) || told_kind(p, tok - 1, Tok::Arrow);
+    const bool named = told_kind(p, tok, Tok::Identifier);
+    switch (code) {
+        case DiagCode::MemberOfNonClass: return member ? tok - 1 : tok;
+        case DiagCode::ObjectNotAllowed:
+        case DiagCode::MemberOfFunction: return member ? told_start(p, tok) : tok;
+        case DiagCode::NegativeArraySize: return named && told_kind(p, tok + 1, Tok::LSquare) ? tok + 2 : tok;
+        case DiagCode::TypeCannotBe:
+            if (named && (told_kind(p, tok - 1, Tok::Star) || told_kind(p, tok - 1, Tok::Amp))) return tok - 1;
+            return named && told_kind(p, tok + 1, Tok::LSquare) ? tok + 1 : tok;
+        case DiagCode::IncompleteType:
+            if (named && kw_of(p->toks.data[tok]) == Kw::sizeof_) return tok + 1;
+            return named && told_kind(p, tok + 1, Tok::LSquare) ? tok + 1 : tok;
+        case DiagCode::AbstractClassObject: return named && told_kind(p, tok + 1, Tok::LSquare) ? tok + 1 : tok;
+        case DiagCode::NoRange: return told_kind(p, tok - 1, Tok::Colon) ? tok - 1 : tok;
+        case DiagCode::QualifierHasNoMembers: return told_kind(p, tok - 1, Tok::ColonColon) ? told_start(p, tok) : tok;
+        case DiagCode::NotConstantExpression:
+            if (named && kw_of(p->toks.data[tok]) == Kw::case_) return tok + 1;
+            if (told_kind(p, tok, Tok::LParen) && told_kind(p, tok - 1, Tok::Identifier)) return told_start(p, tok - 1);
+            return told_kind(p, tok, Tok::Ellipsis) && named == false && told_kind(p, tok - 1, Tok::Identifier) ? tok - 1 : tok;
+        case DiagCode::TooManyInitializers: {
+            const u32 open = told_open(p, tok);
+            // ("A a(o);")
+            if (open == tok - 1 && told_initializes(p, tok)) return tok - 2;
+            return open > 2 && told_kind(p, open - 1, Tok::Identifier) && (told_kind(p, open - 2, Tok::Colon) || told_kind(p, open - 2, Tok::Comma)) ? open - 1 : tok;
+        }
+        case DiagCode::DeletedFunction:
+        case DiagCode::ConstevalNotConstant:
+            if (told_kind(p, tok, Tok::LParen) && told_kind(p, tok - 1, Tok::Identifier)) return told_start(p, tok - 1);
+            return named && kw_of(p->toks.data[tok]) == Kw::return_ ? tok + 1 : tok;
+        case DiagCode::NotACondition:
+            if (told_kind(p, tok + 1, Tok::Question)) return tok + 1;
+            if (told_kind(p, tok - 1, Tok::Semi) && told_kind(p, tok - 2, Tok::LParen)) return tok - 3;
+            if (told_kind(p, tok, Tok::LParen) && told_kind(p, tok - 1, Tok::Identifier) && !told_kind(p, tok - 2, Tok::LParen)) return told_start(p, tok - 1);
+            return told_kind(p, tok - 1, Tok::LParen) && told_kind(p, tok - 2, Tok::Identifier) ? tok - 2 : tok;
+        case DiagCode::BaseInTwoPlaces:
+        case DiagCode::BaseNotAccessible:
+            // ("value(h)", "static_cast<A>(h)" and "T x = h;" are told at h.)
+            if (named && told_kind(p, tok + 1, Tok::Less)) {
+                for (u32 at = tok + 2, steps = 0; at + 2 < p->toks.count && steps < 64 && !told_kind(p, at, Tok::Semi); ++at, ++steps) {
+                    if (told_kind(p, at, Tok::Greater) && told_kind(p, at + 1, Tok::LParen)) return at + 2;
+                }
+            }
+            return named && (told_kind(p, tok + 1, Tok::LParen) || told_kind(p, tok + 1, Tok::Equal)) ? tok + 2 : tok;
+        case DiagCode::AmbiguousConversion:
+            // (An operator: at what stands after it.)
+            if (!named && !told_kind(p, tok, Tok::LParen) && told_kind(p, tok + 1, Tok::Identifier) && (told_kind(p, tok - 1, Tok::Identifier) || told_kind(p, tok - 1, Tok::RParen))) return tok + 1;
+            return named && (told_kind(p, tok + 1, Tok::LParen) || told_assigns(p, tok + 1)) ? tok + 2 : tok;
+        case DiagCode::InvalidConversion:
+        case DiagCode::ClassNotMade:
+        case DiagCode::NoMatchingConstructor:
+            // ("int (*p)(int) = f;" is told at p.)
+            if (told_kind(p, tok - 1, Tok::Equal) && told_kind(p, tok - 2, Tok::RParen) && !told_kind(p, tok + 1, Tok::Less)) {
+                for (u32 at = tok - 2, steps = 0; at > 2 && steps < 128 && !told_kind(p, at, Tok::Semi) && !told_kind(p, at, Tok::LBrace); --at, ++steps) {
+                    if (told_kind(p, at, Tok::Identifier) && told_kind(p, at - 1, Tok::Star) && told_kind(p, at - 2, Tok::LParen) && told_kind(p, at + 1, Tok::RParen)) return at;
+                }
+            }
+            // ("new int(p)" is told at the type.)
+            if (code == DiagCode::InvalidConversion && told_kind(p, tok - 1, Tok::LParen)) {
+                for (u32 at = tok - 2, steps = 0; at > 0 && steps < 8 && !told_kind(p, at, Tok::Semi) && !told_kind(p, at, Tok::LParen); --at, ++steps) {
+                    if (told_kind(p, at, Tok::Identifier) && kw_of(p->toks.data[at]) == Kw::new_) return at + 1;
+                }
+            }
+            // ("S s = {1, 2};")
+            if (code == DiagCode::NoMatchingConstructor && told_kind(p, tok - 1, Tok::LBrace) && told_kind(p, tok - 2, Tok::Equal) && told_kind(p, tok - 3, Tok::Identifier)) return tok - 3;
+            // ("B b = s.Make();" is told at b wherever the error's own token stands in what b is made from.)
+            if (const u32 name = told_initialized_name(p, tok); name != 0) return name;
+            if (!told_initializes(p, tok)) return tok;
+            return code == DiagCode::InvalidConversion && told_kind(p, tok - 1, Tok::LBrace) ? tok : tok - 2;
+        case DiagCode::NotVirtual:
+            for (u32 at = tok, depth = 0; at < tok + 64 && at < p->toks.count; ++at) {
+                const Tok kind = p->toks.data[at].kind;
+                if (kind == Tok::LParen) ++depth;
+                if (kind == Tok::RParen && depth != 0) --depth;
+                if (depth != 0) continue;
+                if (kind == Tok::Semi || kind == Tok::LBrace) break;
+                if (kind == Tok::Equal || (at != tok && kind == Tok::Identifier && told_virt_word(p, at))) return at;
+            }
+            return tok;
+        default: return tok;
+    }
+}
+
 void write_sema_message(Writer* w, const SemaDiag& diag) {
     const DiagCode code = static_cast<DiagCode>(diag.code);
     const bool is_error = diag.severity == static_cast<u8>(DiagSeverity::Error);
     const bool as_error = !is_error && sema_warning_is_error(w->options->as_errors, sema_warning_bits(code));
-    const Place place = place_of(w->p, diag.tok);
+    const u32 at = is_error ? told_token(w->p, code, diag.tok) : diag.tok;
+    Place place = place_of(w->p, at);
+    if (is_error && code == DiagCode::NoLiteralOperator && place.loc == w->p->toks.data[at].loc) {
+        // (At the suffix, not at the number before it.)
+        const Str text = pp_line_text(w->p->pp, place.loc);
+        u32 column = 0;
+        for (u32 i = 1; pp_column(w->p->pp, place.loc, &column) && column != 0 && i < place.length && column - 1 + i < text.len; ++i) {
+            if (text.data[column - 1 + i] == '_') {
+                place = {place.loc + i, place.length - i};
+                break;
+            }
+        }
+    }
     begin_message(w, place.loc, is_error || as_error ? Kind::Error : Kind::Warning);
     put_text(w, diag);
     put_tail(w, place.loc, place.length, is_error ? Str{} : sema_warning_name(code), as_error);
-    put_macro_note(w, diag.tok, place);
+    put_macro_note(w, at, place);
     if (diag.note != 0) {
         const Place second = place_of(w->p, diag.note);
         put_head(w, second.loc, Kind::Note);
-        put(w, str_from_cstr(note_text(code)));
+        const u8 hidden = code == DiagCode::MemberNotAccessible ? access_of_member_at(w->p, diag.note) : 0;
+        put(w, str_from_cstr(hidden == kDeclPrivate ? "it is declared private here" : hidden == kDeclProtected ? "it is declared protected here" : note_text(code)));
         put_tail(w, second.loc, second.length, Str{}, false);
     }
     for (u32 k = 0; k < 3 && diag.asked[k] != 0; ++k) {
@@ -630,6 +893,11 @@ void write_sema_message(Writer* w, const SemaDiag& diag) {
         put_head(w, candidate.loc, Kind::Note);
         const u32 number = (diag.considered_why[k] >> 4) & 0xFFF;
         const u32 given = diag.considered_why[k] >> 16;
+        if (code == DiagCode::AmbiguousCall) {
+            put(w, str_lit("it could be this one"));
+            put_tail(w, candidate.loc, candidate.length, Str{}, false);
+            continue;
+        }
         switch (static_cast<CandidateRefused>(diag.considered_why[k] & 0xF)) {
             case CandidateRefused::Count:
             case CandidateRefused::TooFew:
@@ -644,6 +912,10 @@ void write_sema_message(Writer* w, const SemaDiag& diag) {
                 put(w, str_lit("not taken: argument "));
                 put_number(w, number);
                 put(w, str_lit(" does not convert to its parameter"));
+                if (diag.unfit[k].len != 0) {
+                    put(w, str_lit(": "));
+                    put(w, diag.unfit[k]);
+                }
                 break;
             case CandidateRefused::Template:
                 if (diag.unmet[k].how == UnmetPart::None) {
@@ -659,6 +931,58 @@ void write_sema_message(Writer* w, const SemaDiag& diag) {
     }
 }
 
+// Clang says nothing of a variable that is not used in a block with an error, nor of a function not used in a file with one:
+// the error may be why, and is the one mistake.
+bool unused_beside_error(Sema* s, const SemaDiag& diag) {
+    const DiagCode code = static_cast<DiagCode>(diag.code);
+    if (code == DiagCode::UnusedFunction) return true;
+    if (code != DiagCode::UnusedVariable && code != DiagCode::UnusedButSetVariable) return false;
+    const Array<PpToken>& toks = s->p->toks;
+    // The braces of the block the variable is in.
+    u32 open = diag.tok;
+    for (u32 depth = 0; open != 0; --open) {
+        const Tok kind = toks.data[open].kind;
+        if (kind == Tok::RBrace) ++depth;
+        if (kind == Tok::LBrace && depth-- == 0) break;
+    }
+    u32 close = diag.tok;
+    for (u32 depth = 0; close + 1 < toks.count; ++close) {
+        const Tok kind = toks.data[close].kind;
+        if (kind == Tok::LBrace) ++depth;
+        if (kind == Tok::RBrace && depth-- == 0) break;
+    }
+    for (u32 i = 0; i < s->diags.count; ++i) {
+        const SemaDiag& other = s->diags.data[i];
+        if (other.severity == static_cast<u8>(DiagSeverity::Error) && other.tok > open && other.tok <= close) return true;
+    }
+    return false;
+}
+
+// Of two errors at one place, the one of the greater is written: these say only that something does not fit.
+static u32 says_much(DiagCode code) {
+    switch (code) {
+        case DiagCode::InvalidConversion:
+        case DiagCode::NoMatchingConstructor:
+        case DiagCode::NoMatchingFunction:
+        case DiagCode::NotACondition:
+        case DiagCode::IncompleteType: return 0;
+        default: return 1;
+    }
+}
+
+// Whether an error of `code` says again, about the same line, what one of `other` there says.
+static bool said_again_by(DiagCode code, DiagCode other) {
+    switch (code) {
+        case DiagCode::MemberOfNonClass: return other == DiagCode::ArrowOnObject || other == DiagCode::MemberOfFunction;
+        case DiagCode::CastNotAllowed: return other == DiagCode::BaseInTwoPlaces;
+        case DiagCode::NotACondition: return other == DiagCode::SwitchNotOnInteger;
+        case DiagCode::AmbiguousOperator: return other == DiagCode::AmbiguousConversion;
+        case DiagCode::NoMatchingConstructor: return other == DiagCode::TooManyInitializers;
+        case DiagCode::StringTooLong: return other == DiagCode::TooManyInitializers;
+        default: return false;
+    }
+}
+
 // What `s` found, in the order of the code, whichever check found it: the warnings, and with `errors` the errors.
 void write_sema_messages(Writer* w, Sema* s, bool errors) {
     u32* order = push_array<u32>(&s->scratch, s->diags.count);
@@ -666,11 +990,50 @@ void write_sema_messages(Writer* w, Sema* s, bool errors) {
     for (u32 i = 0; i < s->diags.count; ++i) {
         const SemaDiag& diag = s->diags.data[i];
         if (diag.severity == static_cast<u8>(DiagSeverity::Error) ? !errors : !is_on(s, diag)) continue;
+        if (s->error_count != 0 && unused_beside_error(s, diag)) continue;
         u32 at = count++;
         for (; at != 0 && s->diags.data[order[at - 1]].tok > diag.tok; --at) order[at] = order[at - 1];
         order[at] = i;
     }
+    // (One mistake, one error: of two at one place only one is written, the one that says more.)
+    u32* told_at = push_array<u32>(&s->scratch, count);
     for (u32 i = 0; i < count; ++i) {
+        const SemaDiag& diag = s->diags.data[order[i]];
+        told_at[i] = diag.severity == static_cast<u8>(DiagSeverity::Error) ? told_token(w->p, static_cast<DiagCode>(diag.code), diag.tok) : 0;
+    }
+    // (An error inside one of the system's headers that a line of the project's own leads to: told once for that line, and the header's own
+    // static_assert before what follows from the same mistake. "user_line[i]": the token in the project's file, 0 where this is not so.)
+    u32* user_line = push_array_zero<u32>(&s->scratch, count);
+    for (u32 i = 0; i < count; ++i) {
+        const SemaDiag& diag = s->diags.data[order[i]];
+        const u32 first = diag.asked[2] != 0 ? diag.asked[2] : diag.asked[1] != 0 ? diag.asked[1] : diag.asked[0];
+        if (diag.severity != static_cast<u8>(DiagSeverity::Error) || first == 0) continue;
+        if (pp_in_system_header(w->p->pp, place_of(w->p, diag.tok).loc) && !pp_in_system_header(w->p->pp, place_of(w->p, first).loc)) user_line[i] = first;
+    }
+    // (And where one is told with its line of the project's, the errors of system headers that no such line is known to lead to are
+    // taken to follow from it: a system header is not wrong by itself.)
+    bool led_to = false;
+    for (u32 i = 0; i < count; ++i) led_to = led_to || user_line[i] != 0;
+    for (u32 i = 0; i < count; ++i) {
+        bool said = led_to && user_line[i] == 0 && told_at[i] != 0 && pp_in_system_header(w->p->pp, place_of(w->p, s->diags.data[order[i]].tok).loc);
+        const bool asserts = s->diags.data[order[i]].code == static_cast<u16>(DiagCode::StaticAssertFailed);
+        for (u32 j = 0; j < count && user_line[i] != 0 && !said; ++j) {
+            if (j == i || user_line[j] != user_line[i]) continue;
+            const bool other = s->diags.data[order[j]].code == static_cast<u16>(DiagCode::StaticAssertFailed);
+            said = other == asserts ? order[j] < order[i] : other;
+        }
+        for (u32 j = 0; j < count && told_at[i] != 0 && !said; ++j) {
+            if (j == i || told_at[j] == 0) continue;
+            if (said_again_by(static_cast<DiagCode>(s->diags.data[order[i]].code), static_cast<DiagCode>(s->diags.data[order[j]].code)) &&
+                pp_line_text(w->p->pp, place_of(w->p, told_at[i]).loc).data == pp_line_text(w->p->pp, place_of(w->p, told_at[j]).loc).data) said = true;
+            if (said || told_at[j] != told_at[i]) continue;
+            // (One that says again what this one says is left out itself.)
+            if (said_again_by(static_cast<DiagCode>(s->diags.data[order[j]].code), static_cast<DiagCode>(s->diags.data[order[i]].code))) continue;
+            const u32 mine = says_much(static_cast<DiagCode>(s->diags.data[order[i]].code));
+            const u32 other = says_much(static_cast<DiagCode>(s->diags.data[order[j]].code));
+            said = other > mine || (other == mine && j < i);
+        }
+        if (said) continue;
         SemaDiag told = s->diags.data[order[i]];
         // ("The first one is here" of a third of a name is not the second, which is itself refused: the one the second names.)
         for (u32 j = i; j-- > 0 && told.note != 0;) {
@@ -699,7 +1062,7 @@ Str sema_write_warnings(Sema* s, Arena* arena, const MessageOptions& options) {
     w.p = s->p;
     for (u32 i = 0; i < pp->warnings.count; ++i) write_pp_warning(&w, i);
     write_sema_messages(&w, s, false);
-    if (pp->warning_count > pp->warnings.count || s->diags.count - s->error_count >= kMaxDiags)
+    if (pp->warning_count > pp->warnings.count || s->diags.count - s->error_count >= kMaxWarnings)
         put(&w, str_lit("note: there may be more warnings than are shown for this file\n"));
     return Str{w.text.data, w.text.count};
 }
@@ -722,6 +1085,7 @@ Str sema_warning_name(DiagCode code) {
     switch (code) {
         case DiagCode::UnusedVariable: return str_lit("unused-variable");
         case DiagCode::UnusedLambdaCapture: return str_lit("unused-lambda-capture");
+        case DiagCode::IgnoredQualifiers: return str_lit("ignored-qualifiers");
         case DiagCode::UnusedLocalTypedef: return str_lit("unused-local-typedef");
         case DiagCode::UnusedPrivateField: return str_lit("unused-private-field");
         case DiagCode::UnusedConstVariable: return str_lit("unused-const-variable");
@@ -741,6 +1105,9 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::OrderedFunctionPointers: return str_lit("ordered-compare-function-pointers");
         case DiagCode::NoreturnReturns: return str_lit("invalid-noreturn");
         case DiagCode::ClassReturnedToC: return str_lit("return-type-c-linkage");
+        case DiagCode::DllAttributeDropped: return str_lit("inconsistent-dllimport");
+        case DiagCode::DllAttributeAdded: return str_lit("dll-attribute-on-redeclaration");
+        case DiagCode::ConversionNeverUsed: return str_lit("class-conversion");
         case DiagCode::UnusedButSetVariable: return str_lit("unused-but-set-variable");
         case DiagCode::UnusedButSetParameter: return str_lit("unused-but-set-parameter");
         case DiagCode::UnusedParameter: return str_lit("unused-parameter");
@@ -791,6 +1158,16 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::MissingPrototype: return str_lit("missing-prototypes");
         case DiagCode::ShadowedField: return str_lit("shadow-field");
         case DiagCode::ArrayCompare: return str_lit("array-compare");
+        case DiagCode::FloatTooLarge: return str_lit("literal-range");
+        case DiagCode::FloatTooSmall: return str_lit("literal-range");
+        case DiagCode::FloatNeverEqual: return str_lit("literal-range");
+        case DiagCode::FloatAlwaysUnequal: return str_lit("literal-range");
+        case DiagCode::FreeNotHeap: return str_lit("free-nonheap-object");
+        case DiagCode::BitCompareFalse: return str_lit("tautological-bitwise-compare");
+        case DiagCode::BitCompareTrue: return str_lit("tautological-bitwise-compare");
+        case DiagCode::BitOrAlwaysTrue: return str_lit("tautological-bitwise-compare");
+        case DiagCode::OverlapTrue: return str_lit("tautological-overlap-compare");
+        case DiagCode::OverlapFalse: return str_lit("tautological-overlap-compare");
         case DiagCode::ArrayParameter: return str_lit("array-parameter");
         case DiagCode::ClassOnlyAttribute: return str_lit("ignored-attributes");
         case DiagCode::EmptyBody: return str_lit("empty-body");

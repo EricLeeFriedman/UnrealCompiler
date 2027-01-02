@@ -300,6 +300,8 @@ inline bool is_undef(const Module* m, Operand o) {
 // What `inst` (the last of `b`, its operands in place) is known to be, or 0. It may be changed to a simpler one
 // that does the same; and it may only look at values, not use new instructions.
 Operand fold_inst(Opt* o, Body* b, Inst* inst);
+// (opt_fold.cpp) The bits of an integer that may be set; the others are known to be zero.
+u64 opt_bits_of(Opt* o, Body* b, Operand value, TypeId t);
 // The bytes a constant number or vector has in memory (false: it is not one, or not known), and the constant that has these
 // bytes (0: none can).
 bool number_bytes(Module* m, Operand o, TypeId t, u8* bytes);

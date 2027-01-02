@@ -234,6 +234,8 @@ bool is_explicit_specialization(const Sema* s, u32 class_decl);
 bool has_own_params(const Sema* s, u32 decl);
 // Whether class `class_decl` is a partial specialization for the template's own parameters, "template <class T> struct A<T> {};".
 bool specializes_nothing(Sema* s, u32 class_decl);
+// Whether the expression is a function's name and no more, "f" or "(f)": no number a constant could be.
+bool names_a_function(const Sema* s, u32 node);
 // A class template only ever declared, and defined by its partial specializations, lends the
 // first of those's scope to "A<T>::" qualifiers, so members defined outside any of them are
 // placed there. For that partial specialization: the template's own class. Else 0.
@@ -385,6 +387,10 @@ bool using_base_function(Sema* s, u32* decl, u32* inst);
 u32 using_qualifier_start(const Sema* s, u32 tok);  // where the qualifier of a using-declaration's name at `tok` begins, or `tok`
 // A name that the classes around `env.of` inherit: looked for in their bases, as they are in `env.inst`.
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why);
+// Whether "Q::name" at `name_tok`, of a namespace, class or enumeration Q that is known whole, names nothing there.
+bool qualified_name_missing(Sema* s, u32 name_tok);
+// Whether the class or a base of it has "using enum E;", or might: names that lookup in it does not find.
+bool class_uses_enum(Sema* s, Entity cls, u32 depth);
 // "__super::name" in a member of a class: what each of the class's own bases has of that name, at most `cap`, in `found`. As MSVC has
 // it, overload resolution chooses among the functions of them all.
 constexpr u32 kMostSuperBases = 16;
@@ -501,6 +507,9 @@ u32 member_functions(Sema* s, u32 cls, u32 name);
 // Adds to `out` the functions of the bases of class definition `cls` (in `inst`) that `fn` overrides.
 void find_overridden(Sema* s, u32 cls, u32 inst, Entity fn, Array<Entity>* out, bool* unknown, u32 depth);
 bool lacks_final_overrider(Sema* s, u32 cls);
+// The same for a member of a class template, whose bases are not laid out: those written without its parameters are
+// looked in, and `*unknown` is set where there is another.
+void find_overridden_of_templated(Sema* s, Entity fn, Array<Entity>* out, bool* unknown);
 // Reports what is wrong with each declaration whatever it is used for (sema_members.cpp).
 void check_declared(Sema* s);
 void check_trait_operands(Sema* s);  // (sema_traits.cpp)
@@ -512,6 +521,7 @@ inline u32 checks_begin_tokens(const Sema* s) { return checks_begin(s) > 1 ? s->
 // sema_statements.cpp
 void check_statement_mistakes(Sema* s, u32 decl);
 void check_instance_mistakes(Sema* s, u32 decl, u32 inst);
+void check_call_mistakes(Sema* s, Typer* t, u32 function, u32 lambda);
 // Reports a class template named without its arguments among the tokens [first, last) of a qualified name, "TA::x", or of a type, "sizeof(TA)".
 void check_name_qualified_by_template(Sema* s, u32 first, u32 last, u32 scope);
 void check_type_names_template(Sema* s, u32 first, u32 end, u32 scope);
@@ -657,6 +667,7 @@ bool number_as(Sema* s, QualType type, Value* v);  // number *v as one of type `
 void note_lambdas_of_object(Sema* s, u32 object, Env env, u32 first, u32 end);
 TArg arg_of_value(Sema* s, const Value& v);
 bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out);
+bool wide_arg(Sema* s, QualType type, const TArg& in, TArg* out);
 bool number_fits(Sema* s, const Value& v, QualType type);
 // Whether another function of the same scope, name and type differs from `decl` only in a "pass_object_size" parameter.
 bool object_size_twin(Sema* s, u32 decl);
@@ -814,6 +825,8 @@ int ending_throws(Sema* s, QualType type);
 // Whether an object of type `type` is copied and moved by the plain copy (no constructor that
 // could throw), and ended trivially. False where not told.
 bool copies_trivially(Sema* s, QualType type);
+// Whether a class of `type` is certainly copied, moved or destroyed by code of its own (or a member's or base's).
+bool copied_or_ended_by_code(Sema* s, QualType type);
 // Whether copying or moving an object of class `type` runs a constructor the program wrote, the class's own, a
 // base's or a member's. False where not told, and for what is no class.
 bool copies_by_constructor(Sema* s, QualType type);
@@ -939,6 +952,7 @@ u32 chosen_operand(Sema* s, u32 node, Env env);
 // association whose type is compatible with it, else default's; 0 if none. (Where a type is
 // written for x, that one: `control` is not looked at.) (sema_const.cpp)
 u32 generic_association(Sema* s, u32 node, QualType control, Env env);
+void report_generic(Sema* s, u32 node, QualType control, Env env);
 // The type _Generic takes its controlling expression `node` for (see generic_operand_type). 0 if
 // it has none. (sema_expr.cpp)
 QualType generic_control_type(Sema* s, u32 node, Env env);
@@ -948,10 +962,29 @@ QualType generic_operand_type(Sema* s, const Expr& e);
 // The type of `e` as a value: qualifiers gone, arrays and functions pointers. (sema_expr.cpp)
 QualType lvalue_converted(Sema* s, const Expr& e);
 inline i64 value_signed(Value v) {
-    if (v.width == 64) return static_cast<i64>(v.bits);
+    if (v.width >= 64) return static_cast<i64>(v.bits);
     return static_cast<i64>(static_cast<i32>(static_cast<u32>(v.bits)));
 }
+// The upper half of `v` as a 128-bit integer.
+inline u64 high_half(Value v) {
+    if (v.width == 128) return v.high;
+    return !v.is_unsigned && value_signed(v) < 0 ? ~u64{0} : 0;
+}
+// Whether the numbers of two Values of one type are the same.
+inline bool same_bits(const Value& a, const Value& b) { return a.bits == b.bits && (a.width != 128 && b.width != 128 ? true : high_half(a) == high_half(b)); }
+// The 128-bit integer with those halves, of type `type`: held as any other 64-bit number where `low` and its sign say it all.
+inline Value wide_number(u64 low, u64 high, bool is_unsigned, QualType type) {
+    Value v = {};
+    v.bits = low;
+    v.is_unsigned = is_unsigned;
+    v.type = type;
+    v.width = high == (!is_unsigned && static_cast<i64>(low) < 0 ? ~u64{0} : 0) ? 64 : 128;
+    if (v.width == 128) v.high = high;
+    return v;
+}
 bool builtin_is_integer(Builtin b);
+// Whether `type` is "unsigned __int128" or an enumeration held as one: a number of it that 64 bits say is not negative.
+bool holds_uint128(const Sema* s, QualType type);
 bool builtin_is_signed(Builtin b);
 u32 builtin_size(Builtin b);
 
@@ -1015,6 +1048,7 @@ struct Typer {
     bool is_restrict;   // one declared __restrict
     u32 lambdas[kMaxLambdaDepth];  // the Lambda nodes the expression is in the body of, outermost first
     u32 lambda_count;
+    u32 result_lambda;  // the last of them where the expression is written in its result type instead: what it holds is not const there
     u32 body_inst;      // typing a template's body in this instance; 0 for a body as it is written
     bool clang_names;   // "__FUNCTION__" as clang-cl has it, for lambda_function_name
     bool in_template;   // inside a template with no arguments: what depends on its parameters has no type
@@ -1518,6 +1552,7 @@ bool body_property(Typer* t, u32 node, PropertyUse* out);
 // indexes and then `value`. False if the property has none or none takes them.
 bool property_accessor(Typer* t, const PropertyUse& use, const Expr* value, PropertyCall* out);
 bool range_for_info(Typer* t, u32 node, RangeFor* out, u32 depth);
+bool not_a_whole_number_literal(Sema* s, u32 tok);
 
 // A function called on an object: the function and the instance it is in.
 struct CoCall {
@@ -2069,6 +2104,9 @@ bool param_expands_pack(Sema* s, QualType t);  // type_expands_pack
 int expr_converts(Sema* s, const Expr& value, QualType to);
 // Whether a function template's parameter of type `param` surely does not take `arg`, without deducing.
 bool template_param_rejects(Sema* s, QualType param, const Expr& arg);
+// The one function a call can mean, whose return type its body did not tell ("auto", "decltype(auto)"): its body is read,
+// to say what is wrong there.
+void want_undeduced_body(Sema* s, u32 fn, u32 inst);
 // Which conversion of `value` is the better one, [over.ics.rank]: 1 to type `a`, -1 to type `b`, 0 neither or not judged.
 int expr_conversion_order(Sema* s, const Expr& value, QualType a, QualType b);
 // A function that a call of an object of a class derived from lambdas may mean, the arguments of one call converting to its parameters.
@@ -2099,6 +2137,8 @@ u32 union_slots(Sema* s, const RecordLayout* layout, u32 depth);
 // Whether `cls` is an aggregate although it declares constructors (C++17 and before).
 bool aggregate_declaring_constructors(Sema* s, QualType cls);
 int constructor_is_explicit(Sema* s, u32 fn, u32 inst);
+// Whether a call of `fn` of instance `inst` may throw: 0, 1, or -1 where that is not told.
+int function_throws(Sema* s, u32 fn, u32 inst, u32 depth);
 int default_constructor_is_explicit(Sema* s, QualType cls, u32 fn, u32 inst);
 int const_default_inits(Sema* s, QualType type, u32 depth);
 // Whether the implicit default constructor of the class `type` is certainly deleted.
@@ -2184,6 +2224,7 @@ QualType class_function_pointer(Sema* s, const Expr& object);
 int class_operand_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out, OperandWanted wanted);
 // The function that conversion is by; 0 if there is none, or it is not told.
 u32 class_operand_function(Sema* s, const Expr& object, bool explicit_too, OperandWanted wanted);
+u32 class_converts_from_base(Sema* s, QualType cls);
 u32 class_operand_function(Sema* s, QualType cls, bool explicit_too, u32* inst, OperandWanted wanted);
 // Whether an object of a class converts to `to`, a number or a pointer, by a conversion function
 // (explicit ones too) or a lambda's closure it derives from: 1, 0, or -1 if that is not known.

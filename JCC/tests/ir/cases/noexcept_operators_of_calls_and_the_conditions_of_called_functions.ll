@@ -268,7 +268,7 @@ L57:
   ret i32 %t84
 }
 
-define linkonce_odr dso_local i32 @"??$closure_bits@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEBV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$closure_bits@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEBV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v75 = alloca ptr, align 8
   store ptr %a0, ptr %v75, align 8
@@ -300,9 +300,7 @@ L9:
   ret i32 %t6
 }
 
-$"??$closure_bits@V<lambda_1>@?1??run@@YAHXZ@@@YAHAEBV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$closure_bits@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEBV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$closure_bits@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEBV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v75 = alloca ptr, align 8
   store ptr %a0, ptr %v75, align 8
@@ -333,6 +331,4 @@ L9:
   %t6 = add nsw i32 %t2, %t5
   ret i32 %t6
 }
-
-$"??$closure_bits@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEBV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
 

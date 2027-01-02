@@ -47,7 +47,7 @@ L6:
   ret i32 %t10
 }
 
-define linkonce_odr dso_local i32 @"??$write_padded@$00V<lambda_1>@?1??run@@YAHXZ@@@YAHHI$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(i32 %a0, i32 %a1, ptr %a2) comdat {
+define internal i32 @"??$write_padded@$00V<lambda_1>@?1??run@@YAHXZ@@@YAHHI$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(i32 %a0, i32 %a1, ptr %a2) {
 L0:
   %v19 = alloca i32, align 4
   %v20 = alloca i32, align 4
@@ -83,9 +83,7 @@ L3:
   ret i32 %t14
 }
 
-$"??$write_padded@$00V<lambda_1>@?1??run@@YAHXZ@@@YAHHI$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$write_padded@$01V<lambda_2>@?1??run@@YAHXZ@@@YAHHI$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(i32 %a0, i32 %a1, ptr %a2) comdat {
+define internal i32 @"??$write_padded@$01V<lambda_2>@?1??run@@YAHXZ@@@YAHHI$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(i32 %a0, i32 %a1, ptr %a2) {
 L0:
   %v19 = alloca i32, align 4
   %v20 = alloca i32, align 4
@@ -120,8 +118,6 @@ L3:
   %t14 = add nsw i32 %t11, %t13
   ret i32 %t14
 }
-
-$"??$write_padded@$01V<lambda_2>@?1??run@@YAHXZ@@@YAHHI$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local zeroext i1 @"??$divisible@$00@@YA_NAEAI@Z"(ptr %a0) comdat {
 L0:

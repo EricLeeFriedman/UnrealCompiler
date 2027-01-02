@@ -338,6 +338,252 @@ bool gen_empty(FnCg* c, u32 i, const Inst& inst, const CallWords* call, const Ca
     return true;
 }
 
+// What the steps around one text share.
+struct AsmCode {
+    const Inst* inst;
+    const CallWords* call;
+    const CallArg* args;
+    Plan plan;
+    AsmOperand operands[MAX_OPERANDS];  // what the text calls them
+    Mem inputs[MAX_OPERANDS];           // the values it reads
+    u8 sizes[MAX_OPERANDS];             // of what is at inputs[]; 0: load the operand itself
+    Mem results[MAX_OPERANDS];          // the outputs, before they go where they are wanted
+    i32 kept[32];                       // by register: the slot that keeps its variable
+    u32 keep;                           // the registers in kept[]
+    u32 stacked;                        // of the x87 stack, a bit each: where there is an input
+    bool looked_at;                     // something uses the result (set once the text is assembled)
+};
+
+// (Results that nothing looks at are left where they are: a crash report puts what it was called with in registers that way.)
+bool goes_nowhere(const AsmCode& code, const Piece& p) {
+    return !code.looked_at && !p.indirect && p.place != PL_ST;
+}
+
+// Every value the assembly reads goes to memory, unless it is a constant or an address that can
+// be computed at any time.
+void inputs_to_frame(FnCg* c, AsmCode* code) {
+    const Plan& plan = code->plan;
+    bool brackets = plan.intel && has_text(plan.body, "[");
+    for (u32 k = 0; k < plan.count; k++) {
+        const Piece& p = plan.pieces[k];
+        if (p.arg < 0 || p.place == PL_CONST) continue;
+        Operand o = code->args[p.arg].value;
+        TypeId t = code->args[p.arg].type;
+        bool computed = is_value(o) && (value_of(c, o)->flags & VF_LAZY);
+        if (p.indirect && p.place == PL_MEM) {
+            // (Intel's text may add registers to it in brackets, which an address relative to the instruction has no room for.)
+            if ((computed || (op_kind(o) == OPK_GLOBAL && symbol_is_plain(c, op_payload(o)))) && !(brackets && use_address(c, o).kind != MEM_BASE)) {
+                code->operands[k].mem = use_address(c, o);
+                code->operands[k].kind = ASM_MEM;
+                continue;
+            }
+        }
+        const TyInfo ti = type_info(c, t);
+        bool general = p.place == PL_MEM ? p.indirect : p.place == PL_REG && !is_xmm(p.reg);
+        if (general && ti.cls == C_GPR && (computed || !is_value(o))) continue;
+        code->inputs[k] = use_any_mem(c, o, t);
+        code->sizes[k] = static_cast<u8>(ti.cls != C_MEM ? ti.size : ti.store <= 4 ? 4 : ti.store <= 8 ? 8 : 16);
+        c->locked = c->taken = 0;
+    }
+}
+
+// Stores the registers of variables that the assembly changes.
+void keep_changed(FnCg* c, AsmCode* code) {
+    const Plan& plan = code->plan;
+    Asm* a = &c->a;
+    for (const Var& v : c->vars) {
+        if (v.reg == NO_REG || !(plan.changed & CALLEE_SAVED & reg_bit(v.reg)) || (code->keep & reg_bit(v.reg))) continue;
+        code->keep |= reg_bit(v.reg);
+        code->kept[v.reg] = temp_slot(c, 16);
+        x_store(a, is_xmm(v.reg) ? 16 : 8, frame_mem(c, code->kept[v.reg]), v.reg);
+    }
+}
+
+// Inputs in the place of outputs in memory are written there.
+void store_tied_inputs(FnCg* c, AsmCode* code) {
+    const Plan& plan = code->plan;
+    Asm* a = &c->a;
+    for (u32 k = 0; k < plan.count; k++) {
+        const Piece& p = plan.pieces[k];
+        if (p.tied < 0 || p.place != PL_MEM) continue;
+        const Piece& to = plan.pieces[p.tied];
+        Mem m = code->operands[p.tied].mem;
+        if (!code->operands[p.tied].kind) {
+            if (code->sizes[p.tied]) x_load(a, 8, RAX, code->inputs[p.tied]);
+            else load_to(c, RAX, code->args[to.arg].value, code->args[to.arg].type);
+            m = mem_base(RAX, 0);
+        }
+        // (No more than there is room for: the address of a number may be written where the number is.)
+        copy_mem(c, m, code->inputs[k], min_of<u32>(type_info(c, p.type).store, type_info(c, to.type).store));
+    }
+}
+
+// The registers get what they start with. (load_to may use SCRATCH: that one is last.)
+void load_inputs(FnCg* c, AsmCode* code) {
+    const Plan& plan = code->plan;
+    Asm* a = &c->a;
+    for (u32 last = 0; last < 2; last++) {
+        for (u32 k = 0; k < plan.count; k++) {
+            const Piece& p = plan.pieces[k];
+            if (p.arg < 0 || p.place == PL_CONST || p.reg == NO_REG || code->operands[k].kind || code->sizes[k] || (p.reg == SCRATCH) != (last == 1)) continue;
+            if (p.kind == AP_OUTPUT && p.place == PL_REG) continue;  // (its pointer waits)
+            load_to(c, p.reg, code->args[p.arg].value, code->args[p.arg].type);
+        }
+    }
+    for (u32 k = 0; k < plan.count; k++) {
+        const Piece& p = plan.pieces[k];
+        if (p.place != PL_REG && p.place != PL_MEM) continue;
+        if (p.reg == NO_REG || !code->sizes[k] || (p.kind == AP_OUTPUT && p.place == PL_REG)) continue;
+        x_load(a, code->sizes[k], p.reg, code->inputs[k]);
+        if (p.indirect && p.place == PL_REG) {
+            // (An input in a register, read through its pointer.)
+            x_load(a, max_of<u32>(type_info(c, p.type).store > 4 ? 8 : 4, is_xmm(p.reg) ? type_info(c, p.type).store : 4), p.reg, mem_base(p.reg, 0));
+        }
+    }
+}
+
+// Loads the inputs that go on the x87 stack, the deepest first. False when it failed.
+bool push_x87_inputs(FnCg* c, AsmCode* code) {
+    const Plan& plan = code->plan;
+    Asm* a = &c->a;
+    for (u32 st = 8; st-- > 0;) {
+        for (u32 k = 0; k < plan.count; k++) {
+            const Piece& p = plan.pieces[k];
+            if (p.kind != AP_INPUT || p.place != PL_ST || p.st != st) continue;
+            u32 store = type_info(c, p.type).store;
+            if (p.indirect || (store != 4 && store != 8 && store != 10)) {
+                cg_fail(c, "inline assembly: an operand of %u bytes in st", store);
+                return false;
+            }
+            if (store == 10) x_rm(a, 0xDB, 5, code->inputs[k]);
+            else x_rm(a, store == 4 ? 0xD9 : 0xDD, 0, code->inputs[k]);
+            code->stacked |= 1u << st;
+        }
+    }
+    return true;
+}
+
+// What the text calls its operands.
+void name_operands(FnCg* c, AsmCode* code) {
+    const Plan& plan = code->plan;
+    for (u32 k = 0; k < plan.count; k++) {
+        const Piece& p = plan.pieces[k];
+        AsmOperand* o = &code->operands[k];
+        o->reg = p.reg;
+        u32 store = type_info(c, p.type).store;
+        o->size = static_cast<u8>(store <= 1 ? 1 : store <= 2 ? 2 : store <= 4 ? 4 : 8);
+        if (p.place == PL_REG) {
+            o->kind = ASM_REG;
+        } else if (p.place == PL_MEM) {
+            if (p.tied >= 0) o->mem = code->operands[p.tied].mem;
+            else if (o->kind != ASM_MEM) o->mem = p.indirect ? mem_base(p.reg, 0) : code->inputs[k];
+            o->kind = ASM_MEM;
+        } else if (p.place == PL_CONST) {
+            Operand value = code->args[p.arg].value;
+            o->kind = ASM_IMM;
+            if (!const_int(c, value, p.type, &o->imm)) {
+                u32 symbol = op_kind(value) == OPK_GLOBAL ? op_payload(value) : 0;
+                if (!symbol) {
+                    const ConstAddr& addr = c->m->addrs[static_cast<u32>(c->m->consts[op_payload(value)].bits)];
+                    symbol = addr.symbol;
+                    o->imm = addr.addend;
+                }
+                o->kind = ASM_SYMBOL;
+                o->ref = ref_make(REF_SYMBOL, symbol);
+            }
+        }
+    }
+}
+
+// Stores what the text leaves behind: flags first, for a store does not change them; then everything goes to the frame (what is on
+// the x87 stack only gets its slot here). Returns the output that is the whole result and stays in its register instead, or -1.
+i32 outputs_to_frame(FnCg* c, AsmCode* code) {
+    const Plan& plan = code->plan;
+    Asm* a = &c->a;
+    for (u32 k = 0; k < plan.count; k++) {
+        const Piece& p = plan.pieces[k];
+        if (p.kind != AP_OUTPUT || p.place == PL_MEM || goes_nowhere(*code, p)) continue;
+        const TyInfo ti = type_info(c, p.type);
+        if (p.place == PL_REG && !code->keep && plan.outputs == 1 && !p.indirect && plan.count - code->call->arg_count == 1 && p.reg != SCRATCH && p.reg != XSCRATCH &&
+            !(reg_bit(p.reg) & CALLEE_SAVED) && ti.cls == (is_xmm(p.reg) ? C_XMM : C_GPR)) {
+            return static_cast<i32>(k);
+        }
+        code->results[k] = frame_mem(c, temp_slot(c, 16));
+        if (p.place == PL_FLAG) x_rm(a, E_0F | (0x90u + u32{p.cc}) | E_BRM, 0, code->results[k]);
+        else if (p.place == PL_REG) x_store(a, is_xmm(p.reg) ? 16 : 8, code->results[k], p.reg);
+    }
+    return -1;
+}
+
+// The outputs on the x87 stack go to the frame, and nothing of the assembly's stays on it. False when it failed.
+bool pop_x87(FnCg* c, AsmCode* code) {
+    const Plan& plan = code->plan;
+    Asm* a = &c->a;
+    u32 st_outputs = 0;
+    for (u32 st = 0; st < 8; st++) {
+        for (u32 k = 0; k < plan.count; k++) {
+            const Piece& p = plan.pieces[k];
+            if (p.kind != AP_OUTPUT || p.place != PL_ST || p.st != st) continue;
+            if (st != st_outputs) {
+                cg_fail(c, "inline assembly: an output in st(%u) and none above it", st);
+                return false;
+            }
+            u32 store = type_info(c, p.type).store;
+            if (store == 10) x_rm(a, 0xDB, 7, code->results[k]);
+            else if (store == 4 || store == 8) x_rm(a, store == 4 ? 0xD9 : 0xDD, 3, code->results[k]);
+            else {
+                cg_fail(c, "inline assembly: an operand of %u bytes in st", store);
+                return false;
+            }
+            st_outputs++;
+        }
+    }
+    for (u32 left = code->stacked & ~plan.st_clobbered & ~((1u << st_outputs) - 1); left; left &= left - 1) {
+        // (An input that is still there: fstp st(0).)
+        static constexpr u8 pop[] = {0xDD, 0xD8};
+        x_bytes(a, pop, 2);
+    }
+    return true;
+}
+
+// The outputs go from the frame where the values and pointers want them.
+void define_outputs(FnCg* c, u32 i, AsmCode* code) {
+    const Plan& plan = code->plan;
+    Asm* a = &c->a;
+    Reg pointer = RAX, value = RCX;
+    c->taken = c->locked = reg_bit(RAX) | reg_bit(RCX) | reg_bit(XMM0);
+    u32 part = 0;
+    for (u32 k = 0; k < plan.count; k++) {
+        const Piece& p = plan.pieces[k];
+        if (p.kind != AP_OUTPUT || p.place == PL_MEM) continue;
+        if (goes_nowhere(*code, p)) {
+            part++;
+            continue;
+        }
+        const TyInfo ti = type_info(c, p.type);
+        Mem to = {};
+        if (p.indirect) {
+            if (code->sizes[k]) x_load(a, 8, pointer, code->inputs[k]);
+            else load_to(c, pointer, code->args[p.arg].value, code->args[p.arg].type);
+            to = mem_base(pointer, 0);
+        } else if (plan.outputs > 1) {
+            u64 offset = type_member_offset(c->m, code->inst->type, part++);
+            to = mem_plus(def_mem(c, i), static_cast<i32>(offset));
+        } else if (ti.cls == C_MEM) {
+            to = def_mem(c, i);
+        }
+        if (ti.cls == C_MEM) {
+            copy_mem(c, to, code->results[k], ti.store);
+            continue;
+        }
+        Reg via = ti.cls == C_XMM ? XMM0 : value;
+        if (p.place == PL_FLAG) x_rm(a, X_MOVZX8, via, code->results[k]);
+        else x_load(a, ti.size, via, code->results[k]);
+        if (p.indirect || plan.outputs > 1) store_scalar(c, to, via, p.type);
+        else def_from(c, i, via);
+    }
+}
+
 }  // namespace
 
 void scan_inline_asm(FnCg* c, const Inst& inst, const CallWords* call, const CallArg* args, Str text) {
@@ -359,135 +605,28 @@ void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, con
     Asm* a = &c->a;
     Str flags = {}, body = {}, constraints = {};
     if (split_text(text, &flags, &body, &constraints) && gen_empty(c, i, inst, call, args, body, constraints)) {
-        if (inst.op == OP_INVOKE) {
-            gen_edge(c, call->normal);
-            jump_to_block(c, call->normal);
-        }
+        gen_invoke_end(c, inst, call);
         return;
     }
-    Plan plan = {};
-    if (!make_plan(c, inst, call, args, text, &plan)) return;
+    AsmCode code = {};
+    code.inst = &inst;
+    code.call = call;
+    code.args = args;
+    const Plan& plan = code.plan;
+    if (!make_plan(c, inst, call, args, text, &code.plan)) return;
     if (plan.clobbered & reg_bit(RBP) && frame_base(c) == RBP) return cg_fail(c, "inline assembly that changes rbp in a function that needs it for its frame");
-
-    // Every value the assembly reads goes to memory, unless it is a constant or an address that can
-    // be computed at any time.
-    AsmOperand operands[MAX_OPERANDS] = {};
-    Mem inputs[MAX_OPERANDS] = {};
-    u8 sizes[MAX_OPERANDS] = {};     // of what is at inputs[]; 0: load the operand itself
-    bool brackets = plan.intel && has_text(plan.body, "[");
-    for (u32 k = 0; k < plan.count; k++) {
-        const Piece& p = plan.pieces[k];
-        if (p.arg < 0 || p.place == PL_CONST) continue;
-        Operand o = args[p.arg].value;
-        TypeId t = args[p.arg].type;
-        bool computed = is_value(o) && (value_of(c, o)->flags & VF_LAZY);
-        if (p.indirect && p.place == PL_MEM) {
-            // (Intel's text may add registers to it in brackets, which an address relative to the instruction has no room for.)
-            if ((computed || (op_kind(o) == OPK_GLOBAL && symbol_is_plain(c, op_payload(o)))) && !(brackets && use_address(c, o).kind != MEM_BASE)) {
-                operands[k].mem = use_address(c, o);
-                operands[k].kind = ASM_MEM;
-                continue;
-            }
-        }
-        const TyInfo ti = type_info(c, t);
-        bool general = p.place == PL_MEM ? p.indirect : p.place == PL_REG && !is_xmm(p.reg);
-        if (general && ti.cls == C_GPR && (computed || !is_value(o))) continue;
-        inputs[k] = use_any_mem(c, o, t);
-        sizes[k] = static_cast<u8>(ti.cls != C_MEM ? ti.size : ti.store <= 4 ? 4 : ti.store <= 8 ? 8 : 16);
-        c->locked = c->taken = 0;
-    }
+    inputs_to_frame(c, &code);
     for (u32 k = 0; k < call->arg_count; k++) consume(c, args[k].value);
     spill_volatile(c);
-
-    // Registers of variables that the assembly changes.
-    i32 kept[32] = {};
-    u32 keep = 0;
-    for (const Var& v : c->vars) {
-        if (v.reg == NO_REG || !(plan.changed & CALLEE_SAVED & reg_bit(v.reg)) || (keep & reg_bit(v.reg))) continue;
-        keep |= reg_bit(v.reg);
-        kept[v.reg] = temp_slot(c, 16);
-        x_store(a, is_xmm(v.reg) ? 16 : 8, frame_mem(c, kept[v.reg]), v.reg);
-    }
-
-    // Inputs in the place of outputs in memory are written there.
-    for (u32 k = 0; k < plan.count; k++) {
-        const Piece& p = plan.pieces[k];
-        if (p.tied < 0 || p.place != PL_MEM) continue;
-        const Piece& to = plan.pieces[p.tied];
-        Mem m = operands[p.tied].mem;
-        if (!operands[p.tied].kind) {
-            if (sizes[p.tied]) x_load(a, 8, RAX, inputs[p.tied]);
-            else load_to(c, RAX, args[to.arg].value, args[to.arg].type);
-            m = mem_base(RAX, 0);
-        }
-        // (No more than there is room for: the address of a number may be written where the number is.)
-        copy_mem(c, m, inputs[k], min_of<u32>(type_info(c, p.type).store, type_info(c, to.type).store));
-    }
-
-    // The registers get what they start with. (load_to may use SCRATCH: that one is last.)
-    u32 stacked = 0;  // of the x87 stack, a bit each
-    for (u32 last = 0; last < 2; last++) {
-        for (u32 k = 0; k < plan.count; k++) {
-            const Piece& p = plan.pieces[k];
-            if (p.arg < 0 || p.place == PL_CONST || p.reg == NO_REG || operands[k].kind || sizes[k] || (p.reg == SCRATCH) != (last == 1)) continue;
-            if (p.kind == AP_OUTPUT && p.place == PL_REG) continue;  // (its pointer waits)
-            load_to(c, p.reg, args[p.arg].value, args[p.arg].type);
-        }
-    }
-    for (u32 k = 0; k < plan.count; k++) {
-        const Piece& p = plan.pieces[k];
-        if (p.place != PL_REG && p.place != PL_MEM) continue;
-        if (p.reg == NO_REG || !sizes[k] || (p.kind == AP_OUTPUT && p.place == PL_REG)) continue;
-        x_load(a, sizes[k], p.reg, inputs[k]);
-        if (p.indirect && p.place == PL_REG) {
-            // (An input in a register, read through its pointer.)
-            x_load(a, max_of<u32>(type_info(c, p.type).store > 4 ? 8 : 4, is_xmm(p.reg) ? type_info(c, p.type).store : 4), p.reg, mem_base(p.reg, 0));
-        }
-    }
-    for (u32 st = 8; st-- > 0;) {
-        for (u32 k = 0; k < plan.count; k++) {
-            const Piece& p = plan.pieces[k];
-            if (p.kind != AP_INPUT || p.place != PL_ST || p.st != st) continue;
-            u32 store = type_info(c, p.type).store;
-            if (p.indirect || (store != 4 && store != 8 && store != 10)) return cg_fail(c, "inline assembly: an operand of %u bytes in st", store);
-            if (store == 10) x_rm(a, 0xDB, 5, inputs[k]);
-            else x_rm(a, store == 4 ? 0xD9 : 0xDD, 0, inputs[k]);
-            stacked |= 1u << st;
-        }
-    }
-
-    // What the text calls them.
-    for (u32 k = 0; k < plan.count; k++) {
-        const Piece& p = plan.pieces[k];
-        AsmOperand* o = &operands[k];
-        o->reg = p.reg;
-        u32 store = type_info(c, p.type).store;
-        o->size = static_cast<u8>(store <= 1 ? 1 : store <= 2 ? 2 : store <= 4 ? 4 : 8);
-        if (p.place == PL_REG) {
-            o->kind = ASM_REG;
-        } else if (p.place == PL_MEM) {
-            if (p.tied >= 0) o->mem = operands[p.tied].mem;
-            else if (o->kind != ASM_MEM) o->mem = p.indirect ? mem_base(p.reg, 0) : inputs[k];
-            o->kind = ASM_MEM;
-        } else if (p.place == PL_CONST) {
-            Operand value = args[p.arg].value;
-            o->kind = ASM_IMM;
-            if (!const_int(c, value, p.type, &o->imm)) {
-                u32 symbol = op_kind(value) == OPK_GLOBAL ? op_payload(value) : 0;
-                if (!symbol) {
-                    const ConstAddr& addr = c->m->addrs[static_cast<u32>(c->m->consts[op_payload(value)].bits)];
-                    symbol = addr.symbol;
-                    o->imm = addr.addend;
-                }
-                o->kind = ASM_SYMBOL;
-                o->ref = ref_make(REF_SYMBOL, symbol);
-            }
-        }
-    }
+    keep_changed(c, &code);
+    store_tied_inputs(c, &code);
+    load_inputs(c, &code);
+    if (!push_x87_inputs(c, &code)) return;
+    name_operands(c, &code);
     AsmText in = {};
     in.text = md_string(c->scratch, plan.body);
     in.intel = plan.intel;
-    in.operands = Slice<const AsmOperand>{operands, plan.count};
+    in.operands = Slice<const AsmOperand>{code.operands, plan.count};
     in.scratch = c->scratch;
     in.user = c;
     in.symbol_ref = [](void* user, Str name) {
@@ -500,90 +639,21 @@ void gen_inline_asm(FnCg* c, u32 i, const Inst& inst, const CallWords* call, con
     char error[200] = {};
     if (!assemble(a, in, error, sizeof(error))) return cg_fail(c, "inline assembly: %s", error);
 
-    // What it leaves behind: flags first, for a store does not change them; then everything goes to
-    // the frame.
-    Mem results[MAX_OPERANDS] = {};
-    u32 direct = ~0u;
-    // (Results that nothing looks at are left where they are: a crash report puts what it was called with in registers that way.)
-    const bool looked_at = c->values[i].uses != 0;
-    auto goes_nowhere = [&](const Piece& p) { return !looked_at && !p.indirect && p.place != PL_ST; };
-    for (u32 k = 0; k < plan.count; k++) {
-        const Piece& p = plan.pieces[k];
-        if (p.kind != AP_OUTPUT || p.place == PL_MEM || goes_nowhere(p)) continue;
-        const TyInfo ti = type_info(c, p.type);
-        if (p.place == PL_REG && !keep && plan.outputs == 1 && !p.indirect && plan.count - call->arg_count == 1 && p.reg != SCRATCH && p.reg != XSCRATCH &&
-            !(reg_bit(p.reg) & CALLEE_SAVED) && ti.cls == (is_xmm(p.reg) ? C_XMM : C_GPR)) {
-            direct = k;
-            break;
-        }
-        results[k] = frame_mem(c, temp_slot(c, 16));
-        if (p.place == PL_FLAG) x_rm(a, E_0F | (0x90u + u32{p.cc}) | E_BRM, 0, results[k]);
-        else if (p.place == PL_REG) x_store(a, is_xmm(p.reg) ? 16 : 8, results[k], p.reg);
-    }
-    u32 st_outputs = 0;
-    for (u32 st = 0; st < 8; st++) {
-        for (u32 k = 0; k < plan.count; k++) {
-            const Piece& p = plan.pieces[k];
-            if (p.kind != AP_OUTPUT || p.place != PL_ST || p.st != st) continue;
-            if (st != st_outputs) return cg_fail(c, "inline assembly: an output in st(%u) and none above it", st);
-            u32 store = type_info(c, p.type).store;
-            if (store == 10) x_rm(a, 0xDB, 7, results[k]);
-            else if (store == 4 || store == 8) x_rm(a, store == 4 ? 0xD9 : 0xDD, 3, results[k]);
-            else return cg_fail(c, "inline assembly: an operand of %u bytes in st", store);
-            st_outputs++;
-        }
-    }
-    for (u32 left = stacked & ~plan.st_clobbered & ~((1u << st_outputs) - 1); left; left &= left - 1) {
-        // (An input that is still there: fstp st(0).)
-        static constexpr u8 pop[] = {0xDD, 0xD8};
-        x_bytes(a, pop, 2);
-    }
-    for (u32 left = keep; left; left &= left - 1) {
+    code.looked_at = c->values[i].uses != 0;
+    const i32 direct = outputs_to_frame(c, &code);
+    if (!pop_x87(c, &code)) return;
+    for (u32 left = code.keep; left; left &= left - 1) {
         Reg r = static_cast<Reg>(std::countr_zero(left));
-        x_load(a, is_xmm(r) ? 16 : 8, r, frame_mem(c, kept[r]));
+        x_load(a, is_xmm(r) ? 16 : 8, r, frame_mem(c, code.kept[r]));
     }
     c->locked = c->taken = 0;
-    if (direct != ~0u) {
+    if (direct >= 0) {
         c->taken = c->locked = reg_bit(plan.pieces[direct].reg);
         def_from(c, i, plan.pieces[direct].reg);
     } else {
-        Reg pointer = RAX, value = RCX;
-        c->taken = c->locked = reg_bit(RAX) | reg_bit(RCX) | reg_bit(XMM0);
-        u32 part = 0;
-        for (u32 k = 0; k < plan.count; k++) {
-            const Piece& p = plan.pieces[k];
-            if (p.kind != AP_OUTPUT || p.place == PL_MEM) continue;
-            if (goes_nowhere(p)) {
-                part++;
-                continue;
-            }
-            const TyInfo ti = type_info(c, p.type);
-            Mem to = {};
-            if (p.indirect) {
-                if (sizes[k]) x_load(a, 8, pointer, inputs[k]);
-                else load_to(c, pointer, args[p.arg].value, args[p.arg].type);
-                to = mem_base(pointer, 0);
-            } else if (plan.outputs > 1) {
-                u64 offset = type_member_offset(c->m, inst.type, part++);
-                to = mem_plus(def_mem(c, i), static_cast<i32>(offset));
-            } else if (ti.cls == C_MEM) {
-                to = def_mem(c, i);
-            }
-            if (ti.cls == C_MEM) {
-                copy_mem(c, to, results[k], ti.store);
-                continue;
-            }
-            Reg via = ti.cls == C_XMM ? XMM0 : value;
-            if (p.place == PL_FLAG) x_rm(a, X_MOVZX8, via, results[k]);
-            else x_load(a, ti.size, via, results[k]);
-            if (p.indirect || plan.outputs > 1) store_scalar(c, to, via, p.type);
-            else def_from(c, i, via);
-        }
+        define_outputs(c, i, &code);
     }
-    if (inst.op == OP_INVOKE) {
-        gen_edge(c, call->normal);
-        jump_to_block(c, call->normal);
-    }
+    gen_invoke_end(c, inst, call);
 }
 
 }  // namespace uc::be

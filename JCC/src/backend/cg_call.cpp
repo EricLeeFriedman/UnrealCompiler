@@ -410,117 +410,106 @@ void move_at_once(FnCg* c, RegMove* moves, u32 count, bool uses_xscratch) {
     }
 }
 
-void gen_call(FnCg* c, u32 i, const Inst& inst) {
-    Asm* a = &c->a;
-    Module* m = c->m;
-    const CallWords* call = reinterpret_cast<const CallWords*>(c->extra + inst.a);
-    const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS);
-    if (inst.op == OP_INVOKE) gen_unwind_edge(c, call->unwind);
-    if (const Str* text = called_asm(c, call)) {
-        gen_inline_asm(c, i, inst, call, args, *text);
-        return;
-    }
-    if (u32 which = called_intrinsic(c, call)) {
-        gen_intrinsic(c, i, inst, call, args, which);
-        return;
-    }
-    if (const char* why = convention_not_done(call->cconv)) {
-        cg_fail(c, "%s", why);
-        return;
-    }
-    const bool must_tail = inst.sub == TAIL_MUSTTAIL || inst.sub == TAIL_LAST;
-    bool hidden = returns_in_memory(c, inst.type);
-    if (hidden) check_returned_in_memory(c, call->cconv, inst.type);
-    Array<Part> parts = {};
-    parts.init(c->scratch);
-    if (hidden) {
-        Part p = {};
-        p.arg = IN_MEMORY;
-        parts.push(p);
-    }
-    for (u32 k = 0; k < call->arg_count; k++) {
-        if (args[k].attrs && (m->param_attrs[args[k].attrs].flags & (PA_INALLOCA | PA_PREALLOCATED | PA_NEST))) cg_fail(c, "an inalloca, preallocated or nest argument");
-        u32 first = parts.count;
-        add_parts(c, k, 0, args[k].type, true, &parts);
-        if (is_hva(c, call->cconv, args[k].type, args[k].attrs)) mark_hva(&parts, first);
-    }
-    place_parts(call->cconv, &parts);
+namespace {
 
-    // What is passed by address is copied first (the callee may change it); then where each part is.
-    enum : u8 { AT_REG, AT_MEM, AT_OPERAND, AT_ADDRESS };
-    struct Source {
-        Reg reg;
-        u8 kind;
-        Mem mem;
-    };
-    Source* sources = push_array_zero<Source>(c->scratch, u64{parts.count} + 1);
-    Mem hidden_mem = {};
-    auto source_of = [&](Operand o, TypeId t) {
-        Source s = {};
-        s.kind = AT_OPERAND;
-        if (!is_value(o)) return s;
-        Value* v = value_of(c, o);
-        if (v->flags & VF_LAZY) return s;
-        s.kind = AT_REG;
-        if (v->reg != NO_REG) s.reg = v->reg;
-        else if (home_reg(c, v) != NO_REG) s.reg = home_reg(c, v);
-        else if (v->flags & VF_IN_MEM) { s.kind = AT_MEM; s.mem = frame_mem(c, v->slot); }
-        else s.reg = use_reg(c, o, t);
-        return s;
-    };
-    for (u32 n = 0; n < parts.count; n++) {
-        const Part& p = parts[n];
+// Where a part of an argument, or the callee, is before the registers are set up.
+enum : u8 { AT_REG, AT_MEM, AT_OPERAND, AT_ADDRESS };
+struct Source {
+    Reg reg;
+    u8 kind;
+    Mem mem;
+};
+
+// What the steps of one call share.
+struct CallCode {
+    const CallWords* words;
+    const CallArg* args;
+    bool must_tail;     // a jump, after the registers of the function's caller have been restored
+    bool variadic;
+    bool hidden;        // the result is returned in memory
+    Array<Part> parts;
+    Source* sources;    // of each part; those in registers (a zero Source) are looked up last, by find_register_arguments
+    bool direct;        // the callee is a symbol that the instruction itself names:
+    u32 callee_symbol;  // this one
+    Source callee;      // when it is not; AT_ADDRESS: it is read through `mem`
+    Reg called;         // the register it is called through
+};
+
+u32 extension(FnCg* c, const CallCode& call, const Part& p) {
+    if (!p.whole || p.fp || p.address || !call.args[p.arg].attrs || type_info(c, p.type).bits >= 32) return 0;
+    return c->m->param_attrs[call.args[p.arg].attrs].flags & (PA_ZEROEXT | PA_SIGNEXT);
+}
+
+Source source_of(FnCg* c, Operand o, TypeId t) {
+    Source s = {};
+    s.kind = AT_OPERAND;
+    if (!is_value(o)) return s;
+    Value* v = value_of(c, o);
+    if (v->flags & VF_LAZY) return s;
+    s.kind = AT_REG;
+    if (v->reg != NO_REG) s.reg = v->reg;
+    else if (home_reg(c, v) != NO_REG) s.reg = home_reg(c, v);
+    else if (v->flags & VF_IN_MEM) { s.kind = AT_MEM; s.mem = frame_mem(c, v->slot); }
+    else s.reg = use_reg(c, o, t);
+    return s;
+}
+
+// What is passed by address is copied first (the callee may change it); then where each part is that lies in memory.
+void find_sources(FnCg* c, u32 i, CallCode* call) {
+    Module* m = c->m;
+    call->sources = push_array_zero<Source>(c->scratch, u64{call->parts.count} + 1);
+    for (u32 n = 0; n < call->parts.count; n++) {
+        const Part& p = call->parts[n];
+        Source* source = &call->sources[n];
         if (p.arg == IN_MEMORY) {
-            hidden_mem = def_mem(c, i);
-            sources[n].kind = AT_ADDRESS;
-            sources[n].mem = hidden_mem;
+            source->kind = AT_ADDRESS;
+            source->mem = def_mem(c, i);
             continue;
         }
-        Operand o = args[p.arg].value;
-        u32 flags = args[p.arg].attrs ? m->param_attrs[args[p.arg].attrs].flags : 0;
+        const CallArg& arg = call->args[p.arg];
+        u32 flags = arg.attrs ? m->param_attrs[arg.attrs].flags : 0;
         if (flags & PA_BYVAL) {
-            u32 size = static_cast<u32>(type_size(m, m->param_attrs[args[p.arg].attrs].type));
+            u32 size = static_cast<u32>(type_size(m, m->param_attrs[arg.attrs].type));
             Mem copy = frame_mem(c, temp_slot(c, max_of(size, 16u)));
-            copy_mem(c, copy, use_address(c, o), size);
-            sources[n].kind = AT_ADDRESS;
-            sources[n].mem = copy;
+            copy_mem(c, copy, use_address(c, arg.value), size);
+            source->kind = AT_ADDRESS;
+            source->mem = copy;
             c->locked = c->taken = 0;
         } else if (p.address) {
             Mem copy = frame_mem(c, temp_slot(c, 16));
-            if (p.whole) x_store(a, 16, copy, use_reg(c, o, p.type));
-            else copy_mem(c, copy, mem_plus(use_mem(c, o, args[p.arg].type), static_cast<i32>(p.offset)), p.size);
-            sources[n].kind = AT_ADDRESS;
-            sources[n].mem = copy;
+            if (p.whole) x_store(&c->a, 16, copy, use_reg(c, arg.value, p.type));
+            else copy_mem(c, copy, mem_plus(use_mem(c, arg.value, arg.type), static_cast<i32>(p.offset)), p.size);
+            source->kind = AT_ADDRESS;
+            source->mem = copy;
             c->locked = c->taken = 0;
         } else if (!p.whole) {
-            sources[n].kind = AT_MEM;
-            sources[n].mem = mem_plus(use_mem(c, o, args[p.arg].type), static_cast<i32>(p.offset));
+            source->kind = AT_MEM;
+            source->mem = mem_plus(use_mem(c, arg.value, arg.type), static_cast<i32>(p.offset));
         }
     }
-    auto extension = [&](const Part& p) -> u32 {
-        if (!p.whole || p.fp || p.address || !args[p.arg].attrs || type_info(c, p.type).bits >= 32) return 0;
-        return m->param_attrs[args[p.arg].attrs].flags & (PA_ZEROEXT | PA_SIGNEXT);
-    };
+}
 
-    // The stack arguments, one at a time.
-    for (u32 n = 0; n < parts.count; n++) {
-        const Part& p = parts[n];
+// The stack arguments, one at a time.
+void store_stack_arguments(FnCg* c, const Inst& inst, const CallCode& call) {
+    Asm* a = &c->a;
+    for (u32 n = 0; n < call.parts.count; n++) {
+        const Part& p = call.parts[n];
         if (p.reg != NO_REG) continue;
         // (One of the function's own that is passed on is there already.)
-        if (inst.sub == TAIL_LAST && args[p.arg].value == op_value(p.arg + 1) && !extension(p)) continue;
-        Mem to = must_tail ? incoming_mem(c, p.slot) : mem_base(RSP, static_cast<i32>(8 * p.slot));
+        if (inst.sub == TAIL_LAST && call.args[p.arg].value == op_value(p.arg + 1) && !extension(c, call, p)) continue;
+        Mem to = call.must_tail ? incoming_mem(c, p.slot) : mem_base(RSP, static_cast<i32>(8 * p.slot));
         const TyInfo ti = p.arg == IN_MEMORY ? type_info(c, T_PTR) : type_info(c, p.type);
-        if (sources[n].kind == AT_ADDRESS) {
-            lea(a, SCRATCH, sources[n].mem);
+        if (call.sources[n].kind == AT_ADDRESS) {
+            lea(a, SCRATCH, call.sources[n].mem);
             mov_mr(a, 8, to, SCRATCH);
         } else if (!p.whole) {
             Reg r = p.fp ? XSCRATCH : take_g(c);
-            load_scalar(c, r, sources[n].mem, p.type);
+            load_scalar(c, r, call.sources[n].mem, p.type);
             x_store(a, ti.size, to, r);
         } else {
-            Operand o = args[p.arg].value;
+            Operand o = call.args[p.arg].value;
             i32 imm = 0;
-            u32 extend = extension(p);
+            u32 extend = extension(c, call, p);
             if (const_i32(c, o, p.type, &imm)) {
                 if (extend == PA_ZEROEXT && ti.bits < 32) imm &= static_cast<i32>((1u << ti.bits) - 1);
                 mov_mi(a, 8, to, imm);
@@ -531,34 +520,42 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
         }
         c->locked = c->taken = 0;
     }
+}
 
-    // The callee, when it is an address that is computed: in a register that passes nothing, or rax. Or that is what it is read through.
-    u32 callee_symbol = op_kind(call->callee) == OPK_GLOBAL ? op_payload(call->callee) : 0;
-    bool direct = callee_symbol && (symbol_is_plain(c, callee_symbol) || m->symbols[callee_symbol].dll == DLL_IMPORT);
-    for (u32 n = 0; n < parts.count; n++) {
-        if (parts[n].reg != NO_REG && parts[n].arg != IN_MEMORY && sources[n].kind == AT_REG) sources[n] = source_of(args[parts[n].arg].value, parts[n].type);
+// Where the arguments are that are one register value.
+void find_register_arguments(FnCg* c, CallCode* call) {
+    for (u32 n = 0; n < call->parts.count; n++) {
+        const Part& p = call->parts[n];
+        if (p.reg != NO_REG && p.arg != IN_MEMORY && call->sources[n].kind == AT_REG) call->sources[n] = source_of(c, call->args[p.arg].value, p.type);
     }
-    Source callee = {};
-    callee.kind = AT_OPERAND;
-    if (!direct && is_memory(c, call->callee)) {
-        callee.mem = use_loaded(c, call->callee);
-        callee.kind = AT_ADDRESS;
-        if (callee.mem.base != NO_REG && !is_one_register(callee.mem)) {
-            callee.reg = take_g(c);
-            mov_rm(a, 8, callee.reg, callee.mem);
-            callee.kind = AT_REG;
-        }
-    } else if (!direct) {
-        callee = source_of(call->callee, T_PTR);
+}
+
+// Where the callee is. After the arguments: they have the first choice of registers.
+void find_callee(FnCg* c, CallCode* call) {
+    const Operand o = call->words->callee;
+    call->callee_symbol = op_kind(o) == OPK_GLOBAL ? op_payload(o) : 0;
+    call->direct = call->callee_symbol && (symbol_is_plain(c, call->callee_symbol) || c->m->symbols[call->callee_symbol].dll == DLL_IMPORT);
+    call->callee.kind = AT_OPERAND;
+    if (call->direct) return;
+    if (!is_memory(c, o)) {
+        call->callee = source_of(c, o, T_PTR);
+        return;
     }
+    call->callee.mem = use_loaded(c, o);
+    call->callee.kind = AT_ADDRESS;
+    if (call->callee.mem.base != NO_REG && !is_one_register(call->callee.mem)) {
+        call->callee.reg = take_g(c);
+        mov_rm(&c->a, 8, call->callee.reg, call->callee.mem);
+        call->callee.kind = AT_REG;
+    }
+}
 
-    // Nothing is needed from the values any more but what is in those places now.
-    for (u32 k = 0; k < call->arg_count; k++) consume(c, args[k].value);
-    consume(c, call->callee);
-    spill_volatile(c);
-    c->locked = c->taken = 0;
-
-    // From register to register, all at once.
+// From register to register, all at once. A callee that is in a register goes to one that passes nothing, or rax; so does
+// the register that it is read through.
+void move_registers(FnCg* c, CallCode* call) {
+    const Array<Part>& parts = call->parts;
+    const Source* sources = call->sources;
+    Source* callee = &call->callee;
     RegMove moves[8] = {};
     u32 move_count = 0;
     auto add_move = [&](Reg to, Reg from) {
@@ -572,95 +569,106 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
     }
     u32 passing = reg_bit(SCRATCH);
     for (const Part& p : parts) passing |= p.reg == NO_REG ? 0 : reg_bit(p.reg);
-    if (m->types[call->fn_type].flags & TYF_VARARG) passing |= reg_bit(RCX) | reg_bit(RDX) | reg_bit(R8) | reg_bit(R9);
-    Reg called = RAX;
-    if (!direct && callee.kind == AT_REG) {
+    if (call->variadic) passing |= reg_bit(RCX) | reg_bit(RDX) | reg_bit(R8) | reg_bit(R9);
+    call->called = RAX;
+    if (!call->direct && callee->kind == AT_REG) {
         // (A jump comes after the registers of the function's caller have been restored.)
-        if (!must_tail && !(passing & reg_bit(callee.reg))) called = callee.reg;
-        add_move(called, callee.reg);
+        if (!call->must_tail && !(passing & reg_bit(callee->reg))) call->called = callee->reg;
+        add_move(call->called, callee->reg);
     }
-    if (callee.kind == AT_ADDRESS && callee.mem.base != NO_REG) {
+    if (callee->kind == AT_ADDRESS && callee->mem.base != NO_REG) {
         // (Not in the way of an argument that is in rax: that would be a ring.)
-        for (u32 k = 0; k < move_count; k++) called = moves[k].from == RAX ? R10 : called;
+        for (u32 k = 0; k < move_count; k++) call->called = moves[k].from == RAX ? R10 : call->called;
         // (An argument that is there already does not mind.)
-        bool stays = !(passing & reg_bit(callee.mem.base));
-        for (u32 n = 0; n < parts.count && !(m->types[call->fn_type].flags & TYF_VARARG); n++) {
-            stays |= parts[n].reg == callee.mem.base && sources[n].kind == AT_REG && sources[n].reg == callee.mem.base && !extension(parts[n]);
+        bool stays = !(passing & reg_bit(callee->mem.base));
+        for (u32 n = 0; n < parts.count && !call->variadic; n++) {
+            stays |= parts[n].reg == callee->mem.base && sources[n].kind == AT_REG && sources[n].reg == callee->mem.base && !extension(c, *call, parts[n]);
         }
-        if (stays) called = callee.mem.base;
-        add_move(called, callee.mem.base);
-        callee.mem.base = called;
+        if (stays) call->called = callee->mem.base;
+        add_move(call->called, callee->mem.base);
+        callee->mem.base = call->called;
     }
     move_at_once(c, moves, move_count, uses_xscratch);
-    // Then what comes from memory or is made here, which needs no register but its own.
+}
+
+// Then what comes from memory or is made here, which needs no register but its own.
+void load_registers(FnCg* c, const CallCode& call) {
+    Asm* a = &c->a;
     c->flags_free = true;
-    for (u32 n = 0; n < parts.count; n++) {
-        const Part& p = parts[n];
+    for (u32 n = 0; n < call.parts.count; n++) {
+        const Part& p = call.parts[n];
+        const Source& source = call.sources[n];
         if (p.reg == NO_REG) continue;
         Reg to = p.reg;
         c->locked = c->taken = ~0u & ~reg_bit(to);
-        if (sources[n].kind == AT_ADDRESS) lea(a, to, sources[n].mem);
-        else if (sources[n].kind == AT_MEM && p.whole) x_load(a, type_info(c, p.type).size, to, sources[n].mem);
-        else if (sources[n].kind == AT_MEM && p.vector) load_part16(c, to, sources[n].mem, p.size);
-        else if (sources[n].kind == AT_MEM) load_scalar(c, to, sources[n].mem, p.type);
-        else if (sources[n].kind == AT_OPERAND) load_to(c, to, args[p.arg].value, p.type);
-        if (u32 extend = extension(p); extend && !is_extended(c, args[p.arg].value, p.type, extend, sources[n].kind == AT_REG)) {
+        if (source.kind == AT_ADDRESS) lea(a, to, source.mem);
+        else if (source.kind == AT_MEM && p.whole) x_load(a, type_info(c, p.type).size, to, source.mem);
+        else if (source.kind == AT_MEM && p.vector) load_part16(c, to, source.mem, p.size);
+        else if (source.kind == AT_MEM) load_scalar(c, to, source.mem, p.type);
+        else if (source.kind == AT_OPERAND) load_to(c, to, call.args[p.arg].value, p.type);
+        if (u32 extend = extension(c, call, p); extend && !is_extended(c, call.args[p.arg].value, p.type, extend, source.kind == AT_REG)) {
             extend_reg(c, to, to, type_info(c, p.type).bits, extend == PA_SIGNEXT, 4);
         }
     }
     c->flags_free = false;
-    if (!direct && callee.kind == AT_MEM) mov_rm(a, 8, RAX, callee.mem);
-    if (!direct && callee.kind == AT_OPERAND) load_to(c, RAX, call->callee, T_PTR);
-    if (m->types[call->fn_type].flags & TYF_VARARG) {
+    if (!call.direct && call.callee.kind == AT_MEM) mov_rm(a, 8, RAX, call.callee.mem);
+    if (!call.direct && call.callee.kind == AT_OPERAND) load_to(c, RAX, call.words->callee, T_PTR);
+    if (call.variadic) {
         // (The callee does not know which arguments are floating point, so it looks in the general ones.)
-        for (u32 n = 0; n < min_of(parts.count, 4u); n++) {
-            if (parts[n].fp) x_rr(a, X_MOVD_FROM_XMM | E_W, ARG_XMM[n], ARG_GPR[n]);
+        for (u32 n = 0; n < min_of(call.parts.count, 4u); n++) {
+            if (call.parts[n].fp) x_rr(a, X_MOVD_FROM_XMM | E_W, ARG_XMM[n], ARG_GPR[n]);
         }
     }
     c->locked = c->taken = 0;
+}
 
-    if (must_tail) {
-        for (u32 n = 0; n < parts.count; n++) {
-            if (sources[n].kind == AT_ADDRESS) cg_fail(c, "a musttail call that passes something by its address");
-        }
-        if ((inst.flags & CALL_FORWARDS_VARARGS) && c->forward_slot != NO_SLOT) {
-            for (u32 n = parts.count; n < 4; n++) {
-                mov_rm(a, 8, ARG_GPR[n], frame_mem(c, c->forward_slot + static_cast<i32>(8 * n)));
-                x_rm(a, X_MOVUPS, ARG_XMM[n], frame_mem(c, c->forward_slot + static_cast<i32>(32 + 16 * n)));
-            }
-        }
-        if (callee.kind == AT_ADDRESS) mov_rm(a, 8, RAX, callee.mem);
-        // (In the last block nothing is left that could make the frame larger.)
-        if (c->at + 1 == c->order_count && !c->parts.count) finish_frame(c);
-        emit_epilogue(c);
-        // (With a frame, Windows takes a jump through a register for the end of an epilogue only when it says 64 bits.)
-        if (!direct) x_rr(a, 0xFF | (c->saved || c->has_calls || c->frame_size ? E_W : 0), 4, RAX);
-        else if (m->symbols[callee_symbol].dll == DLL_IMPORT) jmp_m(a, mem_ref(ref_make(REF_IMPORT, callee_symbol), 0));
-        else jmp_ref(a, ref_make(REF_SYMBOL, callee_symbol));
-        return;
+// A call that is the function's end: a jump, without this function's frame.
+void jump_to_callee(FnCg* c, const Inst& inst, const CallCode& call) {
+    Asm* a = &c->a;
+    for (u32 n = 0; n < call.parts.count; n++) {
+        if (call.sources[n].kind == AT_ADDRESS) cg_fail(c, "a musttail call that passes something by its address");
     }
+    if ((inst.flags & CALL_FORWARDS_VARARGS) && c->forward_slot != NO_SLOT) {
+        for (u32 n = call.parts.count; n < 4; n++) {
+            mov_rm(a, 8, ARG_GPR[n], frame_mem(c, c->forward_slot + static_cast<i32>(8 * n)));
+            x_rm(a, X_MOVUPS, ARG_XMM[n], frame_mem(c, c->forward_slot + static_cast<i32>(32 + 16 * n)));
+        }
+    }
+    if (call.callee.kind == AT_ADDRESS) mov_rm(a, 8, RAX, call.callee.mem);
+    // (In the last block nothing is left that could make the frame larger.)
+    if (c->at + 1 == c->order_count && !c->parts.count) finish_frame(c);
+    emit_epilogue(c);
+    // (With a frame, Windows takes a jump through a register for the end of an epilogue only when it says 64 bits.)
+    if (!call.direct) x_rr(a, 0xFF | (c->saved || c->has_calls || c->frame_size ? E_W : 0), 4, RAX);
+    else if (c->m->symbols[call.callee_symbol].dll == DLL_IMPORT) jmp_m(a, mem_ref(ref_make(REF_IMPORT, call.callee_symbol), 0));
+    else jmp_ref(a, ref_make(REF_SYMBOL, call.callee_symbol));
+}
+
+void call_callee(FnCg* c, const Inst& inst, const CallCode& call) {
+    Asm* a = &c->a;
     // (A call that returned to where this one starts would be taken for this one.)
     if (c->eh && c->last_call == asm_at(a)) nops(a, 1);
     u32 start = asm_at(a);
-    if (callee.kind == AT_ADDRESS) call_m(a, callee.mem);
-    else if (!direct) call_r(a, called);
-    else if (m->symbols[callee_symbol].dll == DLL_IMPORT) call_m(a, mem_ref(ref_make(REF_IMPORT, callee_symbol), 0));
-    else call_ref(a, ref_make(REF_SYMBOL, callee_symbol));
+    if (call.callee.kind == AT_ADDRESS) call_m(a, call.callee.mem);
+    else if (!call.direct) call_r(a, call.called);
+    else if (c->m->symbols[call.callee_symbol].dll == DLL_IMPORT) call_m(a, mem_ref(ref_make(REF_IMPORT, call.callee_symbol), 0));
+    else call_ref(a, ref_make(REF_SYMBOL, call.callee_symbol));
     c->last_call = asm_at(a);
-    if (c->eh) note_call(c, inst, call, start);
+    if (c->eh) note_call(c, inst, call.words, start);
+}
 
-    // The result.
+void take_result(FnCg* c, u32 i, const Inst& inst, const CallCode& call) {
     const TyInfo ti = type_info(c, inst.type);
     if (ti.cls == C_GPR || ti.cls == C_XMM) {
         Reg r = ti.cls == C_GPR ? RAX : XMM0;
         c->taken = c->locked = reg_bit(r);
         def_from(c, i, r);
-    } else if (ti.cls == C_MEM && !hidden) {
+    } else if (ti.cls == C_MEM && !call.hidden) {
         Array<ReturnPart> returned = {};
         returned.init(c->scratch);
         u32 gprs = 0, xmms = 0;
         return_parts(c, inst.type, 0, &gprs, &xmms, &returned);
-        check_returned(c, call->cconv, returned);
+        check_returned(c, call.words->cconv, returned);
         Mem to = def_mem(c, i);
         for (const ReturnPart& p : returned) {
             Mem at = mem_plus(to, static_cast<i32>(p.offset));
@@ -668,10 +676,66 @@ void gen_call(FnCg* c, u32 i, const Inst& inst) {
             else store_scalar(c, at, p.reg, p.type);
         }
     }
-    if (inst.op == OP_INVOKE) {
-        gen_edge(c, call->normal);
-        jump_to_block(c, call->normal);
+}
+
+}  // namespace
+
+void gen_call(FnCg* c, u32 i, const Inst& inst) {
+    Module* m = c->m;
+    const CallWords* words = reinterpret_cast<const CallWords*>(c->extra + inst.a);
+    const CallArg* args = reinterpret_cast<const CallArg*>(c->extra + inst.a + CALL_WORDS);
+    if (inst.op == OP_INVOKE) gen_unwind_edge(c, words->unwind);
+    if (const Str* text = called_asm(c, words)) {
+        gen_inline_asm(c, i, inst, words, args, *text);
+        return;
     }
+    if (u32 which = called_intrinsic(c, words)) {
+        gen_intrinsic(c, i, inst, words, args, which);
+        return;
+    }
+    if (const char* why = convention_not_done(words->cconv)) {
+        cg_fail(c, "%s", why);
+        return;
+    }
+    CallCode call = {};
+    call.words = words;
+    call.args = args;
+    call.must_tail = inst.sub == TAIL_MUSTTAIL || inst.sub == TAIL_LAST;
+    call.variadic = m->types[words->fn_type].flags & TYF_VARARG;
+    call.hidden = returns_in_memory(c, inst.type);
+    if (call.hidden) check_returned_in_memory(c, words->cconv, inst.type);
+    call.parts.init(c->scratch);
+    if (call.hidden) {
+        Part p = {};
+        p.arg = IN_MEMORY;
+        call.parts.push(p);
+    }
+    for (u32 k = 0; k < words->arg_count; k++) {
+        if (args[k].attrs && (m->param_attrs[args[k].attrs].flags & (PA_INALLOCA | PA_PREALLOCATED | PA_NEST))) cg_fail(c, "an inalloca, preallocated or nest argument");
+        u32 first = call.parts.count;
+        add_parts(c, k, 0, args[k].type, true, &call.parts);
+        if (is_hva(c, words->cconv, args[k].type, args[k].attrs)) mark_hva(&call.parts, first);
+    }
+    place_parts(words->cconv, &call.parts);
+
+    find_sources(c, i, &call);
+    store_stack_arguments(c, inst, call);
+    find_register_arguments(c, &call);
+    find_callee(c, &call);
+    // Nothing is needed from the values any more but what is now in the places of call.sources and call.callee.
+    for (u32 k = 0; k < words->arg_count; k++) consume(c, args[k].value);
+    consume(c, words->callee);
+    spill_volatile(c);
+    c->locked = c->taken = 0;
+    move_registers(c, &call);
+    load_registers(c, call);
+    if (call.must_tail) {
+        jump_to_callee(c, inst, call);
+        return;
+    }
+    call_callee(c, inst, call);
+    take_result(c, i, inst, call);
+    gen_invoke_end(c, inst, words);
 }
 
 // ---- returns --------------------------------------------------------------------------------------

@@ -1,5 +1,5 @@
-// An object made by a constructor that none of the class's can take is an error; an aggregate, a
-// template pattern and a copy-initialization (conversion functions) are not reported.
+// An object made by a constructor that none of the class's can take is an error; an aggregate, what depends on a
+// template's parameter and a copy-initialization (conversion functions) are not reported.
 struct Agg { int a; int b; };
 struct One { One(int); };
 struct Two { Two(int, int); };
@@ -42,7 +42,7 @@ void wrong() {
 
 template <class T>
 void in_template() {
-    One o(1, 2);
+    One o(1, 2);            // error
     T t(1, 2, 3);
 }
 

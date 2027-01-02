@@ -83,15 +83,26 @@ bool parse_operator_id(Parser* p, NameInfo* out) {
             if (!expect(p, Tok::RSquare, "expected ']' in operator[]")) return false;
             out->name = kNameOperatorSubscript;
             return true;
-        case Tok::StringLiteral:
+        case Tok::StringLiteral: {
             // operator"" _x, or operator""_x where the suffix is part of the string token.
+            const Str written = pp_spelling(p->pp, &p->arena, cur(p));
+            bool suffixed = written.len != 0 && written.data[written.len - 1] != '"';
+            if (written.len < 2 || (written.data[0] != 'R' && (written.data[0] != '"' || written.data[1] != '"'))) {
+                if (p->tentative == 0) fail(p, "the string of a literal operator is \"\"");  // (and read on)
+            }
             bump(p);
             // (More empty strings join it, CWG 1473: operator"" "" _x.)
-            while (tk(p) == Tok::StringLiteral) bump(p);
+            while (tk(p) == Tok::StringLiteral) {
+                const Str more = pp_spelling(p->pp, &p->arena, cur(p));
+                suffixed = suffixed || (more.len != 0 && more.data[more.len - 1] != '"');
+                bump(p);
+            }
             // (The suffix may be a keyword's spelling: operator""if.)
             if (tk(p) == Tok::Identifier) bump(p);
+            else if (!suffixed && p->tentative == 0) fail(p, "expected the suffix's name after operator\"\"");  // (and read on)
             out->name = kNameLiteralOperator;
             return true;
+        }
         case Tok::Plus: case Tok::Minus: case Tok::Star: case Tok::Slash: case Tok::Percent: case Tok::Caret:
         case Tok::Amp: case Tok::Pipe: case Tok::Tilde: case Tok::Exclaim: case Tok::Equal: case Tok::Less:
         case Tok::Greater: case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual:
@@ -441,6 +452,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
         u32 decl = 0;
 
         if (at(p, Tok::Tilde)) {
+            if (template_keyword) return fail(p, "'template' is not written before the name of a destructor");
             // A destructor's name: ~T, ~T<args>, ~decltype(x).
             bump(p);
             out->name_tok = p->pos;
@@ -739,6 +751,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
 
         bool more = at(p, Tok::ColonColon);
         if (more && (mode & kNameDeclarator) && peek(p).kind == Tok::Star) more = false;
+        if (more && p->lang_c && p->tentative == 0) return fail(p, "'::' is not part of C");  // ("s::member" for "s->member")
         if (more) {
             // What the component names decides where the next one is looked up.
             bool dep = false;
@@ -894,14 +907,7 @@ int binary_precedence(Tok kind) {
     }
 }
 
-bool is_assignment_operator(Tok kind) {
-    switch (kind) {
-        case Tok::Equal: case Tok::PlusEqual: case Tok::MinusEqual: case Tok::StarEqual: case Tok::SlashEqual:
-        case Tok::PercentEqual: case Tok::LessLessEqual: case Tok::GreaterGreaterEqual: case Tok::AmpEqual:
-        case Tok::CaretEqual: case Tok::PipeEqual: return true;
-        default: return false;
-    }
-}
+bool is_assignment_operator(Tok kind) { return kind == Tok::Equal || compound_operator(kind) != Tok::Eof; }
 
 // Whether the expression `node` is an operator between operands, not in parentheses.
 static bool operator_unparenthesized(const Parser* p, u32 node) {
@@ -963,6 +969,18 @@ bool parse_type_in_parens(Parser* p, DeclCtx ctx) {
 }
 
 // After a type in an expression: T(args) or T{args}. `type` is the Type's node.
+// "x = T;", "return T;", "&T)" and ": m(T)" of a template's type parameter: nothing but a value can be written there.
+static bool template_type_as_value(const Parser* p, u32 first) {
+    const Tok before = p->toks.data[first - 1].kind;
+    const bool ends = at(p, Tok::Semi) || at(p, Tok::RParen) || at(p, Tok::Comma);
+    if (at(p, Tok::Semi) && (before == Tok::Equal || kw_of(p->toks.data[first - 1]) == Kw::return_)) return true;
+    const Tok further = p->toks.data[first - 2].kind;
+    if (before == Tok::Amp && ends && (further == Tok::LParen || further == Tok::Equal || further == Tok::Comma)) return true;
+    const Tok third = first > 3 ? p->toks.data[first - 3].kind : Tok::Semi;
+    return before == Tok::LParen && at(p, Tok::RParen) && further == Tok::Identifier && (third == Tok::Colon || third == Tok::Comma) &&
+           (p->toks.data[p->pos + 1].kind == Tok::LBrace || p->toks.data[p->pos + 1].kind == Tok::Comma);
+}
+
 bool parse_functional_cast_tail(Parser* p, u32 type) {
     if (at(p, Tok::LParen)) {
         u32 made = node_wrap(p, NodeKind::Construct, p->pos, type);
@@ -981,7 +999,26 @@ bool parse_functional_cast_tail(Parser* p, u32 type) {
         p->node = made;
         return ok;
     }
-    // A type where a value should be. Something that only types can explain; let it pass.
+    // A type where a value should be. Something that only types can explain; let it pass. (Not "return int;" or
+    // "x = float;", which nothing can.)
+    const u32 first = type != 0 ? p->nodes.data[type].tok : 0;
+    if (p->tentative == 0 && first > 1 && first < p->pos && is_builtin_type_keyword(kw_of(p->toks.data[p->pos - 1]))) {
+        const Tok before = p->toks.data[first - 1].kind;
+        // ("x = int;", "auto a = int int[3];")
+        bool no_value = (at(p, Tok::Semi) || at(p, Tok::LSquare)) && (before == Tok::Equal || kw_of(p->toks.data[first - 1]) == Kw::return_);
+        // ("f<int, &int>(0)", "__alignof(&int)": nothing is done to a type by an operator before it.)
+        // ("if (void)")
+        if (before == Tok::LParen && at(p, Tok::RParen)) {
+            const Kw head = kw_of(p->toks.data[first - 2]);
+            no_value = no_value || head == Kw::if_ || head == Kw::while_ || head == Kw::switch_;
+        }
+        if (before == Tok::Amp || before == Tok::Star || before == Tok::Exclaim || before == Tok::Minus) {
+            const Tok further = p->toks.data[first - 2].kind;
+            no_value = (further == Tok::LParen || further == Tok::Comma || further == Tok::Equal || further == Tok::Less) &&
+                       (at(p, Tok::RParen) || at(p, Tok::Comma) || at(p, Tok::Semi) || at(p, Tok::Greater));
+        }
+        if (no_value) fail(p, "a type cannot be used as an expression");  // (and read on)
+    }
     p->node = type;
     return true;
 }
@@ -1057,6 +1094,13 @@ bool parse_new(Parser* p) {
     }
     if (ok && left_out && p->tentative == 0 && !at(p, Tok::LParen) && !at(p, Tok::LBrace))
         fail(p, "an array made by 'new' needs a size or an initializer");  // (and read on)
+    // ("new (int[])".)
+    if (ok && typed && p->tentative == 0 && !at(p, Tok::LParen) && !at(p, Tok::LBrace) && p->pos >= 3 && p->toks.data[p->pos - 1].kind == Tok::RParen && p->toks.data[p->pos - 2].kind == Tok::RSquare && p->toks.data[p->pos - 3].kind == Tok::LSquare)
+        fail(p, "an array made by 'new' needs a size or an initializer");  // (and read on)
+    // ("new int[][]{ ... }": only the first bound may be left to the initializer.)
+    if (ok && !typed && p->tentative == 0 && p->pos >= 3 && p->toks.data[p->pos - 1].kind == Tok::RSquare && p->toks.data[p->pos - 2].kind == Tok::LSquare && p->toks.data[p->pos - 3].kind == Tok::RSquare) {
+        fail(p, "only the first bound of an array made by 'new' may be left out");  // (and read on)
+    }
     if (ok) {
         if (at(p, Tok::LParen)) {
             u32 init = node_new(p, NodeKind::ParenInit, p->pos);
@@ -1126,6 +1170,55 @@ static bool too_large_for_64_bits(Str text, u64 end) {
         value = value * radix + digit;
     }
     return false;
+}
+
+// 1 where a decimal floating literal is too large for its type, 2 where it is too small to be anything but zero, else 0.
+static u32 floating_out_of_range(Str text) {
+    if (text.len > 1 && text.data[0] == '0' && (text.data[1] | 0x20) == 'x') return 0;
+    u64 lead = 0;    // its first 19 digits that matter
+    u32 held = 0;
+    i32 power = 0;   // of ten, of the first of them
+    i32 before = 0;  // digits before the point, from the first that matters
+    i32 zeros = 0;   // between the point and the first that matters
+    bool point = false, floating = false;
+    u64 i = 0;
+    for (; i < text.len && ((text.data[i] >= '0' && text.data[i] <= '9') || text.data[i] == '.' || text.data[i] == '\''); ++i) {
+        const char c = text.data[i];
+        if (c == '\'') continue;
+        if (c == '.') {
+            point = floating = true;
+            continue;
+        }
+        if (held == 0 && c == '0') {
+            zeros += point ? 1 : 0;
+            continue;
+        }
+        before += point ? 0 : 1;
+        if (held < 19) {
+            lead = lead * 10 + static_cast<u64>(c - '0');
+            ++held;
+        }
+    }
+    if (i < text.len && (text.data[i] | 0x20) == 'e') {
+        floating = true;
+        ++i;
+        const bool down = i < text.len && text.data[i] == '-';
+        i += i < text.len && (text.data[i] == '-' || text.data[i] == '+') ? 1u : 0u;
+        for (; i < text.len && ((text.data[i] >= '0' && text.data[i] <= '9') || text.data[i] == '\''); ++i) {
+            if (text.data[i] != '\'' && power < 100000) power = power * 10 + (text.data[i] - '0');
+        }
+        if (down) power = -power;
+    }
+    if (!floating || held == 0) return 0;
+    const bool single = i < text.len && (text.data[i] | 0x20) == 'f' && i + 1 == text.len;
+    if (i < text.len && !single && !((text.data[i] | 0x20) == 'l' && i + 1 == text.len) && text.data[i] != '_') return 0;  // (f16 and its like have their own)
+    for (; held < 19; ++held) lead *= 10;
+    power += before != 0 ? before - 1 : -zeros - 1;
+    // (The first value that rounds to infinity, and half the least one above zero.)
+    const i32 most = single ? 38 : 308, least = single ? -46 : -324;
+    const u64 above = single ? 3402823567797336616ull : 1797693134862315808ull, below = single ? 7006492321624085355ull : 2470328229206232721ull;
+    if (power > most || (power == most && lead >= above)) return 1;
+    return power < least || (power == least && lead <= below) ? 2u : 0u;
 }
 
 // What is wrong with a number as it is spelled, "08" or "1abc"; null if nothing is. A suffix is one of C++'s, of its
@@ -1317,7 +1410,7 @@ static const char* literal_error(Str text, Tok kind, bool cpp, u32* odd) {
     if (wrong != nullptr || !character) return wrong;
     // (Four characters are a code such as 'RIFF', which clang warns of only when asked.)
     if (kind == Tok::CharConstant && units > 1 && units != 4) *odd |= kOddMultiCharacter;
-    if (cpp && units > 1 && (kind != Tok::CharConstant)) return "a character literal with a prefix holds one character";
+    if (units > 1 && kind != Tok::CharConstant) return "a character literal with a prefix holds one character";
     if (wide && units == 1 && bits == 8 && cpp) return "the character does not fit in a narrow character literal";
     if (astral && units == 1 && bits == 16 && cpp) return "the character takes two units and does not fit in one character literal";
     return nullptr;
@@ -1372,8 +1465,11 @@ bool parse_primary(Parser* p) {
         case Tok::Number:
             p->node = node_new(p, NodeKind::Number, p->pos);
             if (p->tentative == 0) {
-                const char* wrong = wrong_number(pp_spelling(p->pp, &p->arena, t));
+                const Str spelled = pp_spelling(p->pp, &p->arena, t);
+                const char* wrong = wrong_number(spelled);
                 if (wrong != nullptr) fail(p, wrong);  // (and read on)
+                const u32 out = floating_out_of_range(spelled);
+                if (out != 0 && p->ranged_literal_count < 64) p->ranged_literals[p->ranged_literal_count++] = p->pos * 2 + (out - 1);
             }
             bump(p);
             return true;
@@ -1510,6 +1606,13 @@ bool parse_primary(Parser* p) {
                                      (n.name_tok == first ? in_class_scope(p) && may_name_unseen_member(p, n) : of_member_type) &&
                                      before != Tok::AmpAmp && before != Tok::PipePipe &&
                                      kw_of(p->toks.data[first != 0 ? first - 1 : 0]) != Kw::requires_;
+            // ("return T;" or "x = T;" with T a typedef: C makes no value of a type by naming it. Said only there: builtins are given types.)
+            if (p->lang_c && p->tentative == 0 && at(p, Tok::Semi) && (before == Tok::Equal || kw_of(p->toks.data[first != 0 ? first - 1 : 0]) == Kw::return_) &&
+                (n.kind == NameKind::Type || (n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef))) fail(p, "a type name cannot be used as an expression");  // (and read on)
+            if (n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::TemplateTypeParam && p->tentative == 0 && first > 2 && template_type_as_value(p, first)) fail(p, "a type cannot be used as an expression");  // (and read on)
+            // ("TString.ts" and "&Instr)" in C: a typedef's name is no value. The compiler's own are given types.)
+            if (p->lang_c && p->tentative == 0 && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef && !(p->decls.data[n.decl].flags & kDeclHidden) &&
+                (at(p, Tok::Period) || (at(p, Tok::RParen) && first > 0 && p->toks.data[first - 1].kind == Tok::Amp))) fail(p, "a type name cannot be used as an expression");  // (and read on)
             if (n.kind == NameKind::Type || unseen_type || (at(p, Tok::LParen) && type_of_base(p, n)) ||
                 (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
                 return parse_functional_cast_tail(p, node_type(p, first));
@@ -2016,6 +2119,15 @@ static bool parse_postfix_after(Parser* p, u32 left) {
             }
             case Tok::Period:
             case Tok::Arrow: {
+                // ("T.value", "S.f()" with S a class, "V<T>.x": a type is no object.)
+                if (!p->lang_c && p->tentative == 0 && left != 0 && (p->nodes.data[left].kind == NodeKind::Name || p->nodes.data[left].kind == NodeKind::Type)) {
+                    const Node& n = p->nodes.data[left];
+                    const u32 named = n.kind == NodeKind::Name ? n.ref : n.tok < p->tok_ref.count ? p->tok_ref.data[n.tok] : 0;
+                    const DeclKind kind = named != 0 ? p->decls.data[named].kind : DeclKind::None;
+                    // (Outside templates the checks of types say it.)
+                    if (p->template_depth != 0 && (kind == DeclKind::TemplateTypeParam || kind == DeclKind::Class || kind == DeclKind::ClassTemplate))
+                        fail(p, "a type cannot be used as an expression");  // (and read on)
+                }
                 u32 made = node_wrap(p, NodeKind::Member, p->pos, left);
                 if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
                 bump(p);
@@ -2066,11 +2178,39 @@ static bool parse_postfix_after(Parser* p, u32 left) {
 }
 
 // An operator or keyword in front of a cast-expression.
+// "&5", "*true", and "&N" or "*N" of a template's parameter declared with a keyword's type, "int N": such a value is at no
+// place and points at nothing, in a template that is never made too.
+static void report_operand_without_place(Parser* p, u32 made, u32 operand) {
+    const Tok op = static_cast<Tok>(p->nodes.data[made].op);
+    if (p->lang_c || p->nodes.data[made].kind != NodeKind::Unary || (op != Tok::Amp && op != Tok::Star)) return;
+    const Node& n = p->nodes.data[operand];
+    bool none = false;
+    if (n.kind == NodeKind::Bool) {
+        none = true;
+    } else if (n.kind == NodeKind::Number && n.tok < p->toks.count) {
+        const Str written = pp_spelling(p->pp, &p->arena, p->toks.data[n.tok]);
+        none = written.len != 0;
+        for (u32 i = 0; i < written.len && none; ++i) none = (written.data[i] >= '0' && written.data[i] <= '9') || written.data[i] == '.';
+    } else if (n.kind == NodeKind::Name && n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::TemplateValueParam) {
+        const u32 named = p->decls.data[n.ref].tok;
+        if (named > 0 && named < p->toks.count) {
+            const Kw type = kw_of(p->toks.data[named - 1]);
+            none = type == Kw::int_ || type == Kw::bool_ || type == Kw::unsigned_ || type == Kw::long_ || type == Kw::char_ || type == Kw::short_;
+        }
+    }
+    if (!none) return;
+    const u32 saved = p->pos;
+    p->pos = p->nodes.data[made].tok;
+    fail(p, op == Tok::Amp ? "cannot take the address of a value that is at no place" : "indirection requires a pointer operand");
+    p->pos = saved;
+}
+
 bool parse_prefixed(Parser* p, NodeKind kind) {
     u32 made = node_new(p, kind, p->pos);
     if (made != 0) p->nodes.data[made].op = static_cast<u16>(tk(p));
     bump(p);
     bool ok = parse_cast_expression(p);
+    if (ok && p->tentative == 0 && made != 0 && p->node != 0) report_operand_without_place(p, made, p->node);
     node_add(p, made, p->node);
     p->node = made;
     return ok;
@@ -2099,6 +2239,18 @@ bool parse_size_operand(Parser* p, u32 made) {
         ok = parse_type_id(p, DeclCtx::TypeId);
         p->node = ok ? node_type(p, first) : 0;
     } else {
+        // ("sizeof(C, C)": a type in the parentheses is all that may stand there.)
+        if (p->tentative == 0 && at(p, Tok::LParen) && p->pos + 2 < p->toks.count && p->toks.data[p->pos + 2].kind == Tok::Comma) {
+            const PpToken& first = p->toks.data[p->pos + 1];
+            const u32 found = first.kind == Tok::Identifier ? lookup_unqualified(p, first.ident) : 0;
+            const DeclKind kind = found != 0 ? p->decls.data[found].kind : DeclKind::Var;
+            if (is_builtin_type_keyword(kw_of(first)) || (found != 0 && (kind == DeclKind::Class || kind == DeclKind::Typedef || kind == DeclKind::TemplateTypeParam))) {
+                bump(p);
+                bump(p);
+                fail(p, "expected ')'");
+                p->pos -= 2;
+            }
+        }
         ok = parse_cast_expression(p);
     }
     node_add(p, made, p->node);
@@ -2264,6 +2416,10 @@ bool parse_lambda(Parser* p) {
                 const NameKind kind = found != 0 ? classify(p, found) : NameKind::Unknown;
                 const DeclKind of = found != 0 ? p->decls.data[found].kind : DeclKind::Var;
                 if (p->tentative == 0 && (kind == NameKind::Type || kind == NameKind::ClassTemplate || kind == NameKind::Namespace || of == DeclKind::Field || of == DeclKind::Enumerator)) fail(p, "a lambda captures a variable");  // (and read on)
+                // (A variable to capture is a local one, all of which are declared by now: a name that nothing
+                // visible declares is wrong, whatever else in the file has that name. Not "__func__" and its like.)
+                const Str text = found == 0 && p->tentative == 0 ? strtab_get(&p->pp->session->idents, StrId{name}) : Str{};
+                if (text.len != 0 && !(text.len > 1 && text.data[0] == '_' && text.data[1] == '_')) p->lost_captures.push(name_tok);
             }
             if (at(p, Tok::Equal) || at(p, Tok::LBrace) || at(p, Tok::LParen)) {
                 // An init-capture declares a variable, which its own initializer does not see:
@@ -2279,6 +2435,8 @@ bool parse_lambda(Parser* p) {
                 if (p->tentative == 0 && (at(p, Tok::LParen) || at(p, Tok::LBrace)) && peek(p).kind == (at(p, Tok::LParen) ? Tok::RParen : Tok::RBrace)) {
                     fail(p, "a lambda's init-capture needs a value");  // (and read on)
                 }
+                // ("[x({1, 2})]": nor does a list in parentheses.)
+                if (p->tentative == 0 && at(p, Tok::LParen) && peek(p).kind == Tok::LBrace) fail(p, "a lambda's init-capture needs a value");
                 if (eat(p, Tok::Equal)) {
                     ok = parse_initializer_clause(p);
                 } else if (at(p, Tok::LBrace)) {
@@ -2369,7 +2527,12 @@ bool parse_lambda(Parser* p) {
     const bool parenthesized = passed_over || d.proto_scope != 0 || (made != 0 && p->nodes.data[made].ref != 0);
     u32 written = 0;  // bit 0 "mutable", 1 "constexpr" or "consteval", 2 "static"
     while (ok) {
-        if (skip_attributes(p)) continue;
+        // ("[]() [[x]] mutable {}": an attribute of the lambda's type comes after its specifiers.)
+        const bool bracketed = at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare;
+        if (skip_attributes(p)) {
+            if (bracketed && p->tentative == 0 && (at_kw(p, Kw::mutable_) || at_kw(p, Kw::constexpr_) || at_kw(p, Kw::consteval_) || at_kw(p, Kw::static_) || at_kw(p, Kw::noexcept_))) fail(p, "a lambda's attributes are written after its specifiers");
+            continue;
+        }
         if (at_kw(p, Kw::mutable_) || at_kw(p, Kw::constexpr_) || at_kw(p, Kw::consteval_) || at_kw(p, Kw::static_)) {
             const u32 bit = at_kw(p, Kw::mutable_) ? 1u : at_kw(p, Kw::static_) ? 4u : 2u;
             if (written & bit) ok = fail(p, "a lambda has this specifier already");
@@ -2684,6 +2847,7 @@ bool parse_assignment_expression(Parser* p) {
         u32 left = p->node;
         u32 op_tok = p->pos;
         bump(p);
+        no_braces_in_c(p);
         bool ok = parse_initializer_clause(p);
         // (A right side that did not parse, "k = ...", left no node of its own: the left again
         // would be the same node twice in one list.)
@@ -2710,6 +2874,11 @@ bool parse_expression(Parser* p) {
         if (!parse_assignment_expression(p)) return false;
         left = node_binary(p, NodeKind::Comma, op_tok, left, p->node);
     }
+}
+
+void no_braces_in_c(Parser* p) {
+    // ("x = {};", "f({})" and "return {};": C writes braces only where a declaration is initialized.)
+    if (p->lang_c && p->tentative == 0 && at(p, Tok::LBrace)) fail(p, "expected expression");  // (and read on)
 }
 
 bool parse_initializer_clause(Parser* p) {
@@ -2876,6 +3045,7 @@ bool parse_expression_list(Parser* p, Tok closer) {
     u32 last = 0;
     for (;;) {
         const u32 first_node = p->nodes.count;
+        if (closer == Tok::RParen) no_braces_in_c(p);
         if (!parse_initializer_clause(p)) return false;
         u32 element = p->node;
         if (at(p, Tok::Ellipsis)) {

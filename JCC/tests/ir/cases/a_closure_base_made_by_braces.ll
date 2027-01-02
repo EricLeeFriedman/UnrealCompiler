@@ -40,7 +40,7 @@ L0:
   ret i32 %t6
 }
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?1??held@@YAHH@Z@@?$fwd@V<lambda_1>@?1??held@@YAHH@Z@@@QEAA@$$QEAV<lambda_1>@?1??held@@YAHH@Z@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??$?0V<lambda_1>@?1??held@@YAHH@Z@@?$fwd@V<lambda_1>@?1??held@@YAHH@Z@@@QEAA@$$QEAV<lambda_1>@?1??held@@YAHH@Z@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v36 = alloca ptr, align 8
@@ -53,8 +53,6 @@ L0:
   %t3 = load ptr, ptr %this.addr, align 8
   ret ptr %t3
 }
-
-$"??$?0V<lambda_1>@?1??held@@YAHH@Z@@?$fwd@V<lambda_1>@?1??held@@YAHH@Z@@@QEAA@$$QEAV<lambda_1>@?1??held@@YAHH@Z@@Z" = comdat any
 
 define internal i32 @"lambda.2"(ptr %closure, i32 %a0) {
 L0:
@@ -70,7 +68,7 @@ L0:
   ret i32 %t3
 }
 
-define linkonce_odr dso_local i32 @"?go@?$fwd@V<lambda_1>@?1??held@@YAHH@Z@@@QEAAHH@Z"(ptr %this, i32 %a0) comdat {
+define internal i32 @"?go@?$fwd@V<lambda_1>@?1??held@@YAHH@Z@@@QEAAHH@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v19 = alloca i32, align 4
@@ -82,9 +80,7 @@ L0:
   ret i32 %t2
 }
 
-$"?go@?$fwd@V<lambda_1>@?1??held@@YAHH@Z@@@QEAAHH@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?1??none@@YAHXZ@@?$fwd@V<lambda_1>@?1??none@@YAHXZ@@@QEAA@$$QEAV<lambda_1>@?1??none@@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??$?0V<lambda_1>@?1??none@@YAHXZ@@?$fwd@V<lambda_1>@?1??none@@YAHXZ@@@QEAA@$$QEAV<lambda_1>@?1??none@@YAHXZ@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v36 = alloca ptr, align 8
@@ -97,8 +93,6 @@ L0:
   ret ptr %t3
 }
 
-$"??$?0V<lambda_1>@?1??none@@YAHXZ@@?$fwd@V<lambda_1>@?1??none@@YAHXZ@@@QEAA@$$QEAV<lambda_1>@?1??none@@YAHXZ@@Z" = comdat any
-
 define internal i32 @"lambda.3"(ptr %closure, i32 %a0) {
 L0:
   %v33 = alloca i32, align 4
@@ -108,7 +102,7 @@ L0:
   ret i32 %t1
 }
 
-define linkonce_odr dso_local i32 @"?go@?$fwd@V<lambda_1>@?1??none@@YAHXZ@@@QEAAHH@Z"(ptr %this, i32 %a0) comdat {
+define internal i32 @"?go@?$fwd@V<lambda_1>@?1??none@@YAHXZ@@@QEAAHH@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v19 = alloca i32, align 4
@@ -119,8 +113,6 @@ L0:
   %t2 = call i32 @"lambda.3"(ptr %t0, i32 %t1)
   ret i32 %t2
 }
-
-$"?go@?$fwd@V<lambda_1>@?1??none@@YAHXZ@@@QEAAHH@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

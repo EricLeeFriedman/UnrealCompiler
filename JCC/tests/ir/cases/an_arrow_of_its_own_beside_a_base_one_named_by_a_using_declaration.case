@@ -1,0 +1,17 @@
+// "p->m" where the class has an operator-> of its own and names its base's with a using-declaration.
+struct KV { int first; int second; };
+template<class It> struct IteratorBase {
+    KV d{1, 2};
+    const KV* operator->() const { return &d; }
+};
+struct Iterator : IteratorBase<Iterator> {
+    using Base = IteratorBase<Iterator>;
+    using Base::operator->;
+    KV* operator->() { d.second += 10; return &d; }
+};
+
+int run() {
+    Iterator it{};
+    const Iterator c{};
+    return it->second * 100 + c->second;
+}

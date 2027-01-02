@@ -68,7 +68,7 @@ L0:
   ret i32 %t6
 }
 
-define linkonce_odr dso_local void @"??$MakeShareable@UFEvent@@V<lambda_1>@?1??run@@YAHXZ@@@YA?AU?$Proxy@UFEvent@@V<lambda_1>@?1??run@@YAHXZ@@@PEAUFEvent@@$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0, ptr %a1) comdat {
+define internal void @"??$MakeShareable@UFEvent@@V<lambda_1>@?1??run@@YAHXZ@@@YA?AU?$Proxy@UFEvent@@V<lambda_1>@?1??run@@YAHXZ@@@PEAUFEvent@@$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0, ptr %a1) {
 L0:
   %v26 = alloca ptr, align 8
   %v27 = alloca ptr, align 8
@@ -80,9 +80,7 @@ L0:
   ret void
 }
 
-$"??$MakeShareable@UFEvent@@V<lambda_1>@?1??run@@YAHXZ@@@YA?AU?$Proxy@UFEvent@@V<lambda_1>@?1??run@@YAHXZ@@@PEAUFEvent@@$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$?4V<lambda_1>@?1??run@@YAHXZ@@Ptr@@QEAAAEAU0@$$QEAU?$Proxy@UFEvent@@V<lambda_1>@?1??run@@YAHXZ@@@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??$?4V<lambda_1>@?1??run@@YAHXZ@@Ptr@@QEAAAEAU0@$$QEAU?$Proxy@UFEvent@@V<lambda_1>@?1??run@@YAHXZ@@@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v34 = alloca ptr, align 8
@@ -101,9 +99,7 @@ L0:
   ret ptr %t7
 }
 
-$"??$?4V<lambda_1>@?1??run@@YAHXZ@@Ptr@@QEAAAEAU0@$$QEAU?$Proxy@UFEvent@@V<lambda_1>@?1??run@@YAHXZ@@@@Z" = comdat any
-
-define linkonce_odr dso_local void @"??$MakeShareable@UFEvent@@V<lambda_2>@?1??run@@YAHXZ@@@YA?AU?$Proxy@UFEvent@@V<lambda_2>@?1??run@@YAHXZ@@@PEAUFEvent@@$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0, ptr %a1) comdat {
+define internal void @"??$MakeShareable@UFEvent@@V<lambda_2>@?1??run@@YAHXZ@@@YA?AU?$Proxy@UFEvent@@V<lambda_2>@?1??run@@YAHXZ@@@PEAUFEvent@@$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0, ptr %a1) {
 L0:
   %v26 = alloca ptr, align 8
   %v27 = alloca ptr, align 8
@@ -115,9 +111,7 @@ L0:
   ret void
 }
 
-$"??$MakeShareable@UFEvent@@V<lambda_2>@?1??run@@YAHXZ@@@YA?AU?$Proxy@UFEvent@@V<lambda_2>@?1??run@@YAHXZ@@@PEAUFEvent@@$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$?4V<lambda_2>@?1??run@@YAHXZ@@Ptr@@QEAAAEAU0@$$QEAU?$Proxy@UFEvent@@V<lambda_2>@?1??run@@YAHXZ@@@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??$?4V<lambda_2>@?1??run@@YAHXZ@@Ptr@@QEAAAEAU0@$$QEAU?$Proxy@UFEvent@@V<lambda_2>@?1??run@@YAHXZ@@@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v34 = alloca ptr, align 8
@@ -136,9 +130,7 @@ L0:
   ret ptr %t7
 }
 
-$"??$?4V<lambda_2>@?1??run@@YAHXZ@@Ptr@@QEAAAEAU0@$$QEAU?$Proxy@UFEvent@@V<lambda_2>@?1??run@@YAHXZ@@@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$Proxy@UFEvent@@V<lambda_1>@?1??run@@YAHXZ@@@QEAA@PEAUFEvent@@$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %this, ptr %a0, ptr %a1) comdat {
+define internal ptr @"??0?$Proxy@UFEvent@@V<lambda_1>@?1??run@@YAHXZ@@@QEAA@PEAUFEvent@@$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %this, ptr %a0, ptr %a1) {
 L0:
   %this.addr = alloca ptr, align 8
   %v21 = alloca ptr, align 8
@@ -157,9 +149,7 @@ L0:
   ret ptr %t5
 }
 
-$"??0?$Proxy@UFEvent@@V<lambda_1>@?1??run@@YAHXZ@@@QEAA@PEAUFEvent@@$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$Proxy@UFEvent@@V<lambda_2>@?1??run@@YAHXZ@@@QEAA@PEAUFEvent@@$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %this, ptr %a0, ptr %a1) comdat {
+define internal ptr @"??0?$Proxy@UFEvent@@V<lambda_2>@?1??run@@YAHXZ@@@QEAA@PEAUFEvent@@$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %this, ptr %a0, ptr %a1) {
 L0:
   %this.addr = alloca ptr, align 8
   %v21 = alloca ptr, align 8
@@ -177,8 +167,6 @@ L0:
   %t5 = load ptr, ptr %this.addr, align 8
   ret ptr %t5
 }
-
-$"??0?$Proxy@UFEvent@@V<lambda_2>@?1??run@@YAHXZ@@@QEAA@PEAUFEvent@@$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

@@ -1,0 +1,9 @@
+int run(void) {
+  int n = 5;
+  int v[n] = {};
+  int x = (int){};
+  int *p = (int *){};
+  double d = (double){};
+  v[1] = 7;
+  return v[0] + v[1] * 10 + v[4] + x + (p == 0) * 100 + (int)d;
+}

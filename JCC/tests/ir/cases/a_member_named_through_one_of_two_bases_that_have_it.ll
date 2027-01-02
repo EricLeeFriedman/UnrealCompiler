@@ -62,33 +62,31 @@ L0:
   store i32 4, ptr %t4, align 4
   %t5 = load ptr, ptr %v51, align 8
   %t6 = getelementptr inbounds i8, ptr %t5, i64 12
-  %t7 = trunc i32 5 to i8
-  %t8 = load i8, ptr %t6, align 1
-  %t9 = and i8 %t8, -241
-  %t10 = and i8 %t7, 15
-  %t11 = shl i8 %t10, 4
-  %t12 = or i8 %t9, %t11
-  store i8 %t12, ptr %t6, align 1
-  %t13 = load ptr, ptr %v51, align 8
-  %t14 = getelementptr inbounds i8, ptr %t13, i64 24
-  %t15 = getelementptr inbounds i8, ptr %t14, i64 12
-  %t16 = trunc i32 6 to i8
-  %t17 = load i8, ptr %t15, align 1
-  %t18 = and i8 %t17, -241
-  %t19 = and i8 %t16, 15
-  %t20 = shl i8 %t19, 4
-  %t21 = or i8 %t18, %t20
-  store i8 %t21, ptr %t15, align 1
+  %t7 = load i32, ptr %t6, align 1
+  %t8 = and i32 %t7, -241
+  %t9 = and i32 5, 15
+  %t10 = shl i32 %t9, 4
+  %t11 = or i32 %t8, %t10
+  store i32 %t11, ptr %t6, align 1
+  %t12 = load ptr, ptr %v51, align 8
+  %t13 = getelementptr inbounds i8, ptr %t12, i64 24
+  %t14 = getelementptr inbounds i8, ptr %t13, i64 12
+  %t15 = load i32, ptr %t14, align 1
+  %t16 = and i32 %t15, -241
+  %t17 = and i32 6, 15
+  %t18 = shl i32 %t17, 4
+  %t19 = or i32 %t16, %t18
+  store i32 %t19, ptr %t14, align 1
+  %t20 = load ptr, ptr %v51, align 8
+  %t21 = getelementptr inbounds i8, ptr %t20, i64 16
+  store i32 7, ptr %t21, align 4
   %t22 = load ptr, ptr %v51, align 8
-  %t23 = getelementptr inbounds i8, ptr %t22, i64 16
-  store i32 7, ptr %t23, align 4
-  %t24 = load ptr, ptr %v51, align 8
-  %t25 = getelementptr inbounds i8, ptr %t24, i64 24
-  %t26 = getelementptr inbounds i8, ptr %t25, i64 16
-  store i32 8, ptr %t26, align 4
-  %t27 = load ptr, ptr %v51, align 8
-  %t28 = getelementptr inbounds i8, ptr %t27, i64 48
-  store i32 9, ptr %t28, align 4
+  %t23 = getelementptr inbounds i8, ptr %t22, i64 24
+  %t24 = getelementptr inbounds i8, ptr %t23, i64 16
+  store i32 8, ptr %t24, align 4
+  %t25 = load ptr, ptr %v51, align 8
+  %t26 = getelementptr inbounds i8, ptr %t25, i64 48
+  store i32 9, ptr %t26, align 4
   ret void
 }
 

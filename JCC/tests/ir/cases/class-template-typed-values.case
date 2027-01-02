@@ -1,0 +1,30 @@
+struct M { int x, y; int f() const { return y; } };
+int v0 = 10, arr[3] = {1, 2, 3};
+M obj = {30, 31};
+int fn1(int n) { return n + 200; }
+struct Pt { int x, y; };
+struct B { int n; };
+struct D : B { int s; };
+template<class T> struct Wr { T v; constexpr Wr(T x) : v(x) {} };
+template<Wr V> int number() { return (int)sizeof(V) + (int)V.v; }
+template<Wr V> int call() { return V.v(1); }
+template<Wr V> int member() { return obj.*V.v; }
+template<Wr V> int method() { return (obj.*V.v)(); }
+template<Wr V> int pointer() { return *V.v; }
+template<Wr V = &v0> int by_default() { return *V.v; }
+template<Wr V = 7> int seven() { return V.v; }
+template<decltype(auto) V = &v0> int auto_default() { return *V; }
+template<Pt V = {}> int point() { return V.x + V.y + 1; }
+template<decltype(nullptr) V = {}> int null() { return 1; }
+template<class T, T V = {}> int zero() { return (int)sizeof(V) + V; }
+template<int V> int whole() { return V; }
+template<Wr... Vs> int pack() { int sum = 0; ((sum = sum * 3 + (int)sizeof(Vs)), ...); return sum; }
+template<int... Vs> int numbers() { int sum = 1; ((sum = sum * 5 + Vs), ...); return sum; }
+template<D V> int derived() { return V.n * 10 + V.s; }
+int run() {
+    int r = number<2>() + number<'c'>() + call<fn1>() + call<&fn1>() + member<&M::y>() + method<&M::f>();
+    r = r * 7 + pointer<&v0>() + pointer<arr>() + pointer<&arr[1]>() + pointer<&obj.x>();
+    r = r * 7 + by_default<>() + seven<>() + auto_default<>() + point<>() + null<>() + zero<int>();
+    r = r * 7 + whole<{}>() + whole<{3}>() + pack<&v0, Wr{2}, 'x'>() + pack<2, &v0>() + numbers<{}, 2, {3}>() + derived<{{3}, 4}>();
+    return r;
+}

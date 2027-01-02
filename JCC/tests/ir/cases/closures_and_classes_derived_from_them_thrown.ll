@@ -781,7 +781,7 @@ L0:
   ret i32 %t60
 }
 
-define linkonce_odr dso_local ptr @"??0?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@QEAA@V<lambda_1>@?1??run@1@YAHXZ@@Z"(ptr %this, i32 %a0) comdat {
+define internal ptr @"??0?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@QEAA@V<lambda_1>@?1??run@1@YAHXZ@@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v16 = alloca [4 x i8], align 4
@@ -794,9 +794,7 @@ L0:
   ret ptr %t2
 }
 
-$"??0?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@QEAA@V<lambda_1>@?1??run@1@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$f@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@YAHV<lambda_1>@?1??run@0@YAHXZ@@Z"(i32 %a0) comdat personality ptr @__CxxFrameHandler3 {
+define internal i32 @"??$f@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@YAHV<lambda_1>@?1??run@0@YAHXZ@@Z"(i32 %a0) personality ptr @__CxxFrameHandler3 {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [8 x i8], align 4
@@ -884,9 +882,7 @@ L11:
   ret i32 %t19
 }
 
-$"??$f@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@YAHV<lambda_1>@?1??run@0@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$f@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@YAHV<lambda_2>@?1??run@0@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
+define internal i32 @"??$f@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@YAHV<lambda_2>@?1??run@0@YAHXZ@@Z"(i8 %a0) personality ptr @__CxxFrameHandler3 {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [4 x i8], align 4
@@ -974,9 +970,7 @@ L11:
   ret i32 %t19
 }
 
-$"??$f@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@YAHV<lambda_2>@?1??run@0@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$f@V<lambda_1>@?1??run@c2@@YAHXZ@@c2@@YAHV<lambda_1>@?1??run@0@YAHXZ@@Z"(i32 %a0) comdat personality ptr @__CxxFrameHandler3 {
+define internal i32 @"??$f@V<lambda_1>@?1??run@c2@@YAHXZ@@c2@@YAHV<lambda_1>@?1??run@0@YAHXZ@@Z"(i32 %a0) personality ptr @__CxxFrameHandler3 {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [8 x i8], align 8
@@ -1041,9 +1035,7 @@ L8:
   ret i32 %t13
 }
 
-$"??$f@V<lambda_1>@?1??run@c2@@YAHXZ@@c2@@YAHV<lambda_1>@?1??run@0@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$f@V<lambda_2>@?1??run@c2@@YAHXZ@@c2@@YAHV<lambda_2>@?1??run@0@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
+define internal i32 @"??$f@V<lambda_2>@?1??run@c2@@YAHXZ@@c2@@YAHV<lambda_2>@?1??run@0@YAHXZ@@Z"(i8 %a0) personality ptr @__CxxFrameHandler3 {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [8 x i8], align 8
@@ -1108,8 +1100,6 @@ L8:
   ret i32 %t13
 }
 
-$"??$f@V<lambda_2>@?1??run@c2@@YAHXZ@@c2@@YAHV<lambda_2>@?1??run@0@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??0C@c3@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -1147,7 +1137,7 @@ L0:
 
 $"??0C@c3@@QEAA@AEBU01@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$f@V<lambda_1>@?2??run@c3@@YAHXZ@@c3@@YAHV<lambda_1>@?2??run@0@YAHXZ@@Z"(ptr %a0) comdat personality ptr @__CxxFrameHandler3 {
+define internal i32 @"??$f@V<lambda_1>@?2??run@c3@@YAHXZ@@c3@@YAHV<lambda_1>@?2??run@0@YAHXZ@@Z"(ptr %a0) personality ptr @__CxxFrameHandler3 {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
@@ -1201,8 +1191,6 @@ L5:
   ret i32 %t12
 }
 
-$"??$f@V<lambda_1>@?2??run@c3@@YAHXZ@@c3@@YAHV<lambda_1>@?2??run@0@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local void @"??1C@c3@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -1255,7 +1243,7 @@ L0:
 
 $"??0C@c4@@QEAA@AEBU01@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$f@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@YAHV<lambda_1>@?2??run@0@YAHXZ@@Z"(ptr %a0) comdat personality ptr @__CxxFrameHandler3 {
+define internal i32 @"??$f@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@YAHV<lambda_1>@?2??run@0@YAHXZ@@Z"(ptr %a0) personality ptr @__CxxFrameHandler3 {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [16 x i8], align 8
@@ -1330,8 +1318,6 @@ L5:
   call void @"??1C@c4@@QEAA@XZ"(ptr %a0)
   ret i32 %t20
 }
-
-$"??$f@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@YAHV<lambda_1>@?2??run@0@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local void @"??1C@c4@@QEAA@XZ"(ptr %this) comdat {
 L0:
@@ -1457,7 +1443,7 @@ L0:
 
 $"??0C@c9@@QEAA@AEBU01@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??0?$H@V<lambda_1>@?2??run@c9@@YAHXZ@@c9@@QEAA@V<lambda_1>@?2??run@1@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??0?$H@V<lambda_1>@?2??run@c9@@YAHXZ@@c9@@QEAA@V<lambda_1>@?2??run@1@YAHXZ@@Z"(ptr %this, ptr %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %this.addr = alloca ptr, align 8
@@ -1475,8 +1461,6 @@ L0:
   unreachable
 }
 
-$"??0?$H@V<lambda_1>@?2??run@c9@@YAHXZ@@c9@@QEAA@V<lambda_1>@?2??run@1@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local void @"??1C@c9@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -1492,7 +1476,7 @@ L1:
 
 $"??1C@c9@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$f@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@YAHV<lambda_1>@?1??run@0@YAHXZ@V<lambda_2>@?1??20@YAHXZ@@Z"(i32 %a0, i32 %a1) comdat personality ptr @__CxxFrameHandler3 {
+define internal i32 @"??$f@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@YAHV<lambda_1>@?1??run@0@YAHXZ@V<lambda_2>@?1??20@YAHXZ@@Z"(i32 %a0, i32 %a1) personality ptr @__CxxFrameHandler3 {
 L0:
   %m0 = alloca [8 x i8], align 4
   %m1 = alloca [4 x i8], align 4
@@ -1570,9 +1554,7 @@ L5:
   ret i32 %t18
 }
 
-$"??$f@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@YAHV<lambda_1>@?1??run@0@YAHXZ@V<lambda_2>@?1??20@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$f@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@YAHV<lambda_1>@?1??run@0@YAHXZ@@Z"(i32 %a0) comdat personality ptr @__CxxFrameHandler3 {
+define internal i32 @"??$f@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@YAHV<lambda_1>@?1??run@0@YAHXZ@@Z"(i32 %a0) personality ptr @__CxxFrameHandler3 {
 L0:
   %m0 = alloca [4 x i8], align 4
   %m1 = alloca [4 x i8], align 4
@@ -1610,9 +1592,7 @@ L2:
   unreachable
 }
 
-$"??$f@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@YAHV<lambda_1>@?1??run@0@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$f@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@YAHV<lambda_2>@?1??run@0@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__CxxFrameHandler3 {
+define internal i32 @"??$f@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@YAHV<lambda_2>@?1??run@0@YAHXZ@@Z"(i8 %a0) personality ptr @__CxxFrameHandler3 {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [1 x i8], align 1
@@ -1649,8 +1629,6 @@ L6:
 L2:
   unreachable
 }
-
-$"??$f@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@YAHV<lambda_2>@?1??run@0@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0C@c12@@QEAA@XZ"(ptr %this) comdat {
 L0:
@@ -1757,7 +1735,7 @@ L2:
 
 $"??0C@c13@@QEAA@AEBU01@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??0?$H@V<lambda_1>@?1??run@c13@@YAHXZ@@c13@@QEAA@V<lambda_1>@?1??run@1@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??0?$H@V<lambda_1>@?1??run@c13@@YAHXZ@@c13@@QEAA@V<lambda_1>@?1??run@1@YAHXZ@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v242 = alloca ptr, align 8
@@ -1773,8 +1751,6 @@ L0:
   %t6 = load ptr, ptr %this.addr, align 8
   ret ptr %t6
 }
-
-$"??0?$H@V<lambda_1>@?1??run@c13@@YAHXZ@@c13@@QEAA@V<lambda_1>@?1??run@1@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local void @"??1C@c13@@QEAA@XZ"(ptr %this) comdat {
 L0:
@@ -1826,7 +1802,7 @@ L0:
 
 $"?f@A@c14@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??0?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@QEAA@V<lambda_1>@?1??run@1@YAHXZ@@Z"(ptr %this, i32 %a0) comdat {
+define internal ptr @"??0?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@QEAA@V<lambda_1>@?1??run@1@YAHXZ@@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v32 = alloca [4 x i8], align 4
@@ -1841,9 +1817,7 @@ L0:
   ret ptr %t3
 }
 
-$"??0?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@QEAA@V<lambda_1>@?1??run@1@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@QEAA@V<lambda_2>@?1??run@1@YAHXZ@@Z"(ptr %this, i8 %a0) comdat {
+define internal ptr @"??0?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@QEAA@V<lambda_2>@?1??run@1@YAHXZ@@Z"(ptr %this, i8 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v32 = alloca [1 x i8], align 1
@@ -1856,9 +1830,7 @@ L0:
   ret ptr %t2
 }
 
-$"??0?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@QEAA@V<lambda_2>@?1??run@1@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@QEAA@V<lambda_1>@?2??run@1@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??0?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@QEAA@V<lambda_1>@?2??run@1@YAHXZ@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v96 = alloca ptr, align 8
@@ -1876,9 +1848,7 @@ L0:
   ret ptr %t6
 }
 
-$"??0?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@QEAA@V<lambda_1>@?2??run@1@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local void @"??1?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@UEAA@XZ"(ptr %this) comdat {
+define internal void @"??1?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@UEAA@XZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -1892,9 +1862,7 @@ L1:
   ret void
 }
 
-$"??1?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@UEAA@XZ" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@QEAA@V<lambda_1>@?1??run@1@YAHXZ@V<lambda_2>@?1??31@YAHXZ@@Z"(ptr %this, i32 %a0, i32 %a1) comdat {
+define internal ptr @"??0?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@QEAA@V<lambda_1>@?1??run@1@YAHXZ@V<lambda_2>@?1??31@YAHXZ@@Z"(ptr %this, i32 %a0, i32 %a1) {
 L0:
   %this.addr = alloca ptr, align 8
   %v185 = alloca [4 x i8], align 4
@@ -1912,9 +1880,7 @@ L0:
   ret ptr %t4
 }
 
-$"??0?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@QEAA@V<lambda_1>@?1??run@1@YAHXZ@V<lambda_2>@?1??31@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@QEAA@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@1@V<lambda_1>@?1??run@1@YAHXZ@@Z"(ptr %this, i64 %a0, i32 %a1) comdat {
+define internal ptr @"??0?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@QEAA@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@1@V<lambda_1>@?1??run@1@YAHXZ@@Z"(ptr %this, i64 %a0, i32 %a1) {
 L0:
   %this.addr = alloca ptr, align 8
   %v185 = alloca [8 x i8], align 4
@@ -1932,9 +1898,7 @@ L0:
   ret ptr %t4
 }
 
-$"??0?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@QEAA@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@1@V<lambda_1>@?1??run@1@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@QEAA@V<lambda_1>@?1??run@1@YAHXZ@@Z"(ptr %this, i32 %a0) comdat {
+define internal ptr @"??0?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@QEAA@V<lambda_1>@?1??run@1@YAHXZ@@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v205 = alloca [4 x i8], align 4
@@ -1947,9 +1911,7 @@ L0:
   ret ptr %t2
 }
 
-$"??0?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@QEAA@V<lambda_1>@?1??run@1@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@QEAA@V<lambda_2>@?1??run@1@YAHXZ@@Z"(ptr %this, i8 %a0) comdat {
+define internal ptr @"??0?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@QEAA@V<lambda_2>@?1??run@1@YAHXZ@@Z"(ptr %this, i8 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v205 = alloca [1 x i8], align 1
@@ -1961,13 +1923,9 @@ L0:
   ret ptr %t2
 }
 
-$"??0?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@QEAA@V<lambda_2>@?1??run@1@YAHXZ@@Z" = comdat any
+@"??_7?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@6B@" = internal unnamed_addr constant [1 x ptr] [ptr @"??_G?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@UEAAPEAXI@Z"], align 8
 
-@"??_7?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"??_G?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@UEAAPEAXI@Z"], comdat, align 8
-
-$"??_7?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@6B@" = comdat any
-
-define linkonce_odr dso_local ptr @"??_G?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
+define internal ptr @"??_G?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@UEAAPEAXI@Z"(ptr %this, i32 %flags) {
 L0:
   call void @"??1?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@UEAA@XZ"(ptr %this)
   %keep = icmp eq i32 %flags, 0
@@ -2070,93 +2028,53 @@ declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 
 @"??_7type_info@@6B@" = external constant ptr
 
-$"??_R0?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@@8" = comdat any
+@"??_R0?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@@8" = internal global { ptr, ptr, [44 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [44 x i8] c".?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@\00" }
 
-@"??_R0?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@@8" = linkonce_odr global { ptr, ptr, [44 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [44 x i8] c".?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@\00" }, comdat
+@"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@@84" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata"
 
-$"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@@84" = comdat any
+@"??_R0?AV<lambda_1>@?1??run@c0@@YAHXZ@@8" = internal global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?1??run@c0@@YAHXZ@\00" }
 
-@"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@@84" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata", comdat
+@"_CT??_R0?AV<lambda_1>@?1??run@c0@@YAHXZ@@84" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?1??run@c0@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata"
 
-$"??_R0?AV<lambda_1>@?1??run@c0@@YAHXZ@@8" = comdat any
+@"_CTA2?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@" = internal unnamed_addr constant { i32, [2 x i32] } { i32 2, [2 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?1??run@c0@@YAHXZ@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"??_R0?AV<lambda_1>@?1??run@c0@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?1??run@c0@@YAHXZ@\00" }, comdat
-
-$"_CT??_R0?AV<lambda_1>@?1??run@c0@@YAHXZ@@84" = comdat any
-
-@"_CT??_R0?AV<lambda_1>@?1??run@c0@@YAHXZ@@84" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?1??run@c0@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata", comdat
-
-$"_CTA2?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@" = comdat any
-
-@"_CTA2?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@" = linkonce_odr unnamed_addr constant { i32, [2 x i32] } { i32 2, [2 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?1??run@c0@@YAHXZ@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
-
-$"_TI2?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@" = comdat any
-
-@"_TI2?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA2?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_TI2?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA2?AU?$H@V<lambda_1>@?1??run@c0@@YAHXZ@@c0@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
 @"??_R0?AUS@?1??run@c5@@YAHXZ@@8" = internal global { ptr, ptr, [25 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [25 x i8] c".?AUS@?1??run@c5@@YAHXZ@\00" }
 
 @"_CT??_R0?AUS@?1??run@c5@@YAHXZ@@84" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AUS@?1??run@c5@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata"
 
-$"??_R0?AV<lambda_1>@?1??run@c5@@YAHXZ@@8" = comdat any
+@"??_R0?AV<lambda_1>@?1??run@c5@@YAHXZ@@8" = internal global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?1??run@c5@@YAHXZ@\00" }
 
-@"??_R0?AV<lambda_1>@?1??run@c5@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?1??run@c5@@YAHXZ@\00" }, comdat
-
-$"_CT??_R0?AV<lambda_1>@?1??run@c5@@YAHXZ@@81" = comdat any
-
-@"_CT??_R0?AV<lambda_1>@?1??run@c5@@YAHXZ@@81" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?1??run@c5@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 0 }, section ".xdata", comdat
+@"_CT??_R0?AV<lambda_1>@?1??run@c5@@YAHXZ@@81" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?1??run@c5@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 0 }, section ".xdata"
 
 @"_CTA2?AUS@?1??run@c5@@YAHXZ@" = internal unnamed_addr constant { i32, [2 x i32] } { i32 2, [2 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AUS@?1??run@c5@@YAHXZ@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?1??run@c5@@YAHXZ@@81" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
 @"_TI2?AUS@?1??run@c5@@YAHXZ@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA2?AUS@?1??run@c5@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"??_R0?AV<lambda_1>@?1??run@c6@@YAHXZ@@8" = comdat any
+@"??_R0?AV<lambda_1>@?1??run@c6@@YAHXZ@@8" = internal global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?1??run@c6@@YAHXZ@\00" }
 
-@"??_R0?AV<lambda_1>@?1??run@c6@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?1??run@c6@@YAHXZ@\00" }, comdat
+@"_CT??_R0?AV<lambda_1>@?1??run@c6@@YAHXZ@@88" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?1??run@c6@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata"
 
-$"_CT??_R0?AV<lambda_1>@?1??run@c6@@YAHXZ@@88" = comdat any
+@"_CTA1?AV<lambda_1>@?1??run@c6@@YAHXZ@" = internal unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?1??run@c6@@YAHXZ@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CT??_R0?AV<lambda_1>@?1??run@c6@@YAHXZ@@88" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?1??run@c6@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata", comdat
+@"_TI1?AV<lambda_1>@?1??run@c6@@YAHXZ@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_1>@?1??run@c6@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_CTA1?AV<lambda_1>@?1??run@c6@@YAHXZ@" = comdat any
+@"??_R0?AV<lambda_1>@?2??run@c7@@YAHXZ@@8" = internal global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?2??run@c7@@YAHXZ@\00" }
 
-@"_CTA1?AV<lambda_1>@?1??run@c6@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?1??run@c6@@YAHXZ@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
+@"_CT??_R0?AV<lambda_1>@?2??run@c7@@YAHXZ@@81" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?2??run@c7@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 0 }, section ".xdata"
 
-$"_TI1?AV<lambda_1>@?1??run@c6@@YAHXZ@" = comdat any
+@"_CTA1?AV<lambda_1>@?2??run@c7@@YAHXZ@" = internal unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?2??run@c7@@YAHXZ@@81" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_TI1?AV<lambda_1>@?1??run@c6@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_1>@?1??run@c6@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_TI1?AV<lambda_1>@?2??run@c7@@YAHXZ@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_1>@?2??run@c7@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"??_R0?AV<lambda_1>@?2??run@c7@@YAHXZ@@8" = comdat any
+@"??_R0?AV<lambda_2>@?4??run@c7@@YAHXZ@@8" = internal global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_2>@?4??run@c7@@YAHXZ@\00" }
 
-@"??_R0?AV<lambda_1>@?2??run@c7@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?2??run@c7@@YAHXZ@\00" }, comdat
+@"_CT??_R0?AV<lambda_2>@?4??run@c7@@YAHXZ@@84" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_2>@?4??run@c7@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata"
 
-$"_CT??_R0?AV<lambda_1>@?2??run@c7@@YAHXZ@@81" = comdat any
+@"_CTA1?AV<lambda_2>@?4??run@c7@@YAHXZ@" = internal unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_2>@?4??run@c7@@YAHXZ@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CT??_R0?AV<lambda_1>@?2??run@c7@@YAHXZ@@81" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?2??run@c7@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 0 }, section ".xdata", comdat
-
-$"_CTA1?AV<lambda_1>@?2??run@c7@@YAHXZ@" = comdat any
-
-@"_CTA1?AV<lambda_1>@?2??run@c7@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?2??run@c7@@YAHXZ@@81" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
-
-$"_TI1?AV<lambda_1>@?2??run@c7@@YAHXZ@" = comdat any
-
-@"_TI1?AV<lambda_1>@?2??run@c7@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_1>@?2??run@c7@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
-
-$"??_R0?AV<lambda_2>@?4??run@c7@@YAHXZ@@8" = comdat any
-
-@"??_R0?AV<lambda_2>@?4??run@c7@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_2>@?4??run@c7@@YAHXZ@\00" }, comdat
-
-$"_CT??_R0?AV<lambda_2>@?4??run@c7@@YAHXZ@@84" = comdat any
-
-@"_CT??_R0?AV<lambda_2>@?4??run@c7@@YAHXZ@@84" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_2>@?4??run@c7@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata", comdat
-
-$"_CTA1?AV<lambda_2>@?4??run@c7@@YAHXZ@" = comdat any
-
-@"_CTA1?AV<lambda_2>@?4??run@c7@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_2>@?4??run@c7@@YAHXZ@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
-
-$"_TI1?AV<lambda_2>@?4??run@c7@@YAHXZ@" = comdat any
-
-@"_TI1?AV<lambda_2>@?4??run@c7@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_2>@?4??run@c7@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_TI1?AV<lambda_2>@?4??run@c7@@YAHXZ@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_2>@?4??run@c7@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
 $"??_R0H@8" = comdat any
 
@@ -2185,21 +2103,13 @@ L0:
 
 $"??1<lambda_1>@?3??run@c8@@YAHXZ@QEAA@XZ" = comdat any
 
-$"??_R0?AV<lambda_1>@?3??run@c8@@YAHXZ@@8" = comdat any
+@"??_R0?AV<lambda_1>@?3??run@c8@@YAHXZ@@8" = internal global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?3??run@c8@@YAHXZ@\00" }
 
-@"??_R0?AV<lambda_1>@?3??run@c8@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?3??run@c8@@YAHXZ@\00" }, comdat
+@"_CT??_R0?AV<lambda_1>@?3??run@c8@@YAHXZ@@8??0<lambda_1>@?3??run@c8@@YAHXZ@QEAA@AEBV0?3??12@YAHXZ@@Z8" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?3??run@c8@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??0<lambda_1>@?3??run@c8@@YAHXZ@QEAA@AEBV0?3??12@YAHXZ@@Z" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_CT??_R0?AV<lambda_1>@?3??run@c8@@YAHXZ@@8??0<lambda_1>@?3??run@c8@@YAHXZ@QEAA@AEBV0?3??12@YAHXZ@@Z8" = comdat any
+@"_CTA1?AV<lambda_1>@?3??run@c8@@YAHXZ@" = internal unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?3??run@c8@@YAHXZ@@8??0<lambda_1>@?3??run@c8@@YAHXZ@QEAA@AEBV0?3??12@YAHXZ@@Z8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CT??_R0?AV<lambda_1>@?3??run@c8@@YAHXZ@@8??0<lambda_1>@?3??run@c8@@YAHXZ@QEAA@AEBV0?3??12@YAHXZ@@Z8" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?3??run@c8@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??0<lambda_1>@?3??run@c8@@YAHXZ@QEAA@AEBV0?3??12@YAHXZ@@Z" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
-
-$"_CTA1?AV<lambda_1>@?3??run@c8@@YAHXZ@" = comdat any
-
-@"_CTA1?AV<lambda_1>@?3??run@c8@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?3??run@c8@@YAHXZ@@8??0<lambda_1>@?3??run@c8@@YAHXZ@QEAA@AEBV0?3??12@YAHXZ@@Z8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
-
-$"_TI1?AV<lambda_1>@?3??run@c8@@YAHXZ@" = comdat any
-
-@"_TI1?AV<lambda_1>@?3??run@c8@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??1<lambda_1>@?3??run@c8@@YAHXZ@QEAA@XZ" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_1>@?3??run@c8@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_TI1?AV<lambda_1>@?3??run@c8@@YAHXZ@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??1<lambda_1>@?3??run@c8@@YAHXZ@QEAA@XZ" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_1>@?3??run@c8@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
 define linkonce_odr dso_local ptr @"??0<lambda_1>@?2??run@c12@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z"(ptr %this, ptr %other) comdat {
 L0:
@@ -2221,21 +2131,13 @@ L0:
 
 $"??1<lambda_1>@?2??run@c12@@YAHXZ@QEAA@XZ" = comdat any
 
-$"??_R0?AV<lambda_1>@?2??run@c12@@YAHXZ@@8" = comdat any
+@"??_R0?AV<lambda_1>@?2??run@c12@@YAHXZ@@8" = internal global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".?AV<lambda_1>@?2??run@c12@@YAHXZ@\00" }
 
-@"??_R0?AV<lambda_1>@?2??run@c12@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".?AV<lambda_1>@?2??run@c12@@YAHXZ@\00" }, comdat
+@"_CT??_R0?AV<lambda_1>@?2??run@c12@@YAHXZ@@8??0<lambda_1>@?2??run@c12@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z1" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?2??run@c12@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??0<lambda_1>@?2??run@c12@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_CT??_R0?AV<lambda_1>@?2??run@c12@@YAHXZ@@8??0<lambda_1>@?2??run@c12@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z1" = comdat any
+@"_CTA1?AV<lambda_1>@?2??run@c12@@YAHXZ@" = internal unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?2??run@c12@@YAHXZ@@8??0<lambda_1>@?2??run@c12@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z1" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CT??_R0?AV<lambda_1>@?2??run@c12@@YAHXZ@@8??0<lambda_1>@?2??run@c12@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z1" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?2??run@c12@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??0<lambda_1>@?2??run@c12@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
-
-$"_CTA1?AV<lambda_1>@?2??run@c12@@YAHXZ@" = comdat any
-
-@"_CTA1?AV<lambda_1>@?2??run@c12@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?2??run@c12@@YAHXZ@@8??0<lambda_1>@?2??run@c12@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z1" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
-
-$"_TI1?AV<lambda_1>@?2??run@c12@@YAHXZ@" = comdat any
-
-@"_TI1?AV<lambda_1>@?2??run@c12@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??1<lambda_1>@?2??run@c12@@YAHXZ@QEAA@XZ" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_1>@?2??run@c12@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_TI1?AV<lambda_1>@?2??run@c12@@YAHXZ@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??1<lambda_1>@?2??run@c12@@YAHXZ@QEAA@XZ" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_1>@?2??run@c12@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
 define linkonce_odr dso_local ptr @"??0<lambda_2>@?4??run@c12@@YAHXZ@QEAA@AEBV0?4??12@YAHXZ@@Z"(ptr %this, ptr %other) comdat {
 L0:
@@ -2257,21 +2159,13 @@ L0:
 
 $"??1<lambda_2>@?4??run@c12@@YAHXZ@QEAA@XZ" = comdat any
 
-$"??_R0?AV<lambda_2>@?4??run@c12@@YAHXZ@@8" = comdat any
+@"??_R0?AV<lambda_2>@?4??run@c12@@YAHXZ@@8" = internal global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".?AV<lambda_2>@?4??run@c12@@YAHXZ@\00" }
 
-@"??_R0?AV<lambda_2>@?4??run@c12@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".?AV<lambda_2>@?4??run@c12@@YAHXZ@\00" }, comdat
+@"_CT??_R0?AV<lambda_2>@?4??run@c12@@YAHXZ@@8??0<lambda_2>@?4??run@c12@@YAHXZ@QEAA@AEBV0?4??12@YAHXZ@@Z1" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_2>@?4??run@c12@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??0<lambda_2>@?4??run@c12@@YAHXZ@QEAA@AEBV0?4??12@YAHXZ@@Z" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_CT??_R0?AV<lambda_2>@?4??run@c12@@YAHXZ@@8??0<lambda_2>@?4??run@c12@@YAHXZ@QEAA@AEBV0?4??12@YAHXZ@@Z1" = comdat any
+@"_CTA1?AV<lambda_2>@?4??run@c12@@YAHXZ@" = internal unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_2>@?4??run@c12@@YAHXZ@@8??0<lambda_2>@?4??run@c12@@YAHXZ@QEAA@AEBV0?4??12@YAHXZ@@Z1" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CT??_R0?AV<lambda_2>@?4??run@c12@@YAHXZ@@8??0<lambda_2>@?4??run@c12@@YAHXZ@QEAA@AEBV0?4??12@YAHXZ@@Z1" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_2>@?4??run@c12@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??0<lambda_2>@?4??run@c12@@YAHXZ@QEAA@AEBV0?4??12@YAHXZ@@Z" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
-
-$"_CTA1?AV<lambda_2>@?4??run@c12@@YAHXZ@" = comdat any
-
-@"_CTA1?AV<lambda_2>@?4??run@c12@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_2>@?4??run@c12@@YAHXZ@@8??0<lambda_2>@?4??run@c12@@YAHXZ@QEAA@AEBV0?4??12@YAHXZ@@Z1" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
-
-$"_TI1?AV<lambda_2>@?4??run@c12@@YAHXZ@" = comdat any
-
-@"_TI1?AV<lambda_2>@?4??run@c12@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??1<lambda_2>@?4??run@c12@@YAHXZ@QEAA@XZ" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_2>@?4??run@c12@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_TI1?AV<lambda_2>@?4??run@c12@@YAHXZ@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??1<lambda_2>@?4??run@c12@@YAHXZ@QEAA@XZ" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_2>@?4??run@c12@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
 define linkonce_odr dso_local ptr @"??0<lambda_3>@?6??run@c12@@YAHXZ@QEAA@AEBV0?6??12@YAHXZ@@Z"(ptr %this, ptr %other) comdat {
 L0:
@@ -2293,37 +2187,21 @@ L0:
 
 $"??1<lambda_3>@?6??run@c12@@YAHXZ@QEAA@XZ" = comdat any
 
-$"??_R0?AV<lambda_3>@?6??run@c12@@YAHXZ@@8" = comdat any
+@"??_R0?AV<lambda_3>@?6??run@c12@@YAHXZ@@8" = internal global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".?AV<lambda_3>@?6??run@c12@@YAHXZ@\00" }
 
-@"??_R0?AV<lambda_3>@?6??run@c12@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".?AV<lambda_3>@?6??run@c12@@YAHXZ@\00" }, comdat
+@"_CT??_R0?AV<lambda_3>@?6??run@c12@@YAHXZ@@8??0<lambda_3>@?6??run@c12@@YAHXZ@QEAA@AEBV0?6??12@YAHXZ@@Z1" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_3>@?6??run@c12@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??0<lambda_3>@?6??run@c12@@YAHXZ@QEAA@AEBV0?6??12@YAHXZ@@Z" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_CT??_R0?AV<lambda_3>@?6??run@c12@@YAHXZ@@8??0<lambda_3>@?6??run@c12@@YAHXZ@QEAA@AEBV0?6??12@YAHXZ@@Z1" = comdat any
+@"_CTA1?AV<lambda_3>@?6??run@c12@@YAHXZ@" = internal unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_3>@?6??run@c12@@YAHXZ@@8??0<lambda_3>@?6??run@c12@@YAHXZ@QEAA@AEBV0?6??12@YAHXZ@@Z1" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CT??_R0?AV<lambda_3>@?6??run@c12@@YAHXZ@@8??0<lambda_3>@?6??run@c12@@YAHXZ@QEAA@AEBV0?6??12@YAHXZ@@Z1" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_3>@?6??run@c12@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??0<lambda_3>@?6??run@c12@@YAHXZ@QEAA@AEBV0?6??12@YAHXZ@@Z" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_TI1?AV<lambda_3>@?6??run@c12@@YAHXZ@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??1<lambda_3>@?6??run@c12@@YAHXZ@QEAA@XZ" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_3>@?6??run@c12@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_CTA1?AV<lambda_3>@?6??run@c12@@YAHXZ@" = comdat any
+@"??_R0?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@8" = internal global { ptr, ptr, [44 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [44 x i8] c".?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@\00" }
 
-@"_CTA1?AV<lambda_3>@?6??run@c12@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_3>@?6??run@c12@@YAHXZ@@8??0<lambda_3>@?6??run@c12@@YAHXZ@QEAA@AEBV0?6??12@YAHXZ@@Z1" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
+@"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@88" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata"
 
-$"_TI1?AV<lambda_3>@?6??run@c12@@YAHXZ@" = comdat any
+@"??_R0?AV<lambda_1>@?1??run@c1@@YAHXZ@@8" = internal global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?1??run@c1@@YAHXZ@\00" }
 
-@"_TI1?AV<lambda_3>@?6??run@c12@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??1<lambda_3>@?6??run@c12@@YAHXZ@QEAA@XZ" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_3>@?6??run@c12@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
-
-$"??_R0?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@8" = comdat any
-
-@"??_R0?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@8" = linkonce_odr global { ptr, ptr, [44 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [44 x i8] c".?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@\00" }, comdat
-
-$"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@88" = comdat any
-
-@"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@88" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata", comdat
-
-$"??_R0?AV<lambda_1>@?1??run@c1@@YAHXZ@@8" = comdat any
-
-@"??_R0?AV<lambda_1>@?1??run@c1@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?1??run@c1@@YAHXZ@\00" }, comdat
-
-$"_CT??_R0?AV<lambda_1>@?1??run@c1@@YAHXZ@@84" = comdat any
-
-@"_CT??_R0?AV<lambda_1>@?1??run@c1@@YAHXZ@@84" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?1??run@c1@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata", comdat
+@"_CT??_R0?AV<lambda_1>@?1??run@c1@@YAHXZ@@84" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?1??run@c1@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata"
 
 $"??_R0?AUP@c1@@@8" = comdat any
 
@@ -2333,29 +2211,17 @@ $"_CT??_R0?AUP@c1@@@844" = comdat any
 
 @"_CT??_R0?AUP@c1@@@844" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AUP@c1@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 4, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata", comdat
 
-$"_CTA3?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@" = comdat any
+@"_CTA3?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@" = internal unnamed_addr constant { i32, [3 x i32] } { i32 3, [3 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?1??run@c1@@YAHXZ@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AUP@c1@@@844" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CTA3?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@" = linkonce_odr unnamed_addr constant { i32, [3 x i32] } { i32 3, [3 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?1??run@c1@@YAHXZ@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AUP@c1@@@844" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
+@"_TI3?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA3?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_TI3?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@" = comdat any
+@"??_R0PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@8" = internal global { ptr, ptr, [45 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [45 x i8] c".PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@\00" }
 
-@"_TI3?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA3?AU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_CT??_R0PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@88" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata"
 
-$"??_R0PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@8" = comdat any
+@"??_R0PEAV<lambda_1>@?1??run@c1@@YAHXZ@@8" = internal global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".PEAV<lambda_1>@?1??run@c1@@YAHXZ@\00" }
 
-@"??_R0PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@8" = linkonce_odr global { ptr, ptr, [45 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [45 x i8] c".PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@\00" }, comdat
-
-$"_CT??_R0PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@88" = comdat any
-
-@"_CT??_R0PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@88" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata", comdat
-
-$"??_R0PEAV<lambda_1>@?1??run@c1@@YAHXZ@@8" = comdat any
-
-@"??_R0PEAV<lambda_1>@?1??run@c1@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".PEAV<lambda_1>@?1??run@c1@@YAHXZ@\00" }, comdat
-
-$"_CT??_R0PEAV<lambda_1>@?1??run@c1@@YAHXZ@@88" = comdat any
-
-@"_CT??_R0PEAV<lambda_1>@?1??run@c1@@YAHXZ@@88" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEAV<lambda_1>@?1??run@c1@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata", comdat
+@"_CT??_R0PEAV<lambda_1>@?1??run@c1@@YAHXZ@@88" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEAV<lambda_1>@?1??run@c1@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata"
 
 $"??_R0PEAUP@c1@@@8" = comdat any
 
@@ -2373,133 +2239,73 @@ $"_CT??_R0PEAX@88" = comdat any
 
 @"_CT??_R0PEAX@88" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEAX@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata", comdat
 
-$"_CTA4PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@" = comdat any
+@"_CTA4PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@" = internal unnamed_addr constant { i32, [4 x i32] } { i32 4, [4 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAV<lambda_1>@?1??run@c1@@YAHXZ@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAUP@c1@@@884" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAX@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CTA4PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@" = linkonce_odr unnamed_addr constant { i32, [4 x i32] } { i32 4, [4 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAV<lambda_1>@?1??run@c1@@YAHXZ@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAUP@c1@@@884" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAX@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
+@"_TI4PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA4PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_TI4PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@" = comdat any
+@"??_R0?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@8" = internal global { ptr, ptr, [44 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [44 x i8] c".?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@\00" }
 
-@"_TI4PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA4PEAU?$H@V<lambda_1>@?1??run@c1@@YAHXZ@@c1@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_CT??_R0?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@84" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata"
 
-$"??_R0?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@8" = comdat any
+@"??_R0?AV<lambda_2>@?1??run@c1@@YAHXZ@@8" = internal global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_2>@?1??run@c1@@YAHXZ@\00" }
 
-@"??_R0?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@8" = linkonce_odr global { ptr, ptr, [44 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [44 x i8] c".?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@\00" }, comdat
-
-$"_CT??_R0?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@84" = comdat any
-
-@"_CT??_R0?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@84" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata", comdat
-
-$"??_R0?AV<lambda_2>@?1??run@c1@@YAHXZ@@8" = comdat any
-
-@"??_R0?AV<lambda_2>@?1??run@c1@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_2>@?1??run@c1@@YAHXZ@\00" }, comdat
-
-$"_CT??_R0?AV<lambda_2>@?1??run@c1@@YAHXZ@@81" = comdat any
-
-@"_CT??_R0?AV<lambda_2>@?1??run@c1@@YAHXZ@@81" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_2>@?1??run@c1@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 0 }, section ".xdata", comdat
+@"_CT??_R0?AV<lambda_2>@?1??run@c1@@YAHXZ@@81" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_2>@?1??run@c1@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 0 }, section ".xdata"
 
 $"_CT??_R0?AUP@c1@@@84" = comdat any
 
 @"_CT??_R0?AUP@c1@@@84" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AUP@c1@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata", comdat
 
-$"_CTA3?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@" = comdat any
+@"_CTA3?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@" = internal unnamed_addr constant { i32, [3 x i32] } { i32 3, [3 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_2>@?1??run@c1@@YAHXZ@@81" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AUP@c1@@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CTA3?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@" = linkonce_odr unnamed_addr constant { i32, [3 x i32] } { i32 3, [3 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_2>@?1??run@c1@@YAHXZ@@81" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AUP@c1@@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
+@"_TI3?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA3?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_TI3?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@" = comdat any
+@"??_R0PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@8" = internal global { ptr, ptr, [45 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [45 x i8] c".PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@\00" }
 
-@"_TI3?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA3?AU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_CT??_R0PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@88" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata"
 
-$"??_R0PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@8" = comdat any
+@"??_R0PEAV<lambda_2>@?1??run@c1@@YAHXZ@@8" = internal global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".PEAV<lambda_2>@?1??run@c1@@YAHXZ@\00" }
 
-@"??_R0PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@8" = linkonce_odr global { ptr, ptr, [45 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [45 x i8] c".PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@\00" }, comdat
-
-$"_CT??_R0PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@88" = comdat any
-
-@"_CT??_R0PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@88" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata", comdat
-
-$"??_R0PEAV<lambda_2>@?1??run@c1@@YAHXZ@@8" = comdat any
-
-@"??_R0PEAV<lambda_2>@?1??run@c1@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".PEAV<lambda_2>@?1??run@c1@@YAHXZ@\00" }, comdat
-
-$"_CT??_R0PEAV<lambda_2>@?1??run@c1@@YAHXZ@@88" = comdat any
-
-@"_CT??_R0PEAV<lambda_2>@?1??run@c1@@YAHXZ@@88" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEAV<lambda_2>@?1??run@c1@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata", comdat
+@"_CT??_R0PEAV<lambda_2>@?1??run@c1@@YAHXZ@@88" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEAV<lambda_2>@?1??run@c1@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata"
 
 $"_CT??_R0PEAUP@c1@@@88" = comdat any
 
 @"_CT??_R0PEAUP@c1@@@88" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEAUP@c1@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata", comdat
 
-$"_CTA4PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@" = comdat any
+@"_CTA4PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@" = internal unnamed_addr constant { i32, [4 x i32] } { i32 4, [4 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAV<lambda_2>@?1??run@c1@@YAHXZ@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAUP@c1@@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAX@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CTA4PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@" = linkonce_odr unnamed_addr constant { i32, [4 x i32] } { i32 4, [4 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAV<lambda_2>@?1??run@c1@@YAHXZ@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAUP@c1@@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAX@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
+@"_TI4PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA4PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_TI4PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@" = comdat any
+@"??_R0?AV<lambda_1>@?1??run@c2@@YAHXZ@@8" = internal global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?1??run@c2@@YAHXZ@\00" }
 
-@"_TI4PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA4PEAU?$H@V<lambda_2>@?1??run@c1@@YAHXZ@@c1@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_CT??_R0?AV<lambda_1>@?1??run@c2@@YAHXZ@@84" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?1??run@c2@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata"
 
-$"??_R0?AV<lambda_1>@?1??run@c2@@YAHXZ@@8" = comdat any
+@"_CTA1?AV<lambda_1>@?1??run@c2@@YAHXZ@" = internal unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?1??run@c2@@YAHXZ@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"??_R0?AV<lambda_1>@?1??run@c2@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?1??run@c2@@YAHXZ@\00" }, comdat
+@"_TI1?AV<lambda_1>@?1??run@c2@@YAHXZ@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_1>@?1??run@c2@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_CT??_R0?AV<lambda_1>@?1??run@c2@@YAHXZ@@84" = comdat any
+@"??_R0PEAV<lambda_1>@?1??run@c2@@YAHXZ@@8" = internal global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".PEAV<lambda_1>@?1??run@c2@@YAHXZ@\00" }
 
-@"_CT??_R0?AV<lambda_1>@?1??run@c2@@YAHXZ@@84" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?1??run@c2@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata", comdat
+@"_CT??_R0PEAV<lambda_1>@?1??run@c2@@YAHXZ@@88" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEAV<lambda_1>@?1??run@c2@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata"
 
-$"_CTA1?AV<lambda_1>@?1??run@c2@@YAHXZ@" = comdat any
+@"_CTA2PEAV<lambda_1>@?1??run@c2@@YAHXZ@" = internal unnamed_addr constant { i32, [2 x i32] } { i32 2, [2 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAV<lambda_1>@?1??run@c2@@YAHXZ@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAX@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CTA1?AV<lambda_1>@?1??run@c2@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?1??run@c2@@YAHXZ@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
+@"_TI2PEAV<lambda_1>@?1??run@c2@@YAHXZ@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA2PEAV<lambda_1>@?1??run@c2@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_TI1?AV<lambda_1>@?1??run@c2@@YAHXZ@" = comdat any
+@"??_R0?AV<lambda_2>@?1??run@c2@@YAHXZ@@8" = internal global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_2>@?1??run@c2@@YAHXZ@\00" }
 
-@"_TI1?AV<lambda_1>@?1??run@c2@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_1>@?1??run@c2@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_CT??_R0?AV<lambda_2>@?1??run@c2@@YAHXZ@@81" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_2>@?1??run@c2@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 0 }, section ".xdata"
 
-$"??_R0PEAV<lambda_1>@?1??run@c2@@YAHXZ@@8" = comdat any
+@"_CTA1?AV<lambda_2>@?1??run@c2@@YAHXZ@" = internal unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_2>@?1??run@c2@@YAHXZ@@81" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"??_R0PEAV<lambda_1>@?1??run@c2@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".PEAV<lambda_1>@?1??run@c2@@YAHXZ@\00" }, comdat
+@"_TI1?AV<lambda_2>@?1??run@c2@@YAHXZ@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_2>@?1??run@c2@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_CT??_R0PEAV<lambda_1>@?1??run@c2@@YAHXZ@@88" = comdat any
+@"??_R0PEAV<lambda_2>@?1??run@c2@@YAHXZ@@8" = internal global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".PEAV<lambda_2>@?1??run@c2@@YAHXZ@\00" }
 
-@"_CT??_R0PEAV<lambda_1>@?1??run@c2@@YAHXZ@@88" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEAV<lambda_1>@?1??run@c2@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata", comdat
+@"_CT??_R0PEAV<lambda_2>@?1??run@c2@@YAHXZ@@88" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEAV<lambda_2>@?1??run@c2@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata"
 
-$"_CTA2PEAV<lambda_1>@?1??run@c2@@YAHXZ@" = comdat any
+@"_CTA2PEAV<lambda_2>@?1??run@c2@@YAHXZ@" = internal unnamed_addr constant { i32, [2 x i32] } { i32 2, [2 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAV<lambda_2>@?1??run@c2@@YAHXZ@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAX@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CTA2PEAV<lambda_1>@?1??run@c2@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, [2 x i32] } { i32 2, [2 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAV<lambda_1>@?1??run@c2@@YAHXZ@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAX@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
-
-$"_TI2PEAV<lambda_1>@?1??run@c2@@YAHXZ@" = comdat any
-
-@"_TI2PEAV<lambda_1>@?1??run@c2@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA2PEAV<lambda_1>@?1??run@c2@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
-
-$"??_R0?AV<lambda_2>@?1??run@c2@@YAHXZ@@8" = comdat any
-
-@"??_R0?AV<lambda_2>@?1??run@c2@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_2>@?1??run@c2@@YAHXZ@\00" }, comdat
-
-$"_CT??_R0?AV<lambda_2>@?1??run@c2@@YAHXZ@@81" = comdat any
-
-@"_CT??_R0?AV<lambda_2>@?1??run@c2@@YAHXZ@@81" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_2>@?1??run@c2@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 0 }, section ".xdata", comdat
-
-$"_CTA1?AV<lambda_2>@?1??run@c2@@YAHXZ@" = comdat any
-
-@"_CTA1?AV<lambda_2>@?1??run@c2@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_2>@?1??run@c2@@YAHXZ@@81" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
-
-$"_TI1?AV<lambda_2>@?1??run@c2@@YAHXZ@" = comdat any
-
-@"_TI1?AV<lambda_2>@?1??run@c2@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_2>@?1??run@c2@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
-
-$"??_R0PEAV<lambda_2>@?1??run@c2@@YAHXZ@@8" = comdat any
-
-@"??_R0PEAV<lambda_2>@?1??run@c2@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".PEAV<lambda_2>@?1??run@c2@@YAHXZ@\00" }, comdat
-
-$"_CT??_R0PEAV<lambda_2>@?1??run@c2@@YAHXZ@@88" = comdat any
-
-@"_CT??_R0PEAV<lambda_2>@?1??run@c2@@YAHXZ@@88" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 1, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0PEAV<lambda_2>@?1??run@c2@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata", comdat
-
-$"_CTA2PEAV<lambda_2>@?1??run@c2@@YAHXZ@" = comdat any
-
-@"_CTA2PEAV<lambda_2>@?1??run@c2@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, [2 x i32] } { i32 2, [2 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAV<lambda_2>@?1??run@c2@@YAHXZ@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0PEAX@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
-
-$"_TI2PEAV<lambda_2>@?1??run@c2@@YAHXZ@" = comdat any
-
-@"_TI2PEAV<lambda_2>@?1??run@c2@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA2PEAV<lambda_2>@?1??run@c2@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_TI2PEAV<lambda_2>@?1??run@c2@@YAHXZ@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA2PEAV<lambda_2>@?1??run@c2@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
 define linkonce_odr dso_local ptr @"??0<lambda_1>@?2??run@c3@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z"(ptr %this, ptr %other) comdat {
 L0:
@@ -2521,23 +2327,15 @@ L0:
 
 $"??1<lambda_1>@?2??run@c3@@YAHXZ@QEAA@XZ" = comdat any
 
-$"??_R0?AV<lambda_1>@?2??run@c3@@YAHXZ@@8" = comdat any
+@"??_R0?AV<lambda_1>@?2??run@c3@@YAHXZ@@8" = internal global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?2??run@c3@@YAHXZ@\00" }
 
-@"??_R0?AV<lambda_1>@?2??run@c3@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?2??run@c3@@YAHXZ@\00" }, comdat
+@"_CT??_R0?AV<lambda_1>@?2??run@c3@@YAHXZ@@8??0<lambda_1>@?2??run@c3@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z4" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?2??run@c3@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??0<lambda_1>@?2??run@c3@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_CT??_R0?AV<lambda_1>@?2??run@c3@@YAHXZ@@8??0<lambda_1>@?2??run@c3@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z4" = comdat any
+@"_CTA1?AV<lambda_1>@?2??run@c3@@YAHXZ@" = internal unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?2??run@c3@@YAHXZ@@8??0<lambda_1>@?2??run@c3@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z4" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CT??_R0?AV<lambda_1>@?2??run@c3@@YAHXZ@@8??0<lambda_1>@?2??run@c3@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z4" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?2??run@c3@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??0<lambda_1>@?2??run@c3@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_TI1?AV<lambda_1>@?2??run@c3@@YAHXZ@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??1<lambda_1>@?2??run@c3@@YAHXZ@QEAA@XZ" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_1>@?2??run@c3@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_CTA1?AV<lambda_1>@?2??run@c3@@YAHXZ@" = comdat any
-
-@"_CTA1?AV<lambda_1>@?2??run@c3@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?2??run@c3@@YAHXZ@@8??0<lambda_1>@?2??run@c3@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z4" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
-
-$"_TI1?AV<lambda_1>@?2??run@c3@@YAHXZ@" = comdat any
-
-@"_TI1?AV<lambda_1>@?2??run@c3@@YAHXZ@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??1<lambda_1>@?2??run@c3@@YAHXZ@QEAA@XZ" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AV<lambda_1>@?2??run@c3@@YAHXZ@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
-
-define linkonce_odr dso_local ptr @"??0?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@QEAA@AEBU01@@Z"(ptr %this, ptr %other) comdat {
+define internal ptr @"??0?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@QEAA@AEBU01@@Z"(ptr %this, ptr %other) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -2549,15 +2347,9 @@ L0:
   ret ptr %this
 }
 
-$"??0?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@QEAA@AEBU01@@Z" = comdat any
+@"??_R0?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@@8" = internal global { ptr, ptr, [44 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [44 x i8] c".?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@\00" }
 
-$"??_R0?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@@8" = comdat any
-
-@"??_R0?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@@8" = linkonce_odr global { ptr, ptr, [44 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [44 x i8] c".?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@\00" }, comdat
-
-$"_CT??_R0?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@@8??0?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@QEAA@AEBU01@@Z16" = comdat any
-
-@"_CT??_R0?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@@8??0?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@QEAA@AEBU01@@Z16" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 16, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??0?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@QEAA@AEBU01@@Z" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_CT??_R0?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@@8??0?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@QEAA@AEBU01@@Z16" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 16, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??0?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@QEAA@AEBU01@@Z" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
 define linkonce_odr dso_local ptr @"??0<lambda_1>@?2??run@c4@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z"(ptr %this, ptr %other) comdat {
 L0:
@@ -2569,21 +2361,13 @@ L0:
 
 $"??0<lambda_1>@?2??run@c4@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z" = comdat any
 
-$"??_R0?AV<lambda_1>@?2??run@c4@@YAHXZ@@8" = comdat any
+@"??_R0?AV<lambda_1>@?2??run@c4@@YAHXZ@@8" = internal global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?2??run@c4@@YAHXZ@\00" }
 
-@"??_R0?AV<lambda_1>@?2??run@c4@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [34 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [34 x i8] c".?AV<lambda_1>@?2??run@c4@@YAHXZ@\00" }, comdat
+@"_CT??_R0?AV<lambda_1>@?2??run@c4@@YAHXZ@@8??0<lambda_1>@?2??run@c4@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z48" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?2??run@c4@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 8, i32 -1, i32 0, i32 4, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??0<lambda_1>@?2??run@c4@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_CT??_R0?AV<lambda_1>@?2??run@c4@@YAHXZ@@8??0<lambda_1>@?2??run@c4@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z48" = comdat any
+@"_CTA2?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@" = internal unnamed_addr constant { i32, [2 x i32] } { i32 2, [2 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@@8??0?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@QEAA@AEBU01@@Z16" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?2??run@c4@@YAHXZ@@8??0<lambda_1>@?2??run@c4@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z48" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CT??_R0?AV<lambda_1>@?2??run@c4@@YAHXZ@@8??0<lambda_1>@?2??run@c4@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z48" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?2??run@c4@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 8, i32 -1, i32 0, i32 4, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??0<lambda_1>@?2??run@c4@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
-
-$"_CTA2?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@" = comdat any
-
-@"_CTA2?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@" = linkonce_odr unnamed_addr constant { i32, [2 x i32] } { i32 2, [2 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@@8??0?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@QEAA@AEBU01@@Z16" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?2??run@c4@@YAHXZ@@8??0<lambda_1>@?2??run@c4@@YAHXZ@QEAA@AEBV0?2??12@YAHXZ@@Z48" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
-
-$"_TI2?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@" = comdat any
-
-@"_TI2?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??1?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@UEAA@XZ" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA2?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_TI2?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??1?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@UEAA@XZ" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA2?AU?$H@V<lambda_1>@?2??run@c4@@YAHXZ@@c4@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
 $"_CT??_R0H@84" = comdat any
 
@@ -2597,93 +2381,49 @@ $"_TI1H" = comdat any
 
 @"_TI1H" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1H" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
 
-$"??_R0?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@@8" = comdat any
+@"??_R0?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@@8" = internal global { ptr, ptr, [71 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [71 x i8] c".?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@\00" }
 
-@"??_R0?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@@8" = linkonce_odr global { ptr, ptr, [71 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [71 x i8] c".?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@\00" }, comdat
+@"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@@88" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata"
 
-$"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@@88" = comdat any
+@"??_R0?AV<lambda_1>@?1??run@c10@@YAHXZ@@8" = internal global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".?AV<lambda_1>@?1??run@c10@@YAHXZ@\00" }
 
-@"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@@88" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 8, i32 0 }, section ".xdata", comdat
+@"_CT??_R0?AV<lambda_1>@?1??run@c10@@YAHXZ@@84" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?1??run@c10@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata"
 
-$"??_R0?AV<lambda_1>@?1??run@c10@@YAHXZ@@8" = comdat any
+@"??_R0?AV<lambda_2>@?1??run@c10@@YAHXZ@@8" = internal global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".?AV<lambda_2>@?1??run@c10@@YAHXZ@\00" }
 
-@"??_R0?AV<lambda_1>@?1??run@c10@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".?AV<lambda_1>@?1??run@c10@@YAHXZ@\00" }, comdat
+@"_CT??_R0?AV<lambda_2>@?1??run@c10@@YAHXZ@@844" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_2>@?1??run@c10@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 4, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata"
 
-$"_CT??_R0?AV<lambda_1>@?1??run@c10@@YAHXZ@@84" = comdat any
+@"_CTA3?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@" = internal unnamed_addr constant { i32, [3 x i32] } { i32 3, [3 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?1??run@c10@@YAHXZ@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_2>@?1??run@c10@@YAHXZ@@844" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CT??_R0?AV<lambda_1>@?1??run@c10@@YAHXZ@@84" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_1>@?1??run@c10@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata", comdat
+@"_TI3?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA3?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"??_R0?AV<lambda_2>@?1??run@c10@@YAHXZ@@8" = comdat any
+@"??_R0?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@@8" = internal global { ptr, ptr, [110 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [110 x i8] c".?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@\00" }
 
-@"??_R0?AV<lambda_2>@?1??run@c10@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".?AV<lambda_2>@?1??run@c10@@YAHXZ@\00" }, comdat
+@"_CT??_R0?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@@812" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 12, i32 0 }, section ".xdata"
 
-$"_CT??_R0?AV<lambda_2>@?1??run@c10@@YAHXZ@@844" = comdat any
+@"_CTA3?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@" = internal unnamed_addr constant { i32, [3 x i32] } { i32 3, [3 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@@812" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_2>@?1??run@c10@@YAHXZ@@844" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_CT??_R0?AV<lambda_2>@?1??run@c10@@YAHXZ@@844" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AV<lambda_2>@?1??run@c10@@YAHXZ@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 4, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata", comdat
+@"_TI3?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA3?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"_CTA3?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@" = comdat any
+@"??_R0?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@@8" = internal global { ptr, ptr, [46 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [46 x i8] c".?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@\00" }
 
-@"_CTA3?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@" = linkonce_odr unnamed_addr constant { i32, [3 x i32] } { i32 3, [3 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_1>@?1??run@c10@@YAHXZ@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_2>@?1??run@c10@@YAHXZ@@844" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
+@"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@@84" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata"
 
-$"_TI3?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@" = comdat any
+@"_CTA1?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@" = internal unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-@"_TI3?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA3?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
+@"_TI1?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-$"??_R0?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@@8" = comdat any
+@"??_R0?AV<lambda_1>@?1??run@c11@@YAHXZ@@8" = internal global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".?AV<lambda_1>@?1??run@c11@@YAHXZ@\00" }
 
-@"??_R0?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@@8" = linkonce_odr global { ptr, ptr, [110 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [110 x i8] c".?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@\00" }, comdat
+@"??_R0?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@@8" = internal global { ptr, ptr, [46 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [46 x i8] c".?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@\00" }
 
-$"_CT??_R0?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@@812" = comdat any
+@"_CT??_R0?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@@81" = internal unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 0 }, section ".xdata"
 
-@"_CT??_R0?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@@812" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 12, i32 0 }, section ".xdata", comdat
+@"_CTA1?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@" = internal unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@@81" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata"
 
-$"_CTA3?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@" = comdat any
+@"_TI1?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@" = internal unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata"
 
-@"_CTA3?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@" = linkonce_odr unnamed_addr constant { i32, [3 x i32] } { i32 3, [3 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@@812" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@@88" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AV<lambda_2>@?1??run@c10@@YAHXZ@@844" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
-
-$"_TI3?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@" = comdat any
-
-@"_TI3?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA3?AU?$H@U?$H@V<lambda_1>@?1??run@c10@@YAHXZ@V<lambda_2>@?1??23@YAHXZ@@c10@@V<lambda_1>@?1??run@2@YAHXZ@@c10@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
-
-$"??_R0?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@@8" = comdat any
-
-@"??_R0?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@@8" = linkonce_odr global { ptr, ptr, [46 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [46 x i8] c".?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@\00" }, comdat
-
-$"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@@84" = comdat any
-
-@"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@@84" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 4, i32 0 }, section ".xdata", comdat
-
-$"_CTA1?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@" = comdat any
-
-@"_CTA1?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@" = linkonce_odr unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@@84" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
-
-$"_TI1?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@" = comdat any
-
-@"_TI1?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AU?$H@V<lambda_1>@?1??run@c11@@YAHXZ@@c11@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
-
-$"??_R0?AV<lambda_1>@?1??run@c11@@YAHXZ@@8" = comdat any
-
-@"??_R0?AV<lambda_1>@?1??run@c11@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".?AV<lambda_1>@?1??run@c11@@YAHXZ@\00" }, comdat
-
-$"??_R0?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@@8" = comdat any
-
-@"??_R0?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@@8" = linkonce_odr global { ptr, ptr, [46 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [46 x i8] c".?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@\00" }, comdat
-
-$"_CT??_R0?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@@81" = comdat any
-
-@"_CT??_R0?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@@81" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32, i32, i32, i32 } { i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"??_R0?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@@8" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32), i32 0, i32 -1, i32 0, i32 1, i32 0 }, section ".xdata", comdat
-
-$"_CTA1?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@" = comdat any
-
-@"_CTA1?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@" = linkonce_odr unnamed_addr constant { i32, [1 x i32] } { i32 1, [1 x i32] [i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CT??_R0?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@@81" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32)] }, section ".xdata", comdat
-
-$"_TI1?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@" = comdat any
-
-@"_TI1?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@" = linkonce_odr unnamed_addr constant { i32, i32, i32, i32 } { i32 0, i32 0, i32 0, i32 trunc (i64 sub nuw nsw (i64 ptrtoint (ptr @"_CTA1?AU?$H@V<lambda_2>@?1??run@c11@@YAHXZ@@c11@@" to i64), i64 ptrtoint (ptr @__ImageBase to i64)) to i32) }, section ".xdata", comdat
-
-$"??_R0?AV<lambda_2>@?1??run@c11@@YAHXZ@@8" = comdat any
-
-@"??_R0?AV<lambda_2>@?1??run@c11@@YAHXZ@@8" = linkonce_odr global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".?AV<lambda_2>@?1??run@c11@@YAHXZ@\00" }, comdat
+@"??_R0?AV<lambda_2>@?1??run@c11@@YAHXZ@@8" = internal global { ptr, ptr, [35 x i8] } { ptr @"??_7type_info@@6B@", ptr null, [35 x i8] c".?AV<lambda_2>@?1??run@c11@@YAHXZ@\00" }
 
 define linkonce_odr dso_local ptr @"??0?$H@V<lambda_1>@?1??f@A@c14@@QEAA@XZ@@c14@@QEAA@AEBU01@@Z"(ptr %this, ptr %other) comdat {
 L0:

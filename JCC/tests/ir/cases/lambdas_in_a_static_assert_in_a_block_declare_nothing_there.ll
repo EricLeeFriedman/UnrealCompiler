@@ -51,7 +51,7 @@ L0:
 
 $"?InEdit@W@@QEBA_NXZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?1??Reg@@YAXAEAUInit@@@Z@@Attr@@QEAA@$$QEAV<lambda_1>@?1??Reg@@YAXAEAUInit@@@Z@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??$?0V<lambda_1>@?1??Reg@@YAXAEAUInit@@@Z@@Attr@@QEAA@$$QEAV<lambda_1>@?1??Reg@@YAXAEAUInit@@@Z@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v36 = alloca ptr, align 8
@@ -65,8 +65,6 @@ L0:
   %t3 = load ptr, ptr %this.addr, align 8
   ret ptr %t3
 }
-
-$"??$?0V<lambda_1>@?1??Reg@@YAXAEAUInit@@@Z@@Attr@@QEAA@$$QEAV<lambda_1>@?1??Reg@@YAXAEAUInit@@@Z@@Z" = comdat any
 
 define linkonce_odr dso_local void @"?Add@Init@@QEAAXH$$QEAUAttr@@@Z"(ptr %this, i32 %a0, ptr %a1) comdat {
 L0:

@@ -372,6 +372,35 @@ def refused_by_llvm(text):
     return None
 
 
+GIVEN = """\
+struct Part { int* p; Part(); Part(const Part&); Part& operator=(const Part&); ~Part(); };
+struct Base { Part part; virtual ~Base(); };
+struct Derived : Base { Part more; };
+namespace n { template <class T> struct __declspec(dllexport) Box { T held; Part part; virtual ~Box() = default; }; }
+int run(Base* base) { Derived d; delete base; n::Box<int> box, other(box); box = other; return 0; }
+"""
+# What is generated though nobody wrote it: each one's name, the class it is in, its symbol and its line.
+GIVEN_NAMES = {("~Base", "Base", "??_GBase@@UEAAPEAXI@Z", 2), ("~Derived", "Derived", "??_GDerived@@UEAAPEAXI@Z", 3), ("~Box", "Box<int>", "??_G?$Box@H@n@@UEAAPEAXI@Z", 4),
+               ("Box", "Box<int>", "??0?$Box@H@n@@QEAA@XZ", 4), ("Box", "Box<int>", "??0?$Box@H@n@@QEAA@AEBU01@@Z", 4),
+               ("operator=", "Box<int>", "??4?$Box@H@n@@QEAAAEAU01@AEBU01@@Z", 4)}
+
+
+def given_described(frontend, work):
+    """What is wrong with how the functions of GIVEN are described that a class is given, or None."""
+    text, nodes = module_of(frontend, work, "given", GIVEN)
+    unnamed = re.findall(r"^define (?!.*!dbg).*$", text, re.M)
+    if unnamed:
+        return f"a function has no name for a debugger: {unnamed}"
+    found = set()
+    for node in nodes.values():
+        m = re.search(r'distinct !DISubprogram\(name: "([^"]*)", linkageName: "([^"]*)", scope: (!\d+), .*?line: (\d+)', node)
+        if m:
+            around = re.search(r'name: "([^"]*)"', nodes[m.group(3)])
+            found.add((m.group(1), around.group(1) if around else None, m.group(2), int(m.group(4))))
+    missing = GIVEN_NAMES - found
+    return f"not described: {missing}, but {found - GIVEN_NAMES}" if missing else None
+
+
 def main():
     frontend, work, only = sys.argv[1], pathlib.Path(sys.argv[2]).resolve(), sys.argv[3:]
     cases, failed = write_modules(frontend, work, only)
@@ -404,6 +433,10 @@ def main():
         if wrong:
             failures += 1
             print("blocks: " + wrong)
+        wrong = given_described(frontend, work)
+        if wrong:
+            failures += 1
+            print("what a class is given: " + wrong)
         wrong = types_described(frontend, work)
         if wrong:
             failures += 1

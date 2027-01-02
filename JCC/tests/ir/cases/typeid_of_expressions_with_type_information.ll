@@ -91,13 +91,13 @@ $"??1A@@UEAA@XZ" = comdat any
 
 @"??_7A@@6B@.rtti" = private unnamed_addr constant { [2 x ptr] } { [2 x ptr] [ptr @"??_R4A@@6B@", ptr @"??_GA@@UEAAPEAXI@Z"] }, comdat($"??_7A@@6B@"), align 8
 
-$"??_7A@@6B@" = comdat any
+$"??_7A@@6B@" = comdat largest
 
 @"??_7A@@6B@" = unnamed_addr alias ptr, getelementptr inbounds ({ [2 x ptr] }, ptr @"??_7A@@6B@.rtti", i32 0, i32 0, i32 1)
 
 @"??_7B@@6B@.rtti" = private unnamed_addr constant { [2 x ptr] } { [2 x ptr] [ptr @"??_R4B@@6B@", ptr @"??_GB@@UEAAPEAXI@Z"] }, comdat($"??_7B@@6B@"), align 8
 
-$"??_7B@@6B@" = comdat any
+$"??_7B@@6B@" = comdat largest
 
 @"??_7B@@6B@" = unnamed_addr alias ptr, getelementptr inbounds ({ [2 x ptr] }, ptr @"??_7B@@6B@.rtti", i32 0, i32 0, i32 1)
 

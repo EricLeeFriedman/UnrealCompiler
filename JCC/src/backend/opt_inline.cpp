@@ -14,7 +14,7 @@ namespace uc::be {
 namespace {
 
 // Instructions of a callee, less what the call itself would take, up to which it is copied.
-constexpr i32 SIZE_PLAIN = 45, SIZE_HINT = 65, SIZE_ONLY_ONCE = 400, SIZE_COLD = 0;
+constexpr i32 SIZE_PLAIN = 45, SIZE_HINT = 65, SIZE_ONLY_ONCE = 4000, SIZE_COLD = 0;
 // For a call in a clean-up. It seldom runs, but an object whose destructor is copied in need not be in memory.
 constexpr i32 SIZE_CLEAN_UP = 25;
 // What each call but one counts for that the callee makes itself, above its own instructions. A function that mostly calls others takes long
@@ -209,12 +209,13 @@ bool ends_anyway(const Opt* o, const View& v, const Inst& inst, u32 callee) {
 }
 
 // Whether an address is in a slot of the function.
+// (In code that is never reached an address may be made of itself.)
 bool in_own_slot(const View& v, Operand o) {
-    while (is_value(o)) {
+    for (u32 steps = 0; is_value(o) && steps < 64; steps++) {
         const Inst& x = v.insts[op_payload(o) - 1];
         if (x.op == OP_ALLOCA) return true;
         if (x.op != OP_PTRADD && x.op != OP_GEP) return false;
-        o = x.a;
+        o = x.op == OP_GEP ? v.extra[x.a] : x.a;
     }
     return false;
 }

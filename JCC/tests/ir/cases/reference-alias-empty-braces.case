@@ -1,0 +1,11 @@
+// "R{}" of a reference type R: a temporary of the type referred to, value-initialized.
+using CI = const int&; using RR = int&&; using CP = int* const&; using CD = const double&; using CB = const bool&; enum E { e0, e1 }; using CE = const E&;
+struct M { int x; }; using MP = int M::* const&; using FP = int (*const&)(int);
+int a(CI x) { return x + 1; } int b(RR x) { x += 5; return x; } int c(CP p) { return p == nullptr ? 3 : 4; } int d(CD x) { return static_cast<int>(x * 2) + 6; }
+int f(CE x) { return x + 7; } int g(MP p) { return p == nullptr ? 8 : 9; } int h(FP p) { return p ? 1 : 10; } int k(CB x) { return x ? 11 : 12; }
+template <class... A> int call(int (*p)(A...)) { return p(A{}...); }
+int run() {
+    CI r = CI{}; const int& s = CI{41};
+    int out = a(CI{}) + b(RR{}) * 3 + c(CP{}) * 5 + d(CD{}) * 7 + f(CE{}) * 11 + g(MP{}) * 13 + h(FP{}) * 17 + k(CB{}) * 19;
+    return out * 31 + r + s + call(a) + call(b) + call(c) + call(d) + call(k);
+}

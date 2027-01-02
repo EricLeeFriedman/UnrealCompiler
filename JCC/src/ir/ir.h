@@ -20,6 +20,19 @@ struct IrStats {
 };
 UC_ASSERT_PLAIN_DATA(IrStats);
 
+// A static member of a class template's instance that a function nothing calls names (see IrOptions::roots).
+struct IrNamedMember {
+    u32 decl;
+    u32 inst;
+};
+UC_ASSERT_PLAIN_DATA(IrNamedMember);
+enum : u32 { kMaxNamedMembers = 256 };
+struct IrNamedMembers {
+    u32 count;
+    IrNamedMember list[kMaxNamedMembers];
+};
+UC_ASSERT_PLAIN_DATA(IrNamedMembers);
+
 // How the module is written. Zero is the default: with debug information, CodeView's, as
 // clang-cl's /Z7 has it (see docs/frontend.md).
 struct IrOptions {
@@ -46,6 +59,12 @@ struct IrOptions {
     // written as /DEFAULTLIB before those of #pragma comment(lib).
     Slice<Str> default_libs;
     Parser* look_over;  // ir_look_over_prefix's own: nothing else sets it
+    // ir_emit_module's own, for the inline functions nothing calls from which a class template's static member can be
+    // reached: only `roots` and what they want are generated, into a module that is thrown away, and the static members
+    // of instances named on the way are put in `named`.
+    const IrNamedMember* roots;
+    u32 root_count;
+    IrNamedMembers* named;
 };
 UC_ASSERT_PLAIN_DATA(IrOptions);
 

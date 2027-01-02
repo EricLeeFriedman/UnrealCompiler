@@ -63,3 +63,16 @@ enum [[clang::enum_extensibility(open)]] Open { o1 = 1, o2 = 2 };
 void open_one(Open o) { switch (o) { case static_cast<Open>(3): case o1: case o2: break; } }
 enum Gone { g1, g2 __attribute__((unavailable)) };
 void gone(Gone g) { switch (g) { case g1: break; } }
+
+// Values of 128 bits, which need both halves, beside ranges.
+int wide(__int128 x) {
+    switch (x) {
+        case -((__int128)1 << 64): return 1;
+        case -7 ... -1: return 2;
+        case ((__int128)1 << 80) ... ((__int128)1 << 81): return 3;
+        case (__int128)1 << 64: return 4;
+        case (__int128)1 << 64: return 5; // error
+        case 0: return 6;
+    }
+    return 0;
+}

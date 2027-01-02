@@ -7376,22 +7376,6 @@ bool qualifiers_hide(u32 own, u32 brought, bool one_static) {
     return ((own ^ brought) & kCompared) == 0 && ((own & kRefs) == 0 || (brought & kRefs) == 0 || (own & kRefs) == (brought & kRefs));
 }
 
-// Whether two constraints as written are certainly not the same expression: other operators, or the names of two concepts, at one place.
-static bool constraints_written_apart(const Parser* p, u32 a, u32 b, u32 depth) {
-    while (a != 0 && p->nodes.data[a].kind == NodeKind::Paren) a = p->nodes.data[a].first;
-    while (b != 0 && p->nodes.data[b].kind == NodeKind::Paren) b = p->nodes.data[b].first;
-    if (a == 0 || b == 0 || depth > 32) return false;
-    const Node& x = p->nodes.data[a];
-    const Node& y = p->nodes.data[b];
-    const u32 x_concept = x.kind == NodeKind::Name ? named_concept(p, x.ref) : 0;
-    const u32 y_concept = y.kind == NodeKind::Name ? named_concept(p, y.ref) : 0;
-    if (x_concept != 0 && y_concept != 0) return x_concept != y_concept;
-    if (x.kind == NodeKind::Binary && y.kind == NodeKind::Binary) {
-        return x.op != y.op || constraints_written_apart(p, x.first, y.first, depth + 1) || constraints_written_apart(p, x.last, y.last, depth + 1);
-    }
-    return (x_concept != 0 && y.kind == NodeKind::Binary) || (y_concept != 0 && x.kind == NodeKind::Binary);
-}
-
 static bool nested_in_own(Sema* s, u32 fn, u32 at);
 
 // Whether the constraint-expressions of the requires-clauses at `a` and `b` are the same, each read in the instance of its class

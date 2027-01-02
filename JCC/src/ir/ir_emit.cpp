@@ -29405,6 +29405,9 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             Str unmade = temp_name(e);
             u32 make = e->labels++;
             u32 done = e->labels++;
+            // (Its address, before the branch: a use of it is on both ways, as of a structured binding's names.)
+            putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %.*s, i64 0\n", decl, S(name));
+            note_address(e, 'v', decl, Str{}, 0);
             putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(word), S(word_at));
             putf(e->out, "  %.*s = and i32 %.*s, %u\n", S(taken), S(word), bit);
             putf(e->out, "  %.*s = icmp eq i32 %.*s, 0\n", S(unmade), S(taken));
@@ -29413,8 +29416,6 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             Str marked = temp_name(e);
             putf(e->out, "  %.*s = or i32 %.*s, %u\n", S(marked), S(word), bit);
             putf(e->out, "  store i32 %.*s, ptr %.*s, align 4\n", S(marked), S(word_at));
-            putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %.*s, i64 0\n", decl, S(name));
-            note_address(e, 'v', decl, Str{}, 0);
             u32 alive = e->clean_count;
             const u32 parts = e->temp_count;
             call_if_thrown(e, kCallClearBit, kept_text(e, "atomicrmw and ptr %.*s, i32 %d monotonic, align 4", S(word_at), static_cast<int>(~bit)));
@@ -30767,10 +30768,6 @@ void declaration_statement(Emit* e, const Node& n) {
                 flush_temps(e);
                 break;
             case DeclKind::Decomposition:
-                if (has_specifier(e->s, decl, Kw::thread_local_)) {
-                    fail(e, "a thread_local structured binding");
-                    break;
-                }
                 declare_local(e, decl);
                 flush_temps(e);
                 bind_names(e, decl, d.init);

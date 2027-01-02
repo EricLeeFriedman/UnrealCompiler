@@ -31000,9 +31000,6 @@ void range_for_statement(Emit* e, u32 node) {
     begin_block(e, done);
 }
 
-// A GNU asm statement, "asm volatile("text" : outputs : inputs : clobbers)": LLVM's inline
-// assembly with the same text ("%0" written "$0"), constraints and clobbers. Outputs and inputs
-// are numbers or pointers; at most one output (with "+", also read: an input tied to it).
 // Appends to a constraint string being built (bounded; a longer one is cut, and LLVM refuses it).
 static u32 cons_add(char* buf, u32 len, const char* fmt, ...) {
     if (len >= 255) return len;
@@ -31013,6 +31010,103 @@ static u32 cons_add(char* buf, u32 len, const char* fmt, ...) {
     return added < 0 ? len : len + static_cast<u32>(added) > 255 ? 255 : len + static_cast<u32>(added);
 }
 
+// The text of an asm statement, from `*tok` on: each string literal's characters, run together.
+static Str read_asm_text(Emit* e, u32* tok, u32 end) {
+    Sema* s = e->s;
+    u64 text_at = arena_pos(e->scratch);
+    for (; *tok < end && tok_at(s, *tok).kind == Tok::StringLiteral; ++*tok) {
+        Temp temp = temp_begin(&s->scratch);
+        Str spelled = pp_spelling(s->p->pp, &s->scratch, tok_at(s, *tok));
+        for (u64 i = 1; i + 1 < spelled.len; ++i) {
+            char c = spelled.data[i];
+            if (c == '\\' && i + 2 < spelled.len) {
+                char x = spelled.data[++i];
+                c = x == 'n' ? '\n' : x == 't' ? '\t' : x;
+            }
+            *static_cast<char*>(arena_push(e->scratch, 1, 1)) = c;
+        }
+        temp_end(temp);
+    }
+    return Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at};
+}
+
+// Writes the text of an asm statement as LLVM's string has it: "%0" as "$0", "%[name]" as the number of the operand of that
+// name (`names`: each operand's, or 0). In `basic` assembly a "%" is only that. False when a name in it is no operand's.
+static bool put_asm_text(Emit* e, Str text, bool basic, Slice<const u32> names) {
+    for (u64 i = 0; i < text.len; ++i) {
+        char c = text.data[i];
+        if (c == '%' && basic) {
+            put(e->out, str_lit("%"));
+        } else if (c == '%' && i + 1 < text.len && text.data[i + 1] == '%') {
+            put(e->out, str_lit("%"));
+            ++i;
+        } else if (c == '%' && i + 2 < text.len && (text.data[i + 1] == '[' || (text.data[i + 2] == '[' && ((text.data[i + 1] >= 'a' && text.data[i + 1] <= 'z') || (text.data[i + 1] >= 'A' && text.data[i + 1] <= 'Z'))))) {
+            // A named operand, "%[name]" or with a modifier "%w[name]": by its number.
+            char modifier = text.data[i + 1] == '[' ? 0 : text.data[i + 1];
+            u64 open = modifier != 0 ? i + 2 : i + 1;
+            u64 close = open + 1;
+            while (close < text.len && text.data[close] != ']') ++close;
+            Str wanted = Str{text.data + open + 1, close - open - 1};
+            u32 number = ~0u;
+            for (u32 k = 0; k < names.count && number == ~0u; ++k) {
+                if (names.data[k] != 0 && str_eq(ident_text(e->s, names.data[k]), wanted)) number = k;
+            }
+            if (close >= text.len || number == ~0u) {
+                fail(e, "assembly naming an operand it does not have");
+                return false;
+            }
+            if (modifier != 0) {
+                putf(e->out, "${%u:%c}", number, modifier);
+            } else {
+                putf(e->out, "$%u", number);
+            }
+            i = close;
+        } else if (c == '%' && i + 2 < text.len && ((text.data[i + 1] >= 'a' && text.data[i + 1] <= 'z') || (text.data[i + 1] >= 'A' && text.data[i + 1] <= 'Z')) &&
+                   text.data[i + 2] >= '0' && text.data[i + 2] <= '9') {
+            // An operand with a modifier, "%q1": "${1:q}".
+            char modifier = text.data[i + 1];
+            i += 2;
+            put(e->out, str_lit("${"));
+            for (; i < text.len && text.data[i] >= '0' && text.data[i] <= '9'; ++i) *static_cast<char*>(arena_push(e->out, 1, 1)) = text.data[i];
+            --i;
+            putf(e->out, ":%c}", modifier);
+        } else if (c == '%') {
+            put(e->out, str_lit("$"));
+        } else if (c == '$') {
+            put(e->out, str_lit("$$"));
+        } else if (c >= 32 && c < 127 && c != '"' && c != '\\') {
+            *static_cast<char*>(arena_push(e->out, 1, 1)) = c;
+        } else {
+            putf(e->out, "\\%02X", static_cast<unsigned>(static_cast<u8>(c)));
+        }
+    }
+    return true;
+}
+
+// Stores what an asm statement's call gives, `result`, in its outputs `outs`: several are a structure of type `shape`.
+static void store_asm_outputs(Emit* e, Slice<const Val> outs, Str result, Str shape) {
+    for (u32 k = 0; k < outs.count; ++k) {
+        Val made = {};
+        made.text = result;
+        if (outs.count > 1) {
+            made.text = temp_name(e);
+            putf(e->out, "  %.*s = extractvalue %.*s %.*s, %u\n", S(made.text), S(shape), S(result), k);
+        }
+        if (outs.data[k].scalar.kind == kBool) {
+            // (A bool is given in a byte register, as clang gives it: its low bit, stored.)
+            Str bit = temp_name(e);
+            putf(e->out, "  %.*s = and i8 %.*s, 1\n  store i8 %.*s, ptr %.*s, align 1\n", S(bit), S(made.text), S(bit), S(outs.data[k].text));
+            continue;
+        }
+        made.scalar = outs.data[k].scalar;
+        made.type = outs.data[k].type;
+        store(e, made, outs.data[k].text);
+    }
+}
+
+// A GNU asm statement, "asm volatile("text" : outputs : inputs : clobbers)": LLVM's inline
+// assembly with the same text ("%0" written "$0"), constraints and clobbers. Outputs and inputs
+// are numbers or pointers, or objects in memory; an output with "+" is also read: an input tied to it.
 void gnu_asm(Emit* e, u32 node) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -31026,22 +31120,7 @@ void gnu_asm(Emit* e, u32 node) {
         return;
     }
     ++tok;
-    // The text: each string literal's characters, run together.
-    u64 text_at = arena_pos(e->scratch);
-    for (; tok < end && tok_at(s, tok).kind == Tok::StringLiteral; ++tok) {
-        Temp temp = temp_begin(&s->scratch);
-        Str spelled = pp_spelling(p->pp, &s->scratch, tok_at(s, tok));
-        for (u64 i = 1; i + 1 < spelled.len; ++i) {
-            char c = spelled.data[i];
-            if (c == '\\' && i + 2 < spelled.len) {
-                char x = spelled.data[++i];
-                c = x == 'n' ? '\n' : x == 't' ? '\t' : x;
-            }
-            *static_cast<char*>(arena_push(e->scratch, 1, 1)) = c;
-        }
-        temp_end(temp);
-    }
-    Str text = Str{reinterpret_cast<const char*>(e->scratch->base) + text_at, arena_pos(e->scratch) - text_at};
+    Str text = read_asm_text(e, &tok, end);
     // The operands: their constraints, in order, outputs first; the expressions are the node's children.
     enum : u32 { kMaxOperands = 8 };
     Str constraints[kMaxOperands] = {};
@@ -31339,53 +31418,7 @@ void gnu_asm(Emit* e, u32 node) {
     }
     // (Basic assembly, with no ":" after its text, has no operands: a "%" in it is a register's.)
     const bool basic = section == 0;
-    for (u64 i = 0; i < text.len; ++i) {
-        char c = text.data[i];
-        if (c == '%' && basic) {
-            put(e->out, str_lit("%"));
-        } else if (c == '%' && i + 1 < text.len && text.data[i + 1] == '%') {
-            put(e->out, str_lit("%"));
-            ++i;
-        } else if (c == '%' && i + 2 < text.len && (text.data[i + 1] == '[' || (text.data[i + 2] == '[' && ((text.data[i + 1] >= 'a' && text.data[i + 1] <= 'z') || (text.data[i + 1] >= 'A' && text.data[i + 1] <= 'Z'))))) {
-            // A named operand, "%[name]" or with a modifier "%w[name]": by its number.
-            char modifier = text.data[i + 1] == '[' ? 0 : text.data[i + 1];
-            u64 open = modifier != 0 ? i + 2 : i + 1;
-            u64 close = open + 1;
-            while (close < text.len && text.data[close] != ']') ++close;
-            Str wanted = Str{text.data + open + 1, close - open - 1};
-            u32 number = ~0u;
-            for (u32 k = 0; k < operand_count && number == ~0u; ++k) {
-                if (names[k] != 0 && str_eq(ident_text(s, names[k]), wanted)) number = k;
-            }
-            if (close >= text.len || number == ~0u) {
-                fail(e, "assembly naming an operand it does not have");
-                return;
-            }
-            if (modifier != 0) {
-                putf(e->out, "${%u:%c}", number, modifier);
-            } else {
-                putf(e->out, "$%u", number);
-            }
-            i = close;
-        } else if (c == '%' && i + 2 < text.len && ((text.data[i + 1] >= 'a' && text.data[i + 1] <= 'z') || (text.data[i + 1] >= 'A' && text.data[i + 1] <= 'Z')) &&
-                   text.data[i + 2] >= '0' && text.data[i + 2] <= '9') {
-            // An operand with a modifier, "%q1": "${1:q}".
-            char modifier = text.data[i + 1];
-            i += 2;
-            put(e->out, str_lit("${"));
-            for (; i < text.len && text.data[i] >= '0' && text.data[i] <= '9'; ++i) *static_cast<char*>(arena_push(e->out, 1, 1)) = text.data[i];
-            --i;
-            putf(e->out, ":%c}", modifier);
-        } else if (c == '%') {
-            put(e->out, str_lit("$"));
-        } else if (c == '$') {
-            put(e->out, str_lit("$$"));
-        } else if (c >= 32 && c < 127 && c != '"' && c != '\\') {
-            *static_cast<char*>(arena_push(e->out, 1, 1)) = c;
-        } else {
-            putf(e->out, "\\%02X", static_cast<unsigned>(static_cast<u8>(c)));
-        }
-    }
+    if (!put_asm_text(e, text, basic, Slice<const u32>{names, operand_count})) return;
     putf(e->out, "\", \"%.*s\"(", S(cons));
     // The outputs in memory, by address; the inputs in order; then the values the "+" outputs
     // start with.
@@ -31429,23 +31462,7 @@ void gnu_asm(Emit* e, u32 node) {
         }
         begin_block(e, on);
     }
-    for (u32 k = 0; k < outputs; ++k) {
-        Val made = {};
-        made.text = result;
-        if (outputs > 1) {
-            made.text = temp_name(e);
-            putf(e->out, "  %.*s = extractvalue %.*s %.*s, %u\n", S(made.text), S(shape), S(result), k);
-        }
-        if (outs[k].scalar.kind == kBool) {
-            // (A bool is given in a byte register, as clang gives it: its low bit, stored.)
-            Str bit = temp_name(e);
-            putf(e->out, "  %.*s = and i8 %.*s, 1\n  store i8 %.*s, ptr %.*s, align 1\n", S(bit), S(made.text), S(bit), S(outs[k].text));
-            continue;
-        }
-        made.scalar = outs[k].scalar;
-        made.type = outs[k].type;
-        store(e, made, outs[k].text);
-    }
+    store_asm_outputs(e, Slice<const Val>{outs, outputs}, result, shape);
 }
 
 // The label named `name` that "&&name" takes the address of: its place among the function's

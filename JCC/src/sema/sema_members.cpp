@@ -421,10 +421,24 @@ static void check_override_without_base(Sema* s, u32 fn, const DeclSyntax& x) {
 }
 
 // Whether a member function of class `cls` is marked "override".
-// Whether class `def` names a friend, who may convert to a base that others may not.
-static bool befriends(Sema* s, u32 def) {
-    for (u32 c = s->p->decls.data[def].first_child; c != 0; c = s->p->decls.data[c].next) {
-        if (s->p->decls.data[c].flags & kDeclFriend) return true;
+// Whether class `fn` is a member of may convert a pointer to class `def` to one to a base that others may not: a friend of `def`, as far
+// as one is written there at all, a class written inside it or one derived from it.
+static bool may_reach_bases(Sema* s, u32 fn, u32 def) {
+    const Parser* p = s->p;
+    const u32 own = p->scopes.data[p->decls.data[fn].scope].owner;
+    for (u32 in = own, steps = 0; in != 0 && steps < 64; in = p->decls.data[in].parent, ++steps) {
+        if (in == def) return true;
+    }
+    Type mine = {};
+    Type theirs = {};
+    mine.a = own;
+    theirs.a = def;
+    if (own == 0 || derives_from(s, mine, theirs)) return true;
+    u32 open = p->decls.data[def].tok;
+    while (open < p->toks.count && !tok_is(s, open, Tok::LBrace) && !tok_is(s, open, Tok::Semi)) ++open;
+    const u32 end = tok_is(s, open, Tok::LBrace) ? skip_group(s, open, p->toks.count) : open;
+    for (u32 tok = open; tok < end; ++tok) {
+        if (kw_at(s, tok) == Kw::friend_) return true;
     }
     return false;
 }
@@ -499,7 +513,7 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
                 (p->decls.data[mc.a].flags & kDeclDefinition) && !derives_from(s, mc, tc)) code = DiagCode::OverridesOtherReturn;
             // (And the other is one base of it, which all may convert to, [class.virtual]/8.)
             if (code == DiagCode::None && (mc.a != tc.a || mc.d != tc.d) && mc.d == 0 && tc.d == 0 && !decl_is_dependent(s, mc.a) && !decl_is_dependent(s, tc.a) && (p->decls.data[mc.a].flags & kDeclDefinition) &&
-                (base_is_repeated(s, Entity{mc.a, 0}, Entity{tc.a, 0}) || (base_conversion_barred(s, Entity{mc.a, 0}, Entity{tc.a, 0}) && !befriends(s, mc.a)))) code = DiagCode::OverridesOtherReturn;
+                (base_is_repeated(s, Entity{mc.a, 0}, Entity{tc.a, 0}) || (base_conversion_barred(s, Entity{mc.a, 0}, Entity{tc.a, 0}) && !may_reach_bases(s, fn, mc.a)))) code = DiagCode::OverridesOtherReturn;
         }
     }
     const bool overrides = overridden.count != 0 && !unknown;
@@ -1603,18 +1617,6 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
     else check_template_without_arguments(s, decl, x);
     const bool in_class = d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class;
     if (in_class) check_member_again(s, decl);
-    // ("friend void bar();" in a local class, not defining it: only a function declared in a block around it can be meant, [class.friend]/11.)
-    if (d.kind == DeclKind::Function && (d.flags & kDeclFriend) && !(d.flags & (kDeclDefinition | kDeclTemplated | kDeclSpecialization | kDeclDependent)) && !p->lang_c && d.name != 0 && d.name < kNameSpecial &&
-        d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Class && (p->decls.data[d.parent].flags & kDeclLocal) && d.tok > 0 && !tok_is(s, d.tok - 1, Tok::ColonColon)) {
-        bool declared = false;
-        for (u32 o = 1; o < decl && !declared; ++o) {
-            const Decl& other = p->decls.data[o];
-            declared = other.name == d.name && !(other.flags & kDeclFriend) && (other.kind != DeclKind::Function || (other.flags & kDeclLocal) == 0 ? false : functions_clash(s, decl, o));
-        }
-        // (Nor where the class declares a member of the name.)
-        for (u32 o = 1; o < p->decls.count && !declared; ++o) declared = o != decl && p->decls.data[o].name == d.name && p->decls.data[o].parent == d.parent && !(p->decls.data[o].flags & kDeclFriend);
-        if (!declared) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefinesNoMember);
-    }
     if (d.kind == DeclKind::Function && (x.extra & kSyntaxDeleted) && !p->lang_c) check_deleted_first(s, decl);
     // ("typedef D5 D6; D6::~D6() {}": a destructor is written with its class's own name.)
     if (d.kind == DeclKind::Function && d.name == kNameDestructor && !p->lang_c && d.tok > 0 && in_class) {
@@ -1653,7 +1655,10 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
     // ("auto operator delete(void*) {}": what these return is written, [basic.stc.dynamic].)
     if (d.kind == DeclKind::Function && !p->lang_c && (d.name == kNameOperatorNew || d.name == kNameOperatorNewArray || d.name == kNameOperatorDelete || d.name == kNameOperatorDeleteArray) &&
         has_specifier(s, decl, Kw::auto_)) {
-        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
+        // (Not where it is written after the parameters, "auto operator new(size_t) -> void*".)
+        u32 arrow = d.tok;
+        while (arrow < x.decl_end && !tok_is(s, arrow, Tok::Arrow)) ++arrow;
+        if (arrow >= x.decl_end) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
     }
     if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return;
     if (d.kind == DeclKind::Param && !param_checked_alone(s, decl)) return;

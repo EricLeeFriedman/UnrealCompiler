@@ -82,3 +82,17 @@ struct Held4 {
     Held4() : four("bugs"),  // error
               five("bugs") {}
 };
+
+// (Valid: who may convert to a private base, and a result type written after the parameters.)
+struct OfFriend;
+struct Reached : private Base { friend struct OfFriend; };
+struct OfFriend : Ret { Reached *f() override; };
+struct Around : private Base { struct Inside : Ret { Around *f() override; }; };
+struct Arrow { auto operator new(decltype(sizeof(0))) -> void*; };
+void local_friends() {
+    void declared(int);
+    struct Local {
+        friend void declared(int);
+        friend void declared();  // error
+    };
+}

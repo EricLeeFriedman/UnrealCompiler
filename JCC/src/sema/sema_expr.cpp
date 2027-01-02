@@ -22563,6 +22563,8 @@ static void check_qualified_friend(Sema* s, u32 decl) {
     if (tok_is(s, before, Tok::ColonColon)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::QualifiedFriendDefinition);
 }
 
+static bool signatures_differ(Sema* s, QualType mine, QualType other);
+
 // What a class defined inside a function may not have: static data members, member templates, and
 // friend functions defined in it.
 static void check_local_class_member(Sema* s, u32 decl) {
@@ -22593,7 +22595,10 @@ static void check_local_class_member(Sema* s, u32 decl) {
             if (kind != ScopeKind::Block && kind != ScopeKind::Function && kind != ScopeKind::Class) break;
             const u32* latest = p->names.find((u64{sc} << 32) | d.name);
             for (u32 other = latest != nullptr ? *latest : 0, n = 0; other != 0 && n < 64; other = p->decls.data[other].prev_named, ++n) {
-                if (other != decl && !(p->decls.data[other].flags & kDeclFriend)) return;
+                const Decl& o = p->decls.data[other];
+                if (other == decl || (o.flags & kDeclFriend)) continue;
+                // ("void bar(int);" declared there is another.)
+                if (o.kind != DeclKind::Function || kind == ScopeKind::Class || !signatures_differ(s, decl_type(s, decl, 0), decl_type(s, other, 0))) return;
             }
         }
         code = DiagCode::FriendDefinedInLocalClass;
@@ -52905,11 +52910,6 @@ static void report_typename_initializer(Sema* s, u32 decl) {
     for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
         const Node& n = p->nodes.data[child];
         if (n.kind != NodeKind::MemInit) continue;
-        // ("C() : z("bugs")" of "char z[3]".)
-        if (n.ref != 0 && n.first != 0 && p->decls.data[n.ref].kind == DeclKind::Field && p->nodes.data[n.first].kind == NodeKind::String && p->nodes.data[n.first].next == 0 && !scope_is_templated(p, d.scope)) {
-            const QualType type = decl_type(s, n.ref, 0);
-            if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array && string_overflows(s, type, n.first)) sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::StringTooLong);
-        }
         for (u32 i = n.tok, steps = 0; i > 0 && steps < 24; --i, ++steps) {
             if (kw_at(s, i) == Kw::typename_) {
                 sema_report(s, i, DiagSeverity::Error, DiagCode::SpecifiersDoNotFit);

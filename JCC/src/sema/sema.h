@@ -1028,6 +1028,8 @@ enum class DiagCode : u16 {
     SpecialFunctionForm,
     FunctionQualifiers,
     NotVirtual,
+    OverridesNothing,
+    MemberOfUndefined,
     OverridesFinal,
     OverridesOtherReturn,
     BitFieldForm,

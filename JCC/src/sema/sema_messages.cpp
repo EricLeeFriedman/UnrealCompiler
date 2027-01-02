@@ -280,6 +280,7 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::TypeAsValue: return "'%' is a type, and a value is wanted";
         case DiagCode::UnknownTypeName: return "there is no type named '%'";
         case DiagCode::NoMember: return "there is no member named '%'";
+        case DiagCode::OverridesNothing: return "'%' says override or final, but no base class has a virtual function of that name with these parameters";
         case DiagCode::NoMatchingFunction: return "no function '%' can take these arguments";
         case DiagCode::AmbiguousCall: return "more than one function '%' fits these arguments equally well";
         case DiagCode::DeletedFunction: return "'%' needs a function that is deleted";
@@ -323,6 +324,8 @@ const char* note_text(DiagCode code) {
         case DiagCode::MismatchedNewDelete: return "it is made here";
         case DiagCode::DeletedFunction: return "it is declared deleted here";
         case DiagCode::MemberNotAccessible: return "it is declared here, not as a public member";
+        case DiagCode::OverridesNothing: return "a base class has this function of the same name";
+        case DiagCode::MemberOfUndefined: return "the class is declared here, without its members";
         case DiagCode::OverloadedVirtual: return "the hidden function is declared here";
         case DiagCode::ShadowedLocal: case DiagCode::ShadowedMember: case DiagCode::ShadowedGlobal: return "the hidden one is declared here";
         case DiagCode::FunctionRedefined: case DiagCode::VariableRedefined: case DiagCode::LocalRedefined: case DiagCode::ClassRedefined:
@@ -493,6 +496,15 @@ void put_text(Writer* w, const SemaDiag& diag) {
     if (code == DiagCode::InvalidConversion && diag.tok != 0 && diag.detail.len != 0) {
         const PpToken& before = w->p->toks.data[diag.tok - 1];
         if ((before.kind == Tok::Identifier && kw_of(before) == Kw::return_) || (tok.kind == Tok::Identifier && kw_of(tok) == Kw::return_)) named = "the value cannot be converted to what the function returns";
+    }
+    // (The class is named, and the member that was wanted of it.)
+    if (code == DiagCode::MemberOfUndefined && tok.kind == Tok::Identifier && diag.among != 0 && w->p->decls.data[diag.among].name != 0) {
+        put(w, str_lit("'"));
+        put(w, strtab_get(&w->p->pp->session->idents, StrId{w->p->decls.data[diag.among].name}));
+        put(w, str_lit("' is only declared here, not defined, so '"));
+        put(w, strtab_get(&w->p->pp->session->idents, StrId{tok.ident}));
+        put(w, str_lit("' cannot be looked up in it (is the header that defines it included?)"));
+        return;
     }
     for (const char* c = named != nullptr ? named : sema_diag_text(code); *c != 0; ++c) {
         if (named != nullptr && *c == '%') put(w, strtab_get(&w->p->pp->session->idents, StrId{tok.ident}));
@@ -856,7 +868,7 @@ static u32 told_token(const Parser* p, DiagCode code, u32 tok) {
             if (const u32 name = told_initialized_name(p, tok); name != 0) return name;
             if (!told_initializes(p, tok)) return tok;
             return code == DiagCode::InvalidConversion && told_kind(p, tok - 1, Tok::LBrace) ? tok : tok - 2;
-        case DiagCode::NotVirtual:
+        case DiagCode::NotVirtual: case DiagCode::OverridesNothing:
             for (u32 at = tok, depth = 0; at < tok + 64 && at < p->toks.count; ++at) {
                 const Tok kind = p->toks.data[at].kind;
                 if (kind == Tok::LParen) ++depth;

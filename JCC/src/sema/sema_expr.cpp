@@ -7505,7 +7505,14 @@ static bool may_have_using_enum(Sema* s, Entity cls, u32 depth) {
 
 // The class that "there is no member of this name" at `tok` is about, for a name near the one written to be looked for in it.
 static void note_looked_in(Sema* s, u32 tok, u32 cls) {
-    if (s->diags.count != 0 && s->diags.data[s->diags.count - 1].tok == tok) s->diags.data[s->diags.count - 1].among = cls;
+    if (s->diags.count == 0 || s->diags.data[s->diags.count - 1].tok != tok) return;
+    SemaDiag& told = s->diags.data[s->diags.count - 1];
+    told.among = cls;
+    // (A class that was never defined has no members to miss: that it is only declared is the mistake.)
+    const Decl& c = s->p->decls.data[cls];
+    if (c.kind != DeclKind::Class || (c.flags & (kDeclDefinition | kDeclTemplated | kDeclSpecialization)) || tag_definition(s, cls) != 0) return;
+    told.code = static_cast<u16>(DiagCode::MemberOfUndefined);
+    told.note = c.tok;
 }
 
 // Whether `type` is a class whose definition is at hand that has no member `name`, nor has a base of it.

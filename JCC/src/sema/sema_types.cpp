@@ -1813,6 +1813,8 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::FunctionQualifiers: return "only a member function that is not static takes const, volatile, & or && after its parameters";
         case DiagCode::PropertyWithoutAccessor: return "this property declares no get or put function for what is done with it";
         case DiagCode::AddressOfProperty: return "a property has no address";
+        case DiagCode::OverridesNothing: return "this function says override or final, but no base class has a virtual function of its name with these parameters";
+        case DiagCode::MemberOfUndefined: return "a member is looked for in a class that is only declared here, not defined: is the header that defines it included?";
         case DiagCode::NotVirtual: return "\"= 0\", override and final are for a virtual function, and override for one that overrides another";
         case DiagCode::MemberBoundToTemporary: return "a member that is a reference is bound to a temporary";
         case DiagCode::NoTemplateToSpecialize: return "no function template matches this specialization";

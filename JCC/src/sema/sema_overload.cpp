@@ -3419,6 +3419,23 @@ static bool list_not_constructed(Sema* s, const Expr& arg, QualType target, bool
     return none || (arg.list_zero && made.kind == Overload::None);
 }
 
+static bool list_deduces_nothing(Sema* s, QualType param, bool empty);
+
+// Whether the function template `d` may take `argc` arguments, by how many parameters it has.
+static bool template_may_take(Sema* s, const Decl& d, u32 argc) {
+    const u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : 0;
+    if (fn == 0) return true;
+    u32 params = 0;
+    for (u32 c = s->p->decls.data[fn].first_child; c != 0; c = s->p->decls.data[c].next) {
+        if (s->p->decls.data[c].kind != DeclKind::Param) continue;
+        ++params;
+        if (s->p->decls.data[c].flags & kDeclPack) return true;
+    }
+    if (params >= argc) return true;
+    const QualType written = decl_type_written(s, fn);
+    return written != 0 && (type_of(s, type_of(s, written).canonical).flags & kTypeVariadic) != 0;
+}
+
 // Whether `cls` has constructors from a std::initializer_list, its own and those it takes from its bases, all of them
 // explicit, and no other that is not and could take `argc` arguments but to copy or move it: an argument in braces is then made by none.
 static bool only_explicit_list_constructors(Sema* s, QualType cls, const Expr& given, u32 argc) {
@@ -3448,6 +3465,12 @@ static bool only_explicit_list_constructors(Sema* s, QualType cls, const Expr& g
             if (d.kind == DeclKind::FunctionTemplate && d.target != 0 && has_specifier(s, d.target, Kw::explicit_) &&
                 explicit_in(s, d.target, of_env) == 1)
                 continue;
+            // (Nor does one of too few parameters, unless it is deduced from the list itself, "X(std::initializer_list<T>)".)
+            if (d.kind == DeclKind::FunctionTemplate && !template_may_take(s, d, argc)) {
+                const QualType written = decl_type_written(s, d.target);
+                const Type wt = written != 0 ? type_of(s, type_of(s, written).canonical) : Type{};
+                if (wt.kind == TypeKind::Function && wt.c != 0 && list_deduces_nothing(s, s->type_lists.data[wt.b], false)) continue;
+            }
             if (d.kind != DeclKind::Function) return false;
             const QualType type = decl_type(s, x, of_env);
             if (type == 0 || is_unresolved(s, type)) return false;
@@ -4255,17 +4278,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                     if (d.scope != scope) continue;
                     if (d.kind != DeclKind::Function) {
                         // (A constructor template: one that may take that many, not judged here.)
-                        u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : 0;
-                        u32 params = 0;
-                        bool pack = fn == 0;
-                        for (u32 c = fn != 0 ? s->p->decls.data[fn].first_child : 0; c != 0; c = s->p->decls.data[c].next) {
-                            if (s->p->decls.data[c].kind != DeclKind::Param) continue;
-                            ++params;
-                            if (s->p->decls.data[c].flags & kDeclPack) pack = true;
-                        }
-                        const QualType written = !pack && params < arg.list_count ? decl_type_written(s, fn) : 0;
-                        const bool any_number = written != 0 && (type_of(s, type_of(s, written).canonical).flags & kTypeVariadic) != 0;
-                        if (pack || any_number || params >= arg.list_count) other = true;
+                        other = other || template_may_take(s, d, arg.list_count);
                         continue;
                     }
                     QualType ct = decl_type(s, x, env);

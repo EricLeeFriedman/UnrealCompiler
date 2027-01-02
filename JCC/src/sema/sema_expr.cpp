@@ -36266,7 +36266,9 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                 nulls_from = first_arg;
                 continue;
             }
-            if (kind != NodeKind::Pack && template_total < 3 && argc < kMaxCallArgs && untyped_function(type_expr(t, arg, depth + 1))) {
+            // (Or typed as what was picked there before: see named_set_type.)
+            if (kind != NodeKind::Pack && template_total < 3 && argc < kMaxCallArgs &&
+                (untyped_function(type_expr(t, arg, depth + 1)) || named_set_type(t, arg, depth))) {
                 // "U s(identity);": what it converts to is what the parameter it is given to says.
                 Expr of_templates = {};
                 if (const u32 named = names_templates(t, arg, &of_templates); named != 0) {

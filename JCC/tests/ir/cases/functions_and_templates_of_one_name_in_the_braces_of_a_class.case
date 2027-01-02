@@ -1,0 +1,25 @@
+// T{f} of plain functions and a template named f beside it: the function is picked again each time the braces are read.
+struct S { int v; }; 
+struct Fn { int k; Fn(int (*f)(int)) : k(f(1) + 10) {} Fn(int (*f)(S*)) : k(f(nullptr) + 100) {} };
+template <class T, class... U> static int a(T, U...) { return 6; } static int a(S*) noexcept { return 8; }
+template <int N> static int b(int) { return 7; } template <class T> static int b(T) { return 6; } static int b(S*) noexcept { return 8; }
+template <class T> concept Num = requires(T t) { t + 1; };
+template <class T> static int c(const T*) requires Num<T> { return 4; } template <class T> static int c(T) { return 6; } static int c(S*) noexcept { return 8; }
+template <class T> static int d(T*) { return 4; } template <class T> static int d(T) { return 6; } static int d(S*) noexcept { return 8; }
+static int e(int*) noexcept { return 4; } template <class T> static int e(T) { return 6; } static int e(S*) noexcept { return 8; }
+int c_0() { return Fn{a}.k; } int c_1() { return Fn{b}.k; } int c_2() { return Fn{c}.k; } int c_3() { return Fn{d}.k; }  int c_4() { return Fn{e}.k; }
+int c_10() { return Fn(a).k; } int c_11() { return Fn(b).k; } int c_12() { return Fn(c).k; } int c_13() { return Fn(d).k; }  int c_14() { return Fn(e).k; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    return static_cast<int>(h & 0x7fffffff);
+}

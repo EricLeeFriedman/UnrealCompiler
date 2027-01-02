@@ -53818,7 +53818,7 @@ static bool using_named_again(Sema* s, u32 decl) {
         const u32 tok = p->decls.data[of].tok;
         if (tok < 3 || !tok_is(s, tok - 1, Tok::ColonColon) || !(tok_is(s, tok + 1, Tok::Semi) || tok_is(s, tok + 1, Tok::Comma))) return 0;
         u32 first = tok;
-        while (first >= 2 && tok_is(s, first - 1, Tok::ColonColon) && tok_at(s, first - 2).kind == Tok::Identifier) first -= 2;
+        while (first >= 2 && tok_is(s, first - 1, Tok::ColonColon) && tok_at(s, first - 2).kind == Tok::Identifier && tok_at(s, first - 2).reserved == 0) first -= 2;
         if (first == tok) return 0;
         if (first != 0 && tok_is(s, first - 1, Tok::ColonColon)) --first;  // ("::N::A::x")
         if (first == 0 || !(kw_at(s, first - 1) == Kw::using_ || tok_is(s, first - 1, Tok::Comma))) return 0;

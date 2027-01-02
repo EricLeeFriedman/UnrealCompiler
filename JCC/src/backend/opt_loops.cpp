@@ -14,6 +14,7 @@
 // cleans up afterwards: so what is written here is what the code generator sees.
 #include "backend/opt_body.h"
 
+#include <bit>
 #include <utility>
 
 namespace uc::be {
@@ -24,6 +25,7 @@ constexpr u32 MOST_IN_LOOP = 64;     // instructions
 constexpr u32 MOST_VECTORS = 24;     // of them, those done in vectors
 constexpr u32 MOST_COPIES = 2;       // vectors of the same in one round
 constexpr u32 MOST_QUESTIONS = 6;    // pairs of arrays that may overlap
+constexpr i64 MOST_APART = 1 << 20;  // bytes between the elements that are gathered
 
 enum Kind : u8 {
     K_OTHER,    // not known (yet), or not wanted
@@ -64,6 +66,8 @@ struct Vectors {
     Operand limit;
     bool of_next;            // the test is of what the counter is next
     bool straight_out;       // when no round is left the loop is not entered again
+    bool cut;                // what is tested is the lower half of a counter of 64 bits
+    bool with_limit;         // there is a round for the limit too ("<=", and not "<")
     u8 stay;                 // the predicate that says there is another round
     bool unsigned_ok, signed_ok;  // the counter does not wrap around while the loop runs
     u32 loc;
@@ -303,26 +307,39 @@ bool find_end(Vectors* v) {
     v->stay = end.b == v->b ? test.sub : opposite(test.sub);
     Operand tested = test.a;
     v->limit = test.b;
-    if (is_inside(v, v->limit)) {
+    // (A number from before the loop may be cut where it is used.)
+    auto is_steady = [&](Operand o) { return !is_inside(v, o) || (inst_at(v, index_of(v, o)).op == OP_TRUNC && !is_inside(v, inst_at(v, index_of(v, o)).a)); };
+    if (!is_steady(v->limit)) {
         std::swap(tested, v->limit);
         v->stay = swapped(v->stay);
     }
-    if (is_inside(v, v->limit) || !is_inside(v, tested)) return false;
+    if (!is_steady(v->limit) || !is_inside(v, tested)) return false;
+    v->with_limit = v->stay == P_SLE || v->stay == P_ULE;
+    TypeId counts = test.type;
+    const Inst& lower = inst_at(v, index_of(v, tested));
+    v->cut = lower.op == OP_TRUNC && test.type == T_I32 && lower.b == T_I64;
+    if (v->cut) {
+        tested = lower.a;
+        counts = T_I64;
+        if (!is_inside(v, tested)) return false;
+    }
     for (u32 k = 0; k < v->count && inst_at(v, k).op == OP_PHI; k++) {
         const Operand phi = op_value(v->first + k + 1);
         i64 step = 0, by = 0;
-        if (inst_at(v, k).type != test.type || !distance(v, given(v, k, true), phi, &step) || !distance(v, tested, phi, &by) || (by && by != step)) continue;
+        if (inst_at(v, k).type != counts || !distance(v, given(v, k, true), phi, &step) || !distance(v, tested, phi, &by) || (by && by != step)) continue;
         const u64 size = static_cast<u64>(step < 0 ? 0 - static_cast<u64>(step) : static_cast<u64>(step));
         if (!size || (size & (size - 1)) || size > 4096) return false;
-        if (v->stay != P_NE && (v->stay != P_ULT && v->stay != P_SLT)) return false;
+        if (v->stay != P_NE && v->stay != P_ULT && v->stay != P_SLT && !v->with_limit) return false;
         if (v->stay != P_NE && (step < 0 || (!by && size > 1))) return false;
         v->counter = k;
         v->of_next = by != 0;
         i64 start = 0;
         const bool known = int_value(m, given(v, k, false), test.type, &start) && start >= 0;
         const bool counts_up = (inst_at(v, k).flags & PHI_NOT_NEGATIVE) != 0;
-        v->unsigned_ok = v->stay == P_ULT || (v->stay == P_SLT && (known || counts_up)) || (v->stay == P_NE && step == 1);  // (the last one is asked for)
-        v->signed_ok = v->stay == P_SLT;
+        // (Up to a limit that is the largest number there is the loop would not end.)
+        const bool by_sign = v->stay == P_SLT || v->stay == P_SLE;
+        v->unsigned_ok = !v->cut && (v->stay == P_ULT || v->stay == P_ULE || (by_sign && (known || counts_up)) || (v->stay == P_NE && step == 1));  // (the last one is asked for)
+        v->signed_ok = !v->cut && by_sign;
         return true;
     }
     return false;
@@ -330,6 +347,7 @@ bool find_end(Vectors* v) {
 
 // Whether a branch on the only way to the loop has found out that the counter starts below its limit.
 bool is_ordered(const Vectors* v) {
+    if (v->cut) return false;
     const View& in = v->in;
     const Operand start = given(v, v->counter, false);
     const u8 below = v->stay == P_NE ? u8{P_ULT} : v->stay;
@@ -411,17 +429,20 @@ Spot spot_of(const Vectors* v, Operand address) {
 
 // How often the loop goes around when that is known now; else 0.
 u64 known_rounds(const Vectors* v) {
-    const TypeId type = inst_at(v, v->counter).type;
+    const TypeId type = v->cut ? T_I32 : inst_at(v, v->counter).type;
     i64 start = 0, limit = 0;
-    if (type == T_PTR || !int_value(v->m, given(v, v->counter, false), type, &start) || !int_value(v->m, v->limit, type, &limit)) return 0;
+    if (type == T_PTR || !int_value(v->m, given(v, v->counter, false), inst_at(v, v->counter).type, &start) || !int_value(v->m, v->limit, type, &limit)) return 0;
+    if (v->cut) start = static_cast<i32>(start);
     if (v->stay != P_NE && !compare_ints(v->stay, start, limit)) return 0;
     const i64 step = v->parts[v->counter].step;
     const u64 far = (step < 0 ? static_cast<u64>(start) - static_cast<u64>(limit) : static_cast<u64>(limit) - static_cast<u64>(start)) & mask_of(int_bits(v->m, type));
     const u64 size = static_cast<u64>(step < 0 ? -step : step);
-    return far / size + (v->of_next ? far % size != 0 : 1);  // (the last step may go past the limit)
+    return far / size + (v->with_limit || far % size != 0) + !v->of_next;  // (the last step may go past the limit)
 }
 
-struct Question { Operand store, other; u32 store_size, other_size; };
+struct Question { Operand store, other; u32 store_size, other_size; i64 other_step; };
+// Whether the two go on by the same in each round.
+bool go_together(const Question& q) { return q.store_size == q.other_size && q.other_step == q.store_size; }
 
 // Whether the loop in block `b` can be done in vectors. `questions`: what has to be asked before.
 bool look_at_loop(Vectors* v, u32 b, Array<Question>* questions) {
@@ -488,6 +509,7 @@ bool look_at_loop(Vectors* v, u32 b, Array<Question>* questions) {
     }
     if (vectors > MOST_VECTORS || !widest) return false;
     v->lanes = 16 / widest;
+    u32 gathers = 0, once = 0;
     for (u32 k = 0; k + 1 < v->count; k++) {
         const Part& p = v->parts[k];
         const Inst& inst = inst_at(v, k);
@@ -495,12 +517,22 @@ bool look_at_loop(Vectors* v, u32 b, Array<Question>* questions) {
         if (p.kind == K_VECTOR && p.size != widest) converts = true;
         if (p.kind != K_VECTOR && inst.op != OP_STORE) continue;
         if (inst.op != OP_LOAD && inst.op != OP_STORE) continue;
-        // The next element is right behind this one.
+        // The next element is right behind this one, or a load gathers them from where they are: a column, or a field of structs.
         const Operand address = inst.op == OP_LOAD ? inst.a : inst.b;
+        const i64 size = lane_size(inst.type);
         i64 step = 0;
-        if (!step_of(v, address, &step) || step != static_cast<i64>(lane_size(inst.type)) || lane_size(inst.type) * v->lanes < 4) return false;
+        if (!step_of(v, address, &step) || size * v->lanes < 4) return false;
+        if (!step && inst.op == OP_LOAD) {
+            // (One place, which only a store that may be to it kept in the loop: it is loaded before.)
+            once++;
+        } else if (step != size) {
+            if (inst.op != OP_LOAD || size < 4 || size != widest || (step < size && step > -size) || step > MOST_APART || step < -MOST_APART) return false;
+            gathers++;
+        }
         want_round(v, address);
     }
+    // (Each lane but the first is one instruction more then, which the others have to save.)
+    if (3 * gathers > vectors - once) return false;
     if (converts && v->lanes == 2) return false;
     v->copies = v->lanes <= 4 && vectors <= 10 ? 2 : 1;
 
@@ -528,7 +560,9 @@ bool look_at_loop(Vectors* v, u32 b, Array<Question>* questions) {
             for (const Question& q : *questions) asked |= q.store == store.b && q.other == address && q.other_size == other_size;
             if (asked) continue;
             if (questions->count == MOST_QUESTIONS) return false;
-            questions->push(Question{store.b, address, size, other_size});
+            i64 other_step = 0;
+            step_of(v, address, &other_step);
+            questions->push(Question{store.b, address, size, other_size, other_step});
         }
     }
 
@@ -729,6 +763,28 @@ void write_vector(Vectors* v, u32 k, u32 c) {
     if (inst.op == OP_LOAD || stores) {
         const TypeId vector = vector_of(v, inst.type);
         Operand address = steady(v, stores ? inst.b : inst.a, false);
+        i64 step = 0;
+        step_of(v, stores ? inst.b : inst.a, &step);
+        if (!stores && !step) return;  // (it is there)
+        if (!stores && step != size) {
+            // (As floats, which go from memory to where they are wanted.)
+            const TypeId element = size == 4 ? T_FLOAT : T_DOUBLE, floats = type_vector(m, element, v->lanes);
+            Operand all = op_const(C_UNDEF);
+            for (u32 n = 0; n < v->lanes; n++) {
+                Inst access = make_inst(OP_LOAD, element, moved(v, T_PTR, address, int_operand(m, T_I64, step * (c * v->lanes + n))), 0);
+                access.flags = static_cast<u16>(align_of(m, inst));
+                const Operand one = put(v, access);
+                const u32 x = v->out->extra.count;
+                u32* words = v->out->extra.push_n(4);
+                words[0] = all;
+                words[1] = one;
+                words[2] = op_imm(static_cast<i32>(n));
+                words[3] = T_I64;
+                all = put(v, OP_INSERTELEMENT, floats, x, 0);
+            }
+            *to = cast(v, vector, floats, all);
+            return;
+        }
         const u32 bytes = size * v->lanes;
         if (c) address = put(v, OP_PTRADD, T_I64, address, int_operand(m, T_I64, c * bytes));
         const TypeId as = bytes == 16 ? vector : int_lane(bytes), whole = bytes == 16 ? vector : type_vector(m, as, 16 / bytes);
@@ -834,10 +890,18 @@ void put_phi_entry(Body* out, Inst* phi, Operand value, u32 from) {
     phi->b++;
 }
 
+// What is tested at the loop's end, before the first round.
+Operand first_tested(Vectors* v) {
+    const Operand start = given(v, v->counter, false);
+    i64 is = 0;
+    if (!v->cut) return start;
+    return int_value(v->m, start, T_I64, &is) ? int_operand(v->m, T_I32, static_cast<i32>(is)) : put(v, OP_TRUNC, T_I32, start, T_I64);
+}
+
 // How often the loop goes around, in 64 bits, of what is known before it. (0 when it is too often for that.)
 Operand count_rounds(Vectors* v) {
-    const TypeId type = inst_at(v, v->counter).type;
-    Operand start = given(v, v->counter, false), limit = v->limit;
+    const TypeId type = v->cut ? T_I32 : inst_at(v, v->counter).type;
+    Operand start = first_tested(v), limit = steady(v, v->limit, true);
     const i64 step = v->parts[v->counter].step;
     const TypeId number = type == T_PTR ? T_I64 : type;
     if (type == T_PTR) {
@@ -852,9 +916,9 @@ Operand count_rounds(Vectors* v) {
     u32 log = 0;
     for (u64 size = static_cast<u64>(step < 0 ? -step : step); size > 1; size /= 2) log++;
     // (The last step may go past the limit, unless the two are to meet.)
-    if (log && v->stay != P_NE) n = reckon(v, OP_ADD, T_I64, n, int_operand(v->m, T_I64, (i64{1} << log) - 1));
+    if (log && v->stay != P_NE && !v->with_limit) n = reckon(v, OP_ADD, T_I64, n, int_operand(v->m, T_I64, (i64{1} << log) - 1));
     n = reckon(v, OP_LSHR, T_I64, n, int_operand(v->m, T_I64, log));
-    return v->of_next ? n : reckon(v, OP_ADD, T_I64, n, int_operand(v->m, T_I64, 1));
+    return reckon(v, OP_ADD, T_I64, n, int_operand(v->m, T_I64, !v->of_next + v->with_limit));
 }
 
 // The blocks written before the loop, by their numbers in `out`.
@@ -879,27 +943,35 @@ Operand write_questions(Vectors* v, const Array<Question>& questions, const NewB
         body_open(out);
     };
     body_open(out);
-    if (orders) ask(compare(v, v->stay == P_SLT ? P_SGT : P_UGT, inst_at(v, v->counter).type, v->limit, given(v, v->counter, false)));
+    if (orders) {
+        const Operand start = first_tested(v), limit = steady(v, v->limit, true);
+        ask(compare(v, v->stay == P_NE ? u8{P_UGT} : swapped(v->stay), v->cut ? T_I32 : inst_at(v, v->counter).type, limit, start));
+    }
     const Operand rounds = known ? int_operand(m, T_I64, static_cast<i64>(known)) : count_rounds(v);
     if (!known) ask(compare(v, v->straight_out ? P_UGE : P_UGT, T_I64, rounds, int_operand(m, T_I64, chunk)));
     for (const Question& q : questions) {
         const Operand to = put(v, OP_PTRTOINT, T_I64, steady(v, q.store, true), T_PTR), other = put(v, OP_PTRTOINT, T_I64, steady(v, q.other, true), T_PTR);
-        if (q.store_size == q.other_size) {
+        if (go_together(q)) {
             // Both go on by the same: it is enough that they are never both among the elements of one round.
             const i64 far = i64{chunk} * q.store_size;
             const Operand between = put(v, OP_ADD, T_I64, put(v, OP_SUB, T_I64, to, other), int_operand(m, T_I64, far - 1));
             ask(compare(v, P_UGT, T_I64, between, int_operand(m, T_I64, 2 * far - 2)));
             continue;
         }
-        auto end_of = [&](Operand from, u32 size) {
-            return put(v, OP_ADD, T_I64, from, reckon(v, OP_SHL, T_I64, rounds, int_operand(m, T_I64, size == 1 ? 0 : size == 2 ? 1 : size == 4 ? 2 : 3)));
+        auto after = [&](Operand from, i64 step) {
+            const u64 far = static_cast<u64>(step);
+            const bool shifts = step > 0 && !(far & (far - 1));
+            return put(v, OP_ADD, T_I64, from, shifts ? reckon(v, OP_SHL, T_I64, rounds, int_operand(m, T_I64, std::countr_zero(far))) : reckon(v, OP_MUL, T_I64, rounds, int_operand(m, T_I64, step)));
         };
+        // (Where the first byte of the other is, and where it ends. What goes down is where it will be one round too late, which is before all of it.)
+        const Operand low = q.other_step < 0 ? after(other, q.other_step) : other;
+        const Operand high = q.other_step <= 0 ? put(v, OP_ADD, T_I64, other, int_operand(m, T_I64, q.other_size)) : after(other, q.other_step);
         // (Behind each other in either order: a "no" to the first is asked the second.)
         asked += 2;
-        put_question(v, compare(v, P_ULE, T_I64, end_of(to, q.store_size), other), asked == at.count ? at.prepare : at.first + asked, at.first + asked - 1);
+        put_question(v, compare(v, P_ULE, T_I64, after(to, q.store_size), low), asked == at.count ? at.prepare : at.first + asked, at.first + asked - 1);
         body_close(out);
         body_open(out);
-        put_question(v, compare(v, P_ULE, T_I64, end_of(other, q.other_size), to), asked == at.count ? at.prepare : at.first + asked, at.whole);
+        put_question(v, compare(v, P_ULE, T_I64, high, to), asked == at.count ? at.prepare : at.first + asked, at.whole);
         body_close(out);
         body_open(out);
     }
@@ -1054,12 +1126,12 @@ void write_loop(Vectors* v, const Array<Question>& questions) {
     i64 known_start = 0;
     const bool from_nothing = int_value(m, start, counter.type, &known_start) && !known_start;
     // (That the counter starts below its limit: for "not equal" only of a number of 32 bits that is widened.)
-    const bool orders = !known && (v->stay != P_NE || (counter.type == T_I32 && !from_nothing)) && !is_ordered(v);
+    const bool orders = !known && (v->stay != P_NE || ((counter.type == T_I32 || v->cut) && !from_nothing)) && !is_ordered(v);
 
     NewBlocks at = {};
     at.first = out->blocks.count;
     at.count = !known + orders + questions.count;
-    for (const Question& q : questions) at.count += q.store_size != q.other_size;
+    for (const Question& q : questions) at.count += !go_together(q);
     at.whole = at.first + at.count;
     at.prepare = at.whole + 1;
     at.vectors = at.whole + 2;
@@ -1075,6 +1147,15 @@ void write_loop(Vectors* v, const Array<Question>& questions) {
         visit_vectors(v, k, [&](Operand o, TypeId) {
             if (is_inside(v, o) && part_of(v, o)->kind == K_STEADY) want_round(v, o);
         });
+    }
+    for (u32 k = 0; k + 1 < v->count; k++) {
+        const Inst& inst = inst_at(v, k);
+        i64 step = 0;
+        if (v->parts[k].kind != K_VECTOR || inst.op != OP_LOAD || !step_of(v, inst.a, &step) || step) continue;
+        Inst load = make_inst(OP_LOAD, inst.type, steady(v, inst.a, true), 0);
+        load.flags = static_cast<u16>(align_of(m, inst));
+        const Operand all = in_all(v, put(v, load), inst.type);
+        for (u32 c = 0; c < v->copies; c++) v->parts[k].vec[c] = all;
     }
     const Operand most = v->straight_out ? rounds : reckon(v, OP_SUB, T_I64, rounds, int_operand(m, T_I64, 1));
     const Operand done = reckon(v, OP_AND, T_I64, most, int_operand(m, T_I64, -i64{chunk}));

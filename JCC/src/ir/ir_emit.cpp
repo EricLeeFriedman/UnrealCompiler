@@ -33598,11 +33598,95 @@ static bool gnu_attribute(Sema* s, u32 decl, Str word) {
     return gnu_attribute_at(s, decl, word) != 0;
 }
 
-// "section \"name\"" for "__attribute__((section("name")))" on `decl`, after `before`; empty without one.
-static Str section_text(Sema* s, Arena* out, u32 decl, const char* before) {
-    u32 tok = gnu_attribute_at(s, decl, str_lit("section"));
-    if (tok == 0 || !tok_is(s, tok + 1, Tok::LParen) || tok_at(s, tok + 2).kind != Tok::StringLiteral) return Str{};
-    Str quoted = pp_spelling(s->p->pp, out, tok_at(s, tok + 2));
+// The string of "__declspec(word("name"))" on `decl`, as written; empty without one.
+static Str declspec_string(Sema* s, Arena* out, u32 decl, Str word) {
+    if (!sema_writes_gnu_attribute(s, word)) return Str{};
+    u32 all[16] = {};
+    const u32 count = sema_redeclarations(s, decl, all, 16);
+    for (u32 i = 0; i < count; ++i) {
+        const DeclSyntax* sx = syntax_or_null(s, all[i]);
+        if (sx == nullptr) continue;
+        const u32 end = max_of(sx->spec_end, sx->decl_end);
+        for (u32 tok = sx->spec_first; tok < end; ++tok) {
+            const PpToken& t = tok_at(s, tok);
+            if (t.kind == Tok::Identifier && t.reserved == 0 && str_eq(ident_text(s, t.ident), word) && tok_is(s, tok + 1, Tok::LParen) &&
+                tok_at(s, tok + 2).kind == Tok::StringLiteral) {
+                return pp_spelling(s->p->pp, out, tok_at(s, tok + 2));
+            }
+        }
+    }
+    return Str{};
+}
+
+// What #pragma `kind` (data_seg, bss_seg, const_seg, code_seg or init_seg) says where `decl` is defined: the name it gives, as
+// written ("compiler" or "lib" for init_seg), empty where the usual one is meant. (push, pop and their labels are followed.)
+static Str segment_at(Sema* s, Arena* out, u32 decl, const char* kind) {
+    const Parser* p = s->p;
+    if (p->segment_pragmas.count == 0) return Str{};
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr) return Str{};
+    Str held = {};
+    struct Saved {
+        Str name;
+        u32 label;
+    };
+    Saved stack[16] = {};
+    u32 depth = 0;
+    for (u32 i = 0; i + 2 < p->segment_pragmas.count && p->segment_pragmas.data[i] <= sx->spec_first; i += 3) {
+        const PpToken* t = p->pp->out.data + p->segment_pragmas.data[i + 1];
+        const u32 n = p->segment_pragmas.data[i + 2];
+        if (!str_eq(ident_text(s, t[0].ident), str_from_cstr(kind))) continue;
+        if (str_eq(str_from_cstr(kind), str_lit("init_seg"))) {
+            for (u32 k = 1; k < n; ++k) {
+                if (t[k].kind == Tok::Identifier) held = ident_text(s, t[k].ident);
+                if (t[k].kind == Tok::StringLiteral) held = pp_spelling(p->pp, out, t[k]);
+            }
+            continue;
+        }
+        bool push = false;
+        bool pop = false;
+        u32 label = 0;
+        Str named = {};
+        for (u32 k = 2; k < n; ++k) {
+            if (t[k].kind == Tok::Identifier) {
+                const Str word = ident_text(s, t[k].ident);
+                if (str_eq(word, str_lit("push"))) {
+                    push = true;
+                } else if (str_eq(word, str_lit("pop"))) {
+                    pop = true;
+                } else {
+                    label = t[k].ident;
+                }
+            } else if (t[k].kind == Tok::StringLiteral && named.len == 0) {
+                named = pp_spelling(p->pp, out, t[k]);
+            }
+        }
+        if (push && depth < 16) stack[depth++] = Saved{held, label};
+        if (pop && depth != 0) {
+            u32 to = depth - 1;
+            while (label != 0 && to != 0 && stack[to].label != label) --to;
+            if (label == 0 || stack[to].label == label) {
+                held = stack[to].name;
+                depth = to;
+            }
+        }
+        // ("#pragma data_seg()" goes back to the usual one.)
+        if (named.len != 0 || (!push && !pop)) held = named;
+    }
+    return held;
+}
+
+// "section \"name\"" for the section `decl` is put in, after `before`; empty for the usual one. GNU's
+// "__attribute__((section("name")))", "__declspec(allocate("name"))" or "code_seg", and else the #pragma `kind` in effect.
+static Str section_text(Sema* s, Arena* out, u32 decl, const char* before, const char* kind) {
+    Str quoted = {};
+    const u32 tok = gnu_attribute_at(s, decl, str_lit("section"));
+    if (tok != 0 && tok_is(s, tok + 1, Tok::LParen) && tok_at(s, tok + 2).kind == Tok::StringLiteral) quoted = pp_spelling(s->p->pp, out, tok_at(s, tok + 2));
+    // (`kind` is null for a variable, whose #pragma is seen to once it is written: by then it is known whether it is a constant.)
+    const bool function = kind != nullptr && str_eq(str_from_cstr(kind), str_lit("code_seg"));
+    if (quoted.len == 0) quoted = declspec_string(s, out, decl, function ? str_lit("code_seg") : str_lit("allocate"));
+    if (quoted.len == 0 && kind != nullptr) quoted = segment_at(s, out, decl, kind);
+    if (quoted.len == 0) return Str{};
     char* text = static_cast<char*>(arena_push(out, quoted.len + 32, 1));
     int length = std::snprintf(text, quoted.len + 32, "%ssection %.*s", before, static_cast<int>(quoted.len), quoted.data);
     return Str{text, static_cast<u64>(length)};
@@ -38124,7 +38208,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         e->coroutine = d.init != 0 && has_coroutine_operator(p, d.init, 0);
         if (e->coroutine) put(e->out, str_lit(" presplitcoroutine"));
         e->features_at = put_target_features(e, fn) ? 0 : arena_pos(e->out);
-        Str section = section_text(s, m->scratch, fn, " ");
+        Str section = section_text(s, m->scratch, fn, " ", "code_seg");
         putf(e->out, "%.*s%s {\nL0:\n", S(section), comdat ? " comdat" : "");
         e->labels = 1;
         e->slots_at = arena_pos(e->out);  // where the temporaries' slots go once they are known
@@ -38586,7 +38670,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         emit_global_made(m, var, type, 0);
         return;
     }
-    Str section = section_text(s, m->scratch, var, ", ");
+    Str section = section_text(s, m->scratch, var, ", ", nullptr);
     putf(m->out, "%.*s%s, align %u\n\n", S(section), comdat ? ", comdat" : "", max_of(variable_align(sc), placed_align(s, var, 0)));
     m->used.data[index].defined = true;
 }
@@ -38779,9 +38863,66 @@ static void emit_binding_reference(Module* m, u32 whole, u32 name) {
     m->global_init_orders.push(~0u);
 }
 
+// The section #pragma data_seg, bss_seg or const_seg puts the variable in, written into its definition among what was written
+// from `from` on, where it names none itself.
+static void put_segment(Module* m, u32 var, u64 from) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    if (p->segment_pragmas.count == 0 && !sema_writes_gnu_attribute(s, str_lit("allocate"))) return;
+    const Decl& d = p->decls.data[var];
+    Str written = Str{reinterpret_cast<const char*>(m->out->base) + from, arena_pos(m->out) - from};
+    // (The definition is the line "@name = ... global|constant ..." of the variable's own name, which is the last such of its name.)
+    Str name = ident_text(s, d.name);
+    u64 line = 0;
+    u64 end = 0;
+    bool constant = false;
+    bool found = false;
+    for (u64 at = 0; at < written.len && !found;) {
+        u64 stop = at;
+        while (stop < written.len && written.data[stop] != '\n') ++stop;
+        const Str text = Str{written.data + at, stop - at};
+        if (text.len > name.len + 3 && text.data[0] == '@') {
+            u64 i = text.data[1] == '"' ? 2 : 1;
+            if (i < text.len && text.data[i] == '?') ++i;
+            if (i + name.len < text.len && std::memcmp(text.data + i, name.data, name.len) == 0 &&
+                (text.data[i + name.len] == '@' || text.data[i + name.len] == '"' || text.data[i + name.len] == ' ')) {
+                for (u64 k = 0; k + 9 < text.len && !found; ++k) {
+                    if (std::memcmp(text.data + k, " global ", 8) == 0) found = true;
+                    if (k + 10 < text.len && std::memcmp(text.data + k, " constant ", 10) == 0) found = constant = true;
+                }
+                line = at;
+                end = stop;
+            }
+        }
+        at = stop + 1;
+    }
+    if (!found) return;
+    for (u64 k = line; k + 9 < end; ++k) {
+        if (std::memcmp(written.data + k, ", section ", 10) == 0) return;
+    }
+    Str quoted = declspec_string(s, m->scratch, var, str_lit("allocate"));
+    if (quoted.len == 0) quoted = segment_at(s, m->scratch, var, constant ? "const_seg" : d.init != 0 ? "data_seg" : "bss_seg");
+    if (quoted.len == 0) return;
+    // (Before ", comdat" and ", align".)
+    u64 at = end;
+    for (u64 k = line; k + 8 < end; ++k) {
+        if (std::memcmp(written.data + k, ", comdat", 8) == 0 || std::memcmp(written.data + k, ", align ", 8) == 0) {
+            at = k;
+            break;
+        }
+    }
+    const u64 tail = written.len - at;
+    char* kept = push_array<char>(m->scratch, tail);
+    std::memcpy(kept, written.data + at, tail);
+    arena_reset_to(m->out, from + at);
+    putf(m->out, ", section %.*s", S(quoted));
+    put(m->out, Str{kept, tail});
+}
+
 void emit_variable(Module* m, u32 var) {
     u64 from = arena_pos(m->out);
     emit_variable_here(m, var);
+    put_segment(m, var, from);
     Sema* s = m->s;
     if (!has_specifier(s, var, Kw::thread_local_) || arena_pos(m->out) == from) return;
     u64 at = arena_pos(m->scratch);
@@ -39168,7 +39309,7 @@ static void emit_variable_here(Module* m, u32 var) {
         Str text = wide_text(m->scratch, sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits, sc, held);
         put(m->out, text);
     }
-    Str section = section_text(s, m->scratch, var, ", ");
+    Str section = section_text(s, m->scratch, var, ", ", nullptr);
     putf(m->out, "%.*s%s, align %u\n\n", S(section), comdat ? ", comdat" : "", max_of(variable_align(sc), placed_align(s, var, 0)));
     m->used.data[index].defined = true;
 }
@@ -41564,7 +41705,7 @@ static bool constant_definition(Emit* e, Str name, const char* linkage, bool com
     Arena* out = e->m->out;
     if (comdat) putf(out, "$\"%.*s\" = comdat any\n\n", S(name));
     align = max_of(align, placed_align(e->s, var, inst));  // (as declared, "alignas(16) static const float T[4]")
-    Str section = section_text(e->s, e->m->scratch, var, ", ");
+    Str section = section_text(e->s, e->m->scratch, var, ", ", nullptr);
     putf(out, "@\"%.*s\" = %s%s %.*s%.*s%s, align %u\n\n", S(name), linkage, is_constant ? "constant" : "global", S(value), S(section), comdat ? ", comdat" : "", align);
     return true;
 }
@@ -42620,7 +42761,14 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         // (A template's too, "template <class T> static T Of = f();": before the variables that may read it, as clang has it.)
         m->global_init_apart.push(is_inline || comdat || (own_inline && inst != 0));
         u32 priority_tok = gnu_attribute_at(s, var, str_lit("init_priority"));
-        m->global_init_priorities.push(priority_tok != 0 ? gnu_attribute_priority(s, priority_tok) : 65535);
+        u32 priority = priority_tok != 0 ? gnu_attribute_priority(s, priority_tok) : 65535;
+        if (priority_tok == 0 && s->p->segment_pragmas.count != 0) {
+            // ("#pragma init_seg(lib)": what is declared after it starts before what says nothing.)
+            const Str segment = segment_at(s, m->scratch, var, "init_seg");
+            if (str_eq(segment, str_lit("compiler"))) priority = 200;
+            if (str_eq(segment, str_lit("lib"))) priority = 400;
+        }
+        m->global_init_priorities.push(priority);
         m->global_init_orders.push(specialized ? var : global_init_order(m, var, inst));
     }
     if (temporary.len != 0) {

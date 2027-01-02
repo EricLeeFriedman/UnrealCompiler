@@ -470,6 +470,14 @@ void take_tokens(Parser* p, u32 from) {
                     p->linker_pragmas.push(pragma_first);
                     p->linker_pragmas.push(i - pragma_first);
                 }
+                // The sections what is defined after them is put in, and the turn it takes at the start.
+                if (i > pragma_first && word.kind == Tok::Identifier &&
+                    (spelled_as(p, word, "data_seg") || spelled_as(p, word, "bss_seg") || spelled_as(p, word, "const_seg") || spelled_as(p, word, "code_seg") ||
+                     spelled_as(p, word, "init_seg"))) {
+                    p->segment_pragmas.push(p->toks.count);
+                    p->segment_pragmas.push(pragma_first);
+                    p->segment_pragmas.push(i - pragma_first);
+                }
             }
             continue;
         }
@@ -592,6 +600,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->vtordisp_value = 0;
     p->vtordisp_depth = 0;
     p->linker_pragmas.init(&p->arena);
+    p->segment_pragmas.init(&p->arena);
     p->calls.init(&p->arena, pp->calls.count);
     p->diags.init(&p->arena);
     take_tokens(p, 0);

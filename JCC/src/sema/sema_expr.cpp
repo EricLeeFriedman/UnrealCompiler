@@ -17536,6 +17536,19 @@ static Expr function_called(Typer* t, Tok op, const OverloadResult& r) {
     return r.value;
 }
 
+// "a < b" by `three`, an operator<=> that gives an object of a class that is no comparison category: what "(a <=> b) < 0" is, by an operator<
+// of that class, not rewritten again ([over.match.oper]/8). Worked out only where nothing is to be run.
+static Expr compared_with_zero(Typer* t, u32 name, const OverloadResult& three) {
+    note_operator(t, 0, 0, three.why);
+    if (!t->judging && t->s->unevaluated == 0) return unknown();
+    Expr zero = prvalue(type_builtin(t->s, Builtin::Int));
+    zero.is_null = true;
+    const Expr operands[2] = {three.reversed ? zero : three.value, three.reversed ? three.value : zero};
+    const OverloadResult r = typed_operator(t, name, operands, 2, false);
+    if (r.kind == Overload::None && class_has_no_conversions(t->s, canonical_type(t->s, three.value.type))) t->invalid = true;
+    return r.kind == Overload::Chosen ? r.value : unknown();
+}
+
 static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u32 count, u32 rewritten) {
     Sema* s = t->s;
     // A comma with an operand of type void, "(f(), Result)": no operator function takes one, so
@@ -17757,8 +17770,9 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
     // (A built-in "p += s" takes a left operand that is no class better than a function whose parameter adds a qualifier to it does.)
     const bool assigns_number = assigns_result(op) && operands[0].type != 0 && !is_unresolved(s, operands[0].type) &&
                                 canonical_type(s, operands[0].type).kind != TypeKind::Record;
-    const bool surely_best =
-        any_class && r.kind == Overload::Chosen && r.worst == 1 && op != Tok::EqualEqual && op != Tok::ExclaimEqual && !assigns_number;
+    const bool surely_best = any_class && r.kind == Overload::Chosen && r.worst == 1 && op != Tok::EqualEqual && op != Tok::ExclaimEqual &&
+                             !assigns_number &&
+                             (rewritten == 0 || !t->judging || typed_operator(t, rewritten, operands, count, true).kind == Overload::None);
     if (t->judging && !surely_best) {
         BestOperator best = {};
         const int fits = operator_fits(s, t->function, op, name, operands, count, &best);
@@ -17804,8 +17818,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         // "a < b" by an operator<=> of our own gives what "(a <=> b) < 0" does: for a class that is no comparison category, whatever
         // the operator< of that class returns, which is not worked out here.
         if (other.kind == Overload::Chosen && op != Tok::ExclaimEqual && op != Tok::EqualEqual && other.value.type != 0 && other_class_than_ordering(s, other.value.type)) {
-            note_operator(t, 0, 0, other.why);
-            return unknown();
+            return compared_with_zero(t, name, other);
         }
         if (other.kind == Overload::Chosen) {
             judge_result(t, other, operands, count);
@@ -17879,7 +17892,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             // one that was never looked for.)
             if (op == Tok::Comma) note_operator(t, 0, 0, kWhyNone);
             return builtin;
-        case Overload::Chosen:
+        case Overload::Chosen: {
             // With no class operand, the built-in operator takes each exactly or by a
             // promotion: better than a function that takes none so ("8 * E" with an operator*
             // of a float and a class made from E).
@@ -17891,7 +17904,9 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             // beside the class's own operator<=> ("_Signed128 < _Signed128" in MSVC's STL, and
             // "_Signed128 > 0", the 0 made a _Signed128 for either): the rewritten one takes no
             // operand worse and some better.
-            if (rewritten != 0 && r.worst > 1) {
+            // (Where each takes both exactly, by the rest: "template <class U> bool operator<(const U&) const" beside an operator<=> that is no
+            // template.)
+            if (rewritten != 0 && (r.worst > 1 || (any_class && op != Tok::EqualEqual && op != Tok::ExclaimEqual))) {
                 OverloadResult other = typed_operator(t, rewritten, operands, count, true);
                 bool better = false;
                 bool worse = false;
@@ -17910,6 +17925,8 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                     better = operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.rewritten && best.decl == other.decl;
                 }
                 if (other.kind == Overload::Chosen && better && !worse) {
+                    if (op != Tok::ExclaimEqual && op != Tok::EqualEqual && other.value.type != 0 && other_class_than_ordering(s, other.value.type))
+                        return compared_with_zero(t, name, other);
                     if (op == Tok::ExclaimEqual || (op == Tok::EqualEqual && other.reversed)) report_rewritten_not_bool(t, other);
                     judge_result(t, other, operands, count);
                     judge_operands(t, t->op_tok, other, operands, count);
@@ -17929,6 +17946,14 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                 return unknown();
             }
             if (barred) t->invalid = invalid_before;
+            // (What is wrong with the function is not, where the built-in operator turns out the better: a template that is deleted, "i >> b".)
+            const bool invalid_apart = t->invalid;
+            const bool deleted_apart = t->deleted_operator;
+            const auto built_in_after_all = [&]() {
+                t->invalid = invalid_apart;
+                t->deleted_operator = deleted_apart;
+                return builtin;
+            };
             judge_result(t, r, operands, count);
             judge_operands(t, t->op_tok, r, operands, count);
             if (typed_for_code(t) && !r.reversed && r.worst <= 2 && s->p->decls.data[r.decl].kind == DeclKind::Function &&
@@ -17941,7 +17966,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             if (!any_class && any_enum && possible == 1 && compares && count == 2 && r.inst != 0 &&
                 (canonical(s, operands[0].type) & ~kQualMask) == (canonical(s, operands[1].type) & ~kQualMask)) {
                 BestOperator best = {};
-                if (operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.built_in) return builtin;
+                if (operator_fits(s, t->function, op, name, operands, count, &best) == 1 && best.built_in) return built_in_after_all();
             }
             // Against the built-in operator: a function that takes the operands exactly wins,
             // and so does one that needs no constructor or conversion function where the
@@ -17971,7 +17996,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                         function_better = true;  // (both standard: not told here)
                     }
                 }
-                if (builtin_better && !function_better) return builtin;
+                if (builtin_better && !function_better) return built_in_after_all();
                 // (And one that takes an operand of a class exactly, where the built-in operator
                 // would need a conversion function for it, and takes each other as well as the
                 // built-in operator would: the function, "Ptr == Other" of two TComPtr by the
@@ -18000,7 +18025,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                 if (better > 0) {
                     return function_called(t, op, r);
                 }
-                if (better < 0) return builtin;
+                if (better < 0) return built_in_after_all();
             }
             // (Also where it is not told by itself which of a class's conversions a built-in one takes the operand by.)
             if (possible != 0 && (any_class || (any_enum && !postfix))) {
@@ -18008,7 +18033,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
                 const int fits = operator_fits(s, t->function, op, name, operands, count, &best);
                 if (fits == 0 && checked_here(t) && !s->p->lang_c) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
                 if (fits == 1) {
-                    if (best.built_in) return builtin;
+                    if (best.built_in) return built_in_after_all();
                     if (!best.rewritten && best.decl == r.decl && best.inst == r.inst) {
                         return function_called(t, op, r);
                     }
@@ -18016,6 +18041,7 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             }
             note_operator(t, 0, 0, kWhyConversion);  // the function or the built-in operator: not decided
             return same_result(s, r.value, builtin) ? r.value : unknown();
+        }
         case Overload::AllReturn:
             note_operator(t, 0, 0, kWhyAmbiguous);
             // (Being judged, not well-formed however alike the results: see below.)
@@ -24554,6 +24580,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         return unknown();
     }
     operands[1] = type_expr(t, right_node, depth + 1);
+    // (Before any assignment is asked of: "x = zero" of a "const int zero = 0;" takes what a pointer does.)
+    if (op == Tok::Equal && ca.kind == TypeKind::Record && !s->p->lang_c) nulls_beside_class(t, op, operands, n.first);
     report_vector_sizes(t, n, operands);
     // (An operator function may take a value and an object of a class or an enumeration, "1.0 += x".)
     const TypeKind beside = operands[1].type != 0 ? canonical_type(s, operands[1].type).kind : TypeKind::None;
@@ -24619,6 +24647,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         // ("operator=(std::initializer_list<T>)", or a copy from an object the list makes).
         Expr list = list_argument(t, right_node, depth + 1);
         if (!list.is_list) return unknown();
+        if (list.list_count == 1) take_null_by_value(t, right_node, &list);
         Expr pair[2] = {operands[0], list};
         // (One the class is given may take what the list makes better than one it declares, "x = {}" beside "operator=(const Base&)".)
         Expr given = {};
@@ -24916,6 +24945,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         if (!list.is_list) return unknown();
         Expr pair[2] = {operands[0], list};
         OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(op), pair, 2, false);
+        if (r.kind == Overload::None && take_null_by_value(t, right_node, &pair[1]))
+            r = typed_operator(t, kNameOperatorTok + static_cast<u32>(op), pair, 2, false);
         if (r.kind == Overload::Chosen && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
             judge_result(t, r, pair, 2);
             want_body(s, r.decl, r.inst);
@@ -24954,6 +24985,9 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
     if (right_node != 0) nulls_beside_class(t, op, operands, n.first);
     return operator_expr(t, op, kNameOperatorTok + static_cast<u32>(op), operands, 2, 0);
 }
+
+// Expr::bit_width of a bit-field that is promoted as its type is.
+static constexpr u8 kWholeBits = 65;
 
 Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid);
 
@@ -25263,7 +25297,7 @@ static int conditional_with_class(Sema* s, const Expr& a, const Expr& b, Expr* o
     if (type == canonical(s, values[1].type) && values[0].category == values[1].category && values[0].category != kPrvalue) {
         *out = lvalue(type);
         out->category = values[0].category;
-        out->bit_width = values[0].bit_width != 0 ? values[0].bit_width : values[1].bit_width;
+        out->bit_width = values[0].bit_width != 0 || values[1].bit_width != 0 ? kWholeBits : u8{0};
         return 1;
     }
     // A value, which each of the two that is not one is copied or moved into.
@@ -25310,7 +25344,10 @@ Expr conditional_of(Sema* s, const Expr& a, const Expr& b, bool* invalid) {
         if (((qa | qb) == qa || (qa | qb) == qb) && !(bit_field && !s->p->lang_c)) {
             Expr e = lvalue(ta | tb);
             e.category = a.category;
-            e.bit_width = a.bit_width != 0 ? a.bit_width : b.bit_width;
+            // (A bit-field to what would change it. Its value is promoted as its type is, as clang has it: "(c ? s.bits : s.bits) - 6" of
+            // an unsigned one is unsigned. In C it is a value, of the bits.)
+            const u8 bits = a.bit_width != 0 ? a.bit_width : b.bit_width;
+            e.bit_width = bits != 0 && !s->p->lang_c ? kWholeBits : bits;
             return e;
         }
     }
@@ -27887,6 +27924,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             t->op_key = node_key(t, node);
             t->op_tok = n.tok;
             t->op_node = node;
+            nulls_beside_class(t, Tok::Comma, operands, n.first);
             Expr e = operator_expr(t, Tok::Comma, kNameOperatorTok + static_cast<u32>(Tok::Comma), operands, 2, 0);
             t->op_key = 0;
             t->op_tok = 0;
@@ -27900,6 +27938,15 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             if (n.op == static_cast<u32>(Tok::Equal)) report_ambiguous_operand(t, n, depth);
             t->op_key = 0;
             t->op_tok = 0;
+            if (t->judging && e.type != 0 && !t->invalid && n.op != static_cast<u32>(Tok::Equal)) {
+                // ("a += {f}", with a list that does not make the parameter of the class's operator: a float for an int.)
+                const u32 right = s->p->nodes.data[n.first].next;
+                if (s->p->nodes.data[right].kind == NodeKind::InitList &&
+                    canonical_type(s, type_expr(t, n.first, depth + 1).type).kind == TypeKind::Record &&
+                    assigned_list_refused(t, node, right, depth)) {
+                    t->invalid = true;
+                }
+            }
             // (Asked of its validity, "decltype(a = b)": not one where the operator= of the class is deleted or not to be used from here.)
             if (t->judging && e.type != 0 && !t->invalid && n.op == static_cast<u32>(Tok::Equal)) {
                 const QualType left = type_expr(t, n.first, depth + 1).type;
@@ -29682,8 +29729,9 @@ static int list_assignment_valid(Typer* t, const Expr& left, u32 list, u32 depth
     bool templates = false;
     if (!assignment_members(s, self, &declares, &can_move, &templates)) return -1;
     if (declares || templates || class_uses_base_assignment(s, self)) {
-        const Expr pair[2] = {left, list_argument(t, list, depth + 1)};
+        Expr pair[2] = {left, list_argument(t, list, depth + 1)};
         if (!pair[1].is_list) return -1;
+        if (pair[1].list_count == 1) take_null_by_value(t, list, &pair[1]);
         const bool alone = first != 0 && s->p->nodes.data[first].next == 0 && s->p->nodes.data[first].kind != NodeKind::InitList && s->p->nodes.data[first].kind != NodeKind::Pack;
         OverloadResult weighed = {};
         // (Those a base brings in, beside those the class is given or declares: weighed together, as weighed_list_assignment does.)
@@ -29918,8 +29966,8 @@ static bool assigned_list_refused(Typer* t, u32 node, u32 value, u32 depth) {
     if (chosen == nullptr || (*chosen >> 32) >= 0xFFFFFFF0u) return false;
     const QualType type = decl_type(s, static_cast<u32>(*chosen), static_cast<u32>(*chosen >> 32));
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-    if (ft.kind != TypeKind::Function || ft.c != 1) return false;
-    QualType param = canonical(s, s->type_lists.data[ft.b]);
+    if (ft.kind != TypeKind::Function || ft.c == 0 || ft.c > 2) return false;
+    QualType param = canonical(s, s->type_lists.data[ft.b + ft.c - 1]);  // (a free "operator+=(A&, int)" takes the object too)
     if (is_unresolved(s, param) || list_binds(t, param, value)) return false;
     const Type pc = canonical_type(s, param);
     if (pc.kind == TypeKind::LValueRef || pc.kind == TypeKind::RValueRef) param = canonical(s, pc.a);
@@ -30703,6 +30751,11 @@ static int assignment_valid(Typer* t, const Expr& left, const Expr& value) {
             const Expr operands[2] = {left, value};
             const OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
             if (r.kind == Overload::Chosen) return constructor_usable(s, r);
+            // (By an assignment the class is given: of the object that a constructor makes of the null pointer.)
+            const QualType self = canonical(s, left.type) & ~kQualMask;
+            if (assignable == 0 && value.is_null && expr_converts(s, value, self) == 1) {
+                return assignable_types(s, type_reference(s, left.type, left.category != kLvalue), self);
+            }
         }
         return assignable;
     }
@@ -31142,7 +31195,9 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                 // value must convert.
                 const u32 right_node = p->nodes.data[n.first].next;
                 if (p->nodes.data[right_node].kind == NodeKind::InitList) return list_assignment_valid(t, left, right_node, depth);
-                return assignment_valid(t, left, with_null(t, right_node, type_expr(t, right_node, 0), left.type));
+                Expr pair[2] = {left, with_null(t, right_node, type_expr(t, right_node, 0), left.type)};
+                nulls_beside_class(t, Tok::Equal, pair, n.first);
+                return assignment_valid(t, left, pair[1]);
             }
             Expr e = type_expr(t, node, 0);
             if (t->invalid) return 0;

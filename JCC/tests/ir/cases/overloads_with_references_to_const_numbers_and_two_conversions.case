@@ -1,0 +1,22 @@
+// The same where functions are compared.
+enum E : short { e0 }; struct R3; struct R4; template <int N> struct I { static constexpr int v = N; };
+struct A { operator int&() const; operator E() const; }; struct D { operator int() const; operator short() const; }; struct S { S(...); };
+I<1> f(const char&); I<2> f(int); I<1> g(const A&, const char&); I<2> g(A&&, int); I<1> h(const A&, const char&); I<2> h(const volatile A&, int); I<1> k(const A&, char); I<2> k(const volatile A&, int);
+I<1> m(const A&, const char&); I<2> m(S, int); I<1> n(const char&); I<2> n(const long&); I<1> o(const A&, const int&); I<2> o(S, int); I<1> q(const D&, const char&); I<2> q(S, int);
+struct Z { static A a; static D d; };
+#define A(n, ...) template <class Q> constexpr int k##n() { if constexpr (requires { __VA_ARGS__; }) return decltype(__VA_ARGS__)::v; else return 0; } int c_##n() { return k##n<Z>(); }
+A(0, f(Q::a)) A(1, g(Q::a, Q::a)) A(2, h(Q::a, Q::a)) A(3, k(Q::a, Q::a)) A(4, m(Q::a, Q::a)) A(5, n(Q::a)) A(6, o(Q::a, Q::a)) A(7, q(Q::d, Q::d)) A(8, f(Q::d)) A(9, m(Q::a, Q::d))
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    return static_cast<int>(h & 0x7fffffff);
+}

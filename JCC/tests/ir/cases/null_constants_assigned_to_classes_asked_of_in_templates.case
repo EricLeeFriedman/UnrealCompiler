@@ -1,0 +1,19 @@
+// x = 0 of a class with a constructor from a pointer, in a requires-expression.
+struct B1 { int v; operator bool() const; B1(); B1(const char*) ; }; struct B2 { B2(const char*); }; struct B3 { explicit operator double() const; operator bool() const; B3(); B3(const char*); }; struct B4 { B4(int*); operator int(); };
+struct Z { static B1 b1; static B2 b2; static B3 b3; static B4 b4; template <class T> static T& ref(); static int i; };
+#define A(n, ...) template <class Q> constexpr int k##n() { return requires { __VA_ARGS__; }; } int c_##n() { return k##n<Z>(); }
+A(0, Q::b1 = 0) A(1, Q::b2 = 0) A(2, Q::b3 = 0) A(3, Q::b4 = 0) A(4, Q::template ref<B3>() = 0) A(5, Q::b3 = nullptr) A(6, Q::b2 = nullptr) A(7, Q::b1 = Q::i) A(8, Q::b2 = "a") A(9, Q::b1 = {0})
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    return static_cast<int>(h & 0x7fffffff);
+}

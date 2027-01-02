@@ -6925,18 +6925,24 @@ static bool deduced_result(Sema* s, u32 tmpl) {
 }
 
 // The class or other type, without a reference, of the parameter that conversion `i` of candidate `c` is to; 0 if not known.
-static QualType converted_to(Sema* s, const Candidate& c, u32 i) {
-    if (c.has_object && i == 1 && c.decl == 0 && (c.implicit == kImplicitCopy || c.implicit == kImplicitMove)) {
-        return canonical(s, canonical_type(s, c.result).a) & ~kQualMask;  // (an assignment the class is given)
-    }
+// The type of the parameter that conversion `i` of `c` is to, 0 where it is none or not known.
+static QualType parameter_of(Sema* s, const Candidate& c, u32 i) {
     if ((c.decl == 0 && c.called == 0) || (c.has_object && i == 0)) return 0;
     if (c.has_object) --i;
     const QualType type = c.called != 0 ? c.called : decl_type(s, c.decl, c.inst);
     const Type ft = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-    if (ft.kind != TypeKind::Function || i >= ft.c) return 0;
-    const Type param = canonical_type(s, s->type_lists.data[ft.b + i]);
+    return ft.kind == TypeKind::Function && i < ft.c ? s->type_lists.data[ft.b + i] : 0;
+}
+
+static QualType converted_to(Sema* s, const Candidate& c, u32 i) {
+    if (c.has_object && i == 1 && c.decl == 0 && (c.implicit == kImplicitCopy || c.implicit == kImplicitMove)) {
+        return canonical(s, canonical_type(s, c.result).a) & ~kQualMask;  // (an assignment the class is given)
+    }
+    const QualType to_param = parameter_of(s, c, i);
+    if (to_param == 0) return 0;
+    const Type param = canonical_type(s, to_param);
     const bool reference = param.kind == TypeKind::LValueRef || param.kind == TypeKind::RValueRef;
-    const QualType to = reference ? param.a : s->type_lists.data[ft.b + i];
+    const QualType to = reference ? param.a : to_param;
     return is_unresolved(s, to) ? 0 : canonical(s, to) & ~kQualMask;
 }
 
@@ -7845,7 +7851,9 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
     // (The object, of an assignment with no ref-qualifier: an rvalue binds as an lvalue does.)
     Expr object = operands[0];
     object.category = kLvalue;
-    const Conv bound = convert_argument(s, object, type_reference(s, self, false));
+    Conv bound = convert_argument(s, object, type_reference(s, self, false));
+    // (So "operator=(U) &&" is no better for an rvalue.)
+    bound.implicit_object = true;
     // (A move that is defaulted and deleted is no candidate, [class.copy.assign]. The class's own, then those of the base.)
     const u32 own_count = constant ? 0u : brought.declares_own ? (own_deleted ? 1u : 0u) : can_move && deleted == 0 ? 2u : 1u;
     for (u32 i = 0; i < own_count + (constant ? 0u : brought.count * 2); ++i) {
@@ -7954,8 +7962,9 @@ OverloadResult assignment_with_implicit(Sema* s, const Expr* operands, bool outs
     out.surely_none = all_told && (empty || gone);
     // (Chosen for an object that two constructors make, neither the better: weighed as any conversion is, and ill-formed then.)
     // (An explicit constructor makes no operand, and is weighed there all the same: not told where the class has one.)
-    if (out.kind == Overload::Chosen && of == self && !list && canonical_type(s, operands[1].type).kind != TypeKind::Record && !has_explicit_constructor(s, self) &&
-        class_constructible_from(s, self, operands[1]) == 0) {
+    if (out.kind == Overload::Chosen && of == self && !list && canonical_type(s, operands[1].type).kind != TypeKind::Record &&
+        !has_explicit_constructor(s, self) &&
+        (operands[1].is_null ? expr_converts(s, operands[1], self) : class_constructible_from(s, self, operands[1])) == 0) {
         out.kind = Overload::None;
     }
     return out;
@@ -8610,7 +8619,13 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
             if (best != nullptr && c.decl == best->decl && c.inst == best->inst && c.reversed != best->reversed && better_for_each_operand(*best, c)) fits = 0;
         }
         for (u32 i = 0; best != nullptr && i < best->conv_count; ++i) {
-            if (best->conv[i].user_several) fits = 0;
+            if (best->conv[i].to_bit_field) fits = 0;
+            if (!best->conv[i].user_several) continue;
+            // (A "const char&" of an object with an "operator int&" and an "operator E": weighed as two conversions, and bound by the first.)
+            const QualType to = best->built_in ? 0 : parameter_of(s, *best, i);
+            const Type bound = to != 0 && !is_unresolved(s, to) ? canonical_type(s, to) : Type{};
+            const bool refers = bound.kind == TypeKind::LValueRef && canonical_type(s, bound.a).kind != TypeKind::Record;
+            if (!refers || class_conversion_tied(s, operands[best->reversed ? count - 1 - i : i], to, false)) fits = 0;
         }
     }
     temp_end(temp);

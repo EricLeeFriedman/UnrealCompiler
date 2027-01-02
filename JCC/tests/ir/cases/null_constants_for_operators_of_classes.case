@@ -1,0 +1,26 @@
+// zero of a const int zero = 0 for operator, += and | that take nullptr_t or a pointer.
+struct R2; template <class T> struct V { static constexpr int v = 1; }; template <> struct V<R2&> { static constexpr int v = 2; };
+struct A { R2& operator,(decltype(nullptr)) const; R2& operator+=(decltype(nullptr)) const; R2& operator|(decltype(nullptr)) const; }; struct B { R2& operator,(const int*) const; };
+struct Z { static A a; static B b; static const int zero = 0; static constexpr int z2 = 0; };
+#define A(n, ...) template <class Q> constexpr int k##n() { if constexpr (requires { __VA_ARGS__; }) return V<decltype((__VA_ARGS__))>::v; else return 0; } int c_##n() { return k##n<Z>(); }
+#define B(n, ...) int c_##n() { using Q = Z; return V<decltype((__VA_ARGS__))>::v; }
+A(0, (Q::a, Q::zero)) A(1, Q::a += Q::zero) A(2, Q::a | Q::zero) A(3, (Q::b, Q::zero)) A(4, (Q::b, Q::z2)) A(5, (Q::b, 0)) A(6, (Q::b, int()))
+B(10, (Q::a, Q::zero)) B(11, Q::a += Q::zero) B(12, Q::a | Q::zero) B(13, (Q::b, Q::zero)) B(14, (Q::b, Q::z2)) B(15, (Q::b, 0)) B(16, (Q::b, int()))
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    return static_cast<int>(h & 0x7fffffff);
+}

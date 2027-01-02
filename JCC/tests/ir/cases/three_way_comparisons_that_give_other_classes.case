@@ -1,0 +1,21 @@
+// a < b by an operator<=> that gives a class of its own: what comparing that with 0 gives, or no valid expression.
+struct S {}; struct R {}; struct Q1 { int operator<(int) const; }; struct Q2 { operator int() const; }; struct Q3 { friend R operator>(int, Q3); };
+struct A { R operator<=>(const S&) const; }; struct B { Q1 operator<=>(const S&) const; }; struct C { Q2 operator<=>(const S&) const; }; struct D { Q3 operator<=>(const S&) const; }; struct E { R operator<=>(const S&) const; bool operator<(const E&) const; template <class T> bool operator<(const T&) const; };
+struct Z { static S s; static A a; static B b; static C c; static D d; static E e; };
+template <class T> struct V { static constexpr int v = 1; }; template <> struct V<int> { static constexpr int v = 9; }; template <> struct V<bool> { static constexpr int v = 8; };
+#define A(n, ...) template <class Q> constexpr int k##n() { if constexpr (requires { __VA_ARGS__; }) return V<decltype((__VA_ARGS__))>::v; else return 0; } int c_##n() { return k##n<Z>(); }
+A(0, Q::a < Q::s) A(1, Q::s < Q::a) A(2, Q::b < Q::s) A(3, Q::s < Q::b) A(4, Q::b > Q::s) A(6, Q::d < Q::s) A(7, Q::s > Q::d) A(8, Q::s < Q::d) A(9, Q::e < Q::s) A(10, Q::s < Q::e)
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    return static_cast<int>(h & 0x7fffffff);
+}

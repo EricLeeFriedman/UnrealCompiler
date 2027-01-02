@@ -1,0 +1,17 @@
+// A const char& parameter and an object that converts to an int& and to an enumeration.
+enum E : short { e0 }; struct R3; struct R4;
+struct A12 { operator int&() const; operator E() const; }; struct B12 : A12 { operator const char*(); }; R3& operator/(const A12&&, const char&); R3& operator%(const A12&&, char); R3& operator*(const A12&&, const short&); void f(const A12&&, const char&);
+struct A13 { operator int&() const; operator E() const; }; R3& operator/(const A13&&, const char&);
+struct Z { static A12 a; static B12 b; template <class T> static T&& obj(); };
+#define A(n, ...) template <class Q> constexpr int k##n() { return requires { __VA_ARGS__; }; } int c_##n() { return k##n<Z>(); }
+A(0, Q::template obj<B12>() / Q::a) A(1, Q::template obj<A12>() / Q::a) A(2, Q::template obj<A12>() % Q::a) A(3, Q::template obj<A12>() * Q::a) A(4, f(Q::template obj<A12>(), Q::a)) A(5, Q::template obj<A13>() / Q::template obj<A13>())
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    return static_cast<int>(h & 0x7fffffff);
+}

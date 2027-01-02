@@ -1,0 +1,40 @@
+// decltype(x)::T(a, b): an object made of the type T, which is a member of the class of x; a function of x's class called so stays one.
+struct V { int a, b; V(int x, int y) : a(x), b(y) {} V(int x) : a(x), b(0) {} V() : a(7), b(7) {} };
+struct Box { using value_type = V; using I = int; static int f(int x, int y) { return x - y; } static int g; }; int Box::g = 3;
+template <class T> struct Tp { using value_type = T; using self = Tp; T t; Tp(T u) : t(u) {} Tp(T u, int k) : t(u + k) {} static int f(int x) { return x + 1; } };
+int c_1() { Box m; return decltype(m)::value_type(3, 4).b; } int c_2() { Box m; auto v = decltype(m)::value_type(3, 4); return v.a * 10 + v.b; }
+int c_3() { Box m; auto v = decltype(m)::value_type(3); return v.a * 10 + v.b; } int c_4() { Box m; auto v = decltype(m)::value_type(); return v.a * 10 + v.b; }
+int c_5() { Box m; return decltype(m)::f(9, 4); } int c_6() { Box m; return decltype(m)::I(4.75) + decltype(m)::g; }
+int c_7() { Tp<int> m(1); return decltype(m)::value_type(4.5); } int c_8() { Tp<int> m(1); return decltype(m)::self(4, 5).t + decltype(m)::f(2); }
+template <class M> int t1(M m) { auto v = typename decltype(m)::value_type(3); return (int)v; } int c_9() { return t1(Tp<int>(1)); }
+template <class M> int t2(M m) { return decltype(m)::f(3); } int c_10() { return t2(Tp<int>(1)); }
+int c_11() { Box m; V v[] = {decltype(m)::value_type(1, 2), decltype(m)::value_type{3, 4}}; return v[0].b + v[1].b; }
+int c_12() { Tp<V> m(V(1, 2)); return 0; } int c_13() { Box m; auto l = [&] { return decltype(m)::value_type(3, 4).a; }; return l(); }
+int c_14() { Box m; int n = 2; return static_cast<int>(decltype(m)::I(n) * 3); } int c_15() { return 7; }
+int c_16() { Box m; decltype(m)::value_type x(3, 4); return x.a; } int c_17() { Box m; decltype(m)::f(1, 2); return 1; }
+int c_18() { using Q = decltype(Box{}); return Q::value_type(1, 2).b + (decltype(Box{})::value_type(5, 6)).b; }
+  struct Odd { static int rep(int a) { return a; } };
+int c_20() { Odd o; return decltype(o)::rep(3); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    return static_cast<int>(h & 0x7fffffff);
+}

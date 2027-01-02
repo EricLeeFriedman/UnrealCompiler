@@ -870,6 +870,21 @@ bool type_of_base(const Parser* p, const NameInfo& n) {
     return in.type_member && !in.value_member && ((n.flags & kNameQualified) || in_class_scope(p));
 }
 
+// "T(x);" at the start of a statement declares x.
+static bool ends_statement(Tok before) { return before == Tok::Semi || before == Tok::LBrace || before == Tok::RBrace; }
+static bool declares_in_parens(const Parser* p) {
+    return p->toks.data[p->pos + 1].kind == Tok::Identifier && p->toks.data[p->pos + 2].kind == Tok::RParen &&
+           p->toks.data[p->pos + 3].kind == Tok::Semi;
+}
+
+// Whether a member named `n` of a class not looked into here is a type: outside every template, where no class seen has another member of
+// that name.
+static bool only_types_named(const Parser* p, const NameInfo& n) {
+    if (p->template_depth != 0 || (n.flags & (kNameHasTemplateArgs | kNameIsDestructor)) || n.name >= p->name_scopes.count) return false;
+    const NameScopes& in = p->name_scopes.data[n.name];
+    return in.type_member && !in.value_member;
+}
+
 bool paren_holds_type(Parser* p) {
     Mark mark = look_begin(p);
     bump(p);
@@ -1712,7 +1727,10 @@ bool parse_primary(Parser* p) {
                 NameInfo n = {};
                 if (!parse_name(p, &n, kNameAfterDependent)) return false;
                 // "decltype(x)::B{42}": a value made of the class the name names.
-                if (at(p, Tok::LBrace)) return parse_functional_cast_tail(p, node_type(p, decltype_tok));
+                // ("decltype(x)::value_type(3, 4)", of a name that only types have among the members seen.)
+                if (at(p, Tok::LBrace) ||
+                    (at(p, Tok::LParen) && only_types_named(p, n) && !(ends_statement(p->toks.data[decltype_tok - 1].kind) && declares_in_parens(p))))
+                    return parse_functional_cast_tail(p, node_type(p, decltype_tok));
                 u32 made = node_new(p, NodeKind::Name, n.name_tok);
                 if (made != 0) p->nodes.data[made].extra = first;
                 p->node = made;

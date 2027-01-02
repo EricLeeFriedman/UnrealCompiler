@@ -18,3 +18,6 @@ int first = 1; // error: a comment that goes on \
 int swallowed;
 int two = 1 + /* // error */ \ 
     1;
+/* Nor in a block comment: "\ 
+   */ int three; /* x */ // error: but in this one \ 
+int swallowed_too;

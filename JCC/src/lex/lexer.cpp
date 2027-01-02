@@ -486,6 +486,24 @@ static void note_spaced_splices(CommentWarnings* comments, const char* begin, co
             const char* quote = static_cast<const char*>(memchr(token, '"', static_cast<size_t>(p - token)));
             if (quote != nullptr && quote != token && quote[-1] == 'R') continue;
         }
+        // (Nor is it told in a block comment: whether one is open there, from the end of the token before.)
+        const char* from = low != 0 ? begin + tokens->data[low - 1].offset + tokens->data[low - 1].length : begin;
+        bool in_block = false;
+        while (from < p && !in_block) {
+            if (from[0] != '/' || (from[1] != '/' && from[1] != '*')) {
+                ++from;
+                continue;
+            }
+            if (from[1] == '/') {
+                from = static_cast<const char*>(memchr(from, '\n', static_cast<size_t>(end - from)));
+                if (from == nullptr) break;
+                continue;
+            }
+            const char* close = strstr(from + 2, "*/");
+            in_block = close == nullptr || close > p;
+            if (!in_block) from = close + 2;
+        }
+        if (in_block) continue;
         u32 i = comments->count++;
         for (; i != 0 && (comments->at[i - 1] & ~kCommentMarks) > at; --i) comments->at[i] = comments->at[i - 1];
         comments->at[i] = at | kCommentSpaceAfterBackslash;

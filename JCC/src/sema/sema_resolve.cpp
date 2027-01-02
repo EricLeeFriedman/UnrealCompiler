@@ -2950,7 +2950,15 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 continue;
             }
             // ("int x[1.5];", "char s["s"];": no whole number.)
-            if (!s->p->lang_c && one.close == one.open + 3 && not_a_whole_number_literal(s, one.open + 1)) {
+            // ("int x[2+1.5];": nor is a sum, a difference, a product or a quotient of numbers of which one is none.)
+            bool arithmetic = !s->p->lang_c && one.close > one.open + 2;
+            bool fraction = false;
+            for (u32 t = one.open + 1; t + 1 < one.close && arithmetic; ++t) {
+                const bool number = tok_at(s, t).kind == Tok::Number;
+                fraction = fraction || (number && not_a_whole_number_literal(s, t));
+                arithmetic = number || tok_is(s, t, Tok::Plus) || tok_is(s, t, Tok::Minus) || tok_is(s, t, Tok::Star) || tok_is(s, t, Tok::Slash) || tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::RParen);
+            }
+            if (arithmetic && fraction) {
                 sema_report(s, one.open + 1, DiagSeverity::Error, DiagCode::ArraySizeNotInteger);
                 base = type_unresolved(s, Why::Substitution, one.open);
                 continue;

@@ -7528,6 +7528,26 @@ bool using_member_function(Sema* s, u32* decl, u32* inst) {
     return true;
 }
 
+bool brought_functions_need_object(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    u32 heads[kMostNamespaces] = {};
+    u32 insts[kMostNamespaces] = {};
+    const u32 count = member_chains(s, decl, inst, heads, insts);
+    u32 found = 0;
+    for (u32 h = 0; h < count; ++h) {
+        const u32 scope = p->decls.data[heads[h]].scope;
+        u32 steps = 0;
+        for (u32 x = heads[h]; x != 0; x = p->decls.data[x].prev_named) {
+            const Decl& d = p->decls.data[x];
+            if (++steps > 64) return false;
+            if (d.scope != scope || d.kind == DeclKind::UsingDecl) continue;
+            if (d.kind != DeclKind::Function || is_static_member(s, x)) return false;
+            ++found;
+        }
+    }
+    return found != 0;
+}
+
 const char* overload_why_name(u8 why) {
     switch (why) {
         case kWhyArgument: return "argument";

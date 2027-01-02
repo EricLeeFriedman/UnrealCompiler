@@ -381,6 +381,8 @@ void through_using(Sema* s, u32* decl, u32* inst);
 // function, where the base declares one of that name. True with *decl unchanged if `*decl` is
 // no such using-declaration; false if it is one whose function is not decided here.
 bool using_member_function(Sema* s, u32* decl, u32* inst);
+// Whether the functions that the using-declaration `decl` brings are all non-static and no templates: none has a value of its own, "a.f;".
+bool brought_functions_need_object(Sema* s, u32 decl, u32 inst);
 // The same, whichever of the base's functions of that name it finds first (for the set of them
 // a pointer is chosen from): false if the base declares no function of that name.
 bool using_base_function(Sema* s, u32* decl, u32* inst);

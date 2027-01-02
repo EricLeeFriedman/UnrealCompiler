@@ -438,6 +438,13 @@ static bool same_parameters(Sema* s, u32 a, u32 b) {
 }
 static void report_member_there_twice(Typer* t, const Node& n);
 
+// Whether the name at `tok` is called, "a.f()" or "(a.f)()", or has template arguments.
+static bool name_is_called(const Sema* s, u32 tok) {
+    u32 next = tok + 1;
+    while (tok_is(s, next, Tok::RParen)) ++next;
+    return tok_is(s, next, Tok::LParen) || tok_is(s, next, Tok::Less);
+}
+
 // (A function hides a class or an enumeration of its name and scope.)
 static bool is_class_or_enum(DeclKind kind) { return kind == DeclKind::Class || kind == DeclKind::Enum; }
 
@@ -11306,9 +11313,7 @@ static void report_uncalled_member(Typer* t, const Node& n, u32 decl) {
         if (d.scope != p->decls.data[decl].scope) continue;
         if (++steps > 64 || d.kind != DeclKind::Function || is_static_member(s, x)) return;
     }
-    u32 next = n.tok + 1;
-    while (tok_is(s, next, Tok::RParen)) ++next;  // ("(a.f)()")
-    if (tok_is(s, next, Tok::LParen) || tok_is(s, next, Tok::Less)) return;
+    if (name_is_called(s, n.tok)) return;
     if (asked) {
         t->invalid = true;
         return;
@@ -11831,7 +11836,11 @@ not_swizzle:
             }
             // (The one static function a using-declaration brings, where no other goes by the name.)
             if (d.kind == DeclKind::UsingDecl) {
-                if (!using_member_function(s, &decl, &inst)) return unknown();
+                if (!using_member_function(s, &decl, &inst)) {
+                    if (t->env.inst != 0 && s->unevaluated != 0 && !name_is_called(s, n.tok) && brought_functions_need_object(s, decl, inst))
+                        t->invalid = true;
+                    return unknown();
+                }
                 if (is_static_member(s, decl)) return decl_expr(t, decl, inst, depth);
                 if (t->env.inst != 0 && s->unevaluated != 0) report_uncalled_member(t, n, decl);
                 return unknown();
@@ -19546,6 +19555,14 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
             operands[1] = member;
             user_member_op = false;
         }
+    }
+    // (The built-in one takes what the operands' conversion functions are declared to give: a template of one gives it nothing.)
+    if (op == Tok::ArrowStar && t->judging &&
+        (class_converts_by_templates_only(s, canonical(s, operands[0].type)) ||
+         class_converts_by_templates_only(s, canonical(s, operands[1].type))) &&
+        typed_operator(t, kNameOperatorTok + static_cast<u32>(op), operands, 2, false).kind == Overload::None) {
+        t->invalid = true;
+        return unknown();
     }
     // (A class with an operator->* for a pointer to a member, "operator->*(int S::*)": that one, not the built-in.)
     if (op == Tok::ArrowStar && !user_member_op && canonical_type(s, operands[0].type).kind == TypeKind::Record &&
@@ -28075,7 +28092,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
                 sets_at[set_count++] = argc++;
                 continue;
             }
-            if (argc < kMaxCallArgs && s->p->nodes.data[arg].kind == NodeKind::InitList && !is_designated_list(s, s->p->nodes.data[arg].first)) {
+            if (argc < kMaxCallArgs && s->p->nodes.data[arg].kind == NodeKind::InitList) {
                 lists[argc] = arg;
                 any_list = true;
                 args[argc] = list_argument(t, arg, depth);

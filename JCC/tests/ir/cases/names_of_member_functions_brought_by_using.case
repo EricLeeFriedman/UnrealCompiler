@@ -1,0 +1,37 @@
+// t.f of several functions that a using-declaration brings, none of them static: no value, as of the class's own.
+struct C1 { void f() & { } void f() && { } void k() const; void k(); void l(int); void l(); template <class T> void m(T) &; template <class T> void m(T) &&; };
+struct C2 : C1 { using C1::f; using C1::k; using C1::l; using C1::m; };
+template <class T> constexpr bool a = requires(T& t) { t.f; }; template <class T> constexpr bool b = requires(T& t) { t.k; }; template <class T> constexpr bool c = requires(T& t) { t.l; }; template <class T> constexpr bool d = requires(T& t) { t.m; };
+template <class T> constexpr bool a2 = requires(T& t) { t.T::f; };
+int c_1() { return a<C2>; } int c_2() { return b<C2>; } int c_3() { return c<C2>; }  int c_4() { return d<C2>; } int c_5() { return a2<C2>; }
+struct D1 { void f() & { } void f() && { } static void o(); static void o(int); template <class T> void t(T); template <class T> static void st(T); void g(); };
+struct D2 : D1 { using D1::f; using D1::o; using D1::t; using D1::st; using D1::g; }; struct D6 : D1 { };
+template <class T> T&& val() noexcept;
+template <class T> constexpr bool za = requires(T& t) { t.f; }; template <class T> constexpr bool zb = requires(T& t) { sizeof(decltype(t.f)*); }; template <class T> constexpr bool zc = requires(T& t) { t.o; }; template <class T> constexpr bool zd = requires(T& t) { sizeof(decltype(t.o)*); }; template <class T> constexpr bool ze = requires(T& t) { t.t; }; template <class T> constexpr bool zf = requires(T& t) { sizeof(decltype(t.t)*); }; template <class T> constexpr bool zg = requires(T& t) { t.st; }; template <class T> constexpr bool zh = requires(T& t) { t.g; };
+int c_31() { return za<D2>; } int c_32() { return zb<D2>; } int c_33() { return zc<D2>; } int c_34() { return zd<D2>; } int c_35() { return ze<D2>; } int c_36() { return zf<D2>; } int c_37() { return zg<D2>; } int c_38() { return zh<D2>; }
+int c_311() { return za<D6>; } int c_312() { return zb<D6>; } int c_313() { return zc<D6>; } int c_314() { return zd<D6>; } int c_315() { return ze<D6>; } int c_316() { return zf<D6>; } int c_317() { return zg<D6>; } int c_318() { return zh<D6>; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_31());
+    h = h * 31 + static_cast<unsigned>(c_32());
+    h = h * 31 + static_cast<unsigned>(c_33());
+    h = h * 31 + static_cast<unsigned>(c_34());
+    h = h * 31 + static_cast<unsigned>(c_35());
+    h = h * 31 + static_cast<unsigned>(c_36());
+    h = h * 31 + static_cast<unsigned>(c_37());
+    h = h * 31 + static_cast<unsigned>(c_38());
+    h = h * 31 + static_cast<unsigned>(c_311());
+    h = h * 31 + static_cast<unsigned>(c_312());
+    h = h * 31 + static_cast<unsigned>(c_313());
+    h = h * 31 + static_cast<unsigned>(c_314());
+    h = h * 31 + static_cast<unsigned>(c_315());
+    h = h * 31 + static_cast<unsigned>(c_316());
+    h = h * 31 + static_cast<unsigned>(c_317());
+    h = h * 31 + static_cast<unsigned>(c_318());
+    return static_cast<int>(h & 0x7fffffff);
+}

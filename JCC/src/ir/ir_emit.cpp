@@ -31756,9 +31756,11 @@ void gnu_asm(Emit* e, u32 node) {
         bool digits = !is_output[i];
         for (u64 k = 0; k < letters.len; ++k) {
             char l = letters.data[k];
-            if (l != 'r' && l != 'm' && l != 'g' && l != 'q' && l != 'x' && l != 'i' && l != 'n' && l != 'o') reg = false;
+            if (l != 'r' && l != 'm' && l != 'g' && l != 'q' && l != 'x' && l != 'X' && l != 'i' && l != 'n' && l != 'o') reg = false;  // ('X': anything)
             if (l < '0' || l > '9') digits = false;
         }
+        // ("i[first]": a number, or what the output "first" has. The value given need not be a constant, so it is tied.)
+        if (letters.len > 3 && letters.data[0] == 'i' && letters.data[1] == '[' && letters.data[letters.len - 1] == ']') letters = Str{letters.data + 1, letters.len - 1};
         // (An input tied to a named output, "[name]": as its number.)
         u32 tied_named = ~0u;
         if (!is_output[i] && letters.len > 2 && letters.data[0] == '[' && letters.data[letters.len - 1] == ']') {

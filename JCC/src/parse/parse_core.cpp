@@ -1256,7 +1256,8 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
         bool standard = str_eq(name, str_lit("noreturn")) || str_eq(name, str_lit("fallthrough")) || str_eq(name, str_lit("maybe_unused")) ||
                         str_eq(name, str_lit("likely")) || str_eq(name, str_lit("unlikely")) || str_eq(name, str_lit("carries_dependency")) ||
                         str_eq(name, str_lit("deprecated")) || str_eq(name, str_lit("nodiscard"));
-        bool replacement = !brackets && str_eq(name, str_lit("deprecated"));
+        // (GNU's takes what to write instead as a second argument; MSVC's "__declspec" does not.)
+        bool replacement = !brackets && str_eq(name, str_lit("deprecated")) && !(first >= 2 && kw_of(p->toks.data[first - 2]) == Kw::declspec);
         if (brackets && !scoped && count > 1 && str_eq(name, str_lit("assume"))) {
             const u32 saved = p->pos;
             p->pos = name_tok;

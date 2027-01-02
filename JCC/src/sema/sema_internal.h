@@ -2357,6 +2357,7 @@ Unified operand_unified(Sema* s, const Expr& from, const Expr& to, Expr* made);
 // How many conversion functions of a class, explicit ones aside, give something other than a class, or a type of kind `only` alone; -1
 // where that is not told.
 int class_gives_scalars(Sema* s, QualType type, TypeKind only = TypeKind::None);
+bool class_gives_only_bool(Sema* s, QualType type);
 u32 class_conversion_to_derived_value(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst, bool explicit_too, Bound bound);
 u32 class_conversion_to_part(Sema* s, QualType from, QualType to, bool from_const, bool rvalue, u32* inst);
 // "template <class T> operator Box<T>() const;": conversion function template `tmpl`, a member

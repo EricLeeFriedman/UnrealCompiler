@@ -13204,6 +13204,23 @@ Expr atomic_builtin_call(Typer* t, u32 tok, u32 first_arg, u32 depth) {
     Str rest = c11 ? Str{text.data + 13, text.len - 13} : Str{text.data + 9, text.len - 9};
     if (c11 && (str_eq(rest, str_lit("load")) || str_eq(rest, str_lit("store")) || str_eq(rest, str_lit("exchange")))) rest = str_eq(rest, str_lit("load")) ? str_lit("load_n") : str_eq(rest, str_lit("store")) ? str_lit("store_n") : str_lit("exchange_n");
     if (c11 && (str_eq(rest, str_lit("compare_exchange_weak")) || str_eq(rest, str_lit("compare_exchange_strong")))) rest = str_lit("compare_exchange_n");
+    // ("__atomic_store_n(helper, 0, 0)" of two "helper"s: none is picked.)
+    {
+        const Node& named = s->p->nodes.data[first_arg];
+        if (!t->in_template && !t->judging && !s->p->lang_c && named.kind == NodeKind::Name && named.ref != 0 && s->p->decls.data[named.ref].kind == DeclKind::Function) {
+            u32 fns[8] = {};
+            u32 count = 0;
+            bool several = function_overloads(s, named.ref, fns, &count, true, name_place(named)) && count > 1;
+            // (Of one block, "void h(int); void h(char);".)
+            const Decl& d = s->p->decls.data[named.ref];
+            if (!several && d.prev_named != 0 && s->p->decls.data[d.prev_named].kind == DeclKind::Function && s->p->decls.data[d.prev_named].scope == d.scope) {
+                const QualType mine = decl_type(s, named.ref, 0);
+                const QualType theirs = decl_type(s, d.prev_named, 0);
+                several = mine != 0 && theirs != 0 && !is_unresolved(s, mine) && !is_unresolved(s, theirs) && canonical(s, mine) != canonical(s, theirs);
+            }
+            if (several) sema_report(s, named.tok, DiagSeverity::Error, DiagCode::OverloadedNameAlone);
+        }
+    }
     Expr first = type_expr(t, first_arg, depth + 1);
     if (first.type == 0) return unknown();
     // (An array is its first element's address.)
@@ -18684,6 +18701,16 @@ static void report_no_step(Typer* t, const Node& n, const Expr& operand) {
     if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DecrementOfBool);
     if (c.kind == TypeKind::MemberPointer || (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
     if (pointer_without_steps(s, operand.type)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+    // ("br++" of a class that converts to "bool&" alone, and has no "++" of its own.)
+    if (c.kind == TypeKind::Record && class_gives_only_bool(s, operand.type)) {
+        const Tok op = static_cast<Tok>(n.op);
+        Expr both[2] = {operand, prvalue(type_builtin(s, Builtin::Int))};
+        const u32 outer_tok = t->op_tok;
+        t->op_tok = n.tok;
+        if (typed_operator(t, kNameOperatorTok + static_cast<u32>(op), &operand, 1, false).kind == Overload::None && typed_operator(t, kNameOperatorTok + static_cast<u32>(op), both, 2, false).kind == Overload::None)
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
+        t->op_tok = outer_tok;
+    }
 }
 
 // "~" of a floating-point number or a pointer, "-" of a pointer, and "*" of a number: errors (clang's "invalid argument type to unary expression").
@@ -18745,6 +18772,11 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
         // "&X::member" of a member that is not static is a pointer to member.
         const Parser* p = s->p;
         const Node operand = p->nodes.data[n.first];
+        // ("& &X::f": the address of an address, which of several "f" has no type here to say so by.)
+        if (!p->lang_c && operand.kind == NodeKind::Unary && operand.op == static_cast<u16>(Tok::Amp) && operand.first != 0 && !t->judging && !t->in_template) {
+            const Node& named = p->nodes.data[operand.first];
+            if (named.kind == NodeKind::Name && named.ref != 0 && p->decls.data[named.ref].kind == DeclKind::Function) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotAnLvalue);
+        }
         u32 decl = 0;
         u32 inst = 0;
         if (operand.kind == NodeKind::Name && operand.ref == 0 && operand.extra != 0 && operand.tok >= operand.extra + 2 && tok_is(s, operand.tok - 1, Tok::ColonColon) &&
@@ -19631,7 +19663,7 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
                     ((fn.flags & kTypeRefLValue) && (!(fn.flags & kTypeConst) || (fn.flags & kTypeVolatile)) && !lvalue_object)) {
                     // ("(a.*p)()" of a const object and a member function that is not, or of a temporary and one that is "&".)
                     const bool const_lost = (object_quals & kQualConst) && !(fn.flags & kTypeConst);
-                    const bool category_wrong = ((fn.flags & kTypeRefRValue) && lvalue_object) || ((fn.flags & kTypeRefLValue) && !(fn.flags & kTypeConst) && !lvalue_object);
+                    const bool category_wrong = ((fn.flags & kTypeRefRValue) && lvalue_object) || ((fn.flags & kTypeRefLValue) && (!(fn.flags & kTypeConst) || (fn.flags & kTypeVolatile)) && !lvalue_object);
                     if (checked_here(t) && !t->in_template && t->body_inst == 0 && s->unevaluated == 0 && (const_lost || category_wrong)) {
                         sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
                     }
@@ -23745,6 +23777,12 @@ static void check_declaration_form(Sema* s, u32 decl) {
     }
     const auto ampersand = [&](u32 t) { return tok_is(s, t, Tok::Amp) || tok_is(s, t, Tok::AmpAmp); };
     if (array_of_abstract_class(s, decl)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
+    // ("void S::*p;": no member is of no type.)
+    if (!p->lang_c && (d.kind == DeclKind::Var || d.kind == DeclKind::Param || d.kind == DeclKind::Field) && d.name != 0 && d.tok > 3 && tok_is(s, d.tok - 1, Tok::Star) &&
+        tok_is(s, d.tok - 2, Tok::ColonColon) && tok_at(s, d.tok - 3).kind == Tok::Identifier && kw_at(s, d.tok - 4) == Kw::void_ && (tok_is(s, d.tok + 1, Tok::Semi) || tok_is(s, d.tok + 1, Tok::Equal))) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TypeCannotBe);
+        return;
+    }
     // ("void & v;": there is no reference to void.)
     if ((d.kind == DeclKind::Var || d.kind == DeclKind::Param || d.kind == DeclKind::Field) && d.name != 0 && d.tok > 2 && ampersand(d.tok - 1) && kw_at(s, d.tok - 2) == Kw::void_) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TypeCannotBe);
@@ -24144,10 +24182,24 @@ static void check_template_block_functions(Sema* s, u32 decl) {
     const Kw mine = plain_result(d.tok);
     const Kw theirs = plain_result(o.tok);
     if (mine == Kw::none || theirs == Kw::none || mine == theirs || !tok_is(s, d.tok + 1, Tok::LParen) || !tok_is(s, o.tok + 1, Tok::LParen)) return;
+    // (A parameter's name is no part of what it is, "g(int a)" and "g(int b)".)
+    const auto names_param = [&](u32 fn, u32 tok) {
+        for (u32 c = p->decls.data[fn].first_child; c != 0; c = p->decls.data[c].next) {
+            if (p->decls.data[c].kind == DeclKind::Param && p->decls.data[c].tok == tok && p->decls.data[c].name != 0) return true;
+        }
+        return false;
+    };
     const u32 end = skip_group(s, d.tok + 1, p->toks.count);
-    for (u32 k = 1; d.tok + k < end; ++k) {
-        const PpToken& a = tok_at(s, d.tok + k);
-        const PpToken& b = tok_at(s, o.tok + k);
+    const u32 other_end = skip_group(s, o.tok + 1, p->toks.count);
+    for (u32 i = d.tok + 1, j = o.tok + 1;; ++i, ++j) {
+        while (i < end && names_param(decl, i)) ++i;
+        while (j < other_end && names_param(d.prev_named, j)) ++j;
+        if (i >= end || j >= other_end) {
+            if (i < end || j < other_end) return;
+            break;
+        }
+        const PpToken& a = tok_at(s, i);
+        const PpToken& b = tok_at(s, j);
         if (a.kind != b.kind || (a.kind == Tok::Identifier && a.ident != b.ident)) return;
     }
     sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionConflicting, o.tok, Str{});
@@ -26798,7 +26850,8 @@ static void report_trait_of_incomplete(Typer* t, const Node& n) {
                           str_lit("__is_literal_type"),
                           str_lit("__has_unique_object_representations"),
                           str_lit("__is_trivially_relocatable"),
-                          str_lit("__builtin_is_implicit_lifetime")};
+                          str_lit("__builtin_is_implicit_lifetime"),
+                          str_lit("__is_bitwise_cloneable")};
     u32 at = 0;
     while (at < sizeof(traits) / sizeof(traits[0]) && !str_eq(name, traits[at])) ++at;
     if (at == sizeof(traits) / sizeof(traits[0])) return;
@@ -45433,6 +45486,11 @@ static void report_jumps_in_expression(Sema* s, u32 node, bool in_statement, u32
     const Node& n = p->nodes.data[node];
     if (node == 0 || depth > 64 || n.kind == NodeKind::Lambda || n.kind == NodeKind::While || n.kind == NodeKind::Do || n.kind == NodeKind::For || n.kind == NodeKind::RangeFor || n.kind == NodeKind::Switch) return;
     in_statement = in_statement || n.kind == NodeKind::StmtExpr;
+    // (A declaration's initializers hang on its declarations.)
+    for (u32 x = n.kind == NodeKind::DeclStmt ? n.ref : 0, steps = 0; x != 0 && x < n.extra && x < p->decls.count && steps < 64; ++x, ++steps) {
+        // (Those declared inside an initializer are in the range too: only the statement's own.)
+        if (p->decls.data[x].kind == DeclKind::Var && p->decls.data[x].scope == p->decls.data[n.ref].scope && p->decls.data[x].init != 0) report_jumps_in_expression(s, p->decls.data[x].init, in_statement, depth + 1);
+    }
     if (in_statement && (n.kind == NodeKind::Break || n.kind == NodeKind::Continue)) return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::JumpOutsideLoop);
     for (u32 child = n.first, steps = 0; child != 0 && steps < 256; child = p->nodes.data[child].next, ++steps) report_jumps_in_expression(s, child, in_statement, depth + 1);
 }
@@ -45494,8 +45552,14 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
             case NodeKind::While:
             case NodeKind::Do:
             case NodeKind::For:
-            case NodeKind::RangeFor: ++inner_loops; break;
+            case NodeKind::RangeFor:
+                // (What a "for" begins with is outside it.)
+                if (n.kind == NodeKind::For && loops == 0 && switches == 0 && n.first != 0) report_jumps_in_expression(c->s, n.first, false, 0);
+                ++inner_loops;
+                break;
             case NodeKind::Switch: {
+                // (Its condition is outside it: "switch (({ break; 1; }))" in no loop.)
+                for (u32 head = loops == 0 && switches == 0 ? n.first : 0; head != 0 && p->nodes.data[head].next != 0; head = p->nodes.data[head].next) report_jumps_in_expression(c->s, head, false, 0);
                 ++inner_switches;
                 // Its default labels, not those of a switch inside it: a second one is the error.
                 u32 stack[64] = {};
@@ -45520,6 +45584,7 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
             case NodeKind::SehExcept:
             case NodeKind::SehFinally: break;
             case NodeKind::DeclStmt: {
+                if (loops == 0 && switches == 0) report_jumps_in_expression(c->s, node, false, 0);
                 // (C++: a variable a jump may not go past: one that is initialized, or whose type is not trivial. C: an array whose
                 // length is not constant.)
                 for (u32 x = n.ref; x < n.extra && x < c->s->p->decls.count && c->var_count < 64; ++x) {

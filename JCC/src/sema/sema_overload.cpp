@@ -12544,6 +12544,23 @@ u32 class_converter(Sema* s, QualType from, QualType to, u32* inst, bool explici
     return fn;
 }
 
+// Whether the one thing a class converts to without being asked is "bool", which "++" no longer takes: "b++" of it has nothing.
+bool class_gives_only_bool(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    ConversionFound found[kConversionsKept] = {};
+    u32 count = 0;
+    if (c.kind != TypeKind::Record || may_convert_by_template(s, type, true) || !all_conversion_functions(s, Entity{c.a, c.d}, false, found, &count)) return false;
+    u32 bools = 0;
+    for (u32 i = 0; i < count; ++i) {
+        if (found[i].is_explicit) continue;
+        Type target = canonical_type(s, found[i].target);
+        if (target.kind == TypeKind::LValueRef || target.kind == TypeKind::RValueRef) target = canonical_type(s, target.a);
+        if (target.kind != TypeKind::Builtin || target.builtin != Builtin::Bool) return false;
+        ++bools;
+    }
+    return bools != 0;
+}
+
 int class_gives_scalars(Sema* s, QualType type, TypeKind only) {
     const Type c = canonical_type(s, type);
     ConversionFound found[kConversionsKept] = {};

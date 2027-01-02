@@ -4908,6 +4908,12 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                         sc->flags = static_cast<u8>((sc->flags & ~kScopeAccessMask) | (code << 2));
                     }
                     bump(p);
+                    // ("public __attribute__((unavailable)):": only an annotation may be written there.)
+                    if (p->tentative == 0 && at_kw(p, Kw::attribute) && peek(p).kind == Tok::LParen && p->toks.data[p->pos + 2].kind == Tok::LParen) {
+                        const PpToken& said = p->toks.data[p->pos + 3];
+                        const Str word = said.kind == Tok::Identifier ? strtab_get(&p->pp->session->idents, StrId{said.ident}) : Str{};
+                        if (word.len != 0 && !str_eq(word, str_lit("annotate")) && !str_eq(word, str_lit("__annotate__"))) fail(p, "an access specifier takes only annotation attributes");  // (and read on)
+                    }
                     skip_attributes(p);
                     return expect(p, Tok::Colon, "expected ':' after the access specifier");
                 }

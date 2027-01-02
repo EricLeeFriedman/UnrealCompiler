@@ -20386,6 +20386,18 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             v.text = memory.text;
             if (is_class || has_init) new_check_begin(e, allocator, allocator_inst, v.text, check);
             give_back_if_thrown(e, made, false, global, align, allocator, allocator_inst, true, false, v.text, number_text(e, size));
+        } else if (p->nodes.data[where].next == 0 && is_alignment_type(s, where_typed.type) &&
+                   (!is_class || (init == 0 && default_does_nothing(e, made, 0)))) {
+            // "new (std::align_val_t(64)) A", which no declaration is needed for: the global aligned
+            // "operator new" every program has. (Only where nothing after it can throw.)
+            const Val arg = rvalue(e, where);
+            if (e->why != nullptr) return Val{};
+            const Str alignment = to_scalar(e, arg, Scalar{kInt, 64, false}, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64 %llu, i64 %.*s)\n", S(v.text), static_cast<unsigned long long>(size), S(alignment));
+            e->m->uses_new_aligned = true;
         } else {
             return fail(e, "new with these placement arguments");
         }

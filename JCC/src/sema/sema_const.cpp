@@ -18655,6 +18655,8 @@ static bool eval_binary_plain(Eval* e, u32 node, const Node& n, Value* out, u32 
         const bool divides = op == Tok::Slash || op == Tok::Percent;
         const bool shifts = (op == Tok::LessLess || op == Tok::GreaterGreater) && !is_int128(s, a);
         if (!is_floating(s, a) && !is_floating(s, b) && ((divides && b.bits == 0) || (shifts && b.bits >= a.width))) return not_constant(e, shifts ? kNeverArithmetic : kNeverConstant);
+        // (A signed __int128 sum or product that does not fit.)
+        if ((op == Tok::Plus || op == Tok::Minus || op == Tok::Star) && (is_int128(s, a) || is_int128(s, b)) && !is_floating(s, a) && !is_floating(s, b)) return not_constant(e, kNeverArithmetic);
         // (A floating number divided by zero.)
         if (op == Tok::Slash && !s->p->lang_c && a.object == 0 && b.object == 0 && (is_floating(s, a) || is_floating(s, b)) && !is_true(s, b)) return not_constant(e);
         return fail(e, Why::Constant);

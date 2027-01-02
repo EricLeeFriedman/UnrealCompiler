@@ -3945,6 +3945,15 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
         if (ctx == DeclCtx::Block && p->tentative == 0 && !p->lang_c && (n.flags & kNameQualified) && !ds->has_type && is_ident(after) && of_another_specialization(p, n.name_tok)) {
             fail(p, "a dependent name needs 'typename' to be a type");  // (and read on)
         }
+        // ("B::B* p;": the qualified name is B's constructor, [class.qual], and no type. "struct B::B" is one, and "N::N" of
+        // a namespace is whatever it declares.)
+        if (p->tentative == 0 && !p->lang_c && (n.flags & kNameQualified) && !n.dependent_scope && (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate) &&
+            n.name_tok >= 2 && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Class && p->toks.data[n.name_tok - 1].kind == Tok::ColonColon &&
+            is_ident(p->toks.data[n.name_tok - 2]) && p->toks.data[n.name_tok - 2].ident == p->toks.data[n.name_tok].ident && p->pos == n.name_tok + 1 && !at(p, Tok::ColonColon) && !at(p, Tok::LParen)) {
+            const u32 around = p->decls.data[n.decl].scope;
+            const u32 owner = around != 0 ? p->scopes.data[around].owner : 0;
+            if (owner == 0 || p->decls.data[owner].kind != DeclKind::Namespace || p->decls.data[owner].name != p->decls.data[n.decl].name) fail(p, "the qualified name is the class's constructor, not a type");  // (and read on)
+        }
         if (guessed && p->tentative == 0) {
             ++p->stats.guessed_types;
             if (p->guesses.count < 64) p->guesses.push(ds->has_type ? p->pos : n.name_tok);
@@ -4391,6 +4400,10 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     if (word != Kw::struct_ && word != Kw::class_) continue;
                     fail(p, "anonymous structs and classes must be class members");  // (and read on)
                     break;
+                }
+                if (!p->lang_c && (tag->flags & kDeclUnion)) {
+                    if (ctx == DeclCtx::Namespace && !ds.is_static) fail(p, "anonymous unions at namespace or global scope must be declared 'static'");  // (and read on)
+                    if (ctx == DeclCtx::Class && ds.is_static) fail(p, "an anonymous union in a class cannot be declared 'static'");  // (and read on)
                 }
             }
         }

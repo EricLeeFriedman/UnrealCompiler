@@ -33,6 +33,7 @@ define dso_local i32 @"?ret@@YAHH@Z"(i32 %a0) personality ptr @__C_specific_hand
 L0:
   %v28 = alloca i32, align 4
   store i32 %a0, ptr %v28, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t0 = load i32, ptr %v28, align 4
   %t1 = icmp ne i32 %t0, 0
   br i1 %t1, label %L3, label %L4
@@ -83,6 +84,7 @@ L1:
   %t2 = icmp slt i32 %t0, %t1
   br i1 %t2, label %L2, label %L4
 L2:
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t3 = load i32, ptr %v32, align 4
   %t4 = icmp eq i32 %t3, 1
   br i1 %t4, label %L7, label %L8
@@ -182,6 +184,9 @@ L0:
   %v34 = alloca i32, align 4
   call void (...) @llvm.localescape(ptr %v34)
   store i32 0, ptr %v34, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   invoke void @"?boom@@YAXXZ"() noinline
           to label %L11 unwind label %L6
 L11:
@@ -212,6 +217,7 @@ L8:
   %t6 = load i32, ptr %v34, align 4
   %t7 = add nsw i32 %t6, %t5
   store i32 %t7, ptr %v34, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t8 = load i32, ptr %v34, align 4
   invoke void @"?note@@YAXH@Z"(i32 %t8) noinline
           to label %L14 unwind label %L10
@@ -300,6 +306,7 @@ L0:
   store i32 %a0, ptr %v25, align 4
   %t0 = load i32, ptr %v25, align 4
   store i32 %t0, ptr %v27, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t1 = load i32, ptr %v27, align 4
   invoke void @"?note@@YAXH@Z"(i32 %t1) noinline
           to label %L3 unwind label %L2
@@ -338,6 +345,7 @@ L0:
   call void (...) @llvm.localescape(ptr %v40)
   store double %a0, ptr %v37, align 8
   store i32 0, ptr %v40, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t0 = load double, ptr %v37, align 8
   %t1 = fptosi double %t0 to i32
   store i32 %t1, ptr %v40, align 4
@@ -367,6 +375,7 @@ L0:
   call void (...) @llvm.localescape(ptr %v40)
   store i8 %a0, ptr %v37, align 1
   store i32 0, ptr %v40, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t0 = load i8, ptr %v37, align 1
   %t1 = sext i8 %t0 to i32
   store i32 %t1, ptr %v40, align 4

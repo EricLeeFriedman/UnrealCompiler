@@ -5,6 +5,7 @@ define dso_local i32 @"?f@@YAHXZ"() {
 L0:
   %t0 = call ptr @llvm.threadlocal.address.p0(ptr @"static.13.0")
   %t1 = call ptr @llvm.threadlocal.address.p0(ptr @"static.13.0.thread")
+  %v13 = getelementptr inbounds i8, ptr %t0, i64 0
   %t2 = load i32, ptr %t1, align 4
   %t3 = and i32 %t2, 1
   %t4 = icmp eq i32 %t3, 0
@@ -12,7 +13,6 @@ L0:
 L1:
   %t5 = or i32 %t2, 1
   store i32 %t5, ptr %t1, align 4
-  %v13 = getelementptr inbounds i8, ptr %t0, i64 0
   %t6 = call i32 @"?seed@@YAHXZ"()
   store i32 %t6, ptr %v13, align 4
   br label %L2
@@ -53,6 +53,7 @@ define linkonce_odr dso_local i32 @"?g@@YAHXZ"() comdat {
 L0:
   %t0 = call ptr @llvm.threadlocal.address.p0(ptr @"?p@?1??g@@YAHXZ@4UP@@A")
   %t1 = call ptr @llvm.threadlocal.address.p0(ptr @"??__J?1??g@@YAHXZ@51")
+  %v19 = getelementptr inbounds i8, ptr %t0, i64 0
   %t2 = load i32, ptr %t1, align 4
   %t3 = and i32 %t2, 1
   %t4 = icmp eq i32 %t3, 0
@@ -60,7 +61,6 @@ L0:
 L1:
   %t5 = or i32 %t2, 1
   store i32 %t5, ptr %t1, align 4
-  %v19 = getelementptr inbounds i8, ptr %t0, i64 0
   %t6 = call ptr @"??0P@@QEAA@XZ"(ptr %v19)
   br label %L2
 L2:

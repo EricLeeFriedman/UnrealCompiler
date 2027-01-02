@@ -589,6 +589,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->before_cxx11 = pp_before_cxx11(pp->options);
     p->templates_at_end =
         !p->lang_c && (pp->options.templates == kTemplatesAtEnd || (pp->options.templates == kTemplatesAsOfLanguage && p->before_cxx20));
+    p->cxx17 = pp_is_cxx17(pp->options);
     p->cxx23 = pp_is_cxx23(pp->options);
     p->cxx26 = pp_is_cxx26(pp->options);
     p->c_linkage = p->lang_c ? 1 : 0;
@@ -1429,7 +1430,7 @@ static void note_likelihood(Parser* p, u32 start, u32 end, u32* seen) {
     }
 }
 
-bool skip_attributes(Parser* p) {
+bool skip_attributes_here(Parser* p) {
     bool any = false;
     u32 likelihood = 0;
     for (;;) {
@@ -1987,7 +1988,15 @@ u32 lookup_unqualified(Parser* p, u32 name) {
         if ((here->kind == ScopeKind::Block || here->kind == ScopeKind::Function) && here->stamp != p->stamp) {
             in_body |= here->kind == ScopeKind::Block;
             here->stamp = p->stamp;
-            if (u32 found = lookup_local(p, scope, name); found != 0 && !tag_passed_over(p, found, &tag)) return found;
+            if (u32 found = lookup_local(p, scope, name); found != 0 && !tag_passed_over(p, found, &tag)) {
+                // (A class or enumeration of a function's outermost block hides no parameter: they are of one scope, [basic.scope.block],
+                // and in one scope the variable hides the class: "int f(int n) { struct n {}; return n; }".)
+                const DeclKind kind = p->decls.data[found].kind;
+                if ((kind == DeclKind::Class || kind == DeclKind::Enum) && here->kind == ScopeKind::Block && here->parent != 0 && p->scopes.data[here->parent].kind == ScopeKind::Function) {
+                    if (const u32 parameter = lookup_local(p, here->parent, name); parameter != 0) return parameter;
+                }
+                return found;
+            }
             for (u32 l = here->first_link; l != 0; l = p->links.data[l].next) {
                 u32 to = p->links.data[l].scope;
                 if (p->scopes.data[to].kind == ScopeKind::Namespace) {

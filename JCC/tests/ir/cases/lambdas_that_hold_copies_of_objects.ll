@@ -145,41 +145,43 @@ L0:
   %t2 = load i32, ptr %v19, align 4
   %t3 = sext i32 %t2 to i64
   %t4 = mul i64 %t3, 4
-  %t5 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t4)
-  store ptr %t5, ptr %t1, align 8
-  %t6 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t7 = load i32, ptr %v19, align 4
-  store i32 %t7, ptr %t6, align 4
-  %t8 = call ptr @"?live@@YAAEAHXZ"()
-  %t9 = load i32, ptr %t8, align 4
-  %t10 = add nsw i32 %t9, 1
-  store i32 %t10, ptr %t8, align 4
+  %t5 = icmp ugt i64 %t3, 4611686018427387903
+  %t6 = select i1 %t5, i64 -1, i64 %t4
+  %t7 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t6)
+  store ptr %t7, ptr %t1, align 8
+  %t8 = getelementptr inbounds i8, ptr %t1, i64 8
+  %t9 = load i32, ptr %v19, align 4
+  store i32 %t9, ptr %t8, align 4
+  %t10 = call ptr @"?live@@YAAEAHXZ"()
+  %t11 = load i32, ptr %t10, align 4
+  %t12 = add nsw i32 %t11, 1
+  store i32 %t12, ptr %t10, align 4
   store i32 0, ptr %v25, align 4
   br label %L1
 L1:
-  %t11 = load i32, ptr %v25, align 4
-  %t12 = load i32, ptr %v19, align 4
-  %t13 = icmp slt i32 %t11, %t12
-  br i1 %t13, label %L2, label %L4
+  %t13 = load i32, ptr %v25, align 4
+  %t14 = load i32, ptr %v19, align 4
+  %t15 = icmp slt i32 %t13, %t14
+  br i1 %t15, label %L2, label %L4
 L2:
-  %t14 = load i32, ptr %v25, align 4
-  %t15 = add nsw i32 %t14, 1
-  %t16 = load ptr, ptr %this.addr, align 8
-  %t17 = load ptr, ptr %t16, align 8
-  %t18 = load i32, ptr %v25, align 4
-  %t19 = sext i32 %t18 to i64
-  %t20 = mul i64 %t19, 4
-  %t21 = getelementptr inbounds i8, ptr %t17, i64 %t20
-  store i32 %t15, ptr %t21, align 4
+  %t16 = load i32, ptr %v25, align 4
+  %t17 = add nsw i32 %t16, 1
+  %t18 = load ptr, ptr %this.addr, align 8
+  %t19 = load ptr, ptr %t18, align 8
+  %t20 = load i32, ptr %v25, align 4
+  %t21 = sext i32 %t20 to i64
+  %t22 = mul i64 %t21, 4
+  %t23 = getelementptr inbounds i8, ptr %t19, i64 %t22
+  store i32 %t17, ptr %t23, align 4
   br label %L3
 L3:
-  %t22 = load i32, ptr %v25, align 4
-  %t23 = add nsw i32 %t22, 1
-  store i32 %t23, ptr %v25, align 4
+  %t24 = load i32, ptr %v25, align 4
+  %t25 = add nsw i32 %t24, 1
+  store i32 %t25, ptr %v25, align 4
   br label %L1
 L4:
-  %t24 = load ptr, ptr %this.addr, align 8
-  ret ptr %t24
+  %t26 = load ptr, ptr %this.addr, align 8
+  ret ptr %t26
 }
 
 $"??0Arr@@QEAA@H@Z" = comdat any
@@ -198,54 +200,56 @@ L0:
   %t4 = load i32, ptr %t3, align 4
   %t5 = sext i32 %t4 to i64
   %t6 = mul i64 %t5, 4
-  %t7 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t6)
-  store ptr %t7, ptr %t1, align 8
-  %t8 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t9 = load ptr, ptr %v21, align 8
-  %t10 = getelementptr inbounds i8, ptr %t9, i64 8
-  %t11 = load i32, ptr %t10, align 4
-  store i32 %t11, ptr %t8, align 4
-  %t12 = call ptr @"?live@@YAAEAHXZ"()
+  %t7 = icmp ugt i64 %t5, 4611686018427387903
+  %t8 = select i1 %t7, i64 -1, i64 %t6
+  %t9 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t8)
+  store ptr %t9, ptr %t1, align 8
+  %t10 = getelementptr inbounds i8, ptr %t1, i64 8
+  %t11 = load ptr, ptr %v21, align 8
+  %t12 = getelementptr inbounds i8, ptr %t11, i64 8
   %t13 = load i32, ptr %t12, align 4
-  %t14 = add nsw i32 %t13, 1
-  store i32 %t14, ptr %t12, align 4
-  %t15 = call ptr @"?copies@@YAAEAHXZ"()
-  %t16 = load i32, ptr %t15, align 4
-  %t17 = add nsw i32 %t16, 1
-  store i32 %t17, ptr %t15, align 4
+  store i32 %t13, ptr %t10, align 4
+  %t14 = call ptr @"?live@@YAAEAHXZ"()
+  %t15 = load i32, ptr %t14, align 4
+  %t16 = add nsw i32 %t15, 1
+  store i32 %t16, ptr %t14, align 4
+  %t17 = call ptr @"?copies@@YAAEAHXZ"()
+  %t18 = load i32, ptr %t17, align 4
+  %t19 = add nsw i32 %t18, 1
+  store i32 %t19, ptr %t17, align 4
   store i32 0, ptr %v26, align 4
   br label %L1
 L1:
-  %t18 = load i32, ptr %v26, align 4
-  %t19 = load ptr, ptr %this.addr, align 8
-  %t20 = getelementptr inbounds i8, ptr %t19, i64 8
-  %t21 = load i32, ptr %t20, align 4
-  %t22 = icmp slt i32 %t18, %t21
-  br i1 %t22, label %L2, label %L4
+  %t20 = load i32, ptr %v26, align 4
+  %t21 = load ptr, ptr %this.addr, align 8
+  %t22 = getelementptr inbounds i8, ptr %t21, i64 8
+  %t23 = load i32, ptr %t22, align 4
+  %t24 = icmp slt i32 %t20, %t23
+  br i1 %t24, label %L2, label %L4
 L2:
-  %t23 = load ptr, ptr %v21, align 8
-  %t24 = load ptr, ptr %t23, align 8
-  %t25 = load i32, ptr %v26, align 4
-  %t26 = sext i32 %t25 to i64
-  %t27 = mul i64 %t26, 4
-  %t28 = getelementptr inbounds i8, ptr %t24, i64 %t27
-  %t29 = load i32, ptr %t28, align 4
-  %t30 = load ptr, ptr %this.addr, align 8
-  %t31 = load ptr, ptr %t30, align 8
-  %t32 = load i32, ptr %v26, align 4
-  %t33 = sext i32 %t32 to i64
-  %t34 = mul i64 %t33, 4
-  %t35 = getelementptr inbounds i8, ptr %t31, i64 %t34
-  store i32 %t29, ptr %t35, align 4
+  %t25 = load ptr, ptr %v21, align 8
+  %t26 = load ptr, ptr %t25, align 8
+  %t27 = load i32, ptr %v26, align 4
+  %t28 = sext i32 %t27 to i64
+  %t29 = mul i64 %t28, 4
+  %t30 = getelementptr inbounds i8, ptr %t26, i64 %t29
+  %t31 = load i32, ptr %t30, align 4
+  %t32 = load ptr, ptr %this.addr, align 8
+  %t33 = load ptr, ptr %t32, align 8
+  %t34 = load i32, ptr %v26, align 4
+  %t35 = sext i32 %t34 to i64
+  %t36 = mul i64 %t35, 4
+  %t37 = getelementptr inbounds i8, ptr %t33, i64 %t36
+  store i32 %t31, ptr %t37, align 4
   br label %L3
 L3:
-  %t36 = load i32, ptr %v26, align 4
-  %t37 = add nsw i32 %t36, 1
-  store i32 %t37, ptr %v26, align 4
+  %t38 = load i32, ptr %v26, align 4
+  %t39 = add nsw i32 %t38, 1
+  store i32 %t39, ptr %v26, align 4
   br label %L1
 L4:
-  %t38 = load ptr, ptr %this.addr, align 8
-  ret ptr %t38
+  %t40 = load ptr, ptr %this.addr, align 8
+  ret ptr %t40
 }
 
 $"??0Arr@@QEAA@AEBU0@@Z" = comdat any

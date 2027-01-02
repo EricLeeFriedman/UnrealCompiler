@@ -798,6 +798,7 @@ int matching_delete(Sema* s, QualType made, bool is_array, bool global, u32 allo
 bool allocation_takes_size_alone(Sema* s, u32 allocator, u32 allocator_inst, bool placed);
 bool allocation_is_global(const Sema* s, u32 node);
 bool declared_nothrow_spec(Sema* s, u32 fn);
+bool declared_throws_nothing(Sema* s, u32 fn);  // "throw()" in the declarator
 bool nothrow_before(Sema* s, u32 decl, u32 inst, QualType type);  // whether a declaration before `decl`, of its scope and type, says so
 bool noexcept_narrows(Sema* s, QualType from, QualType to);
 // The concept that `decl` names: itself, or the concept a using-declaration brings in. 0 when
@@ -1447,6 +1448,7 @@ bool declares_logical_operator(Sema* s);
 // Whether the requires-clause after function `fn`'s declarator holds in `inst`: 1 (also if it
 // has none), 0, or -1 if it is not evaluated.
 bool has_trailing_requires(const Sema* s, u32 fn);
+bool is_version_for_target(const Sema* s, u32 fn);
 bool function_template_constrained(const Sema* s, u32 tmpl);
 // Fills Sema::lambda_spans with the lambdas of the nodes made since it was last asked to.
 void lambda_spans_fill(Sema* s);

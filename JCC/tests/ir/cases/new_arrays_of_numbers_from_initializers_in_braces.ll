@@ -88,17 +88,19 @@ L0:
   %t0 = load i32, ptr %v13, align 4
   %t1 = sext i32 %t0 to i64
   %t2 = mul i64 %t1, 4
-  %t3 = icmp ult i64 %t1, 2
+  %t3 = icmp ugt i64 %t1, 4611686018427387903
   %t4 = select i1 %t3, i64 -1, i64 %t2
-  %t5 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t4)
-  call void @llvm.memset.p0.i64(ptr align 4 %t5, i8 0, i64 8, i1 false)
-  store i32 5, ptr %t5, align 4
-  %t6 = getelementptr inbounds i8, ptr %t5, i64 4
-  store i32 6, ptr %t6, align 4
-  %t7 = sub i64 %t2, 8
-  %t8 = getelementptr inbounds i8, ptr %t5, i64 8
-  call void @llvm.memset.p0.i64(ptr align 1 %t8, i8 0, i64 %t7, i1 false)
-  ret ptr %t5
+  %t5 = icmp ult i64 %t1, 2
+  %t6 = select i1 %t5, i64 -1, i64 %t4
+  %t7 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t6)
+  call void @llvm.memset.p0.i64(ptr align 4 %t7, i8 0, i64 8, i1 false)
+  store i32 5, ptr %t7, align 4
+  %t8 = getelementptr inbounds i8, ptr %t7, i64 4
+  store i32 6, ptr %t8, align 4
+  %t9 = sub i64 %t2, 8
+  %t10 = getelementptr inbounds i8, ptr %t7, i64 8
+  call void @llvm.memset.p0.i64(ptr align 1 %t10, i8 0, i64 %t9, i1 false)
+  ret ptr %t7
 }
 
 $"?make2@@YAPEAHH@Z" = comdat any

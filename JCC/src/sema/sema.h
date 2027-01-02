@@ -648,7 +648,7 @@ enum class DiagCode : u16 {
     CaseOutsideSwitch,
     TypeTraitArguments,  // "__is_same(T)"
     UndeclaredLabel,
-    UsingNotABase,  // "using U::x;" in a class U is no base of
+    UsingNotABase,     // "using U::x;" in a class U is no base of
     UnqualifiedUsing,  // "using name;"
     TemplateTooDeep,   // "template <int I> struct A { using type = typename A<I - 1>::type; };" with no end to it
     LabelRedefined,
@@ -667,10 +667,10 @@ enum class DiagCode : u16 {
     ObjectNotAllowed,
     NotCaptured,
     NoRange,
-    AutoArray,     // "auto a[5]"
-    AutoNewValues,  // "new auto{1, 2}"
+    AutoArray,              // "auto a[5]"
+    AutoNewValues,          // "new auto{1, 2}"
     ParameterHidesCapture,  // "[x](int x)"
-    BindingSplit,  // "auto [a] = d;", members of d's class and of its base
+    BindingSplit,           // "auto [a] = d;", members of d's class and of its base
     BindingCount,
     TemplateArguments,
     BadCapture,
@@ -753,9 +753,77 @@ enum class DiagCode : u16 {
     MissingFieldInitializer,
     MissingBraces,
     HandlerOfBaseFirst,
-    ThrowFromNoexcept, UnqualifiedStdCast, SwitchMissesValue, MissingOverride, BufferOverflow, EnumCompare, AnonEnumConversion, EnumEnumConversion, EnumCompareConditional, EnumFloatConversion, OutOfRangeCompare, NullToNonnull, NullReturned, UnusedFunction, PointerIntegerCompare, SwitchValueNotListed, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
-    ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
-    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, FloatPrecision, FloatToInteger, IntegerPrecision, Shorten64, IntToFloat, SignConversion, OldStyleCast, SuggestOverride, SuggestDestructorOverride, InconsistentDestructorOverride, FloatEqual, SwitchEnum, SwitchDefault, CoveredSwitchDefault, NonVirtualDestructor, MisleadingIndentation, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString, CommaSubscript, VariableArrayExtension, LibraryRedeclared, StringPlusChar, MissingPrototype, ShadowedField, ArrayCompare, ArrayParameter, ClassOnlyAttribute,
+    ThrowFromNoexcept,
+    UnqualifiedStdCast,
+    SwitchMissesValue,
+    MissingOverride,
+    BufferOverflow,
+    EnumCompare,
+    AnonEnumConversion,
+    EnumEnumConversion,
+    EnumCompareConditional,
+    EnumFloatConversion,
+    OutOfRangeCompare,
+    NullToNonnull,
+    NullReturned,
+    UnusedFunction,
+    PointerIntegerCompare,
+    SwitchValueNotListed,
+    IntegerToPointer,
+    PointerToSmallerInteger,
+    UnknownAttribute,
+    PureVirtualCall,
+    NullDereference,
+    Unsequenced,
+    XorAsPower,
+    ShiftCountNegative,
+    TransposedMemset,
+    AbsoluteValueWrong,
+    ExtraQualification,
+    NothingDeclared,
+    TypedefNoName,
+    VolatileChanged,
+    VolatileValue,
+    VolatileParameter,
+    VolatileResult,
+    BitwiseOfTruths,
+    UnqualifiedFriend,
+    ExportedDeclaration,
+    ConstantNotExact,
+    FloatPrecision,
+    FloatToInteger,
+    IntegerPrecision,
+    Shorten64,
+    IntToFloat,
+    SignConversion,
+    OldStyleCast,
+    SuggestOverride,
+    SuggestDestructorOverride,
+    InconsistentDestructorOverride,
+    FloatEqual,
+    SwitchEnum,
+    SwitchDefault,
+    CoveredSwitchDefault,
+    NonVirtualDestructor,
+    MisleadingIndentation,
+    InlineReopened,
+    ExternInitialized,
+    VariableNamedMain,
+    BoolFromMain,
+    MainReturnType,
+    UnevaluatedEffect,
+    ReservedLiteralSuffix,
+    SpecializationStorage,
+    WritableString,
+    CommaSubscript,
+    VariableArrayExtension,
+    LibraryRedeclared,
+    StringPlusChar,
+    MissingPrototype,
+    ShadowedField,
+    ArrayCompare,
+    ArrayParameter,
+    ClassOnlyAttribute,
     SelfAssignOverloaded,
     ShadowedFieldChanged,
     UninitializedSelf,
@@ -856,6 +924,8 @@ enum class DiagCode : u16 {
     NotACondition,
     ClassNotMade,
     AssignToConst,
+    AssignInConstFunction,
+    AssignToConstNamed,
     NotAnLvalue,
     NegativeArraySize,
     ArraySizeNotInteger,
@@ -893,14 +963,20 @@ enum class DiagCode : u16 {
     RequiresClauseDiffers,
     RequiresClauseVirtual,
     RequiresClauseNotTemplated,
-    StaticInAnonymousUnion, UnavailableUse, MemberOfDeclaredClass, AccessRedeclared, SpecializationNeedsHeader,
-    ReferenceMemberPointer, // "&A::y" of a member that is a reference
+    StaticInAnonymousUnion,
+    UnavailableUse,
+    MemberOfDeclaredClass,
+    AccessRedeclared,
+    SpecializationNeedsHeader,
+    ReferenceMemberPointer,  // "&A::y" of a member that is a reference
     QualifiedFunctionParameter,
     TypeidNeedsTypeinfo,
-    ConstexprForm,          // "constexpr int f() {}", "constexpr virtual int f()" before C++20, a virtual base
+    ConstexprForm,  // "constexpr int f() {}", "constexpr virtual int f()" before C++20, a virtual base
     UsingNotAType,
     FieldOfFunctionType,
     MemberTypeNotFormed,
+    OverloadsMadeAlike,
+    BuiltinTemplateArgs,
     MemberWithoutTemplateArguments,
     MemberHeadDiffers,
     ConceptRedefined,
@@ -908,7 +984,11 @@ enum class DiagCode : u16 {
     DestructorName,
     DeletedOverride,
     DefaultedForm,
-    EnumeratorAndMember, DelegationCycle, UnionInitializedTwice, MemberAddressForm, SpecifierRepeated,
+    EnumeratorAndMember,
+    DelegationCycle,
+    UnionInitializedTwice,
+    MemberAddressForm,
+    SpecifierRepeated,
     NarrowingConversion,
     ExplicitInCopyList,  // "T x = {1};" where the constructor chosen is explicit
     TooManyInitializers,
@@ -943,7 +1023,9 @@ enum class DiagCode : u16 {
     MemberNamedAsItsClass,
     NamespaceAsValue,
     TypedefAsTag,
-    NoreturnNotFunction, StorageClassNotHere, ParameterNotDeclared,
+    NoreturnNotFunction,
+    StorageClassNotHere,
+    ParameterNotDeclared,
     NoreturnNotFirst,
     FallthroughOutsideSwitch,
     FallthroughOnDeclaration,
@@ -1028,6 +1110,8 @@ enum class DiagCode : u16 {
     SpecialFunctionForm,
     FunctionQualifiers,
     NotVirtual,
+    OverridesNothing,
+    MemberOfUndefined,
     OverridesFinal,
     OverridesOtherReturn,
     BitFieldForm,
@@ -1046,7 +1130,16 @@ enum class DiagCode : u16 {
     AttributeNeedsExternalName,
     AttributeIndexOutOfBounds,
     AttributeArgumentCount,
-    FloatTooLarge, FloatTooSmall, FloatNeverEqual, FloatAlwaysUnequal, FreeNotHeap, BitCompareFalse, BitCompareTrue, BitOrAlwaysTrue, OverlapTrue, OverlapFalse,
+    FloatTooLarge,
+    FloatTooSmall,
+    FloatNeverEqual,
+    FloatAlwaysUnequal,
+    FreeNotHeap,
+    BitCompareFalse,
+    BitCompareTrue,
+    BitOrAlwaysTrue,
+    OverlapTrue,
+    OverlapFalse,
     ExtraNamespaceQualification,
     MissingDesignatedInitializer,
     PropertyWithoutAccessor,
@@ -1066,10 +1159,10 @@ enum class DiagCode : u16 {
     ArrayTooLarge,
     CStorageAtFileScope,
     CAtomicType,
-    ClassForEllipsis,  // "printf(s)" of a class with its own copy constructor or destructor
-    NeedsCompareHeader,  // a defaulted "auto operator<=>" without std::strong_ordering declared
-    SpaceshipSigns,      // "i <=> u" of a signed and an unsigned number
-    ComparisonNotFriend, // a defaulted comparison that is no member and no friend
+    ClassForEllipsis,     // "printf(s)" of a class with its own copy constructor or destructor
+    NeedsCompareHeader,   // a defaulted "auto operator<=>" without std::strong_ordering declared
+    SpaceshipSigns,       // "i <=> u" of a signed and an unsigned number
+    ComparisonNotFriend,  // a defaulted comparison that is no member and no friend
     FriendDefaultArgument,
     PlaceholderConstraint,  // "std::integral auto x = 1.5;"
     SizeofNotPack,          // "sizeof...(T)" of a name that is no pack
@@ -1094,7 +1187,7 @@ UC_ASSERT_PLAIN_DATA(SemaDiag);
 constexpr u32 kMaxDiags = 256;      // errors
 constexpr u32 kMaxWarnings = 1024;  // (a file of a project built with -Wconversion may well have some hundreds)
 
-enum class CandidateRefused : u8 { Count, TooFew, Argument, Template, Other };
+enum class CandidateRefused : u8 { Count, TooFew, Argument, Template, Other, ObjectConst };
 constexpr u32 kRefusedArgs = 6;  // how many arguments Sema::refused_args keeps
 
 // What asked for a body to be read: the token, and what asked for the body that token is in (1 + its place in Sema::asks; 0 for the file's own code).
@@ -1510,6 +1603,8 @@ struct Sema {
     HashMap<u64, u32> moved_members;       // a class and a question about moving it (moved_by_members) to the answer
     HashMap<u64, u32> deduction_insts;  // function template << 32 | the instance it is a member of, to an
                                         //   instance with none of the template's own arguments (deduce_call)
+    HashMap<u64, u64> class_asked;      // look_at_asked_members: a class definition a template makes << 3 | which check, to first << 32 | count in:
+    Array<u32> asked_members;
     HashMap<u32, u32> spec_insts; // an explicit specialization's class to its instance
     HashMap<u32, u32> function_spec_insts;  // a function template's explicit specialization to the instance it
                                             //   is (specialized_template), or 0 if that is not known

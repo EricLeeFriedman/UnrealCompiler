@@ -73,6 +73,7 @@ L0:
   %m0 = alloca [4 x i8], align 4
   %t0 = call ptr @llvm.threadlocal.address.p0(ptr @"static.34.1")
   %t1 = call ptr @llvm.threadlocal.address.p0(ptr @"static.34.1.thread")
+  %v34 = getelementptr inbounds i8, ptr %t0, i64 0
   %t2 = load i32, ptr %t1, align 4
   %t3 = and i32 %t2, 1
   %t4 = icmp eq i32 %t3, 0
@@ -80,7 +81,6 @@ L0:
 L1:
   %t5 = or i32 %t2, 1
   store i32 %t5, ptr %t1, align 4
-  %v34 = getelementptr inbounds i8, ptr %t0, i64 0
   call void @llvm.memset.p0.i64(ptr align 4 %m0, i8 0, i64 4, i1 false)
   store i32 3, ptr %m0, align 4
   %t6 = call i32 @"?length@@YAHAEBUT@@@Z"(ptr %m0)

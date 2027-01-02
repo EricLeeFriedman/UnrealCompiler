@@ -3028,19 +3028,21 @@ L0:
   %t1 = load i32, ptr %t0, align 4
   %t2 = sext i32 %t1 to i64
   %t3 = mul i64 %t2, 64
-  %t4 = load ptr, ptr %v184, align 8
-  %t5 = call ptr @"??_U@YAPEAX_KW4align_val_t@std@@AEAUArena@@@Z"(i64 %t3, i64 64, ptr %t4)
+  %t4 = icmp ugt i64 %t2, 288230376151711743
+  %t5 = select i1 %t4, i64 -1, i64 %t3
+  %t6 = load ptr, ptr %v184, align 8
+  %t7 = call ptr @"??_U@YAPEAX_KW4align_val_t@std@@AEAUArena@@@Z"(i64 %t5, i64 64, ptr %t6)
   store i64 0, ptr %m0, align 8
   br label %L1
 L1:
-  %t6 = load i64, ptr %m0, align 8
-  %t7 = icmp ult i64 %t6, %t2
-  br i1 %t7, label %L2, label %L3
+  %t8 = load i64, ptr %m0, align 8
+  %t9 = icmp ult i64 %t8, %t2
+  br i1 %t9, label %L2, label %L3
 L2:
-  %t8 = getelementptr inbounds [64 x i8], ptr %t5, i64 %t6
-  %t9 = call ptr @"??0Free@@QEAA@H@Z"(ptr %t8, i32 0)
-  %t10 = add i64 %t6, 1
-  store i64 %t10, ptr %m0, align 8
+  %t10 = getelementptr inbounds [64 x i8], ptr %t7, i64 %t8
+  %t11 = call ptr @"??0Free@@QEAA@H@Z"(ptr %t10, i32 0)
+  %t12 = add i64 %t8, 1
+  store i64 %t12, ptr %m0, align 8
   br label %L1
 L3:
   ret void

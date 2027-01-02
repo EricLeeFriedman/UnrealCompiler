@@ -131,51 +131,53 @@ L13:
   %t54 = sext i32 %t53 to i64
   %t55 = mul i64 %t54, 3
   %t56 = mul i64 %t54, 12
-  %t57 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t56)
+  %t57 = icmp ugt i64 %t54, 1537228672809129301
+  %t58 = select i1 %t57, i64 -1, i64 %t56
+  %t59 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t58)
   store i64 0, ptr %m4, align 8
   br label %L17
 L17:
-  %t58 = load i64, ptr %m4, align 8
-  %t59 = icmp ult i64 %t58, %t55
-  br i1 %t59, label %L18, label %L19
+  %t60 = load i64, ptr %m4, align 8
+  %t61 = icmp ult i64 %t60, %t55
+  br i1 %t61, label %L18, label %L19
 L18:
-  %t60 = getelementptr inbounds [4 x i8], ptr %t57, i64 %t58
-  %t61 = call ptr @"??0Plain@@QEAA@XZ"(ptr %t60)
-  %t62 = add i64 %t58, 1
-  store i64 %t62, ptr %m4, align 8
+  %t62 = getelementptr inbounds [4 x i8], ptr %t59, i64 %t60
+  %t63 = call ptr @"??0Plain@@QEAA@XZ"(ptr %t62)
+  %t64 = add i64 %t60, 1
+  store i64 %t64, ptr %m4, align 8
   br label %L17
 L19:
-  store ptr %t57, ptr %v30, align 8
-  %t63 = load ptr, ptr %v30, align 8
-  %t64 = sext i32 4 to i64
-  %t65 = mul i64 %t64, 12
-  %t66 = getelementptr inbounds i8, ptr %t63, i64 %t65
-  %t67 = sext i32 2 to i64
-  %t68 = mul i64 %t67, 4
-  %t69 = getelementptr inbounds i8, ptr %t66, i64 %t68
-  %t70 = load i32, ptr %t69, align 4
-  store i32 %t70, ptr %v31, align 4
-  %t71 = load ptr, ptr %v30, align 8
-  %t72 = icmp ne ptr %t71, null
-  br i1 %t72, label %L20, label %L21
+  store ptr %t59, ptr %v30, align 8
+  %t65 = load ptr, ptr %v30, align 8
+  %t66 = sext i32 4 to i64
+  %t67 = mul i64 %t66, 12
+  %t68 = getelementptr inbounds i8, ptr %t65, i64 %t67
+  %t69 = sext i32 2 to i64
+  %t70 = mul i64 %t69, 4
+  %t71 = getelementptr inbounds i8, ptr %t68, i64 %t70
+  %t72 = load i32, ptr %t71, align 4
+  store i32 %t72, ptr %v31, align 4
+  %t73 = load ptr, ptr %v30, align 8
+  %t74 = icmp ne ptr %t73, null
+  br i1 %t74, label %L20, label %L21
 L20:
-  call void @"??_V@YAXPEAX@Z"(ptr %t71)
+  call void @"??_V@YAXPEAX@Z"(ptr %t73)
   br label %L21
 L21:
-  %t73 = load i32, ptr %v24, align 4
-  %t74 = mul nsw i32 %t73, 100000
-  %t75 = load i32, ptr %v25, align 4
-  %t76 = mul nsw i32 %t75, 1000
-  %t77 = add nsw i32 %t74, %t76
-  %t78 = load i32, ptr %v29, align 4
-  %t79 = mul nsw i32 %t78, 10
-  %t80 = add nsw i32 %t77, %t79
-  %t81 = load i32, ptr @"?g@@3HA", align 4
-  %t82 = add nsw i32 %t80, %t81
-  %t83 = load i32, ptr %v31, align 4
-  %t84 = mul nsw i32 %t83, 1000000
-  %t85 = add nsw i32 %t82, %t84
-  ret i32 %t85
+  %t75 = load i32, ptr %v24, align 4
+  %t76 = mul nsw i32 %t75, 100000
+  %t77 = load i32, ptr %v25, align 4
+  %t78 = mul nsw i32 %t77, 1000
+  %t79 = add nsw i32 %t76, %t78
+  %t80 = load i32, ptr %v29, align 4
+  %t81 = mul nsw i32 %t80, 10
+  %t82 = add nsw i32 %t79, %t81
+  %t83 = load i32, ptr @"?g@@3HA", align 4
+  %t84 = add nsw i32 %t82, %t83
+  %t85 = load i32, ptr %v31, align 4
+  %t86 = mul nsw i32 %t85, 1000000
+  %t87 = add nsw i32 %t84, %t86
+  ret i32 %t87
 }
 
 define linkonce_odr dso_local ptr @"??0X@@QEAA@XZ"(ptr %this) comdat {

@@ -544,6 +544,7 @@ L6:
   store i32 %t253, ptr %v92, align 4
   %t254 = call ptr @llvm.threadlocal.address.p0(ptr @"static.103.1")
   %t255 = call ptr @llvm.threadlocal.address.p0(ptr @"static.103.1.thread")
+  %v103 = getelementptr inbounds i8, ptr %t254, i64 0
   %t256 = load i32, ptr %t255, align 4
   %t257 = and i32 %t256, 1
   %t258 = icmp eq i32 %t257, 0
@@ -551,7 +552,6 @@ L6:
 L7:
   %t259 = or i32 %t256, 1
   store i32 %t259, ptr %t255, align 4
-  %v103 = getelementptr inbounds i8, ptr %t254, i64 0
   %t260 = call i32 @__tlregdtor(ptr @"static.end.3")
   br label %L8
 L8:

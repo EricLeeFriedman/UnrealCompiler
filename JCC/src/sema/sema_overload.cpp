@@ -8805,8 +8805,11 @@ bool qualified_name_missing(Sema* s, u32 name_tok) {
     const Decl& q = p->decls.data[d];
     if (q.kind == DeclKind::Enum) {
         // ("R::Handle" of no enumerator "Handle".)
-        if (q.own_scope == 0 || scope_is_templated(p, q.own_scope) || (q.flags & (kDeclTemplated | kDeclSpecialization | kDeclDependent))) return false;
-        return declared_there(p, q.own_scope, name, p->toks.count) == 0;
+        // (A redeclaration without the enumerators, "enum E : int;", has them where the enumeration is defined.)
+        const u32 defined = q.own_scope == 0 ? tag_definition(s, d) : 0;
+        const Decl& e = defined != 0 ? p->decls.data[defined] : q;
+        if (e.own_scope == 0 || scope_is_templated(p, e.own_scope) || (e.flags & (kDeclTemplated | kDeclSpecialization | kDeclDependent))) return false;
+        return declared_there(p, e.own_scope, name, p->toks.count) == 0;
     }
     if (q.kind == DeclKind::Class || q.kind == DeclKind::Typedef) {
         if (q.flags & (kDeclTemplated | kDeclSpecialization | kDeclDependent) || decl_is_dependent(s, d) || (q.scope != 0 && scope_is_templated(p, q.scope))) return false;

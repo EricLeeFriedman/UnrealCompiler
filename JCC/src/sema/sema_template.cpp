@@ -1178,6 +1178,22 @@ static bool member_function_variable_arg(Sema* s, const TArg& in, TArg* out) {
 // A variable given to template value parameter `param` of type `type` (a kArgVariable): itself
 // for a reference or a pointer ("template <int* P>" given an array, "&a[0]"); for anything else
 // its value, as the expression that names it has.
+// The variable the reference variable `var` was bound to by name, or `var` itself.
+static u32 referred_variable(Sema* s, u32 var) {
+    const Parser* p = s->p;
+    for (u32 steps = 0; steps < 8; ++steps) {
+        const Decl& d = p->decls.data[var];
+        const QualType type = d.kind == DeclKind::Var && d.init != 0 ? decl_type(s, var, 0) : 0;
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::LValueRef) return var;
+        u32 node = d.init;
+        while (p->nodes.data[node].kind == NodeKind::Paren && p->nodes.data[node].first != 0) node = p->nodes.data[node].first;
+        const u32 named = p->nodes.data[node].kind == NodeKind::Name ? p->nodes.data[node].ref : 0;
+        if (named == 0 || named >= p->decls.count || p->decls.data[named].kind != DeclKind::Var) return var;
+        var = named;
+    }
+    return var;
+}
+
 static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* bound, u32 count, QualType type, const TArg& in, TArg* out, Why* why) {
     *out = in;
     TArg function = {};
@@ -1187,6 +1203,8 @@ static bool variable_arg(Sema* s, u32 tmpl, u32 parent, u32 param, const TArg* b
     bool pointer = canonical_type(s, in.type).kind == TypeKind::Pointer;
     if (declared_reference(s, param, type)) {
         if (pointer) *out = dependent_arg(Why::Constant);  // (a reference to a pointer: not held)
+        // ("constexpr S& sr = s; SP<sr>": the object a reference names is what is given.)
+        else if ((in.value >> 32) == 0) out->value = referred_variable(s, static_cast<u32>(in.value));
         return true;
     }
     if (canonical_type(s, in.type).kind == TypeKind::LValueRef) {
@@ -3221,6 +3239,7 @@ QualType builtin_template(Sema* s, u32 tmpl, const TArg* args, u32 count, u32 to
             return type_unresolved(s, Why::Substitution, tok);
         }
         u64 n = args[2].value;
+        if (static_cast<i64>(n) < 0) return type_unresolved(s, Why::Substitution, tok);  // no sequence of a negative length
         if (n > 4096) return type_unresolved(s, Why::Constant, tok);
         Temp temp = temp_begin(&s->scratch);
         TArg* list = push_array_zero<TArg>(&s->scratch, n + 1);
@@ -5443,6 +5462,8 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         if (ft.kind != TypeKind::Function || ft.c < argc) return false;
         bool viable = true;
         for (u32 i = 0; i < argc && viable; ++i) viable = expr_converts(s, args[i], s->type_lists.data[ft.b + i]) != 0;
+        // ("K(T&&) -> K<T>" where K's constraints refuse that T: no class, so no guide.)
+        if (viable && ft.a != 0 && is_unresolved(s, ft.a) && unresolved_why(s, ft.a) == Why::Substitution) continue;
         if (viable) return false;
     }
     if (!from_list && no_guide_takes(s, tmpl, args, argc, guides_before)) return true;
@@ -5512,6 +5533,13 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
             if (!deduce_from_argument(&deduction, param, args[i]) && told) all = false;
         }
         for (u32 i = 0; i < deduction.count && all && !pack; ++i) all = deduction.slots[i].kind != ArgKind::None || p->decls.data[deduction.params[i]].init != 0;
+        // (Nor does a constructor of a class that the constraints do not let be made of them.)
+        bool told_each = true;
+        for (u32 i = 0; i < deduction.count && all && !pack; ++i) told_each = told_each && deduction.slots[i].kind != ArgKind::None;
+        if (all && !pack && told_each) {
+            const QualType of = apply_template(s, tmpl, 0, deduction.slots, deduction.count, td.tok);
+            all = !(is_unresolved(s, of) && unresolved_why(s, of) == Why::Substitution);
+        }
         if (all) return false;
     }
     return true;

@@ -630,79 +630,81 @@ L0:
   %t0 = load i32, ptr %v59, align 4
   %t1 = sext i32 %t0 to i64
   %t2 = mul i64 %t1, 8
-  %t3 = icmp ult i64 %t1, 2
+  %t3 = icmp ugt i64 %t1, 2305843009213693951
   %t4 = select i1 %t3, i64 -1, i64 %t2
-  %t5 = call ptr @"??_U@YAPEAX_KAEBUnt@@@Z"(i64 %t4, ptr %m0)
-  %t6 = icmp ne ptr %t5, null
-  br i1 %t6, label %L1, label %L2
+  %t5 = icmp ult i64 %t1, 2
+  %t6 = select i1 %t5, i64 -1, i64 %t4
+  %t7 = call ptr @"??_U@YAPEAX_KAEBUnt@@@Z"(i64 %t6, ptr %m0)
+  %t8 = icmp ne ptr %t7, null
+  br i1 %t8, label %L1, label %L2
 L1:
-  call void @llvm.memset.p0.i64(ptr align 4 %t5, i8 0, i64 16, i1 false)
-  call void @llvm.memset.p0.i64(ptr align 4 %t5, i8 0, i64 8, i1 false)
-  store i32 1, ptr %t5, align 4
-  %t7 = getelementptr inbounds i8, ptr %t5, i64 4
-  store i32 6, ptr %t7, align 4
-  %t8 = getelementptr inbounds i8, ptr %t5, i64 8
-  call void @llvm.memset.p0.i64(ptr align 4 %t8, i8 0, i64 8, i1 false)
-  store i32 2, ptr %t8, align 4
-  %t9 = getelementptr inbounds i8, ptr %t8, i64 4
-  store i32 3, ptr %t9, align 4
+  call void @llvm.memset.p0.i64(ptr align 4 %t7, i8 0, i64 16, i1 false)
+  call void @llvm.memset.p0.i64(ptr align 4 %t7, i8 0, i64 8, i1 false)
+  store i32 1, ptr %t7, align 4
+  %t9 = getelementptr inbounds i8, ptr %t7, i64 4
+  store i32 6, ptr %t9, align 4
+  %t10 = getelementptr inbounds i8, ptr %t7, i64 8
+  call void @llvm.memset.p0.i64(ptr align 4 %t10, i8 0, i64 8, i1 false)
+  store i32 2, ptr %t10, align 4
+  %t11 = getelementptr inbounds i8, ptr %t10, i64 4
+  store i32 3, ptr %t11, align 4
   store i64 2, ptr %m1, align 8
   br label %L4
 L4:
-  %t10 = load i64, ptr %m1, align 8
-  %t11 = icmp ult i64 %t10, %t1
-  br i1 %t11, label %L5, label %L6
+  %t12 = load i64, ptr %m1, align 8
+  %t13 = icmp ult i64 %t12, %t1
+  br i1 %t13, label %L5, label %L6
 L5:
-  %t12 = getelementptr inbounds [8 x i8], ptr %t5, i64 %t10
-  call void @llvm.memset.p0.i64(ptr align 1 %t12, i8 0, i64 8, i1 false)
-  %t13 = getelementptr inbounds i8, ptr %t12, i64 4
-  store i32 6, ptr %t13, align 4
-  %t14 = add i64 %t10, 1
-  store i64 %t14, ptr %m1, align 8
+  %t14 = getelementptr inbounds [8 x i8], ptr %t7, i64 %t12
+  call void @llvm.memset.p0.i64(ptr align 1 %t14, i8 0, i64 8, i1 false)
+  %t15 = getelementptr inbounds i8, ptr %t14, i64 4
+  store i32 6, ptr %t15, align 4
+  %t16 = add i64 %t12, 1
+  store i64 %t16, ptr %m1, align 8
   br label %L4
 L6:
   br label %L2
 L2:
-  store ptr %t5, ptr %v60, align 8
-  %t15 = load ptr, ptr %v60, align 8
-  %t16 = sext i32 0 to i64
-  %t17 = mul i64 %t16, 8
-  %t18 = getelementptr inbounds i8, ptr %t15, i64 %t17
-  %t19 = getelementptr inbounds i8, ptr %t18, i64 4
-  %t20 = load i32, ptr %t19, align 4
-  %t21 = load ptr, ptr %v60, align 8
-  %t22 = sext i32 1 to i64
-  %t23 = mul i64 %t22, 8
-  %t24 = getelementptr inbounds i8, ptr %t21, i64 %t23
-  %t25 = getelementptr inbounds i8, ptr %t24, i64 4
-  %t26 = load i32, ptr %t25, align 4
-  %t27 = mul nsw i32 %t26, 10
-  %t28 = add nsw i32 %t20, %t27
-  %t29 = load ptr, ptr %v60, align 8
-  %t30 = sext i32 3 to i64
-  %t31 = mul i64 %t30, 8
-  %t32 = getelementptr inbounds i8, ptr %t29, i64 %t31
-  %t33 = getelementptr inbounds i8, ptr %t32, i64 4
-  %t34 = load i32, ptr %t33, align 4
-  %t35 = mul nsw i32 %t34, 100
-  %t36 = add nsw i32 %t28, %t35
-  %t37 = load ptr, ptr %v60, align 8
-  %t38 = sext i32 1 to i64
-  %t39 = mul i64 %t38, 8
-  %t40 = getelementptr inbounds i8, ptr %t37, i64 %t39
-  %t41 = load i32, ptr %t40, align 4
-  %t42 = mul nsw i32 %t41, 1000
-  %t43 = add nsw i32 %t36, %t42
-  store i32 %t43, ptr %v61, align 4
-  %t44 = load ptr, ptr %v60, align 8
-  %t45 = icmp ne ptr %t44, null
-  br i1 %t45, label %L7, label %L8
+  store ptr %t7, ptr %v60, align 8
+  %t17 = load ptr, ptr %v60, align 8
+  %t18 = sext i32 0 to i64
+  %t19 = mul i64 %t18, 8
+  %t20 = getelementptr inbounds i8, ptr %t17, i64 %t19
+  %t21 = getelementptr inbounds i8, ptr %t20, i64 4
+  %t22 = load i32, ptr %t21, align 4
+  %t23 = load ptr, ptr %v60, align 8
+  %t24 = sext i32 1 to i64
+  %t25 = mul i64 %t24, 8
+  %t26 = getelementptr inbounds i8, ptr %t23, i64 %t25
+  %t27 = getelementptr inbounds i8, ptr %t26, i64 4
+  %t28 = load i32, ptr %t27, align 4
+  %t29 = mul nsw i32 %t28, 10
+  %t30 = add nsw i32 %t22, %t29
+  %t31 = load ptr, ptr %v60, align 8
+  %t32 = sext i32 3 to i64
+  %t33 = mul i64 %t32, 8
+  %t34 = getelementptr inbounds i8, ptr %t31, i64 %t33
+  %t35 = getelementptr inbounds i8, ptr %t34, i64 4
+  %t36 = load i32, ptr %t35, align 4
+  %t37 = mul nsw i32 %t36, 100
+  %t38 = add nsw i32 %t30, %t37
+  %t39 = load ptr, ptr %v60, align 8
+  %t40 = sext i32 1 to i64
+  %t41 = mul i64 %t40, 8
+  %t42 = getelementptr inbounds i8, ptr %t39, i64 %t41
+  %t43 = load i32, ptr %t42, align 4
+  %t44 = mul nsw i32 %t43, 1000
+  %t45 = add nsw i32 %t38, %t44
+  store i32 %t45, ptr %v61, align 4
+  %t46 = load ptr, ptr %v60, align 8
+  %t47 = icmp ne ptr %t46, null
+  br i1 %t47, label %L7, label %L8
 L7:
-  call void @"??_V@YAXPEAX@Z"(ptr %t44)
+  call void @"??_V@YAXPEAX@Z"(ptr %t46)
   br label %L8
 L8:
-  %t46 = load i32, ptr %v61, align 4
-  ret i32 %t46
+  %t48 = load i32, ptr %v61, align 4
+  ret i32 %t48
 }
 
 define dso_local i32 @"?t8@@YAHXZ"() personality ptr @__CxxFrameHandler3 {

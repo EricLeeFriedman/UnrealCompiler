@@ -153,13 +153,15 @@ L0:
   %t2 = load i32, ptr %v20, align 4
   %t3 = sext i32 %t2 to i64
   %t4 = mul i64 %t3, 4
-  %t5 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t4)
-  store ptr %t5, ptr %t1, align 8
-  %t6 = getelementptr inbounds i8, ptr %t1, i64 8
-  %t7 = load i32, ptr %v20, align 4
-  store i32 %t7, ptr %t6, align 4
-  %t8 = load ptr, ptr %this.addr, align 8
-  ret ptr %t8
+  %t5 = icmp ugt i64 %t3, 4611686018427387903
+  %t6 = select i1 %t5, i64 -1, i64 %t4
+  %t7 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t6)
+  store ptr %t7, ptr %t1, align 8
+  %t8 = getelementptr inbounds i8, ptr %t1, i64 8
+  %t9 = load i32, ptr %v20, align 4
+  store i32 %t9, ptr %t8, align 4
+  %t10 = load ptr, ptr %this.addr, align 8
+  ret ptr %t10
 }
 
 $"??0Buf@@QEAA@H@Z" = comdat any
@@ -273,21 +275,23 @@ L2:
   %t5 = load i32, ptr %t4, align 4
   %t6 = sext i32 %t5 to i64
   %t7 = mul i64 %t6, 4
-  %t8 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t7)
-  %t9 = load ptr, ptr %this.addr, align 8
-  store ptr %t8, ptr %t9, align 8
-  %t10 = load ptr, ptr %v22, align 8
-  %t11 = getelementptr inbounds i8, ptr %t10, i64 8
-  %t12 = load i32, ptr %t11, align 4
-  %t13 = load ptr, ptr %this.addr, align 8
-  %t14 = getelementptr inbounds i8, ptr %t13, i64 8
-  store i32 %t12, ptr %t14, align 4
-  %t15 = call ptr @"?copies@@YAAEAHXZ"()
-  %t16 = load i32, ptr %t15, align 4
-  %t17 = add nsw i32 %t16, 1
-  store i32 %t17, ptr %t15, align 4
-  %t18 = load ptr, ptr %this.addr, align 8
-  ret ptr %t18
+  %t8 = icmp ugt i64 %t6, 4611686018427387903
+  %t9 = select i1 %t8, i64 -1, i64 %t7
+  %t10 = call noundef nonnull ptr @"??_U@YAPEAX_K@Z"(i64 %t9)
+  %t11 = load ptr, ptr %this.addr, align 8
+  store ptr %t10, ptr %t11, align 8
+  %t12 = load ptr, ptr %v22, align 8
+  %t13 = getelementptr inbounds i8, ptr %t12, i64 8
+  %t14 = load i32, ptr %t13, align 4
+  %t15 = load ptr, ptr %this.addr, align 8
+  %t16 = getelementptr inbounds i8, ptr %t15, i64 8
+  store i32 %t14, ptr %t16, align 4
+  %t17 = call ptr @"?copies@@YAAEAHXZ"()
+  %t18 = load i32, ptr %t17, align 4
+  %t19 = add nsw i32 %t18, 1
+  store i32 %t19, ptr %t17, align 4
+  %t20 = load ptr, ptr %this.addr, align 8
+  ret ptr %t20
 }
 
 $"??4Buf@@QEAAAEAU0@AEBU0@@Z" = comdat any

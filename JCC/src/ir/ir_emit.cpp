@@ -17135,7 +17135,7 @@ static Val fortified_call(Emit* e, const Fortified& f, const u32* args, u32 argc
         } else {
             Str byte = temp_name(e);
             putf(e->out, "  %.*s = trunc i32 %.*s to i8\n", S(byte), S(texts[1]));
-            use_intrinsic(e, "void @llvm.memset.p0.i64(ptr, i8, i64, i1)");
+            e->m->uses_memset = true;
             putf(e->out, "  call void @llvm.memset.p0.i64(ptr %.*s, i8 %.*s, i64 %.*s, i1 false)\n", S(texts[0]), S(byte), S(texts[2]));
         }
         v.text = texts[0];
@@ -17435,7 +17435,8 @@ static Val atomic_operation(Emit* e, Str rest, bool c11, const u32* args, u32 ar
         const Val value = convert(e, rvalue(e, args[1]), cell.held, false);
         if (e->why != nullptr) return Val{};
         ensure_block(e);
-        putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(into_cell(e, cell, value.text, false)), S(place.text), align);
+        const Str kept = into_cell(e, cell, value.text, false);
+        putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(kept), S(place.text), align);
         return v;
     }
     if (by_pointers && argc == (str_eq(rest, exchange) ? 4u : str_eq(rest, compare) ? 0u : 3u)) {
@@ -17910,9 +17911,10 @@ static Val number_builtin(Emit* e, Str name, const u32* args, u32 argc, Val v, b
     }
     if (str_eq(rest, str_lit("nondeterministic_value")) && argc == 1) {
         // (Any value will do: its operand's. It is not evaluated by clang.)
-        if (v.scalar.kind != kInt && v.scalar.kind != kFloat && v.scalar.kind != kBool) return Val{};
+        // (A vector's too: "_mm256_castps128_ps256" takes the upper half from one.)
+        if (v.scalar.kind != kInt && v.scalar.kind != kFloat && v.scalar.kind != kBool && v.scalar.kind != kVector) return Val{};
         *handled = true;
-        v.text = v.scalar.kind == kFloat ? str_lit("0.0") : v.scalar.kind == kBool ? str_lit("false") : str_lit("0");
+        v.text = v.scalar.kind == kVector ? str_lit("zeroinitializer") : v.scalar.kind == kFloat ? str_lit("0.0") : v.scalar.kind == kBool ? str_lit("false") : str_lit("0");
         return v;
     }
     if ((str_eq(rest, str_lit("extract_return_addr")) || str_eq(rest, str_lit("frob_return_addr"))) && argc == 1) {
@@ -18452,12 +18454,32 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         Scalar sc = v.scalar;
         if (sc.kind != kInt && sc.kind != kPointer) return fail(e, "an atomic operation on this");
         Str rest = Str{name.data + 12, name.len - 12};
+        // ("_np", no prefetch, and "_HLEAcquire" and "_HLERelease", lock elision's hints, do what the plain ones do.)
+        static constexpr const char* suffixes[] = {"_np", "_HLEAcquire", "_HLERelease"};
+        for (const char* suffix : suffixes) {
+            const Str end = str_from_cstr(suffix);
+            if (rest.len > end.len && std::memcmp(rest.data + rest.len - end.len, end.data, end.len) == 0) rest.len -= end.len;
+        }
+        const bool wide = str_eq(rest, str_lit("CompareExchange128"));
         while (rest.len != 0 && rest.data[rest.len - 1] >= '0' && rest.data[rest.len - 1] <= '9') --rest.len;
         if (sc.kind == kPointer && rest.len > 7) rest.len -= 7;
         const char* ty = reg_type(sc);
         u32 align = scalar_align(sc);
-        const char* operation = str_eq(rest, str_lit("Exchange")) ? "xchg" : str_eq(rest, str_lit("ExchangeAdd")) ? "add" : str_eq(rest, str_lit("And")) ? "and"
+        const char* operation = str_eq(rest, str_lit("Exchange")) ? "xchg" : str_eq(rest, str_lit("ExchangeAdd")) ? "add" : str_eq(rest, str_lit("ExchangeSub")) ? "sub" : str_eq(rest, str_lit("And")) ? "and"
                                 : str_eq(rest, str_lit("Or")) ? "or" : str_eq(rest, str_lit("Xor")) ? "xor" : nullptr;
+        if (str_eq(rest, str_lit("AddLargeStatistic")) && argc == 2 && sc.kind == kInt && sc.bits == 32) {
+            // A long added to a counter of 64 bits, as a number without a sign, and given back. (cl.exe adds the halves one after the other.)
+            const Val place = rvalue(e, args[0]);
+            const Val operand = convert(e, rvalue(e, args[1]), type, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            const Str wider = temp_name(e);
+            putf(e->out, "  %.*s = zext i32 %.*s to i64\n", S(wider), S(operand.text));
+            const Str before = temp_name(e);
+            putf(e->out, "  %.*s = atomicrmw add ptr %.*s, i64 %.*s seq_cst, align 8\n", S(before), S(place.text), S(wider));
+            v.text = operand.text;
+            return v;
+        }
         if (operation != nullptr && argc == 2) {
             Val place = rvalue(e, args[0]);
             Val operand = convert(e, rvalue(e, args[1]), type, false);
@@ -18478,7 +18500,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             putf(e->out, "  %.*s = %s %s %.*s, 1\n", S(v.text), up ? "add" : "sub", ty, S(was));
             return v;
         }
-        if (str_eq(name, str_lit("_InterlockedCompareExchange128")) && argc == 4 && sc.kind == kInt) {
+        if (wide && argc == 4 && sc.kind == kInt) {
             // (dest, high, low, comparand): 16 bytes exchanged for high:low if they are what
             // comparand points to, which then holds what was there; whether they were. As
             // clang-cl makes it, with the cmpxchg16b instruction (kBuildFeatures has it).
@@ -19277,6 +19299,17 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         ensure_block(e);
         putf(e->out, "  call void asm sideeffect \"%s\", \"%s,~{memory},~{dirflag},~{fpsr},~{flags}\"(%s %.*s, i32 %.*s, i32 %.*s)\n",
              monitorx ? ".byte 0x0f, 0x01, 0xfa" : ".byte 0x0f, 0x01, 0xfb", monitorx ? "{ax},{cx},{dx}" : "{cx},{ax},{bx}", monitorx ? "ptr" : "i32", S(first), S(second), S(third));
+        return v;
+    }
+    if (str_eq(name, str_lit("__stosb")) && argc == 3) {
+        // "__stosb(to, byte, count)": volatile writes, as clang-cl has it.
+        const Str to = rvalue(e, args[0]).text;
+        const Str byte = to_scalar(e, rvalue(e, args[1]), Scalar{kInt, 8, false}, false);
+        const Str count = to_scalar(e, rvalue(e, args[2]), Scalar{kInt, 64, false}, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        e->m->uses_memset = true;
+        putf(e->out, "  call void @llvm.memset.p0.i64(ptr %.*s, i8 %.*s, i64 %.*s, i1 true)\n", S(to), S(byte), S(count));
         return v;
     }
     if (str_eq(name, str_lit("__faststorefence")) && argc == 0) {
@@ -20083,7 +20116,8 @@ static Val new_array(Emit* e, u32 node, const NewParts& parts, NewCheck* check) 
             fixed = count.text.data[i] >= '0' && count.text.data[i] <= '9' && known <= ~u32{0};
             known = known * 10 + static_cast<u64>(count.text.data[i] - '0');
         }
-        wide = !fixed && count.scalar.bits > 32;
+        // (Or one that may be negative, which is a number near the largest once it is 64 bits wide: "new int[-1]".)
+        wide = !fixed && (count.scalar.bits > 32 || count.scalar.is_signed || count.scalar.signed_number);
     }
     fixed = fixed && known <= ~u32{0};
     u64 given = 0;
@@ -20270,6 +20304,9 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
         const Type array = named != 0 ? canonical_type(s, named) : Type{};
         const bool bare = open >= 2 && tok_is(s, open - 1, Tok::RSquare) && tok_is(s, open - 2, Tok::LSquare);
         const bool counted = bound == 0 && (bare || (named != 0 && (array.flags & kTypeIncomplete)));
+        // ("new (int[n])": clang takes it as "new int[n]", and the bound is the type's too.)
+        if (array.flags & kTypeVariable) bound = array.b;
+        if (contains_variable_array(s, made)) return fail(e, "new of an array of arrays");
         if (bound != 0 || named != 0 || counted) return new_array(e, node, NewParts{typed.type, made, placement, bound, counted ? 0 : array.b, init, counted, global}, check);
     }
     if (canonical_type(s, made).kind == TypeKind::Closure) {
@@ -20354,6 +20391,18 @@ static Val new_checked(Emit* e, u32 node, NewCheck* check) {
             v.text = memory.text;
             if (is_class || has_init) new_check_begin(e, allocator, allocator_inst, v.text, check);
             give_back_if_thrown(e, made, false, global, align, allocator, allocator_inst, true, false, v.text, number_text(e, size));
+        } else if (p->nodes.data[where].next == 0 && is_alignment_type(s, where_typed.type) &&
+                   (!is_class || (init == 0 && default_does_nothing(e, made, 0)))) {
+            // "new (std::align_val_t(64)) A", which no declaration is needed for: the global aligned
+            // "operator new" every program has. (Only where nothing after it can throw.)
+            const Val arg = rvalue(e, where);
+            if (e->why != nullptr) return Val{};
+            const Str alignment = to_scalar(e, arg, Scalar{kInt, 64, false}, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            v.text = temp_name(e);
+            putf(e->out, "  %.*s = call noundef nonnull ptr @\"??2@YAPEAX_KW4align_val_t@std@@@Z\"(i64 %llu, i64 %.*s)\n", S(v.text), static_cast<unsigned long long>(size), S(alignment));
+            e->m->uses_new_aligned = true;
         } else {
             return fail(e, "new with these placement arguments");
         }
@@ -21433,7 +21482,7 @@ Val call_expr(Emit* e, u32 node) {
                                                    // (clang-cl's too, for most of which the runtime has no function.)
                                                    "_AddressOfReturnAddress", "__emulu", "__emul", "__fastfail", "__popcnt16", "__popcnt", "__popcnt64", "__lzcnt16", "__lzcnt", "__lzcnt64",
                                                    "_byteswap_ushort", "_byteswap_ulong", "_byteswap_uint64", "_rotl8", "_rotr8",
-                                                   "_rotl16", "_rotr16", "_rotl", "_rotr", "_lrotl", "_lrotr", "_rotl64", "_rotr64", "__GetExceptionInfo", "__debugbreak"};
+                                                   "_rotl16", "_rotr16", "_rotl", "_rotr", "_lrotl", "_lrotr", "_rotl64", "_rotr64", "__GetExceptionInfo", "__debugbreak", "__stosb"};
             bool locked = false;
             bool wide = false;
             bool is_declared = bit_test_name(text, &locked, &wide) != 0;
@@ -25218,7 +25267,10 @@ static bool arrays_differ_in_quals(Sema* s, QualType from, QualType to) {
 static Val reference_to_listed(Emit* e, u32 node, u32 list, const Expr& typed) {
     Sema* s = e->s;
     const bool is_array = canonical_type(s, typed.type).kind == TypeKind::Array;
-    if (typed.category != kXvalue && !(qt_quals(canonical(s, typed.type)) & kQualConst)) return fail(e, "a temporary for a reference that is not const");
+    // (An array is const where its elements are.)
+    QualType element = typed.type;
+    while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
+    if (typed.category != kXvalue && !((qt_quals(canonical(s, typed.type)) | qt_quals(canonical(s, element))) & kQualConst)) return fail(e, "a temporary for a reference that is not const");
     const QualType made = is_array ? bounded_by_list(e, typed.type, list) : canonical(s, typed.type);
     if (e->why != nullptr) return Val{};
     u64 size = 0;
@@ -29358,6 +29410,9 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             Str unmade = temp_name(e);
             u32 make = e->labels++;
             u32 done = e->labels++;
+            // (Its address, before the branch: a use of it is on both ways, as of a structured binding's names.)
+            putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %.*s, i64 0\n", decl, S(name));
+            note_address(e, 'v', decl, Str{}, 0);
             putf(e->out, "  %.*s = load i32, ptr %.*s, align 4\n", S(word), S(word_at));
             putf(e->out, "  %.*s = and i32 %.*s, %u\n", S(taken), S(word), bit);
             putf(e->out, "  %.*s = icmp eq i32 %.*s, 0\n", S(unmade), S(taken));
@@ -29366,8 +29421,6 @@ void declare_local_inner(Emit* e, u32 decl, bool made_now) {
             Str marked = temp_name(e);
             putf(e->out, "  %.*s = or i32 %.*s, %u\n", S(marked), S(word), bit);
             putf(e->out, "  store i32 %.*s, ptr %.*s, align 4\n", S(marked), S(word_at));
-            putf(e->out, "  %%v%u = getelementptr inbounds i8, ptr %.*s, i64 0\n", decl, S(name));
-            note_address(e, 'v', decl, Str{}, 0);
             u32 alive = e->clean_count;
             const u32 parts = e->temp_count;
             call_if_thrown(e, kCallClearBit, kept_text(e, "atomicrmw and ptr %.*s, i32 %d monotonic, align 4", S(word_at), static_cast<int>(~bit)));
@@ -30720,10 +30773,6 @@ void declaration_statement(Emit* e, const Node& n) {
                 flush_temps(e);
                 break;
             case DeclKind::Decomposition:
-                if (has_specifier(e->s, decl, Kw::thread_local_)) {
-                    fail(e, "a thread_local structured binding");
-                    break;
-                }
                 declare_local(e, decl);
                 flush_temps(e);
                 bind_names(e, decl, d.init);
@@ -31537,6 +31586,11 @@ static bool put_asm_text(Emit* e, Str text, bool basic, Slice<const u32> names) 
         } else if (c == '%' && i + 1 < text.len && text.data[i + 1] == '%') {
             put(e->out, str_lit("%"));
             ++i;
+        } else if (c == '%' && !basic && i + 1 < text.len && (text.data[i + 1] == '{' || text.data[i + 1] == '|' || text.data[i + 1] == '}')) {
+            *static_cast<char*>(arena_push(e->out, 1, 1)) = text.data[++i];
+        } else if (!basic && (c == '{' || c == '|' || c == '}')) {
+            // Dialect alternatives, "stos{l|d}": AT&T's or Intel's, LLVM's "$(l$|d$)".
+            put(e->out, c == '{' ? str_lit("$(") : c == '|' ? str_lit("$|") : str_lit("$)"));
         } else if (c == '%' && i + 2 < text.len && (text.data[i + 1] == '[' || (text.data[i + 2] == '[' && ((text.data[i + 1] >= 'a' && text.data[i + 1] <= 'z') || (text.data[i + 1] >= 'A' && text.data[i + 1] <= 'Z'))))) {
             // A named operand, "%[name]" or with a modifier "%w[name]": by its number.
             char modifier = text.data[i + 1] == '[' ? 0 : text.data[i + 1];
@@ -31732,9 +31786,11 @@ void gnu_asm(Emit* e, u32 node) {
         bool digits = !is_output[i];
         for (u64 k = 0; k < letters.len; ++k) {
             char l = letters.data[k];
-            if (l != 'r' && l != 'm' && l != 'g' && l != 'q' && l != 'x' && l != 'i' && l != 'n' && l != 'o') reg = false;
+            if (l != 'r' && l != 'm' && l != 'g' && l != 'q' && l != 'x' && l != 'X' && l != 'i' && l != 'n' && l != 'o') reg = false;  // ('X': anything)
             if (l < '0' || l > '9') digits = false;
         }
+        // ("i[first]": a number, or what the output "first" has. The value given need not be a constant, so it is tied.)
+        if (letters.len > 3 && letters.data[0] == 'i' && letters.data[1] == '[' && letters.data[letters.len - 1] == ']') letters = Str{letters.data + 1, letters.len - 1};
         // (An input tied to a named output, "[name]": as its number.)
         u32 tied_named = ~0u;
         if (!is_output[i] && letters.len > 2 && letters.data[0] == '[' && letters.data[letters.len - 1] == ']') {
@@ -38546,7 +38602,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         e->slots_at = arena_pos(e->out);  // where the temporaries' slots go once they are known
         // (Declared not to throw: "noexcept", or a destructor that is not noexcept(false), nor
         // of a class with a member or base whose destructor is.)
-        e->eh_nothrow = !e->coroutine && (d.name == kNameDestructor ? e->this_class != 0 && ending_throws(s, e->this_class) == 0 : noexcept_in(s, fn, inst) == 1);
+        e->eh_nothrow = !e->coroutine && (d.name == kNameDestructor ? e->this_class != 0 && ending_throws(s, e->this_class) == 0 : noexcept_in(s, fn, inst) == 1 || (s->p->cxx17 && declared_throws_nothing(s, fn)));
         eh_begin(e);
         if (has_this) {
             put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n"));
@@ -43662,6 +43718,18 @@ static void put_result_move(Arena* out, const ResultMove& move) {
     put(out, str_lit("}\n\n"));
 }
 
+// The function `fn` that a thunk calls is generated too, if this module defines it.
+static void want_definition(Module* m, u32 fn, u32 inst) {
+    Sema* s = m->s;
+    const u32 definition = definition_of(s, fn, inst);
+    bool comdat = false;
+    if (has_body(s, definition) && on_demand(s, definition, inst, &comdat)) {
+        bool added = false;
+        m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
+        if (added) m->wanted.push(Entity{definition, inst});
+    }
+}
+
 // A virtual function's adjustor thunk, for a table whose place `to_this` moves to where the function
 // takes "this" (an override of functions of two bases, "_getUObject" of each interface): it
 // moves "this" back and calls the function. Named as the function is, with its access letter
@@ -43695,10 +43763,14 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, const ThisMove& to_t
     // (A conversion function returns what it converts to, which its type does not say.)
     if (p->decls.data[fn].name == kNameConversion) ft.a = conversion_target(s, fn, inst);
     // (A thunk of a __vectorcall function would have to pass its arguments on in that convention: not generated.)
-    if (ft.kind != TypeKind::Function || (ft.flags & kTypeVariadic) || declared_convention(s, fn, inst) != 0 || (ft.flags & kTypeVectorcall)) return Str{};
+    if (ft.kind != TypeKind::Function || declared_convention(s, fn, inst) != 0 || (ft.flags & kTypeVectorcall)) return Str{};
     if (ft.a == 0 || is_unresolved(s, ft.a)) return Str{};
     Passing result = result_passing(m, s, ft.a, true);
     if (result.how == kPassBad) return Str{};
+    // (The arguments of a "..." are passed on as they are, by a tail call, so a result cannot be moved after it. Nor where the
+    // result's address comes before "this".)
+    const bool forwards = (ft.flags & kTypeVariadic) != 0;
+    if (forwards && (sig != 0 || (result.how == kPassAddress && result_before_this(s, ft.a)))) return Str{};
     // A covariant result: how it is moved, from the class `fn` returns to `sig`'s.
     ResultMove move = {};
     if (sig != 0 && !result_move(s, fn, inst, sig, sig_inst, &move)) return Str{};
@@ -43754,6 +43826,13 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, const ThisMove& to_t
     Str returned = Str{reinterpret_cast<const char*>(m->scratch->base) + result_at, arena_pos(m->scratch) - result_at};
     m->thunks.push(key);
     note_used(m, target, fn, inst, true);
+    if (forwards) {
+        putf(m->out, "define linkonce_odr dso_local void @\"%.*s\"(ptr %%this, ...) \"thunk\" comdat {\nL0:\n", S(name));
+        put_thunk_this(m->out, to_this);
+        putf(m->out, "  musttail call void (ptr, ...) @\"%.*s\"(ptr %%t0, ...)\n  ret void\n}\n\n$\"%.*s\" = comdat any\n\n", S(target), S(name));
+        want_definition(m, fn, inst);
+        return name;
+    }
     // (A result made in the caller's memory is "sret" on both sides, so that the thunk, like the
     // function, gives the memory's address back in rax, as callers MSVC compiled read it.)
     bool sret = result.how == kPassAddress;
@@ -43794,14 +43873,7 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, const ThisMove& to_t
         put(m->out, str_lit("  ret void\n}\n\n"));
     }
     putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
-    // The function itself, if this module defines it.
-    u32 definition = definition_of(s, fn, inst);
-    bool comdat = false;
-    if (has_body(s, definition) && on_demand(s, definition, inst, &comdat)) {
-        bool added = false;
-        m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
-        if (added) m->wanted.push(Entity{definition, inst});
-    }
+    want_definition(m, fn, inst);
     return name;
 }
 
@@ -46324,14 +46396,24 @@ static Str co_suspend_function(Emit* outer, u32 node, const CoAwait& a, const Va
 }
 
 // Whether something is called in what is generated since `from`.
-static bool eh_any_call(const Emit* e, u64 from) {
+static bool eh_any_call(const Emit* e, u64 from, u32 dispatch) {
     const char* line = reinterpret_cast<const char*>(e->out->base) + e->fn_start + from;
     const char* const end = reinterpret_cast<const char*>(e->out->base) + arena_pos(e->out);
+    u32 code = 0;
     while (line < end) {
         const char* nl = static_cast<const char*>(std::memchr(line, '\n', static_cast<u64>(end - line)));
         if (nl == nullptr) nl = end;
         u64 call_at = 0;
-        if (eh_call(line, static_cast<u64>(nl - line), &call_at, false)) return true;
+        const u64 len = static_cast<u64>(nl - line);
+        if (eh_starts(line, len, "  ;eh ")) {
+            code = static_cast<u32>(std::strtoul(line + 6, nullptr, 10));
+        } else if (eh_call(line, len, &call_at, false)) {
+            // (Only one that unwinds to this try, or to one inside it: a "goto" out of it calls the
+            // "__finally" blocks it leaves as code of the try statements around does.)
+            u32 to = code;
+            while (to != 0 && !(to & kEhDispatch)) to = e->m->eh_pool.data[e->eh_first + to - 1].next;
+            if ((to & kEhDispatch) && (to & ~kEhDispatch) >= dispatch) return true;
+        }
         line = nl + 1;
     }
     return false;
@@ -46349,6 +46431,14 @@ static bool names_exception_code(Sema* s, u32 block) {
 }
 
 // "__try { ... } __finally { ... }".
+// x64 finds the "__try" of a call by its return address, and LLVM's range of one begins at its first call's start, with
+// nothing added: a call that ends just where that code begins would be taken for one in the block. A "nop" between, as
+// cl.exe puts after such a call.
+static void seh_begin_gap(Emit* e) {
+    ensure_block(e);
+    put(e->out, str_lit("  call void asm sideeffect \"nop\", \"~{dirflag},~{fpsr},~{flags}\"()\n"));
+}
+
 static void seh_finally_statement(Emit* e, u32 body, u32 block) {
     const Str name = seh_helper_name(e, false);
     if (e->why != nullptr || !put_personality(e, true)) return;
@@ -46369,6 +46459,7 @@ static void seh_finally_statement(Emit* e, u32 body, u32 block) {
     const u32 undone = eh_node(e, name, Str{}, Str{}, 0, 0, outer, kPartFinally);
     if (e->why != nullptr || !eh_push(e, 0, undone)) return;
     e->seh_body = body;
+    seh_begin_gap(e);
     statement(e, body);
     eh_pop(e);
     if (e->why != nullptr) return;
@@ -46419,6 +46510,7 @@ void seh_try_statement(Emit* e, u32 node) {
     e->seh_leave = after;
     e->seh_leave_clean = e->clean_count;
     if (!eh_push(e, 0, kEhDispatch | dispatch)) return;
+    seh_begin_gap(e);
     statement(e, body);
     eh_pop(e);
     e->seh_leave = outer_leave;
@@ -46426,7 +46518,7 @@ void seh_try_statement(Emit* e, u32 node) {
     e->seh_left = outer_left;
     if (e->why != nullptr) return;
     if (!e->terminated) branch(e, after);
-    if (!eh_any_call(e, body_from)) {
+    if (!eh_any_call(e, body_from, dispatch)) {
         // (No call in the block, so nothing can reach the filter or the handler: they are not generated,
         // as clang does not. LLVM takes no filter that recovers the variables of a function with no funclet.)
         e->terminated = true;

@@ -939,6 +939,16 @@ u64 sema_warning_bit(DiagCode code) {
 
 void sema_report(Sema* s, u32 tok, DiagSeverity severity, DiagCode code) { sema_report_more(s, tok, severity, code, 0, Str{}); }
 
+// Whether the type named at `tok` follows a "<" in the statement that `earlier` is in.
+static bool read_as_less_after(const Sema* s, u32 tok, u32 earlier) {
+    if (tok < 2 || s->p->toks.data[tok - 1].kind != Tok::Less) return false;
+    for (u32 at = tok - 1; at > earlier; --at) {
+        const Tok kind = s->p->toks.data[at].kind;
+        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return false;
+    }
+    return true;
+}
+
 void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u32 note, Str detail) {
     if (s->report_muted != 0 || (s->instances_too_deep && code != DiagCode::TemplateTooDeep)) return;
     if (s->warnings_only != 0 && severity == DiagSeverity::Error) return;
@@ -963,6 +973,21 @@ void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u3
             told.code = static_cast<u16>(code);
             told.detail = detail.len != 0 ? push_str(&s->arena, detail) : Str{};
             return;
+        }
+    }
+    // ("Missing::Get()->Find<IFace>(x)": of a name that is not known, "<" is read as less than, and the type after it is no mistake of its
+    // own. Which of the two is reported first depends on the expression, so each looks for the other.)
+    if (severity == DiagSeverity::Error) {
+        for (u32 i = 0; i < s->diags.count; ++i) {
+            SemaDiag& told = s->diags.data[i];
+            if (told.severity != static_cast<u8>(DiagSeverity::Error)) continue;
+            if (code == DiagCode::TypeAsValue && told.tok < tok && read_as_less_after(s, tok, told.tok)) return;
+            if (told.code == static_cast<u16>(DiagCode::TypeAsValue) && tok < told.tok && read_as_less_after(s, told.tok, tok)) {
+                for (u32 k = i + 1; k < s->diags.count; ++k) s->diags.data[k - 1] = s->diags.data[k];
+                --s->diags.count;
+                --s->error_count;
+                --i;
+            }
         }
     }
     SemaDiag diag = {tok, static_cast<u8>(severity), static_cast<u16>(code), note, detail.len != 0 ? push_str(&s->arena, detail) : Str{}, 0, {}, {}, {}, {}};
@@ -1683,7 +1708,14 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::RequiresClauseDiffers: return "the requires clause differs from that of an earlier declaration of the template";
         case DiagCode::RequiresClauseVirtual: return "a virtual function cannot have a requires clause";
         case DiagCode::RequiresClauseNotTemplated: return "a function that is no template and in none cannot have a requires clause";
-        case DiagCode::MemberTypeNotFormed: return "the template's argument makes no type of this member: a pointer to a reference, or a reference, array or object of void";
+        case DiagCode::MemberTypeNotFormed:
+            return "the template's argument makes no type of this declaration: a pointer to a reference, a reference, array, parameter or object of "
+                   "void, "
+                   "or a function that returns an array or a function";
+        case DiagCode::BuiltinTemplateArgs:
+            return "no such type: a sequence has no negative length, and a pack no element past its end";
+        case DiagCode::OverloadsMadeAlike:
+            return "two functions of this name take the same parameters with the template's arguments";
         case DiagCode::FieldOfFunctionType: return "a data member cannot have the type of a function";
         case DiagCode::UsingNotAType: return "'typename' is written for a member that is no type";
         case DiagCode::UnavailableUse: return "what is marked unavailable is used";
@@ -1813,6 +1845,8 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::FunctionQualifiers: return "only a member function that is not static takes const, volatile, & or && after its parameters";
         case DiagCode::PropertyWithoutAccessor: return "this property declares no get or put function for what is done with it";
         case DiagCode::AddressOfProperty: return "a property has no address";
+        case DiagCode::OverridesNothing: return "this function says override or final, but no base class has a virtual function of its name with these parameters";
+        case DiagCode::MemberOfUndefined: return "a member is looked for in a class that is only declared here, not defined: is the header that defines it included?";
         case DiagCode::NotVirtual: return "\"= 0\", override and final are for a virtual function, and override for one that overrides another";
         case DiagCode::MemberBoundToTemporary: return "a member that is a reference is bound to a temporary";
         case DiagCode::NoTemplateToSpecialize: return "no function template matches this specialization";
@@ -1844,6 +1878,8 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
         case DiagCode::VariableRedefined: return "a variable is defined twice with the same type";
         case DiagCode::AssignToConst: return "a const variable is assigned to";
+        case DiagCode::AssignInConstFunction: return "a const member function cannot change a member of its object";
+        case DiagCode::AssignToConstNamed: return "this is declared const, so it cannot be changed";
         case DiagCode::NotAnLvalue: return "the operator needs an lvalue that can be changed: a value or an array is none";
         case DiagCode::StaticAssertFailed: return "a static_assert condition is false";
         case DiagCode::NegativeArraySize: return "an array is declared with a negative size";
@@ -1937,6 +1973,8 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     for (HashMap<u64, u32>& known : s->special_shapes) known.init(&s->arena);
     s->trait_ids.init(&s->arena, 1 << 8);
     s->spec_insts.init(&s->arena);
+    s->class_asked.init(&s->arena);
+    s->asked_members.init(&s->arena, 64);
     s->written_types.init(&s->arena);
     s->overload_index.init(&s->arena, 1 << 10);
     s->overload_list.init(&s->arena);

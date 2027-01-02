@@ -5,6 +5,7 @@ define dso_local ptr @"?local_map@@YAPEAHXZ"() {
 L0:
   %t0 = call ptr @llvm.threadlocal.address.p0(ptr @"static.32.0")
   %t1 = call ptr @llvm.threadlocal.address.p0(ptr @"static.32.0.thread")
+  %v32 = getelementptr inbounds i8, ptr %t0, i64 0
   %t2 = load i32, ptr %t1, align 4
   %t3 = and i32 %t2, 1
   %t4 = icmp eq i32 %t3, 0
@@ -12,7 +13,6 @@ L0:
 L1:
   %t5 = or i32 %t2, 1
   store i32 %t5, ptr %t1, align 4
-  %v32 = getelementptr inbounds i8, ptr %t0, i64 0
   %t6 = call i32 @__tlregdtor(ptr @"static.end.0")
   br label %L2
 L2:

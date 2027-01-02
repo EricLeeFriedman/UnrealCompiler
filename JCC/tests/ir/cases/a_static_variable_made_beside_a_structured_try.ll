@@ -23,6 +23,7 @@ define dso_local i32 @"?in_the_try@@YAHH@Z"(i32 %a0) personality ptr @__C_specif
 L0:
   %v20 = alloca i32, align 4
   store i32 %a0, ptr %v20, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t0 = load atomic i32, ptr @"static.22.0.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
@@ -120,6 +121,7 @@ L9:
 L3:
   %t8 = load i32, ptr @"static.26.2", align 4
   store i32 %t8, ptr %v27, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t9 = load i32, ptr %v24, align 4
   %t10 = invoke i32 @"?makes@@YAHH@Z"(i32 %t9) noinline
           to label %L10 unwind label %L5
@@ -155,6 +157,7 @@ L0:
   store i32 %a0, ptr %v28, align 4
   %t0 = call ptr @"??0Counted@@QEAA@H@Z"(ptr %v30, i32 1)
   store i32 0, ptr %v31, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t1 = invoke ptr @"??0Counted@@QEAA@H@Z"(ptr %v32, i32 2) noinline
           to label %L7 unwind label %L2
 L7:

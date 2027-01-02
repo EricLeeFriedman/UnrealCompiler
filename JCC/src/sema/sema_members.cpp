@@ -404,6 +404,26 @@ static bool overrides_nothing(Sema* s, u32 cls, u32 inst, Entity fn) {
     return none;
 }
 
+// The name of a function called `name` that a base of class `cls` has, for the reader to compare with; 0 if none.
+static u32 base_function_named(Sema* s, u32 cls, u32 inst, u32 name) {
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (!class_bases(s, cls, inst, &bases, &count, &why)) return 0;
+    for (u32 i = 0; i < count; ++i) {
+        u32 member = 0;
+        u32 member_inst = 0;
+        if (lookup_in_class(s, bases[i].decl, bases[i].inst, name, &member, &member_inst, &why, 0) == Found::Yes && member != 0 && s->p->decls.data[member].kind == DeclKind::Function) return s->p->decls.data[member].tok;
+    }
+    return 0;
+}
+
+// "override" or "final" on function `fn` of class `cls`, which overrides nothing.
+static void report_overrides_nothing(Sema* s, u32 fn, u32 cls, u32 inst) {
+    const Decl& d = s->p->decls.data[fn];
+    sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::OverridesNothing, base_function_named(s, cls, inst, d.name), Str{});
+}
+
 // In a class template too: a class with no base clause has nothing to override, so "override" there is wrong, and so are
 // "final" on a function that does not say "virtual". (Outside templates check_virtual_function says it.)
 // With one, it is judged here where the bases are told, and of each instance where they are not (check_instance_override).
@@ -416,14 +436,14 @@ static void check_override_without_base(Sema* s, u32 fn, const DeclSyntax& x) {
     // ("struct S {" and "struct S final {": no base clause.)
     u32 tok = p->decls.data[d.parent].tok + 1;
     if (tok_is(s, tok, Tok::Identifier) && tok_is(s, tok + 1, Tok::LBrace)) ++tok;  // ("final")
-    if (tok_is(s, tok, Tok::LBrace)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
+    if (tok_is(s, tok, Tok::LBrace)) return report_overrides_nothing(s, fn, d.parent, 0);
     // (A static member function overrides nothing, whatever the bases are.)
     if (x.extra & kSyntaxStatic) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
     if (d.flags & kDeclTemplated) return;
     // (Of a type that depends on the parameters nothing is said here, as clang does, even where no base has the name: Chaos's
     // TImplicitTriangle, which nothing instantiates.)
     const QualType written = decl_type_written(s, fn);
-    if (written != 0 && !is_unresolved(s, written) && depends_on_nothing(s, written, 0) && overrides_nothing(s, d.parent, 0, Entity{fn, 0})) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
+    if (written != 0 && !is_unresolved(s, written) && depends_on_nothing(s, written, 0) && overrides_nothing(s, d.parent, 0, Entity{fn, 0})) report_overrides_nothing(s, fn, d.parent, 0);
     else s->virtual_asked.push(fn);
 }
 
@@ -567,6 +587,7 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
     }
     const bool overrides = overridden.count != 0 && !unknown;
     temp_end(temp);
+    if (code == DiagCode::NotVirtual && (x.extra & (kSyntaxOverride | kSyntaxFinal))) return report_overrides_nothing(s, fn, d.parent, 0);
     if (code != DiagCode::None) return sema_report(s, d.tok, DiagSeverity::Error, code);
     if (!overrides || (x.extra & (kSyntaxOverride | kSyntaxFinal))) return;
     // (One warning where another function of the class says "override" and it is asked for, else the other. A destructor
@@ -582,6 +603,8 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
 
 // ---- members ----
 
+}  // namespace
+
 // Whether function `fn` is one of several versions for different processors, "__attribute__((target("avx2"))) int f();", which are
 // declared alike.
 bool is_version_for_target(const Sema* s, u32 fn) {
@@ -596,6 +619,8 @@ bool is_version_for_target(const Sema* s, u32 fn) {
     }
     return false;
 }
+
+namespace {
 
 u32 params_written(const Sema* s, u32 fn) {
     const Decl* decls = s->p->decls.data;
@@ -1576,15 +1601,18 @@ static void check_template_without_arguments(Sema* s, u32 decl, const DeclSyntax
     const Decl& d = p->decls.data[decl];
     // (A function template's own locals are looked at, though nothing may instantiate it.)
     if (p->lang_c || (d.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda)) || ((d.flags & kDeclTemplated) && !(d.flags & kDeclLocal))) return;
-    // (A member defined outside its class is in the class's scope, which is not looked into here.)
-    if (d.tok > 0 && tok_is(s, d.tok - 1, Tok::ColonColon)) return;
-    if (d.kind == DeclKind::Param && d.parent != 0 && p->decls.data[d.parent].tok > 0 && tok_is(s, p->decls.data[d.parent].tok - 1, Tok::ColonColon)) return;
+    // (A member defined outside its class is in the class's scope: there only what the parser found to be a class template at
+    // the name counts, and nothing where the class is a specialization, whose own name may be written alone.)
+    const u32 named = d.kind == DeclKind::Param ? (d.parent != 0 ? p->decls.data[d.parent].tok : 0) : d.tok;
+    const bool outside = named > 1 && tok_is(s, named - 1, Tok::ColonColon);
+    if (outside && !tok_is(s, named - 2, Tok::Identifier)) return;
     u32 depth = 0;
     for (u32 t = x.spec_first; t < x.spec_end; ++t) {
         if (tok_is(s, t, Tok::Less) || tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::LBrace)) ++depth;
         else if ((tok_is(s, t, Tok::Greater) || tok_is(s, t, Tok::RParen) || tok_is(s, t, Tok::RBrace)) && depth != 0) --depth;
         else if (tok_is(s, t, Tok::GreaterGreater)) depth = depth > 2 ? depth - 2 : 0;
         if (!is_bare_template_name(s, t, d.scope)) continue;
+        if (outside && (t >= p->tok_ref.count || p->tok_ref.data[t] == 0 || p->decls.data[p->tok_ref.data[t]].kind != DeclKind::ClassTemplate)) continue;
         if (depth != 0) {
             // ("TArray<TSet*>": a template argument or a parameter that is a pointer or a reference is a type, which the name alone is not.)
             if (tok_is(s, t + 1, Tok::Star) || tok_is(s, t + 1, Tok::Amp) || tok_is(s, t + 1, Tok::AmpAmp)) return sema_report(s, t, DiagSeverity::Error, DiagCode::TemplateArgumentsNeeded);
@@ -1813,7 +1841,7 @@ void check_type_names_template(Sema* s, u32 first, u32 end, u32 scope) {
 // The member `fn` of a class template, one of Sema::virtual_asked, in the class's instance `inst`.
 void check_instance_override(Sema* s, u32 fn, u32 inst) {
     const u32 cls = s->p->decls.data[fn].parent;
-    if (overrides_nothing(s, cls, inst, Entity{fn, inst})) return sema_report(s, s->p->decls.data[fn].tok, DiagSeverity::Error, DiagCode::NotVirtual);
+    if (overrides_nothing(s, cls, inst, Entity{fn, inst})) return report_overrides_nothing(s, fn, cls, inst);
     // (And one that overrides a "final" function, or returns another number or nothing: of classes, not looked into here.)
     Temp temp = temp_begin(&s->scratch);
     Array<Entity> overridden = {};

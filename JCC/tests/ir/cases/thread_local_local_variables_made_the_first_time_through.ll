@@ -5,6 +5,7 @@ define dso_local i32 @"?f@@YAHXZ"() {
 L0:
   %t0 = call ptr @llvm.threadlocal.address.p0(ptr @"static.13.0")
   %t1 = call ptr @llvm.threadlocal.address.p0(ptr @"static.13.0.thread")
+  %v13 = getelementptr inbounds i8, ptr %t0, i64 0
   %t2 = load i32, ptr %t1, align 4
   %t3 = and i32 %t2, 1
   %t4 = icmp eq i32 %t3, 0
@@ -12,13 +13,13 @@ L0:
 L1:
   %t5 = or i32 %t2, 1
   store i32 %t5, ptr %t1, align 4
-  %v13 = getelementptr inbounds i8, ptr %t0, i64 0
   %t6 = call i32 @"?seed@@YAHXZ"()
   store i32 %t6, ptr %v13, align 4
   br label %L2
 L2:
   %t7 = call ptr @llvm.threadlocal.address.p0(ptr @"static.14.1")
   %t8 = call ptr @llvm.threadlocal.address.p0(ptr @"static.13.0.thread")
+  %v14 = getelementptr inbounds i8, ptr %t7, i64 0
   %t9 = load i32, ptr %t8, align 4
   %t10 = and i32 %t9, 2
   %t11 = icmp eq i32 %t10, 0
@@ -26,7 +27,6 @@ L2:
 L3:
   %t12 = or i32 %t9, 2
   store i32 %t12, ptr %t8, align 4
-  %v14 = getelementptr inbounds i8, ptr %t7, i64 0
   %t13 = call i32 @"?seed@@YAHXZ"()
   %t14 = add nsw i32 %t13, 1
   store i32 %t14, ptr %v14, align 4
@@ -60,6 +60,7 @@ define linkonce_odr dso_local i32 @"?g@@YAHXZ"() comdat {
 L0:
   %t0 = call ptr @llvm.threadlocal.address.p0(ptr @"?p@?1??g@@YAHXZ@4HA")
   %t1 = call ptr @llvm.threadlocal.address.p0(ptr @"??__J?1??g@@YAHXZ@51")
+  %v16 = getelementptr inbounds i8, ptr %t0, i64 0
   %t2 = load i32, ptr %t1, align 4
   %t3 = and i32 %t2, 1
   %t4 = icmp eq i32 %t3, 0
@@ -67,13 +68,13 @@ L0:
 L1:
   %t5 = or i32 %t2, 1
   store i32 %t5, ptr %t1, align 4
-  %v16 = getelementptr inbounds i8, ptr %t0, i64 0
   %t6 = call i32 @"?seed@@YAHXZ"()
   store i32 %t6, ptr %v16, align 4
   br label %L2
 L2:
   %t7 = call ptr @llvm.threadlocal.address.p0(ptr @"?q@?1??g@@YAHXZ@4HA")
   %t8 = call ptr @llvm.threadlocal.address.p0(ptr @"??__J?1??g@@YAHXZ@51")
+  %v17 = getelementptr inbounds i8, ptr %t7, i64 0
   %t9 = load i32, ptr %t8, align 4
   %t10 = and i32 %t9, 2
   %t11 = icmp eq i32 %t10, 0
@@ -81,7 +82,6 @@ L2:
 L3:
   %t12 = or i32 %t9, 2
   store i32 %t12, ptr %t8, align 4
-  %v17 = getelementptr inbounds i8, ptr %t7, i64 0
   %t13 = call i32 @"?seed@@YAHXZ"()
   store i32 %t13, ptr %v17, align 4
   br label %L4

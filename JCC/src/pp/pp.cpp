@@ -2528,6 +2528,7 @@ static bool cxx_at_least(const PpOptions& options, u64 language) {
     return predefined_number(options, str_lit("#define _MSVC_LANG ")) >= language || predefined_number(options, str_lit("#define __cplusplus ")) >= language;
 }
 
+bool pp_is_cxx17(const PpOptions& options) { return cxx_at_least(options, 201703); }
 bool pp_is_cxx23(const PpOptions& options) { return cxx_at_least(options, 202302); }
 bool pp_is_cxx26(const PpOptions& options) { return cxx_at_least(options, 202400); }
 

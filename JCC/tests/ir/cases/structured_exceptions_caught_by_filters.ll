@@ -64,6 +64,7 @@ L0:
   %v23 = alloca i32, align 4
   store i32 %a0, ptr %v21, align 4
   store i32 0, ptr %v23, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t0 = load i32, ptr %v21, align 4
   %t1 = invoke i32 @"?calm@@YAHH@Z"(i32 %t0) noinline
           to label %L5 unwind label %L1
@@ -97,6 +98,7 @@ L0:
   %v26 = alloca i32, align 4
   store i32 %a0, ptr %v24, align 4
   store i32 0, ptr %v26, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t0 = load i32, ptr %v24, align 4
   %t1 = invoke i32 @"?calm@@YAHH@Z"(i32 %t0) noinline
           to label %L7 unwind label %L1
@@ -134,6 +136,7 @@ define dso_local i32 @"?caught_by_any@@YAHH@Z"(i32 %a0) personality ptr @__C_spe
 L0:
   %v27 = alloca i32, align 4
   store i32 %a0, ptr %v27, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t0 = load i32, ptr %v27, align 4
   invoke void @"?boom@@YAXH@Z"(i32 %t0) noinline
           to label %L5 unwind label %L1

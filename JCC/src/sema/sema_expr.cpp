@@ -53821,12 +53821,12 @@ static void check_constant_operands(Sema* s, u32 decl) {
     }
 }
 
-// "template <class T> void f(T... t);": a parameter pack whose type names no pack.
+// "template <class T> void f(T... t);": a parameter pack whose type names no pack. (Of no name, "void f(int...);" is C's "...".)
 static void check_pack_parameter(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     const DeclSyntax* sx = syntax_or_null(s, decl);
-    if (d.kind != DeclKind::Param || !(d.flags & kDeclPack) || d.tok == 0 || sx == nullptr || sx->spec_first == 0) return;
+    if (d.kind != DeclKind::Param || !(d.flags & kDeclPack) || d.name == 0 || d.tok == 0 || sx == nullptr || sx->spec_first == 0) return;
     for (u32 t = sx->spec_first; t < sx->decl_end; ++t) {
         if (kw_at(s, t) == Kw::auto_) return;
     }

@@ -46,3 +46,4 @@ template <class... T> struct G18 { template <T... V> struct N {}; template <T...
 template <class... T> List<T*...> g19(List<List<T>...>);
 template <class... T> struct G20 : T... { using T::f...; G20(const T&... t) : T(t)... {} G20(int) : T()... {} };
 template <class... A, class... B> void g21(void (*)(A..., B...));
+template <class T> void g22(T...); void g23(int...); template <class T> struct G24; template <class R, class... A> struct G24<R(A......)> {}; G24<int(double, char...)> g25;

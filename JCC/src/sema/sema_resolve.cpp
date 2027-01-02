@@ -1733,6 +1733,10 @@ static QualType apply_type_transform(Sema* s, Str name, QualType operand) {
             case Builtin::Char: case Builtin::SChar: case Builtin::UChar: result = to_unsigned ? Builtin::UChar : Builtin::SChar; break;
             case Builtin::Short: case Builtin::UShort: result = to_unsigned ? Builtin::UShort : Builtin::Short; break;
             case Builtin::Int: case Builtin::UInt: result = to_unsigned ? Builtin::UInt : Builtin::Int; break;
+            // (The character types: the integer of the same size, wchar_t's 16 bits as on Windows.)
+            case Builtin::Char8: result = to_unsigned ? Builtin::UChar : Builtin::SChar; break;
+            case Builtin::WChar: case Builtin::Char16: result = to_unsigned ? Builtin::UShort : Builtin::Short; break;
+            case Builtin::Char32: result = to_unsigned ? Builtin::UInt : Builtin::Int; break;
             case Builtin::Long: case Builtin::ULong: result = to_unsigned ? Builtin::ULong : Builtin::Long; break;
             case Builtin::LongLong: case Builtin::ULongLong: result = to_unsigned ? Builtin::ULongLong : Builtin::LongLong; break;
             case Builtin::Int128: case Builtin::UInt128: result = to_unsigned ? Builtin::UInt128 : Builtin::Int128; break;

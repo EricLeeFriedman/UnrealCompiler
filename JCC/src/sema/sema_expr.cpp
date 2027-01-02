@@ -19144,6 +19144,14 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
     if (s->p->lang_c && !t->judging && s->unevaluated == 0) check_pointer_integer(t, n, operands);
     if (op == Tok::Spaceship && !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0) check_spaceship_signs(t, n, operands);
     const bool checked_as_written = !t->judging && !t->in_template && t->body_inst == 0 && s->unevaluated == 0;
+    // ("1 <=> 2" with no std::strong_ordering declared.)
+    if (op == Tok::Spaceship && checked_as_written && operands[0].type != 0 && operands[1].type != 0 && !is_unresolved(s, operands[0].type) && !is_unresolved(s, operands[1].type)) {
+        const Type a = canonical_type(s, operands[0].type);
+        const Type b = canonical_type(s, operands[1].type);
+        if (a.kind == TypeKind::Builtin && b.kind == TypeKind::Builtin && builtin_is_integer(a.builtin) && builtin_is_integer(b.builtin) && std_ordering(s, str_lit("strong_ordering")) == 0) {
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NeedsCompareHeader);
+        }
+    }
     if (s->p->cxx26 && checked_as_written && operands[0].type != 0 && operands[1].type != 0 &&
         (op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual) &&
         canonical_type(s, operands[0].type).kind == TypeKind::Array && canonical_type(s, operands[1].type).kind == TypeKind::Array) {

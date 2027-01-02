@@ -1290,7 +1290,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ResultNotDeducedYet: return "this function's 'auto' result is used before a definition that says what it is";
         case DiagCode::AmbiguousCall: return "more than one function of this name fits these arguments equally well";
         case DiagCode::StaticFunctionInBlock: return "a function declared in a block cannot be static";
-        case DiagCode::NeedsCompareHeader: return "a defaulted operator<=> needs std::strong_ordering: include <compare>";
+        case DiagCode::NeedsCompareHeader: return "operator<=> needs std::strong_ordering: include <compare>";
         case DiagCode::SpaceshipSigns: return "'<=>' of a signed and an unsigned number: convert one of them";
         case DiagCode::ComparisonNotFriend: return "a defaulted comparison has to be a member or a friend of the class";
         case DiagCode::PlaceholderConstraint: return "the type deduced for this 'auto' does not satisfy its concept";

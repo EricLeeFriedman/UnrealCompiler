@@ -2359,6 +2359,14 @@ u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (p->tentative != 0) return 0;
     if (d->name == kNameLiteralOperator && d->is_function && d->auto_params && !p->lang_c && p->tentative == 0) fail(p, "a literal operator cannot have 'auto' parameters");  // (and read on)
     if (d->name == kNameLiteralOperator && d->is_function && p->c_linkage != 0 && !p->lang_c) fail(p, "a literal operator must have C++ linkage");  // (and read on)
+    // ("template <char... C> int operator""_x(unsigned long long)": a template's takes its characters as arguments, and no parameter.)
+    if (d->name == kNameLiteralOperator && d->is_function && p->head_count == 1 && d->params.first != 0 && !p->lang_c && ds->is_friend == false) {
+        for (u32 t = ds->first_tok; t > 2 && ds->first_tok - t < 24; --t) {
+            if (p->toks.data[t - 1].kind != Tok::Ellipsis) continue;
+            fail(p, "a literal operator template cannot have parameters");  // (and read on)
+            break;
+        }
+    }
     if (p->explicit_instantiation != 0 && !ds->is_typedef) {
         // "template void f<int>(int a);" declares nothing new, not even a. (It is noted, for
         // semantic analysis to find the instance it defines: no name finds it.)
@@ -4130,6 +4138,11 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                 Declarator d = {};
                 ok = parse_declarator(p, &d, 0);
                 if (!ok) break;
+                // ("template <int &&>": a parameter is never an rvalue reference, [temp.param]/8.)
+                if (p->tentative == 0 && !p->lang_c && d.first_tok < d.end_tok && p->toks.data[d.first_tok].kind == Tok::AmpAmp) {
+                    const Kw word = kw_of(p->toks.data[ds.first_tok]);
+                    if (word == Kw::int_ || word == Kw::char_ || word == Kw::long_ || word == Kw::bool_ || word == Kw::unsigned_) fail(p, "a template parameter cannot be an rvalue reference");  // (and read on)
+                }
                 u32 decl = declare(p, DeclKind::TemplateValueParam, d.has_name ? d.name : 0, d.has_name ? d.name_tok : ds.first_tok,
                                    head->scope, d.is_pack ? kDeclPack : 0);
                 for (u32 t = d.first_tok; t < d.end_tok; ++t) p->has_reference_parameters |= p->toks.data[t].kind == Tok::Amp;
@@ -4458,6 +4471,10 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             if (ctx == DeclCtx::Condition && d.is_function && at(p, Tok::RParen) && !p->lang_c && p->tentative == 0) fail(p, "a condition cannot declare a function");  // (and read on)
             // ("void N::f();" among the statements of a function.)
             // (With a body it is told as a function defined there, once.)
+            // ("template<class> friend void A::f() = delete;": a friend defined is named without a qualifier, [class.friend]/6.)
+            if (ds.is_friend && d.is_function && !p->lang_c && p->tentative == 0 && d.name_tok > 0 && p->toks.data[d.name_tok - 1].kind == Tok::ColonColon && (at(p, Tok::LBrace) || at(p, Tok::Equal))) {
+                fail(p, "a friend defined here cannot be named with a qualifier");  // (and read on)
+            }
             if (ctx == DeclCtx::Block && d.is_function && !ds.is_typedef && !p->lang_c && p->tentative == 0 && d.name_tok > 0 && p->toks.data[d.name_tok - 1].kind == Tok::ColonColon &&
                 !at(p, Tok::LBrace) && !at(p, Tok::Colon) && !at_kw(p, Kw::try_)) {
                 fail(p, "a qualified function cannot be declared inside a function");  // (and read on)

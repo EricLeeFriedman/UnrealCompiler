@@ -1403,6 +1403,28 @@ bool skip_attributes(Parser* p) {
             if (!skip_balanced(p)) return any;
             if (p->pos >= start + 4 && is_ident(p->toks.data[start + 2]) && p->toks.data[start + 3].kind == Tok::LParen) p->odd_forms.push(start);
             if (p->pos >= start + 4) check_attribute_list(p, start + 2, p->pos - 2, true);
+            // ("[[...]]" has no attribute to expand, and "[[gnu::aligned(alignof(double)]])" closes a bracket that another opened.)
+            if (p->tentative == 0 && p->pos >= start + 4) {
+                Tok open[32];
+                u32 depth = 0;
+                bool crossed = p->toks.data[start + 2].kind == Tok::Ellipsis;
+                for (u32 i = start; i < p->pos && !crossed; ++i) {
+                    const Tok k = p->toks.data[i].kind;
+                    if (k == Tok::LParen || k == Tok::LSquare || k == Tok::LBrace) {
+                        if (depth == 32) break;
+                        open[depth++] = k;
+                    } else if (k == Tok::RParen || k == Tok::RSquare || k == Tok::RBrace) {
+                        const Tok wanted = k == Tok::RParen ? Tok::LParen : k == Tok::RSquare ? Tok::LSquare : Tok::LBrace;
+                        crossed = depth == 0 || open[--depth] != wanted;
+                    }
+                }
+                if (crossed) {
+                    const u32 saved = p->pos;
+                    p->pos = start;
+                    fail(p, "the brackets of this attribute list do not match, or it names no attribute");
+                    p->pos = saved;
+                }
+            }
             if (p->tentative == 0 && likelihood != 3) {
                 note_likelihood(p, start, p->pos, &likelihood);
                 if (likelihood == 3) {

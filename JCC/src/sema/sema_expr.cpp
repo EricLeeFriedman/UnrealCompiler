@@ -23636,6 +23636,20 @@ static void check_declaration_form(Sema* s, u32 decl) {
             for (u32 other = decl + 1; other < one; ++other) {
                 if (p->decls.data[other].name == p->decls.data[one].name && p->decls.data[one].name != 0) sema_report(s, p->decls.data[one].tok, DiagSeverity::Error, DiagCode::LocalRedefined);
             }
+            // ("int A; auto [A, B] = a;", "void f(A j) { auto [j] = A{}; }": nor one that a variable or a parameter of the block has.)
+            const Decl& binding = p->decls.data[one];
+            const Scope& block = p->scopes.data[binding.scope];
+            if (block.kind != ScopeKind::Block && block.kind != ScopeKind::Function) continue;
+            const u32* around = block.kind == ScopeKind::Block && block.reserved != kScopeOfStatement && block.parent != 0 && p->scopes.data[block.parent].kind == ScopeKind::Function ? p->names.find((u64{block.parent} << 32) | binding.name) : nullptr;
+            bool taken = false;
+            for (u32 pass = 0; pass < 2 && !taken; ++pass) {
+                for (u32 before = pass == 0 ? binding.prev_named : around != nullptr ? *around : 0, steps = 0; before != 0 && steps < 256 && !taken; before = p->decls.data[before].prev_named, ++steps) {
+                    const Decl& o = p->decls.data[before];
+                    taken = before < decl && o.scope == (pass == 0 ? binding.scope : block.parent) && (o.kind == DeclKind::Var || o.kind == DeclKind::Param) && !(o.flags & (kDeclHidden | kDeclLambda | kDeclPack)) &&
+                            !variable_is_extern(s, before) && !has_specifier(s, before, Kw::typedef_);
+                }
+            }
+            if (taken) sema_report(s, binding.tok, DiagSeverity::Error, DiagCode::LocalRedefined);
         }
         return;
     }
@@ -24110,6 +24124,17 @@ static void check_redefinition(Sema* s, u32 decl) {
             }
         }
     }
+    // ("template<class> concept E = true; struct E {};": a concept's name is its own.)
+    if (!p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(d.flags & (kDeclHidden | kDeclFriend | kDeclSpecialization)) &&
+        (d.kind == DeclKind::Concept || d.kind == DeclKind::Class || d.kind == DeclKind::Var)) {
+        for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = p->decls.data[before];
+            if (o.scope != d.scope || (o.flags & (kDeclHidden | kDeclFriend | kDeclSpecialization))) continue;
+            if (d.kind != DeclKind::Concept && o.kind != DeclKind::Concept) continue;
+            if (p->module_unit == 0 && !p->module_imported) sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined, o.tok, Str{});
+            return;
+        }
+    }
     if (d.kind == DeclKind::Class && !p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal | kDeclTypedefName)) &&
         p->scopes.data[d.scope].kind == ScopeKind::Namespace && !(p->scopes.data[d.scope].flags & kScopeTemplated)) {
         // And the other way round, "typedef int S; struct S;".
@@ -24205,7 +24230,7 @@ static void check_redefinition(Sema* s, u32 decl) {
             u32 first = pass == 0 ? d.prev_named : pass == 1 ? (around_names != nullptr ? *around_names : 0) : (around2_names != nullptr ? *around2_names : 0);
             for (u32 before = first, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
                 const Decl& o = p->decls.data[before];
-                if (o.scope != (pass == 0 ? d.scope : pass == 1 ? outer : outer2) || (o.kind != DeclKind::Var && o.kind != DeclKind::Param) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
+                if (o.scope != (pass == 0 ? d.scope : pass == 1 ? outer : outer2) || (o.kind != DeclKind::Var && o.kind != DeclKind::Param && o.kind != DeclKind::Binding) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
                 if (o.kind == DeclKind::Var && (((!static_c || pass != 0) && variable_is_extern(s, before)) || has_specifier(s, before, Kw::typedef_))) continue;
                 if (is_placeholder_name(s, d.name) && !has_specifier(s, decl, Kw::static_)) return;
                 sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined, o.tok, Str{});

@@ -24273,7 +24273,8 @@ static void check_redefinition(Sema* s, u32 decl) {
             u32 first = pass == 0 ? d.prev_named : pass == 1 ? (around_names != nullptr ? *around_names : 0) : (around2_names != nullptr ? *around2_names : 0);
             for (u32 before = first, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
                 const Decl& o = p->decls.data[before];
-                if (o.scope != (pass == 0 ? d.scope : pass == 1 ? outer : outer2) || (o.kind != DeclKind::Var && o.kind != DeclKind::Param && o.kind != DeclKind::Binding) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
+                // (Or a function declared in the block, "int f(); int f = 0;".)
+                if (o.scope != (pass == 0 ? d.scope : pass == 1 ? outer : outer2) || (o.kind != DeclKind::Var && o.kind != DeclKind::Param && o.kind != DeclKind::Binding && !(o.kind == DeclKind::Function && pass == 0)) || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
                 if (o.kind == DeclKind::Var && (((!static_c || pass != 0) && variable_is_extern(s, before)) || has_specifier(s, before, Kw::typedef_))) continue;
                 if (is_placeholder_name(s, d.name) && !has_specifier(s, decl, Kw::static_)) return;
                 sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined, o.tok, Str{});
@@ -24281,6 +24282,15 @@ static void check_redefinition(Sema* s, u32 decl) {
             }
         }
         return;
+    }
+    // "int f = 0; int f();" in a block: the other way round.
+    if (d.kind == DeclKind::Function && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && p->scopes.data[d.scope].kind == ScopeKind::Block && !(d.flags & (kDeclTemplated | kDeclFriend | kDeclHidden | kDeclLambda))) {
+        for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 64; before = p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = p->decls.data[before];
+            if (o.scope != d.scope || o.kind != DeclKind::Var || (o.flags & (kDeclTemplated | kDeclHidden | kDeclLambda | kDeclPack)) || has_specifier(s, before, Kw::typedef_) || variable_is_extern(s, before)) continue;
+            sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::LocalRedefined, o.tok, Str{});
+            return;
+        }
     }
     if (d.kind == DeclKind::Var && d.name != 0 && d.name < kNameSpecial && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal)) && d.prev_named != 0) {
         // A variable of a namespace (or of a C file) declared again with another type, "extern int a[]; float a[1];".

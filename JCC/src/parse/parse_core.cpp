@@ -1405,7 +1405,7 @@ bool skip_attributes(Parser* p) {
             if (p->pos >= start + 4) check_attribute_list(p, start + 2, p->pos - 2, true);
             // ("[[...]]" has no attribute to expand, and "[[gnu::aligned(alignof(double)]])" closes a bracket that another opened.)
             if (p->tentative == 0 && p->pos >= start + 4) {
-                Tok open[32];
+                Tok open[32] = {};
                 u32 depth = 0;
                 bool crossed = p->toks.data[start + 2].kind == Tok::Ellipsis;
                 for (u32 i = start; i < p->pos && !crossed; ++i) {

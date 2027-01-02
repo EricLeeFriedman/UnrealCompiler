@@ -1271,6 +1271,7 @@ struct Sema {
     u32 typing_variables;         // initializers of constants of instances being typed, one inside another
     u32 report_muted;  // above 0: sema_report drops what it is given (a body typed only to deduce what a candidate returns)
     u32 warnings_only;  // the walk for the warnings of an instance, whose errors the reading of its body has said
+    u32 errors_only;    // the reading of a header template's body with the caller's types, whose warnings are not the project's to fix
     // The static data members also declared outside their class (scope and name), gathered when first asked for.
     HashMap<u64, u32> members_outside;
     bool members_outside_gathered;

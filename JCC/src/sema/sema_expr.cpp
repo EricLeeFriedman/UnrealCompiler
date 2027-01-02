@@ -53250,7 +53250,11 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
                 break;
             }
         }
-        if (body.decl < p->decls.count && !checked.here[body.decl]) continue;
+        // (A header's template too, as code is generated from it with the caller's types: not one whose return type is deduced, which may have been
+        // read only to learn that it has none.)
+        const bool in_header = body.decl < p->decls.count && !checked.here[body.decl];
+        if (in_header && (body.inst == 0 || written_deduced(s, body.decl))) continue;
+        s->errors_only = in_header;
         if (body.inst != 0 && sema_body_made_elsewhere(s, body.decl, body.inst)) continue;
         QualType type = decl_type(s, body.decl, body.inst);
         // (A function whose "auto" nothing could be deduced for is looked into: what fails is in its "return".)
@@ -53296,6 +53300,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         check_instance_mistakes(s, body.decl, body.inst);
     }
     s->current_ask = 0;
+    s->errors_only = 0;
     check_class_asserts(s, checked.decls);
     for (u32 decl : checked.decls) value_constexpr_member(s, decl);
     check_never_values(s);

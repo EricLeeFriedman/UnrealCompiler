@@ -700,6 +700,8 @@ struct Parser {
     u64 extra_qualified_in_namespace;  // a bit for each of them: "void N::g();" in namespace N
     u32 declares_nothing[64];  // "int;", "typedef struct A {};": the first tokens, the first of them
     u32 declares_nothing_count;
+    u32 ranged_literals[64];  // floating literals that their type cannot hold: the token * 2, + 1 where too small
+    u32 ranged_literal_count;
     u32 unqualified_friends[64];  // "friend class B;" of a B outside the innermost namespace: the names
     u32 unqualified_friend_count;
     u32 reopened_inline_namespaces[64];  // "namespace N {}" of an N that is inline, written without "inline": the names

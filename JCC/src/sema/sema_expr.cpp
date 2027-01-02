@@ -53092,6 +53092,11 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     if ((s->options.warnings.words[2] & kThirdOldStyleCast) && !p->lang_c) check_old_style_casts(s);
     if (s->options.warnings.words[2] & kThirdMisleadingIndentation) check_misleading_indentation(s);
     if (s->options.warnings.words[2] & (kThirdUnknownEscape | kThirdMultiCharacter)) check_odd_literals(s);
+    if (s->options.warnings.words[2] & kThirdLiteralRange) {
+        for (u32 k = 0; k < p->ranged_literal_count; ++k) {
+            sema_report(s, p->ranged_literals[k] / 2, DiagSeverity::Warning, p->ranged_literals[k] & 1 ? DiagCode::FloatTooSmall : DiagCode::FloatTooLarge);
+        }
+    }
     if (s->options.warnings.words[2] & (kThirdExtraSemi | kThirdExtraSemiOutside | kThirdExtraSemiStatement)) check_extra_semis(s);
     if (s->options.warnings.words[2] & kThirdMissingPrototypes) {
         for (u32 decl : checked.decls) check_missing_prototype(s, decl);

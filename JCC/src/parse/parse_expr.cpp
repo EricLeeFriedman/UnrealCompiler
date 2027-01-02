@@ -1139,6 +1139,55 @@ static bool too_large_for_64_bits(Str text, u64 end) {
 
 // What is wrong with a number as it is spelled, "08" or "1abc"; null if nothing is. A suffix is one of C++'s, of its
 // library's literals, of MSVC's or GNU's, or a program's own, which starts with "_".
+// 1 where a decimal floating literal is too large for its type, 2 where it is too small to be anything but zero, else 0.
+static u32 floating_out_of_range(Str text) {
+    if (text.len > 1 && text.data[0] == '0' && (text.data[1] | 0x20) == 'x') return 0;
+    u64 lead = 0;    // its first 19 digits that matter
+    u32 held = 0;
+    i32 power = 0;   // of ten, of the first of them
+    i32 before = 0;  // digits before the point, from the first that matters
+    i32 zeros = 0;   // between the point and the first that matters
+    bool point = false, floating = false;
+    u64 i = 0;
+    for (; i < text.len && ((text.data[i] >= '0' && text.data[i] <= '9') || text.data[i] == '.' || text.data[i] == '\''); ++i) {
+        const char c = text.data[i];
+        if (c == '\'') continue;
+        if (c == '.') {
+            point = floating = true;
+            continue;
+        }
+        if (held == 0 && c == '0') {
+            zeros += point ? 1 : 0;
+            continue;
+        }
+        before += point ? 0 : 1;
+        if (held < 19) {
+            lead = lead * 10 + static_cast<u64>(c - '0');
+            ++held;
+        }
+    }
+    if (i < text.len && (text.data[i] | 0x20) == 'e') {
+        floating = true;
+        ++i;
+        const bool down = i < text.len && text.data[i] == '-';
+        i += i < text.len && (text.data[i] == '-' || text.data[i] == '+') ? 1u : 0u;
+        for (; i < text.len && ((text.data[i] >= '0' && text.data[i] <= '9') || text.data[i] == '\''); ++i) {
+            if (text.data[i] != '\'' && power < 100000) power = power * 10 + (text.data[i] - '0');
+        }
+        if (down) power = -power;
+    }
+    if (!floating || held == 0) return 0;
+    const bool single = i < text.len && (text.data[i] | 0x20) == 'f' && i + 1 == text.len;
+    if (i < text.len && !single && !((text.data[i] | 0x20) == 'l' && i + 1 == text.len) && text.data[i] != '_') return 0;  // (f16 and its like have their own)
+    for (; held < 19; ++held) lead *= 10;
+    power += before != 0 ? before - 1 : -zeros - 1;
+    // (The first value that rounds to infinity, and half the least one above zero.)
+    const i32 most = single ? 38 : 308, least = single ? -46 : -324;
+    const u64 above = single ? 3402823567797336616ull : 1797693134862315808ull, below = single ? 7006492321624085355ull : 2470328229206232721ull;
+    if (power > most || (power == most && lead >= above)) return 1;
+    return power < least || (power == least && lead <= below) ? 2u : 0u;
+}
+
 static const char* wrong_number(Str text) {
     u64 i = 0;
     u32 base = 10;
@@ -1382,8 +1431,11 @@ bool parse_primary(Parser* p) {
         case Tok::Number:
             p->node = node_new(p, NodeKind::Number, p->pos);
             if (p->tentative == 0) {
-                const char* wrong = wrong_number(pp_spelling(p->pp, &p->arena, t));
+                const Str spelled = pp_spelling(p->pp, &p->arena, t);
+                const char* wrong = wrong_number(spelled);
                 if (wrong != nullptr) fail(p, wrong);  // (and read on)
+                const u32 out = floating_out_of_range(spelled);
+                if (out != 0 && p->ranged_literal_count < 64) p->ranged_literals[p->ranged_literal_count++] = p->pos * 2 + (out - 1);
             }
             bump(p);
             return true;

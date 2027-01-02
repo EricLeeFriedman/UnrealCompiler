@@ -1069,6 +1069,16 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::MissingPrototype: return str_lit("missing-prototypes");
         case DiagCode::ShadowedField: return str_lit("shadow-field");
         case DiagCode::ArrayCompare: return str_lit("array-compare");
+        case DiagCode::FloatTooLarge: return str_lit("literal-range");
+        case DiagCode::FloatTooSmall: return str_lit("literal-range");
+        case DiagCode::FloatNeverEqual: return str_lit("literal-range");
+        case DiagCode::FloatAlwaysUnequal: return str_lit("literal-range");
+        case DiagCode::FreeNotHeap: return str_lit("free-nonheap-object");
+        case DiagCode::BitCompareFalse: return str_lit("tautological-bitwise-compare");
+        case DiagCode::BitCompareTrue: return str_lit("tautological-bitwise-compare");
+        case DiagCode::BitOrAlwaysTrue: return str_lit("tautological-bitwise-compare");
+        case DiagCode::OverlapTrue: return str_lit("tautological-overlap-compare");
+        case DiagCode::OverlapFalse: return str_lit("tautological-overlap-compare");
         case DiagCode::ArrayParameter: return str_lit("array-parameter");
         case DiagCode::ClassOnlyAttribute: return str_lit("ignored-attributes");
         case DiagCode::EmptyBody: return str_lit("empty-body");

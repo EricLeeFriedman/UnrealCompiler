@@ -1025,6 +1025,7 @@ enum class DiagCode : u16 {
     AttributeNeedsExternalName,
     AttributeIndexOutOfBounds,
     AttributeArgumentCount,
+    FloatTooLarge, FloatTooSmall, FloatNeverEqual, FloatAlwaysUnequal, FreeNotHeap, BitCompareFalse, BitCompareTrue, BitOrAlwaysTrue, OverlapTrue, OverlapFalse,
     ExtraNamespaceQualification,
     MissingDesignatedInitializer,
     PropertyWithoutAccessor,

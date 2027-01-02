@@ -26950,6 +26950,17 @@ static void report_trait_of_incomplete(Typer* t, const Node& n) {
                           str_lit("__is_trivially_relocatable"),
                           str_lit("__builtin_is_implicit_lifetime"),
                           str_lit("__is_bitwise_cloneable")};
+    // ("__is_base_of(A, D)" of two classes, D only declared: whether A is a base of D is not known.)
+    if (str_eq(name, str_lit("__is_base_of"))) {
+        const u32 second = p->nodes.data[n.first].next;
+        if (second == 0 || p->nodes.data[second].kind != NodeKind::Type) return;
+        const QualType base = node_type(t, n.first);
+        const QualType derived = node_type(t, second);
+        if (base != 0 && derived != 0 && !is_unresolved(s, base) && !is_unresolved(s, derived) && canonical_type(s, base).kind == TypeKind::Record && canonical_type(s, derived).kind == TypeKind::Record &&
+            ((canonical(s, base) ^ canonical(s, derived)) & ~kQualMask) != 0 && never_defined_class(s, derived))
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteTrait);
+        return;
+    }
     u32 at = 0;
     while (at < sizeof(traits) / sizeof(traits[0]) && !str_eq(name, traits[at])) ++at;
     if (at == sizeof(traits) / sizeof(traits[0])) return;

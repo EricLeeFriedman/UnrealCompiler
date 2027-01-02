@@ -1,0 +1,37 @@
+template <class...> using void_t = void;
+template <class T> T&& val() noexcept;
+template <class P> void take(P);
+template <class T, class U> constexpr int same = 0;
+template <class T> constexpr int same<T, T> = 1;
+struct A { template <class V> using f = V*; };
+struct B { static int f; };
+struct C { struct f { }; };
+struct E { template <class V> static V f; };
+struct F { template <class V> int f() const { return 0; } };
+struct G { template <class V = int> int* f() { return 0; } };
+struct H { private: template <class V> static V f; };
+struct D { static int f() { return 4; } };
+struct M { template <class V> int f() = delete; };
+template <class T, class = void> constexpr int data = 0;
+template <class T> constexpr int data<T, void_t<decltype(&T::template f<int>)>> = 1;
+template <class T, class = void> constexpr int named = 0;
+template <class T> constexpr int named<T, void_t<decltype(T::template f<int>)>> = 1;
+template <class T, class = void> constexpr int through = 0;
+template <class T> constexpr int through<T, void_t<decltype(val<T&>().f())>> = 1;
+template <class T, class = void> constexpr int one = 0;
+template <class T> constexpr int one<T, void_t<decltype(val<T&>().template f<1>())>> = 1;
+template <class T> constexpr int asked = requires { T::template f<int>; };
+template <class T> auto declared(T& t) -> decltype(t.f);
+template <class T> int ask() {
+    return data<T> + named<T> * 2 + through<T> * 4 + one<T> * 8 + asked<T> * 16;
+}
+template <int, class T, T> struct S { static constexpr int v = 2; };
+template <class T, T V> struct S<0, T, V> { static constexpr int v = 1; };
+int i;
+int run() {
+    int r = ask<A>() + ask<B>() * 31 + ask<C>() * 37 + ask<E>() * 41 + ask<F>() * 43 + ask<G>() * 47 + ask<H>() * 53 + ask<M>() * 59;
+    D d;
+    B b;
+    r = r * 7 + same<decltype(d.f), int (&)()> + same<decltype(declared(d)), int (&)()> * 2 + same<decltype(declared(b)), int> * 4;
+    return r * 7 + S<0, int&, i>::v + S<1, int&, i>::v * 3;
+}

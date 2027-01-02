@@ -7141,6 +7141,21 @@ static Expr template_id_value(Typer* t, u32 node, const Node& n, u32 decl, u32 i
     u32 fn = fns[0];
     u32 made = insts[0];
     if (taking != 1 || fn == 0) return unknown();
+    // ("T::template f<int>" and "…<int>()" with no object, of an f that is not static: no expression, which takes a specialization away.
+    // "&T::template f<int>" is a pointer to the member.)
+    const u32 home = s->p->decls.data[fn].scope;
+    if (t->env.inst != 0 && s->unevaluated != 0 && n.kind == NodeKind::Name && (t->function == 0 || s->p->scopes.data[s->p->decls.data[t->function].scope].kind != ScopeKind::Class) && n.extra != 0 && n.extra < n.tok && !tok_is(s, n.extra - 1, Tok::Amp) &&
+        home != 0 && s->p->scopes.data[home].kind == ScopeKind::Class && !(s->p->decls.data[fn].flags & kDeclFriend) && !is_static_member(s, fn)) {
+        t->invalid = true;
+        return unknown();
+    }
+    // (clang does not ask for access to "&T::template f<int>", and it is followed.)
+    if (!(n.kind == NodeKind::Name && n.extra != 0 && tok_is(s, n.extra - 1, Tok::Amp))) report_member_access(t, n, fn, 0);
+    // (A deleted one has no address, "&T::template f<int>".)
+    if (const DeclSyntax* x = syntax_or_null(s, fn); x != nullptr && (x->extra & kSyntaxDeleted) && t->env.inst != 0 && s->unevaluated != 0) {
+        t->invalid = true;
+        return unknown();
+    }
     QualType type = expr_decl_type(s, fn, made);
     if (type == 0 || is_unresolved(s, type)) return unknown();
     note_callee(s, node_key(t, node), fn, made);
@@ -8360,6 +8375,7 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         return property_named(t, n, &use) ? property_value(t, use) : unknown();
     }
     if (t->s->p->decls.data[decl].kind == DeclKind::VarTemplate) {
+        report_member_access(t, n, decl, depth);
         // A variable template's specialization is a variable of the type declared, with the arguments.
         u32 pattern = 0;
         u32 var_inst = 0;
@@ -8386,6 +8402,14 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         return of_declared(t->s, type, true);
     }
     DeclKind named_kind = t->s->p->decls.data[decl].kind;
+    // ("T::template f<int>" of a T whose f is no template: no expression, which takes a specialization away.)
+    // (Nor is one that is a type or a type's template, without "typename".)
+    if (t->env.inst != 0 && (named_kind == DeclKind::Var || named_kind == DeclKind::Field || named_kind == DeclKind::Enumerator || named_kind == DeclKind::Class ||
+                             named_kind == DeclKind::ClassTemplate || named_kind == DeclKind::AliasTemplate || named_kind == DeclKind::Typedef || named_kind == DeclKind::Enum) &&
+        n.tok > 1 && kw_at(t->s, n.tok - 1) == Kw::template_ && tok_is(t->s, n.tok + 1, Tok::Less)) {
+        t->invalid = true;
+        return unknown();
+    }
     // (A class's "using B::f;" does too; one of a member that is no function was gone through above.)
     const bool of_class = named_kind == DeclKind::UsingDecl && t->s->p->scopes.data[t->s->p->decls.data[decl].scope].kind == ScopeKind::Class;
     if ((named_kind == DeclKind::FunctionTemplate || named_kind == DeclKind::Function || of_class || brings_functions(t->s->p, decl)) &&
@@ -9608,7 +9632,9 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
         QualType qualifier = 0;
         bool is_namespace = false;
         Why why = Why::None;
-        if (!tok_is(s, n.tok - 1, Tok::ColonColon) || !read_qualifier(s, n.extra, n.tok - 1, t->env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0) return;
+        // ("T::template f<int>" as "T::f<int>".)
+        const u32 colons = n.tok > 2 && kw_at(s, n.tok - 1) == Kw::template_ ? n.tok - 2 : n.tok - 1;
+        if (!tok_is(s, colons, Tok::ColonColon) || !read_qualifier(s, n.extra, colons, t->env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0) return;
         const Type q = canonical_type(s, qualifier);
         if (q.kind == TypeKind::Enum && m->kind == DeclKind::Enum && n.tok >= 4 && tok_is(s, n.tok - 3, Tok::ColonColon) && tok_at(s, n.tok - 2).kind == Tok::Identifier &&
             tok_at(s, n.tok - 2).ident == m->name) {
@@ -11401,6 +11427,7 @@ not_swizzle:
             bool ok = read_body_template_args(t, less, &args, &why) &&
                       variable_template_instance(s, template_key(s, decl), inst, args.data, args.count, &pattern, &var_inst, &why);
             temp_end(temp);
+            if (!ok && why == Why::Substitution) t->invalid = true;  // (arguments it cannot take, "t.f<1>" for "template <class V>")
             if (!ok) return unknown();
             return of_declared(s, expr_decl_type(s, pattern, var_inst), true);
         }
@@ -11429,6 +11456,10 @@ not_swizzle:
             if (d.kind == DeclKind::FunctionTemplate) return unknown();
             if (is_static_member(s, decl)) return brought_functions_differ(s, decl, 0) ? unknown() : decl_expr(t, decl, inst, depth);
             report_uncalled_member(t, n, decl);
+            return unknown();
+        case DeclKind::Typedef: case DeclKind::Class: case DeclKind::Enum: case DeclKind::ClassTemplate: case DeclKind::AliasTemplate:
+            // ("t.type" and "t.f<int>()" of a member that is a type or a type's template: no expression, which takes a specialization away.)
+            if (t->env.inst != 0 && s->unevaluated != 0) t->invalid = true;
             return unknown();
         default: return unknown();
     }
@@ -32535,9 +32566,12 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
                 u32 quals = 0;
                 u8 category = kLvalue;
                 if (member_decl(&t, n, &named, &named_inst, &quals, &category, 0)) {
-                    if (p->decls.data[named].kind == DeclKind::Field) {
+                    if (p->decls.data[named].kind == DeclKind::Field || p->decls.data[named].kind == DeclKind::Var) {
+                        // (A static one's too, "decltype(a.s)".)
                         QualType declared = expr_decl_type(s, named, named_inst);
                         if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+                    } else if (p->decls.data[named].kind == DeclKind::Function && e.type != 0 && !t.invalid && canonical_type(s, e.type).kind == TypeKind::Function) {
+                        out = type_reference(s, e.type, false);  // (a static member function: a reference to it, as clang has it)
                     } else if (p->decls.data[named].kind == DeclKind::Property) {
                         out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
                     }
@@ -35955,8 +35989,9 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
                 if (declared != 0 && unresolved_why(s, declared) == Why::Auto) declared = body_auto_type(&t, decl);
                 if (declared != 0 && !is_unresolved(s, declared)) out = declared;
             } else if (p->decls.data[decl].kind == DeclKind::Function) {
-                // "decltype(a.f)" of a static member function: its function type.
-                out = named_function_type(&t, *kept);
+                // "decltype(a.f)" of a static member function: a reference to it, as clang has it.
+                const QualType type = named_function_type(&t, *kept);
+                out = type != 0 ? type_reference(s, type, false) : 0;
             } else if (p->decls.data[decl].kind == DeclKind::Property) {
                 Expr e = type_expr(&t, *kept, 0);
                 if (e.type != 0 && !is_unresolved(s, e.type)) out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);

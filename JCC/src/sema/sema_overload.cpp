@@ -3309,6 +3309,12 @@ static Conv convert_told_list(Sema* s, const Expr& list, QualType target, QualTy
         }
         // (An explicit constructor from a std::initializer_list makes no conversion.)
         if (made.kind == Overload::Chosen && made.list_element != 0 && explicit_in(s, made.decl, made.inst) == 1 && only_explicit_list_constructors(s, target, items[0], list.list_count)) return conv_of(Rank::None);
+        if (made.kind != Overload::Chosen && made.surely_ambiguous) {
+            // (By two of them alike: a conversion as good as any other by a constructor, and an error where it is the one chosen.)
+            Conv by_several = conv_of(Rank::User);
+            by_several.user_several = true;
+            return by_several;
+        }
         return conv_of(made.kind == Overload::Chosen ? Rank::User : made.kind == Overload::None ? Rank::None : Rank::Unknown);
     }
     return convert_to_aggregate(s, list, target);
@@ -7168,8 +7174,15 @@ static bool better_crosswise(Sema* s, const Candidate& a, const Candidate& b) {
 // Whether two functions that are no templates convert each argument alike: a stream's member "operator<<(unsigned long long)" and a
 // namespace's "operator<<(std::ostream&, unsigned long long)", as abseil's detect_specialization means to be.
 static bool functions_tied(Sema* s, const Candidate& a, const Candidate& b) {
+    // (The copy and move constructors that the language gives a class too: "F({{1}})" beside "F(W)" and "F(M)".)
+    const auto declared = [](const Candidate& c) {
+        return c.implicit == kImplicitNone ? c.decl != 0 || c.built_in
+                                           : (c.implicit == kImplicitCopy || c.implicit == kImplicitMove) && !c.has_object;
+    };
     bool tied = !a.is_template && !b.is_template && a.tmpl == 0 && b.tmpl == 0 && a.reversed == b.reversed && !a.maybe_hidden && !b.maybe_hidden &&
-                a.implicit == kImplicitNone && b.implicit == kImplicitNone && (a.decl != 0 || a.built_in) && (b.decl != 0 || b.built_in) && a.conv_count == b.conv_count;
+                declared(a) && declared(b) && a.conv_count == b.conv_count;
+    // (Which of the two is the better otherwise, "operator=" of the class beside one that a base brings, is no matter of conversions.)
+    if (tied && (a.implicit != kImplicitNone || b.implicit != kImplicitNone)) tied = compare_candidates(s, a, b) == 0;
     for (u32 i = object_compared(a, b) ? 0 : 1; i < a.conv_count && tied; ++i) {
         tied = argument_tied(s, a, b, i);
     }
@@ -8743,10 +8756,13 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
             if (!passed) known = false;
         }
         if (best == nullptr) fits = known ? 0 : -1;
-        if (best != nullptr && chosen != nullptr) *chosen = {best->decl, best->inst, best->rewritten, best->built_in};
+        if (best != nullptr && chosen != nullptr) *chosen = {best->decl, best->inst, best->rewritten, best->built_in, false};
         if (best != nullptr && best->uncounted) fits = 0;
         for (const Candidate& c : set.list) {
-            if (best != nullptr && c.decl == best->decl && c.inst == best->inst && c.reversed != best->reversed && better_for_each_operand(*best, c)) fits = 0;
+            if (best == nullptr || c.decl != best->decl || c.inst != best->inst || c.reversed == best->reversed || !better_for_each_operand(*best, c))
+                continue;
+            if (fits == 1 && chosen != nullptr) chosen->against_itself = true;
+            fits = 0;
         }
         for (u32 i = 0; best != nullptr && i < best->conv_count; ++i) {
             if (best->conv[i].to_bit_field) fits = 0;
@@ -13073,6 +13089,7 @@ BuiltInChoice built_in_choice(Sema* s, Tok op, const Expr* operands, u32 count) 
     u32 found_count[2] = {};
     BuiltInTypes held = {};
     bool to_pointers = false;  // an operand's class has a template "operator T*()"
+    bool by_template[2] = {};  // it has a template that may give any type
     const Builtin promoted_numbers[kBuiltInNumbers] = {Builtin::Int, Builtin::UInt, Builtin::Long, Builtin::ULong, Builtin::LongLong, Builtin::ULongLong, Builtin::Float, Builtin::Double, Builtin::LongDouble};
     const u32 counted = 4;  // (long long, the type a pointer is counted on by)
     for (Builtin number : promoted_numbers) held.types[held.count++] = type_builtin(s, number);
@@ -13084,11 +13101,13 @@ BuiltInChoice built_in_choice(Sema* s, Tok op, const Expr* operands, u32 count) 
         const bool is_class = c.kind == TypeKind::Record;
         if (!is_class && (qt_quals(own) & kQualVolatile)) return none;
         u32 to_any = 0;
+        u32 to_some = 0;
         u32 to_pointer = 0;
         // (A template that is explicit is no matter, nor is "operator T*()" where only numbers are taken.)
-        const bool templates = is_class && (!conversion_templates(s, Entity{c.a, c.d}, false, &to_any, &to_pointer, 0, nullptr, true) || to_any != 0);
+        if (is_class && !conversion_templates(s, Entity{c.a, c.d}, false, &to_any, &to_pointer, 0, nullptr, true, &to_some)) return none;
+        by_template[i] = to_any + to_some != 0;
         to_pointers = to_pointers || to_pointer != 0;
-        if (is_class && !all_conversion_functions(s, Entity{c.a, c.d}, !templates, found[i], &found_count[i])) return none;
+        if (is_class && !all_conversion_functions(s, Entity{c.a, c.d}, true, found[i], &found_count[i])) return none;
         for (u32 k = 0; k < (is_class ? found_count[i] : 1); ++k) {
             if (is_class && found[i][k].is_explicit) continue;
             const Expr given = is_class ? expr_of_declared(s, found[i][k].target, false) : operands[i];
@@ -13098,7 +13117,10 @@ BuiltInChoice built_in_choice(Sema* s, Tok op, const Expr* operands, u32 count) 
             if (gc.kind == TypeKind::Record) continue;
             if (qt_quals(type) & kQualVolatile) return none;
             const bool number = is_number(gc) || gc.kind == TypeKind::Enum;
-            if (!number && gc.kind != TypeKind::Pointer && gc.kind != TypeKind::Array && gc.kind != TypeKind::Function && !(gc.kind == TypeKind::Builtin && gc.builtin == Builtin::NullPtr)) return none;
+            if (!number && gc.kind != TypeKind::Pointer && gc.kind != TypeKind::Array && gc.kind != TypeKind::Function &&
+                !(gc.kind == TypeKind::Builtin && gc.builtin == Builtin::NullPtr) &&
+                !(gc.kind == TypeKind::MemberPointer && (op == Tok::Question || op == Tok::EqualEqual || op == Tok::ExclaimEqual)))
+                return none;
             if (changes && i == 0) {
                 if (given.category != kLvalue || (qt_quals(type) & kQualConst) || gc.kind == TypeKind::Enum) continue;
                 if (gc.kind == TypeKind::Builtin && ((count == 1 && gc.builtin == Builtin::Bool) || (integers && !builtin_is_integer(gc.builtin)))) continue;
@@ -13130,6 +13152,19 @@ BuiltInChoice built_in_choice(Sema* s, Tok op, const Expr* operands, u32 count) 
         const Type c = type_of(s, held.types[i]);
         if (c.kind != TypeKind::Pointer || canonical_type(s, c.a).kind == TypeKind::Function) continue;
         if (!built_in_type(held.types, &held.count, kBuiltInTypes, canonical(s, type_pointer(s, canonical(s, c.a) | pointee_quals)))) return none;
+    }
+    // (A template is no matter where it gives none of these types, "template <class T> requires (sizeof(T) == 2) operator T()".)
+    for (u32 i = 0; i < count; ++i) {
+        const QualType from = type_reference(s, operands[i].type, operands[i].category != kLvalue);
+        for (u32 k = 0; k < held.count && by_template[i]; ++k) {
+            u32 fn = 0;
+            u32 inst = 0;
+            QualType holder = 0;
+            const int made = value_conversion(s, from, held.types[k], false, &fn, &inst, &holder);
+            bool listed = made == 0;
+            for (u32 n = 0; n < found_count[i] && made == 1; ++n) listed = listed || found[i][n].decl == fn;
+            if (!listed) return none;
+        }
     }
     // (Of one conversion each, nothing is chosen here.)
     u32 several = 0;
@@ -13177,7 +13212,11 @@ BuiltInChoice built_in_choice(Sema* s, Tok op, const Expr* operands, u32 count) 
         // (A pointer that the other operand is or is made: "k[0]" of an object that converts to one is not the 0 made a pointer.)
         if (counts && object && (changes || (held.of[a] & 1)) && !add(a, counted)) return none;
         if (either && object && (held.of[a] & 2) && !add(counted, a)) return none;
-        if (alike && a >= kBuiltInNumbers && (c.kind == TypeKind::Pointer ? object || op != Tok::Minus : compares || (op == Tok::Question && expr_is_scoped_enum(s, c))) && !add(a, a)) return none;
+        if (alike && a >= kBuiltInNumbers &&
+            (c.kind == TypeKind::Pointer ? object || op != Tok::Minus
+                                         : compares || (op == Tok::Question && (c.kind == TypeKind::MemberPointer || expr_is_scoped_enum(s, c)))) &&
+            !add(a, a))
+            return none;
     }
     // The best takes each operand no worse than each other one does, and one of them better.
     auto beats = [&](u32 a, u32 b) {

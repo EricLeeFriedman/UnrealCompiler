@@ -1,0 +1,54 @@
+// "c ? nullptr : object" where the class of the object also has conversion templates, or converts to pointers to members.
+struct P { operator const char*() const; };
+struct Q { operator const char*() const; operator int() const; };
+struct R { operator const char*() const; operator int() const; template <class T> requires (sizeof(T) == 2) operator T() const; };
+struct V { operator int() const; operator Q() const; };
+template <class T, class U> constexpr int c() { if constexpr (requires(int k, T t, U u) { k ? t : u; }) { return 1 + sizeof(true ? T() : U()); } else return 0; }
+template <class T, class U> constexpr int e() { return requires(int k, T t, U u) { k ? t : u; }; }
+template <class T, class U> constexpr int d() { if constexpr (requires(int k, T t) { k ? t : U(); }) { return 2; } else return 0; }
+typedef decltype(nullptr) N;
+int c_1() { return c<N, P>(); }
+int c_2() { return c<N, Q>(); }
+int c_3() { return c<N, R>(); }
+int c_4() { return c<N, V>(); }
+int c_5() { return d<N, P>(); }
+int c_6() { return d<N, Q>(); }
+int c_7() { return d<N, R>(); }
+int c_8() { return d<N, V>(); }
+int c_9() { return c<int, R>(); }
+int c_10() { return c<P, Q>(); }
+int c_11() { return c<const char*, R>(); }
+int c_12() { return c<char*, R>(); }
+int c_13() { return c<void*, R>(); }
+int c_14() { return c<R, N>(); }
+struct M { int m; }; struct Pm { operator int M::*() const; operator int() const; };
+int c_15() { return c<N, Pm>(); }
+struct Pv { operator void*() const; operator const char*() const; };
+int c_16() { return c<N, Pv>(); }
+int c_17() { return c<Pv, P>(); }
+int u_18(P p) { return sizeof(true ? nullptr : p); }
+int u_19(P p) { return sizeof(true ? 0 : p); }
+int u_20(R p) { return sizeof(true ? nullptr : p); }
+int c_21() { return e<N, P>() + 2 * e<N, Q>() + 4 * e<N, R>() + 8 * e<N, V>() + 16 * e<int, R>() + 32 * e<P, Q>() + 64 * e<N, Pm>() + 128 * e<N, Pv>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    return static_cast<int>(h & 0x7fffffff);
+}

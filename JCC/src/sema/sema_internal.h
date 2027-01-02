@@ -1975,6 +1975,7 @@ struct BestOperator {
     u32 inst;
     bool rewritten;  // an operator== for "!="
     bool built_in;
+    bool against_itself;  // as good as the same operator== with its operands swapped: clang calls it with a warning, but a "requires" says no
 };
 UC_ASSERT_PLAIN_DATA(BestOperator);
 // Whether a class has a conversion function template that is not explicit, or that is not told: with `some_too` also one that takes only

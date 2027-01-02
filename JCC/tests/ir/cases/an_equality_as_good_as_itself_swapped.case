@@ -1,0 +1,24 @@
+// "a == a" where the operator takes one operand converted: called, and no value for a requires.
+struct A { int v; operator int() { return v + 1; } template <class T> operator T() const { return T(v + 2); } };
+bool operator==(const A& a, int b) { return a.v + 10 == b; }
+struct B { int v; operator int() { return v + 1; } operator int() const { return v + 3; } template <class T> operator T() const { return T(v + 2); } };
+bool operator==(const B& a, int b) { return a.v + 3 == b; }
+struct C { int v; operator int() const { return v; } bool operator==(int b) const { return v == b + 1; } };
+template <class T> concept Same = requires(const T& a) { a == a; };
+template <class T> concept SameLeft = requires(T& a, const T& b) { a == b; };
+int c_1() { const A a = {1}, b = {9}; return (a == a) + 2 * (a == b) + 4 * (b == a); }
+int c_2() { B a = {1}, b = {1}; return (a == b) + 2 * (a == a); }
+int c_3() { const B a = {1}, b = {4}; return (a == b) + 2 * (b == a) + 4 * (a == a); }
+int c_4() { return Same<A> + 2 * Same<B> + 4 * Same<C> + 8 * SameLeft<A> + 16 * SameLeft<B> + 32 * SameLeft<C>; }
+int c_5() { const C a = {2}, b = {1}; return (a == b) + 2 * (b == a) + 4 * (a == 1) + 8 * (1 == a); }
+int c_6() { const A a = {1}; return (a != a) + 2 * !(a == 11) + 4 * (11 == a); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    return static_cast<int>(h & 0x7fffffff);
+}

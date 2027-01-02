@@ -1,0 +1,36 @@
+// "F({{x}})": a list that two constructors take equally is a user conversion like any other.
+struct M { int m; }; struct W { int a; };
+struct F { F(const W&); F(M); F(W, M); };
+struct G { G(F); G(int, int); };
+int g1(F); int g2(F); char g2(int); int g3(const F&); char g3(G); char g4(...); int g4(F); 
+int i; W w; M m;
+template <class T> int a() { return requires(T d) { F({d}); }; }
+template <class T> int b() { return requires(T d) { F({{d}}); }; }
+template <class T> int c() { return requires(T d) { g1({{d}}); }; }
+template <class T> int e() { return requires(T d) { g2({{d}}); }; }
+template <class T> int f() { return requires(T d) { g3({{d}}); }; }
+template <class T> int g() { return requires(T d) { g4({{d}}); }; }
+template <class T> int h() { return requires(T d) { G({{d}}); }; }
+template <class T> int j() { return requires(T d) { F({{d}, {d}}); }; }
+template <class T> int k() { return requires(T d) { F{{{d}}}; }; }
+template <class T> int l() { return requires(T d) { F{{d}}; }; }
+template <class T> int n() { return requires(T d) { new F({{d}}); }; }
+template <class T> int o() { return requires(T d) { static_cast<F>(T{}); }; }
+#define U(N, F) int c_##N() { return F<int>() + 2 * F<double>() + 4 * F<W>() + 8 * F<M>() + 16 * F<char*>() + 32 * F<short>(); }
+U(1, a) U(2, b) U(3, c) U(4, e) U(5, f) U(6, g) U(7, h) U(8, j) U(9, k) U(10, l) U(11, n) U(12, o)
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    return static_cast<int>(h & 0x7fffffff);
+}

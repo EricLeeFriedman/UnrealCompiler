@@ -18495,7 +18495,8 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
             // (Also where it is not told by itself which of a class's conversions a built-in one takes the operand by.)
             if (possible != 0 && (any_class || (any_enum && !postfix))) {
                 BestOperator best = {};
-                const int fits = operator_fits(s, t->function, op, name, operands, count, &best);
+                int fits = operator_fits(s, t->function, op, name, operands, count, &best);
+                if (best.against_itself && !t->judging) fits = 1;
                 if (fits == 0 && checked_here(t) && !s->p->lang_c) sema_report(s, t->op_tok, DiagSeverity::Error, DiagCode::AmbiguousOperator);
                 if (fits == 1) {
                     if (best.built_in) return built_in_after_all();

@@ -1,0 +1,74 @@
+// "F({{x}})" with every mix of constructors of F.
+struct M { int m; }; struct W { int a; }; template <class T> concept Small = sizeof(T) <= 4 && __is_integral(T);
+struct F0 { template <class... P> F0(P*...); };
+struct F1 { template <Small U, class V = int> F1(U); };
+struct F2 { F2(const W&); };
+struct F3 { explicit F3(const auto&); };
+struct F4 { F4(M); };
+struct F5 { F5(const W&); F5(M); };
+struct F6 { template <Small U, class V = int> F6(U); F6(const W&); };
+struct F7 { template <Small U, class V = int> F7(U); F7(M); };
+struct F8 { template <class... P> F8(P*...); F8(const W&); };
+struct F9 { explicit F9(const auto&); F9(const W&); };
+struct F10 { explicit F10(const auto&); F10(M); };
+struct F11 { template <Small U, class V = int> F11(U); F11(const W&); F11(M); };
+struct F12 { F12(const W&); explicit F12(const auto&); F12(M); };
+struct F13 { template <class... P> F13(P*...); F13(const W&); F13(M); };
+struct F14 { template <class... P> F14(P*...); template <Small U, class V = int> F14(U); F14(const W&); F14(M); };
+struct F15 { F15(); F15(const W&); F15(M); };
+struct F16 { template <Small U, class V = int> F16(U); explicit F16(const auto&); };
+template <class T> int c0() { return requires(T d) { F0({{d}}); }; }
+int c_0() { return c0<double>() + 2 * c0<int>(); }
+template <class T> int c1() { return requires(T d) { F1({{d}}); }; }
+int c_1() { return c1<double>() + 2 * c1<int>(); }
+template <class T> int c2() { return requires(T d) { F2({{d}}); }; }
+int c_2() { return c2<double>() + 2 * c2<int>(); }
+template <class T> int c3() { return requires(T d) { F3({{d}}); }; }
+int c_3() { return c3<double>() + 2 * c3<int>(); }
+template <class T> int c4() { return requires(T d) { F4({{d}}); }; }
+int c_4() { return c4<double>() + 2 * c4<int>(); }
+template <class T> int c5() { return requires(T d) { F5({{d}}); }; }
+int c_5() { return c5<double>() + 2 * c5<int>(); }
+template <class T> int c6() { return requires(T d) { F6({{d}}); }; }
+int c_6() { return c6<double>() + 2 * c6<int>(); }
+template <class T> int c7() { return requires(T d) { F7({{d}}); }; }
+int c_7() { return c7<double>() + 2 * c7<int>(); }
+template <class T> int c8() { return requires(T d) { F8({{d}}); }; }
+int c_8() { return c8<double>() + 2 * c8<int>(); }
+template <class T> int c9() { return requires(T d) { F9({{d}}); }; }
+int c_9() { return c9<double>() + 2 * c9<int>(); }
+template <class T> int c10() { return requires(T d) { F10({{d}}); }; }
+int c_10() { return c10<double>() + 2 * c10<int>(); }
+template <class T> int c11() { return requires(T d) { F11({{d}}); }; }
+int c_11() { return c11<double>() + 2 * c11<int>(); }
+template <class T> int c12() { return requires(T d) { F12({{d}}); }; }
+int c_12() { return c12<double>() + 2 * c12<int>(); }
+template <class T> int c13() { return requires(T d) { F13({{d}}); }; }
+int c_13() { return c13<double>() + 2 * c13<int>(); }
+template <class T> int c14() { return requires(T d) { F14({{d}}); }; }
+int c_14() { return c14<double>() + 2 * c14<int>(); }
+template <class T> int c15() { return requires(T d) { F15({{d}}); }; }
+int c_15() { return c15<double>() + 2 * c15<int>(); }
+template <class T> int c16() { return requires(T d) { F16({{d}}); }; }
+int c_16() { return c16<double>() + 2 * c16<int>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    return static_cast<int>(h & 0x7fffffff);
+}

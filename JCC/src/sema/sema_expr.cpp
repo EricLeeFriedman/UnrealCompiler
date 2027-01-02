@@ -409,6 +409,7 @@ static bool qualified_member_class(Typer* t, const Node& n, u32 after, Entity* c
 static bool report_base_access(Typer* t, u32 tok, Entity derived, Entity base);
 static bool report_base_not_told(Typer* t, u32 tok, QualType from, QualType to, bool down, bool exempt, bool any_access);
 static bool as_written(const Typer* t);
+static bool repeated_base_named(Typer* t, const Node& n);
 static bool access_asked(const Typer* t);
 static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType to, bool cast, bool dynamic, bool any_access = false);
 static bool report_given_base(Typer* t, u32 tok, const Expr& value, QualType to, bool direct);
@@ -9878,6 +9879,8 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
             return;
         }
         if (q.kind != TypeKind::Record) return;  // ("Enum::one")
+        // ("A::v = 1;" in a member of a class that has two A.)
+        if (!to_pointer && !judged && m->kind == DeclKind::Field && t->cls != 0 && t->this_known && s->unevaluated == 0 && repeated_base_named(t, n)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::BaseInTwoPlaces);
         named = Entity{q.a, q.d};
         object = named;
         has_object = to_pointer && (m->kind == DeclKind::Field || (m->kind == DeclKind::Function && !is_static_member(s, member)));
@@ -9918,6 +9921,12 @@ static void report_repeated_object(Typer* t, const Node& n, u32 fn, u32 inst, u3
         const Type self = canonical_type(s, t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
         if (self.kind != TypeKind::Record) return;
         cls = Entity{self.a, self.d};
+    } else if (n.kind == NodeKind::Name && t->cls != 0 && t->this_known) {
+        if (repeated_base_named(t, n)) {
+            if (t->judging) t->invalid = true;
+            else sema_report(s, n.tok, DiagSeverity::Error, DiagCode::BaseInTwoPlaces);
+        }
+        return;
     }
     if (cls.decl == 0 || !member_of_repeated_base(s, cls, fn, inst)) return;
     if (t->judging)
@@ -10460,6 +10469,22 @@ static bool named_directly(Sema* s, Entity derived, Entity base) {
         if (bases[i].decl == base.decl && bases[i].inst == base.inst) return true;
     }
     return false;
+}
+
+// "A::v" in a member of a class that has the base A more than once, and not as its own: which object is meant is not said.
+static bool repeated_base_named(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    if (!as_written(t) || n.extra == 0 || n.extra == n.tok || n.tok < 2 || !tok_is(s, n.tok - 1, Tok::ColonColon)) return false;
+    QualType type = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, n.extra, n.tok - 1, t->env, &type, &is_namespace, &why) || is_namespace || type == 0) return false;
+    const Type q = canonical_type(s, type);
+    const Type self = canonical_type(s, t->this_type != 0 ? t->this_type : type_record(s, tag_key(s, t->cls), 0));
+    if (q.kind != TypeKind::Record || self.kind != TypeKind::Record) return false;
+    const Entity base = {q.a, q.d};
+    const Entity derived = {self.a, self.d};
+    return base_is_repeated(s, derived, base) && !is_direct_base(s, derived, base);
 }
 
 // A conversion between class `derived` and its base `base`: an error where the code has no access to that base.

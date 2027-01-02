@@ -49575,12 +49575,15 @@ static void check_qualifiers_are_scopes(Sema* s, u32 end) {
         const bool value = d.kind == DeclKind::Var || d.kind == DeclKind::Param || d.kind == DeclKind::Field || d.kind == DeclKind::Function;
         declared[d.name] |= value ? 1 : 2;
     }
-    for (u32 t = checks_begin_tokens(s); !p->lang_c && t + 1 < end; ++t) {
+    for (u32 colons = checks_begin_tokens(s) + 1; !p->lang_c && colons < end; ++colons) {
+        const Tok kind = p->toks.data[colons].kind;
         // ("[[gnu::pure]]": an attribute's words are no names. Nor is a member looked for in the file, "typename T::value::type".)
-        if (tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare)) t = closing_bracket(s, t, end);
-        const PpToken& x = tok_at(s, t);
+        if (kind == Tok::LSquare && tok_is(s, colons - 1, Tok::LSquare)) colons = closing_bracket(s, colons - 1, end);
+        if (kind != Tok::ColonColon) continue;
+        const u32 t = colons - 1;
+        const PpToken& x = p->toks.data[t];
+        if (x.kind != Tok::Identifier || x.reserved != 0 || x.ident >= idents || declared[x.ident] != 1) continue;
         if (t != 0 && (tok_is(s, t - 1, Tok::ColonColon) || tok_is(s, t - 1, Tok::Period) || tok_is(s, t - 1, Tok::Arrow) || kw_at(s, t - 1) == Kw::template_)) continue;
-        if (x.kind != Tok::Identifier || p->toks.data[t].reserved != 0 || x.ident >= idents || declared[x.ident] != 1 || !tok_is(s, t + 1, Tok::ColonColon)) continue;
         if (!error_reported_at(s, t)) sema_report(s, t, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
     }
     // ("void f(int, f);", "void f(b *a, int *b);": a parameter's type is never what only a value declares.)
@@ -49711,7 +49714,7 @@ static void check_names_declared(Sema* s) {
             if (t >= argument_end || tok_is(s, t + 1, Tok::LParen)) continue;
         }
         // (A name some other scope declares, written after "::" of one that does not have it.)
-        if (t >= 3 && tok.ident < idents && declared[tok.ident] && !p->lang_c && p->tok_ref.data[t] == 0 && tok_is(s, t - 1, Tok::ColonColon) && ident_text(s, tok.ident).data[0] != '_' && qualified_name_missing(s, t)) {
+        if (t >= 3 && p->toks.data[t - 1].kind == Tok::ColonColon && !p->lang_c && p->tok_ref.data[t] == 0 && tok.ident < idents && declared[tok.ident] && ident_text(s, tok.ident).data[0] != '_' && qualified_name_missing(s, t)) {
             if (!error_reported_at(s, t)) sema_report(s, t, DiagSeverity::Error, DiagCode::NoMember);
             continue;
         }

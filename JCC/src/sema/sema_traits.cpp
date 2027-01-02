@@ -6196,7 +6196,13 @@ static int copied_past_explicit(Sema* s, QualType cls, const Expr& value) {
     const OverloadResult direct = resolve_constructor(s, cls, &value, 1, false, false);
     if (direct.kind != Overload::Chosen || direct.implicit != kImplicitNone || direct.decl == 0 || constructor_is_explicit(s, direct.decl, direct.inst) != 1) return -1;
     const OverloadResult copied = resolve_constructor(s, cls, &value, 1, true, false);
-    return copied.kind == Overload::Chosen && copied.implicit == kImplicitNone && copied.decl != 0 && !chosen_unusable(s, copied.decl, cls) ? 1 : 0;
+    if (copied.kind != Overload::Chosen) return 0;
+    if (copied.implicit == kImplicitCopy || copied.implicit == kImplicitMove) {
+        // (The copy the class does not declare, beside an explicit "template <class T> C(T&&)".)
+        const Type c = canonical_type(s, cls);
+        return class_copy_deleted_by_members(s, c.a, c.d) || class_implicit_copy_deleted(s, c.a, c.d) ? 0 : 1;
+    }
+    return copied.implicit == kImplicitNone && copied.decl != 0 && !chosen_unusable(s, copied.decl, cls) ? 1 : 0;
 }
 
 // Whether the constructor or function `r` chose takes, by value, an object of its own class that

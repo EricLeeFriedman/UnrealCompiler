@@ -1,0 +1,36 @@
+// A deleted constructor that is better than an operator T&&() const makes the call invalid.
+typedef decltype(sizeof 0) Sz; void* operator new(Sz, void*) noexcept;
+namespace std { template <class T> class initializer_list { const T* b = nullptr; Sz n = 0; public: constexpr Sz size() const noexcept { return n; } constexpr const T* begin() const noexcept { return b; } constexpr const T* end() const noexcept { return b + n; } }; }
+template <int N> struct No { static constexpr bool v(int B) { return N == B; } };
+template <class T> T& ref(); template <class T> T obj(); template <class T> T val(const T&);
+template <class F> void take(F) noexcept; template <class F> void take_moved(F&&) noexcept;
+int fi(int); template <class T> T ft(T); struct Mem {}; struct S { int v; }; template <class T> struct W { T w; };
+struct ToBoth { operator int() const noexcept; operator double() const noexcept; }; struct ToAny { template <class T> operator T() const noexcept; };
+extern int i; extern const int ci; extern int ai[3]; extern const W<S> ws; extern const ToBoth tb; extern ToAny ta;
+
+namespace n1 { struct F { F(bool&&); template <class T> F(T&&) = delete; F(); }; struct H { operator double(); operator F&&() const; }; void f(F&&); template <class H0> constexpr int q(H0*); template <class Z> concept C = requires(Z h) { f(static_cast<Z&&>(h)); }; } int c_1() { return n1::C<n1::H>; }
+namespace n2 { struct F { template <class T> F(T&&) = delete; F(); }; struct H { operator double(); operator F&&() const; }; void f(F&&); template <class H0> constexpr int q(H0*); template <class Z> concept C = requires(Z h) { f(static_cast<Z&&>(h)); }; } int c_2() { return n2::C<n2::H>; }
+namespace n3 { struct F { template <class T> F(T&&) = delete; F(); }; struct H { operator F&&() const; }; void f(F&&); template <class H0> constexpr int q(H0*); template <class Z> concept C = requires(Z h) { f(static_cast<Z&&>(h)); }; } int c_3() { return n3::C<n3::H>; }
+namespace n4 { struct F { template <class T> F(T&&) = delete; F(); }; struct H { operator F&&(); }; void f(F&&); template <class H0> constexpr int q(H0*); template <class Z> concept C = requires(Z h) { f(static_cast<Z&&>(h)); }; } int c_4() { return n4::C<n4::H>; }
+namespace n5 { struct F { F(bool&&); template <class T> F(T&&); F(); }; struct H { operator double(); operator F&&() const; }; void f(F&&); template <class H0> constexpr int q(H0*); template <class Z> concept C = requires(Z h) { f(static_cast<Z&&>(h)); }; } int c_5() { return n5::C<n5::H>; }
+namespace n6 { struct F { F(bool&&); template <class T> F(T&&) = delete; F(); }; struct H { operator F&&() const; }; void f(F&&); template <class H0> constexpr int q(H0*); template <class Z> concept C = requires(Z h) { f(static_cast<Z&&>(h)); }; } int c_6() { return n6::C<n6::H>; }
+namespace n7 { struct H; struct F { F(H&&) = delete; }; struct H { operator F&&() const; }; void f(F&&); template <class H0> constexpr int q(H0*); template <class Z> concept C = requires(Z h) { f(static_cast<Z&&>(h)); }; } int c_7() { return n7::C<n7::H>; }
+namespace n8 { struct H; struct F { F(H&&) = delete; }; struct H { operator F&&(); }; void f(F&&); template <class H0> constexpr int q(H0*); template <class Z> concept C = requires(Z h) { f(static_cast<Z&&>(h)); }; } int c_8() { return n8::C<n8::H>; }
+namespace n9 { struct F { F(bool&&); template <class T> F(T&&) = delete; F(); }; struct H { operator double(); operator F() const; }; void f(F); template <class H0> constexpr int q(H0& h); template <class Z> concept C = requires(Z h) { f(h); }; } int c_9() { return n9::C<n9::H>; }
+namespace n10 { struct F { F(bool&&); template <class T> F(T&&) = delete; F(); }; struct H { operator double(); operator F&&() const; }; void f(const F&); template <class H0> constexpr int q(H0& h); template <class Z> concept C = requires(Z h) { f(h); }; } int c_10() { return n10::C<n10::H>; }
+namespace n11 { struct F { F(bool); template <class T> F(T&&) = delete; F(); }; struct H { operator double(); operator F&&() const; }; void f(F&&); template <class H0> constexpr int q(H0*); template <class Z> concept C = requires(Z h) { f(static_cast<Z&&>(h)); }; } int c_11() { return n11::C<n11::H>; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    return static_cast<int>(h & 0x7fffffff);
+}

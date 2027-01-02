@@ -1,0 +1,32 @@
+// References to a class made by conversion functions or by the class's own greedy constructor.
+struct H; struct F { int v; template <class T> F(T&&) : v(1) {} F(int x, int) : v(x) {} }; F g(5, 0);
+struct H { operator F&&() const { return static_cast<F&&>(g); } }; struct H2 { operator F&&() { return static_cast<F&&>(g); } };
+struct H3 { operator F&() const { return g; } }; struct H4 { operator F() const { return F(6, 0); } };
+int rr(F&& f) { return f.v; } int cr(const F& f) { return f.v; } int bv(F f) { return f.v; }
+int c_1() { return rr(H()); }
+int c_2() { H h; return rr(h) * 10 + cr(h); }
+int c_3() { return rr(H2()) * 10 + cr(H2()); }
+int c_4() { H2 h; return rr(h) * 10 + cr(h); }
+int c_5() { H3 h; return rr(h) * 10 + cr(h); }
+int c_6() { H4 h; return rr(h) * 10 + cr(h); }
+int c_7() { H h; return bv(h); }
+int c_8() { const H h; return rr(h) * 10 + cr(h); }
+int c_9() { H h; F&& r = h; const F& c = h; return r.v * 10 + c.v; }
+int c_10() { H4 h; F&& r = h; const F& c = h; return r.v * 10 + c.v; }
+int c_11() { H h; return static_cast<F&&>(h).v; }
+F&& q(H h) { return static_cast<F&&>(h); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    return static_cast<int>(h & 0x7fffffff);
+}

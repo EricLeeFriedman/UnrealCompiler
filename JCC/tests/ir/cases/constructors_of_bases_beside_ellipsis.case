@@ -1,0 +1,66 @@
+// A base's constructors brought by using beside the class's own "...".
+typedef decltype(sizeof 0) Sz; void* operator new(Sz, void*) noexcept;
+namespace std { template <class T> class initializer_list { const T* b = nullptr; Sz n = 0; public: constexpr Sz size() const noexcept { return n; } constexpr const T* begin() const noexcept { return b; } constexpr const T* end() const noexcept { return b + n; } }; }
+template <int N> struct No { static constexpr bool v(int B) { return N == B; } };
+template <class T> T& ref(); template <class T> T obj(); template <class T> T val(const T&);
+template <class F> void take(F) noexcept; template <class F> void take_moved(F&&) noexcept;
+int fi(int); template <class T> T ft(T); struct Mem {}; struct S { int v; }; template <class T> struct W { T w; };
+struct ToBoth { operator int() const noexcept; operator double() const noexcept; }; struct ToAny { template <class T> operator T() const noexcept; };
+extern int i; extern const int ci; extern int ai[3]; extern const W<S> ws; extern const ToBoth tb; extern ToAny ta;
+// which constructor: bits of its number by noexcept
+#define WHICH(name, cls, e) template <int B> constexpr int p_##name() { if constexpr (requires { e; }) return noexcept(e) ? 3 : 2; else return 0; } \
+  int c_##name() { return p_##name<0>() == 0 ? 0 : 8 + (p_##name<0>() & 1) + (p_##name<1>() & 1) * 2 + (p_##name<2>() & 1) * 4; }
+#define X(n) noexcept((n >> B & 1) != 0)
+struct L { L(std::initializer_list<int>) noexcept; L(int, int) noexcept; L() noexcept; };
+template <int B> struct B1 { B1(short) X(1); };  template <int B> struct D1 : B1<B> { using B1<B>::B1; D1(...) X(5); };
+WHICH(1, D1, D1<B>(tb))
+template <int B> struct B2 { B2(const char&) X(1); };  template <int B> struct D2 : B2<B> { using B2<B>::B2; D2(...) X(5); };
+WHICH(2, D2, D2<B>(tb))
+template <int B> struct B3 { B3(short) X(1); B3(char) X(2); };  template <int B> struct D3 : B3<B> { using B3<B>::B3; D3(...) X(5); };
+WHICH(3, D3, D3<B>(tb))
+template <int B> struct B4 { B4(short) X(1); B4(char) X(2); };  template <int B> struct D4 : B4<B> { using B4<B>::B4; D4(...) X(5); };
+WHICH(4, D4, D4<B>(i))
+template <int B> struct B5 { B5(int) X(1); B5(const char&) X(2); };  template <int B> struct D5 : B5<B> { using B5<B>::B5; D5(...) X(5); };
+WHICH(5, D5, D5<B>(tb))
+template <int B> struct B6 { B6(int) X(1); B6(double) X(2); };  template <int B> struct D6 : B6<B> { using B6<B>::B6; D6(...) X(5); };
+WHICH(6, D6, D6<B>(tb))
+template <int B> struct B7 { B7(int) X(1); B7(double) X(2); };  template <int B> struct D7 : B7<B> { using B7<B>::B7; D7(short) X(5); };
+WHICH(7, D7, D7<B>(tb))
+template <int B> struct D8 : B7<B> { using B7<B>::B7; D8(const S&) X(5); };
+WHICH(8, D8, D8<B>(tb))
+WHICH(9, B7, B7<B>(tb))
+template <int B> struct D10 : B7<B> { using B7<B>::B7; };
+WHICH(10, D10, D10<B>(tb))
+template <int B> struct D11 : B3<B> { using B3<B>::B3; };
+WHICH(11, D11, D11<B>(tb))
+template <int B> struct D12 : B3<B> { using B3<B>::B3; D12(float) X(5); };
+WHICH(12, D12, D12<B>(tb))
+WHICH(13, D12, D12<B>(ci))
+template <int B> struct D13 : B3<B> { using B3<B>::B3; D13(short) X(5); };
+WHICH(14, D13, D13<B>(ci))
+template <int B> struct D14 : B3<B> { using B3<B>::B3; template <class T> D14(T, ...) X(5); };
+WHICH(15, D14, D14<B>(tb))
+template <int B> struct D15 : B3<B> { using B3<B>::B3; D15(unsigned char, ...) X(5); };
+WHICH(16, D15, D15<B>(ci))
+WHICH(17, D15, D15<B>(tb))
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    return static_cast<int>(h & 0x7fffffff);
+}

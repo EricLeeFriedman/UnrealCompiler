@@ -4382,13 +4382,19 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
         if (arg.list_count > 1 && arg.list_count <= kMaxListElems && arg.list_uniform && !plain_aggregate(s, target)) {
             // (Several initializers of one type: not, where no constructor of the class takes
             // them in braces, an FName or a UEnum given two UScriptStruct pointers.)
+            // (Each of them may be another one's reference, "{1, i}" for "A(int&&, int&)": all of one kind only where that is not told.)
             Expr elements[kMaxListElems] = {};
-            for (u32 i = 0; i < arg.list_count; ++i) elements[i] = expr_of_declared(s, arg.type, false);
-            for (u32 i = 0; i < arg.list_count; ++i) elements[i].category = kLvalue;
-            for (u32 i = 0; i < arg.list_count; ++i) elements[i].is_string = list_string(arg, i);
-            // (The literal 0 makes a null pointer, "{0, 0}" for a pair<const void*, nullptr_t>.)
-            for (u32 i = 0; i < arg.list_count; ++i) elements[i].is_null = arg.list_elems != 0 && ((arg.list_nulls >> i) & 1u) != 0;
+            bool told = arg.list_elems != 0;
+            for (u32 i = 0; i < arg.list_count && told; ++i) told = list_item(s, arg, i, &elements[i]);
+            for (u32 i = 0; i < arg.list_count && !told; ++i) {
+                elements[i] = expr_of_declared(s, arg.type, false);
+                elements[i].category = kLvalue;
+                elements[i].is_string = list_string(arg, i);
+                // (The literal 0 makes a null pointer, "{0, 0}" for a pair<const void*, nullptr_t>.)
+                elements[i].is_null = arg.list_elems != 0 && ((arg.list_nulls >> i) & 1u) != 0;
+            }
             if (constructors_for(s, target, elements, arg.list_count, false, true, true).kind == Overload::None) {
+                if (told) return conv_of(Rank::None);
                 for (u32 i = 0; i < arg.list_count; ++i) elements[i].category = kPrvalue;
                 if (constructors_for(s, target, elements, arg.list_count, false, true, true).kind == Overload::None) return conv_of(Rank::None);
             }
@@ -6773,7 +6779,10 @@ static u32 compared_parameters(Sema* s, const Candidate& a, const Candidate& b, 
         const QualType type = templated_type(s, c.tmpl, c.tmpl_owner);
         const Type f = type != 0 ? canonical_type(s, type) : Type{};
         if (f.kind != TypeKind::Function) return given;
-        ends[i] = f.c <= given;
+        // (A pack that began before goes on there: "(size_t, W<P>...)" beside "(size_t, W<T>, P*...)" for one argument.)
+        const bool goes_on = f.c != 0 && f.c <= given && type_of(s, canonical(s, s->type_lists.data[f.b + f.c - 1])).kind == TypeKind::PackExpansion;
+        ends[i] = f.c <= given && !goes_on;
+        if (goes_on) continue;
         packs[i] = !ends[i] && type_of(s, canonical(s, s->type_lists.data[f.b + given])).kind == TypeKind::PackExpansion;
     }
     if (!ends[0] && !ends[1]) return given + 1;
@@ -9981,9 +9990,14 @@ static OverloadResult made_beside_ellipsis(Sema* s, Set* set, QualType self, u32
     }
     set->list.count = kept;
     out = choose(set);
-    bool of_base = out.kind == Overload::Chosen && out.decl != 0;
-    for (u32 around = of_base ? s->p->decls.data[out.decl].scope : 0; around != 0 && of_base; around = s->p->scopes.data[around].parent)
-        of_base = around != scope;
+    // (Also where two of a base's are as good as each other.)
+    bool of_base = (out.kind == Overload::Chosen && out.decl != 0) || out.surely_ambiguous;
+    for (u32 i = 0; i < set->list.count && of_base; ++i) {
+        const Candidate& c = set->list.data[i];
+        if (c.decl == 0 || c.conv_count != 1 || c.conv[0].rank != Rank::User) continue;
+        for (u32 around = s->p->decls.data[c.decl].scope; around != 0 && of_base; around = s->p->scopes.data[around].parent)
+            of_base = around != scope;
+    }
     if (!of_base) {
         out = {};
         out.kind = Overload::Unknown;
@@ -10803,6 +10817,18 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
                           (cand.conv[0].rank == Rank::User || cand.conv[0].rank == Rank::Ellipsis);
         }
         out.surely_ambiguous = out.surely_ambiguous || sure_of_all;
+    }
+    bool both_ways = false;
+    for (const Candidate& cand : set.list) {
+        // (By an explicit function and one that is not, each as good: better than a "T(...)" all the same, and ambiguous.)
+        both_ways = both_ways || (by_explicit && out.kind == Overload::Chosen && cand.conv_count == 1 && cand.conv[0].user_several &&
+                                  cand.implicit == out.implicit && cand.decl == out.decl);
+    }
+    if (both_ways) {
+        out = {};
+        out.kind = Overload::Unknown;
+        out.why = kWhyAmbiguous;
+        out.surely_ambiguous = true;
     }
     if (argc == 1 && args[0].is_list && out.kind != Overload::Chosen && out.why == kWhyAmbiguous && !out.surely_ambiguous)
         out.surely_ambiguous = lists_made_two_ways(s, set.list);
@@ -13561,7 +13587,15 @@ u32 conversion_maker(Sema* s, const Expr& value, QualType to, bool explicit_too,
         }
         // (Its copy constructor, by a conversion function to it: that one is looked for below.)
         // (Nor does a constructor make anything where a reference is bound to what a conversion function refers to: "T&" of a T that is not copied.)
-        const bool bound = refers && oc.kind == TypeKind::Record && reference_from_temporary(s, value, to, explicit_too) == 0;
+        bool bound = refers && oc.kind == TypeKind::Record && reference_from_temporary(s, value, to, explicit_too) == 0;
+        if (bound && made.kind == Overload::Chosen && !made.tied && made.implicit == kImplicitNone && made.converter == 0 && made.worst != 3) {
+            // (But beside a function that returns a "T&&" the constructors are weighed too: "template <class U> T(U&&)" of an object that is not
+            // const is better than an "operator T&&() const".)
+            u32 inst = 0;
+            const u32 function = class_conversion_to(s, type_reference(s, object, value.category != kLvalue), target, &inst, explicit_too);
+            const QualType gives = function != 0 ? conversion_target(s, function, inst) : 0;
+            bound = gives == 0 || canonical_type(s, gives).kind != TypeKind::RValueRef;
+        }
         if (made.kind == Overload::Chosen && !made.tied && made.implicit == kImplicitNone && !bound &&
             (made.worst != 3 || takes_by_ellipsis(s, made)))
             maker = made.decl;

@@ -1,0 +1,39 @@
+// Templates for arrays and for pointers: an unnamed value parameter with a default orders nothing.
+typedef decltype(sizeof 0) Sz; void* operator new(Sz, void*) noexcept;
+namespace std { template <class T> class initializer_list { const T* b = nullptr; Sz n = 0; public: constexpr Sz size() const noexcept { return n; } constexpr const T* begin() const noexcept { return b; } constexpr const T* end() const noexcept { return b + n; } }; }
+template <int N> struct No { static constexpr bool v(int B) { return N == B; } };
+template <class T> T& ref(); template <class T> T obj(); template <class T> T val(const T&);
+template <class F> void take(F) noexcept; template <class F> void take_moved(F&&) noexcept;
+int fi(int); template <class T> T ft(T); struct Mem {}; struct S { int v; }; template <class T> struct W { T w; };
+struct ToBoth { operator int() const noexcept; operator double() const noexcept; }; struct ToAny { template <class T> operator T() const noexcept; };
+extern int i; extern const int ci; extern int ai[3]; extern const W<S> ws; extern const ToBoth tb; extern ToAny ta;
+// which constructor: bits of its number by noexcept
+#define WHICH(name, cls, e) template <int B> constexpr int p_##name() { if constexpr (requires { e; }) return noexcept(e) ? 3 : 2; else return 0; } \
+  int c_##name() { return p_##name<0>() == 0 ? 0 : 8 + (p_##name<0>() & 1) + (p_##name<1>() & 1) * 2 + (p_##name<2>() & 1) * 4; }
+#define X(n) noexcept((n >> B & 1) != 0)
+template <bool B, class T> struct If {}; template <class T> struct If<true, T> { using type = T; };
+template <int B> struct N1 { template <class T, int N, typename If<(sizeof(T) > 1), int>::type = 0> static void f(T (&)[N]) X(2); template <class T> static void f(T*) X(3); };
+WHICH(1, N1, N1<B>::f(ai))
+template <int B> struct N2 { template <class T, int N> static void f(T (&)[N]) X(2); template <class T> static void f(T*) X(3); static void f(const int* const&) X(5); };
+WHICH(2, N2, N2<B>::f(ai))
+template <int B> struct N3 { template <class T, int N> static void f(T (&)[N]) X(2); static void f(const int* const&) X(5); };
+WHICH(3, N3, N3<B>::f(ai))
+template <int B> struct N4 { template <class T> static void f(T*) X(2); static void f(const int* const&) X(5); };
+WHICH(4, N4, N4<B>::f(ai))
+template <int B> struct N5 { template <class T> static void f(T*) X(2); static void f(const int*) X(5); template <class T, int N> static void f(T (&)[N]) X(3); };
+WHICH(5, N5, N5<B>::f(ai))
+template <int B> struct N6 { template <class T, int N, typename If<(sizeof(T) > 1), int>::type = 0> static void* operator new(Sz, T (&)[N]) X(2); template <class T> static void* operator new(Sz, T*) X(3); };
+WHICH(6, N6, new (ai) N6<B>)
+template <int B> struct N7 { template <class T, int N> static void* operator new(Sz, T (&)[N]) X(2); template <class T> static void* operator new(Sz, T*) X(3); static void* operator new(Sz, const int* const&) X(5); };
+WHICH(7, N7, new (ai) N7<B>)
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    return static_cast<int>(h & 0x7fffffff);
+}

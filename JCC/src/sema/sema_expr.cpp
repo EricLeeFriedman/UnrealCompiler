@@ -27487,10 +27487,16 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
             if (!is_static) return word == Kw::reinterpret_cast_ ? 1 : 0;
             if (target.kind == TypeKind::Array) return 0;
             if (target.kind != TypeKind::Record) return expr_converts(s, prvalue(decayed(s, from)), to);
-            // (The temporary is made as by "T t = f": an explicit constructor that ties with another in "T t(f)" is none of it.)
+            // (The temporary is made as by "T t = f": an explicit constructor that ties with another in "T t(f)", or is better and deleted,
+            // is none of it.)
             const QualType cls = canonical(s, tc.a) & ~kQualMask;
-            if (class_constructible_from(s, cls, from) == 0)
-                return resolve_constructor(s, cls, &from, 1, false, false).surely_ambiguous && expr_converts(s, from, to) == 1 ? -1 : 0;
+            if (class_constructible_from(s, cls, from) == 0) {
+                const OverloadResult direct = resolve_constructor(s, cls, &from, 1, false, false);
+                const bool passed_over =
+                    direct.surely_ambiguous || (direct.kind == Overload::Chosen && direct.decl != 0 && direct.implicit == kImplicitNone &&
+                                                constructor_is_explicit(s, direct.decl, direct.inst) == 1);
+                return passed_over && expr_converts(s, from, to) == 1 ? -1 : 0;
+            }
         }
         if (is_static && !glvalue && target.kind == TypeKind::Record &&
             (fc.kind == TypeKind::Builtin || fc.kind == TypeKind::Enum || fc.kind == TypeKind::Pointer)) {

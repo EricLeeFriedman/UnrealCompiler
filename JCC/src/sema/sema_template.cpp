@@ -8159,6 +8159,8 @@ bool member_templates_surely_tied(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst,
         for (u32 i = 0; i < d->count; ++i) {
             const DeclKind kind = p->decls.data[d->params[i]].kind;
             if (kind == DeclKind::TemplateTypeParam) continue;
+            // (One with no name, "typename If<(sizeof(T) > 1), int>::type = 0", is deduced from none of the parameters.)
+            if (kind == DeclKind::TemplateValueParam && p->decls.data[d->params[i]].name == 0 && p->decls.data[d->params[i]].init != 0) continue;
             const QualType type = kind == DeclKind::TemplateValueParam ? decl_type_written(s, d->params[i]) : 0;
             if (type == 0 || is_unresolved(s, type)) return false;
             values_in[d == &db] = true;

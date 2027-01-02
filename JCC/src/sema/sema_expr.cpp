@@ -54587,6 +54587,15 @@ static void check_calls_in_class(Sema* s, u32 scope, u32 tok, u32 end) {
             tok = skip_group(s, tok + 1, p->toks.count) - 1;
             continue;
         }
+        if (word == Kw::sizeof_) return;  // ("sizeof f()")
+        if (kind == Tok::Identifier && tok_is(s, tok + 1, Tok::LParen)) {
+            // ("__builtin_constant_p(f())" and "typeid(f())" do not run it.)
+            const Str name = pp_spelling(p->pp, &s->scratch, tok_at(s, tok));
+            if (word == Kw::typeid_ || (name.len > 10 && memcmp(name.data, "__builtin_", 10) == 0)) {
+                tok = skip_group(s, tok + 1, p->toks.count) - 1;
+                continue;
+            }
+        }
         if (kind != Tok::Identifier || tok_at(s, tok).reserved != 0 || !tok_is(s, tok + 1, Tok::LParen) || called != 0) continue;
         if (tok_is(s, tok - 1, Tok::Period) || tok_is(s, tok - 1, Tok::Arrow) || tok_is(s, tok - 1, Tok::ColonColon) || tok_is(s, tok - 1, Tok::Amp)) continue;
         const u32 ref = tok < p->tok_ref.count ? p->tok_ref.data[tok] : 0;

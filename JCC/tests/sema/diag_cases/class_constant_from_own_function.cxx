@@ -25,6 +25,9 @@ struct Fine {
     static constexpr int f() { return 1; }
     static constexpr int n = free_function();
     static constexpr int m = sizeof(f());
+    static constexpr int o = sizeof f() + sizeof -f();
+    static constexpr bool p = __builtin_constant_p(f());
+    static constexpr int q = __builtin_choose_expr(1, 2, f());
     static inline int e = f();
     decltype(f()) x;
     int y = f();

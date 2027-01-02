@@ -23726,6 +23726,129 @@ static bool c_prototype_conflicts(Sema* s, QualType prototype, QualType other, u
     return false;
 }
 
+// The first token of the qualified name that declaration `d` defines, "S<int>::f" of "void S<int>::f() {}".
+static u32 qualified_name_start(Sema* s, const Decl& d) {
+    u32 t = d.tok;
+    while (t >= 2 && tok_is(s, t - 1, Tok::ColonColon)) {
+        t -= 2;
+        if (tok_is(s, t, Tok::Greater)) t = template_name_before(s, t);
+        if (t == 0) return d.tok;
+    }
+    return t;
+}
+
+// Whether more than one function template of the name of `d` is declared where it is: "template <> void f(int*) {}" twice may then
+// specialize "f(T)" and "f(T*)", and "void f<int>() {}" two that are constrained otherwise.
+static bool of_several_templates(const Parser* p, const Decl& d) {
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    u32 count = 0;
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && count < 2; x = p->decls.data[x].prev_named, ++steps) {
+        count += p->decls.data[x].kind == DeclKind::FunctionTemplate && p->decls.data[x].scope == d.scope;
+        if (steps == 256) return true;
+    }
+    return count > 1;
+}
+
+// "template <> void f<int>() {}" after the same: one specialization has one definition. Told by the name being spelled
+// the same, with its arguments, and the type being the same.
+static bool is_specialization_body(const Decl& d) {
+    return d.kind == DeclKind::Function && d.init != 0 && d.name != 0 && (d.flags & kDeclSpecialization) && !(d.flags & (kDeclTemplated | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack));
+}
+
+// The explicit specializations of functions that have a body, each against those before it. (They are in no chain of
+// their names.)
+static void check_specialization_redefinitions(Sema* s, Slice<u32> checked) {
+    const Parser* p = s->p;
+    if (p->lang_c) return;
+    // One of them: where its name and its arguments are written, and the one before it written alike, by its place + 1.
+    struct Written {
+        u32 decl;
+        u32 first;
+        u32 end;
+        u32 before;
+    };
+    Temp temp = temp_begin(&s->scratch);
+    Array<Written> seen = {};
+    seen.init(&s->scratch);
+    HashMap<u64, u32> latest = {};
+    latest.init(&s->scratch);
+    for (u32 decl : checked) {
+        const Decl& d = p->decls.data[decl];
+        if (!is_specialization_body(d)) continue;
+        u32 end = d.tok + 1;
+        if (kw_at(s, d.tok) == Kw::operator_) {
+            // ("operator()<int>", "operator new[]<int>", "operator< <int>": what it is the operator of is no list of arguments.)
+            if (kw_at(s, end) == Kw::new_ || kw_at(s, end) == Kw::delete_) ++end;
+            else if (!tok_is(s, end, Tok::LParen) && !tok_is(s, end, Tok::LSquare)) ++end;
+            if ((tok_is(s, end, Tok::LParen) && tok_is(s, end + 1, Tok::RParen) && end == d.tok + 1) || (tok_is(s, end, Tok::LSquare) && tok_is(s, end + 1, Tok::RSquare))) end += 2;
+        }
+        for (u32 angles = 0, steps = 0; steps < 64 && (angles != 0 || tok_is(s, end, Tok::Less)); ++end, ++steps) {
+            if (tok_is(s, end, Tok::Less)) ++angles;
+            else if (tok_is(s, end, Tok::Greater)) --angles;
+            else if (tok_is(s, end, Tok::GreaterGreater)) angles = angles > 2 ? angles - 2 : 0;
+        }
+        const u32 first = qualified_name_start(s, d);
+        u64 key = hash_u64((u64{d.scope} << 32) | d.name);
+        for (u32 t = first; t < end; ++t) key = hash_str(pp_spelling(p->pp, &s->scratch, tok_at(s, t)), key);
+        u32* head = latest.find_or_add(key | 1, 0);
+        for (u32 at = *head; at != 0; at = seen.data[at - 1].before) {
+            const Written& other = seen.data[at - 1];
+            const Decl& o = p->decls.data[other.decl];
+            if (o.scope != d.scope || o.name != d.name || other.end - other.first != end - first) continue;
+            bool same = true;
+            for (u32 i = 0; same && first + i < end; ++i) {
+                same = str_eq(pp_spelling(p->pp, &s->scratch, tok_at(s, first + i)), pp_spelling(p->pp, &s->scratch, tok_at(s, other.first + i)));
+            }
+            if (!same) continue;
+            const QualType mine = decl_type(s, decl, 0);
+            const QualType theirs = decl_type(s, other.decl, 0);
+            if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs) || canonical(s, mine) != canonical(s, theirs)) continue;
+            if (of_several_templates(p, d)) break;
+            sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined, o.tok, Str{});
+            break;
+        }
+        seen.push(Written{decl, first, end, *head});
+        *head = static_cast<u32>(seen.count);
+    }
+    temp_end(temp);
+}
+
+// "int f(); struct X { friend char f(); };": the friend is the namespace's function, which cannot return another type.
+static void check_friend_return(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || p->lang_c || !(d.flags & kDeclFriend) || d.name == 0 || d.name >= kNameSpecial ||
+        (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal | kDeclLambda | kDeclPack | kDeclDependent)) || declarator_is_qualified(s, d) || tok_is(s, d.tok + 1, Tok::Less)) return;
+    const u32 home = enclosing_namespace(p, d.scope);
+    const u32* latest = p->names.find((u64{home} << 32) | d.name);
+    if (latest == nullptr || scope_is_templated(p, d.scope) || decl_is_dependent(s, decl)) return;
+    for (u32 in = d.parent, steps = 0; in != 0 && steps < 64; in = p->decls.data[in].parent, ++steps) {
+        if (p->decls.data[in].kind == DeclKind::Function || (p->decls.data[in].flags & kDeclLocal)) return;  // (a local class's friend is the block's)
+    }
+    const QualType mine = decl_type(s, decl, 0);
+    if (mine == 0 || is_unresolved(s, mine) || canonical_type(s, mine).kind != TypeKind::Function) return;
+    for (u32 other = *latest, steps = 0; other != 0 && steps < 256; other = p->decls.data[other].prev_named, ++steps) {
+        const Decl& o = p->decls.data[other];
+        if (other >= decl || o.scope != home || o.kind != DeclKind::Function || (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack))) continue;
+        const QualType theirs = decl_type(s, other, 0);
+        if (theirs == 0 || is_unresolved(s, theirs) || canonical_type(s, theirs).kind != TypeKind::Function) continue;
+        const Type& fa = canonical_type(s, mine);
+        const Type& fb = canonical_type(s, theirs);
+        bool same = fa.c == fb.c && !((fa.flags ^ fb.flags) & kTypeVariadic);
+        for (u32 k = 0; k < fa.c && same; ++k) {
+            const QualType pa = s->type_lists.data[fa.b + k];
+            const QualType pb = s->type_lists.data[fb.b + k];
+            same = pa != 0 && pb != 0 && !is_unresolved(s, pa) && !is_unresolved(s, pb) && (canonical(s, pa) & ~kQualMask) == (canonical(s, pb) & ~kQualMask);
+        }
+        if (!same) continue;
+        const QualType a = canonical_type(s, mine).a;
+        const QualType b = canonical_type(s, theirs).a;
+        if (a == 0 || b == 0 || is_unresolved(s, a) || is_unresolved(s, b) || canonical(s, a) == canonical(s, b)) continue;
+        sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionConflicting, o.tok, Str{});
+        return;
+    }
+}
+
 static void check_redefinition(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -23778,6 +23901,19 @@ static void check_redefinition(Sema* s, u32 decl) {
                 sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined, o.tok, Str{});
                 return;
             }
+        }
+    }
+    if (is_class && !p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && (d.reserved & kDeclAccessMask) != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class &&
+        !(d.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization | kDeclFriend | kDeclLocal | kDeclLambda | kDeclTypedefName))) {
+        // "public: class A; private: class A {};": a member is declared again with the access it had.
+        for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 64; before = p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = p->decls.data[before];
+            if (o.scope != d.scope || o.kind != DeclKind::Class || (o.reserved & kDeclAccessMask) == 0 || (o.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization | kDeclFriend))) continue;
+            if ((o.reserved & kDeclAccessMask) != (d.reserved & kDeclAccessMask)) {
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AccessRedeclared);
+                return;
+            }
+            break;
         }
     }
     if (d.kind == DeclKind::Enum && d.name != 0 && d.name < kNameSpecial && d.own_scope != 0 && !(d.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization | kDeclFriend)) &&
@@ -24246,6 +24382,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         // (One deleted is defined, with no body.)
         if (!(o.flags & kDeclDefinition) && (is_class || syntax_or_null(s, before) == nullptr || !(syntax_or_null(s, before)->extra & kSyntaxDeleted))) continue;
         if (((o.flags & kDeclSpecialization) != 0) != specialization) continue;
+        if (!is_class && specialization && of_several_templates(p, d)) return;
         if (is_class) {
             if ((o.flags & kDeclUnion) != (d.flags & kDeclUnion)) continue;
             sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined, o.tok, Str{});
@@ -26922,7 +27059,7 @@ Expr cast_expr(Typer* t, const Node& n) {
         const u32 first_arg = s->p->nodes.data[n.first].next;
         type = deduced_class(t, n.first, first_arg, 0);
         // ("A{3, 4.0}" of a class template no guide of which takes the arguments; as written, not in a template nor only judged.)
-        if (type == 0 && typed_for_code(t) && first_arg != 0 && deduced_class_fails(t, n.first, first_arg)) {
+        if (type == 0 && typed_for_code(t) && (first_arg != 0 || (!t->judging && s->unevaluated == 0)) && deduced_class_fails(t, n.first, first_arg)) {
             sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::NoDeductionGuide);
         }
         if (type != 0 && t->judging && n.kind == NodeKind::Construct && first_arg != 0) {
@@ -40738,7 +40875,8 @@ void lambda_subs_hide(Sema* s, QualType closure, HiddenSubs* hidden) {
         // (Those of the lambdas it is written in, where the closure says what they are.)
         bool own = false;
         for (u32 lambda = c.a, steps = 0; lambda != 0 && !own && steps < 8 && hidden->count < kMaxHiddenSubs; ++steps) {
-            own = param_of_lambda(s, lambda, sub.param);
+            // (Not the packs of one around it: its own are written with them, "[](decltype(a)... b)" in "[](auto... a)".)
+            own = param_of_lambda(s, lambda, sub.param) && (lambda == c.a || !(s->p->decls.data[sub.param].flags & kDeclPack));
             const u64* site = c.b != 0 ? s->lambda_functions.find(lambda) : nullptr;
             lambda = site != nullptr ? static_cast<u32>(*site >> 32) : 0;
         }
@@ -54340,6 +54478,8 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_specifier_use(s, decl);
     for (u32 decl : checked.decls) check_declaration_forms(s, decl);
     for (u32 decl : checked.decls) check_redefinition(s, decl);
+    for (u32 decl : checked.decls) check_friend_return(s, decl);
+    check_specialization_redefinitions(s, checked.decls);
     if (p->lang_c) {
         Temp temp = temp_begin(&s->scratch);
         HashMap<u32, u32> linked = {};

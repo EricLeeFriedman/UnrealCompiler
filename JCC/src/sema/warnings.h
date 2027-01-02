@@ -267,6 +267,7 @@ enum : u64 {
     kThirdIgnoredPragmas = u64{1} << 55,         // a "#pragma pack" that does nothing (the parser's)
     kThirdNonPodVarargsOff = u64{1} << 50,        // -Wno-non-pod-varargs (on without a flag): a class given to "..." is not an error
     kThirdImplicitIntOff = u64{1} << 51,          // -Wno-implicit-int: C's parameter that nothing declares is not an error
+    kThirdStaticFloatInitOff = u64{1} << 57,     // -Wno-static-float-init: "static const float x = 1.0f;" in a class is not an error
     kThirdDllRedeclared = u64{1} << 48,          // "dllimport" or "dllexport" on a second declaration only, or on the first only
     kThirdClassConversion = u64{1} << 49,        // "operator Base&()" in a class derived from Base: never used
     kThirdClangDefault = kThirdCommaSubscript | kThirdVlaExtension | kThirdLibraryRedeclaration | kThirdStringPlusChar | kThirdArrayCompare | kThirdUnknownEscape | kThirdMultiCharacter | kThirdPointerCompare | kThirdUndefinedCompare | kThirdOrderedFunctions | kThirdInvalidNoreturn | kThirdReturnCLinkage | kThirdDllRedeclared | kThirdClassConversion | kThirdLiteralRange | kThirdFreeNonheap | kThirdIgnoredPragmas,
@@ -292,6 +293,7 @@ inline u64 sema_apply_third_warning_flag(u64 third, Str flag) {
     if (flag.len < 3 || flag.data[0] != '-' || flag.data[1] != 'W') return third;
     // (An error by default: clang says nothing of it, or a warning alone, under either of these.)
     if (str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-non-pod-varargs")) || str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-error=non-pod-varargs"))) return third | kThirdNonPodVarargsOff;
+    if (str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-static-float-init")) || str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-error=static-float-init"))) return third | kThirdStaticFloatInitOff;
     if (str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-implicit-int")) || str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-error=implicit-int"))) return third | kThirdImplicitIntOff;
     Str name = {flag.data + 2, flag.len - 2};
     const bool off = name.len > 3 && name.data[0] == 'n' && name.data[1] == 'o' && name.data[2] == '-';

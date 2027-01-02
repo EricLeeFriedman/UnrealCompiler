@@ -699,9 +699,12 @@ void check_static_member_value(Sema* s, u32 decl, const Specifiers& spec) {
     const QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type c = canonical_type(s, type);
-    // (A floating-point one too, which clang only warns of.)
     const bool number = c.kind == TypeKind::Enum || (c.kind == TypeKind::Builtin && c.builtin != Builtin::Void && c.builtin != Builtin::NullPtr);
-    if (!number || !(qt_quals(canonical(s, type)) & kQualConst)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
+    if (!number || !(qt_quals(canonical(s, type)) & kQualConst)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
+    // (A floating-point one is an error too, unless turned off: C++11 wants "constexpr". Not in a system header, as clang has it.)
+    if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble) && !s->p->before_cxx20 && !(s->options.warnings.words[2] & kThirdStaticFloatInitOff) &&
+        !pp_in_system_header(s->p->pp, s->p->toks.data[d.tok].loc))
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
 }
 
 // ---- types ----

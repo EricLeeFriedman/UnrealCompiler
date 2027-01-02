@@ -3257,7 +3257,9 @@ bool eval_fold(Eval* e, const Node& n, Value* out, u32 depth) {
     if (n.first == 0) return fail(e, Why::Constant);
     if (n.first != n.last) return eval_binary_fold(e, n, out, depth);
     Tok op = static_cast<Tok>(n.op);
+    // (Its ")" itself: with it, the fold's own "..." would read as one the last argument of an inner list has.)
     u32 close = skip_group(s, n.tok, s->p->toks.count);
+    if (close != 0) --close;
     u32 packs[8] = {};
     u32 found = 0;
     u32 count = 0;

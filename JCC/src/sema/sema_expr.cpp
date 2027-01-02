@@ -39087,6 +39087,8 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
     }
     if (s->p->nodes.data[node].kind == NodeKind::DeclStmt && s->p->nodes.data[node].op == 1 && a->inst != 0 && !a->typer.in_template) {
         check_instance_assert(s, s->p->nodes.data[node].ref, a->typer.env);
+        // (What cannot be told there, "sizeof" of a class that is never defined, is said where the condition is typed.)
+        type_written_operand(&a->typer, s->p->static_asserts.data[s->p->nodes.data[node].ref].node, 0);
     }
     if (s->p->nodes.data[node].kind == NodeKind::DeclStmt) return annotate_declarations(s, &a->typer, node, a->quiet, scratch);
     if (s->p->nodes.data[node].kind == NodeKind::Construct) return annotate_construction(s, &a->typer, node, a->quiet, scratch);

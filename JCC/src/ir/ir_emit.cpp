@@ -28140,6 +28140,32 @@ static void debug_node_text(char (&text)[16], u32 id) {
     else std::snprintf(text, sizeof(text), "null");
 }
 
+// A node for "const" or "volatile" (`tag`) around the type with the node `inner`.
+static u32 debug_qualified(DebugTypes* t, const char* tag, u32 inner) {
+    char base_type[16] = {};
+    debug_node_text(base_type, inner);
+    const u32 id = t->next++;
+    putf(t->out, "!%u = !DIDerivedType(tag: %s, baseType: %s)\n", id, tag, base_type);
+    return id;
+}
+
+// The node of a class, an enumeration or a closure's class, `q`. (Described later, from debug_finish's
+// list: one class's members name others, and what a closure captures may name it.)
+static u32 debug_described_later(DebugTypes* t, QualType q) {
+    const QualType c = canonical(t->s, q) & ~kQualMask;
+    if (c != q) {
+        const u32 id = debug_type(t, c);
+        if (id != 0) t->types.put(q, id);
+        return id;
+    }
+    const u32 id = t->next++;
+    t->types.put(q, id);
+    t->pending.push(q);
+    t->pending.push(id);
+    if (t->naming_unmade) t->declared_only.put(id, 1);  // (looked up for classes only)
+    return id;
+}
+
 static u32 debug_type(DebugTypes* t, QualType q) {
     Sema* s = t->s;
     if (q == 0 || is_unresolved(s, q)) return 0;
@@ -28149,26 +28175,9 @@ static u32 debug_type(DebugTypes* t, QualType q) {
     u32 id = 0;
     if (quals & (kQualConst | kQualVolatile)) {
         // The qualifiers around the type without them.
-        u32 inner = debug_type(t, q & ~kQualMask);
-        if (quals & kQualVolatile) {
-            u32 v = t->next++;
-            if (inner != 0) {
-                putf(t->out, "!%u = !DIDerivedType(tag: DW_TAG_volatile_type, baseType: !%u)\n", v, inner);
-            } else {
-                putf(t->out, "!%u = !DIDerivedType(tag: DW_TAG_volatile_type, baseType: null)\n", v);
-            }
-            inner = v;
-        }
-        if (quals & kQualConst) {
-            id = t->next++;
-            if (inner != 0) {
-                putf(t->out, "!%u = !DIDerivedType(tag: DW_TAG_const_type, baseType: !%u)\n", id, inner);
-            } else {
-                putf(t->out, "!%u = !DIDerivedType(tag: DW_TAG_const_type, baseType: null)\n", id);
-            }
-        } else {
-            id = inner;
-        }
+        id = debug_type(t, q & ~kQualMask);
+        if (quals & kQualVolatile) id = debug_qualified(t, "DW_TAG_volatile_type", id);
+        if (quals & kQualConst) id = debug_qualified(t, "DW_TAG_const_type", id);
         t->types.put(q, id);
         return id;
     }
@@ -28202,11 +28211,9 @@ static u32 debug_type(DebugTypes* t, QualType q) {
             put_debug_name(t->out, "name", ident_text(s, d.name));
             if (scope != 0) putf(t->out, ", scope: !%u", scope);
             if (file != 0) putf(t->out, ", file: !%u, line: %u", file, line);
-            if (base != 0) {
-                putf(t->out, ", baseType: !%u)\n", base);
-            } else {
-                put(t->out, str_lit(", baseType: null)\n"));
-            }
+            char base_type[16] = {};
+            debug_node_text(base_type, base);
+            putf(t->out, ", baseType: %s)\n", base_type);
             break;
         }
         case TypeKind::Pointer:
@@ -28217,11 +28224,9 @@ static u32 debug_type(DebugTypes* t, QualType q) {
             t->types.put(q, self);
             u32 base = debug_type(t, ty.a);
             const char* tag = ty.kind == TypeKind::Pointer ? "DW_TAG_pointer_type" : ty.kind == TypeKind::LValueRef ? "DW_TAG_reference_type" : "DW_TAG_rvalue_reference_type";
-            if (base != 0) {
-                putf(t->out, "!%u = !DIDerivedType(tag: %s, baseType: !%u, size: 64)\n", self, tag, base);
-            } else {
-                putf(t->out, "!%u = !DIDerivedType(tag: %s, baseType: null, size: 64)\n", self, tag);
-            }
+            char base_type[16] = {};
+            debug_node_text(base_type, base);
+            putf(t->out, "!%u = !DIDerivedType(tag: %s, baseType: %s, size: 64)\n", self, tag, base_type);
             return self;
         }
         case TypeKind::MemberPointer: {
@@ -28273,45 +28278,9 @@ static u32 debug_type(DebugTypes* t, QualType q) {
             break;
         }
         case TypeKind::Function: return debug_function_type(t, q, 0);
-        case TypeKind::Record: {
-            QualType c = canonical(s, q) & ~kQualMask;
-            if (c != q) {
-                id = debug_type(t, c);
-                break;
-            }
-            // (Described later, from debug_finish's list: one class's members name others.)
-            id = t->next++;
-            t->types.put(q, id);
-            t->pending.push(q);
-            t->pending.push(id);
-            if (t->naming_unmade) t->declared_only.put(id, 1);
-            return id;
-        }
-        case TypeKind::Enum: {
-            QualType c = canonical(s, q) & ~kQualMask;
-            if (c != q) {
-                id = debug_type(t, c);
-                break;
-            }
-            id = t->next++;
-            t->types.put(q, id);
-            t->pending.push(q);
-            t->pending.push(id);
-            return id;
-        }
-        case TypeKind::Closure: {
-            // (Described later, as a record is: what it captures may name it.)
-            const QualType c = canonical(s, q) & ~kQualMask;
-            if (c != q) {
-                id = debug_type(t, c);
-                break;
-            }
-            id = t->next++;
-            t->types.put(q, id);
-            t->pending.push(q);
-            t->pending.push(id);
-            return id;
-        }
+        case TypeKind::Record:
+        case TypeKind::Enum:
+        case TypeKind::Closure: return debug_described_later(t, q);
         case TypeKind::Complex: {
             // CodeView has complex numbers of floating parts; of integers, the two parts.
             const Type part = canonical_type(s, ty.a);

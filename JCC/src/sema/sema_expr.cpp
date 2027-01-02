@@ -21510,6 +21510,14 @@ static bool value_never(Sema* s, u32 decl) {
 static void check_constexpr_signature(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    // ("constexpr B() {}" in a class with a virtual base: no object of it is made in a constant expression.)
+    if (d.kind == DeclKind::Function && !p->lang_c && (d.name == kNameConstructor || d.name == kNameDestructor) && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden)) &&
+        p->scopes.data[d.scope].kind == ScopeKind::Class && !(p->scopes.data[d.scope].flags & kScopeTemplated) && has_specifier(s, decl, Kw::constexpr_) && !decl_is_dependent(s, decl)) {
+        const u32 owner = p->scopes.data[d.scope].owner;
+        Why why = Why::None;
+        const RecordLayout* layout = owner != 0 && !(p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization)) ? sema_type_layout(s, type_record(s, tag_key(s, owner), 0), &why) : nullptr;
+        if (layout != nullptr && layout->vbase_count != 0) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNoLiteral);
+    }
     if (d.kind != DeclKind::Function || p->lang_c || p->cxx23 || !(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclLambda | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated) ||
         d.name >= kNameSpecial || !has_specifier(s, decl, Kw::constexpr_) || decl_is_dependent(s, decl)) return;
     const QualType type = decl_type(s, decl, 0);

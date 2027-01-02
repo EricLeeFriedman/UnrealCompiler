@@ -11,3 +11,7 @@ template<class... T> struct V<void(*)(T...)> {};
 template<class...> struct L;
 template<class T> struct V2;
 template<class... T> struct V2<L<T...>> {};
+template<class T, T...> struct TS {};
+template<class> struct Base {};
+template<class F, class S> struct Parms;
+template<class R, class... A, unsigned... I> struct Parms<R(A...), TS<unsigned, I...>> : Base<A>..., Base<R> {};

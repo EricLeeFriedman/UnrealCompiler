@@ -969,6 +969,18 @@ bool parse_type_in_parens(Parser* p, DeclCtx ctx) {
 }
 
 // After a type in an expression: T(args) or T{args}. `type` is the Type's node.
+// "x = T;", "return T;", "&T)" and ": m(T)" of a template's type parameter: nothing but a value can be written there.
+static bool template_type_as_value(const Parser* p, u32 first) {
+    const Tok before = p->toks.data[first - 1].kind;
+    const bool ends = at(p, Tok::Semi) || at(p, Tok::RParen) || at(p, Tok::Comma);
+    if (at(p, Tok::Semi) && (before == Tok::Equal || kw_of(p->toks.data[first - 1]) == Kw::return_)) return true;
+    const Tok further = p->toks.data[first - 2].kind;
+    if (before == Tok::Amp && ends && (further == Tok::LParen || further == Tok::Equal || further == Tok::Comma)) return true;
+    const Tok third = first > 3 ? p->toks.data[first - 3].kind : Tok::Semi;
+    return before == Tok::LParen && at(p, Tok::RParen) && further == Tok::Identifier && (third == Tok::Colon || third == Tok::Comma) &&
+           (p->toks.data[p->pos + 1].kind == Tok::LBrace || p->toks.data[p->pos + 1].kind == Tok::Comma);
+}
+
 bool parse_functional_cast_tail(Parser* p, u32 type) {
     if (at(p, Tok::LParen)) {
         u32 made = node_wrap(p, NodeKind::Construct, p->pos, type);
@@ -1597,6 +1609,7 @@ bool parse_primary(Parser* p) {
             // ("return T;" or "x = T;" with T a typedef: C makes no value of a type by naming it. Said only there: builtins are given types.)
             if (p->lang_c && p->tentative == 0 && at(p, Tok::Semi) && (before == Tok::Equal || kw_of(p->toks.data[first != 0 ? first - 1 : 0]) == Kw::return_) &&
                 (n.kind == NameKind::Type || (n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef))) fail(p, "a type name cannot be used as an expression");  // (and read on)
+            if (n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::TemplateTypeParam && p->tentative == 0 && first > 2 && template_type_as_value(p, first)) fail(p, "a type cannot be used as an expression");  // (and read on)
             if (n.kind == NameKind::Type || unseen_type || (at(p, Tok::LParen) && type_of_base(p, n)) ||
                 (n.kind == NameKind::ClassTemplate && (at(p, Tok::LParen) || at(p, Tok::LBrace)))) {
                 return parse_functional_cast_tail(p, node_type(p, first));

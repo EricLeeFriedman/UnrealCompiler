@@ -34085,7 +34085,15 @@ static int chosen_throws(ListItems* items, QualType self, const OverloadResult& 
     const QualType type_of_it = expr_decl_type(s, chosen.decl, chosen.inst);
     const Type ft = type_of_it != 0 && !is_unresolved(s, type_of_it) ? canonical_type(s, type_of_it) : Type{};
     const bool variadic = (ft.flags & kTypeVariadic) != 0;
-    if (ft.kind != TypeKind::Function || chosen.list_inner || (chosen.list_element == 0 && ft.c < items->count && !variadic)) return -1;
+    if (ft.kind != TypeKind::Function || (chosen.list_element == 0 && ft.c < items->count && !variadic)) return -1;
+    if (chosen.list_inner) {
+        // ("T{{a, b}}": the elements are those of the list in the braces.)
+        const u32 inner = items->count == 1 && items->pack[0] == 0 ? items->nodes[0] : 0;
+        const int result = items->result;
+        *items = {};
+        if (inner == 0 || p->nodes.data[inner].kind != NodeKind::InitList || !list_items(t, p->nodes.data[inner].first, 0, items)) return -1;
+        items->result = result;
+    }
     note_throws(items, default_arguments_throw(s, chosen.decl, chosen.inst, chosen.list_element != 0 ? 1 : items->count));
     while (items->at < items->count && items->result == 0) {
         const bool by_ellipsis = chosen.list_element == 0 && items->at >= ft.c;
@@ -34180,7 +34188,11 @@ static int list_throws(Typer* t, QualType type, u32 list, u32 depth) {
 // The same of "T(a, {b})" at `node`, of the class `self`, whose arguments, a list among them, start at node `first`.
 static int list_arguments_throw(Typer* t, QualType self, u32 node, u32 first) {
     ListItems items = {};
-    return list_items(t, first, 0, &items) ? chosen_throws(&items, self, constructor_for(t, self, node, false, 0)) : -1;
+    if (!list_items(t, first, 0, &items)) return -1;
+    OverloadResult chosen = constructor_for(t, self, node, false, 0);
+    // ("T({a, b})": the one argument is the constructor's std::initializer_list.)
+    chosen.list_inner = chosen.list_element != 0;
+    return chosen_throws(&items, self, chosen);
 }
 
 static int defaults_throw_from(Sema* s, u32 first, u32 inst, u32 given);
@@ -34716,6 +34728,7 @@ u32 unevaluated_member(Sema* s, u32 node, Env env, u32* inst) {
 bool unevaluated_invalid(Sema* s, u32 node, Env env) {
     Typer t = {};
     if (!unevaluated_typer(s, node, env, &t)) return false;
+    if (s->judged_operands != 0) t.judging = true;
     ++s->unevaluated;
     type_expr(&t, node, 0);
     bool invalid = t.invalid || alone_valid(&t, node, 0) == 0;

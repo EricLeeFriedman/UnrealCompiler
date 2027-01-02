@@ -13720,7 +13720,21 @@ QualType conversion_target(Sema* s, u32 fn, u32 inst) {
     bool as_decltype = why == Why::Decltype && kw_at(s, placeholder.b) == Kw::decltype_ && tok_is(s, placeholder.b + 1, Tok::LParen) &&
                        kw_at(s, placeholder.b + 2) == Kw::auto_ && tok_is(s, placeholder.b + 3, Tok::RParen);
     if (why != Why::Auto && !as_decltype) return written;
-    QualType deduced = deduced_return(s, fn, inst, as_decltype, written);
+    // (One only declared in its class is what its definition outside it returns, "A::operator auto() {...}".)
+    u32 body = fn;
+    const auto written_here = [&](u32 x) {
+        const u32 init = s->p->decls.data[x].init;
+        return init != 0 && s->p->nodes.data[init].kind == NodeKind::Body;
+    };
+    if (!written_here(fn)) {
+        const Decl& own = s->p->decls.data[fn];
+        // (A definition outside the class is in no chain of names: looked for among all, as one so written is rare.)
+        for (u32 x = fn + 1; x < s->p->decls.count && body == fn; ++x) {
+            const Decl& d = s->p->decls.data[x];
+            if (d.kind == DeclKind::Function && d.name == own.name && d.scope == own.scope && written_here(x) && decl_type(s, x, inst) == decl_type(s, fn, inst)) body = x;
+        }
+    }
+    QualType deduced = deduced_return(s, body, inst, as_decltype, written);
     return deduced != 0 && !is_unresolved(s, deduced) ? deduced : written;
 }
 

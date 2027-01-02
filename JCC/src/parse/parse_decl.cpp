@@ -4752,7 +4752,13 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     if (ds.is_typedef && p->tentative == 0) fail(p, "a typedef cannot be a bit-field");  // (and read on)
                     bump(p);
                     p->node = 0;
+                    // (A member is not declared yet where its width is: "int x : sizeof x;" names another x.)
+                    const u64 own_name = decl != 0 && p->tentative == 0 && d.name != 0 ? u64{p->decls.data[decl].scope} << 32 | d.name : 0;
+                    u32* latest = own_name != 0 ? p->names.find(own_name) : nullptr;
+                    const bool hide = latest != nullptr && *latest == decl;
+                    if (hide) *latest = p->decls.data[decl].prev_named;
                     ok = parse_constant_expression(p);
+                    if (hide) *p->names.find(own_name) = decl;
                     if (ok && decl != 0) syntax_of(p, decl)->extra = p->node;
                 }
                 if (ok) {

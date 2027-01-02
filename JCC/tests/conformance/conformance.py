@@ -975,6 +975,13 @@ OTHER_ABI = {
 
 # clang's tests that are not counted as valid programs for another reason, each with it. (Their expected errors still are looked at.)
 NOT_COUNTED = {
+    "SemaCXX/warn-unused-local-typedef-x86asm.cpp": "MS inline assembly in braces, which is not compiled (x64 MSVC has none): it checks a warning only",
+    "CodeGen/attr-function-return.c": "__attribute__((function_return)), the return thunks of Linux's kernel, which are not generated",
+    "CodeGen/builtin-function-start.cpp": "__builtin_function_start, which is for -fsanitize=cfi, which we do not compile",
+    "CodeGen/pgo-cold-function-coverage.c": "a file made of parts by split-file, which is no program as it stands",
+    "CodeGen/sanitize-ignorelist-mainfile.c": "a file made of parts by split-file, which is no program as it stands",
+    "CodeGenCXX/ubsan-bitfields.cpp": "a bool bit-field of 16 bits: clang rejects it for Windows",
+    "CodeGenCXX/ubsan-new-checks.cpp": "\"operator new\" of an unsigned long, which is no size_t on Windows: clang rejects it",
     "CodeGenCXX/reinterpret-cast.cpp": "needs an 8-byte long (REQUIRES: LP64): clang for Windows rejects a std::nullptr_t read as one of 4 bytes",
     "Layout/no-unique-address.cpp": "a Linux target's sizes: [[no_unique_address]] is ignored for Windows, where clang says its static_asserts are false too",
     "CodeGenCXX/sanitize-dtor-zero-size-field.cpp": "sizes of a Linux target with [[no_unique_address]]: clang says its static_asserts are false for Windows too",

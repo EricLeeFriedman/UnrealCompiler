@@ -425,6 +425,11 @@ struct Module {
     u32 making_variable;           // the variable emit_variable is making, or 0
     u32 instantiating;             // the explicit instantiation whose variables are being made, or 0
     u32 only_if_computed;  // a static member being made though unused: not where its value is a constant
+    // The names of the class templates' static members whose initializers are calls, and of the functions of templates
+    // whose bodies name one of these: an inline function nothing calls that names one still instantiates it.
+    HashMap<u32, u32> reaching_names;
+    Array<IrNamedMember> roots;  // those inline functions
+    IrNamedMembers* named;       // IrOptions::named
     Array<u32> anonymous_unions;   // the unnamed unions of namespaces and static ones of blocks this module has defined, each with its function's instance
     Array<u32> failed_globals;     // the variables of namespaces whose value is computed when the program
                                    //   starts and could not be: what names them is not generated
@@ -9185,6 +9190,11 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
         return false;
     }
     u64 len = arena_pos(m->out) - at;
+    if (m->named != nullptr && var_inst != 0 && s->p->scopes.data[s->p->decls.data[pattern].scope].kind == ScopeKind::Class) {
+        bool listed = false;
+        for (u32 i = 0; i < m->named->count && !listed; ++i) listed = m->named->list[i].decl == pattern && m->named->list[i].inst == var_inst;
+        if (!listed && m->named->count < kMaxNamedMembers) m->named->list[m->named->count++] = IrNamedMember{pattern, var_inst};
+    }
     if (m->only_if_computed == pattern && !has_function(reinterpret_cast<const char*>(m->out->base) + at, len)) {
         // (Constants: made with the first that names it.)
         arena_reset_to(m->out, at);
@@ -46865,6 +46875,92 @@ static void emit_static_integers(Module* m, u32 cls, u32 depth) {
     }
 }
 
+// Whether `decl` is in a template, or is one.
+static bool in_a_template(const Parser* p, u32 decl) {
+    for (u32 x = decl; x != 0; x = p->decls.data[x].parent) {
+        const Decl& d = p->decls.data[x];
+        if ((d.flags & (kDeclTemplated | kDeclSpecialization)) != 0 || d.kind == DeclKind::ClassTemplate || d.kind == DeclKind::FunctionTemplate) return true;
+    }
+    return false;
+}
+
+// The names looked for in bodies: a bit for each identifier's low bits, and the names themselves.
+struct ReachingNames {
+    u64 bits[1024];
+};
+
+static void add_reaching_name(Module* m, ReachingNames* quick, u32 name) {
+    m->reaching_names.find_or_add(name, 1);
+    quick->bits[(name >> 6) & 1023] |= u64{1} << (name & 63);
+}
+
+// Whether the body of function `fn` writes one of Module::reaching_names.
+static bool body_writes_one(Module* m, const ReachingNames* quick, u32 fn) {
+    const Parser* p = m->s->p;
+    const u32 body = p->decls.data[fn].init;
+    if (body == 0 || p->nodes.data[body].kind != NodeKind::Body) return false;
+    const u32 block = p->nodes.data[body].last;
+    if (block == 0) return false;
+    const u32 open = p->nodes.data[block].tok;
+    u32 depth = 0;
+    for (u32 tok = p->nodes.data[body].tok; tok < p->toks.count; ++tok) {
+        const PpToken& t = p->toks.data[tok];
+        if (t.kind == Tok::Identifier) {
+            if ((quick->bits[(t.ident >> 6) & 1023] >> (t.ident & 63) & 1) != 0 && m->reaching_names.find(t.ident) != nullptr) return true;
+        } else if (tok >= open && t.kind == Tok::LBrace) {
+            ++depth;
+        } else if (tok >= open && t.kind == Tok::RBrace && --depth == 0) {
+            break;
+        }
+    }
+    return false;
+}
+
+// [temp.inst] has a static member of a class template instantiated by what names it, an inline function that is never
+// called among them, and one whose initializer does something is then in the object file, as clang has it: how cereal
+// registers its polymorphic types. This notes the name of `var` if it is such a member (one whose initializer is a call).
+static void note_reaching_member(Module* m, ReachingNames* quick, u32 var) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[var];
+    if (d.init == 0 || d.name == 0 || p->nodes.data[d.init].kind != NodeKind::Call) return;
+    const u32 owner = p->scopes.data[d.scope].owner;
+    if (owner == 0 || !in_a_template(p, owner)) return;
+    if (has_specifier(s, var, Kw::constexpr_) || (d.parent == owner && !has_specifier(s, var, Kw::inline_))) return;
+    add_reaching_name(m, quick, d.name);
+}
+
+// Adds to Module::reaching_names the names of the functions of templates that name one, and of those that name these.
+static void find_reaching_names(Module* m, ReachingNames* quick, const DeclWalk& functions) {
+    Sema* s = m->s;
+    const Parser* p = s->p;
+    if (m->reaching_names.count == 0) return;
+    // (The functions of templates that may yet be found to lead to one.)
+    Array<u32> left = {};
+    left.init(m->scratch, 1024);
+    for (u32 i = 0; i < functions.count; ++i) {
+        const u32 x = walk_decl(functions, i);
+        const Decl& d = p->decls.data[x];
+        if (d.kind == DeclKind::Function && d.init != 0 && d.name != 0 && in_a_template(p, x)) left.push(x);
+    }
+    for (u32 round = 0, added = 1; round < 8 && added != 0; ++round) {
+        added = 0;
+        u32 kept = 0;
+        for (u32 i = 0; i < left.count; ++i) {
+            const u32 x = left.data[i];
+            const u32 name = p->decls.data[x].name;
+            if (m->reaching_names.find(name) != nullptr) continue;
+            if (body_writes_one(m, quick, x)) {
+                add_reaching_name(m, quick, name);
+                ++added;
+            } else {
+                left.data[kept++] = x;
+            }
+        }
+        left.truncate(kept);
+    }
+}
+
 Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOptions options) {
     const Parser* p = s->p;
     u64 start = arena_pos(out);
@@ -46924,6 +47020,9 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     m->thunks.init(scratch, 16);
     m->failed_globals.init(scratch, 16);
     m->anonymous_unions.init(scratch, 4);
+    m->reaching_names.init(scratch, 16);
+    m->roots.init(scratch, 8);
+    m->named = options.named;
     m->making_globals.init(scratch, 8);
     m->global_init_names.init(scratch, 16);
     m->global_init_apart.init(scratch, 16);
@@ -46952,7 +47051,10 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
     put(out, str_lit("target triple = \"x86_64-pc-windows-msvc\"\n\n"));
     // The variables first: each one whose value is computed when the program starts is then
     // known, made or not, before a function names it.
-    const DeclWalk variables = walk_decls(p, looked_over(m), p->look_variables, scratch);
+    const bool only_roots = options.roots != nullptr;
+    const DeclWalk variables = only_roots ? DeclWalk{} : walk_decls(p, looked_over(m), p->look_variables, scratch);
+    ReachingNames* quick = push_array_zero<ReachingNames>(scratch, 1);
+    const bool reaching = !only_roots && m->look_over == nullptr && !m->pch_object;
     LookMark mark = look_mark(m, stats);
     u32 integers_of = 0;  // the outermost class whose static members that are integers were made last
     for (u32 i = 0; i < variables.count; ++i) {
@@ -46967,6 +47069,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             continue;
         }
         if (d.kind != DeclKind::Var || (where != ScopeKind::Namespace && where != ScopeKind::Class)) continue;
+        if (where == ScopeKind::Class && reaching) note_reaching_member(m, quick, decl);
         // (A partial specialization of a member template, "template <class A> int C<int>::w<A*> = 1;", is made where it is used.)
         if (where == ScopeKind::Class && (d.flags & kDeclSpecialization) && has_template_parameters(p, decl)) continue;
         // An explicit specialization of a variable template is a variable like any other, used here
@@ -47028,7 +47131,8 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
         if (!integer_given_in_class(s, decl)) emit_static_member(m, decl);
     }
     if (m->look_over != nullptr && variables.count != 0) look_note(m, stats, walk_decl(variables, variables.count - 1), &mark, &m->look_over->look_variables);
-    const DeclWalk functions = walk_decls(p, looked_over(m), p->look_functions, scratch);
+    const DeclWalk functions = only_roots ? DeclWalk{} : walk_decls(p, looked_over(m), p->look_functions, scratch);
+    find_reaching_names(m, quick, functions);
     for (u32 i = 0; i < functions.count; ++i) {
         if (m->look_over != nullptr && i != 0) look_note(m, stats, walk_decl(functions, i - 1), &mark, &m->look_over->look_functions);
         u32 decl = walk_decl(functions, i);
@@ -47044,6 +47148,11 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             u32 owner = p->scopes.data[d.scope].owner;
             if (owner == 0 || (d.flags & kDeclFriend)) continue;
             if ((p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, owner) || member_of_explicit_specialization(s, decl)) {
+                // (A member an explicit specialization defines in its class is made where it is called, and is a root where not.)
+                if (d.kind == DeclKind::Function && d.parent == owner && !(d.flags & kDeclTemplated) && m->reaching_names.count != 0 &&
+                    member_of_explicit_specialization(s, decl) && body_writes_one(m, quick, decl)) {
+                    m->roots.push(IrNamedMember{decl, specialized_member_inst(s, decl)});
+                }
                 if (d.kind != DeclKind::Function || d.parent == owner || (d.flags & kDeclTemplated)) continue;
                 member_inst = specialized_member_inst(s, decl);
                 if (member_inst == 0) continue;
@@ -47107,20 +47216,51 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             emit_one(m, decl, 0, stats);
             continue;
         }
-        if (linkage[0] != 'd' && linkage[0] != 'w') continue;
+        if (linkage[0] != 'd' && linkage[0] != 'w') {
+            if (m->reaching_names.count != 0 && body_writes_one(m, quick, decl)) m->roots.push(IrNamedMember{decl, spec_inst});
+            continue;
+        }
         // (The precompiled prefix's object: only its exported functions, and what they need.)
         if (m->pch_object && std::strstr(linkage, "dllexport") == nullptr) continue;
         emit_one(m, decl, spec_inst, stats);
     }
     if (m->look_over != nullptr && functions.count != 0) look_note(m, stats, walk_decl(functions, functions.count - 1), &mark, &m->look_over->look_functions);
-    emit_exported_specials(m, stats);
+    for (u32 i = 0; i < options.root_count; ++i) {
+        m->is_wanted.find_or_add((u64{options.roots[i].inst} << 32) | options.roots[i].decl, 1);
+        m->wanted.push(Entity{options.roots[i].decl, options.roots[i].inst});
+    }
+    if (!only_roots) emit_exported_specials(m, stats);
     if (m->look_over != nullptr) {
         // (Going over the prefix for its image: the module itself is not wanted.)
         temp_end(temp);
         arena_reset_to(out, start);
         return Str{};
     }
-    emit_explicit_instantiations(m, stats);
+    if (!only_roots) emit_explicit_instantiations(m, stats);
+    // The static members of instances that only inline functions nothing calls name: found by generating those
+    // functions and what they want into a module that is thrown away, and made in this one.
+    if (m->roots.count != 0) {
+        IrNamedMembers* named = push_array_zero<IrNamedMembers>(scratch, 1);
+        IrOptions going = options;
+        going.roots = m->roots.data;
+        going.root_count = m->roots.count;
+        going.named = named;
+        const u64 out_at = arena_pos(out);
+        const Temp inner = temp_begin(scratch);
+        IrStats ignored = {};
+        ir_emit_module(s, out, scratch, &ignored, going);
+        temp_end(inner);
+        arena_reset_to(out, out_at);
+        for (u32 i = 0; i < named->count; ++i) {
+            const u32 member = named->list[i].decl;
+            const u32 inst = named->list[i].inst;
+            const QualType type = decl_type(s, member, inst);
+            if (type == 0 || is_unresolved(s, type)) continue;
+            m->only_if_computed = member;
+            made_at_start(m, member, inst, type);
+            m->only_if_computed = 0;
+        }
+    }
     // The members of the class templates' instances an exported class derives from: exported with
     // it, each one, whether used here or not.
     sema_exported_base(s, 1);

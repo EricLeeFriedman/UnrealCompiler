@@ -404,7 +404,7 @@ void paste_pass(Pp* pp, u32 mark, const PpToken& name) {
                 // makes a comment.)
                 const PpToken& left = tokens[w - 1];
                 if (left.kind != Tok::Comma && !(left.kind == Tok::Slash && (tokens[r].kind == Tok::Slash || tokens[r].kind == Tok::Star)) && !((pp->options.warnings | pp->warnings_off) & kPpNoPasteError) && !pp_in_system_header(pp, left.loc))
-                    pp_error(pp, written_near(name, left.loc), "pasting these two tokens does not make a token");
+                    pp_error(pp, pp->call_loc != 0 ? pp->call_loc : written_near(name, left.loc), "pasting these two tokens does not make a token");
                 tokens[w++] = tokens[r];
             }
             continue;

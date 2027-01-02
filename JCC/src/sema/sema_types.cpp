@@ -764,7 +764,8 @@ u64 sema_more_warning_bit(DiagCode code) {
         case DiagCode::SpecializationStorage: return kMoreSpecializationStorage;
         case DiagCode::ConstantNotExact: return kMoreConstantToFloat;
         case DiagCode::VolatileChanged: case DiagCode::VolatileValue: case DiagCode::VolatileParameter: case DiagCode::VolatileResult: return kMoreDeprecatedVolatile;
-        case DiagCode::NothingDeclared: case DiagCode::DeclaresNothing: case DiagCode::TypedefNoName: return kMoreMissingDeclarations;
+        case DiagCode::NothingDeclared: case DiagCode::DeclaresNothing: case DiagCode::TypedefNoName: case DiagCode::TypeStorageIgnored: return kMoreMissingDeclarations;
+        case DiagCode::SwitchNoMatch: return kMoreSwitch;
         case DiagCode::PureVirtualCall: return kMorePureCall;
         case DiagCode::UnqualifiedStdCast: return kMoreUnqualifiedStdCast;
         case DiagCode::SwitchMissesValue: case DiagCode::SwitchValueNotListed: return kMoreSwitch;
@@ -822,6 +823,8 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::MisleadingIndentation: return kThirdMisleadingIndentation;
         case DiagCode::UnusedLambdaCapture: return kThirdUnusedLambdaCapture;
         case DiagCode::IgnoredQualifiers: return kThirdIgnoredQualifiers;
+        case DiagCode::VirtualTwice: return kThirdDuplicateSpecifier;
+        case DiagCode::MutableReference: return kThirdMutableReference;
         case DiagCode::UnusedLocalTypedef: return kThirdUnusedLocalTypedef;
         case DiagCode::UnusedPrivateField: return kThirdUnusedPrivateField;
         case DiagCode::UnusedConstVariable: return kThirdUnusedConstVariable;
@@ -1600,6 +1603,10 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::UnusedVariable: return "a local variable is never used";
         case DiagCode::UnusedLambdaCapture: return "a lambda capture is not used";
         case DiagCode::IgnoredQualifiers: return "a qualifier on a return type has no effect";
+        case DiagCode::TypeStorageIgnored: return "this has no effect on a type alone";
+        case DiagCode::VirtualTwice: return "'virtual' is written twice";
+        case DiagCode::SwitchNoMatch: return "no case matches the value of this switch";
+        case DiagCode::MutableReference: return "'mutable' on a reference is Microsoft's extension";
         case DiagCode::UnusedLocalTypedef: return "a local typedef is never used";
         case DiagCode::UnusedPrivateField: return "a private field is never used";
 case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qualifier";

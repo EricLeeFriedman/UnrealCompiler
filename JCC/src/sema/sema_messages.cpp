@@ -227,6 +227,10 @@ const char* text_with_name(DiagCode code) {
         case DiagCode::UnusedVariable: return "the variable '%' is never used";
         case DiagCode::UnusedLambdaCapture: return "lambda capture '%' is not used";
         case DiagCode::IgnoredQualifiers: return "'%' on the type a function returns has no effect";
+        case DiagCode::TypeStorageIgnored: return "'%' has no effect where only a type is declared";
+        case DiagCode::VirtualTwice: return "'virtual' is written twice";
+        case DiagCode::SwitchNoMatch: return "no case matches the value of this switch";
+        case DiagCode::MutableReference: return "'mutable' on a reference is Microsoft's extension";
         case DiagCode::UnusedLocalTypedef: return "unused typedef '%'";
         case DiagCode::UnusedPrivateField: return "private field '%' is not used";
         case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qualifier";
@@ -1100,6 +1104,9 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::UnusedVariable: return str_lit("unused-variable");
         case DiagCode::UnusedLambdaCapture: return str_lit("unused-lambda-capture");
         case DiagCode::IgnoredQualifiers: return str_lit("ignored-qualifiers");
+        case DiagCode::VirtualTwice: return str_lit("duplicate-decl-specifier");
+        case DiagCode::MutableReference: return str_lit("microsoft-mutable-reference");
+        case DiagCode::SwitchNoMatch: return str_lit("switch");
         case DiagCode::UnusedLocalTypedef: return str_lit("unused-local-typedef");
         case DiagCode::UnusedPrivateField: return str_lit("unused-private-field");
         case DiagCode::UnusedConstVariable: return str_lit("unused-const-variable");
@@ -1276,7 +1283,7 @@ Str sema_warning_name(DiagCode code) {
         case DiagCode::ReservedLiteralSuffix: return str_lit("user-defined-literals");
         case DiagCode::SpecializationStorage: return str_lit("explicit-specialization-storage-class");
         case DiagCode::VolatileChanged: case DiagCode::VolatileValue: case DiagCode::VolatileParameter: case DiagCode::VolatileResult: return str_lit("deprecated-volatile");
-        case DiagCode::NothingDeclared: case DiagCode::DeclaresNothing: case DiagCode::TypedefNoName: return str_lit("missing-declarations");
+        case DiagCode::NothingDeclared: case DiagCode::DeclaresNothing: case DiagCode::TypedefNoName: case DiagCode::TypeStorageIgnored: return str_lit("missing-declarations");
         case DiagCode::PureVirtualCall: return str_lit("call-to-pure-virtual-from-ctor-dtor");
         case DiagCode::NullDereference: return str_lit("null-dereference");
         case DiagCode::Unsequenced: return str_lit("unsequenced");

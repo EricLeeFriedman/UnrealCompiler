@@ -50685,6 +50685,7 @@ static void check_c_return(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Function || !(d.reserved & kDeclCLinkage) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclDependent)) || d.prev_named != 0 || d.tok >= p->toks.count) return;
+    if (has_specifier(s, decl, Kw::static_)) return;  // (a "static" one is not C's to call)
     const QualType type = decl_type(s, decl, 0);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type f = canonical_type(s, type);
@@ -50720,6 +50721,14 @@ static void check_dll_redeclaration(Sema* s, u32 decl) {
     } else if (!imported && !exported && (imports || exports) && !(imports && d.init != 0)) {
         sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::DllAttributeAdded);
     }
+}
+
+// -Wmicrosoft-mutable-reference: "mutable int &r;".
+static void check_mutable_reference(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Field || d.tok < 1 || d.tok >= p->toks.count || !tok_is(s, d.tok - 1, Tok::Amp) || !has_specifier(s, decl, Kw::mutable_)) return;
+    sema_report(s, d.tok, DiagSeverity::Warning, DiagCode::MutableReference);
 }
 
 // -Wclass-conversion: "operator T()" of a T that the class is, or derives from.
@@ -55717,6 +55726,9 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     if ((s->options.warnings.words[2] & kThirdClassConversion) && !p->lang_c) {
         for (u32 decl : checked.decls) check_class_conversion(s, decl);
     }
+    if ((s->options.warnings.words[2] & kThirdMutableReference) && !p->lang_c) {
+        for (u32 decl : checked.decls) check_mutable_reference(s, decl);
+    }
     for (u32 decl : checked.decls) check_constexpr_signature(s, decl);
     for (u32 decl : checked.decls) check_qualified_parameter(s, decl);
     for (u32 decl : checked.decls) check_constexpr_import(s, decl);
@@ -55919,6 +55931,13 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
             const bool in_namespace = (p->extra_qualified_in_namespace >> k) & 1;
             if (!(s->options.warnings.words[1] & (in_namespace ? kMoreNamespaceQualification : kMoreExtraQualification))) continue;
             if (!friends && !error_near(s, name)) sema_report(s, name, DiagSeverity::Warning, in_namespace ? DiagCode::ExtraNamespaceQualification : DiagCode::ExtraQualification);
+        }
+    }
+    for (u32 k = 0; k < p->storage_on_type_count; ++k) {
+        const u32 tok = p->storage_on_type[k];
+        const bool twice = kw_at(s, tok) == Kw::virtual_;
+        if ((twice ? (s->options.warnings.words[2] & kThirdDuplicateSpecifier) : (s->options.warnings.words[1] & kMoreMissingDeclarations)) && !error_near(s, tok)) {
+            sema_report(s, tok, DiagSeverity::Warning, twice ? DiagCode::VirtualTwice : DiagCode::TypeStorageIgnored);
         }
     }
     if (s->options.warnings.words[1] & kMoreMissingDeclarations) {

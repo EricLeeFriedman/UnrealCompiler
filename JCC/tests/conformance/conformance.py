@@ -229,6 +229,7 @@ C_STD = {"89": None, "90": None, "99": "199901L", "9x": "199901L", "11": "201112
 
 # Warnings that are on in clang without a flag, or that its driver turns on: jcc-frontend starts with all of them off.
 CLANG_DEFAULT_WARNINGS = [
+    "-Wduplicate-decl-specifier", "-Wmicrosoft-mutable-reference", "-Winvalid-noreturn", "-Wswitch", "-Wnonnull",
     "-Wignored-pragmas", "-Wliteral-range", "-Wfree-nonheap-object", "-Wparentheses", "-Wno-logical-op-parentheses", "-Wno-bitwise-op-parentheses", "-Wvla-cxx-extension", "-Wincompatible-library-redeclaration", "-Wstring-plus-char", "-Warray-compare", "-Wparentheses-equality", "-Woverloaded-shift-op-parentheses", "-Wreorder", "-Wpointer-bool-conversion",
     "-Wundefined-bool-conversion", "-Wconstant-conversion", "-Wliteral-conversion", "-Wconstant-logical-operand",
     "-Wexceptions", "-Wint-to-pointer-cast", "-Wpointer-to-int-cast", "-Wunknown-attributes",

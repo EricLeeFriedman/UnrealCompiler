@@ -3555,7 +3555,9 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     bump(p);
                     continue;
                 case Kw::constexpr_: ds->is_constexpr = true; bump(p); continue;
-                case Kw::virtual_: ds->is_virtual = true; bump(p); continue;
+                case Kw::virtual_:
+                    if (ds->is_virtual && p->tentative == 0 && p->storage_on_type_count < 32) p->storage_on_type[p->storage_on_type_count++] = p->pos;  // ("virtual virtual")
+                    ds->is_virtual = true; bump(p); continue;
                 case Kw::consteval_:
                     ds->is_consteval = true;
                     bump(p);
@@ -4334,8 +4336,12 @@ static bool knr_declarations(Parser* p, u32 fn, u32 open) {
 }
 
 // "typedef struct A {};" and "int;". (Where "class", "enum" and their like are written, something may be declared all the same.)
-static void note_declaring_nothing(Parser* p, const DeclSpec& ds) {
-    if (!ds.is_typedef) {
+static void note_declaring_nothing(Parser* p, const DeclSpec& ds, bool in_class) {
+    // ("static union {};": an anonymous union with nothing in it. In a class it is told elsewhere.)
+    const bool empty_union = !in_class && !ds.is_typedef && ds.end_tok >= ds.first_tok + 3 && p->toks.data[ds.end_tok - 1].kind == Tok::RBrace && p->toks.data[ds.end_tok - 2].kind == Tok::LBrace &&
+                             kw_of(p->toks.data[ds.end_tok - 3]) == Kw::union_ &&
+                             !(ds.first_tok != 0 && is_ident(p->toks.data[ds.first_tok - 1]) && str_eq(pp_spelling(p->pp, &p->arena, p->toks.data[ds.first_tok - 1]), str_lit("export")));
+    if (!ds.is_typedef && !empty_union) {
         if (ds.is_friend || ds.tag_decl != 0 || !ds.has_type || (ds.first_tok != 0 && kw_of(p->toks.data[ds.first_tok - 1]) == Kw::template_)) return;
         for (u32 tok = ds.first_tok; tok < ds.end_tok; ++tok) {
             const Kw word = kw_of(p->toks.data[tok]);
@@ -4346,6 +4352,28 @@ static void note_declaring_nothing(Parser* p, const DeclSpec& ds) {
         if (p->declares_nothing[i] == ds.first_tok) return;
     }
     if (p->declares_nothing_count < 64) p->declares_nothing[p->declares_nothing_count++] = ds.first_tok;
+}
+
+// "static struct S {};", "const enum E { a };": the word is of an object, and there is none. Only of a type that is named.
+static void note_storage_on_type(Parser* p, const DeclSpec& ds) {
+    if (ds.is_friend || ds.is_typedef) return;
+    u32 said = 0;
+    bool found = false;
+    // (Only the words before "struct": what follows holds the name, its arguments and the members.)
+    for (u32 tok = ds.first_tok; tok + 1 < ds.end_tok; ++tok) {
+        const Kw kw = kw_of(p->toks.data[tok]);
+        if (kw == Kw::template_) return;  // ("extern template struct A<int>;")
+        if (kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_ || kw == Kw::enum_) {
+            u32 name = tok + 1;
+            if (kw == Kw::enum_ && (kw_of(p->toks.data[name]) == Kw::class_ || kw_of(p->toks.data[name]) == Kw::struct_)) ++name;
+            if (found && p->toks.data[name].kind == Tok::Identifier && p->storage_on_type_count < 32) p->storage_on_type[p->storage_on_type_count++] = said;
+            return;
+        }
+        // ("extern \"C\" struct S {};" is the linkage's.)
+        const bool storage = kw == Kw::static_ || kw == Kw::register_ || kw == Kw::thread_local_ || kw == Kw::const_ ||
+                             (kw == Kw::extern_ && p->toks.data[tok + 1].kind != Tok::StringLiteral);
+        if (storage && !found) found = true, said = tok;
+    }
 }
 
 // "INFO;" or "struct tagINFO;" in a structure of C, INFO being a structure defined before (Microsoft's; "MONITORINFO;" of <winuser.h>'s
@@ -4378,7 +4406,8 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
         // Only a type: "struct S { ... };", "friend class X;".
         give(p, &ds.orphans);
         if (!ds.has_type && p->pos == ds.first_tok) return fail(p, "expected a declaration");
-        if (p->tentative == 0 && !p->lang_c) note_declaring_nothing(p, ds);
+        if (p->tentative == 0 && !p->lang_c) note_declaring_nothing(p, ds, ctx == DeclCtx::Class);
+        if (p->tentative == 0 && !p->lang_c && p->head_count == 0) note_storage_on_type(p, ds);
         // ("friend auto;" names no class.)
         if (p->tentative == 0 && !p->lang_c && ds.is_friend && ds.is_auto) fail(p, "'auto' is not allowed in a friend declaration");  // (and read on)
         // (C23's "constexpr" is for an object: not for a tag alone, or nothing.)

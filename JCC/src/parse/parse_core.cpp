@@ -137,10 +137,15 @@ u32 pragma_number(Parser* p, const PpToken& t) {
     return value;
 }
 
+// One of -Wignored-pragmas at `loc`, unless "#pragma clang diagnostic" has it off there.
+void warn_of_pragma(Parser* p, u32 loc, const char* message) {
+    if ((p->diag_off.words[2] & kThirdIgnoredPragmas) == 0) pp_warn(p->pp, loc, 1, kPpWarnIgnoredPragma, message, Str{}, "", 0);
+}
+
 // -Wignored-pragmas for "#pragma pack": what is wrong with its form, and a "pop" of nothing. `depth` is the pushes held.
 void warn_of_pack(Parser* p, const PpToken* t, u32 count, u32 depth) {
     const u32* words = p->keywords->words;
-    const auto say = [&](u32 at, const char* message) { pp_warn(p->pp, t[at < count ? at : count - 1].loc, 1, kPpWarnIgnoredPragma, message, Str{}, "", 0); };
+    const auto say = [&](u32 at, const char* message) { warn_of_pragma(p, t[at < count ? at : count - 1].loc, message); };
     if (count < 2 || t[1].kind != Tok::LParen) return say(count < 2 ? 0 : 1, "missing '(' after '#pragma pack' - ignoring");
     u32 i = 2;
     if (i < count && t[i].kind == Tok::Number) {
@@ -232,7 +237,7 @@ void pragma_vtordisp(Parser* p, const PpToken* t, u32 count) {
         if (i + 1 < count && t[i].kind == Tok::Comma) ++i;
     } else if (t[i].kind == Tok::Identifier && t[i].ident == words[kWord_pop]) {
         if (p->vtordisp_depth > 0) p->vtordisp_value = p->vtordisp_stack[--p->vtordisp_depth];
-        else pp_warn(p->pp, t[0].loc, 1, kPpWarnIgnoredPragma, "#pragma vtordisp(pop, ...) failed: stack empty", Str{}, "", 0);
+        else warn_of_pragma(p, t[0].loc, "#pragma vtordisp(pop, ...) failed: stack empty");
         ++i;
     }
     if (t[i].kind == Tok::Number) {

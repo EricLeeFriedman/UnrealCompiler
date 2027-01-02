@@ -12,3 +12,8 @@
 #pragma warning(pop)
 #pragma pack(push,"x")  // error
 struct S { int a; };
+#pragma clang diagnostic push
+#pragma clang diagnostic ignored "-Wignored-pragmas"
+#pragma pack(pop)
+#pragma clang diagnostic pop
+#pragma pack(pop)  // error

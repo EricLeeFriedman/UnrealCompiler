@@ -719,6 +719,7 @@ struct Parser {
     u32 c_linkage;      // > 0: inside extern "C" (in C, everywhere)
     bool lang_c;        // the translation unit is C (PpOptions::lang_c)
     bool c23;           // C, and __STDC_VERSION__ is C23's or later: its keywords are on
+    bool before_cxx11;  // C++98: ">>" among template arguments shifts, and closes no two lists, [temp.names]/3 of C++03
     bool before_cxx20;  // C++17 or earlier: no operator is rewritten to another, [over.match.oper]/3
     bool templates_at_end;  // the bodies of templates are read at the end of the file, and find what is declared after them: clang-cl before C++20
     bool cxx23;         // C++23 or later: what a range-based for's range is made from lives as long as the loop, [class.temporary]/7

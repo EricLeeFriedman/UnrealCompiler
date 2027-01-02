@@ -2419,7 +2419,7 @@ bool parse_binary(Parser* p, int min_precedence) {
     for (;;) {
         Tok op = tk(p);
         int precedence = binary_precedence(op);
-        if (precedence == 0 || precedence < min_precedence || (p->no_greater != 0 && (op == Tok::Greater || op == Tok::GreaterGreater)) ||
+        if (precedence == 0 || precedence < min_precedence || (p->no_greater != 0 && (op == Tok::Greater || (op == Tok::GreaterGreater && !p->before_cxx11))) ||
             peek(p).kind == Tok::Ellipsis) {  // the last: a fold expression's operator
             p->node = left;
             return true;

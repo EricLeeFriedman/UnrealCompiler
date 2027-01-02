@@ -5146,7 +5146,9 @@ bool starts_declaration(Parser* p) {
             result = ds.is_auto || (peek(p).kind != Tok::LSquare && brackets_before_name(p));
         } else if (k == Tok::LParen || k == Tok::ColonColon) {
             Declarator d = {};
-            if (parse_declarator(p, &d, kDeclaratorNamed | kDeclaratorMaybeInit) && d.has_name) {
+            // ("T(value<0>());" makes a T: no block declares a specialization.)
+            if (parse_declarator(p, &d, kDeclaratorNamed | kDeclaratorMaybeInit) && d.has_name &&
+                !(d.is_function && p->toks.data[d.name_tok].kind == Tok::Identifier && p->toks.data[d.name_tok + 1].kind == Tok::Less)) {
                 // "T(a)(1);" declares a, with (1) its initializer.
                 Tok after = tk(p);
                 result = (after == Tok::Semi && (!cast_or_auto || d.is_function)) || after == Tok::Equal || after == Tok::Comma ||

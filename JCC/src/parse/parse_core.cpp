@@ -581,6 +581,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->lang_c = pp->options.lang_c;
     p->c23 = pp_is_c23(pp->options);
     p->before_cxx20 = pp_before_cxx20(pp->options);
+    p->before_cxx11 = pp_before_cxx11(pp->options);
     p->templates_at_end =
         !p->lang_c && (pp->options.templates == kTemplatesAtEnd || (pp->options.templates == kTemplatesAsOfLanguage && p->before_cxx20));
     p->cxx23 = pp_is_cxx23(pp->options);

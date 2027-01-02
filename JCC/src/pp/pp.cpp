@@ -2506,6 +2506,11 @@ static u64 predefined_number(const PpOptions& options, Str key) {
 
 bool pp_is_c23(const PpOptions& options) { return options.lang_c && predefined_number(options, str_lit("#define __STDC_VERSION__ ")) >= 202311; }
 
+bool pp_before_cxx11(const PpOptions& options) {
+    const u64 language = options.lang_c ? 0 : predefined_number(options, str_lit("#define __cplusplus "));
+    return language != 0 && language < 201103;
+}
+
 bool pp_before_cxx17(const PpOptions& options) {
     const u64 language = options.lang_c ? 0 : predefined_number(options, str_lit("#define _MSVC_LANG "));
     return language != 0 && language < 201703;

@@ -43,3 +43,13 @@ template <> int Called::operator< <char>(char) { return 1; }
 template <> int Called::operator+<int>(int) { return 1; }
 template <> int Called::operator+<char>(char) { return 1; }
 template <> int Called::operator()<int>() { return 3; }  // error
+
+// Arguments that are long and differ at their end, or hold "<" and ">" in parentheses.
+template<class... T> struct List {};
+template<class T> void r();
+template<> void r<List<List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<char>>>() {}
+template<> void r<List<List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<int>, List<long>>>() {}
+template<int N> void n();
+template<> void n<(1 < 2)>() {}
+template<> void n<(1 > 2)>() {}
+template<> void n<(1 > 2)>() {} // error

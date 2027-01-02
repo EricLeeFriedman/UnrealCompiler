@@ -23782,10 +23782,9 @@ static void check_specialization_redefinitions(Sema* s, Slice<u32> checked) {
             else if (!tok_is(s, end, Tok::LParen) && !tok_is(s, end, Tok::LSquare)) ++end;
             if ((tok_is(s, end, Tok::LParen) && tok_is(s, end + 1, Tok::RParen) && end == d.tok + 1) || (tok_is(s, end, Tok::LSquare) && tok_is(s, end + 1, Tok::RSquare))) end += 2;
         }
-        for (u32 angles = 0, steps = 0; steps < 64 && (angles != 0 || tok_is(s, end, Tok::Less)); ++end, ++steps) {
-            if (tok_is(s, end, Tok::Less)) ++angles;
-            else if (tok_is(s, end, Tok::Greater)) --angles;
-            else if (tok_is(s, end, Tok::GreaterGreater)) angles = angles > 2 ? angles - 2 : 0;
+        if (tok_is(s, end, Tok::Less)) {
+            end = skip_template_args(s, end);
+            if (end == 0) continue;  // (where they end is not known)
         }
         const u32 first = qualified_name_start(s, d);
         u64 key = hash_u64((u64{d.scope} << 32) | d.name);

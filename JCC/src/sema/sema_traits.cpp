@@ -9807,7 +9807,16 @@ bool implicit_default_deleted(Sema* s, QualType type) {
     u32 env = 0;
     Why why = Why::None;
     if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return false;
-    if (s->p->decls.data[def].flags & kDeclUnion) return implicit_default_by_members(s, c.a, c.d, &why) == Answer::No;
+    if (s->p->decls.data[def].flags & kDeclUnion) {
+        // (A union with a reference member is an error where it is written: no second one where an object is made of it.)
+        for (u32 m = s->p->decls.data[def].first_child; m != 0; m = s->p->decls.data[m].next) {
+            if (s->p->decls.data[m].kind != DeclKind::Field) continue;
+            const QualType mt = decl_type(s, m, env);
+            const TypeKind kind = mt != 0 && !is_unresolved(s, mt) ? canonical_type(s, mt).kind : TypeKind::Builtin;
+            if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) return false;
+        }
+        return implicit_default_by_members(s, c.a, c.d, &why) == Answer::No;
+    }
     for (u32 m = s->p->decls.data[def].first_child; m != 0; m = s->p->decls.data[m].next) {
         const Decl& member = s->p->decls.data[m];
         if (member.kind != DeclKind::Field || member.init != 0 || member.name == 0) continue;

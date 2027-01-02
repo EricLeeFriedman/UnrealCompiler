@@ -1297,6 +1297,17 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
             elaborated = true;
             // A function or variable of that name does not stand in the way.
             declares = found == 0 && !qualified && (n.kind == NameKind::Unknown || n.kind == NameKind::Dependent || n.kind == NameKind::Value || n.kind == NameKind::FuncTemplate);
+            // ("class B *b;" where only a friend declares a template B: the name is the template's, which no class can take.)
+            if (declares && !has_args && p->head_count == 0 && p->tentative == 0 && !p->lang_c) {
+                for (u32 at_scope = p->scope; at_scope != 0; at_scope = p->scopes.data[at_scope].parent) {
+                    if (p->scopes.data[at_scope].kind != ScopeKind::Namespace) continue;
+                    const u32* latest = p->names.find((u64{at_scope} << 32) | n.name);
+                    for (u32 one = latest != nullptr ? *latest : 0, steps = 0; one != 0 && steps < 32; one = p->decls.data[one].prev_named, ++steps) {
+                        if (p->decls.data[one].kind == DeclKind::ClassTemplate && (p->decls.data[one].flags & kDeclFriend)) fail(p, "this name is a class template's");  // (and read on)
+                    }
+                    break;
+                }
+            }
             // "struct X* p" as a parameter or inside a class declares X in the namespace or
             // block around it.
             while (scope > 1 && p->scopes.data[scope].kind != ScopeKind::Namespace && p->scopes.data[scope].kind != ScopeKind::Block) {

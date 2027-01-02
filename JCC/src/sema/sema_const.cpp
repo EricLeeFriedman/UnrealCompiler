@@ -289,9 +289,10 @@ static void enter_default_member(Eval* e, u32 inst, u32 field, u32 site) {
 }
 
 // The same where a constructor takes it, at `site` (0 where that is not known): the place is that constructor's own, whatever the object
-// is made for.
-static void enter_constructor_member(Eval* e, u32 inst, u32 field, u32 site) {
+// is made for. `frame`, if not null, is the call it is evaluated in: one that tells which object is being made.
+static void enter_constructor_member(Eval* e, u32 inst, u32 field, u32 site, Frame* frame) {
     enter_default_member(e, inst, field, site);
+    e->frame = frame;
     if (site != 0 && !e->made_of_list) e->call_site = site;
     e->made_of_list = false;
 }
@@ -9312,6 +9313,15 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
     Why why = Why::None;
     const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
     if (layout == nullptr || layout->vbase_count != 0) return fail(e, Why::Call);
+    // (Its members' default initializers see nothing of the constructor's call but the object: a virtual function called there is its class's.)
+    Frame making = {};
+    Frame* own_frame = nullptr;
+    if ((layout->flags & kLayoutPolymorphic) && e->cells != nullptr) {
+        frame_enter(&making, e->frame);
+        making.making = e->this_value;
+        making.living = e->cells->living_count;
+        own_frame = &making;
+    }
     u32 base_slot = 0;
     u32 used_bases = 0;
     for (u32 i = 0; i < layout->base_count && !bases_made; ++i) {
@@ -9408,7 +9418,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
         }
         if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
             Eval in_class = *e;
-            if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site);
+            if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site, own_frame);
             Value bound = {};
             u32 at = 0;
             QualType slot_type = 0;
@@ -9429,7 +9439,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
             // ("m()" and "m{}" value-initialize it: by its constructor, or as an aggregate.)
             u32 value_node = listed && in.first != 0 && in.first == in.last ? in.first : init;
             Eval in_class = *e;
-            if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site);
+            if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site, own_frame);
             in_class.bare = bare && init == 0;
             Value v = {};
             // (Arguments that are not one object of its type initialize it as an aggregate, or
@@ -9480,7 +9490,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 // default constructor, or zeros), the same for each, "Bytes InlineData[64];" of
                 // a TInlineAllocator.
                 Eval in_class = *e;
-                enter_constructor_member(&in_class, leaf_insts[i], field, site);
+                enter_constructor_member(&in_class, leaf_insts[i], field, site, own_frame);
                 if (!ends_trivially(s, element)) {
                     // (Each by itself, for what it does.)
                     const u32 one_slots = slot_count(s, element, 0);
@@ -9527,7 +9537,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 u32 at = 0;
                 QualType slot_type = 0;
                 Eval in_class = *e;
-                if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site);
+                if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site, own_frame);
                 u32 item = in.first;
                 if (!field_slot(s, record, field, &at, &slot_type, 0) || !fill_slots_of(&in_class, type, e->this_value.object, static_cast<u32>(e->this_value.bits) + at, init, &item, depth + 1) || item != 0) {
                     return part_failed(e, in_class);
@@ -9541,7 +9551,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
                 u32 at = 0;
                 QualType slot_type = 0;
                 Eval in_class = *e;
-                if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site);
+                if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site, own_frame);
                 if (!field_slot(s, record, field, &at, &slot_type, 0) || !fill_array(&in_class, type, in, e->this_value.object, static_cast<u32>(e->this_value.bits) + at, depth + 1)) {
                     return part_failed(e, in_class);
                 }
@@ -9566,7 +9576,7 @@ static bool init_fields_inner(Eval* e, QualType record, u32 body, u32 depth, boo
         if (value_node != 0) {
             // (A default member initializer is read in the class, not in the constructor.)
             Eval in_class = *e;
-            if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site);
+            if (mi == 0) enter_constructor_member(&in_class, leaf_insts[i], field, site, own_frame);
             given_to(&in_class, value_node, type);
             if (!eval(&in_class, value_node, &v, depth + 1)) return part_failed(e, in_class);
             call_done(e, in_class);
@@ -13020,6 +13030,22 @@ static bool is_virtual_function(Sema* s, u32 fn, u32 inst) {
     return owner != 0 && s->p->decls.data[owner].kind == DeclKind::Class && (function_facts(s, declared, inst, &unknown) & kFactVirtual) != 0;
 }
 
+// The direct base of class `cls` that holds the slot `offset` of its object, and where that base begins (`at`). 0 if it is a member's.
+static QualType direct_base_at(Sema* s, QualType cls, u64 offset, u64* at) {
+    const Type c = canonical_type(s, cls);
+    Why why = Why::None;
+    const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
+    u64 from = 0;
+    for (u32 i = 0; layout != nullptr && i < layout->base_count; ++i) {
+        const QualType base = place_type(s, s->bases.data[layout->first_base + i]);
+        const u32 length = slot_count(s, base, 0);
+        *at = from;
+        if (offset < from + length) return base;
+        from += length;
+    }
+    return 0;
+}
+
 // Makes `*object` the whole object it is in, which it is a base's part of or which it is itself: of the class it has so far where a
 // constructor or a destructor of it is running. False where that is not known.
 static bool most_derived(Eval* e, Value* object) {
@@ -13028,10 +13054,23 @@ static bool most_derived(Eval* e, Value* object) {
     if (opaque_variable_block(s, object->object) || block_slots(e, object->object, &length) == nullptr) return false;
     const u64 place = object->bits;
     Value whole = {};
+    Value inner = {};
     for (const Frame* frame = e->frame; frame != nullptr && whole.object == 0; frame = frame->caller) {
         if (frame->making.object != object->object) continue;
-        if (place < frame->making.bits || place >= frame->making.bits + slot_count(s, frame->making.type, 0)) return false;
+        if (place < frame->making.bits || place >= frame->making.bits + slot_count(s, frame->making.type, 0)) {
+            inner = frame->making;
+            continue;
+        }
         whole = frame->making;
+        // (Where another base of it is being made, the object is not one of its class yet: the base that `object` is in is whole by itself.)
+        u64 inner_base = 0;
+        u64 base = 0;
+        if (inner.object != 0 && inner.bits >= whole.bits && direct_base_at(s, whole.type, inner.bits - whole.bits, &inner_base) != 0) {
+            const QualType made = direct_base_at(s, whole.type, place - whole.bits, &base);
+            if (made == 0) return false;
+            whole.type = made;
+            whole.bits += base;
+        }
     }
     if (whole.object == 0) {
         whole = *object;

@@ -53560,7 +53560,11 @@ static void check_constant_operands(Sema* s, u32 decl) {
 static void check_auto_declarators(Sema* s, u32 decl, u32* before) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (p->lang_c || d.kind != DeclKind::Var || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclPack)) || !has_specifier(s, decl, Kw::auto_)) return;
+    if (p->lang_c || d.kind != DeclKind::Var || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclPack))) return;
+    // (And "decltype(auto) a = 1, b = 2.0;", whose types are compared whole.)
+    const DeclSyntax* written = syntax_or_null(s, decl);
+    const bool whole = written != nullptr && kw_at(s, written->spec_first) == Kw::decltype_ && kw_at(s, written->spec_first + 2) == Kw::auto_;
+    if (!whole && !has_specifier(s, decl, Kw::auto_)) return;
     const u32 other = *before;
     *before = decl;
     if (other == 0) return;
@@ -53579,8 +53583,8 @@ static void check_auto_declarators(Sema* s, u32 decl, u32* before) {
         QualType type = decl_expr(&t, pair[i], 0, 0).type;
         if (type == 0 || is_unresolved(s, type)) return;
         const Type c = canonical_type(s, type);
-        if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) type = c.a;
-        types[i] = canonical(s, type) & ~kQualMask;
+        if (!whole && (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef)) type = c.a;
+        types[i] = whole ? canonical(s, type) : canonical(s, type) & ~kQualMask;
     }
     if (types[0] != types[1]) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoDeducedDiffers);
 }

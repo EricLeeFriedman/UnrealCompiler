@@ -25812,7 +25812,12 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         bool is_virtual = false;
         if (!base_subobjects(s, wanted, given, &up, &is_virtual) || !base_subobjects(s, given, wanted, &down, &is_virtual)) return -1;
         // (Of an unrelated class: a temporary, where the reference takes one.)
-        if (up == 0 && down == 0) return (tc.kind == TypeKind::RValueRef || (object_qualifiers(s, tc.a) & kQualMask) == kQualConst) && class_not_made_of(s, tc.a, from) ? 0 : -1;
+        // (That is made as by "T t = x": an explicit constructor that ties with another in "T t(x)" is none of it.)
+        if (up == 0 && down == 0)
+            return (tc.kind == TypeKind::RValueRef || (object_qualifiers(s, tc.a) & kQualMask) == kQualConst) && class_not_made_of(s, tc.a, from) &&
+                           expr_converts(s, from, to) != 1
+                       ? 0
+                       : -1;
         if (drops || !taken) return 0;
         // (Down from what is no lvalue: only as a temporary made from it is, "struct Derived : Base { Derived(const Base&); }".)
         if (up == 0 && tc.kind == TypeKind::LValueRef && from.category != kLvalue) return expr_converts(s, from, to);

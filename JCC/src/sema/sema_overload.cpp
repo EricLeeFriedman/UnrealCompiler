@@ -9826,6 +9826,7 @@ static bool lists_made_two_ways(Sema* s, const Array<Candidate>& list) {
     bool two = false;
     for (const Candidate& c : list) {
         const bool copies = c.implicit == kImplicitCopy || c.implicit == kImplicitMove;
+        if (c.state == kViable && c.conv_count == 1 && c.conv[0].rank == Rank::Ellipsis) continue;
         if (c.state != kViable || c.conv_count != 1 || c.conv[0].rank != Rank::User || c.conv[0].list_not_judged) return false;
         if (!copies && (c.is_template || c.tmpl != 0 || c.implicit != kImplicitNone || c.maybe_hidden || c.decl == 0)) return false;
         if (c.conv[0].list_class == 0) {
@@ -9841,6 +9842,35 @@ static bool lists_made_two_ways(Sema* s, const Array<Candidate>& list) {
         two = two || c.conv[0].list_class != one->conv[0].list_class;
     }
     return two;
+}
+
+// The constructor of class `self`, its scope `scope`, chosen in "T(x)" where x is converted for one and "T(...)" makes a T of it for the copy or the
+// move, as `set` has them. No better than that copy is a constructor of T, and one of a base's is worse, [over.match.best]: then it is "T(...)".
+static OverloadResult made_beside_ellipsis(Sema* s, Set* set, QualType self, u32 scope) {
+    OverloadResult out = choose(set);
+    if (out.kind == Overload::Chosen && out.worst < 3) return out;
+    u32 kept = 0;
+    for (u32 i = 0; i < set->list.count; ++i) {
+        if (!takes_the_class(s, set->list.data[i], self)) set->list.data[kept++] = set->list.data[i];
+    }
+    set->list.count = kept;
+    out = choose(set);
+    bool of_base = out.kind == Overload::Chosen && out.decl != 0;
+    for (u32 around = of_base ? s->p->decls.data[out.decl].scope : 0; around != 0 && of_base; around = s->p->scopes.data[around].parent)
+        of_base = around != scope;
+    if (!of_base) {
+        out = {};
+        out.kind = Overload::Unknown;
+        out.why = kWhyAmbiguous;
+        out.surely_ambiguous = true;
+        return out;
+    }
+    kept = 0;
+    for (u32 i = 0; i < set->list.count; ++i) {
+        if (set->list.data[i].conv[0].rank == Rank::Ellipsis) set->list.data[kept++] = set->list.data[i];
+    }
+    set->list.count = kept;
+    return choose(set);
 }
 
 // Whether one of the conversion functions of `arg`'s class returns an object of class `cls`, or with `derived_too` of one derived from it, no reference.
@@ -10637,8 +10667,8 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
             set.list.count = kept;
         }
     }
-    out = choose(&set);
-    if (made_two_ways && out.kind != Overload::Chosen && out.why == kWhyAmbiguous) out.surely_ambiguous = true;
+    if (made_two_ways) out = made_beside_ellipsis(s, &set, self, scope);
+    if (!made_two_ways) out = choose(&set);
     if (by_explicit && out.kind != Overload::Chosen && out.why == kWhyAmbiguous) {
         // (None converts the object better than by a function or a constructor of the program's.)
         bool sure_of_all = true;

@@ -562,37 +562,37 @@ $"??0?$Pub@V<lambda_3>@?1??run@@YAHXZ@@@QEAA@V<lambda_3>@?1??run@@YAHXZ@@Z" = co
 
 @"??_7P@@6B@.rtti" = private unnamed_addr constant { [3 x ptr] } { [3 x ptr] [ptr @"??_R4P@@6B@", ptr @"?go@P@@UEAAHXZ", ptr @"??_GP@@UEAAPEAXI@Z"] }, comdat($"??_7P@@6B@"), align 8
 
-$"??_7P@@6B@" = comdat any
+$"??_7P@@6B@" = comdat largest
 
 @"??_7P@@6B@" = unnamed_addr alias ptr, getelementptr inbounds ({ [3 x ptr] }, ptr @"??_7P@@6B@.rtti", i32 0, i32 0, i32 1)
 
 @"??_7?$Ctl@V<lambda_1>@?1??run@@YAHXZ@@@6B@.rtti" = private unnamed_addr constant { [3 x ptr] } { [3 x ptr] [ptr @"??_R4?$Ctl@V<lambda_1>@?1??run@@YAHXZ@@@6B@", ptr @"?go@?$Ctl@V<lambda_1>@?1??run@@YAHXZ@@@UEAAHXZ", ptr @"??_G?$Ctl@V<lambda_1>@?1??run@@YAHXZ@@@UEAAPEAXI@Z"] }, comdat($"??_7?$Ctl@V<lambda_1>@?1??run@@YAHXZ@@@6B@"), align 8
 
-$"??_7?$Ctl@V<lambda_1>@?1??run@@YAHXZ@@@6B@" = comdat any
+$"??_7?$Ctl@V<lambda_1>@?1??run@@YAHXZ@@@6B@" = comdat largest
 
 @"??_7?$Ctl@V<lambda_1>@?1??run@@YAHXZ@@@6B@" = unnamed_addr alias ptr, getelementptr inbounds ({ [3 x ptr] }, ptr @"??_7?$Ctl@V<lambda_1>@?1??run@@YAHXZ@@@6B@.rtti", i32 0, i32 0, i32 1)
 
 @"??_7?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@6B@.rtti" = private unnamed_addr constant { [3 x ptr] } { [3 x ptr] [ptr @"??_R4?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@6B@", ptr @"?go@?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@UEAAHXZ", ptr @"??_G?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@UEAAPEAXI@Z"] }, comdat($"??_7?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@6B@"), align 8
 
-$"??_7?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@6B@" = comdat any
+$"??_7?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@6B@" = comdat largest
 
 @"??_7?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@6B@" = unnamed_addr alias ptr, getelementptr inbounds ({ [3 x ptr] }, ptr @"??_7?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@6B@.rtti", i32 0, i32 0, i32 1)
 
 @"??_7?$Ctl@V<lambda_3>@?1??run@@YAHXZ@@@6B@.rtti" = private unnamed_addr constant { [3 x ptr] } { [3 x ptr] [ptr @"??_R4?$Ctl@V<lambda_3>@?1??run@@YAHXZ@@@6B@", ptr @"?go@?$Ctl@V<lambda_3>@?1??run@@YAHXZ@@@UEAAHXZ", ptr @"??_G?$Ctl@V<lambda_3>@?1??run@@YAHXZ@@@UEAAPEAXI@Z"] }, comdat($"??_7?$Ctl@V<lambda_3>@?1??run@@YAHXZ@@@6B@"), align 8
 
-$"??_7?$Ctl@V<lambda_3>@?1??run@@YAHXZ@@@6B@" = comdat any
+$"??_7?$Ctl@V<lambda_3>@?1??run@@YAHXZ@@@6B@" = comdat largest
 
 @"??_7?$Ctl@V<lambda_3>@?1??run@@YAHXZ@@@6B@" = unnamed_addr alias ptr, getelementptr inbounds ({ [3 x ptr] }, ptr @"??_7?$Ctl@V<lambda_3>@?1??run@@YAHXZ@@@6B@.rtti", i32 0, i32 0, i32 1)
 
 @"??_7Q@@6B@.rtti" = private unnamed_addr constant { [2 x ptr] } { [2 x ptr] [ptr @"??_R4Q@@6B@", ptr @"??_GQ@@UEAAPEAXI@Z"] }, comdat($"??_7Q@@6B@"), align 8
 
-$"??_7Q@@6B@" = comdat any
+$"??_7Q@@6B@" = comdat largest
 
 @"??_7Q@@6B@" = unnamed_addr alias ptr, getelementptr inbounds ({ [2 x ptr] }, ptr @"??_7Q@@6B@.rtti", i32 0, i32 0, i32 1)
 
 @"??_7?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@6BP@@@.rtti" = private unnamed_addr constant { [3 x ptr] } { [3 x ptr] [ptr @"??_R4?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@6BP@@@", ptr @"?go@?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@UEAAHXZ", ptr @"??_G?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@UEAAPEAXI@Z"] }, comdat($"??_7?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@6BP@@@"), align 8
 
-$"??_7?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@6BP@@@" = comdat any
+$"??_7?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@6BP@@@" = comdat largest
 
 @"??_7?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@6BP@@@" = unnamed_addr alias ptr, getelementptr inbounds ({ [3 x ptr] }, ptr @"??_7?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@6BP@@@.rtti", i32 0, i32 0, i32 1)
 
@@ -607,13 +607,13 @@ $"??_E?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@W7EAAPEAXI@Z" =
 
 @"??_7?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@6BQ@@@.rtti" = private unnamed_addr constant { [2 x ptr] } { [2 x ptr] [ptr @"??_R4?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@6BQ@@@", ptr @"??_E?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@W7EAAPEAXI@Z"] }, comdat($"??_7?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@6BQ@@@"), align 8
 
-$"??_7?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@6BQ@@@" = comdat any
+$"??_7?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@6BQ@@@" = comdat largest
 
 @"??_7?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@6BQ@@@" = unnamed_addr alias ptr, getelementptr inbounds ({ [2 x ptr] }, ptr @"??_7?$Two@V<lambda_1>@?1??run@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@6BQ@@@.rtti", i32 0, i32 0, i32 1)
 
 @"??_7?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@6BP@@@.rtti" = private unnamed_addr constant { [3 x ptr] } { [3 x ptr] [ptr @"??_R4?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@6BP@@@", ptr @"?go@?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@UEAAHXZ", ptr @"??_G?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@UEAAPEAXI@Z"] }, comdat($"??_7?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@6BP@@@"), align 8
 
-$"??_7?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@6BP@@@" = comdat any
+$"??_7?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@6BP@@@" = comdat largest
 
 @"??_7?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@6BP@@@" = unnamed_addr alias ptr, getelementptr inbounds ({ [3 x ptr] }, ptr @"??_7?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@6BP@@@.rtti", i32 0, i32 0, i32 1)
 
@@ -628,13 +628,13 @@ $"??_E?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@W7EAAPEAXI@Z" =
 
 @"??_7?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@6BQ@@@.rtti" = private unnamed_addr constant { [2 x ptr] } { [2 x ptr] [ptr @"??_R4?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@6BQ@@@", ptr @"??_E?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@W7EAAPEAXI@Z"] }, comdat($"??_7?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@6BQ@@@"), align 8
 
-$"??_7?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@6BQ@@@" = comdat any
+$"??_7?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@6BQ@@@" = comdat largest
 
 @"??_7?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@6BQ@@@" = unnamed_addr alias ptr, getelementptr inbounds ({ [2 x ptr] }, ptr @"??_7?$Two@V<lambda_2>@?1??run@@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@6BQ@@@.rtti", i32 0, i32 0, i32 1)
 
 @"??_7?$Same@V<lambda_2>@?1??run@@YAHXZ@@@6BQ@@@.rtti" = private unnamed_addr constant { [2 x ptr] } { [2 x ptr] [ptr @"??_R4?$Same@V<lambda_2>@?1??run@@YAHXZ@@@6BQ@@@", ptr @"??_G?$Same@V<lambda_2>@?1??run@@YAHXZ@@@UEAAPEAXI@Z"] }, comdat($"??_7?$Same@V<lambda_2>@?1??run@@YAHXZ@@@6BQ@@@"), align 8
 
-$"??_7?$Same@V<lambda_2>@?1??run@@YAHXZ@@@6BQ@@@" = comdat any
+$"??_7?$Same@V<lambda_2>@?1??run@@YAHXZ@@@6BQ@@@" = comdat largest
 
 @"??_7?$Same@V<lambda_2>@?1??run@@YAHXZ@@@6BQ@@@" = unnamed_addr alias ptr, getelementptr inbounds ({ [2 x ptr] }, ptr @"??_7?$Same@V<lambda_2>@?1??run@@YAHXZ@@@6BQ@@@.rtti", i32 0, i32 0, i32 1)
 
@@ -649,7 +649,7 @@ $"??_E?$Same@V<lambda_2>@?1??run@@YAHXZ@@@WBA@EAAPEAXI@Z" = comdat any
 
 @"??_7?$Same@V<lambda_2>@?1??run@@YAHXZ@@@6B?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@@.rtti" = private unnamed_addr constant { [3 x ptr] } { [3 x ptr] [ptr @"??_R4?$Same@V<lambda_2>@?1??run@@YAHXZ@@@6B?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@@", ptr @"?go@?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@UEAAHXZ", ptr @"??_E?$Same@V<lambda_2>@?1??run@@YAHXZ@@@WBA@EAAPEAXI@Z"] }, comdat($"??_7?$Same@V<lambda_2>@?1??run@@YAHXZ@@@6B?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@@"), align 8
 
-$"??_7?$Same@V<lambda_2>@?1??run@@YAHXZ@@@6B?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@@" = comdat any
+$"??_7?$Same@V<lambda_2>@?1??run@@YAHXZ@@@6B?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@@" = comdat largest
 
 @"??_7?$Same@V<lambda_2>@?1??run@@YAHXZ@@@6B?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@@" = unnamed_addr alias ptr, getelementptr inbounds ({ [3 x ptr] }, ptr @"??_7?$Same@V<lambda_2>@?1??run@@YAHXZ@@@6B?$Ctl@V<lambda_2>@?1??run@@YAHXZ@@@@.rtti", i32 0, i32 0, i32 1)
 

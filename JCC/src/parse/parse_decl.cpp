@@ -2290,6 +2290,8 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                     }
                 } else if (k == Kw::throw_) {
                     bump(p);
+                    // ("throw(int)" lists types: "throw()" is "noexcept".)
+                    if (p->tentative == 0 && !p->lang_c && at(p, Tok::LParen) && peek(p).kind != Tok::RParen) p->odd_forms.push(p->pos - 1);
                     if (throws_storage_class(p)) return fail(p, "expected a type");
                     // ("throw(0)": types are listed.)
                     if (p->tentative == 0 && at(p, Tok::LParen) && (peek(p).kind == Tok::Number || (peek(p).kind >= Tok::StringLiteral && peek(p).kind <= Tok::Utf32StringLiteral))) return fail(p, "expected a type");
@@ -3615,6 +3617,7 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     bump(p);
                     continue;
                 case Kw::mutable_: case Kw::register_: case Kw::thread_local_: case Kw::thread:
+                    if (k == Kw::register_ && p->tentative == 0 && !p->lang_c) p->odd_forms.push(p->pos);
                     // ("__thread register int r;": a register variable is of no thread.)
                     if (k == Kw::register_ && p->tentative == 0 && !p->lang_c) {
                         for (u32 at_tok = ds->first_tok; at_tok < p->pos; ++at_tok) {

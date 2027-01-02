@@ -616,6 +616,9 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
             }
             // ("foo::string s;" before any "namespace foo": semantic analysis asks again whether it was declared only further on.)
             if (decl == 0 && !qualified && p->tentative == 0 && !p->lang_c && !p->lookup_dependent && at(p, Tok::ColonColon)) p->unfound_names.push(UnfoundName{out->name_tok, p->scope});
+            // ("::foo" where only "N::foo" is: nothing at file scope, however the name is declared elsewhere.)
+            if (decl == 0 && qualified && ctx == 1 && previous_name == 0 && p->tentative == 0 && !p->lang_c && !p->lookup_dependent && !(mode & (kNameDeclarator | kNameTag | kNameMember)) && !at(p, Tok::ColonColon))
+                p->unfound_names.push(UnfoundName{out->name_tok, 1});
             // Also while looking ahead: a reading that is kept with look_keep is not parsed again.
             p->tok_ref.data[out->name_tok] = decl;
             if (decl != 0 && !qualified && p->lookup_unseen != 0 && !(mode & (kNameDeclarator | kNameTag))) note_outside_name(p, name, out->name_tok, p->lookup_unseen);

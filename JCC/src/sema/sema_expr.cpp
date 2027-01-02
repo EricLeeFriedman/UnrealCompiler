@@ -23651,6 +23651,13 @@ static void check_written_forms(Sema* s) {
             sema_report(s, t, DiagSeverity::Error, DiagCode::LeaveOutsideTry);
             continue;
         }
+        // (Errors from C++17 on, which -Wno-register and -Wno-dynamic-exception-spec take away.)
+        if (kw == Kw::register_ || kw == Kw::throw_) {
+            if (!pp_before_cxx17(p->pp->options) && !(s->options.warnings.words[2] & kThirdOldCxxOff) && !pp_in_system_header(p->pp, tok_at(s, t).loc) && !noted_before(p, i)) {
+                sema_report(s, t, DiagSeverity::Error, kw == Kw::register_ ? DiagCode::RegisterInCxx17 : DiagCode::ExceptionSpecInCxx17);
+            }
+            continue;
+        }
         if (t + 4 >= end) continue;
         // ("typedef int A; struct A a;": "struct" names a class, never a typedef. In C the two are apart.)
         const bool class_key = kw == Kw::struct_ || kw == Kw::class_ || kw == Kw::union_;
@@ -23829,6 +23836,25 @@ static void check_declaration_form(Sema* s, u32 decl) {
         return;
     }
     const auto ampersand = [&](u32 t) { return tok_is(s, t, Tok::Amp) || tok_is(s, t, Tok::AmpAmp); };
+    // "namespace N { void* operator new(size_t); }", "static void* operator new(size_t, Pool*);": [basic.stc.dynamic.general].
+    if (!p->lang_c && d.kind == DeclKind::Function && d.name >= kNameOperatorNew && d.name <= kNameOperatorDeleteArray && d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Namespace &&
+        !(d.flags & (kDeclFriend | kDeclSpecialization)) && !declarator_is_qualified(s, d)) {
+        if (d.scope != 1) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AllocationInNamespace);
+        else if (has_specifier(s, decl, Kw::static_)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AllocationStatic);
+    }
+    // ("struct W {} (*p)();": the result of a function is no place to define its type, [dcl.fct]/11. A function's own is told
+    // where its specifiers are read.)
+    if (!p->lang_c && d.kind == DeclKind::Var) {
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (x != nullptr && x->spec_end > x->spec_first + 2 && x->spec_end <= p->toks.count && tok_is(s, x->spec_end - 1, Tok::RBrace)) {
+            const QualType type = decl_type(s, decl, 0);
+            const Type pointer = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+            bool function = pointer.kind == TypeKind::Pointer && canonical_type(s, pointer.a).kind == TypeKind::Function;
+            // (An enumeration defined there has its own error.)
+            for (u32 t = x->spec_first; function && t < x->spec_first + 3; ++t) function = kw_at(s, t) != Kw::enum_;
+            if (function) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TagDefinedInResult);
+        }
+    }
     if (array_of_abstract_class(s, decl)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
     // ("void S::*p;": no member is of no type.)
     if (!p->lang_c && (d.kind == DeclKind::Var || d.kind == DeclKind::Param || d.kind == DeclKind::Field) && d.name != 0 && d.tok > 3 && tok_is(s, d.tok - 1, Tok::Star) &&

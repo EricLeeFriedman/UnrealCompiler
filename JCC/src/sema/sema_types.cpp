@@ -1734,6 +1734,11 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::JumpIntoHandler: return "a jump into a try block or a handler";
         case DiagCode::BoolSigned: return "\"bool\", or a type that is named, cannot be signed or unsigned";
         case DiagCode::LeaveOutsideTry: return "\"__leave\" outside a \"__try\" block";
+        case DiagCode::AllocationInNamespace: return "'operator new' and 'operator delete' cannot be declared inside a namespace";
+        case DiagCode::AllocationStatic: return "'operator new' and 'operator delete' cannot be declared static at file scope";
+        case DiagCode::TagDefinedInResult: return "a type cannot be defined in the result type of a function";
+        case DiagCode::RegisterInCxx17: return "ISO C++17 does not allow 'register' storage class specifier";
+        case DiagCode::ExceptionSpecInCxx17: return "ISO C++17 does not allow dynamic exception specifications";
         case DiagCode::TypeDefinedInAlias: return "a class cannot be defined in an alias template";
         case DiagCode::NamespaceAsValue: return "a namespace is named where a value is needed";
         case DiagCode::PartialSpecializationFriend: return "a partial specialization cannot be a friend";

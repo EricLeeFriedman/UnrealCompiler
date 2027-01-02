@@ -31817,6 +31817,13 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
             Expr e = type_expr(t, node, 0);
             if (t->invalid || names_method_without_object(t, n) || qualified_name_refused(t, n, false, false)) return 0;
             if (template_id_refused(t, n)) return 0;
+            // ("decltype(T::template f<X>)" of member templates that are all called on an object: only their address is an expression.)
+            if (n.extra != 0 && n.extra != n.tok && tok_is(t->s, n.tok + 1, Tok::Less) && !tok_is(t->s, n.extra - 1, Tok::Amp) && without_this(t)) {
+                const u32 after = skip_template_args(t->s, n.tok + 1);
+                u32 member = 0;
+                u32 member_inst = 0;
+                if (after != 0 && !tok_is(t->s, after, Tok::LParen) && resolve_name(t, n, &member, &member_inst) && names_only_methods(t, member, true)) return 0;
+            }
             if (n.extra != 0 && n.extra != n.tok && tok_is(t->s, n.tok - 1, Tok::ColonColon) && one_deleted_function(s, qualified_member(t, n))) return 0;
             return e.type != 0 ? 1 : -1;
         }

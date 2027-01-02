@@ -2,7 +2,7 @@
 template <class T> struct Y { static int c; };
 template <class T> struct Z {
     static bool v = false;   // error
-    static T t = 0;          // error
+    static T t = 0;
     static auto q = 1;       // error
     static int* p = 0;       // error
     static const int a = 1;

@@ -48945,7 +48945,10 @@ static void check_qualifiers_are_scopes(Sema* s, u32 end) {
         declared[d.name] |= value ? 1 : 2;
     }
     for (u32 t = checks_begin_tokens(s); !p->lang_c && t + 1 < end; ++t) {
+        // ("[[gnu::pure]]": an attribute's words are no names. Nor is a member looked for in the file, "typename T::value::type".)
+        if (tok_is(s, t, Tok::LSquare) && tok_is(s, t + 1, Tok::LSquare)) t = closing_bracket(s, t, end);
         const PpToken& x = tok_at(s, t);
+        if (t != 0 && (tok_is(s, t - 1, Tok::ColonColon) || tok_is(s, t - 1, Tok::Period) || tok_is(s, t - 1, Tok::Arrow) || kw_at(s, t - 1) == Kw::template_)) continue;
         if (x.kind != Tok::Identifier || p->toks.data[t].reserved != 0 || x.ident >= idents || declared[x.ident] != 1 || !tok_is(s, t + 1, Tok::ColonColon)) continue;
         if (!error_reported_at(s, t)) sema_report(s, t, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
     }

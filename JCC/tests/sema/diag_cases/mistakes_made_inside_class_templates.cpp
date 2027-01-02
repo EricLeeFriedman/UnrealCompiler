@@ -27,3 +27,8 @@ template <class T> void u(T a) {
 }
 template <class T> T r() { return T; }   // error
 struct N { int buffer[nullptr]; };       // error
+// A member looked for in a type, and an attribute's word, whatever a variable of the file is called.
+int value, gnu;
+template <class T> struct Found { typename T::value::type x; };
+template <class T> void look(T t) { typename T::value::type z; (void)z; (void)t; }
+[[gnu::always_inline]] inline void attributed() {}

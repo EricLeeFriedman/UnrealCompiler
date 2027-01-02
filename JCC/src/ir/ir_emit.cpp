@@ -47316,16 +47316,24 @@ static bool body_writes_one(Module* m, const ReachingNames* quick, u32 fn) {
 
 // [temp.inst] has a static member of a class template instantiated by what names it, an inline function that is never
 // called among them, and one whose initializer does something is then in the object file, as clang has it: how cereal
-// registers its polymorphic types. This notes the name of `var` if it is such a member (one whose initializer is a call).
+// registers its polymorphic types. This notes the name of `var` if it is such a member (one whose initializer is a call),
+// or a variable template that may be one: engine headers have too many members with other initializers to follow by name.
 static void note_reaching_member(Module* m, ReachingNames* quick, u32 var) {
     Sema* s = m->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
-    if (d.init == 0 || d.name == 0 || p->nodes.data[d.init].kind != NodeKind::Call) return;
-    // (Or a variable template.)
+    const NodeKind init = d.init != 0 ? p->nodes.data[d.init].kind : NodeKind::None;
     const bool member = p->scopes.data[d.scope].kind == ScopeKind::Class;
     const u32 owner = member ? p->scopes.data[d.scope].owner : 0;
-    if ((d.flags & kDeclTemplated) == 0 && (owner == 0 || !in_a_template(p, owner))) return;
+    if (d.name == 0) return;
+    if (d.flags & kDeclTemplated) {
+        if (init == NodeKind::Number || init == NodeKind::Bool || init == NodeKind::Nullptr || init == NodeKind::Char || init == NodeKind::String) return;
+        if (init == NodeKind::None && has_specifier(s, var, Kw::extern_)) return;
+        // (Not "static const FixedInt<N> fix{};", a value with nothing to run: Eigen's, by whose name half of a file is reached.)
+        if (init == NodeKind::InitList && p->nodes.data[d.init].first == 0 && has_specifier(s, var, Kw::const_)) return;
+    } else if (init != NodeKind::Call || owner == 0 || !in_a_template(p, owner)) {
+        return;
+    }
     if (has_specifier(s, var, Kw::constexpr_) || (member && d.parent == owner && !has_specifier(s, var, Kw::inline_))) return;
     add_reaching_name(m, quick, d.name);
 }

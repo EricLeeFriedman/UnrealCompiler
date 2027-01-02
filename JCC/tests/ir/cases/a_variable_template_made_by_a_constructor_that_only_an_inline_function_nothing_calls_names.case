@@ -1,0 +1,19 @@
+// A variable template that only a function nothing calls names is made when the program starts whatever its
+// initializer is written as: a constructor, an operator, "new", braces, or none for a class that has a constructor.
+// One with a literal, and one a variable template names only in an uninstantiated template, is not.
+int n;
+int id() { n += 1; return 1; }
+struct C { C() { n += 10; } };
+template <class T> C vt = C();
+template <class T> C vu;
+template <class T> int a = 0;
+template <class T> int b = a<T> + id() * 100;
+template <class T> int& r = *new int(id() * 1000);
+template <class T> int lam = id() * 10000;
+template <class T> C braced{};
+inline void f() { (void)vt<int>; (void)vu<int>; }
+inline void g() { (void)b<int>; (void)r<int>; (void)braced<int>; }
+inline void h() { [] { (void)lam<int>; }(); }
+template <class T> void u() { (void)vt<char>; (void)vt<T>; }
+
+int run() { return n; }

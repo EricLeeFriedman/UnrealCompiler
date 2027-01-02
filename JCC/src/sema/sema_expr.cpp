@@ -53027,6 +53027,18 @@ static void check_using_from_no_base(Sema* s, u32 decl) {
         }
         return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNotABase);
     }
+    // ("struct B { using N::f; };": what a namespace has is no member of a base, but an enumerator may be brought.)
+    const bool global = kw_at(s, d.tok - 2) == Kw::using_;
+    if (global || (tok_at(s, d.tok - 2).kind == Tok::Identifier && kw_at(s, d.tok - 3) == Kw::using_)) {
+        QualType named = 0;
+        bool of_namespace = global;
+        Why reason = Why::None;
+        if (!global && !read_qualifier(s, d.tok - 2, d.tok - 1, Env{0, decl}, &named, &of_namespace, &reason)) return;
+        if (of_namespace) {
+            if (d.target == 0 || (p->decls.data[d.target].kind == DeclKind::Enumerator && !p->before_cxx20) || p->decls.data[d.target].kind == DeclKind::UsingDecl) return;
+            return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNotABase);
+        }
+    }
     if (kw_at(s, d.tok) != Kw::operator_ || tok_at(s, d.tok - 2).kind != Tok::Identifier || kw_at(s, d.tok - 3) != Kw::using_) return;
     QualType type = 0;
     bool is_namespace = false;

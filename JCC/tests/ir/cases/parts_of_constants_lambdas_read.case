@@ -1,0 +1,43 @@
+// A lambda that only reads a part of a constexpr object around it does not capture it.
+struct P { int a, b; constexpr int sum() const { return a + b; } };
+struct Q { P p; int v[3]; double d; const char* s; mutable int m; };
+struct R { P p; int v[3]; double d; const char* s; };
+template <class F> int size(F f) { return int(sizeof(f)) * 1000 + int(f(2)); }
+int id(const int& r) { return r; }
+int val(int r) { return r; }
+int c_0() { constexpr R r{{1, 2}, {3, 4, 5}, 2.5, "abc"}; return size([=](int k) { return r.p.a + r.v[k] + r.d + r.s[1]; }); }
+int c_2() { constexpr R r{{1, 2}, {3, 4, 5}, 2.5, "abc"}; return size([=](int k) { const int& q = r.v[1]; return q + k; }); }
+int c_3() { constexpr R r{{1, 2}, {3, 4, 5}, 2.5, "abc"}; return size([=](int k) { return id(r.v[1]) + k; }); }
+int c_5() { constexpr R r{{1, 2}, {3, 4, 5}, 2.5, "abc"}; return size([=](int k) { return r.p.sum() + k; }); }
+int c_7() { constexpr R r{{1, 2}, {3, 4, 5}, 2.5, "abc"}; return size([=](int k) { int t = 0; for (int x : r.v) t += x; return t + k; }); }
+int c_9() { constexpr R r{{1, 2}, {3, 4, 5}, 2.5, "abc"}; return size([=](int k) { const int* x = r.v; return *x + k; }); }
+int c_11() { constexpr R r{{1, 2}, {3, 4, 5}, 2.5, "abc"}; return size([&](int k) { return r.v[k] + r.p.b; }); }
+int c_14() { constexpr R r{{1, 2}, {3, 4, 5}, 2.5, "abc"}; int z = 1; return size([=](int k) { return r.v[z] + k; }); }
+int c_16() { constexpr const char* d = "abc"; return size([=](int k) { const char* const& x = d; return x[k]; }); }
+int c_18() { constexpr const char d[] = "abc"; return size([](int k) { return d[k] + sizeof(d); }); }
+int c_20() { constexpr R r{{1, 2}, {3, 4, 5}, 2.5, "abc"}; return size([r](int k) { return r.p.a + k; }); }
+int c_22() { constexpr R r{{1, 2}, {3, 4, 5}, 2.5, "abc"}; return size([=](int k) { return [=] { return r.p.a + k; }(); }); }
+int c_24() { const R r{{1, 2}, {3, 4, 5}, 2.5, "abc"}; return size([=](int k) { return r.p.a + k; }); }
+template <class T> int f28() { constexpr R r{{1, sizeof(T)}, {3, 4, 5}, 2.5, "abc"}; return size([](int k) { return r.p.b + k; }); }
+int c_28() { return f28<int>() + f28<char>(); }
+template <class T> int f29(T t) { constexpr T a[2] = {T(1), T(2)}; return size([](auto k) { return a[0] + k; }) + size([=](T k) { return a[1] + t; }); }
+int c_29() { return f29(1) + f29('a'); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_24());
+    h = h * 31 + static_cast<unsigned>(c_28());
+    h = h * 31 + static_cast<unsigned>(c_29());
+    return static_cast<int>(h & 0x7fffffff);
+}

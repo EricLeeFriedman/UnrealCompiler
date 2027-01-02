@@ -7107,7 +7107,16 @@ bool specs_never_ordered(Sema* s, u32 a_spec, u32 b_spec) {
     const u32 a_clause = leading_requires(s, a_spec);
     const u32 b_clause = leading_requires(s, b_spec);
     bool again = !other && (a_clause != 0) == (b_clause != 0);
-    for (u32 i = 0; i < a_own->count && again; ++i) again = param_constraint_word(s, a_own->params[i]) == param_constraint_word(s, b_own->params[i]);
+    for (u32 i = 0; i < a_own->count && again; ++i) {
+        u32 a_less = 0;
+        u32 a_end = 0;
+        u32 b_less = 0;
+        u32 b_end = 0;
+        again = param_constraint_word(s, a_own->params[i], &a_less, &a_end) == param_constraint_word(s, b_own->params[i], &b_less, &b_end) &&
+                (a_less != 0) == (b_less != 0);
+        // (With other arguments, "C<T> U" beside "C<Box<T>> U", it is another.)
+        if (again && a_less != 0) again = clauses_alike(s, a_less, a_end, *a_own, b_less, b_end, *b_own);
+    }
     if (again && a_clause != 0) again = clauses_alike(s, a_clause, s->p->decls.data[a_spec].tok, *a_own, b_clause, s->p->decls.data[b_spec].tok, *b_own);
     const bool never = other || (constrained && !again && function_constraints_apart(s, a_spec, a_own, b_spec, b_own));
     temp_end(temp);

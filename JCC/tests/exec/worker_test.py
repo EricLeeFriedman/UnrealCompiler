@@ -46,6 +46,13 @@ def unit(i):
             "const char* name%d() { return __FILE__; }\nBase* make%d() { return new D%d; }\n%s" % (i % 3, i, i, i, i, body))
 
 
+def wait(condition, seconds):
+    deadline = time.monotonic() + seconds
+    while not (met := condition()) and time.monotonic() < deadline:
+        time.sleep(0.02)
+    return met
+
+
 class Fixture:
     def __init__(self, args, root):
         self.args, self.root, self.failures = args, root, 0
@@ -57,6 +64,14 @@ class Fixture:
         if not ok:
             self.failures += 1
             print("  FAILED: " + what, flush=True)
+
+    def remove_shim(self):
+        """(On Windows a virus scanner may hold a program for a moment after the last process of it has ended.)"""
+        try:
+            self.shim.unlink(missing_ok=True)
+            return True
+        except PermissionError:
+            return False
 
     def configure(self, log, extra=()):
         (self.bin / "jcc.cfg").write_text("\n".join([
@@ -171,12 +186,6 @@ def cut_short(t):
         except OSError:
             return True
 
-    def wait(condition, seconds):
-        deadline = time.monotonic() + seconds
-        while not condition() and time.monotonic() < deadline:
-            time.sleep(0.02)
-        return condition()
-
     for who in ("jcc-build", "its parent"):
         t.check(not in_use(), "no worker before")
         parent = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(600)"])
@@ -189,9 +198,13 @@ def cut_short(t):
         killed.kill()
         killed.wait()
         t.check(wait(lambda: build.poll() is not None, 10), "jcc-build ends with %s" % who)
-        # (Windows ends them at once, in the middle of a compile of some seconds. Elsewhere a worker finishes
-        # the one it has, which is shorter: sanitizers make it many times slower.)
-        t.check(wait(lambda: not in_use(), 1.5 if WINDOWS else 60), "its workers end with %s" % who)
+        # (Windows ends them at once, in the middle of a compile of some seconds, whose object is then not written: that
+        # tells an end from a worker that finishes, and not the time, as a busy machine may take seconds to take a
+        # process down. Elsewhere a worker finishes the one it has: sanitizers make it many times slower.)
+        objects = {(p.name, p.stat().st_mtime_ns) for p in t.root.glob("long*.obj")}
+        t.check(wait(lambda: not in_use(), 60), "its workers end with %s" % who)
+        later = {(p.name, p.stat().st_mtime_ns) for p in t.root.glob("long*.obj")} - objects
+        t.check(not WINDOWS or not later, "in the middle of a compile: %s" % sorted(later))
         parent.kill()
         parent.wait()
 
@@ -264,6 +277,7 @@ def main():
         cut_short(t)
         if not WINDOWS:
             stand_in(t)
+        t.check(wait(t.remove_shim, 60), "nobody holds the compiler at the end")
         print("%d failure(s)" % t.failures)
         return 1 if t.failures else 0
 

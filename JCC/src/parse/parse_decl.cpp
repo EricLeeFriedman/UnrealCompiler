@@ -2818,6 +2818,7 @@ bool parse_namespace(Parser* p) {
     bool is_inline = eat_kw(p, Kw::inline_);
     u32 key_tok = p->pos;
     bump(p);  // namespace
+    if (at_kw(p, Kw::alignas_) && p->tentative == 0) fail(p, "'alignas' does not apply to a namespace");  // (and read on)
     bool attributed = skip_attributes(p);
     if (at_ident(p) && peek(p).kind == Tok::Equal) {
         if (attributed) fail(p, "a namespace alias cannot have attributes");
@@ -2872,6 +2873,7 @@ bool parse_namespace(Parser* p) {
         }
         p->decls.data[ns].own_scope = p->scope;
         p->parent = ns;
+        if (name_tok != key_tok && ((at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare) || at_kw(p, Kw::alignas_)) && p->tentative == 0) fail(p, "a namespace's attributes are written before its name");
         attributed = skip_attributes(p) || attributed;
         if (!at(p, Tok::ColonColon)) break;
         // "namespace [[x]] A::B" and "inline namespace A::B".
@@ -4276,6 +4278,10 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
         }
         // ("constexpr struct S {};": there is no object to be one.)
         if (p->tentative == 0 && !p->lang_c && ds.defines_tag && (ds.is_constexpr || ds.is_consteval)) fail(p, "'constexpr' is only for the declaration of an object or a function");  // (and read on)
+        // ("alignas(8) struct S {};", "[[x]] union U {};": nothing is declared that the attribute could be of.)
+        if (p->tentative == 0 && !p->lang_c && ds.defines_tag && ctx != DeclCtx::Class && ds.tag_decl != 0 && p->decls.data[ds.tag_decl].name != 0 && p->head_count == 0 &&
+            (kw_of(p->toks.data[ds.first_tok]) == Kw::alignas_ || (p->toks.data[ds.first_tok].kind == Tok::LSquare && p->toks.data[ds.first_tok + 1].kind == Tok::LSquare) ||
+             (ds.first_tok >= 2 && p->toks.data[ds.first_tok - 1].kind == Tok::RSquare && p->toks.data[ds.first_tok - 2].kind == Tok::RSquare))) fail(p, "an attribute of a class is written after its 'class', 'struct' or 'union'");  // (and read on)
         if ((ctx == DeclCtx::Class || ctx == DeclCtx::Block || (ctx == DeclCtx::Namespace && p->head_count == 0)) && ds.defines_tag && ds.tag_decl != 0 && p->tentative == 0 &&
             !(p->lang_c && ctx != DeclCtx::Class)) {  // (C: "union { int a; };" outside a structure declares nothing)
             // "union { int a; float b; };" in a class is a member object of that type. (In a

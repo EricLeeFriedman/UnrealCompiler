@@ -417,7 +417,7 @@ static u32 gnu_attribute_in(Sema* s, u32 first, u32 end, Str word) {
 }
 
 // The words sema_writes_gnu_attribute answers for by looking, a bit each in Sema::gnu_words.
-static constexpr Str kGnuWords[] = {str_lit("weak"), str_lit("internal_linkage"), str_lit("section"), str_lit("sysv_abi"), str_lit("naked"), str_lit("mode"), str_lit("noinline"), str_lit("always_inline"), str_lit("optnone"), str_lit("used")};
+static constexpr Str kGnuWords[] = {str_lit("weak"), str_lit("internal_linkage"), str_lit("section"), str_lit("sysv_abi"), str_lit("naked"), str_lit("mode"), str_lit("noinline"), str_lit("always_inline"), str_lit("optnone"), str_lit("used"), str_lit("allocate"), str_lit("code_seg")};
 constexpr u32 kGnuWordCount = sizeof(kGnuWords) / sizeof(kGnuWords[0]);
 
 u32 gnu_words_written(Sema* s) {
@@ -427,13 +427,16 @@ u32 gnu_words_written(Sema* s) {
     s->gnu_words = s->p->look_gnu_words;
     const u32 count = s->p->toks.count;
     for (u32 tok = s->p->looked_tokens; tok < count; ++tok) {
-        if (kw_at(s, tok) != Kw::attribute) continue;
+        const Kw kw = kw_at(s, tok);
+        if (kw != Kw::attribute && kw != Kw::declspec) continue;
+        // (GNU's words are inside a second pair of parentheses, a __declspec's inside one.)
+        const u32 inside = kw == Kw::attribute ? 2 : 1;
         u32 depth = 0;
         for (u32 i = tok + 1; i < count; ++i) {
             const PpToken& t = tok_at(s, i);
             if (t.kind == Tok::LParen) ++depth;
             else if (depth == 0 || (t.kind == Tok::RParen && --depth == 0)) break;
-            else if (depth == 2 && t.kind == Tok::Identifier) {
+            else if (depth == inside && t.kind == Tok::Identifier) {
                 Str name = ident_text(s, t.ident);
                 for (u32 k = 0; k < kGnuWordCount; ++k) {
                     if (attribute_spells(name, kGnuWords[k])) s->gnu_words |= 1u << k;

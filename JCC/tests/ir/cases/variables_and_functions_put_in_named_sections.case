@@ -1,0 +1,31 @@
+// (__declspec(allocate), code_seg, and #pragma data_seg, bss_seg, const_seg and code_seg with their push and pop.)
+#pragma section(".mine", read, write)
+__declspec(allocate(".mine")) int a1 = 4;
+__declspec(allocate(".mine")) int a3[3];
+#pragma data_seg(".d1")
+int d1 = 1;
+int d0 = 0;
+int arr[3] = {1, 2, 3};
+#pragma data_seg(push, lab, ".d2")
+int d2 = 2;
+#pragma data_seg(pop, lab)
+int d3 = 3;
+#pragma data_seg()
+int d4 = 4;
+#pragma bss_seg(".b1")
+int b1;
+int b2[8];
+#pragma bss_seg()
+#pragma const_seg(".c1")
+extern const int c1 = 7;
+#pragma const_seg()
+#pragma code_seg(".t1")
+int fa() { return 1; }
+struct S {
+    int m() { return 2; }
+};
+#pragma code_seg()
+int fb() { return 3; }
+__declspec(code_seg(".t2")) int fc() { return 4; }
+
+int run() { return a1 + a3[0] + d1 + d0 + arr[2] + d2 + d3 + d4 + b1 + b2[1] + c1 + fa() + S().m() + fb() + fc(); }

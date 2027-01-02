@@ -50535,9 +50535,9 @@ static bool c_variable_bound(Sema* s, u32 decl) {
     return bound != nullptr && c_reads_or_calls(s, *bound, 0) != 0;
 }
 
-// "_Atomic(T)" of a C file where T is an array, a function, or has qualifiers already, and "_Atomic F f;" of a type of functions.
 static bool names_a_type(const Sema* s, u32 decl);
 
+// "_Atomic(T)" of a C file where T is an array, a function, or has qualifiers already, and "_Atomic F f;" of a type of functions.
 static void check_c_atomic_written(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];

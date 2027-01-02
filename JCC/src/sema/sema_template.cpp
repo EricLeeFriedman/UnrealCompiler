@@ -373,6 +373,7 @@ bool convert_value(Sema* s, QualType param_type, const TArg& in, TArg* out) {
     const Type& ct = canonical_type(s, param_type);
     u64 bits = in.value;
     if (in.reserved == kArgFloating) return floating_arg(s, param_type, in, out);
+    if (wide_arg(s, param_type, in, out)) return true;
     // A function's address for a parameter that is a pointer to a function, a data member's for
     // one that is a pointer to a member: as given.
     // (A parameter written as a function type, "void g(const int&)", is a pointer to it: [temp.param]/8.)
@@ -437,7 +438,9 @@ static bool value_does_not_fit(Sema* s, QualType param_type, const TArg& in) {
     if (to.kind != TypeKind::Builtin || !builtin_is_integer(to.builtin)) return false;
     if (to.builtin == Builtin::BitInt || to.builtin == Builtin::UBitInt || from.builtin == Builtin::BitInt || from.builtin == Builtin::UBitInt) return false;
     const u32 bits = to.builtin == Builtin::Bool ? 1 : builtin_size(to.builtin) * 8;
-    if (bits > 64) return false;
+    // (One that only both halves say is past any 64 bits, but a positive one of a signed type for an unsigned 64.)
+    if (in.reserved == kArgWide) return bits < 64 || (bits == 64 && (builtin_is_signed(to.builtin) || s->wide_args.data[3 * in.value + 1] != 0));
+    if (bits > 64) return to.builtin == Builtin::UInt128 && builtin_is_signed(from.builtin) && static_cast<i64>(in.value) < 0;
     const bool negative = builtin_is_signed(from.builtin) && static_cast<i64>(in.value) < 0;
     if (negative) return !builtin_is_signed(to.builtin) || (bits < 64 && static_cast<i64>(in.value) < -(i64{1} << (bits - 1)));
     const u32 value_bits = builtin_is_signed(to.builtin) ? bits - 1 : bits;
@@ -8690,7 +8693,7 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
             TArg value = {};
             value.kind = ArgKind::Value;
             value.type = canonical(s, value_type);
-            value.value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+            value.value = v.width >= 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
             if (is_function_address(s, v)) value.reserved = kArgFunction;  // (a function's address)
             d->slots[i] = value;
         } else if (pd.kind == DeclKind::TemplateTemplateParam) {
@@ -11429,7 +11432,8 @@ bool args_equal(const Sema* s, const TArg* a, u32 na, const TArg* b, u32 nb) {
                 // The types are the parameter's on both sides, or not known on one. (But a parameter declared "auto" has the value's.)
                 // (What `value` is depends on `reserved`: a variable's declaration and an element's place may be one number.)
                 if (a[i].value != b[i].value || a[i].reserved != b[i].reserved) return false;
-                if ((a[i].reserved == 0 || a[i].reserved == kArgFloating) && (b[i].reserved == 0 || b[i].reserved == kArgFloating) && a[i].reserved2 == kArgAutoType &&
+                if ((a[i].reserved == 0 || a[i].reserved == kArgFloating || a[i].reserved == kArgWide) &&
+                    (b[i].reserved == 0 || b[i].reserved == kArgFloating || b[i].reserved == kArgWide) && a[i].reserved2 == kArgAutoType &&
                     b[i].reserved2 == kArgAutoType && a[i].type != b[i].type) {
                     return false;
                 }

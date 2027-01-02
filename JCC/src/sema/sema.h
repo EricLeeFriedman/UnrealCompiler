@@ -176,6 +176,8 @@ enum : u8 {
                        // (for a reference) or the pointer's
     kArgUuid = 8,      // ... the address of the GUID a class is declared with, "&__uuidof(C)": `value` the
                        // class's declaration, and `type` a pointer to "const _GUID"
+    kArgWide = 15,  // ... a 128-bit integer that needs both halves: `value` is its place in Sema::wide_args, where equal
+                    // ones have one place
     kArgParamObject = 9,  // ... the object of a class that a parameter of class type is, as another template's reference or
                           // pointer parameter has it ("template <const W& X>" given the "W X" of the template around it):
                           // `value` is where it is in Sema::const_cells, `type` its class, `reserved2` 1 for a pointer
@@ -388,6 +390,7 @@ enum : u8 {
 // DeclInfo::reserved of a constant Var.
 enum : u8 {
     kInfoValueObject = 1,  // `value` is a Value's object << 32 | its bits, `value_type` its type
+    kInfoValueWide = 4,    // `value` is a place in Sema::wide_args: a 128-bit integer that needs both halves
     kInfoValueNever = 2,   // what works out its object or array does what no constant expression does: a throw, an overflow
 };
 
@@ -463,6 +466,8 @@ struct Value {
     u32 object;     // not 0 for a pointer into an array or for an object of a class, which the
                     // evaluator keeps in cells (sema_const.cpp): its first cell + 1, | kValuePersist for
                     // one in Sema::const_cells. `bits` is then the index of the element or slot.
+    u64 high;       // the upper half of a 128-bit integer that `bits` does not say by its sign, `width` then
+                    // 128. (Not set otherwise: high_half.)
 };
 UC_ASSERT_PLAIN_DATA(Value);
 
@@ -1222,6 +1227,7 @@ struct Sema {
     Array<Inst> insts;            // [0] unused
     HashMap<u64, u32> inst_hash;  // an instance's hash to the latest instance with it
     Array<TArg> targs;            // [0] unused
+    Array<u64> wide_args;         // the kArgWide numbers, three words each: low, high, whether unsigned
     Array<u32> subobject_places;  // where in `targs` each kArgPlace header is
     Array<TemplateInfo> templates;      // [0] unused
     HashMap<u32, u32> template_index;   // a template's key declaration to its TemplateInfo

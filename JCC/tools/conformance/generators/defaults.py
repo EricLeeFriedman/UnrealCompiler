@@ -1,106 +1,124 @@
-# defaults.py SEED COUNT: default arguments and default member initializers that are more than a number: lambdas (called there, or kept), objects, other
-# members and "this", earlier template parameters, static variables and counters, lists, conditionals; of functions, members, constructors, templates and
-# generic lambdas, in classes and class templates, reached from aggregates, derived classes, arrays and other defaults.
-import random
-import sys
+# defaults.py SEED COUNT: what is written once and evaluated at each use: default arguments (of functions, templates, member functions,
+# constructors, virtual functions, inherited constructors, call operators) and default member initializers (of classes, class templates,
+# unions, bases and nested aggregates, with braces left out and designators), holding lambdas, consteval calls, statics, exceptions,
+# __builtin_LINE and one another. In a constant program every use is worked out while compiling too, and must agree.
+import os, random, sys
 
-PRE = '''extern "C" int printf(const char*, ...);
-inline int ticks = 0;
-inline int tick(int k = 1) { return ticks += k; }
-template <class T> struct Box { T t{}; constexpr int get() const { return int(t) + int(sizeof(T)); } };
-struct Seen { int v; Seen(int a = tick(10)) : v(a) {} Seen(const Seen& o) : v(o.v + 1) {} ~Seen() { ticks += 100; } int get() const { return v; } };
-template <class T> constexpr int size_of = int(sizeof(T));
-template <class F> struct Fn { F f; int operator()(int x = 2) const { return f(x); } };
-template <class F> Fn(F) -> Fn<F>;
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+import combine
+
+MORE = '''consteval int now(int x) { return x * 3 + 1; }
+consteval int line(int l = __builtin_LINE()) { return l & 7; }
+constexpr int where() { if (__builtin_is_constant_evaluated()) return 1; return 2; }
+struct Imm { int v; consteval Imm(int x, int y = now(2)) : v(x * y) {} };
+constexpr int imm(Imm i, Imm j = 3) { return i.v - j.v; }
+template<int N> struct Lit { char s[N]; int n = N; consteval Lit(const char (&t)[N]) : s() { for (int i = 0; i < N; ++i) s[i] = t[i]; } };
+template<Lit A> consteval int length() { return A.n + A.s[0] % 10; }
+template<class T> constexpr T made(T t = T(7), int k = sizeof(T)) { return t + k; }
 '''
 
 
-class Gen:
-    def __init__(self, r):
-        self.r = r
+class Gen(combine.Gen):
+    def __init__(self, r, constant):
+        super().__init__(r, constant)
+        self.pack, self.locals = '', []
+        self.uses = []     # expressions that use what is declared so far; '@' is a number
 
-    def value(self, names, depth=0, generic=True):
-        """An expression of type int. `names`: what it may name."""
+    def small(self, names):
         r = self.r
-        n = r.randint(1, 9)
-        some = [str(n), 'tick()', 'tick(%d)' % n, '[] { return %d; }()' % n, '[](int x = %d) { return x + 1; }()' % n, '[](auto x) { return int(sizeof(x)) + %d; }(%s)' % (n, r.choice(["'a'", '1', '2LL'])),
-                'Seen().get()', 'Seen(%d).get()' % n, 'Box<char>{%d}.get()' % n, '[] { static int c = %d; return ++c; }()' % n, 'Fn{[](int x) { return x * %d; }}()' % n,
-                '[] { struct L { int q = %d; int m() const { return q + 1; } }; return L{}.m(); }()' % n]
-        if not generic:
-            some = [one for one in some if 'auto x' not in one]  # (clang 20 refuses one in a generic lambda's default argument)
-        if names:
-            a = r.choice(names)
-            some += [a, a, '(%s > 3 ? %s : %d)' % (a, a, n), 'int(sizeof(%s)) + %d' % (a, n)]
-        if depth < 2 and r.random() < .4:
-            return '%s %s %s' % (self.value(names, depth + 1, generic), r.choice('+-*'), self.value(names, depth + 1, generic))
-        return r.choice(some)
+        k = r.randint(1, 9)
+        return r.choice([lambda: str(k), lambda: 'now(%d)' % k, lambda: 'line()', lambda: 'imm(%d)' % k, lambda: 'imm(%d, %d)' % (k, k + 1), lambda: 'length<"a%s">()' % ('b' * (k % 4)),
+                         lambda: 'made<%s>()' % r.choice(['int', 'short', 'long long']), lambda: 'made(%d)' % k] + [lambda: r.choice(names)] * (3 if names else 0) +
+                        ([lambda: r.choice(self.uses).replace('@', str(k))] * 3 if self.uses else []))()
 
-    def member_value(self, names, templated):
-        """One of a default member initializer, which may use "this"."""
+    # An expression where no local variable can be captured: with `names` it is in a class, whose members those are.
+    def body(self, names, depth, inside):
         r = self.r
-        if names and r.random() < .5:
-            a = r.choice(names)
-            return r.choice(['[this] { return %s + 1; }()' % a, '[&] { return this->%s * 2; }()' % a, '[this](auto k) { return %s + k; }(2)' % a, 'this->%s + 3' % a, 'twice(%s)' % a, '[=, this] { return [&] { return %s; }() + 1; }()' % a,
-                             '[*this] { return %s; }()' % a if r.random() < .0 else '%s' % a])
-        if templated and r.random() < .4:
-            return r.choice(['size_of<T>', 'Box<T>{}.get()', '[] { return int(sizeof(T)); }()', '[](T t) { return int(t) + 1; }(T(2))', 'int(T(5))'])
-        return self.value([])
+        if depth <= 0 or r.random() < .35: return self.small(names)
+        x = self.name('v')
+        kept = self.locals
+        self.locals = [x]
+        inner = self.e(depth, [x] + names, 'int')
+        self.locals = kept
+        head = r.choice(['[&]', '[this]', '[=, this]', '[&, this]']) if inside else '[]'
+        return r.choice([
+            lambda: '%s(int %s) { return %s; }(%s)' % (head, x, inner, self.small(names)),
+            lambda: '%s(auto %s) { return %s; }(%s)' % (head, x, inner, self.small(names)),
+            lambda: '%s(int %s = %s) { return %s; }()' % (head, x, self.small([]), inner),
+            lambda: '%s(auto... a) { int %s = (0 + ... + a); return %s; }(%s, %s)' % (head, x, inner, self.small(names), self.small(names)),
+            lambda: '%s<class T = int>(T %s) { if consteval { return %s; } else { return %s; } }(%s)' % (head, x, inner, inner, self.small(names)) if False else '%s<class T = int>(int %s) { T t = %s; return t; }(%s)' % (head, x, inner, self.small(names)),
+            lambda: '(%s + %s)' % (self.small(names), self.small(names)),
+            lambda: 'L(%s).get()' % self.small(names),
+            lambda: 'Agg{.a = %s}.c[1]' % self.small(names),
+        ])()
 
-    def program(self):
+    def declare(self, i):
         r = self.r
-        text, asks = PRE, []
-        for k in range(3):
-            templated = r.random() < .6
-            inside, fields = '', []
-            for j in range(r.randint(1, 4)):
-                init = self.member_value(fields, templated)
-                f = 'f%d' % j
-                kind = r.randint(0, 5)
-                if kind == 5:
-                    inside += 'int %s : 9 = %s; ' % (f, init)
-                elif kind == 4:
-                    inside += 'int %sa[2] = {%s, %s}; int %s = %sa[1]; ' % (f, init, self.member_value(fields, templated), f, f)
-                elif kind == 3:
-                    inside += 'int %s{%s}; ' % (f, init)
-                elif kind == 2:
-                    inside += 'Seen %ss{%s}; int %s = %ss.v; ' % (f, init, f, f)
-                else:
-                    inside += 'int %s = %s; ' % (f, init)
-                fields.append(f)
-            own = ['size_of<T>', 'int(sizeof(T))'] if templated else []
-            inside += 'static int twice(int x) { return x * 2; } int sum() const { return %s; } ' % ' + '.join('%s * %d' % (f, i * 2 + 1) for i, f in enumerate(fields))
-            inside += 'int am(int x = %s, int y = %s) const { return x * 3 + y + f0; } ' % (self.value(own), self.value(own))
-            inside += 'template <class U = %s, int N = %d> int tm(U u = U(%s), int z = int(sizeof(U)) * N) const { return int(u) + z; } ' % (r.choice(['char', 'int', 'short']), r.randint(1, 4), r.randint(1, 9))
-            aggregate = r.random() < .6
-            if not aggregate:
-                inside += r.choice(['S%d() {} S%d(int a, int b = %s) : f0(a + b) {} ' % (k, k, self.value(own)), 'S%d(int a = %s) : f0(a) {} ' % (k, self.value(own)),
-                                    'S%d(int a = %s, int b = %s) { f0 = a * b; } ' % (k, self.value(own), self.value(own))]) if 'f0 :' not in inside or True else ''
-            name = 'S%d' % k
-            text += '%sstruct %s { %s};\n' % ('template <class T> ' if templated else '', name, inside)
-            full = '%s<%s>' % (name, r.choice(['int', 'char', 'long long'])) if templated else name
-            text += 'struct D%d : %s { int d = %s; int all() const { return sum() + d; } };\n' % (k, full, r.choice(['f0 + 1', 'this->f0 * 2', '[this] { return f0; }()', 'sum()', self.value([])]))
-            makes = ['%s{}' % full, '%s()' % full, '%s{%d}' % (full, r.randint(1, 9)), 'D%d{}' % k]
-            for make in r.sample(makes, 3):
-                asks.append(r.choice(['%s.sum()', '%s.am()', '%s.am(2)', '%s.tm()', '%s.template tm<long long>()' if False else '%s.tm(\'a\')', '[] { %s a[2]; return a[1].sum() + a[0].am(); }()' % full if False else '%s.sum()']) % make)
-            asks.append('D%d{}.all()' % k)
-            asks.append('[] { auto p = new %s[2]{}; int s = p[1].sum() + p[0].am(); delete[] p; return s; }()' % full)
-            # functions
-            params = []
-            for j in range(r.randint(1, 3)):
-                params.append('int p%d = %s' % (j, self.value([])))
-            names = ['p%d' % j for j in range(len(params))]
-            text += 'inline int fn%d(%s) { return %s; }\n' % (k, ', '.join(params), ' * 3 + '.join(names))
-            text += 'template <class T, class U = %s> int ft%d(T t, U u = %s, int z = %s) { return int(t) * 5 + int(u) * 2 + z + int(sizeof(U)); }\n' % (
-                r.choice(['T', 'Box<T>*' if False else 'long long', 'char']), k, r.choice(['U(3)', '[] { return U(4); }()', 'U(sizeof(T))', 'U{}', 'U(tick())']), self.value(own and ['int(sizeof(T))']))
-            # (No lambda as a template parameter's default: clang 20 gives it the name of one in a default argument, and calls that.)
-            text += 'inline constexpr auto gl%d = [](auto x, int y = %s) { return int(x) + y; };\n' % (k, self.value([], generic=False))
-            asks += ['fn%d()' % k, 'fn%d(2)' % k, "ft%d(1)" % k, "ft%d('a', 2)" % k, 'gl%d(3)' % k]
-        r.shuffle(asks)
-        return text + 'int run() {\n' + ''.join('    printf("%%d\\n", %s); printf("%%d ", ticks);\n' % a for a in asks) + '    return 0;\n}'
+        cx = 'constexpr ' if self.constant else ''
+        d = lambda: self.body([], r.randint(0, 2), False)
+        m = lambda *names: self.body(list(names), r.randint(0, 2), True)
+        n = 'D%d' % i
+        kind = r.randrange(13)
+        if kind == 0:
+            self.added = ['%s(@)' % n, '%s()' % n, '%s(@, @)' % n]
+            return '%sint %s(int a = %s, int b = %s, const L& c = L(%s)) { return a * 5 + b * 3 + c.v; }' % (cx, n, d(), d(), self.small([]))
+        if kind == 1:
+            self.added = ['%s(@)' % n, "%s<char>('a')" % n, '%s<int, 2>(@, @)' % n]
+            return 'template<class T, int N = %s> %sint %s(T a, int b = %s + N, T c = T(%s)) { return a + b * 3 + c + N; }' % (r.choice(['now(1)', 'line()', 'sizeof(T)', '[](int k) { return k; }(3)']), cx, n, d(), d())
+        if kind == 2:
+            self.added = ['%s{}.sum()' % n, '%s{@}.sum()' % n, '%s{.b = @}.sum()' % n, '%s{@, @}.sum()' % n, '%s().sum()' % n]
+            return 'struct %s { int a = %s; int b = %s; L c{%s}; int d[2] = {%s, %s}; %sint sum() const { return a + b * 3 + c.v * 5 + d[1]; } };' % (n, m(), m('a'), m('a', 'b'), self.small(['a']), m('c.v'), cx)
+        if kind == 3:
+            self.added = ['%s<int>{}.sum()' % n, '%s<short>{@}.sum()' % n, '%s<long long>().sum()' % n, '%s<int>{.b = @}.sum(@)' % n]
+            return 'template<class T> struct %s { T a = static_cast<T>(%s); int b = static_cast<int>(a + %s); Box<T> c{static_cast<T>(%s)}; %sint sum(int k = %s) const { return static_cast<int>(a + b * 3 + c.x) + k; } };' % (n, m(), m('b' if False else '2'), self.small(['b']), cx, d())
+        if kind == 4:
+            self.added = ['%s().n' % n, '%s(@).n' % n, '%s(@, @).n' % n, '[] { %s x[2] = {{@}}; return x[0].n + x[1].n; }()' % n]
+            return 'struct %s { int k = %s; int n; %s%s(int a = %s, int b = %s) : n(a + b * 2 + k) {} };' % (n, m(), cx, n, d(), d())
+        if kind == 5:
+            self.added = ['%s(@).sum()' % n, '%s(@, @).sum()' % n, '%s{@}.sum()' % n]
+            return 'struct %sB { int n; int e = %s; %s%sB(int a, int b = %s) : n(a - b) {} };\nstruct %s : %sB { using %sB::%sB; int f = %s; L g = %s; %sint sum() const { return n + e * 3 + f * 5 + g.v; } };' % (n, m(), cx, n, d(), n, n, n, n, m('n', 'e'), m('f'), cx)
+        if kind == 6:
+            self.added = ['static_cast<const %sB&>(%s{}).f()' % (n, n), '%s{}.f()' % n, 'static_cast<const %sB&>(%s{}).f(@)' % (n, n)]
+            return 'struct %sB { %svirtual int f(int k = %s) const { return k; } %svirtual ~%sB() {} };\nstruct %s : %sB { int q = %s; %sint f(int k = %s) const override { return k * 3 + q; } };' % (n, cx, d(), cx, n, n, n, m(), cx, d())
+        if kind == 7:
+            self.added = ['%s(@)' % n, '%s()' % n]
+            return '%sauto %s = [k = %s](int a = %s, auto... r) { return a * 2 + k + static_cast<int>(sizeof...(r)); };' % (cx or 'static ', n, d(), self.small([]))
+        if kind == 8:
+            self.added = ['%s{}.in.b' % n, '%s{{@}}.sum()' % n, '%s{@, @}.sum()' % n, '%s{.o = @}.sum()' % n]
+            return 'struct %s { struct In { int a = %s; int b = a + 1; } in; int o = in.b + %s; In arr[2] = {{o}, {}}; %sint sum() const { return in.a + o * 3 + arr[0].b + arr[1].a; } };' % (n, self.small([]), self.small([]), cx)
+        if kind == 9:
+            self.added = ['%s{}.a' % n, '%s{.a = @}.a' % n]
+            return 'union %s { %s };' % (n, 'int a = %s; short s;' % m())
+        if kind == 10:
+            self.added = ['%s<now(2)>' % n, '%s<@>' % n, '(%s<@> + %s<1>)' % (n, n)]
+            return 'template<int N> %s int %s = %s + N;' % ('constexpr' if self.constant else 'inline', n, d())
+        if kind == 11:
+            self.added = ['%s<int>::go(@)' % n, '%s<char>::go()' % n, '%s<int>{}.of(@)' % n]
+            return 'template<class T> struct %s { static %sint go(int a = %s, int b = sizeof(T)) { struct In { int x = %s; int y = x * 2; }; return a + b + In{}.y + In{b}.y; } T t = %s; %sint of(auto k, int z = %s) const { return k + z + t; } };' % (n, cx, d(), self.small([]), self.small([]), cx, d())
+        self.added = ['%s{}.sum()' % n, '%s{@, @}.sum()' % n, '%s(@).sum()' % n]
+        return 'struct %s { int a; int b; %s%s() : %s(%s) {} %s%s(int x, int y = %s) : a(x), b(y) {} %sint sum() const { return get(a); } %sint get(int k, int z = %s) const { return k * z + b; } };' % (n, cx, n, n, d(), cx, n, d(), cx, cx, d())
+
+
+def program(r):
+    constant = r.random() < .4
+    g = Gen(r, constant)
+    decls = []
+    for i in range(r.randint(2, 5)):
+        decls.append(g.declare(i))
+        g.uses += g.added
+    text = '// C++23\n' + combine.PRE + (combine.QUIET if constant else combine.TRACED) + combine.COMMON + MORE + '\n'.join(decls) + '\nint run() {\n'
+    for _ in range(r.randint(4, 8)):
+        c = r.choice(g.uses)
+        while '@' in c: c = c.replace('@', str(r.randint(0, 9)), 1)
+        text += '  printf("= %%d\\n", static_cast<int>(%s));\n' % c
+        if constant: text += '  { constexpr int k = %s; printf("k %%d\\n", k); }\n' % c
+        elif r.random() < .3: text += '  for (int i = 0; i < 2; ++i) printf("= %%d\\n", static_cast<int>(%s));\n' % c
+    if not constant: text += '  printf("live %d\\n", live);\n'
+    return text + '  return 0;\n}\n'
 
 
 if __name__ == '__main__':
     seed, count = int(sys.argv[1]), int(sys.argv[2])
     for i in range(count):
         print('%%%% %d_%d' % (seed, i))
-        print(Gen(random.Random('defaults %d %d' % (seed, i))).program())
+        print(program(random.Random(seed * 100003 + i)))

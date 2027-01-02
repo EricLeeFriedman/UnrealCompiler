@@ -1,4 +1,4 @@
-// flags: -Wconversion -Wsign-conversion -Wshorten-64-to-32 -Wno-c++11-narrowing
+// flags: -Wconversion -Wsign-conversion -Wshorten-64-to-32 -Wimplicit-int-float-conversion -Wno-c++11-narrowing
 struct S { int a; unsigned b; };
 struct P { P(unsigned, unsigned) {} };
 enum { NONE = -1 };
@@ -8,6 +8,8 @@ void f(unsigned u, int i, long long l, double d, unsigned long long n, char c, b
     int x{ u }; // error
     float z{ d }; // error
     S s3{ l }; // error
+    float whole{ l };
+    float wholes[2] = { l, 16777217 };
     S s4{ 1, 2u };
     int* p = new int[i]; // error
     int* q = new int[u];

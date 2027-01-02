@@ -4654,7 +4654,11 @@ static void check_listed_values(BugWalk* w, u32 list, QualType type) {
     const auto put = [&](u32 item, QualType to) {
         const NodeKind kind = p->nodes.data[item].kind;
         if (kind == NodeKind::InitList) check_listed_values(w, item, to);
-        else if (kind != NodeKind::Designator && kind != NodeKind::Pack) check_constant_conversion(w, item, to);
+        if (kind == NodeKind::InitList || kind == NodeKind::Designator || kind == NodeKind::Pack) return;
+        // (But of an integer given to a floating-point number, "float f = {n};", it says nothing in a list.)
+        const Type given = value_type(w, item);
+        if (floating_rank(canonical_type(s, to)) != 0 && (given.kind == TypeKind::Enum || (given.kind == TypeKind::Builtin && builtin_is_integer(given.builtin)))) return;
+        check_constant_conversion(w, item, to);
     };
     if (object.kind == TypeKind::Builtin || object.kind == TypeKind::Enum) {
         if (n.first == n.last) put(n.first, type);

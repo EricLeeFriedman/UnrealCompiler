@@ -41127,29 +41127,6 @@ static bool alone_of_its_name(Sema* s, u32 fn) {
     return true;
 }
 
-// Whether argument-dependent lookup of an argument of a type among `inst`'s arguments finds a function of the name of `fn`
-// in another namespace than `fn`'s, which may be preferred to it.
-static bool another_found_by_arguments(Sema* s, u32 fn, u32 inst) {
-    const Parser* p = s->p;
-    const Decl& d = p->decls.data[fn];
-    if (inst == 0 || d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Namespace) return false;
-    const Inst& in = s->insts.data[inst];
-    for (u32 i = 0; i < in.arg_count + in.bind_count; ++i) {
-        const TArg& arg = s->targs.data[i < in.arg_count ? in.first_arg + i : in.first_bind + i - in.arg_count];
-        if (arg.kind != ArgKind::Type || arg.type == 0 || is_unresolved(s, arg.type)) continue;
-        const Type t = canonical_type(s, arg.type);
-        if (t.kind != TypeKind::Record) continue;
-        u32 scope = p->decls.data[t.a].scope;
-        for (u32 steps = 0; scope != 0 && steps < 32 && p->scopes.data[scope].kind != ScopeKind::Namespace; ++steps) scope = p->decls.data[p->scopes.data[scope].owner].scope;
-        if (scope == 0 || scope == d.scope) continue;
-        const u32* at = p->names.find((u64{scope} << 32) | d.name);
-        if (at == nullptr || *at == 0) continue;
-        const DeclKind kind = p->decls.data[*at].kind;
-        if (kind == DeclKind::Function || kind == DeclKind::FunctionTemplate) return true;
-    }
-    return false;
-}
-
 QualType deduced_return(Sema* s, u32 fn, u32 inst, bool as_decltype, QualType written) {
     if (QualType ordering = defaulted_ordering(s, fn, inst); ordering != 0) return ordering;
     // (One that is deleted: as one written so, see deduce_return.)

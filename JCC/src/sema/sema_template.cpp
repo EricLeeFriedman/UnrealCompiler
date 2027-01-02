@@ -10736,6 +10736,28 @@ bool specializes_nothing(Sema* s, u32 class_decl) {
     if (end == 0 || leading_requires(s, class_decl) != 0) return false;
     Deduction primary = {};
     deduction_begin(s, &primary, d.target);
+    // A pack expansion, "A<T..., U...>", is the last argument and stands for a pack: "template <class> struct A;
+    // template <class... T> struct A<T*...>" is not more specialized.
+    for (u32 tok = less + 1, index = 0, depth = 0; tok < p->toks.count; ++tok) {
+        const Tok mark = tok_at(s, tok).kind;
+        if (mark == Tok::LParen || mark == Tok::LBrace || mark == Tok::LSquare) {
+            tok = skip_group(s, tok, p->toks.count) - 1;
+        } else if (mark == Tok::Less) {
+            ++depth;
+        } else if (mark == Tok::Greater && depth != 0) {
+            --depth;
+        } else if (mark == Tok::GreaterGreater && depth >= 2) {
+            depth -= 2;
+        } else if (mark == Tok::Greater || (mark == Tok::GreaterGreater && depth == 0)) {
+            if (tok_is(s, tok - 1, Tok::Ellipsis) && index < primary.count && !(p->decls.data[primary.params[index]].flags & kDeclPack)) return true;
+            break;
+        } else if (mark == Tok::GreaterGreater || mark == Tok::Semi) {
+            break;
+        } else if (mark == Tok::Comma && depth == 0) {
+            if (tok_is(s, tok - 1, Tok::Ellipsis)) return true;
+            ++index;
+        }
+    }
     u32 count = 0;
     u32 last = d.target;  // (A parameter declared before the template is one of a template around it.)
     for (u32 tok = less + 1; tok + 1 < end; ++count) {

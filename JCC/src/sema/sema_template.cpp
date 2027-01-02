@@ -14133,8 +14133,9 @@ static void check_partial_defined_again(Sema* s, u32 decl) {
     }
 }
 
-// Whether a function template that explicit instantiation `decl` may name writes a parameter with "decltype", "throw" or
-// "noexcept", whose types are not compared with what is written there, "template<class... T> void g(int() throw(T...));".
+// Whether a function template that explicit instantiation `decl` may name writes a parameter or its result with "decltype",
+// "throw" or "noexcept", whose types are not compared with what is written there, "template<class... T> void g(int()
+// throw(T...));", or has a template parameter written with parentheses, "template <void F() = f>", which is not deduced here.
 static bool instantiated_by_what_it_says(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -14143,11 +14144,21 @@ static bool instantiated_by_what_it_says(Sema* s, u32 decl) {
     for (u32 x = latest != nullptr ? *latest : 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& o = p->decls.data[x];
         if (o.kind != DeclKind::FunctionTemplate || o.target == 0) continue;
+        u32 params[64];  // plain-data-ok: template_params fills what it counts
+        const u32 count = template_params(s, x, params, 64);
+        for (u32 i = 0; i < count && i < 64; ++i) {
+            const DeclSyntax* of = syntax_or_null(s, params[i]);
+            for (u32 t = of != nullptr ? of->spec_first : 0; of != nullptr && t < max_of(of->spec_end, of->decl_end); ++t) {
+                if (tok_is(s, t, Tok::LParen)) return true;
+            }
+        }
         u32 tok = p->decls.data[o.target].tok;
+        const DeclSyntax* sx = syntax_or_null(s, o.target);
+        const u32 first = sx != nullptr && sx->spec_first != 0 && sx->spec_first < tok ? sx->spec_first : tok;
         while (tok < p->toks.count && !tok_is(s, tok, Tok::LParen)) ++tok;
         const u32 end = tok < p->toks.count ? skip_group(s, tok, p->toks.count) : tok;
-        for (; tok < end; ++tok) {
-            const Kw kw = kw_at(s, tok);
+        for (u32 t = first; t < end; ++t) {
+            const Kw kw = kw_at(s, t);
             if (kw == Kw::decltype_ || kw == Kw::throw_ || kw == Kw::noexcept_) return true;
         }
     }

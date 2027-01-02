@@ -54958,10 +54958,11 @@ static void want_defined_object(Sema* s, u32 decl) {
     const QualType object = objects_in(s, type);
     if (object == 0 || is_unresolved(s, object) || canonical_type(s, object).kind != TypeKind::Record) return;
     s->asking_tok = d.tok;
-    if (d.init == 0) want_made(s, type, 0, true);
     Typer t = {};
     typer_begin(s, &t, decl);
     want_maker(s, &t, decl, type);
+    // (Not where the class's own constructor is chosen: "M() : m(1) {}" says itself how its members are made.)
+    if (d.init == 0) want_compilers(s, type, constructor_for(&t, canonical(s, object) & ~kQualMask, 0, false, 0));
 }
 
 // The explicit instantiation definitions, "template void f<int>(int);", "template class X<int>;" and "template void X<int>::f();", use

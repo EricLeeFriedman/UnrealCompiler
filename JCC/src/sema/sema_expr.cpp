@@ -55690,7 +55690,7 @@ static void drop_uses_of_undeclared_members(Sema* s) {
             const bool uses = (code == DiagCode::NoMember || code == DiagCode::NoMatchingFunction || code == DiagCode::UndeclaredIdentifier) &&
                               ((tok_at(s, other.tok).kind == Tok::Identifier && tok_at(s, other.tok).ident == name) ||
                                (other.tok > 0 && tok_at(s, other.tok - 1).kind == Tok::Identifier && tok_at(s, other.tok - 1).ident == name));
-            if (uses && other.severity == static_cast<u8>(DiagSeverity::Error)) --s->error_count;
+            if (uses && other.tok > told.tok && other.severity == static_cast<u8>(DiagSeverity::Error)) --s->error_count;
             else s->diags.data[kept++] = other;
         }
         s->diags.count = kept;

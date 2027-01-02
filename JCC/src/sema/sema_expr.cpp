@@ -26843,7 +26843,8 @@ static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& fr
         if (to_ref && glvalue && rt.kind == TypeKind::Record && rf.kind == TypeKind::Record && casts_away_qualifiers(s, from.type, tc.a) == CastsAway::Yes) {
             u32 down = 0;
             bool hidden = false;
-            if (base_subobjects(s, Entity{rf.a, rf.d}, Entity{rt.a, rt.d}, &down, &hidden) && down != 0 && expr_converts(s, from, to) == 0) return true;
+            if (base_subobjects(s, Entity{rf.a, rf.d}, Entity{rt.a, rt.d}, &down, &hidden) && down != 0 && expr_converts(s, from, to) == 0 &&
+                explicit_reference_conversions(s, from, to) == 0) return true;
         }
         // ("static_cast<A&>(c)" of a class that has nothing to do with A, and no conversion function that gives one.)
         if (glvalue && canonical_type(s, to).kind == TypeKind::LValueRef && !(qt_quals(canonical(s, tc.a)) & kQualConst) && rt.kind == TypeKind::Record && rf.kind == TypeKind::Record && rt.a != rf.a &&
@@ -26852,7 +26853,7 @@ static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& fr
             u32 below = 0;
             bool hidden = false;
             if (base_subobjects(s, Entity{rt.a, rt.d}, Entity{rf.a, rf.d}, &up, &hidden) && base_subobjects(s, Entity{rf.a, rf.d}, Entity{rt.a, rt.d}, &below, &hidden) && up == 0 && below == 0 &&
-                expr_converts(s, from, to) == 0) return true;
+                expr_converts(s, from, to) == 0 && explicit_reference_conversions(s, from, to) == 0) return true;
         }
         if (tc.kind == TypeKind::Pointer) {
             if (from_null) return false;

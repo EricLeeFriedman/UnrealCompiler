@@ -43,3 +43,4 @@ struct Fixed {
 int Fixed::one() { return 1; }  // error
 int Fixed::two() { return 0; }
 int Fixed::two(int) { return 0; }
+namespace still_right { __attribute__((aligned("a"[0] - 89))) int of_a_letter; }

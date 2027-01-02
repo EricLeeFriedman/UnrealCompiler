@@ -4171,7 +4171,13 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                 if (!ok) break;
                 if (ds.is_typedef && p->tentative == 0 && !p->lang_c) fail(p, "a template parameter cannot be declared 'typedef'");  // (and read on)
                 if (p->tentative == 0 && !p->lang_c) {
+                    // (Of its own words: a lambda inside "decltype(...)" may have a static variable.)
+                    u32 depth = 0;
                     for (u32 at_tok = ds.first_tok; at_tok < p->pos; ++at_tok) {
+                        const Tok kind = p->toks.data[at_tok].kind;
+                        if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++depth;
+                        if (depth != 0 && (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare)) --depth;
+                        if (depth != 0) continue;
                         const Kw word = kw_of(p->toks.data[at_tok]);
                         if (word == Kw::thread || word == Kw::thread_local_ || word == Kw::static_ || word == Kw::extern_) {
                             fail(p, "a template parameter has no storage class");  // (and read on)

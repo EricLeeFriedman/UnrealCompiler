@@ -8,3 +8,14 @@ void f(const B& b, B& m) {
     D& kept = static_cast<D&>(m);
     const D& same = static_cast<const D&>(b);
 }
+
+// An explicit conversion function gives the reference.
+struct Related : B { int e; };
+struct Giver { explicit operator B&() const; };
+struct Inheriting : Giver {};
+struct Nothing { explicit operator int() const; };
+void given(const Giver& giver, const Inheriting& inheriting, Nothing& nothing) {
+    B& first = static_cast<B&>(giver);
+    B& second = static_cast<B&>(inheriting);
+    B& third = static_cast<B&>(nothing);  // error
+}

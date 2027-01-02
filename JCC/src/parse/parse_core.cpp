@@ -1257,8 +1257,9 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
         // ("aligned("s")", "aligned(1.5)", "aligned({})": an alignment is a whole number.)
         if ((scoped ? known_scope : !brackets) && count == 1 && first_argument != 0 && str_eq(name, str_lit("aligned"))) {
             const PpToken& value = p->toks.data[first_argument];
-            bool wrong = value.kind == Tok::LBrace || (value.kind >= Tok::StringLiteral && value.kind <= Tok::Utf32StringLiteral);
-            if (value.kind == Tok::Number && p->toks.data[first_argument + 1].kind == Tok::RParen) {
+            const bool alone = p->toks.data[first_argument + 1].kind == Tok::RParen;
+            bool wrong = value.kind == Tok::LBrace || (alone && value.kind >= Tok::StringLiteral && value.kind <= Tok::Utf32StringLiteral);
+            if (alone && value.kind == Tok::Number) {
                 const Str written = pp_spelling(p->pp, &p->arena, value);
                 for (u32 c = 0; c < written.len; ++c) wrong = wrong || written.data[c] == '.';
             }

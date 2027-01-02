@@ -50,3 +50,7 @@ template <int N> struct Sized { char text[N] = "ab"; };
 // A destructor is instantiated by its class's name after the "~", where no template goes by it.
 template <class T> struct Ended { virtual ~Ended() {} };
 template Ended<int>::~Ended();
+namespace storage_inside {
+template <decltype([] { static int x = 0; return x; }()) V> struct Kept {};
+Kept<1> kept;
+}

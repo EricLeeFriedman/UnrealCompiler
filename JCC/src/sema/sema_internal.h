@@ -2088,6 +2088,8 @@ u32 union_slots(Sema* s, const RecordLayout* layout, u32 depth);
 // Whether `cls` is an aggregate although it declares constructors (C++17 and before).
 bool aggregate_declaring_constructors(Sema* s, QualType cls);
 int constructor_is_explicit(Sema* s, u32 fn, u32 inst);
+// Whether a call of `fn` of instance `inst` may throw: 0, 1, or -1 where that is not told.
+int function_throws(Sema* s, u32 fn, u32 inst, u32 depth);
 int default_constructor_is_explicit(Sema* s, QualType cls, u32 fn, u32 inst);
 int const_default_inits(Sema* s, QualType type, u32 depth);
 // Whether the implicit default constructor of the class `type` is certainly deleted.

@@ -977,6 +977,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     bool provided_copy_assign = false;  // a copy assignment of its own with a body
     bool assigned_by_value = false;
     bool copy_assign_usable = false;  // one whose requires-clause, if any, holds
+    bool const_assign_usable = false;  // one declared const, which takes an object that is not const too
     bool constrained_dtor = false;    // a destructor whose requires-clause holds
     bool keeps_value = false;         // a member of its own is a reference or const
     const bool is_union = (p->decls.data[def].flags & kDeclUnion) != 0;
@@ -1236,7 +1237,10 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 } else if (is_assign) {
                     // (One declared const, "const tuple& operator=(const tuple&) const", is taken by
                     // a const object only: it makes no plain assignment less trivial.)
-                    if (ft.flags & kTypeConst) continue;
+                    if (ft.flags & kTypeConst) {
+                        const_assign_usable = const_assign_usable || (!move && !(extra & kSyntaxDeleted) && !has_trailing_requires(s, c));
+                        continue;
+                    }
                     // (One whose requires-clause does not hold is none; of those that hold, one
                     // that a more constrained one beats is not eligible, [class.prop]/1, so what
                     // they add waits for all of them, below.)
@@ -1275,7 +1279,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     const u32 assign_parts = facts;  // what its bases and members say
     if (provided_copy_assign) facts &= ~kClassDeletedCopyAssign;
     // (Copy assignments it declares, none of which holds: it is given none beside them, "C& operator=(const C&) requires (N != 3);".)
-    if (declares_copy_assign && !copy_assign_usable) facts |= kClassDeletedCopyAssign | kClassNonTrivialCopyAssign;
+    // (One that is const alone is the class's copy assignment, "int operator=(const A&) const": it is not trivial, and none is deleted.)
+    if (declares_copy_assign && !copy_assign_usable) facts |= (const_assign_usable ? 0u : static_cast<u32>(kClassDeletedCopyAssign)) | kClassNonTrivialCopyAssign;
     bool const_assign_given = false;    // the one that takes a const object is defaulted
     bool other_assign = false;          // one takes an object that is not const, and is not trivial
     for (u32 i = 0; i < assign_count; ++i) {
@@ -6822,6 +6827,22 @@ int assigning_throws(Sema* s, const Expr& to, const Expr& from) {
 int making_throws(Sema* s, const Expr& from, QualType to) {
     if (from.type == 0 || is_unresolved(s, from.type) || is_unresolved(s, to) || from.is_list) return -1;
     const QualType types[2] = {to, type_reference(s, canonical(s, from.type), from.category != kLvalue)};
+    // (This is copy-initialization: no explicit constructor is among them, though is_constructible's "T t(a)" may find one the better match.)
+    // (A reference to a class binds a temporary made the same way, where the value is not of the class or of one derived from it.)
+    Type made = canonical_type(s, to);
+    QualType target = to;
+    if (made.kind == TypeKind::LValueRef || made.kind == TypeKind::RValueRef) made = canonical_type(s, target = made.a);
+    const Type source = canonical_type(s, from.type);
+    bool base = false;
+    Why derived_why = Why::None;
+    if (made.kind == TypeKind::Record && !(source.kind == TypeKind::Record &&
+                                          ((source.a == made.a && source.d == made.d) || (is_base_of(s, Entity{made.a, made.d}, Entity{source.a, source.d}, &base, &derived_why, 0) && base)))) {
+        const OverloadResult r = resolve_constructor(s, canonical(s, target) & ~kQualMask, &from, 1, true, false);
+        if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.converter == 0 && r.decl != 0 && constructor_is_explicit(s, r.decl, r.inst) == 0) {
+            const int throws = function_throws(s, r.decl, r.inst, 0);
+            if (throws >= 0) return throws == 1 || defaults_throw(s, types, 2) ? 1 : 0;
+        }
+    }
     Value quiet = {};
     Why why = Why::None;
     if (!trait_value(s, Trait::IsNothrowConstructible, types, 2, &quiet, &why)) return -1;

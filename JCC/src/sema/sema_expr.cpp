@@ -7034,7 +7034,7 @@ static bool template_named_before(Sema* s, u32 head, u32 tmpl) {
 // parameter they say nothing of and that has no default, or a pack, or two of them take the arguments: what the name is given to tells which
 // function is meant, [over.over]. *out, what the name is typed
 // as, tells it then: see Expr::address_args.
-static bool open_template_args(Typer* t, const Node& n, u32 decl, u32 inst, Expr* out) {
+static bool open_template_args(Typer* t, const Node& n, u32 decl, u32 inst, Expr* out, bool defaulted_too = false) {
     Sema* s = t->s;
     const Parser* p = s->p;
     const DeclKind kind = p->decls.data[decl].kind;
@@ -7065,7 +7065,7 @@ static bool open_template_args(Typer* t, const Node& n, u32 decl, u32 inst, Expr
             if (!fits || template_named_before(s, heads[h], x)) continue;
             // (A pack may go on past the arguments written for it. And of two templates what the name is given to chooses.)
             open = pack || ++fitting > 1;
-            for (u32 i = written.count; i < count && !open; ++i) open = !template_param_has_default(s, x, params[i], i);
+            for (u32 i = written.count; i < count && !open; ++i) open = defaulted_too || !template_param_has_default(s, x, params[i], i);
         }
     }
     if (open) {
@@ -7108,7 +7108,7 @@ static bool open_template_args(Typer* t, const Node& n, u32 decl, u32 inst, Expr
 
 // The name in the argument `node`, "f<int>", "&f<>" or "(f<int>)", where open_template_args is so of it, and *out, which `node` was typed as,
 // the argument that is: a null pointer where the arguments written say all of no one function. 0 where it is not that.
-static u32 open_template_id(Typer* t, u32 node, Expr* out) {
+static u32 open_template_id(Typer* t, u32 node, Expr* out, bool given = false) {
     Sema* s = t->s;
     const Parser* p = s->p;
     u32 named = node;
@@ -7118,9 +7118,13 @@ static u32 open_template_id(Typer* t, u32 node, Expr* out) {
     const Node& n = p->nodes.data[named];
     u32 decl = 0;
     u32 inst = 0;
-    if (out->type != 0 || skip_template_args(s, n.tok + 1) == 0 || !resolve_set(t, n, &decl, &inst) || decl == 0) return 0;
-    Expr open = prvalue(type_builtin(s, Builtin::NullPtr));
-    if (!open_template_args(t, n, decl, inst, &open)) return 0;
+    // (An argument "f<int>" that defaults complete is yet told by a pointer to a function it is given to, [temp.deduct.funcaddr]: the
+    // type of the pointer says a parameter before its default does.)
+    const bool defaulted = given && out->type != 0 && !is_unresolved(s, out->type) && canonical_type(s, out->type).kind == TypeKind::Function;
+    if ((out->type != 0 && !defaulted) || skip_template_args(s, n.tok + 1) == 0 || !resolve_set(t, n, &decl, &inst) || decl == 0) return 0;
+    // (Defaulted, it keeps its type: that is what every other parameter takes it as.)
+    Expr open = defaulted ? *out : prvalue(type_builtin(s, Builtin::NullPtr));
+    if (!open_template_args(t, n, decl, inst, &open, defaulted)) return 0;
     *out = open;
     return named;
 }
@@ -16103,7 +16107,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     for (; at < listed; ++at) {
         args[at] = arg_type(at);
         if (written_args[at].use == 0 && templates_n < 4) {
-            if (const u32 open = open_template_id(t, written_args[at].node, &args[at]); open != 0) {
+            if (const u32 open = open_template_id(t, written_args[at].node, &args[at], true); open != 0) {
                 u32 inside = written_args[at].node;
                 while (p->nodes.data[inside].kind == NodeKind::Paren && p->nodes.data[inside].first != 0) inside = p->nodes.data[inside].first;
                 args[at].takes_address = p->nodes.data[inside].kind == NodeKind::Unary;
@@ -32252,6 +32256,9 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                 }
                 for (u32 arg = list ? part.first : child; arg != 0; arg = list ? p->nodes.data[arg].next : 0) {
                     int one = expr_valid(t, arg, depth + 1);
+                    // (A function template's name has no type of its own: what it is given to says which function, below.)
+                    Expr named = {};
+                    if (one < 0 && list && functions_in_list(t, arg, &named)) continue;
                     if (one <= 0) return one;
                 }
                 // (The bound of an array, written in the type: converted to a size_t, [expr.new]/9.)
@@ -32870,7 +32877,7 @@ static int lambda_noexcept_for_call(Typer* t, u32 lambda, u32 call, QualType clo
     return result;
 }
 
-static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth);
+int function_throws(Sema* s, u32 fn, u32 inst, u32 depth);
 
 // Whether the comparison operator `fn` declared "= default" may throw: as the comparisons of the class's bases and members it is made of
 // do ([except.spec]/11). 0, 1 or -1 as function_throws has them.
@@ -32961,7 +32968,7 @@ static int defaulted_special_throws(Sema* s, u32 fn, u32 inst) {
 
 // Whether calling function `fn` (in `inst`) may throw, by its exception specification: 0 if it
 // certainly does not, 1 if it may, -1 if not told.
-static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
+int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
     if (d.kind != DeclKind::Function) return -1;
@@ -34690,9 +34697,18 @@ static int chosen_throws(ListItems* items, QualType self, const OverloadResult& 
     // (Then what makes the constructor's parameters from the elements, one for each, or the elements of its std::initializer_list.)
     const QualType type_of_it = expr_decl_type(s, chosen.decl, chosen.inst);
     const Type ft = type_of_it != 0 && !is_unresolved(s, type_of_it) ? canonical_type(s, type_of_it) : Type{};
-    if (ft.kind != TypeKind::Function || chosen.list_inner || (chosen.list_element == 0 && ft.c < items->count)) return -1;
+    // (What goes beyond the parameters to "..." is evaluated and passed as it is.)
+    const bool variadic = ft.kind == TypeKind::Function && (ft.flags & kTypeVariadic) != 0;
+    if (ft.kind != TypeKind::Function || chosen.list_inner || (chosen.list_element == 0 && ft.c < items->count && !variadic)) return -1;
     note_throws(items, default_arguments_throw(s, chosen.decl, chosen.inst, chosen.list_element != 0 ? 1 : items->count));
     while (items->at < items->count && items->result == 0) {
+        if (chosen.list_element == 0 && items->at >= ft.c) {
+            const u32 extra = items->nodes[items->at];
+            if (p->nodes.data[extra].kind == NodeKind::InitList || items->pack[items->at] != 0) return -1;
+            note_throws(items, expression_throws(t, extra, items->depth + 1));
+            ++items->at;
+            continue;
+        }
         const QualType to = chosen.list_element != 0 ? chosen.list_element : s->type_lists.data[ft.b + items->at];
         // (And the ending of the parameter, or of the object made for a reference.)
         const u32 node = items->nodes[items->at];
@@ -40829,7 +40845,10 @@ int closure_as_operand(Typer* t, const Expr& lambda, bool to_bool, const Expr& o
     }
     if (generic == 1) {
         // (A template, which only the type of a pointer to a function beside it tells the parameters of.)
-        const QualType beside = other.type != 0 && !is_unresolved(s, other.type) ? decayed(s, other) : 0;
+        QualType beside = other.type != 0 && !is_unresolved(s, other.type) ? decayed(s, other) : 0;
+        // (An object that converts to a pointer alone is as one, "gen != a".)
+        Expr given = {};
+        if (beside != 0 && canonical_type(s, beside).kind == TypeKind::Record && class_scalar_conversion(s, other, false, &given) == 1) beside = given.type;
         const Type bc = beside != 0 ? canonical_type(s, beside) : Type{};
         if (bc.kind != TypeKind::Pointer || canonical_type(s, bc.a).kind != TypeKind::Function) return 0;
         const int made = expr_converts(s, lambda, beside & ~kQualMask);

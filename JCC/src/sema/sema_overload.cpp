@@ -8624,8 +8624,11 @@ int operator_fits(Sema* s, u32 function, Tok op, u32 name, const Expr* operands,
             // (A "const char&" of an object with an "operator int&" and an "operator E": weighed as two conversions, and bound by the first.)
             const QualType to = best->built_in ? 0 : parameter_of(s, *best, i);
             const Type bound = to != 0 && !is_unresolved(s, to) ? canonical_type(s, to) : Type{};
-            const bool refers = bound.kind == TypeKind::LValueRef && canonical_type(s, bound.a).kind != TypeKind::Record;
-            if (!refers || class_conversion_tied(s, operands[best->reversed ? count - 1 - i : i], to, false)) fits = 0;
+            const bool refers = (bound.kind == TypeKind::LValueRef || bound.kind == TypeKind::RValueRef) && canonical_type(s, bound.a).kind != TypeKind::Record;
+            const Expr& operand = operands[best->reversed ? count - 1 - i : i];
+            // (A "B&&" takes no lvalue that a conversion function returns: a constructor beside such a one is the only way, "B(const A&)".)
+            if (bound.kind == TypeKind::RValueRef && canonical_type(s, bound.a).kind == TypeKind::Record && !class_made_two_ways(s, operand, to)) continue;
+            if (!refers || class_conversion_tied(s, operand, to, false)) fits = 0;
         }
     }
     temp_end(temp);

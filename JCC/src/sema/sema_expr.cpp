@@ -22906,6 +22906,56 @@ static void named_decls_fill(Sema* s, Arena* arena, Slice<u32> checked, NamedDec
 }
 
 
+// The name of the template-id that ends with the ">" at `tok`: 0 when the tokens before it are none.
+static u32 template_name_before(Sema* s, u32 tok) {
+    u32 angles = 0;
+    u32 parens = 0;
+    for (u32 i = tok; i > 0; --i) {
+        const Tok kind = tok_at(s, i).kind;
+        if (kind == Tok::RParen) ++parens;
+        else if (kind == Tok::LParen && parens-- == 0) return 0;
+        else if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return 0;
+        if (parens != 0) continue;
+        if (kind == Tok::Greater) ++angles;
+        else if (kind == Tok::GreaterGreater) angles += 2;
+        else if (kind == Tok::Less && --angles == 0) return i - 1;
+    }
+    return 0;
+}
+
+// "template<> void A<int>::function(char) {}" where "A<int>" has "function(int)" alone: no member is specialized by it.
+static void check_member_specialization(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Function || !(d.flags & kDeclSpecialization) || (d.flags & (kDeclTemplated | kDeclHidden | kDeclFriend)) || d.name == 0 || d.name >= kNameSpecial || d.tok < 5 ||
+        !tok_is(s, d.tok - 1, Tok::ColonColon) || !tok_is(s, d.tok - 2, Tok::Greater) || tok_is(s, d.tok + 1, Tok::Less) || p->module_unit != 0 || p->module_imported || scope_is_templated(p, d.scope)) return;
+    const u32 name = template_name_before(s, d.tok - 2);
+    if (name == 0 || tok_is(s, name - 1, Tok::Less) || tok_is(s, name - 1, Tok::ColonColon)) return;
+    QualType qualifier = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, name, d.tok - 1, Env{0, decl}, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return;
+    const Type c = canonical_type(s, qualifier);
+    if (c.kind != TypeKind::Record || c.d == 0 || (s->insts.data[c.d].flags & (kInstDependent | kInstRaw)) || !class_defined(s, c.a, c.d)) return;
+    u32 found = 0;
+    u32 found_inst = 0;
+    if (lookup_in_class(s, c.a, c.d, d.name, &found, &found_inst, &why, 0) != Found::Yes) return;
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const u32 home = p->decls.data[found].scope;
+    const u32* latest = p->names.find((u64{home} << 32) | d.name);
+    u32 seen = 0;
+    for (u32 other = latest != nullptr ? *latest : 0, steps = 0; other != 0 && steps < 256; other = p->decls.data[other].prev_named, ++steps) {
+        const Decl& o = p->decls.data[other];
+        if (other == decl || o.scope != home || (o.flags & (kDeclSpecialization | kDeclHidden))) continue;
+        if (o.kind != DeclKind::Function) return;  // (a template may be what is meant)
+        const QualType theirs = decl_type(s, other, found_inst);
+        if (theirs == 0 || is_unresolved(s, theirs) || !signatures_differ(s, type, theirs)) return;
+        ++seen;
+    }
+    if (seen != 0) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefinesNoMember);
+}
+
 // "int A::f() {...}" or "int N::x = 1;" where the class or namespace declares nothing of that name, or, of a class that
 // is no template's, functions that all take other parameters.
 static bool variable_types_conflict(const Sema* s, QualType a, QualType b, bool lang_c, u32 depth);
@@ -49684,22 +49734,6 @@ static bool check_type_name_out_of_scope(Sema* s, u32 decl) {
     return true;
 }
 
-// The name of the template-id that ends with the ">" at `tok`: 0 when the tokens before it are none.
-static u32 template_name_before(Sema* s, u32 tok) {
-    u32 angles = 0;
-    u32 parens = 0;
-    for (u32 i = tok; i > 0; --i) {
-        const Tok kind = tok_at(s, i).kind;
-        if (kind == Tok::RParen) ++parens;
-        else if (kind == Tok::LParen && parens-- == 0) return 0;
-        else if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) return 0;
-        if (parens != 0) continue;
-        if (kind == Tok::Greater) ++angles;
-        else if (kind == Tok::GreaterGreater) angles += 2;
-        else if (kind == Tok::Less && --angles == 0) return i - 1;
-    }
-    return 0;
-}
 
 // "void A<0>::f() {}" with no "template<>" before it, of a template with no explicit specialization: one of its instances is not
 // declared so.
@@ -54113,6 +54147,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_union_virtual(s, decl);
     for (u32 decl : checked.decls) check_local_class_member(s, decl);
     for (u32 decl : checked.decls) check_qualified_friend(s, decl);
+    for (u32 decl : checked.decls) check_member_specialization(s, decl);
     for (u32 decl : checked.decls) check_qualified_tag(s, decl);
     for (u32 decl : checked.decls) check_block_extern(s, decl);
     for (u32 decl : checked.decls) check_instance_member_defined(s, decl);

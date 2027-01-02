@@ -560,7 +560,6 @@ DeclInfo* info_of(Sema* s, u32 decl, u32 inst) {
     return &s->info.data[*slot];
 }
 
-const DeclSyntax* syntax_or_null(const Sema* s, u32 decl) { return decl < s->p->syntax.count ? &s->p->syntax.data[decl] : nullptr; }
 
 bool decl_is_dependent(const Sema* s, u32 decl) {
     const Parser* p = s->p;

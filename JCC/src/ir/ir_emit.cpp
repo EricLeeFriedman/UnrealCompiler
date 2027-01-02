@@ -18412,7 +18412,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         putf(e->out, "  %.*s = phi i32 [ 0, %%L%u ], [ 1, %%L%u ], [ -1, %%L%u ]\n", S(v.text), head, above, below);
         return v;
     }
-    if (str_eq(name, str_lit("__builtin_char_memchr")) && argc == 3) {
+    if ((str_eq(name, str_lit("__builtin_char_memchr")) || str_eq(name, str_lit("__builtin_memchr"))) && argc == 3) {
         // memchr, the C library's.
         Val where = rvalue(e, args[0]);
         if (e->why != nullptr) return Val{};
@@ -20961,6 +20961,16 @@ Val call_expr(Emit* e, u32 node) {
                 Val made = its_own ? Val{} : builtin_expr(e, node, text, body_expr(&e->typer, node).type, &handled);
                 if (handled) return made;
             }
+        }
+    }
+    // ("__builtin_memchr(p, c, n)" is the C library's memchr, whatever functions of that name the program declares: a
+    // "memchr(const void*, ...)" of its own that says it would call itself.)
+    if (const Node& written = p->nodes.data[n.first]; written.kind == NodeKind::Name && !(p->decls.data[callee].reserved & kDeclCLinkage)) {
+        const PpToken word = tok_at(s, written.tok);
+        if (word.kind == Tok::Identifier && str_eq(ident_text(s, word.ident), str_lit("__builtin_memchr"))) {
+            bool handled = false;
+            Val made = builtin_expr(e, node, ident_text(s, word.ident), body_expr(&e->typer, node).type, &handled);
+            if (handled) return made;
         }
     }
     if (is_immediate_function(s, callee, callee_inst)) {

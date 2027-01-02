@@ -1,0 +1,23 @@
+// i >> b where a deleted template is no better than the built-in operator.
+template <class T> struct V { static constexpr int v = 1; }; template <> struct V<int> { static constexpr int v = 9; };
+struct R3; struct A { operator int&(); }; struct B { operator const A&&() const; operator int&(); }; struct C { operator A() const; operator int&(); }; struct D { operator const A&() const; operator int&(); }; struct F { operator const A&(); operator int&(); };
+template <class U> R3& operator>>(const U&, A) = delete; template <class U> R3& operator<<(const U&, A); template <class U> R3& operator%(U&, const A&);
+struct Z { static B b; static C c; static D d; static F f; static int i; };
+#define A(n, ...) template <class Q> constexpr int k##n() { if constexpr (requires { __VA_ARGS__; }) return V<decltype((__VA_ARGS__))>::v; else return 0; } int c_##n() { return k##n<Z>(); }
+A(0, Q::i >> Q::b) A(1, Q::i >> Q::c) A(2, Q::i >> Q::d) A(3, Q::i >> Q::f) A(4, Q::i << Q::b) A(5, Q::i << Q::c) A(6, Q::i << Q::d) A(7, Q::i << Q::f) A(8, Q::i % Q::b)  A(9, Q::i % Q::c) A(10, Q::i % Q::d) A(11, Q::i % Q::f)
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    return static_cast<int>(h & 0x7fffffff);
+}

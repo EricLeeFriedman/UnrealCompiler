@@ -1,0 +1,29 @@
+// An operator function that takes a bit-field by T& is chosen, and the expression is not valid.
+struct R2; template <class T> struct V { static constexpr int v = 1; }; template <> struct V<R2&> { static constexpr int v = 2; };
+struct A { operator int() const; }; struct B { operator int() const; R2& operator+(int&) const; template <class T> R2& operator-(T&) const;  R2& operator*(auto&&) const; R2& operator%(const int&) const; R2& operator|(unsigned&) const; R2& operator,(auto&) const; R2& operator+=(auto&) const;  R2& operator&&(auto&) const; };
+struct Bi { int f : 3; unsigned u : 4; }; template <class T> R2& operator<(const B&, T&); R2& operator==(const B&, auto&&); template <class T> R2& operator>(T&, const B&); void operator/(const B&, int&) = delete;
+struct Z { static A a; static B b; static Bi z; };
+#define A(n, ...) template <class Q> constexpr int k##n() { if constexpr (requires { __VA_ARGS__; }) return V<decltype((__VA_ARGS__))>::v; else return 0; } int c_##n() { return k##n<Z>(); }
+A(0, Q::a + Q::z.f) A(1, Q::b + Q::z.f) A(2, Q::b - Q::z.f) A(3, Q::b * Q::z.f) A(4, Q::b % Q::z.f) A(5, Q::b | Q::z.f) A(7, Q::b += Q::z.f) A(8, Q::b && Q::z.f) A(9, Q::b < Q::z.f) A(10, Q::b == Q::z.f) A(11, Q::z.f > Q::b) A(12, Q::z.f == Q::b) A(13, Q::b != Q::z.f) A(14, Q::b + Q::z.u) A(15, Q::b | Q::z.u) A(16, Q::b / Q::z.f) A(17, Q::b.operator+(Q::z.f)) A(18, Q::b.operator-(Q::z.f))
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    return static_cast<int>(h & 0x7fffffff);
+}

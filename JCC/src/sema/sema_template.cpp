@@ -7712,20 +7712,8 @@ static bool value_type_may_order(Sema* s, Deduction* d, u32 fn, u32 argc) {
     return false;
 }
 
-// Whether two function templates are not compared by their constraints, [temp.func.order]/6: their parameters, the template's or the
-// function's, differ in number, kind or type ("f(T)" and "f(T&&)"), so that neither is the more specialized whatever is required.
-static bool constraints_not_compared(Sema* s, u32 a_fn, const Deduction* da, u32 b_fn, const Deduction* db) {
-    // ("g(T) const" beside "g(T) volatile": the object is a parameter of another type in each.)
-    const QualType a_type = decl_type_written(s, a_fn);
-    const QualType b_type = decl_type_written(s, b_fn);
-    if (a_type != 0 && b_type != 0) {
-        const u32 a_quals = canonical_type(s, a_type).flags & (kTypeConst | kTypeVolatile);
-        const u32 b_quals = canonical_type(s, b_type).flags & (kTypeConst | kTypeVolatile);
-        if ((a_quals & ~b_quals) != 0 && (b_quals & ~a_quals) != 0) return true;
-    }
-    if (parameter_lists_differ(s, da, db)) return true;
-    const Type at = canonical_type(s, decl_type_written(s, a_fn));
-    const Type bt = canonical_type(s, decl_type_written(s, b_fn));
+// Whether the parameters of two function types written in templates certainly differ, in number or one of them in its type.
+static bool functions_take_apart(Sema* s, const Type& at, const Deduction* da, const Type& bt, const Deduction* db) {
     if (at.c != bt.c) return true;
     for (u32 i = 0; i < at.c; ++i) {
         const QualType x = canonical(s, s->type_lists.data[at.b + i]);
@@ -7740,6 +7728,21 @@ static bool constraints_not_compared(Sema* s, u32 a_fn, const Deduction* da, u32
         if (type_is_told(s, x, 0) && type_is_told(s, y, 0) && !same_by_position(s, x, y, *da, *db, 0)) return true;
     }
     return false;
+}
+
+// Whether two function templates are not compared by their constraints, [temp.func.order]/6: their parameters, the template's or the
+// function's, differ in number, kind or type ("f(T)" and "f(T&&)"), so that neither is the more specialized whatever is required.
+static bool constraints_not_compared(Sema* s, u32 a_fn, const Deduction* da, u32 b_fn, const Deduction* db) {
+    // ("g(T) const" beside "g(T) volatile": the object is a parameter of another type in each.)
+    const QualType a_type = decl_type_written(s, a_fn);
+    const QualType b_type = decl_type_written(s, b_fn);
+    if (a_type != 0 && b_type != 0) {
+        const u32 a_quals = canonical_type(s, a_type).flags & (kTypeConst | kTypeVolatile);
+        const u32 b_quals = canonical_type(s, b_type).flags & (kTypeConst | kTypeVolatile);
+        if ((a_quals & ~b_quals) != 0 && (b_quals & ~a_quals) != 0) return true;
+    }
+    if (parameter_lists_differ(s, da, db)) return true;
+    return functions_take_apart(s, canonical_type(s, decl_type_written(s, a_fn)), da, canonical_type(s, decl_type_written(s, b_fn)), db);
 }
 
 bool names_own_parameters_alone(Sema* s, u32 tmpl, u32 argc, u32 beside) {
@@ -8164,6 +8167,23 @@ int function_address_order(Sema* s, u32 a, u32 a_inst, u32 b, u32 b_inst, u32 ar
     return function_template_constraint_order(s, a, b, argc);
 }
 
+// Of two function templates, `a` and `b`, as functions of the types `at` and `bt`, which the constraints prefer where they take the same:
+// -1 for `a`, 1 for `b`, 0 for neither.
+static int constraints_of_alike(Sema* s, u32 a, const Type& at, u32 b, const Type& bt) {
+    const u32 a_fn = s->p->decls.data[a].target;
+    const u32 b_fn = s->p->decls.data[b].target;
+    if (a_fn == 0 || b_fn == 0) return 0;
+    Deduction da = {};
+    Deduction db = {};
+    deduction_begin(s, &da, a);
+    deduction_begin(s, &db, b);
+    if (da.count != db.count || parameter_lists_differ(s, &da, &db) || functions_take_apart(s, at, &da, bt, &db)) return 0;
+    const bool a_constrained = has_constraints(s, a_fn, da);
+    const bool b_constrained = has_constraints(s, b_fn, db);
+    if (a_constrained && b_constrained) return function_constraints_order(s, a_fn, &da, b_fn, &db);
+    return a_constrained == b_constrained ? 0 : a_constrained ? -1 : 1;
+}
+
 int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls, u32 free, u32 free_inst, u32 argc, bool swap, bool* apart) {
     const QualType member_type = templated_type(s, member, member_inst);
     const QualType free_type = templated_type(s, free, free_inst);
@@ -8201,7 +8221,10 @@ int member_beside_free_order(Sema* s, u32 member, u32 member_inst, QualType cls,
     }
     if (apart != nullptr) *apart = true;
     if (!member_from_free) return 0;
-    const int order = type_reference_order(s, with_object, free_type, argc, false);
+    int order = type_reference_order(s, with_object, free_type, argc, false);
+    // (Alike in all they take: the one that is constrained, or whose constraints subsume the other's, [temp.func.order]/6. Not with the operands
+    // swapped.)
+    if (order == 0 && !swap) order = constraints_of_alike(s, member, type_of(s, canonical(s, with_object)), free, ft);
     // (Neither is the more specialized where the references decide nothing either.)
     if (apart != nullptr) *apart = order == 0 || order == 2;
     return order == 2 ? 0 : order;

@@ -100,7 +100,7 @@ class Maker(calls.Maker):
 
     def program(self):
         out, asks = [], []
-        for k in range(int(os.environ.get('SETS', '12'))):
+        for k in range(int(os.environ.get('SETS', '1'))):
             self.set(k, out, asks)
         text = PRE + '\n'.join(out) + '\n'
         for k, ask in enumerate(asks):

@@ -1,0 +1,23 @@
+// a += {f}: narrowing makes it no valid expression.
+struct Ag { int a; }; struct A { int operator&=(const bool&) const; int operator|=(Ag) const; int operator^=(int) const; int operator=(Ag) const; int operator+=(const int&) const; int operator-=(Ag&&) const; };
+struct Z { static A a; static float f; static double d; static int i; static const int ci = 1; };
+#define A(n, ...) template <class Q> constexpr int k##n() { return requires { __VA_ARGS__; }; } int c_##n() { return k##n<Z>(); }
+A(0, Q::a &= {Q::f}) A(1, Q::a |= {Q::d}) A(2, Q::a ^= {Q::f}) A(3, Q::a = {Q::d}) A(4, Q::a += {Q::d}) A(5, Q::a &= {Q::i}) A(6, Q::a &= {Q::ci}) A(7, Q::a |= {Q::i}) A(8, Q::a |= {{Q::d}}) A(9, Q::a = {{Q::d}}) A(10, Q::a -= {Q::d}) A(11, Q::a -= {Q::i}) A(12, Q::a += {1.0}) A(13, Q::a += {1})
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    return static_cast<int>(h & 0x7fffffff);
+}

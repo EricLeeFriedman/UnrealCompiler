@@ -1687,7 +1687,7 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::FieldOfFunctionType: return "a data member cannot have the type of a function";
         case DiagCode::UsingNotAType: return "'typename' is written for a member that is no type";
         case DiagCode::UnavailableUse: return "what is marked unavailable is used";
-        case DiagCode::SpecializationNeedsHeader: return "a member of a template's instance is defined without \"template<>\"";
+        case DiagCode::SpecializationNeedsHeader: return "a template's specialization, or a member of one of its instances, is defined without \"template<>\"";
         case DiagCode::MemberOfDeclaredClass: return "a member is reached in a class that is only declared";
         case DiagCode::StaticInAnonymousUnion: return "an anonymous class or union cannot have a static data member";
         case DiagCode::InstantiationUndefined: return "an explicit instantiation of a template that is not defined";

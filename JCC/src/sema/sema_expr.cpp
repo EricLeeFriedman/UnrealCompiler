@@ -51520,6 +51520,19 @@ static bool check_type_name_out_of_scope(Sema* s, u32 decl) {
 static void check_instance_member_defined(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
+    // "void f<int>(int) {}" of a function template: a specialization has "template<>" before it, and an instantiation "template".
+    if (!p->lang_c && d.kind == DeclKind::Function && !(d.flags & (kDeclHidden | kDeclFriend)) && d.name != 0 && d.name < kNameSpecial && d.tok > 1 && tok_at(s, d.tok).kind == Tok::Identifier &&
+        tok_is(s, d.tok + 1, Tok::Less) && p->module_unit == 0 && !p->module_imported) {
+        u32 i = d.tok;
+        bool headed = false;
+        for (u32 steps = 0; i > 0 && !headed; --i, ++steps) {
+            const Tok kind = tok_at(s, i - 1).kind;
+            if (kind == Tok::Semi || kind == Tok::RBrace || kind == Tok::LBrace) break;
+            headed = steps >= 64 || kw_at(s, i - 1) == Kw::template_ || kw_at(s, i - 1) == Kw::friend_;
+        }
+        if (!headed && !pp_in_system_header(p->pp, tok_at(s, d.tok).loc)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializationNeedsHeader);
+        return;
+    }
     if (p->lang_c || (d.kind != DeclKind::Function && d.kind != DeclKind::Var) || (d.flags & (kDeclTemplated | kDeclHidden | kDeclFriend)) || d.tok < 5 || !tok_is(s, d.tok - 1, Tok::ColonColon) || !tok_is(s, d.tok - 2, Tok::Greater) ||
         p->module_unit != 0 || p->module_imported) return;
     const u32 name = template_name_before(s, d.tok - 2);
@@ -51528,7 +51541,8 @@ static void check_instance_member_defined(Sema* s, u32 decl) {
     if (tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate || (p->decls.data[tmpl].reserved & kTemplateSpecialized)) return;
     // (Only of "A<0>" and "A<int>": of other arguments a partial specialization may be what is named, whose members are
     // defined so by what MSVC takes.)
-    if (name + 3 != d.tok - 2 || tok_is(s, name - 1, Tok::Less) || !(tok_at(s, name + 2).kind == Tok::Number || kw_at(s, name + 2) == Kw::int_ || kw_at(s, name + 2) == Kw::char_)) return;
+    if (name + 3 != d.tok - 2 || tok_is(s, name - 1, Tok::Less) || !(tok_at(s, name + 2).kind == Tok::Number || kw_at(s, name + 2) == Kw::int_ || kw_at(s, name + 2) == Kw::char_ || kw_at(s, name + 2) == Kw::bool_ || kw_at(s, name + 2) == Kw::float_ ||
+                            kw_at(s, name + 2) == Kw::double_ || kw_at(s, name + 2) == Kw::long_ || kw_at(s, name + 2) == Kw::void_)) return;
     // (The whole declaration has no "template": not in its head, and not as the keyword of an explicit instantiation.)
     for (u32 i = name, steps = 0; i > 0 && steps < 64; --i, ++steps) {
         const Tok kind = tok_at(s, i - 1).kind;

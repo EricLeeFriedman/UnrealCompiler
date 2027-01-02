@@ -1180,6 +1180,8 @@ struct Sema {
     SemaOptions options;
     Arena arena;
     Arena scratch;                // for what lives during one call; nothing in `arena` grows into it
+    bool unavailable_written;     // the file has the word "unavailable"; `unavailable_asked`: how many names it had when last asked
+    u32 unavailable_asked;
     bool unsure;                  // an answer in this file is a guess that clang may not share: no static_assert that needs more than plain numbers is said to be false
     FriendAnswer friend_answers[kFriendAnswers];  // by class and code
     bool asked_early;             // that static_assert asks about a class that is defined after it

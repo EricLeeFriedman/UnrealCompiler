@@ -1,0 +1,25 @@
+// A lambda beside an object whose class has several conversion functions, one of them to a pointer to a function.
+enum E { e0 }; typedef int (*F)(int); int fi(int x) { return x; }
+inline constexpr auto gen = [](auto x) { return x; };
+struct A { operator E() const { return e0; } operator F() const { return fi; } };
+struct B { operator F() { return fi; } operator const char*() const { return nullptr; } };
+template <class T> bool h(T& a) { return a == gen; }
+template <class T> int g(T& a) { return requires { a > [](int) { return 1; }; }; }
+int c_0() { A a; return a == [](int) { return 1; }; }
+int c_1() { B a; return a == gen; }
+int c_2() { B a; return gen != a; }
+int c_3() { A a; return g(a); }
+int c_4() { B a; return h(a); }
+int c_5() { A a; return sizeof(a > [](int) { return 1; }); }
+int c_6() { B a; return [](int) { return 1; } != a; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    return static_cast<int>(h & 0x7fffffff);
+}

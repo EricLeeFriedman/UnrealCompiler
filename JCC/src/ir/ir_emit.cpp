@@ -23933,10 +23933,12 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
         // [over.match.copy].)
         if (n.kind == NodeKind::InitList) only = n.first != 0 && n.first == n.last ? n.first : 0;
         const QualType written = n.kind == NodeKind::Construct ? body_expr(&e->typer, init).type : 0;
+        bool cast = false;
         if (written != 0 && (canonical(s, written) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
             // ("T(v)": its one argument, after the type. "S(v)" of another class is the object converted.)
             u32 arg = n.first != 0 ? p->nodes.data[n.first].next : 0;
             only = arg != 0 && p->nodes.data[arg].next == 0 ? arg : 0;
+            cast = only != 0 && r.kind == Overload::Chosen;
         }
         // (Or the one element of a pack, "T(std::forward<Args>(args)...)": its pattern, for that element.)
         PackUse one = {};
@@ -23958,7 +23960,8 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
             if (converter == r.converter) converter_inst = r.converter_inst;
             if (converter != 0) {
                 e->part = part;
-                converted_into(e, only, source, from, type, converter, converter_inst, to, direct || n.kind == NodeKind::InitList ? &r : nullptr);
+                converted_into(e, only, source, from, type, converter, converter_inst, to,
+                               direct || cast || n.kind == NodeKind::InitList ? &r : nullptr);
                 if (element) body_pack_end(&e->typer, one, around);
                 return;
             }

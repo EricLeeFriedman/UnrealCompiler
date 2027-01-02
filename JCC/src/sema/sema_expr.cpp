@@ -18696,7 +18696,11 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
         }
     }
     // (An operator that takes none of the functions may take what one of the templates of the name makes: not told.)
-    if (of_functions && named.templates && typed_operator(t, kNameOperatorTok + static_cast<u32>(op), operands, 2, false).kind != Overload::Chosen) return unknown();
+    const bool alone = operands[1].address_set != 0 && operands[1].address_set != kFunctionSet && operands[0].type != 0 &&
+                       canonical_type(s, operands[0].type).kind == TypeKind::Record;
+    if (((of_functions && named.templates) || alone) &&
+        typed_operator(t, kNameOperatorTok + static_cast<u32>(op), operands, 2, false).kind != Overload::Chosen)
+        return unknown();
     // "b->*b" where operator->* takes the two operands is an ordinary operator call, not
     // the built-in member selection below, which needs a pointer to member on the right.
     bool user_member_op = false;
@@ -28871,6 +28875,15 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     }
     if (form == Form::CopyBraces && copied_list_takes_explicit(s, self, given.values, given.count)) r.kind = Overload::None;
     if (itself && given.values[0].category == kPrvalue && r.list_element == 0) return 1;  // (The object itself: nothing copies it.)
+    if (r.kind == Overload::None && form != Form::CopyBraces && given.count == 1 && !given.lists &&
+        canonical_type(s, given.values[0].type).kind == TypeKind::Record) {
+        // (By a conversion function to the class itself, beside a template that is deleted: no constructor's candidate.)
+        bool deleted = false;
+        bool ambiguous = false;
+        const u32 maker = conversion_maker(s, given.values[0], self, true, &deleted, &ambiguous);
+        const QualType gives = maker != 0 && !deleted && !ambiguous ? conversion_target(s, maker, 0) : 0;
+        if (gives != 0 && (canonical(s, gives) & ~kQualMask) == self && !maker_hidden(t, maker, given.values[0].type)) return 1;
+    }
     if (r.kind == Overload::None || constructor_barred(t, r)) return 0;
     if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) return 0;
     if (r.kind == Overload::Chosen && r.list_element != 0) {
@@ -30104,7 +30117,6 @@ static int operator_of_functions_valid(Typer* t, u32 node, u32 depth) {
         const TypeKind given = canonical_type(s, pair[1].type).kind;
         if (given == TypeKind::Closure) return -1;
         if ((given != TypeKind::Record && given != TypeKind::Enum) || (n.kind == NodeKind::Assign && op == Tok::Equal)) return 0;
-        if (compares && given == TypeKind::Record && !class_shares_no_type(s, pair[1], pointer)) return -1;
         return none_takes() ? 0 : -1;
     }
     const int valid = expr_valid(t, n.first, depth + 1);
@@ -30128,8 +30140,7 @@ static int operator_of_functions_valid(Typer* t, u32 node, u32 depth) {
     const Expr e = type_expr(t, node, 0);
     if (t->invalid) return 0;
     if (e.type != 0 && (n.kind != NodeKind::Subscript || typed_operator(t, name, pair, 2, false).kind == Overload::Chosen)) return 1;
-    // (What the class converts to may be compared with one of them, or be assigned to.)
-    if (pair[1].address_count != 0 || (compares && kind == TypeKind::Record && !class_shares_no_type(s, pair[0], pointer))) return -1;
+    // (No built-in operator picks one of them for what the class converts to, as clang has it.)
     return none_takes() || operators_tied(t, typed_operator(t, name, pair, 2, false)) ? 0 : -1;
 }
 
@@ -30238,11 +30249,17 @@ static int assignment_valid(Typer* t, const Expr& left, const Expr& value) {
         if (inside) ++s->access_inside;
         const int assignable = assignable_types(s, type_reference(s, left.type, left.category != kLvalue), from);
         if (inside) --s->access_inside;
-        if (value.is_null || value.bit_width != 0) {
+        // (Nor does its type tell that an object made here is the parameter itself, where that is taken by value: it is neither copied nor moved.)
+        const bool made_here = assignable == 0 && value.category == kPrvalue && given.kind == TypeKind::Record;
+        if (value.is_null || value.bit_width != 0 || made_here) {
             // (By its type alone a 0 is no null pointer, nor a bit-field a number of its width.)
             const Expr operands[2] = {left, value};
             const OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Equal), operands, 2, false);
-            if (r.kind == Overload::Chosen) return constructor_usable(s, r);
+            const QualType declared = made_here && r.kind == Overload::Chosen && r.decl != 0 ? decl_type(s, r.decl, r.inst) : 0;
+            const Type ft = declared != 0 && !is_unresolved(s, declared) ? canonical_type(s, declared) : Type{};
+            const bool by_value =
+                ft.kind == TypeKind::Function && ft.c != 0 && canonical_type(s, s->type_lists.data[ft.b + ft.c - 1]).kind == TypeKind::Record;
+            if (r.kind == Overload::Chosen && (!made_here || by_value)) return constructor_usable(s, r);
             // (By an assignment the class is given: of the object that a constructor makes of the null pointer.)
             const QualType self = canonical(s, left.type) & ~kQualMask;
             if (assignable == 0 && value.is_null && expr_converts(s, value, self) == 1) {
@@ -40136,7 +40153,10 @@ int closure_as_operand(Typer* t, const Expr& lambda, bool to_bool, const Expr& o
     }
     if (generic == 1) {
         // (A template, which only the type of a pointer to a function beside it tells the parameters of.)
-        const QualType beside = other.type != 0 && !is_unresolved(s, other.type) ? decayed(s, other) : 0;
+        const bool by_class = other.type != 0 && canonical_type(s, other.type).kind == TypeKind::Record;
+        const QualType beside = by_class                                           ? class_function_pointer(s, other)
+                                : other.type != 0 && !is_unresolved(s, other.type) ? decayed(s, other)
+                                                                                   : 0;
         const Type bc = beside != 0 ? canonical_type(s, beside) : Type{};
         if (bc.kind != TypeKind::Pointer || canonical_type(s, bc.a).kind != TypeKind::Function) return 0;
         const int made = expr_converts(s, lambda, beside & ~kQualMask);

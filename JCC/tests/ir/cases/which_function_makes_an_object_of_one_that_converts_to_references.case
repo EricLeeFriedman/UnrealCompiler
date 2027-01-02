@@ -1,0 +1,173 @@
+// Which constructor or conversion function makes an object in a list, or the temporary of an rvalue reference, where the conversion functions are explicit or return lvalues.
+static long long buf[8];
+template <class T> T&& rv() { return (T&&)*(T*)buf; } template <class T> T& lv() { return *(T*)buf; }
+template <class T> int take(T t) { return t.v; }
+#define XF explicit operator
+#define CM(F) F(const F& o) : v(o.v * 10 + 3) {} F(F&& o) : v(o.v * 10 + 4) {}
+struct F2 { int v; F2(...) : v(5) {} F2() : v(0) {} CM(F2) }; 
+struct F4 { int v; template <class T> explicit F4(T&) : v(5) {} F4(...) : v(6) {} CM(F4) }; 
+struct F8 { int v; F8(int) : v(5) {} F8(const F8& o) : v(o.v * 10 + 3) {} }; 
+template <class F> F& made(int n) { static int m[4]; m[0] = n; return *(F*)m; }
+template <class F> struct H3 { XF F&(){ return made<F>(1); } };
+template <class F> struct H7 { operator F&(){ return made<F>(1); } };
+template <class F> struct H10 { operator F&&() const{ return (F&&)made<F>(1); } XF F&(){ return made<F>(2); } };
+template <class F> struct H16 { XF const F() const{ return (F&&)made<F>(1); } };
+template <class F, class H> int k3() { return (F(rv<H>())).v; }
+template <class F, class H> int k13() { return (static_cast<F&&>(lv<H>())).v; }
+template <class F, class H> int k14() { return (static_cast<F&&>(rv<H>())).v; }
+template <class F, class H> int k22() { return take<F>({lv<H>()}); }
+template <class F, class H> int k23() { return take<F>({rv<H>()}); }
+template <class F, class H> int k24() { return (F({lv<H>()})).v; }
+template <class F, class H> int k25() { return (F({rv<H>()})).v; }
+template <class F, class H> int k35() { F&&f=rv<H>(); return f.v; }
+template <class F, class H> int k36() { F f({lv<H>()}); return f.v; }
+int c_0() { return k13<F2, H3<F2>>(); }
+int c_1() { return k14<F2, H3<F2>>(); }
+int c_2() { return k22<F2, H3<F2>>(); }
+int c_3() { return k23<F2, H3<F2>>(); }
+int c_4() { return k24<F2, H3<F2>>(); }
+int c_5() { return k25<F2, H3<F2>>(); }
+int c_6() { return k35<F2, H3<F2>>(); }
+int c_7() { return k36<F2, H3<F2>>(); }
+int c_8() { return k13<F4, H3<F4>>(); }
+int c_9() { return k14<F4, H3<F4>>(); }
+int c_10() { return k23<F4, H3<F4>>(); }
+int c_11() { return k25<F4, H3<F4>>(); }
+int c_12() { return k35<F4, H3<F4>>(); }
+int c_13() { return k3<F8, H3<F8>>(); }
+int c_14() { return k3<F2, H7<F2>>(); }
+int c_15() { return k13<F2, H7<F2>>(); }
+int c_16() { return k14<F2, H7<F2>>(); }
+int c_17() { return k22<F2, H7<F2>>(); }
+int c_18() { return k23<F2, H7<F2>>(); }
+int c_19() { return k24<F2, H7<F2>>(); }
+int c_20() { return k25<F2, H7<F2>>(); }
+int c_21() { return k35<F2, H7<F2>>(); }
+int c_22() { return k36<F2, H7<F2>>(); }
+int c_23() { return k3<F4, H7<F4>>(); }
+int c_24() { return k13<F4, H7<F4>>(); }
+int c_25() { return k14<F4, H7<F4>>(); }
+int c_26() { return k23<F4, H7<F4>>(); }
+int c_27() { return k25<F4, H7<F4>>(); }
+int c_28() { return k35<F4, H7<F4>>(); }
+int c_29() { return k3<F8, H7<F8>>(); }
+int c_30() { return k22<F8, H7<F8>>(); }
+int c_31() { return k23<F8, H7<F8>>(); }
+int c_32() { return k24<F8, H7<F8>>(); }
+int c_33() { return k25<F8, H7<F8>>(); }
+int c_34() { return k36<F8, H7<F8>>(); }
+int c_35() { return k13<F2, H10<F2>>(); }
+int c_36() { return k14<F2, H10<F2>>(); }
+int c_37() { return k22<F2, H10<F2>>(); }
+int c_38() { return k23<F2, H10<F2>>(); }
+int c_39() { return k24<F2, H10<F2>>(); }
+int c_40() { return k25<F2, H10<F2>>(); }
+int c_41() { return k35<F2, H10<F2>>(); }
+int c_42() { return k36<F2, H10<F2>>(); }
+int c_43() { return k13<F4, H10<F4>>(); }
+int c_44() { return k14<F4, H10<F4>>(); }
+int c_45() { return k23<F4, H10<F4>>(); }
+int c_46() { return k25<F4, H10<F4>>(); }
+int c_47() { return k35<F4, H10<F4>>(); }
+int c_48() { return k3<F8, H10<F8>>(); }
+int c_49() { return k13<F8, H10<F8>>(); }
+int c_50() { return k14<F8, H10<F8>>(); }
+int c_51() { return k22<F8, H10<F8>>(); }
+int c_52() { return k23<F8, H10<F8>>(); }
+int c_53() { return k24<F8, H10<F8>>(); }
+int c_54() { return k25<F8, H10<F8>>(); }
+int c_55() { return k35<F8, H10<F8>>(); }
+int c_56() { return k36<F8, H10<F8>>(); }
+int c_57() { return k3<F2, H16<F2>>(); }
+int c_58() { return k13<F2, H16<F2>>(); }
+int c_59() { return k14<F2, H16<F2>>(); }
+int c_60() { return k22<F2, H16<F2>>(); }
+int c_61() { return k23<F2, H16<F2>>(); }
+int c_62() { return k24<F2, H16<F2>>(); }
+int c_63() { return k25<F2, H16<F2>>(); }
+int c_64() { return k35<F2, H16<F2>>(); }
+int c_65() { return k36<F2, H16<F2>>(); }
+int c_66() { return k3<F4, H16<F4>>(); }
+int c_67() { return k13<F4, H16<F4>>(); }
+int c_68() { return k14<F4, H16<F4>>(); }
+int c_69() { return k23<F4, H16<F4>>(); }
+int c_70() { return k25<F4, H16<F4>>(); }
+int c_71() { return k35<F4, H16<F4>>(); }
+int c_72() { return k3<F8, H16<F8>>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_24());
+    h = h * 31 + static_cast<unsigned>(c_25());
+    h = h * 31 + static_cast<unsigned>(c_26());
+    h = h * 31 + static_cast<unsigned>(c_27());
+    h = h * 31 + static_cast<unsigned>(c_28());
+    h = h * 31 + static_cast<unsigned>(c_29());
+    h = h * 31 + static_cast<unsigned>(c_30());
+    h = h * 31 + static_cast<unsigned>(c_31());
+    h = h * 31 + static_cast<unsigned>(c_32());
+    h = h * 31 + static_cast<unsigned>(c_33());
+    h = h * 31 + static_cast<unsigned>(c_34());
+    h = h * 31 + static_cast<unsigned>(c_35());
+    h = h * 31 + static_cast<unsigned>(c_36());
+    h = h * 31 + static_cast<unsigned>(c_37());
+    h = h * 31 + static_cast<unsigned>(c_38());
+    h = h * 31 + static_cast<unsigned>(c_39());
+    h = h * 31 + static_cast<unsigned>(c_40());
+    h = h * 31 + static_cast<unsigned>(c_41());
+    h = h * 31 + static_cast<unsigned>(c_42());
+    h = h * 31 + static_cast<unsigned>(c_43());
+    h = h * 31 + static_cast<unsigned>(c_44());
+    h = h * 31 + static_cast<unsigned>(c_45());
+    h = h * 31 + static_cast<unsigned>(c_46());
+    h = h * 31 + static_cast<unsigned>(c_47());
+    h = h * 31 + static_cast<unsigned>(c_48());
+    h = h * 31 + static_cast<unsigned>(c_49());
+    h = h * 31 + static_cast<unsigned>(c_50());
+    h = h * 31 + static_cast<unsigned>(c_51());
+    h = h * 31 + static_cast<unsigned>(c_52());
+    h = h * 31 + static_cast<unsigned>(c_53());
+    h = h * 31 + static_cast<unsigned>(c_54());
+    h = h * 31 + static_cast<unsigned>(c_55());
+    h = h * 31 + static_cast<unsigned>(c_56());
+    h = h * 31 + static_cast<unsigned>(c_57());
+    h = h * 31 + static_cast<unsigned>(c_58());
+    h = h * 31 + static_cast<unsigned>(c_59());
+    h = h * 31 + static_cast<unsigned>(c_60());
+    h = h * 31 + static_cast<unsigned>(c_61());
+    h = h * 31 + static_cast<unsigned>(c_62());
+    h = h * 31 + static_cast<unsigned>(c_63());
+    h = h * 31 + static_cast<unsigned>(c_64());
+    h = h * 31 + static_cast<unsigned>(c_65());
+    h = h * 31 + static_cast<unsigned>(c_66());
+    h = h * 31 + static_cast<unsigned>(c_67());
+    h = h * 31 + static_cast<unsigned>(c_68());
+    h = h * 31 + static_cast<unsigned>(c_69());
+    h = h * 31 + static_cast<unsigned>(c_70());
+    h = h * 31 + static_cast<unsigned>(c_71());
+    h = h * 31 + static_cast<unsigned>(c_72());
+    return static_cast<int>(h & 0x7fffffff);
+}

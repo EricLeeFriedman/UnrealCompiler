@@ -2176,8 +2176,10 @@ struct BuiltInChoice {
 };
 UC_ASSERT_PLAIN_DATA(BuiltInChoice);
 BuiltInChoice built_in_choice(Sema* s, Tok op, const Expr* operands, u32 count);
-// (`object`: the operand. `other` of type 0: none. `first`: `object` is the left one.)
-OperandWanted operand_wanted(Sema* s, Tok op, const Expr& object, const Expr& other, bool first);
+// (`object`: the operand. `beside`: the other one, of type 0 for none. `first`: `object` is the left one.)
+OperandWanted operand_wanted(Sema* s, Tok op, const Expr& object, const Expr& beside, bool first);
+// The pointer to a function that implicit conversion functions of `object`'s class make of it, or 0: none does, several do, or it is not told.
+QualType class_function_pointer(Sema* s, const Expr& object);
 // class_scalar_conversion for an operand of a built-in operator: of several implicit ones, the one the operator takes.
 int class_operand_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out, OperandWanted wanted);
 // The function that conversion is by; 0 if there is none, or it is not told.

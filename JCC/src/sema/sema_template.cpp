@@ -14595,11 +14595,34 @@ static void check_instantiated_member(Sema* s, u32 decl) {
     const u32 inside = p->decls.data[def].own_scope;
     if (inside == 0) return;
     bool brought = false;
+    bool declared = false;
+    bool defined = false;
     const u32* found = p->names.find((u64{inside} << 32) | d.name);
     for (u32 x = found != nullptr ? *found : 0, steps = 0; x != 0; x = p->decls.data[x].prev_named, ++steps) {
         const Decl& o = p->decls.data[x];
-        if (steps == 64 || (x != decl && o.scope == inside && !(o.flags & kDeclFriend) && !(o.reserved & kFunctionInstantiation) && o.kind != DeclKind::UsingDecl)) return;
+        if (steps == 64) return;
+        if (x != decl && o.scope == inside && !(o.flags & kDeclFriend) && !(o.reserved & kFunctionInstantiation) && o.kind != DeclKind::UsingDecl) {
+            declared = true;
+            const DeclSyntax* ox = o.kind == DeclKind::Function ? syntax_or_null(s, x) : nullptr;
+            // (A body, "= 0" and the like, or what may be a template or no function: one of these may be what is meant.)
+            defined = defined || ox == nullptr || o.init != 0 || (ox->extra & (kSyntaxPure | kSyntaxDefaulted | kSyntaxDeleted)) || p->scopes.data[inside].owner != def;
+        }
         brought = brought || (o.scope == inside && o.kind == DeclKind::UsingDecl);
+    }
+    if (declared) {
+        // "template void S<int>::f();" of an "f" that has no body: there is nothing to instantiate.
+        bool external = false;
+        for (u32 t = first, steps = 0; t > 0 && steps < 16 && !external; --t, ++steps) {
+            if (tok_is(s, t - 1, Tok::Semi) || tok_is(s, t - 1, Tok::RBrace) || tok_is(s, t - 1, Tok::LBrace)) break;
+            external = kw_at(s, t - 1) == Kw::extern_;
+        }
+        // (A body written outside the class, or a specialization's, is in no chain of the name.)
+        for (u32 x = 1; x < p->decls.count && !defined && !external; ++x) {
+            const Decl& o = p->decls.data[x];
+            defined = o.name == d.name && o.scope == inside && o.kind == DeclKind::Function && o.init != 0;
+        }
+        if (!defined && !external && named.d != 0 && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InstantiationUndefined);
+        return;
     }
     // ("template void D::f(int);" of a base's f is that one's, but not where D names it with "using".)
     const BaseSpec* bases = nullptr;

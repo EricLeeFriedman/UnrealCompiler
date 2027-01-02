@@ -402,6 +402,7 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
 static bool report_function_access(Typer* t, u32 tok, u32 fn, QualType object, u32 inst = 0);
 static bool qualified_member_class(Typer* t, const Node& n, u32 after, Entity* cls, u32* quals, u8* category, u32 depth);
 static bool report_base_access(Typer* t, u32 tok, Entity derived, Entity base);
+static bool report_base_not_told(Typer* t, u32 tok, QualType from, QualType to, bool down, bool exempt, bool any_access);
 static bool as_written(const Typer* t);
 static bool access_asked(const Typer* t);
 static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType to, bool cast, bool dynamic, bool any_access = false);
@@ -25367,6 +25368,8 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         bool templates = false;
         if (assignment_members(s, self, &declares, &can_move, &templates) && !declares && !templates && !class_uses_base_assignment(s, self)) {
             report_class_not_made(t, self, right_node, operands[1], false);
+            // ("b = d;" takes the B of a D, which the code may have no access to.)
+            if (operands[1].type != 0 && !is_unresolved(s, operands[1].type)) report_base_not_told(t, n.tok, operands[1].type, self, false, false, false);
             // (Nor what a constructor of it and a conversion function make alike.)
             const QualType taken = type_reference(s, self | kQualConst, false);
             if (operands[1].type != 0 && !is_unresolved(s, operands[1].type)) {
@@ -28756,6 +28759,14 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             // (Asked after the operands, which are typed in their own order; not of GNU's "a ?: b".)
             const u32 then = n.first != 0 ? p->nodes.data[n.first].next : 0;
             if (e.type != 0 && then != 0 && p->nodes.data[then].next != 0) report_condition(t, n.first, false);
+            // ("b ? derived : base" takes the derived pointer for one to the base, which the code may have no access to.)
+            if (e.type != 0 && !p->lang_c && !t->in_template && then != 0 && !is_unresolved(s, e.type) && canonical_type(s, e.type).kind == TypeKind::Pointer) {
+                for (u32 arm = then; arm != 0; arm = p->nodes.data[arm].next) {
+                    const Expr value = type_expr(t, arm, depth + 1);
+                    if (value.type == 0 || is_unresolved(s, value.type) || canonical_type(s, value.type).kind != TypeKind::Pointer) continue;
+                    if (report_base_not_told(t, p->nodes.data[n.first].tok, canonical_type(s, value.type).a, canonical_type(s, e.type).a, false, false, false)) break;
+                }
+            }
             // ("b ? m : M()" makes an M of m, by a copy.)
             if (e.type != 0 && e.category == kPrvalue && !p->lang_c && !t->in_template && !is_unresolved(s, e.type) && canonical_type(s, e.type).kind == TypeKind::Record) {
                 for (u32 arm = then; arm != 0; arm = p->nodes.data[arm].next) {

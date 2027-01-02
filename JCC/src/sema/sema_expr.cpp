@@ -22927,29 +22927,38 @@ static u32 template_name_before(Sema* s, u32 tok) {
 static void check_member_specialization(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (p->lang_c || d.kind != DeclKind::Function || !(d.flags & kDeclSpecialization) || (d.flags & (kDeclTemplated | kDeclHidden | kDeclFriend)) || d.name == 0 || d.name >= kNameSpecial || d.tok < 5 ||
-        !tok_is(s, d.tok - 1, Tok::ColonColon) || !tok_is(s, d.tok - 2, Tok::Greater) || tok_is(s, d.tok + 1, Tok::Less) || p->module_unit != 0 || p->module_imported || scope_is_templated(p, d.scope)) return;
+    if (p->lang_c || d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclHidden | kDeclFriend)) || d.name == 0 || d.name >= kNameSpecial || d.tok < 5 ||
+        !tok_is(s, d.tok - 1, Tok::ColonColon) || !tok_is(s, d.tok - 2, Tok::Greater) || tok_is(s, d.tok + 1, Tok::Less) || p->module_unit != 0 || p->module_imported) return;
     const u32 name = template_name_before(s, d.tok - 2);
     if (name == 0 || tok_is(s, name - 1, Tok::Less) || tok_is(s, name - 1, Tok::ColonColon)) return;
+    // ("template <>" alone heads it.)
+    u32 heads = 0;
+    bool empty = false;
+    for (u32 i = name, steps = 0; i > 0 && steps < 64; --i, ++steps) {
+        const Tok kind = tok_at(s, i - 1).kind;
+        if (kind == Tok::Semi || kind == Tok::RBrace || kind == Tok::LBrace) break;
+        if (kw_at(s, i - 1) != Kw::template_) continue;
+        ++heads;
+        empty = tok_is(s, i, Tok::Less) && tok_is(s, i + 1, Tok::Greater);
+    }
+    if (heads != 1 || !empty) return;
     QualType qualifier = 0;
     bool is_namespace = false;
     Why why = Why::None;
     if (!read_qualifier(s, name, d.tok - 1, Env{0, decl}, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0 || is_unresolved(s, qualifier)) return;
     const Type c = canonical_type(s, qualifier);
-    if (c.kind != TypeKind::Record || c.d == 0 || (s->insts.data[c.d].flags & (kInstDependent | kInstRaw)) || !class_defined(s, c.a, c.d)) return;
-    u32 found = 0;
-    u32 found_inst = 0;
-    if (lookup_in_class(s, c.a, c.d, d.name, &found, &found_inst, &why, 0) != Found::Yes) return;
-    const QualType type = decl_type(s, decl, 0);
+    if (c.kind != TypeKind::Record || c.d == 0 || (s->insts.data[c.d].flags & (kInstDependent | kInstRaw))) return;
+    u32 def = 0;
+    u32 env = 0;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why)) return;
+    const QualType type = decl_type_written(s, decl);
     if (type == 0 || is_unresolved(s, type)) return;
-    const u32 home = p->decls.data[found].scope;
-    const u32* latest = p->names.find((u64{home} << 32) | d.name);
     u32 seen = 0;
-    for (u32 other = latest != nullptr ? *latest : 0, steps = 0; other != 0 && steps < 256; other = p->decls.data[other].prev_named, ++steps) {
+    for (u32 other = p->decls.data[def].first_child; other != 0; other = p->decls.data[other].next) {
         const Decl& o = p->decls.data[other];
-        if (other == decl || o.scope != home || (o.flags & (kDeclSpecialization | kDeclHidden))) continue;
+        if (other == decl || o.name != d.name || (o.flags & (kDeclHidden | kDeclFriend))) continue;
         if (o.kind != DeclKind::Function) return;  // (a template may be what is meant)
-        const QualType theirs = decl_type(s, other, found_inst);
+        const QualType theirs = decl_type(s, other, env);
         if (theirs == 0 || is_unresolved(s, theirs) || !signatures_differ(s, type, theirs)) return;
         ++seen;
     }

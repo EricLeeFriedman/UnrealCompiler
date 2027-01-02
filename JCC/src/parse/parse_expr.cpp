@@ -1303,7 +1303,7 @@ static const char* wrong_number(Str text) {
     for (u64 k = 0; k < length; ++k) low[k] = static_cast<char>(text.data[i + k] | 0x20);
     static const char* const kSuffixes[] = {"",   "u",    "l",    "ll",  "ul",  "lu",  "ull", "llu", "z",  "uz",  "zu", "i8", "i16",  "i32",  "i64", "ui8", "ui16", "ui32",
                                             "ui64", "f",  "f16",  "f32",  "f64", "f128", "bf16", "h",  "min", "s",  "ms", "us",  "ns",   "y",    "d",   "wb",  "uwb",  "wbu",
-                                            "q",    "w",  "k",    "r",    "hk",  "lk",   "uk",   "uhk", "ulk", "hr", "lr", "ur",  "uhr",  "ulr"};
+                                            "q",    "w"};
     const auto known = [&](Str one) {
         for (const char* suffix : kSuffixes)
             if (str_eq(one, {suffix, __builtin_strlen(suffix)})) return true;

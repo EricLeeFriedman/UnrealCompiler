@@ -27720,6 +27720,19 @@ Expr cast_expr(Typer* t, const Node& n) {
             sema_report_types(s, n.tok, DiagCode::CastNotAllowed, given.type, type);
         }
     }
+    // ("static_cast<C&>(d)" with D never defined: nothing is known to relate the two.)
+    if (word == Kw::static_cast_ && n.kind == NodeKind::NamedCast && typed_for_code(t) && !t->in_template && c.kind == TypeKind::LValueRef && !is_unresolved(s, c.a) &&
+        canonical_type(s, c.a).kind == TypeKind::Record && value_node != 0 && s->p->nodes.data[value_node].next == 0 && s->p->nodes.data[value_node].kind != NodeKind::InitList &&
+        s->p->nodes.data[value_node].kind != NodeKind::Pack) {
+        const Expr given = type_expr(t, value_node, 1);
+        if (given.type != 0 && !is_unresolved(s, given.type) && canonical_type(s, given.type).kind == TypeKind::Record && ((canonical(s, given.type) ^ canonical(s, c.a)) & ~kQualMask) != 0 &&
+            (never_defined_class(s, given.type) || never_defined_class(s, c.a))) {
+            // (Unless a conversion function of the operand's class gives one.)
+            u32 inst = 0;
+            if (never_defined_class(s, given.type) || class_conversion_to(s, type_reference(s, given.type, given.category != kLvalue), canonical(s, c.a) & ~kQualMask, &inst, false) == 0)
+                sema_report_types(s, n.tok, DiagCode::CastNotAllowed, given.type, type);
+        }
+    }
     // (A "const S&" or an "S&&" of a value that is no class is bound to an S that is made of it.)
     const bool bound = (c.kind == TypeKind::LValueRef && qt_quals(canonical(s, c.a)) == kQualConst) || c.kind == TypeKind::RValueRef;
     const bool to_made = bound && canonical_type(s, c.a).kind == TypeKind::Record;

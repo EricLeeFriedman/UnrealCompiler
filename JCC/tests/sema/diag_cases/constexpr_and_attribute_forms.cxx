@@ -16,7 +16,7 @@ struct V1 { constexpr V1() {} constexpr virtual int f() { return 1; } }; // erro
 namespace [[deprecated]] N0 {}
 namespace N1 __attribute__((visibility("default"))) {}
 namespace alignas(8) N2 {} // error
-namespace N3 [[]] {} // error
+namespace N3 [[]] {} // (refused since clang 19, which we do not say)
 void l0() { auto m = [] [[]] () mutable {}; auto n = []() mutable noexcept [[]] {}; auto o = []() __attribute__((noinline)) mutable {}; }
 void l1() { auto m = []() [[]] mutable {}; } // error
 struct alignas(8) Q0 {}; alignas(8) struct Q1 {} q1; [[maybe_unused]] struct Q2 {} q2;

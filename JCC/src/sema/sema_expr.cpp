@@ -52788,7 +52788,7 @@ static void check_using_conflict(Sema* s, u32 decl) {
         // (A member that is no function and one that is, of one name, in a class: "void A(); using bar::A;" of an "int A".)
         if (home == ScopeKind::Class && ((object(named.kind) && o.kind == DeclKind::Function) || (object(o.kind) && named.kind == DeclKind::Function))) clash = true;
         // ("using N::f; void f(int);" beside "N::f(int)": the same name and parameters in one namespace or block.)
-        if (o.kind == DeclKind::Function && named.kind == DeclKind::Function && home != ScopeKind::Class && p->scopes.data[named.scope].kind == ScopeKind::Namespace && !((named.reserved | o.reserved) & kDeclCLinkage) && !written_extern(s, named.tok) && !written_extern(s, o.tok)) {
+        if (o.kind == DeclKind::Function && named.kind == DeclKind::Function && home != ScopeKind::Class && p->scopes.data[named.scope].kind == ScopeKind::Namespace && !written_extern(s, named.tok) && !written_extern(s, o.tok)) {
             const QualType mine = decl_type(s, other, 0);
             const QualType theirs = decl_type(s, target, 0);
             clash = mine != 0 && theirs != 0 && !is_unresolved(s, mine) && !is_unresolved(s, theirs) && canonical(s, mine) == canonical(s, theirs);

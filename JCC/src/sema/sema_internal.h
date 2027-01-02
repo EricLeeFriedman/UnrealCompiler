@@ -751,6 +751,33 @@ int made_without_throwing(Sema* s, QualType made, u32 fn, u32 inst);
 // Whether an operator delete of function type `ft` is a destroying one, [expr.delete]/10: it takes a std::destroying_delete_t after the object's
 // address, and ends the object itself.
 bool is_destroying_delete(Sema* s, const Type& ft);
+// What operator delete of its own a class's objects are freed by, and what that is told after the address.
+enum class ClassDeletes : u8 {
+    None,  // the class has none: a global one
+    One,
+    Several,   // found in two of its bases, or two alike
+    NoneFits,  // it has some, but each takes what "delete" does not give
+    Untold,
+};
+struct ClassDelete {
+    u32 fn;
+    u32 inst;
+    bool destroying;  // it ends the object too
+    bool sized;
+    QualType align_type;  // the type of the alignment it is told, 0 if it is not
+};
+UC_ASSERT_PLAIN_DATA(ClassDelete);
+// The operator delete, or "delete[]" for an `array`, of class `type` (any other type has none) that frees what was not allocated with placement
+// arguments, [expr.delete]/10. `destroying`: one that ends the object is taken too, and before any other.
+ClassDeletes class_delete(Sema* s, QualType type, bool array, bool destroying, ClassDelete* out);
+// The form of the program's operator delete that gives back the memory of a "new" of a `made` whose constructor throws, [expr.new]/28: of an
+// allocation function that takes the size alone the one that "delete" calls, no destroying one, and of any other, or with placement
+// arguments (`placed`), the one with the same parameters after the first. `allocator` is the function chosen, 0 for the implicit one, and then
+// `is_array` says which. 1 if found, 0 if it is the global one that the language has without a declaration, -1 for none.
+int matching_delete(Sema* s, QualType made, bool is_array, bool global, u32 allocator, u32 allocator_inst, bool placed, Entity* out);
+
+// Whether the memory of a "new" by `allocator` is given back by the operator delete that "delete" calls.
+bool allocation_takes_size_alone(Sema* s, u32 allocator, u32 allocator_inst, bool placed);
 bool allocation_is_global(const Sema* s, u32 node);
 bool declared_nothrow_spec(Sema* s, u32 fn);
 bool nothrow_before(Sema* s, u32 decl, u32 inst, QualType type);  // whether a declaration before `decl`, of its scope and type, says so
@@ -1244,6 +1271,9 @@ bool body_fold_use(Typer* t, u32 fold_node, FoldUse* out);
 // A requires-expression written in the body `t` types ("if constexpr (requires { m.f(); })"):
 // whether every requirement holds there, as far as that is certain: 1, 0, or -1.
 int body_requires(Typer* t, u32 node);
+// Whether a parameter of the requires-expression `n` has a type that cannot be made in instance `inst`: the expression is then false,
+// [expr.prim.req.general]/5 ("requires(R&& r, const range_difference_t<R> i)" of a const view that is no range).
+bool requires_param_fails(Sema* s, const Node& n, u32 inst);
 // Whether the constraint of a nested requirement holds where the names it has are what `env` says: 1, 0, or -1.
 int nested_requirement_holds(Sema* s, u32 node, Env env);
 // A declaration's type read now, not remembered: for one whose type depends on what is bound
@@ -1663,6 +1693,9 @@ bool expr_says_weak(Sema* s, u32 decl);
 bool is_alignment_type(Sema* s, QualType type);
 // Whether the allocation function that body_callee gives for the "new" at `node` is told the alignment, as a std::align_val_t after the size.
 bool body_allocation_told_alignment(Typer* t, u32 node);
+// Whether the array made by the New at `node` has its memory from the global "operator new(size_t)", no operator new[] of its class taking the size
+// alone.
+bool body_by_global_new(Typer* t, u32 node);
 // Whether the call at `node` names an allocation function by "operator new" and the like with no
 // declaration in sight, or none that takes these arguments: one every translation unit has.
 bool body_implicit_allocation(Typer* t, u32 node);
@@ -2017,6 +2050,8 @@ bool similar_types(Sema* s, QualType a, QualType b);
 bool param_expands_pack(Sema* s, QualType t);  // type_expands_pack
 // Whether `value` converts implicitly to type `to`: 1, 0, or -1 if that is not judged.
 int expr_converts(Sema* s, const Expr& value, QualType to);
+// Whether a function template's parameter of type `param` surely does not take `arg`, without deducing.
+bool template_param_rejects(Sema* s, QualType param, const Expr& arg);
 // The one function a call can mean, whose return type its body did not tell ("auto", "decltype(auto)"): its body is read,
 // to say what is wrong there.
 void want_undeduced_body(Sema* s, u32 fn, u32 inst);

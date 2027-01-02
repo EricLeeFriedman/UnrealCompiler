@@ -1,0 +1,60 @@
+// The same for partial specializations of classes.
+template <class T, class U> concept Same = __is_same(T, U) && __is_same(U, T); template <class T> concept Int = __is_integral(T); template <class T> concept Sm = Int<T> && sizeof(T) == 1;
+template <class F, class... A> concept Inv = requires(F f, A... a) { f(static_cast<A&&>(a)...); }; template <class F, class... A> concept Reg = Inv<F, A...>; template <class F, class... A> concept Pred = Reg<F, A...> && Int<decltype(((F*)0)[0](((A*)0)[0]...))>;
+template <class F, class T, class U> concept Rel = Pred<F, T, T> && Pred<F, U, U> && Pred<F, T, U> && Pred<F, U, T>; template <class F, class T, class U> concept Ord = Rel<F, T, U>;
+template <class T, class... U> concept AnyOf = (Same<T, U> || ...); template <class T, class... U> concept AllS = AnyOf<T, U...> && (Same<T, U> && ...); template <class T, class U = T, class... V> concept Df = Int<T> && Same<T, U> && (Int<V> && ...); template <class T, class U = T, class... V> concept Dg = Df<T, U, V...> && sizeof...(V) == 0;
+template <class T, class... A> concept Con = requires { T(((A*)0)[0]...); }; template <class T> concept Def = Con<T>; template <class T> concept Mv = Con<T, T>; template <class T> concept Cp = Mv<T> && Con<T, T&> && Con<T, const T&>; template <class T> concept Semi = Cp<T> && Def<T>;
+template <class... T> concept Two = sizeof...(T) == 2;  template <int... N> concept Pos = ((N > 0) && ...); template <int... N> concept PosTwo = Pos<N...> && sizeof...(N) == 2;
+template <class T, class... U> concept Pre = Pred<T, int, U...>; template <class T, class... U> concept Prf = Pred<T, int, U...> && Inv<T, U..., int>; template <class T, class... U> concept Prg = Pred<T, U..., int>;
+template <int N> struct R { char c[N]; }; struct L { bool operator()(int, int); void operator()(int); };
+template <class Q> struct F { 
+ template <class G> requires Inv<G, Q, Q> static R<1> a(G); template <class G> requires Pred<G, Q, Q> static R<2> a(G); template <class G> requires Rel<G, Q, Q> static R<3> a(G);
+ template <Inv<Q, Q> G> static R<1> b(G); template <Pred<Q, Q> G> static R<2> b(G); template <Rel<Q, Q> G> static R<3> b(G);
+ template <Inv<Q> G> static R<1> c(G); template <Pred<Q> G> static R<2> c(G); static R<1> d(Inv<Q, Q> auto); static R<2> d(Pred<Q, Q> auto);
+ template <class T, class G> requires Inv<G, T> static R<1> e(T, G); template <class T, class G> requires Pred<G, T, T> static R<2> e(T, G);
+ template <class T> requires AnyOf<T, int, char> static R<1> f(T); template <class T> requires AllS<T, int, char> static R<2> f(T); template <class T> static R<3> f(T);
+ template <class T> requires AnyOf<T, int> static R<1> g(T); template <class T> requires AllS<T, int> static R<2> g(T);
+ template <Df T> static R<1> h(T); template <Dg T> static R<2> h(T); template <Df<Q> T> static R<1> i(T); template <Dg<Q> T> static R<2> i(T);
+ template <Def T> static R<1> j(T); template <Mv T> static R<2> j(T); template <Cp T> static R<3> j(T); template <Semi T> static R<4> j(T);
+ template <Mv T> static R<1> k(T); template <Cp T> static R<2> k(T); template <Semi T> static R<3> k(T);
+ template <class T, class U> requires Two<T, U> static R<1> l(T, U); template <class T, class U> requires Two<T, U> && Int<T> static R<2> l(T, U);
+ template <int A, int B> requires Pos<A, B> static R<1> m(); template <int A, int B> requires PosTwo<A, B> static R<2> m(); template <int... A> requires Pos<A...> static R<1> n(); template <int... A> requires PosTwo<A...> static R<2> n();
+ template <class G> requires Pre<G, Q> static R<1> o(G); template <class G> requires Prf<G, Q> static R<2> o(G); template <class G> requires Prg<G, int> static R<1> p(G); template <class G> requires Pre<G, int> && Int<Q> static R<2> p(G);
+ template <class G> requires Pred<G, int, int> static R<1> q(G); template <class G> requires Pre<G, int> && Int<Q> static R<2> q(G); template <class T, class... U> requires Two<T, U...> static R<1> r(T, U...); template <class... U> requires Two<U...> && Int<Q> static R<2> r(U...);
+};
+template <class T> struct S { static constexpr int n = 0; }; template <class T> requires Con<T, T> struct S<T> { static constexpr int n = 1; }; template <class T> requires Con<T, T> && Con<T> struct S<T> { static constexpr int n = 2; }; template <Semi T> requires Int<T> struct S<T> { static constexpr int n = 3; };
+template <class T, class... U> struct V { static constexpr int n = 0; }; template <class T, class... U> requires Two<U...> struct V<T, U...> { static constexpr int n = 1; }; template <class T, class... U> requires Two<U...> && Int<T> struct V<T, U...> { static constexpr int n = 2; };
+int c_40() { return S<L>::n * 1000 + S<int>::n * 100 + V<int, int, int>::n * 10 + V<L, int, int>::n; }
+#define A(N, ...) template <class Q> constexpr int k##N() { if constexpr (requires { F<Q>::__VA_ARGS__; }) return sizeof(F<Q>::__VA_ARGS__); else return 0; } int u_##N() { return k##N<int>(); }
+A(0, a(L())) A(1, b(L())) A(2, c(L())) A(3, d(L())) A(4, e(1, L())) A(5, f(1)) A(6, f('a')) A(7, f(1.5)) A(8, g(1)) A(9, h(1)) A(10, i(1)) A(11, j(1)) A(12, k(1)) A(13, l(1, 2)) A(14, l(1.5, 2)) A(15, template m<1, 2>()) A(16, template n<1, 2>()) A(17, template n<1, 2, 3>()) A(18, template n<>()) A(19, o(L())) A(20, p(L())) A(21, q(L())) A(22, r(1, 2)) A(23, r(1.5, 2)) A(24, j(L())) A(25, a([](int, int) { return 1; }))
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(u_0());
+    h = h * 31 + static_cast<unsigned>(u_1());
+    h = h * 31 + static_cast<unsigned>(u_2());
+    h = h * 31 + static_cast<unsigned>(u_3());
+    h = h * 31 + static_cast<unsigned>(u_4());
+    h = h * 31 + static_cast<unsigned>(u_5());
+    h = h * 31 + static_cast<unsigned>(u_6());
+    h = h * 31 + static_cast<unsigned>(u_7());
+    h = h * 31 + static_cast<unsigned>(u_8());
+    h = h * 31 + static_cast<unsigned>(u_9());
+    h = h * 31 + static_cast<unsigned>(u_10());
+    h = h * 31 + static_cast<unsigned>(u_11());
+    h = h * 31 + static_cast<unsigned>(u_12());
+    h = h * 31 + static_cast<unsigned>(u_13());
+    h = h * 31 + static_cast<unsigned>(u_14());
+    h = h * 31 + static_cast<unsigned>(u_15());
+    h = h * 31 + static_cast<unsigned>(u_16());
+    h = h * 31 + static_cast<unsigned>(u_17());
+    h = h * 31 + static_cast<unsigned>(u_18());
+    h = h * 31 + static_cast<unsigned>(u_19());
+    h = h * 31 + static_cast<unsigned>(u_20());
+    h = h * 31 + static_cast<unsigned>(u_21());
+    h = h * 31 + static_cast<unsigned>(u_22());
+    h = h * 31 + static_cast<unsigned>(u_23());
+    h = h * 31 + static_cast<unsigned>(u_24());
+    h = h * 31 + static_cast<unsigned>(u_25());
+    h = h * 31 + static_cast<unsigned>(c_40());
+    return static_cast<int>(h & 0x7fffffff);
+}

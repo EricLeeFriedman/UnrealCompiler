@@ -2257,13 +2257,13 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
     u32 count = template_params(s, decl, params, 64);
     bool ends_in_pack = count != 0 && (p->decls.data[params[count - 1]].flags & kDeclPack);
     u32 fixed = ends_in_pack ? count - 1 : count;
-    if (ends_in_pack ? arg_count < fixed : count < arg_count) return fail(e, Why::Constraint);
+    if (!ends_in_pack && count < arg_count) return fail(e, Why::Constraint);
     TArg filled[64] = {};
-    if (!ends_in_pack && arg_count < count) {
+    if (arg_count < fixed) {
         // "C<T>" of "template <class T, class Cat = P> concept C": the defaults for the rest,
         // each read with the arguments before it.
         for (u32 i = 0; i < arg_count; ++i) filled[i] = args[i];
-        for (u32 i = arg_count; i < count; ++i) {
+        for (u32 i = arg_count; i < fixed; ++i) {
             u32 param = params[i];
             const Decl& pd = p->decls.data[param];
             Env env = {function_template_inst(s, decl, 0, filled, i), param};
@@ -2290,7 +2290,7 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
             }
         }
         args = filled;
-        arg_count = count;
+        arg_count = fixed;
     }
     for (u32 i = 0; i < fixed; ++i) {
         if (p->decls.data[params[i]].flags & kDeclPack) return fail(e, Why::Constraint);
@@ -4587,6 +4587,8 @@ static bool hides_member(Sema* s, u32 cls, u32 inst, u32 name, u32* decl, u32* o
     return false;
 }
 
+static bool has_several_of_a_base(Sema* s, QualType whole, QualType cls, u32 depth);
+
 // The class of the expression `node`, whose value is an object of class `held`: a base of that for "static_cast<A&>(b)", which gives b whole,
 // as a cast back finds the rest of it. Looked for where it makes a difference to a member called `name` (0: always), and `held` where it makes
 // none. 0 if it is not known.
@@ -4598,7 +4600,9 @@ static QualType class_of_expression(Eval* e, u32 node, u32 name, QualType held, 
     const RecordLayout* layout = layout_of(s, c.a, c.d, &why);
     u32 decl = 0;
     u32 of = 0;
-    if (layout == nullptr || layout->base_count == 0 || (name != 0 && !hides_member(s, c.a, c.d, name, &decl, &of, 0))) return held;
+    if (layout == nullptr || layout->base_count == 0 ||
+        (name != 0 && !hides_member(s, c.a, c.d, name, &decl, &of, 0) && !has_several_of_a_base(s, held, held, 0)))
+        return held;
     // (As typed, before what the evaluator holds: a variable declared "auto& a = static_cast<A&>(b);" holds b.)
     bool invalid = false;
     QualType type = unevaluated_type(s, node, e->env, &invalid);
@@ -4650,8 +4654,21 @@ static u32 parts_of_type(Sema* s, QualType derived, QualType type, u32 depth) {
     return count;
 }
 
+// Whether an object of class `whole` has several parts of a base of class `cls`, "S4 : S0, S1" in an "S5 : S2, S4" whose S2 is an S1 too:
+// what is named as `cls` must then keep to that part of the object, or a later conversion to the base could find another.
+static bool has_several_of_a_base(Sema* s, QualType whole, QualType cls, u32 depth) {
+    const Type c = canonical_type(s, cls);
+    Why why = Why::None;
+    const RecordLayout* layout = c.kind == TypeKind::Record && depth < kMostClasses ? layout_of(s, c.a, c.d, &why) : nullptr;
+    for (u32 i = 0; layout != nullptr && i < layout->base_count; ++i) {
+        const QualType base = place_type(s, s->bases.data[layout->first_base + i]);
+        if (parts_of_type(s, whole, base, 0) > 1 || has_several_of_a_base(s, whole, base, depth + 1)) return true;
+    }
+    return false;
+}
+
 // Object `v` as a reference or a variable of `type` names it: whole, though `type` is a base's, as a cast back finds the rest of it;
-// but where the object has several parts of that class, the one that is meant.
+// but where the object has several parts of that class or of a base of it, the one that is meant.
 static Value as_named(Sema* s, QualType type, const Value& v) {
     if (type == 0 || v.object == 0 || is_unresolved(s, type)) return v;
     const bool opaque = opaque_variable_block(s, v.object);
@@ -4662,7 +4679,8 @@ static Value as_named(Sema* s, QualType type, const Value& v) {
     Type c = canonical_type(s, type);
     if ((c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && !is_unresolved(s, c.a)) c = canonical_type(s, canonical(s, c.a) & ~kQualMask);
     const QualType named = c.kind == TypeKind::Record ? c.canonical & ~kQualMask : 0;
-    if (named == 0 || named == (canonical(s, v.type) & ~kQualMask) || (!opaque && parts_of_class(s, v.type, tag_key(s, c.a), 0) < 2)) return v;
+    if (named == 0 || named == (canonical(s, v.type) & ~kQualMask) || (!opaque && parts_of_class(s, v.type, tag_key(s, c.a), 0) < 2 && !has_several_of_a_base(s, v.type, named, 0)))
+        return v;
     Value part = v;
     part_of_base(s, named, &part);
     return part;
@@ -4933,10 +4951,38 @@ static bool loses_class(Sema* s, QualType to, const Value& v) {
     return pointee.kind == TypeKind::Builtin && pointee.builtin == Builtin::Void && (v.type == 0 || canonical_type(s, v.type).kind == TypeKind::Pointer);
 }
 
+// Pointer `v`, the value of the expression `node`, converted to `to`, a pointer to a class: where the object it was made with has
+// several of a base of that class, it moves to the part that is meant, as a later conversion to the base starts from there ("const S4*
+// q = &o;" of an S5, then "const S1* r = q;"). Where it has several of the class itself, by way of `node`'s class. False if the part is
+// not found. Any other stays as it was made.
+static bool move_between_copies(Eval* e, u32 node, QualType to, Value* v) {
+    Sema* s = e->s;
+    if (v->object == 0 || v->type == 0 || to == 0 || is_unresolved(s, v->type) || is_unresolved(s, to) || is_record_value(s, *v) ||
+        opaque_variable_block(s, v->object))
+        return true;
+    const Type held = canonical_type(s, v->type);
+    const Type wanted = canonical_type(s, to);
+    if (held.kind != TypeKind::Pointer || wanted.kind != TypeKind::Pointer || is_unresolved(s, held.a) || is_unresolved(s, wanted.a)) return true;
+    const QualType whole = canonical(s, held.a) & ~kQualMask;
+    const QualType element = canonical(s, wanted.a) & ~kQualMask;
+    if (whole == element || canonical_type(s, whole).kind != TypeKind::Record || canonical_type(s, element).kind != TypeKind::Record) return true;
+    const u32 parts = parts_of_type(s, whole, element, 0);
+    if (parts == 1) return !has_several_of_a_base(s, whole, element, 0) || move_to_class(s, element, v);
+    if (parts == 0) return true;
+    bool invalid = false;
+    const QualType type = unevaluated_expr(s, node, e->env, &invalid).type;
+    const Type c = type != 0 && !invalid && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
+    if (c.kind != TypeKind::Pointer || is_unresolved(s, c.a)) return true;
+    const QualType from = canonical(s, c.a) & ~kQualMask;
+    if (from == whole || from == element) return true;
+    return move_to_class(s, from, v) && move_to_class(s, element, v);
+}
+
 // Pointer `v`, the value of the expression `node`, as it is where it is converted to `to`: a pointer keeps the place and the type it
 // was made with ("const Second* p = &data;": data's own), so one that becomes a pointer to void moves to the part `node`'s type names.
 static bool move_for_void(Eval* e, u32 node, QualType to, Value* v, u32 depth) {
-    if (node == 0 || node == kNodeUnknown || !loses_class(e->s, to, *v)) return true;
+    if (node == 0 || node == kNodeUnknown) return true;
+    if (!loses_class(e->s, to, *v)) return move_between_copies(e, node, to, v);
     QualType element = 0;
     class_stride(e, node, &element, nullptr, depth);
     if (element == 0) {
@@ -6076,6 +6122,14 @@ static bool null_named(const Eval* e, u32 node, u32 depth) {
     return eval(&probe, n.first, &pointer, depth + 1) && null_pointer(&probe, n.first, pointer, depth);
 }
 
+// Whether typing knows the expression at `node` to be no object of a class. One that is not known to be is evaluated to find out, and what
+// that writes, "base()[1]" of a lambda that counts its calls, it would write again: not one known to be none.
+static bool known_no_class(Eval* e, u32 node) {
+    bool invalid = false;
+    const Expr x = unevaluated_expr(e->s, node, e->env, &invalid);
+    return !invalid && x.type != 0 && !is_unresolved(e->s, x.type) && canonical_type(e->s, x.type).kind != TypeKind::Record;
+}
+
 // Where a local variable or an element of a local array is kept, for an expression that names
 // one: "x", "a[i]", "p[i]". Null, having failed, for anything else.
 // An element of a member array of numbers, "x.w[1]": its slot in the object. `handled` is
@@ -6123,6 +6177,7 @@ static bool pointer_of_object(Eval* e, u32 node, Value* v, u32 depth);
 static Value* class_element(Eval* e, u32 node, u32 base_node, u32 index_node, u32 depth, bool* handled) {
     Sema* s = e->s;
     Value object = {};
+    if (known_no_class(e, base_node)) return nullptr;
     Eval probe = *e;
     Attempt attempt = {};
     attempt_begin(e, &attempt);
@@ -11838,6 +11893,13 @@ static bool members_in_parentheses(Eval* e, QualType type, u32 first) {
                                                                  canonical(s, type) & ~kQualMask, &inst, true) == 0;
 }
 
+static bool holds_braces(const Parser* p, u32 list) {
+    for (u32 item = p->nodes.data[list].first; item != 0; item = p->nodes.data[item].next) {
+        if (p->nodes.data[item].kind == NodeKind::InitList) return true;
+    }
+    return false;
+}
+
 static bool local_object_in(Eval* e, QualType type, u32 init, u32 site, u32 into, u32 into_at, Value* out, u32 depth, Value* args, Expr* typed) {
     Sema* s = e->s;
     const Parser* p = s->p;
@@ -12007,6 +12069,8 @@ static bool local_object_in(Eval* e, QualType type, u32 init, u32 site, u32 into
             for (u32 item = p->nodes.data[arg].first; item != 0 && count < 255; item = p->nodes.data[item].next) ++count;
             typed[argc].list_count = static_cast<u8>(count);
             if (const Expr told = once ? list_expr(s, arg, e->env) : Expr{}; told.type != 0) typed[argc] = told;
+            // (Braces within braces, "{{1}, {2, 3}}" of a constructor template's "const T (&)[N][2]": tried again as typing tells them.)
+            if (!once && argc < 32 && holds_braces(p, arg)) list_nodes[argc] = arg;
             ++argc;
             deferred = true;
             continue;
@@ -16941,7 +17005,7 @@ static bool subscript_call(Eval* e, u32 node, const Node& n, Value* out, u32 dep
     NodeKind base_kind = p->nodes.data[inner].kind;
     const bool instance = base_kind == NodeKind::Name && base_type == 0 && p->nodes.data[inner].ref != 0 &&
                           p->decls.data[p->nodes.data[inner].ref].kind == DeclKind::VarTemplate;
-    if (bc.kind != TypeKind::Record && (base_kind == NodeKind::Call || instance)) {
+    if (bc.kind != TypeKind::Record && (base_kind == NodeKind::Call || instance) && !known_no_class(e, n.first)) {
         Eval probe = *e;
         if (!eval(&probe, n.first, &made, depth + 1) || !is_record_value(s, made) || !as_expression_names(e, n.first, kNameOperatorSubscript, &made, depth)) return false;
         bc = canonical_type(s, made.type);
@@ -20006,6 +20070,13 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                 *out = make_value(of.width / 8, 64, true);
                 return true;
             }
+            if (type != 0 && named.kind == NodeKind::Construct && e->env.inst != 0 && !s->p->lang_c && !is_unresolved(s, type) &&
+                canonical_type(s, type).kind != TypeKind::Builtin) {
+                // ("sizeof(T{})" where no T is made so, a reference or a class with no such constructor: the substitution fails.)
+                bool invalid = false;
+                unevaluated_type(s, child, e->env, &invalid);
+                if (invalid) return fail(e, Why::Substitution);
+            }
             if (type == 0) return fail(e, Why::Constant);
             if (is_unresolved(s, type)) return fail(e, unresolved_why(s, type));
             // sizeof of a reference is the size of what it refers to.
@@ -20406,21 +20477,10 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     return true;
                 }
             }
-            // A parameter whose type fails with the arguments: the expression is false,
-            // [expr.prim.req.general]/5 ("requires(R&& r, const range_difference_t<R> i)" of
-            // a const view that is no range).
-            for (u32 param = n.ref, steps = 0; param != 0 && steps < 32; param = s->p->decls.data[param].next, ++steps) {
-                if (s->p->decls.data[param].kind != DeclKind::Param) break;
-                QualType type = decl_type(s, param, e->env.inst);
-                // (Or is void, of "requires(T a)", which no parameter with a name is.)
-                const Type c = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type) : Type{};
-                const bool is_void = c.kind == TypeKind::Builtin && c.builtin == Builtin::Void && s->p->decls.data[param].name != 0;
-                if (is_void || (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution)) {
-                    *out = make_value(0, 32, false);
-                    out->type = type_builtin(s, Builtin::Bool);
-                    return true;
-                }
-                if (param == n.extra) break;
+            if (requires_param_fails(s, n, e->env.inst)) {
+                *out = make_value(0, 32, false);
+                out->type = type_builtin(s, Builtin::Bool);
+                return true;
             }
             for (u32 child = n.first; child != 0; child = s->p->nodes.data[child].next) {
                 const Node r = s->p->nodes.data[child];
@@ -22065,7 +22125,8 @@ static u32 latest_seen(const Parser* p, u32 scope, u32 name, u32 place) {
     const u32* latest = p->names.find((u64{scope} << 32) | name);
     u32 x = latest != nullptr ? *latest : 0;
     if (place == 0 || p->scopes.data[scope].kind != ScopeKind::Namespace) return x;
-    while (x != 0 && (p->decls.data[x].tok >= (place & ~kPlaceUnqualified) || p->decls.data[x].scope != scope)) x = p->decls.data[x].prev_named;
+    const u32 before = parse_names_until(p, place & ~kPlaceUnqualified);
+    while (x != 0 && (p->decls.data[x].tok >= before || p->decls.data[x].scope != scope)) x = p->decls.data[x].prev_named;
     return x;
 }
 

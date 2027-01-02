@@ -1,0 +1,19 @@
+// The same with virtual bases on the way.
+int thr(); struct M { M(int) {} M() {} }; struct B { int v; int m = thr(); B(int) noexcept; B(char*); B(); }; struct V { V(); }; struct N { N() noexcept; }; 
+struct D0 : B { using B::B; }; struct D1 : virtual D0 { using D0::D0; D1(); }; struct D2 : virtual B { using B::B; }; struct D3 : D1 { using D1::D1; }; struct D4 : virtual D0, virtual V { using D0::D0; }; struct D5 : virtual D0, virtual N { using D0::D0; }; struct D6 : D0, virtual V { using D0::D0; }; struct D7 : D0, virtual N { using D0::D0; }; struct D8 : virtual D0 { using D0::D0; M m; }; struct D9 : virtual D1 { using D1::D1; };
+#define Q(n) int u_##n() { return __is_nothrow_constructible(D##n, int) + 2 * noexcept(D##n(1)) + 4 * __is_nothrow_constructible(D##n, char*); }
+Q(0) Q(1) Q(2) Q(3) Q(4) Q(5) Q(6) Q(7) Q(8) Q(9)
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(u_0());
+    h = h * 31 + static_cast<unsigned>(u_1());
+    h = h * 31 + static_cast<unsigned>(u_2());
+    h = h * 31 + static_cast<unsigned>(u_3());
+    h = h * 31 + static_cast<unsigned>(u_4());
+    h = h * 31 + static_cast<unsigned>(u_5());
+    h = h * 31 + static_cast<unsigned>(u_6());
+    h = h * 31 + static_cast<unsigned>(u_7());
+    h = h * 31 + static_cast<unsigned>(u_8());
+    h = h * 31 + static_cast<unsigned>(u_9());
+    return static_cast<int>(h & 0x7fffffff);
+}

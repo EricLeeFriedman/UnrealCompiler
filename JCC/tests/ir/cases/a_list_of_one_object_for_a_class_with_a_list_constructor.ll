@@ -1024,8 +1024,38 @@ L0:
   %v173 = alloca i32, align 4
   store i32 0, ptr %v173, align 4
   %t0 = load i32, ptr %v173, align 4
-  %t1 = and i32 %t0, 2147483647
-  ret i32 %t1
+  %t1 = mul i32 %t0, 31
+  %t2 = call i32 @"?u_a@@YAHXZ"()
+  %t3 = add i32 %t1, %t2
+  store i32 %t3, ptr %v173, align 4
+  %t4 = load i32, ptr %v173, align 4
+  %t5 = mul i32 %t4, 31
+  %t6 = call i32 @"?u_b@@YAHXZ"()
+  %t7 = add i32 %t5, %t6
+  store i32 %t7, ptr %v173, align 4
+  %t8 = load i32, ptr %v173, align 4
+  %t9 = mul i32 %t8, 31
+  %t10 = call i32 @"?u_c@@YAHXZ"()
+  %t11 = add i32 %t9, %t10
+  store i32 %t11, ptr %v173, align 4
+  %t12 = load i32, ptr %v173, align 4
+  %t13 = mul i32 %t12, 31
+  %t14 = call i32 @"?u_d@@YAHXZ"()
+  %t15 = add i32 %t13, %t14
+  store i32 %t15, ptr %v173, align 4
+  %t16 = load i32, ptr %v173, align 4
+  %t17 = mul i32 %t16, 31
+  %t18 = call i32 @"?u_e@@YAHXZ"()
+  %t19 = add i32 %t17, %t18
+  store i32 %t19, ptr %v173, align 4
+  %t20 = load i32, ptr %v173, align 4
+  %t21 = mul i32 %t20, 31
+  %t22 = call i32 @"?u_f@@YAHXZ"()
+  %t23 = add i32 %t21, %t22
+  store i32 %t23, ptr %v173, align 4
+  %t24 = load i32, ptr %v173, align 4
+  %t25 = and i32 %t24, 2147483647
+  ret i32 %t25
 }
 
 define linkonce_odr dso_local ptr @"??0T@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {

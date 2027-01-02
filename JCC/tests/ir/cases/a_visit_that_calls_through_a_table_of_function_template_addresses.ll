@@ -42,14 +42,14 @@ L0:
   %v134 = alloca i32, align 4
   %v136 = alloca ptr, align 8
   call void @llvm.memset.p0.i64(ptr align 8 %v131, i8 0, i64 24, i1 false)
-  store i32 7, ptr %v131, align 4
+  store i32 7, ptr %v131, align 1
   %t0 = getelementptr inbounds i8, ptr %v131, i64 16
   %t1 = trunc i32 1 to i8
   store i8 %t1, ptr %t0, align 1
   %t2 = call i32 @"??$Visit@V<lambda_1>@?1??run@@YAHXZ@AEAU?$Var@DHF@@@@YA?A_T$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAU?$Var@DHF@@@Z"(ptr %m0, ptr %v131)
   store i32 %t2, ptr %v132, align 4
   %t3 = trunc i32 3 to i16
-  store i16 %t3, ptr %v131, align 2
+  store i16 %t3, ptr %v131, align 1
   %t4 = getelementptr inbounds i8, ptr %v131, i64 16
   %t5 = trunc i32 2 to i8
   store i8 %t5, ptr %t4, align 1

@@ -1,0 +1,45 @@
+struct Hid { private: Hid(int); };
+struct Q { Q(Hid); };
+struct Closed { private: Closed(int); public: Closed(); };
+struct Taker { Taker(Closed); };
+inline auto capturing = [x = 1](int) { return x; };
+inline auto empty_one = [] {};
+inline auto empty_two = [] {};
+struct Refers { decltype(capturing)& r; };
+struct Nothing {};
+struct Base { Base& operator=(Base&&); };
+struct Derived : Base {};
+struct Fixed { const int m0; };
+struct Brings : Fixed { Fixed m0[2]; using Fixed::operator=; Brings(Fixed&); };
+struct Moved { Moved(const Moved&) = delete; Moved& operator=(Moved&&); };
+struct FromMoved : Moved { explicit FromMoved(int); };
+struct Held { const Nothing m; };
+struct Holds { Held m0; Holds() = default; };
+struct Removed { Held m0; Removed() = delete; };
+struct Root { Root(int); };
+struct Shares : virtual Root { Shares(const Shares&); };
+struct Whole { int m0; };
+struct Part : Whole {};
+struct Gives { protected: operator Part&&(); };
+struct Inherits : Gives {};
+
+int run() {
+    int v = 0;
+    const auto add = [&v](int digit) { v = v * 2 + digit; };
+    add(__is_constructible(Q, int));
+    add(__is_constructible(Taker, int));
+    add(__is_layout_compatible(decltype(empty_one), decltype(empty_two)));
+    add(__is_layout_compatible(decltype(empty_one), Nothing));
+    add(__is_trivially_constructible(Refers, decltype(capturing)&));
+    add(__is_assignable(Base&, const Derived&&));
+    add(__is_assignable(Base&, Derived&&));
+    add(__is_assignable(Brings, const Fixed));
+    add(__is_trivially_assignable(Brings, const Fixed));
+    add(__is_nothrow_assignable(Moved&, const FromMoved&&));
+    add(__is_trivially_constructible(Holds));
+    add(__is_trivially_constructible(Removed));
+    add(__is_trivially_assignable(Shares&, Shares));
+    add(__is_constructible(Whole, Inherits&));
+    add(__is_nothrow_constructible(Whole, Inherits&));
+    return v;
+}

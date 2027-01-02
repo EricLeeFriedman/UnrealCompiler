@@ -748,7 +748,7 @@ enum class DiagCode : u16 {
     HandlerOfBaseFirst,
     ThrowFromNoexcept, UnqualifiedStdCast, SwitchMissesValue, MissingOverride, BufferOverflow, EnumCompare, AnonEnumConversion, EnumEnumConversion, EnumCompareConditional, EnumFloatConversion, OutOfRangeCompare, NullToNonnull, NullReturned, UnusedFunction, PointerIntegerCompare, SwitchValueNotListed, IntegerToPointer, PointerToSmallerInteger, UnknownAttribute, PureVirtualCall, NullDereference, Unsequenced, XorAsPower, ShiftCountNegative, TransposedMemset, AbsoluteValueWrong,
     ExtraQualification, NothingDeclared, TypedefNoName, VolatileChanged, VolatileValue, VolatileParameter, VolatileResult,
-    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, FloatPrecision, FloatToInteger, IntegerPrecision, Shorten64, IntToFloat, SignConversion, OldStyleCast, SuggestOverride, SuggestDestructorOverride, InconsistentDestructorOverride, FloatEqual, SwitchEnum, SwitchDefault, CoveredSwitchDefault, NonVirtualDestructor, MisleadingIndentation, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString, VariableArrayExtension, LibraryRedeclared, StringPlusChar, MissingPrototype, ShadowedField, ArrayCompare, ArrayParameter, ClassOnlyAttribute,
+    BitwiseOfTruths, UnqualifiedFriend, ExportedDeclaration, ConstantNotExact, FloatPrecision, FloatToInteger, IntegerPrecision, Shorten64, IntToFloat, SignConversion, OldStyleCast, SuggestOverride, SuggestDestructorOverride, InconsistentDestructorOverride, FloatEqual, SwitchEnum, SwitchDefault, CoveredSwitchDefault, NonVirtualDestructor, MisleadingIndentation, InlineReopened, ExternInitialized, VariableNamedMain, BoolFromMain, MainReturnType, UnevaluatedEffect, ReservedLiteralSuffix, SpecializationStorage, WritableString, CommaSubscript, VariableArrayExtension, LibraryRedeclared, StringPlusChar, MissingPrototype, ShadowedField, ArrayCompare, ArrayParameter, ClassOnlyAttribute,
     SelfAssignOverloaded,
     ShadowedFieldChanged,
     UninitializedSelf,
@@ -1089,7 +1089,7 @@ struct Expr {
     u8 category;
     u8 bit_width;  // a bit-field's width + 1, which decides how it is promoted; 0 if it is none
     bool is_null;  // the literal 0 or nullptr: converts to any pointer
-    bool takes_address;  // of an argument that names several functions (kFunctionSet): "&f", not "f"
+    bool takes_address;  // of an argument that names several functions (kFunctionSet): "&f", not "f". Of one with a type of its own: it is "f<int>" or "&f<int>" of a template
     bool is_string;  // a string literal: also converts to "char*" (wchar_t* and the others for a wide one; clang and MSVC accept it, with a warning)
     bool is_list;  // an argument that is a list in braces, "f({a, b})": it has no type of its own, and
                    // makes an object of whatever class the parameter is, if that class can be made of it
@@ -1245,6 +1245,7 @@ struct Sema {
                                         //   | where it starts in mangled_text (only one that is found)
     Array<char> mangled_text;
     bool names_constants;           // inside sema_mangle_constant
+    u32 strings_to_writable;       // how many times a string literal was converted to a "char*"
     u32 numbers_to_pointers;        // how many times a number that is no null pointer as it is written was not converted to a pointer
     HashMap<u64, u64> static_closures;  // an instance to whether the generator finds it names a lambda or class
                                         //   of one object file alone (names_static_closure in ir_emit.cpp): 1 if

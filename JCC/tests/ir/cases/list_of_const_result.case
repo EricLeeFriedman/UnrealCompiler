@@ -1,0 +1,15 @@
+// T{s} and T({s}) in a requires, of an object whose conversion function returns a const T.
+struct E0 { int w; E0(int a) : w(a) {} E0(const E0& o) : w(o.w + 10) {} E0(E0&& o) : w(o.w + 100) {} }; struct S { operator const E0() const { return E0(3); } };
+struct E1 { int w; E1(const E1& o) : w(o.w + 10) {} E1(E1&& o) : w(o.w + 100) {} }; struct S1 { operator const E1() const; }; int by(E0);
+int c_a() { return requires(S s) { E0{s}; }; } int c_b() { return requires(S s) { by({s}); }; } int c_c() { return requires(S s) { E0(s); }; } int c_d() { return requires(S1 s) { E1{s}; }; } template <class T, class X> int q() { return requires(X s) { T{s}; }; } int c_e() { return q<E0, S>(); } int c_f() { return q<E1, S1>(); } template <class T, class X> int q2() { return requires(X s) { T({s}); }; } int c_g() { return q2<E0, S>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_g());
+    return static_cast<int>(h & 0x7fffffff);
+}

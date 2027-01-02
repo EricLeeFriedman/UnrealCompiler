@@ -1,0 +1,23 @@
+struct NotEnded { ~NotEnded() = delete; };
+union One { NotEnded a; int b; };
+union Several { NotEnded a[2]; int b; };
+union Const { const NotEnded a; int b; };
+union Plain { int a; float b; };
+
+int run() {
+    int i = 0;
+    long l = 0;
+    auto a = [x = 1] { return x; };
+    auto b = [i] { return i; };
+    auto c = [&i] { return i; };
+    auto e = [l] { return l; };
+    int result = 0;
+    result = result * 10 + __is_literal_type(One);
+    result = result * 10 + __is_literal_type(Several);
+    result = result * 10 + __is_literal_type(Const);
+    result = result * 10 + __is_literal_type(Plain);
+    result = result * 10 + __is_layout_compatible(decltype(a), decltype(b));
+    result = result * 10 + __is_layout_compatible(decltype(a), decltype(c));
+    result = result * 10 + __is_layout_compatible(decltype(a), decltype(e));
+    return result;
+}

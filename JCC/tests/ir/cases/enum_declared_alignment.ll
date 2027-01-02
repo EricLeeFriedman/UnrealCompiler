@@ -19,7 +19,7 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 16 %t4, ptr align 16 %v40, i64 32, i1 false)
   %t5 = sext i32 1000000 to i64
   %t6 = mul i64 32, %t5
-  %t7 = getelementptr inbounds i8, ptr null, i64 16
+  %t7 = getelementptr i8, ptr null, i64 16
   %t8 = ptrtoint ptr %t7 to i64
   %t9 = sext i32 10000 to i64
   %t10 = mul i64 %t8, %t9

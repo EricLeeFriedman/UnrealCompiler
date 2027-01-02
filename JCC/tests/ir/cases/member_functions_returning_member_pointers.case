@@ -1,0 +1,25 @@
+// A pointer to a member of more than 8 bytes, or a complex number, is returned at an address that comes before "this", unlike a class's object; through a table, a thunk and a lambda too.
+struct Base0 { int b0 = 1; }; struct VB : virtual Base0 { int f(int x) { return x + g; } int g = 70; }; typedef int (VB::*Q)(int); typedef int VB::*QD;
+struct V0 { int z = 1; }; struct V1 { int z1 = 2; }; struct V : V0, V1 { int q = 5; int f(int x) { return q + x; } int g(int x) { return q * x; } }; typedef int (V::*P)(int);
+struct M { int k = 3; virtual P v(int x); P m(int x) const { return x + k > 4 ? &V::f : &V::g; } P operator()(int x) { return m(x); } operator P() { return m(0); } operator Q() const { return k ? &VB::f : nullptr; } QD d() { return k ? &VB::g : nullptr; } _Complex double c(int x) { _Complex double z; __real__ z = k; __imag__ z = x; return z; } operator _Complex double() { return c(7); } };
+struct N { int x = 9; virtual P v(int a); virtual Q v2(int a); }; struct O : M, N { int y = 11; P v(int a) override; Q v2(int a) override; };
+P M::v(int x) { return m(x); } P N::v(int a) { return &V::f; } Q N::v2(int a) { return &VB::f; } P O::v(int a) { return a == y ? &V::f : &V::g; } Q O::v2(int a) { return a == y ? &VB::f : nullptr; }
+int with(P p) { V v; return (v.*p)(4); } N& other(O& o) { return o; } M& first(M& m) { return m; }
+int c_0() { M m; return with(m.m(0)) * 100 + with(m.m(2)); } int c_1() { M m; return with(first(m).v(2)); } int c_2() { O o; return with(other(o).v(11)) * 100 + with(other(o).v(1)); } int c_3() { O o; VB w; return (w.*other(o).v2(11))(1) + (other(o).v2(1) == nullptr); }
+int c_4() { M m; return with(m(2)); } int c_5() { M m; P p = m; return with(p); } int c_6() { M m; VB w; Q q = m; return (w.*q)(2); } int c_7() { M m; VB w; return w.*m.d(); } int c_8() { M m; _Complex double z = m.c(8); _Complex double y = m; return __real__ z * 100 + __imag__ z + __imag__ y; }
+int c_9() { int k = 2; M m; auto l = [&](int x) -> P { return m.m(x + k); }; P (*f)(int) = [](int x) -> P { return x ? &V::f : &V::g; }; return with(l(0)) * 100 + with(f(0)); } int c_10() { M m; return with(static_cast<P>(m)) + with(first(m)); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    return static_cast<int>(h & 0x7fffffff);
+}

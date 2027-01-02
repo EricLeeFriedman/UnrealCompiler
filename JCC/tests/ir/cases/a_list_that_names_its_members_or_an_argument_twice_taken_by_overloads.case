@@ -1,0 +1,102 @@
+// Designated lists, arrays, references to functions and bit-fields given to sets of overloads.
+namespace std { template <class T> class initializer_list { const T* bb; decltype(sizeof 0) nn; public: constexpr decltype(sizeof 0) size() const { return nn; } constexpr const T* begin() const { return bb; } constexpr const T* end() const { return bb + nn; } }; }
+struct S { int v; }; struct Ag { int a; double b; }; struct Bits { int f : 5; unsigned u : 3; const int c : 4; long long l : 40; }; template <class T> struct W { T w; }; int fi(int); int fo(int); int fo(double);
+struct All { static int i; static const int ci; static double d; static unsigned u; static long long ll; static Bits bits; static const Bits cbits; static constexpr int zero = 0; static Ag ag; static const int aci[2]; static W<S> ws; static W<int> wi; static int* pi; static int (&fr)(int); static decltype(nullptr) np; static struct Fr frr; static int (*pf)(int); };
+#define Q(n, ...) template <class Z> constexpr int k##n = requires { __VA_ARGS__; }; int u_##n() { return k##n<All>; }
+#define R(n, ...) template <class Z> constexpr int k##n() { if constexpr (requires { __VA_ARGS__; }) return sizeof(__VA_ARGS__); else return 0; } int u_##n() { return k##n<All>(); }
+template <int N> struct Z_ { char c[N]; }; typedef Z_<1> Z1; typedef Z_<2> Z2; typedef Z_<3> Z3; template <class T> T&& mv(T&); template <class T> const T& cst(T&);
+Z1 a1(long long&); Z2 a1(bool); R(0, a1(Z::bits.l)) template <class T> Z1 a2(T, long long&); template <class T> Z2 a2(T&, bool); R(1, a2(Z::i, Z::bits.l)) template <class T> Z1 a3(T, long long&, T (*)(int)); template <class T> Z2 a3(T&, bool, std::initializer_list<T>); R(2, a3(Z::i, Z::bits.l, {})) template <class T> Z1 a4(T (&&)[2], int&); template <class T> Z2 a4(T&, int); R(3, a4(mv(Z::aci), Z::bits.f)) R(4, a4(mv(Z::aci), Z::i)) template <class T> Z1 a5(T, int&); template <class T> Z2 a5(T&, int); R(5, a5(Z::i, Z::bits.f))
+template <class T> Z1 b1(W<T>, T&&); R(6, b1({Z::d}, Z::ci)) R(7, b1({Z::i}, Z::ci)) Z1 b2(W<const int&>); R(8, b2({Z::d})) R(9, b2({Z::i})) Z1 b3(W<int&&>); R(10, b3({Z::d})) R(11, b3({2})) R(12, W<const int&>{Z::d}) Z1 b4(W<int>); R(13, b4({Z::d})) 
+template <class... P> Z1 c1(const Ag&, P&&...); template <class... P> Z2 c1(const P&...); R(14, c1(Z::ag, Z::cbits.f)) R(15, c1(Z::ag, Z::ci)) R(16, c1(Z::ag, Z::i)) R(17, c1(Z::ag, 1)) template <class P> Z1 c2(P&&); template <class P> Z2 c2(const P&); R(18, c2(Z::cbits.f)) R(19, c2(Z::ci)) 
+template <class T> Z1 d1(const T&, const T&&); template <class T> Z2 d1(const T&, T&&); R(20, d1(Z::bits.l, {})) R(21, d1(Z::ll, {})) Z1 d2(const int&&); Z2 d2(int&&); R(22, d2({})) Z1 d3(const S&&); Z2 d3(S&&); R(23, d3({Z::i})) Z1 d4(const int&); Z2 d4(int&&); R(24, d4({Z::i})) R(25, d2({Z::i}))
+template <class T> Z1 e1(const T&&, T&&); R(26, e1(Z::fr, {Z::np})) R(27, e1(Z::fr, {Z::fr})) R(28, e1(Z::fr, {Z::pf})) R(29, e1(Z::fr, {})) int e2(int (&&)(int)); R(30, e2({Z::np})) R(31, e2({Z::fr})) Z1 f1(const S* const&, int); R(32, f1({Z::zero}, Z::u)) Z1 f2(S*); R(33, f2({Z::zero})) Z2 f3(const S*); Z1 f3(...); R(34, f3({Z::zero})) Z1 f4(S*, int (*)(int)); R(35, f4({Z::zero}, fo))
+template <class T> Z1 g1(std::initializer_list<T>); Z2 g1(const Ag&); R(36, g1({.a = 1, .b = 2})) R(37, g1({.a = 1, .b = Z::d})) template <class T> Z1 g2(const T (&)[2]); Z2 g2(const Ag&); R(38, g2({.a = 1, .b = 2})) template <class T, int N> Z1 g3(const T (&)[N]); R(39, g3({.a = Z::i})) R(40, g3({.a = Z::i, .b = 2})) template <class T> Z1 g4(std::initializer_list<T>, int); R(41, g4({.a = Z::i, .b = 2}, 1))
+Z1 h1(auto const&, auto&&); template <class... P> Z2 h1(const P&...); R(42, h1(Z::pi, Z::aci)) template <class... P> Z1 h2(W<P>...); Z2 h2(auto&, auto&&); R(43, h2(Z::wi, cst(Z::ws))) template <class T> Z1 h3(T&, T); template <class... P> Z2 h3(W<P>...); R(44, h3(Z::ws, Z::ws)) template <class T, class... P> Z1 h4(const T&, P...); template <class... P> Z2 h4(const P&...); template <class... P> Z3 h4(P*...); R(45, h4(mv(Z::pi), cst(Z::pi)))
+Z1 j1(const int (&)[2]); Z2 j1(const Ag&); R(46, j1({.a = Z::i, .b = 2})) Z1 j2(const int (&)[2]); R(47, j2({.a = Z::i, .b = 2})) Z1 j3(int (&&)[]); R(48, j3({.a = Z::i, .b = 2})) Z1 j4(std::initializer_list<int>); R(49, j4({.a = Z::i, .b = 2})) Z1 j5(std::initializer_list<int>); Z2 j5(const Ag&); R(50, j5({.a = Z::i, .b = 2})) template <class T> Z1 j6(std::initializer_list<T>, T); R(51, j6({.a = Z::i}, 1)) template <class T> Z1 j7(std::initializer_list<T>, T); Z2 j7(...);  Z1 j8(int*, S*); Z2 j8(...); R(53, j8({Z::zero}, {Z::zero})) struct Ps { int* p; }; Z1 j9(Ps); Z2 j9(...); R(54, j9({Z::zero})) struct Pc { Pc(int*); }; Z1 k1_(Pc); Z2 k1_(...); R(55, k1_({Z::zero})) Z1 k2_(int*); Z2 k2_(long); R(56, k2_({Z::zero})) Z1 k3_(W<const double&>); R(57, k3_({Z::i})) R(58, k3_({2})) R(59, k3_({Z::ci})) R(60, k3_({Z::zero}))
+template <class T> Z1 l1(const T&, T); template <class T, class... P> Z2 l1(T&&, P...); R(61, l1(Z::ci, 1)) template <class T> Z1 l2(T&, int); template <class... P> Z2 l2(const P&...); R(62, l2(Z::ci, 1)) template <class T> Z1 l3(const T&, int); template <class... P> Z2 l3(P&&...); R(63, l3(Z::ci, 1)) template <class T> Z1 l4(T&&, const int&); template <class T, class... P> Z2 l4(const T&, P&&...); R(64, l4(Z::ci, Z::ci))
+typedef int FT(int); struct Fr { operator FT&(); }; template <class T> Z1 m1(T&, T&&);  R(65, m1(Z::fr, {Z::frr})) int m2(int (&)(int)); R(66, m2({Z::frr})) R(67, m2({Z::fr})) R(68, m2({Z::pf}))  R(70, m2({Z::fr, Z::fr}))
+template <class... P> Z1 n1(const Ag&, P&&...); template <class... P> Z2 n1(const P&...); R(71, n1(Z::ag, Z::ci, Z::ci)) R(72, n1(Z::ag)) R(73, n1(Z::ag, Z::i, Z::ci)) R(74, n1(Z::ag, mv(Z::i))) template <class... P> Z1 n2(const Ag&, P&&...); template <class T, class... P> Z2 n2(const T&, const P&...); R(75, n2(Z::ag, Z::ci)) R(76, n2(Z::ag, Z::ci, Z::ci)) template <class... P> Z1 n3(int, const P&...); template <class T, class... P> Z2 n3(T, P&&...); R(77, n3(1, Z::ci)) R(78, n3(Z::i, Z::ci)) template <class T, class U> Z1 n4(const T&, U&&); template <class... P> Z2 n4(const P&...); R(79, n4(Z::ag, Z::ci)) template <class U> Z1 n5(const Ag&, U&&); template <class T, class... P> Z2 n5(const T&, const P&...); R(80, n5(Z::ag, Z::ci)) template <class... P> Z1 n6(const Ag&, W<P>&&...); template <class... P> Z2 n6(const P&...); R(81, n6(Z::ag, mv(Z::wi)))
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(u_0());
+    h = h * 31 + static_cast<unsigned>(u_1());
+    h = h * 31 + static_cast<unsigned>(u_2());
+    h = h * 31 + static_cast<unsigned>(u_3());
+    h = h * 31 + static_cast<unsigned>(u_4());
+    h = h * 31 + static_cast<unsigned>(u_5());
+    h = h * 31 + static_cast<unsigned>(u_6());
+    h = h * 31 + static_cast<unsigned>(u_7());
+    h = h * 31 + static_cast<unsigned>(u_8());
+    h = h * 31 + static_cast<unsigned>(u_9());
+    h = h * 31 + static_cast<unsigned>(u_10());
+    h = h * 31 + static_cast<unsigned>(u_11());
+    h = h * 31 + static_cast<unsigned>(u_12());
+    h = h * 31 + static_cast<unsigned>(u_13());
+    h = h * 31 + static_cast<unsigned>(u_14());
+    h = h * 31 + static_cast<unsigned>(u_15());
+    h = h * 31 + static_cast<unsigned>(u_16());
+    h = h * 31 + static_cast<unsigned>(u_17());
+    h = h * 31 + static_cast<unsigned>(u_18());
+    h = h * 31 + static_cast<unsigned>(u_19());
+    h = h * 31 + static_cast<unsigned>(u_20());
+    h = h * 31 + static_cast<unsigned>(u_21());
+    h = h * 31 + static_cast<unsigned>(u_22());
+    h = h * 31 + static_cast<unsigned>(u_23());
+    h = h * 31 + static_cast<unsigned>(u_24());
+    h = h * 31 + static_cast<unsigned>(u_25());
+    h = h * 31 + static_cast<unsigned>(u_26());
+    h = h * 31 + static_cast<unsigned>(u_27());
+    h = h * 31 + static_cast<unsigned>(u_28());
+    h = h * 31 + static_cast<unsigned>(u_29());
+    h = h * 31 + static_cast<unsigned>(u_30());
+    h = h * 31 + static_cast<unsigned>(u_31());
+    h = h * 31 + static_cast<unsigned>(u_32());
+    h = h * 31 + static_cast<unsigned>(u_33());
+    h = h * 31 + static_cast<unsigned>(u_34());
+    h = h * 31 + static_cast<unsigned>(u_35());
+    h = h * 31 + static_cast<unsigned>(u_36());
+    h = h * 31 + static_cast<unsigned>(u_37());
+    h = h * 31 + static_cast<unsigned>(u_38());
+    h = h * 31 + static_cast<unsigned>(u_39());
+    h = h * 31 + static_cast<unsigned>(u_40());
+    h = h * 31 + static_cast<unsigned>(u_41());
+    h = h * 31 + static_cast<unsigned>(u_42());
+    h = h * 31 + static_cast<unsigned>(u_43());
+    h = h * 31 + static_cast<unsigned>(u_44());
+    h = h * 31 + static_cast<unsigned>(u_45());
+    h = h * 31 + static_cast<unsigned>(u_46());
+    h = h * 31 + static_cast<unsigned>(u_47());
+    h = h * 31 + static_cast<unsigned>(u_48());
+    h = h * 31 + static_cast<unsigned>(u_49());
+    h = h * 31 + static_cast<unsigned>(u_50());
+    h = h * 31 + static_cast<unsigned>(u_51());
+    h = h * 31 + static_cast<unsigned>(u_53());
+    h = h * 31 + static_cast<unsigned>(u_54());
+    h = h * 31 + static_cast<unsigned>(u_55());
+    h = h * 31 + static_cast<unsigned>(u_56());
+    h = h * 31 + static_cast<unsigned>(u_57());
+    h = h * 31 + static_cast<unsigned>(u_58());
+    h = h * 31 + static_cast<unsigned>(u_59());
+    h = h * 31 + static_cast<unsigned>(u_60());
+    h = h * 31 + static_cast<unsigned>(u_61());
+    h = h * 31 + static_cast<unsigned>(u_62());
+    h = h * 31 + static_cast<unsigned>(u_63());
+    h = h * 31 + static_cast<unsigned>(u_64());
+    h = h * 31 + static_cast<unsigned>(u_65());
+    h = h * 31 + static_cast<unsigned>(u_66());
+    h = h * 31 + static_cast<unsigned>(u_67());
+    h = h * 31 + static_cast<unsigned>(u_68());
+    h = h * 31 + static_cast<unsigned>(u_70());
+    h = h * 31 + static_cast<unsigned>(u_71());
+    h = h * 31 + static_cast<unsigned>(u_72());
+    h = h * 31 + static_cast<unsigned>(u_73());
+    h = h * 31 + static_cast<unsigned>(u_74());
+    h = h * 31 + static_cast<unsigned>(u_75());
+    h = h * 31 + static_cast<unsigned>(u_76());
+    h = h * 31 + static_cast<unsigned>(u_77());
+    h = h * 31 + static_cast<unsigned>(u_78());
+    h = h * 31 + static_cast<unsigned>(u_79());
+    h = h * 31 + static_cast<unsigned>(u_80());
+    h = h * 31 + static_cast<unsigned>(u_81());
+    return static_cast<int>(h & 0x7fffffff);
+}

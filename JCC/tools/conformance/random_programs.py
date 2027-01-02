@@ -49,6 +49,7 @@ CLANG_VERSION = "20.1.8"
 TARGET = "--target=x86_64-pc-windows-msvc"
 CXX = [TARGET, "-std=c++20", "-mavx2", "-fexceptions", "-fcxx-exceptions", "-fsized-deallocation", "-w"]
 CXX23 = [option.replace("c++20", "c++23") for option in CXX]
+CXX17 = [option.replace("c++20", "c++17") for option in CXX] + ["-fdelayed-template-parsing"]  # (as clang-cl has it before C++20)
 C = [TARGET, "-x", "c", "-mavx2", "-w"]
 MAIN_IN_C = '\nint main(void) { int r = run(); printf("\\nrun() gave %d\\n", r); return 0; }\n'
 MAIN = '\nextern "C" int printf(const char*, ...);\nint main() { int r = run(); printf("\\nrun() gave %d\\n", r); return 0; }\n'
@@ -107,14 +108,19 @@ def check_case(tools, folder, files):
     for name, text in zip(names, files):
         (folder / f"{name}.{ending}").write_text(text)
     cxx23 = any(re.search(r"^// C\+\+23$", text, re.M) for text in files)
+    cxx17 = any(re.search(r"^// C\+\+17$", text, re.M) for text in files)
     predefines = PREDEFINES_C if c else PREDEFINES
     if cxx23:
         predefines = folder / "predefines.h"
         predefines.write_text(re.sub(r"^(#define (?:_MSVC_LANG|__cplusplus)) .*", r"\1 202302L", PREDEFINES.read_text(), flags=re.M))
+    if cxx17:
+        predefines = folder / "predefines.h"
+        text = re.sub(r"^#define __cpp_(?:aggregate_paren_init|char8_t|concepts|consteval|impl_coroutine) .*\n", "", PREDEFINES.read_text(), flags=re.M)
+        predefines.write_text(re.sub(r"^(#define (?:_MSVC_LANG|__cplusplus)) .*", r"\1 201703L", text, flags=re.M))
     # clang's side first: a case it refuses is not ours to compile.
     for name in names:
         for level in "02":
-            code, _, err = run([tools.clang, *(C if c else CXX23 if cxx23 else CXX), "-O" + level, "-c", f"{name}.{ending}", "-o", f"{name}.c{level}.o"], cwd=folder)
+            code, _, err = run([tools.clang, *(C if c else CXX23 if cxx23 else CXX17 if cxx17 else CXX), "-O" + level, "-c", f"{name}.{ending}", "-o", f"{name}.c{level}.o"], cwd=folder)
             if code != 0:
                 return "not counted", "clang: " + first_error(err)
 

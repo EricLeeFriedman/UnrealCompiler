@@ -1,0 +1,19 @@
+// Which default constructor a class with inherited constructors beside its own is given.
+namespace std { template <class E> class initializer_list { const E* b; decltype(sizeof(0)) n; public: constexpr decltype(sizeof(0)) size() const { return n; } }; }
+struct M { int m; M(int x) : m(x) {} };
+struct A0 { int v; A0() { v = 5; } A0(M a) { v = a.m; } }; struct A1 { int w; A1() { w = 6; } A1(double a) { w = 7; } }; template <class X> struct T2 { int v; T2() { v = 5; } T2(M a) { v = a.m; } }; 
+struct C0 : A0 { using A0::A0; C0(const char*) {} }; struct C1 : A0, A1 { using A0::A0; using A1::A1; C1(const char*) {} }; struct C2 : A0 { using A0::A0; template <class T> C2(T*) {} }; struct C3 : A0 { using A0::A0; C3(std::initializer_list<int>) { v = 9; } };
+struct C4 : A0 { using A0::A0; template <class T> C4(T&&) requires (sizeof(T) == 2) {} C4(std::initializer_list<int>) { v = 9; } }; struct C5 : T2<int> { using T2<int>::T2; C5(const char*) {} }; struct C6 : C0 { using C0::C0; }; struct C7 : C0 { using C0::C0; C7(const char*) {} }; struct C8 : A0 { C8(const char*) {} }; struct C9 : C0, A1 { using C0::C0; using A1::A1; }; struct C10 : A0 { using A0::A0; template <class T> requires (sizeof(T) == 2) C10(T&& a) {} };
+struct C11 : C3, A1 { using C3::C3; using A1::A1; M m{15}; };
+template <class T> struct Agg { T t; int k; }; template <class T> int by(T t) { return t.v; }
+#define W(k, x) template <class T> int f##k() { if constexpr (requires { x; }) return x; else return -1; }
+W(0, T().v) W(1, T{}.v) W(2, by<T>({})) W(4, (Agg<T>{{}, 1}.t.v)) W(7, __is_constructible(T)) W(8, by<T>({{}}))
+#define A(n) int u_##n##_0() { return f0<C##n>(); } int u_##n##_1() { return f1<C##n>(); } int u_##n##_2() { return f2<C##n>(); } int u_##n##_4() { return f4<C##n>(); } int u_##n##_7() { return f7<C##n>(); } int u_##n##_8() { return f8<C##n>(); }
+A(0) A(1) A(2) A(3) A(4) A(5) A(6) A(7) A(8) A(9) A(10) A(11)
+int c_z() { C4 a; return a.v; } int c_y() { C1 a; return a.v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_z());
+    h = h * 31 + static_cast<unsigned>(c_y());
+    return static_cast<int>(h & 0x7fffffff);
+}

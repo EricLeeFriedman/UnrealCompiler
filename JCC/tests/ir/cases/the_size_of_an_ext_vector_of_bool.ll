@@ -18,7 +18,7 @@ L0:
   %t12 = sext i32 100000 to i64
   %t13 = mul i64 16, %t12
   %t14 = add i64 %t11, %t13
-  %t15 = getelementptr inbounds i8, ptr null, i64 8
+  %t15 = getelementptr i8, ptr null, i64 8
   %t16 = ptrtoint ptr %t15 to i64
   %t17 = sext i32 10000000 to i64
   %t18 = mul i64 %t16, %t17

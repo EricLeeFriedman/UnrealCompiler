@@ -1,0 +1,37 @@
+// Whether an inherited constructor throws: the members' initializers and the other bases count.
+struct M { int m; M(int x) : m(x) {} M(const M& o) : m(o.m) {} ~M() {} }; int thr(); constexpr int nt() noexcept { return 1; } struct O { int m; O(int) noexcept; O(const O&) noexcept; };
+struct B1 { int v; B1(int a, int b = thr()) noexcept; B1(short a, int b = nt()) noexcept; B1(char*, M m = M(8)) noexcept; B1(int*, O m = O(8)) noexcept; B1() {} template <class T> B1(T**, M m = 3) noexcept; template <class T> B1(T***, int m = nt()) noexcept; };
+struct D1 : B1 { using B1::B1; }; struct D2 : D1 { using D1::D1; }; struct D3 : B1 { using B1::B1; int k = 3; }; struct D4 : virtual B1 { using B1::B1; }; template <class T> struct D5 : T { using T::T; };
+#define A(T) __is_nothrow_constructible(T, int) + 2 * __is_nothrow_constructible(T, short) + 4 * __is_nothrow_constructible(T, char*) + 8 * __is_nothrow_constructible(T, int*) + 16 * __is_nothrow_constructible(T, int**) + 32 * __is_nothrow_constructible(T, int***) + 64 * __is_nothrow_convertible(int, T)
+#define X(T) noexcept(T(1)) + 2 * noexcept(T(short(1))) + 4 * noexcept(T((char*)0)) + 8 * noexcept(T((int*)0)) + 16 * noexcept(T((int**)0)) + 32 * noexcept(T((int***)0)) + 64 * noexcept(new T(1)) + 128 * noexcept(T{1}) + 256 * noexcept(static_cast<T>(1))
+int c_0() { return A(B1); } int c_1() { return A(D1); } int c_2() { return A(D2); } int c_3() { return A(D3); } int c_4() { return A(D4); } int c_5() { return A(D5<B1>); }
+int c_x0() { return X(B1); } int c_x1() { return X(D1); } int c_x2() { return X(D2); } int c_x3() { return X(D3); } int c_x4() { return X(D4); } int c_x5() { return X(D5<B1>); }
+struct F { int f; F(int) noexcept; }; struct E0 : F { using F::F; M m = 3; }; struct E1 : F { using F::F; M m = M(3); }; struct E2 : F { using F::F; M m{3}; }; struct E3 : F { using F::F; O m = 3; }; struct E4 : F { using F::F; M m[2] = {3, 4}; }; struct E5 : F { using F::F; O m[2] = {3, 4}; }; struct E6 : F { using F::F; M m = {3}; }; struct E7 { int k; E7(int) noexcept : k(1) {} M m = 3; }; struct E8 { M m = 3; }; struct E9 { O m = 3; };
+#define Y(T) __is_nothrow_constructible(T, int) + 2 * noexcept(T(1))
+int c_y0() { return Y(E0); } int c_y1() { return Y(E1); } int c_y2() { return Y(E2); } int c_y3() { return Y(E3); } int c_y4() { return Y(E4); } int c_y5() { return Y(E5); } int c_y6() { return Y(E6); } int c_y7() { return Y(E7); } int c_y8() { return __is_nothrow_constructible(E8) + 2 * noexcept(E8()); } int c_y9() { return __is_nothrow_constructible(E9) + 2 * noexcept(E9()); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_x0());
+    h = h * 31 + static_cast<unsigned>(c_x1());
+    h = h * 31 + static_cast<unsigned>(c_x2());
+    h = h * 31 + static_cast<unsigned>(c_x3());
+    h = h * 31 + static_cast<unsigned>(c_x4());
+    h = h * 31 + static_cast<unsigned>(c_x5());
+    h = h * 31 + static_cast<unsigned>(c_y0());
+    h = h * 31 + static_cast<unsigned>(c_y1());
+    h = h * 31 + static_cast<unsigned>(c_y2());
+    h = h * 31 + static_cast<unsigned>(c_y3());
+    h = h * 31 + static_cast<unsigned>(c_y4());
+    h = h * 31 + static_cast<unsigned>(c_y5());
+    h = h * 31 + static_cast<unsigned>(c_y6());
+    h = h * 31 + static_cast<unsigned>(c_y7());
+    h = h * 31 + static_cast<unsigned>(c_y8());
+    h = h * 31 + static_cast<unsigned>(c_y9());
+    return static_cast<int>(h & 0x7fffffff);
+}

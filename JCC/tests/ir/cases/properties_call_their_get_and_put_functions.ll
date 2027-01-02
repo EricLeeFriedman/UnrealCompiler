@@ -516,7 +516,7 @@ L2:
   %t175 = trunc i64 48 to i32
   %t176 = trunc i64 4 to i32
   %t177 = add nsw i32 %t175, %t176
-  %t178 = getelementptr inbounds i8, ptr null, i64 40
+  %t178 = getelementptr i8, ptr null, i64 40
   %t179 = ptrtoint ptr %t178 to i64
   %t180 = trunc i64 %t179 to i32
   %t181 = add nsw i32 %t177, %t180

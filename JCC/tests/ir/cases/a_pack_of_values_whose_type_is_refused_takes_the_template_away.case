@@ -1,0 +1,13 @@
+// "template <int I, enable_if_t<I != 0, int>...>" has an empty pack, whose type is substituted all the same, and a parameter declared by a
+// class template's name is of no class that is not structural: the other template is called.
+template<bool C,class T=void> struct E{}; template<class T> struct E<true,T>{typedef T type;}; template<bool C,class T> using ET=typename E<C,T>::type;
+template<int I, ET<I==0,int>...> int foo(){return 1;} template<int I, ET<I!=0,int>...> int foo(){return 2;}
+template<class T, ET<sizeof(T)==4,int>... N> int ba(T){return 1+sizeof...(N);} template<class T, ET<sizeof(T)!=4,int>...> int ba(T){return 2;}
+template<class... U, U... V> int bb(U...){return 3;}
+template<class T, T... V> int bc(T){return 4+sizeof...(V);}
+template<class T, typename T::ty... V> int bd(T){return 4;} template<class T> int bd(...){return 5;} struct Y{typedef int ty;};
+template<class T, typename T::ty... V> struct Cl{ template<T... W> static int f(){return sizeof...(W)+sizeof...(V);} };
+template<int> class TS{int x; public: constexpr TS(int):x(0){} }; TS(int)->TS<1>; template<TS> int ts(){return 1;} template<int> int ts(){return 2;}
+template<class T> struct S{ T v; constexpr S(T t):v(t){} }; template<S> int sf(){return 7;} template<S s> struct SS{ static constexpr int v=1;};
+template<auto... A> int au(){return sizeof...(A);} template<class T, T*... P> int pp(T&){return 9;} template<auto& ...R> int rr(){return sizeof...(R);}
+int run(){ Y y; int i=0; return foo<0>()+10*foo<1>()+100*ba(1)+1000*ba('c')+bb(1,2)+bc(3)+bd(y)+bd<int>(3)+Cl<Y>::f<>()+ts<2>()+au<>()+pp(i)+rr<>(); }

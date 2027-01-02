@@ -1,0 +1,34 @@
+// Function templates declared as friends, again and with other parameters, whose parameters are types of a class of theirs.
+template <class T> struct A { using B = int; using C = long; template <class U> friend int f(const typename A<U>::B&, U*); template <class U> friend int g(typename A<U>::B); template <class U> friend int k(typename A<U>::B, int x); };
+template <class T> int f(const typename A<T>::B&, T*); template <class V> int f(const typename A<V>::B& b, V*) { return 1; }
+template <class V> int g(typename A<V>::B b); template <class V> int g(typename A<V>::B b) { return 2; } template <class V> int k(typename A<V>::B b, int) { return 9; }
+template <class T> int h(typename A<T>::B) { return 3; } template <class T> int h(typename A<T>::C) { return 4; }
+template <class T> int h2(const typename A<T>::B&) { return 3; } template <class T> int h2(const typename A<T>::C&) { return 4; }
+template <class T, class U> int h3(typename A<T>::B, U) { return 3; } template <class T, class U> int h3(typename A<T>::B, U*) { return 4; }
+template <class T, class U> int h4(const typename A<T>::B&, U) { return 3; } template <class T, class U> int h4(const typename A<T>::B&, U*) { return 4; }
+template <class T, class U> int h5(const typename A<T>::B&, const U&) { return 3; } template <class T, class U> int h5(const typename A<T>::B&, U&) { return 4; }
+A<char> ac; A<short> as;
+template <class Q> constexpr int q3 = requires (Q* p) { h3<int>(1, p); }; template <class Q> constexpr int q4 = requires (Q* p) { h4<int>(1, p); };
+int c_0() { int i = 0; return f<int>(i, nullptr); } int c_1() { return g<int>(1); } int c_2() { return h<int>(1); } int c_3() { return h<int>(1l); } int c_4() { return h2<int>(1); } int c_5() { return h2<int>(1l); } int c_6() { int* p = nullptr; return q3<int>; } int c_7() { int* p = nullptr; return q4<int>; } int c_8() { int p = 0; return h5<int>(1, p); } int c_9() { return h5<int>(1, 2); } int c_10() { int* p = nullptr; return f(1, p); } int c_11() { return k<int>(1, 1); }
+template <class Q> constexpr int q0 = requires { h<int>(Q(1)); }; template <class Q> constexpr int q1 = requires { h2<int>(Q(1)); }; int c_12() { return q0<short>; } int c_13() { return q1<short>; } int c_14() { return q0<char*>; } int c_15() { return q0<double>; } int c_16() { return q0<long>; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -1,0 +1,42 @@
+#pragma pack(push, 1)
+struct Tight { char tag; double d; long long q; int four[3]; struct { short s; int i; } in; };
+#pragma pack(pop)
+#pragma pack(push, 2)
+struct Derived : Tight { long long z; };
+#pragma pack(pop)
+struct Holder { char c; Tight t; };
+
+static void fill(Tight* p, int n) {
+    for (int i = 0; i < n; ++i) {
+        p[i].tag = 1;
+        p[i].d = 1.5 + i;
+        p[i].q = i * 10;
+        p[i].four[0] = i;
+        p[i].four[2] = i + 2;
+        p[i].in.s = static_cast<short>(i);
+        p[i].in.i = i * 3;
+    }
+}
+
+static long long sum(Tight* p, int n) {
+    long long total = 0;
+    for (int i = 0; i < n; ++i) {
+        int* four = p[i].four;
+        total += static_cast<long long>(p[i].d) + p[i].q + four[0] + p[i].four[2] + p[i].in.s + p[i].in.i + *(p[i].four + 2);
+    }
+    return total;
+}
+
+int run() {
+    Tight items[4] = {};
+    fill(items, 4);
+    Derived derived = {};
+    derived.d = 2.5;
+    derived.q = 7;
+    derived.z = 9;
+    Holder holder = {};
+    holder.t.d = 4.25;
+    holder.t.in.i = 11;
+    static Tight kept = {2, 8.0, 5};
+    return static_cast<int>(sum(items, 4) + derived.q + derived.z + static_cast<int>(derived.d * 2) + static_cast<int>(holder.t.d * 4) + holder.t.in.i + kept.q + kept.tag);
+}

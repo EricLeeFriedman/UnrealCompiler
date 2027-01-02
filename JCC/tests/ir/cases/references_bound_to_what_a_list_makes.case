@@ -1,0 +1,44 @@
+// References to const volatile, to arrays and to functions bound to lists.
+struct Mk { int a; }; struct Z { static void a(const volatile int&); static void b(const int&); static void c(volatile int&&); static void d(const volatile int&&); static void e(const volatile Mk&); static void f(const volatile Mk&&); static void g(const volatile int&, int = 0); static volatile int vi;
+ template <class T> static void h(T&&, const T&); template <class T> static void i(const T&, T); static Mk m; static volatile Mk vm; static int j(const volatile int&); static char (&j(const int&, int=0))[7]; static void k(const volatile int (&)[2]); static void l(const volatile int* const&); template <class T> static void n(T&, const T&); };
+#define A(N, ...) template <class Q> constexpr int a##N = requires { __VA_ARGS__; }; int u_##N() { return a##N<Z>; }
+#undef A
+#define A(N, ...) template <class Q> constexpr int a##N = requires { __VA_ARGS__; }; int u_##N() { return a##N<Z>; }
+A(0, Q::a({})) A(1, Q::a({1})) A(2, Q::a(1)) A(3, Q::b({})) A(4, Q::c({})) A(5, Q::d({})) A(6, Q::e({})) A(7, Q::e({1})) A(8, Q::f({})) A(9, Q::f({1}))
+A(10, Q::h((volatile int&&)Q::vi, {})) A(11, Q::h((volatile int&&)Q::vi, {1})) A(12, Q::h(1, {})) A(13, Q::h((volatile int&&)Q::vi, 1)) A(14, Q::i(Q::vi, {})) A(15, Q::h(Q::vi, {})) A(16, Q::h((volatile Mk&&)Q::vm, {})) A(17, Q::h((volatile Mk&&)Q::vm, {1})) A(18, Q::a({Q::vi})) A(19, Q::a({Q::a}))
+A(20, Q::k({})) A(21, Q::k({1, 2})) A(22, Q::l({})) A(23, Q::l({nullptr})) A(24, Q::n(Q::vi, {})) A(25, Q::n(Q::vi, {1})) A(26, Q::n(Q::vi, Q::vi)) A(27, Q::g({})) A(28, Q::a({1.5}))
+template <class Q> int w() { return sizeof(Q::j({})) * 10 + sizeof(Q::j({1})); } int c_29() { return w<Z>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(u_0());
+    h = h * 31 + static_cast<unsigned>(u_1());
+    h = h * 31 + static_cast<unsigned>(u_2());
+    h = h * 31 + static_cast<unsigned>(u_3());
+    h = h * 31 + static_cast<unsigned>(u_4());
+    h = h * 31 + static_cast<unsigned>(u_5());
+    h = h * 31 + static_cast<unsigned>(u_6());
+    h = h * 31 + static_cast<unsigned>(u_7());
+    h = h * 31 + static_cast<unsigned>(u_8());
+    h = h * 31 + static_cast<unsigned>(u_9());
+    h = h * 31 + static_cast<unsigned>(u_10());
+    h = h * 31 + static_cast<unsigned>(u_11());
+    h = h * 31 + static_cast<unsigned>(u_12());
+    h = h * 31 + static_cast<unsigned>(u_13());
+    h = h * 31 + static_cast<unsigned>(u_14());
+    h = h * 31 + static_cast<unsigned>(u_15());
+    h = h * 31 + static_cast<unsigned>(u_16());
+    h = h * 31 + static_cast<unsigned>(u_17());
+    h = h * 31 + static_cast<unsigned>(u_18());
+    h = h * 31 + static_cast<unsigned>(u_19());
+    h = h * 31 + static_cast<unsigned>(u_20());
+    h = h * 31 + static_cast<unsigned>(u_21());
+    h = h * 31 + static_cast<unsigned>(u_22());
+    h = h * 31 + static_cast<unsigned>(u_23());
+    h = h * 31 + static_cast<unsigned>(u_24());
+    h = h * 31 + static_cast<unsigned>(u_25());
+    h = h * 31 + static_cast<unsigned>(u_26());
+    h = h * 31 + static_cast<unsigned>(u_27());
+    h = h * 31 + static_cast<unsigned>(u_28());
+    h = h * 31 + static_cast<unsigned>(c_29());
+    return static_cast<int>(h & 0x7fffffff);
+}

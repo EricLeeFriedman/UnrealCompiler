@@ -3503,7 +3503,7 @@ bool mangle_variable(Mangler* m, u32 var) {
     const Type c = type_of(s, q);
     // A const variable of a namespace is the translation unit's own: its name is not mangled
     // for anyone else, and is not written here.
-    // (Unless it is declared extern, here or before: "extern const int n;".)
+    // (Unless it is declared extern, here or before: "extern const int n;", or exported.)
     const bool own_const = (qt_quals(q) & (kQualConst | kQualVolatile)) == kQualConst;
     // (An inline one is the program's, and an object of a class has a name, its own, that the
     // module defines it by.)
@@ -3514,7 +3514,7 @@ bool mangle_variable(Mangler* m, u32 var) {
     // no such variable, "template <class T> constexpr T Max = ...".)
     bool of_var_template = m->inst != 0 && s->insts.data[m->inst].tmpl != 0 && p->decls.data[s->insts.data[m->inst].tmpl].kind == DeclKind::VarTemplate;
     if (p->scopes.data[d.scope].kind != ScopeKind::Class && own_const && !variable_is_extern(s, var) && !inline_var && c.kind != TypeKind::Record &&
-        c.kind != TypeKind::Closure && c.kind != TypeKind::Vector && !of_var_template && !binding_object) {
+        c.kind != TypeKind::Closure && c.kind != TypeKind::Vector && !of_var_template && !binding_object && !sema_declspec(s, var, str_lit("dllexport"))) {
         // (But one whose value is computed when the program starts, "const int32 Id = Register(...)", is a variable the module
         // defines, named as any other.)
         bool computed = d.init != 0 && (d.flags & kDeclTemplated) == 0 && computed_at_start(s, var, c, m->inst);

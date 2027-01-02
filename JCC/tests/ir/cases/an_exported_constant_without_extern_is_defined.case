@@ -1,0 +1,9 @@
+__declspec(dllexport) const int kk = 3;
+namespace N {
+__declspec(dllexport) const double d = 1.5;
+__declspec(dllexport) constexpr int c = 7;
+}
+struct Big { int a, b; };
+__declspec(dllexport) const Big big = {1, 2};
+__declspec(dllexport) const int arr[3] = {1, 2, 3};
+int run() { return kk + N::c + big.b + arr[2]; }

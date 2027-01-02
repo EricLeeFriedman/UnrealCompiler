@@ -1,0 +1,27 @@
+struct A { int a; };
+struct P { int p; };
+struct D : A, P {};
+struct P2 : P {};
+struct Twice : private P2, P {};
+D d;
+template <class T> T&& val() noexcept;
+template <class T, class U> concept castable = requires { (T)val<U>(); };
+
+int run() {
+    P* pp = &d;
+    const D& x = (const D&)static_cast<P&&>(*pp);
+    D& y = (D&)static_cast<P&&>(*pp);
+    D&& z = (D&&)static_cast<P&&>(*pp);
+    const D& w = (const D&)*pp;
+    P lone{1};
+    const Twice& q = (const Twice&)static_cast<P&&>(lone);
+    int result = 0;
+    result = result * 10 + ((char*)&x == (char*)pp);
+    result = result * 10 + ((char*)&y == (char*)pp);
+    result = result * 10 + ((char*)pp - (char*)&z == 4);
+    result = result * 10 + ((char*)pp - (char*)&w == 4);
+    result = result * 10 + ((char*)&q == (char*)&lone);
+    result = result * 10 + castable<const Twice&, P>;
+    result = result * 10 + castable<const Twice&, P&>;
+    return result;
+}

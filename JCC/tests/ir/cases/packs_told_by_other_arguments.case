@@ -1,0 +1,86 @@
+// How many arguments a pack takes that is not last, where others tell it.
+template <class T> struct Id { using type = T; }; template <class... T> struct Xp {}; template <class T, class... U> struct Yp {}; struct S {};
+inline void f2(int) {} inline void f2(char, char) {}
+struct W {
+template <class... P> static int a(Xp<P...>, P..., int) { return 1 + 10 * sizeof...(P); } static int a(...) { return 2; }
+template <class... P> static int b(P..., Xp<P...>) { return 1 + 10 * sizeof...(P); } static int b(...) { return 2; }
+template <class... P> static int c(Xp<P...>, P..., P...) { return 1 + 10 * sizeof...(P); } static int c(...) { return 2; }
+template <class... P> static int d(Xp<P...>, P..., Xp<P...>) { return 1 + 10 * sizeof...(P); } static int d(...) { return 2; }
+template <class... P> static int e(Xp<P...>, typename Id<P>::type..., int) { return 1 + 10 * sizeof...(P); } static int e(...) { return 2; }
+template <class T, class... P> static int f(Xp<P...>, P..., T) { return sizeof(T) + 10 * sizeof...(P); } static int f(...) { return 2; }
+template <class... P> static int g(void (*)(P...), const P&..., int) { return 1 + 10 * sizeof...(P); } static int g(...) { return 2; }
+template <class... P> static int h(Xp<P...>, P&&..., int) { return 1 + 10 * sizeof...(P); } static int h(...) { return 2; }
+template <class... P> static int i(P..., Xp<P...>, P...) { return 1 + 10 * sizeof...(P); } static int i(...) { return 2; }
+template <class T, class... P> static int j(Yp<T, P...>, P..., T, P...) { return 1 + 10 * sizeof...(P); } static int j(...) { return 2; }
+template <class T, class... P> static int k(Xp<T>, P..., P...) { return 1 + 10 * sizeof...(P); } static int k(...) { return 2; }
+};
+#define T(N, ...) template <class Q> int t_##N() { if constexpr (requires { __VA_ARGS__; }) return __VA_ARGS__; else return 9; } int u_##N() { return t_##N<W>(); }
+T(0, Q::a(Xp<char>{}, 'a', 1)) T(1, Q::a(Xp<>{}, 1)) T(2, Q::a(Xp<char>{}, 1)) T(3, Q::a(Xp<char>{}, 'a')) T(4, Q::a(Xp<char>{}, 1, 1)) T(5, Q::template a<char>(Xp<char>{}, 1, 1)) T(6, Q::template a<char>(Xp<char, int>{}, 'a', 1, 1)) T(7, Q::template a<char>(Xp<char, int>{}, 1, 1))
+T(8, Q::b('a', Xp<char>{})) T(9, Q::b(Xp<>{})) T(10, Q::b(Xp<char>{})) T(11, Q::template b<char>('a', Xp<char>{})) T(12, Q::template b<char>(Xp<char>{}))
+T(13, Q::c(Xp<char>{}, 'a', 'a')) T(14, Q::c(Xp<char>{}, 'a')) T(15, Q::c(Xp<>{})) T(16, Q::c(Xp<char, int>{}, 'a', 1, 'b', 2)) T(17, Q::c(Xp<char>{}, 1, 'a')) T(18, Q::c(Xp<char>{}, 'a', 1)) T(19, Q::template c<char>(Xp<char>{}, 1, 1)) T(20, Q::template c<char>(Xp<char, int>{}, 'a', 1, 'b', 2))
+T(21, Q::d(Xp<char>{}, 'a', Xp<char>{})) T(22, Q::d(Xp<char>{}, Xp<char>{})) T(23, Q::d(Xp<char>{}, 1, Xp<char>{})) T(24, Q::d(Xp<>{}, Xp<>{}))
+T(25, Q::e(Xp<char>{}, 1, 1)) T(26, Q::e(Xp<char>{}, 1)) T(27, Q::e(Xp<char, int>{}, 1, 2, 3)) T(28, Q::e(Xp<>{}, 2))
+T(29, Q::f(Xp<char>{}, 'a', 2.0)) T(30, Q::f(Xp<char>{}, 2.0)) T(31, Q::f(Xp<>{}, 2.0)) T(32, Q::f(Xp<char>{}, 2, 2.0))
+T(33, Q::g(f2, 1, 2)) T(34, Q::g((void (*)(int))f2, 1, 2)) T(35, Q::g((void (*)(char, char))f2, 'a', 'b', 2)) T(36, Q::g((void (*)(char, char))f2, 'a', 1, 2))
+T(37, Q::h(Xp<char>{}, 'a', 1)) T(38, Q::h(Xp<char>{}, 1, 1)) T(39, Q::h(Xp<const S&>{}, S{}, 1))
+T(40, Q::i('a', Xp<char>{}, 'a')) T(41, Q::i(Xp<char>{}, 'a')) T(42, Q::i(Xp<>{})) T(43, Q::i(Xp<char>{}))
+T(44, Q::j(Yp<int, char>{}, 'a', 1, 'b')) T(45, Q::j(Yp<int>{}, 1)) T(46, Q::j(Yp<int, char, char>{}, 'a', 'c', 1, 'b', 'd')) T(47, Q::j(Yp<int, char>{}, 1))
+T(48, Q::k(Xp<char>{})) T(49, Q::k(Xp<char>{}, 1, 2)) T(50, Q::template k<char, int>(Xp<char>{}, 1, 2)) T(51, Q::template k<char, int>(Xp<char>{}, 1)) T(52, Q::a(Xp<int>{}, {}, 1)) T(53, Q::a(Xp<void(*)(int)>{}, f2, 1))
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(u_0());
+    h = h * 31 + static_cast<unsigned>(u_1());
+    h = h * 31 + static_cast<unsigned>(u_2());
+    h = h * 31 + static_cast<unsigned>(u_3());
+    h = h * 31 + static_cast<unsigned>(u_4());
+    h = h * 31 + static_cast<unsigned>(u_5());
+    h = h * 31 + static_cast<unsigned>(u_6());
+    h = h * 31 + static_cast<unsigned>(u_7());
+    h = h * 31 + static_cast<unsigned>(u_8());
+    h = h * 31 + static_cast<unsigned>(u_9());
+    h = h * 31 + static_cast<unsigned>(u_10());
+    h = h * 31 + static_cast<unsigned>(u_11());
+    h = h * 31 + static_cast<unsigned>(u_12());
+    h = h * 31 + static_cast<unsigned>(u_13());
+    h = h * 31 + static_cast<unsigned>(u_14());
+    h = h * 31 + static_cast<unsigned>(u_15());
+    h = h * 31 + static_cast<unsigned>(u_16());
+    h = h * 31 + static_cast<unsigned>(u_17());
+    h = h * 31 + static_cast<unsigned>(u_18());
+    h = h * 31 + static_cast<unsigned>(u_19());
+    h = h * 31 + static_cast<unsigned>(u_20());
+    h = h * 31 + static_cast<unsigned>(u_21());
+    h = h * 31 + static_cast<unsigned>(u_22());
+    h = h * 31 + static_cast<unsigned>(u_23());
+    h = h * 31 + static_cast<unsigned>(u_24());
+    h = h * 31 + static_cast<unsigned>(u_25());
+    h = h * 31 + static_cast<unsigned>(u_26());
+    h = h * 31 + static_cast<unsigned>(u_27());
+    h = h * 31 + static_cast<unsigned>(u_28());
+    h = h * 31 + static_cast<unsigned>(u_29());
+    h = h * 31 + static_cast<unsigned>(u_30());
+    h = h * 31 + static_cast<unsigned>(u_31());
+    h = h * 31 + static_cast<unsigned>(u_32());
+    h = h * 31 + static_cast<unsigned>(u_33());
+    h = h * 31 + static_cast<unsigned>(u_34());
+    h = h * 31 + static_cast<unsigned>(u_35());
+    h = h * 31 + static_cast<unsigned>(u_36());
+    h = h * 31 + static_cast<unsigned>(u_37());
+    h = h * 31 + static_cast<unsigned>(u_38());
+    h = h * 31 + static_cast<unsigned>(u_39());
+    h = h * 31 + static_cast<unsigned>(u_40());
+    h = h * 31 + static_cast<unsigned>(u_41());
+    h = h * 31 + static_cast<unsigned>(u_42());
+    h = h * 31 + static_cast<unsigned>(u_43());
+    h = h * 31 + static_cast<unsigned>(u_44());
+    h = h * 31 + static_cast<unsigned>(u_45());
+    h = h * 31 + static_cast<unsigned>(u_46());
+    h = h * 31 + static_cast<unsigned>(u_47());
+    h = h * 31 + static_cast<unsigned>(u_48());
+    h = h * 31 + static_cast<unsigned>(u_49());
+    h = h * 31 + static_cast<unsigned>(u_50());
+    h = h * 31 + static_cast<unsigned>(u_51());
+    h = h * 31 + static_cast<unsigned>(u_52());
+    h = h * 31 + static_cast<unsigned>(u_53());
+    return static_cast<int>(h & 0x7fffffff);
+}

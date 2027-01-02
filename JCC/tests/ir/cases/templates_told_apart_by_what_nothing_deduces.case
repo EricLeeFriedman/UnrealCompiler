@@ -1,0 +1,123 @@
+// Templates whose parameters nothing is deduced from, "typename Id<T>::type", or that are packs not last: which is the more specialized, and which calls are ambiguous.
+template <class T> struct Id { using type = T; };
+void g(int) {}
+#define B(n, w, c) template <class Q> int k##n() { if constexpr (requires { c; }) return c; else return -1; } int u_##n() { return k##n<w>(); }
+struct W0 {
+ template <class T> static int f(typename Id<T>::type) { return 1; } template <class T, class U> static int f(U) { return 2; }
+ template <class T> static int h(typename Id<void (*)(T)>::type) { return 1; } template <class T, class U> static int h(void (*)(U)) { return 2; }
+ template <class T> static int i(typename Id<void (*)(T)>::type) { return 1; } template <class T, class U> static int i(void (&)(U)) { return 2; }
+ template <class T> static int j(typename Id<void (*)(T)>::type) { return 1; } template <class T> static int j(void (&)(T)) { return 2; }
+ template <class T> static int k(typename Id<void (*)(T)>::type) { return 1; } template <class T, class U> static int k(U&) { return 2; }
+ template <class T> static int l(typename Id<T>::type) { return 1; } template <class T, class U> static int l(U*) { return 2; }
+ template <class T> static int m(void (*)(int)) { return 1; } template <class T, class U> static int m(void (&)(U)) { return 2; }
+ static int n(void (*)(int)) { return 1; } template <class U> static int n(void (&)(U)) { return 2; }
+};
+
+B(0, W0, Q::template f<int>(1))
+B(1, W0, Q::template h<int>(g))
+B(2, W0, Q::template i<int>(g))
+B(3, W0, Q::template j<int>(g))
+B(4, W0, Q::template k<int>(g))
+B(5, W0, Q::template l<int*>((int*)0))
+B(6, W0, Q::template m<int>(g))
+B(7, W0, Q::n(g))
+inline void f0(int) { } inline int f0(int*) { return 0; } template <class T> T f1(T) { return T(); } template <class T> void f1(T, int) {  }
+
+struct W1 {
+ template <class T, class... P> static int a(const P&...) { return 1; } template <class T, class... P> static int a(typename Id<P>::type...) { return 2; }
+ template <class T, class... P> static int b(P...) { return 1; } template <class T, class... P> static int b(typename Id<P>::type...) { return 2; }
+ template <class... P> static int c(P...) { return 1; } template <class... P> static int c(typename Id<P>::type...) { return 2; }
+ template <class... P> static int d(P*...) { return 1; } template <class... P> static int d(typename Id<P>::type...) { return 2; }
+ template <class... P> static int e(P*...) { return 1; } template <class... P> static int e(const P&...) { return 2; }
+ template <class T> static int f(typename Id<void (*)(T)>::type) { return 1; } template <class T, class U> static int f(void (&)(U), ...) { return 2; }
+ template <class T> static int h(typename Id<void (*)(T)>::type) { return 1; } template <class T, class U> static int h(void (&)(U)) { return 2; }
+ template <class T> static int i(void (*)(T)) { return 1; } template <class T, class U> static int i(void (&)(U)) { return 2; }
+ template <class T> static int j(void (*)(T), T (*)(int)) { return 1; }
+ template <class T> static int k(void (*)(T)) { return 1; }
+ template <class T> static int l(T (*)(T)) { return 1; }
+ template <class T> static int m(T (*)(int), void (*)(T)) { return 1; }
+ template <class T> static int n(T (*)(int), typename Id<void (*)(T)>::type) { return 1; }
+ template <class... T> static int o(void (*)(T...)) { return 1; }
+};
+
+B(8, W1, Q::template a<int>())
+B(9, W1, Q::template b<int>())
+B(10, W1, Q::template c<>())
+B(11, W1, Q::template d<>())
+B(12, W1, Q::template e<>())
+B(13, W1, Q::template f<int>(f0))
+B(14, W1, Q::template h<int>(f0))
+B(15, W1, Q::template h<int>(g))
+B(16, W1, Q::i(g))
+B(17, W1, Q::i(f0))
+B(18, W1, Q::j(&f1, &f0))
+B(19, W1, Q::template k<void>(nullptr))
+B(20, W1, Q::template l<void>(nullptr))
+B(21, W1, Q::m(f0, nullptr))
+B(22, W1, Q::n(f0, nullptr))
+B(23, W1, Q::template o<void>(nullptr))
+B(24, W1, Q::c())
+B(25, W1, Q::d())
+B(26, W1, Q::e())
+B(27, W1, Q::template b<int>(1))
+B(28, W1, Q::j(nullptr, &f0))
+struct W2 {
+ template <class T> static int a(T) { return 1; } template <class T, class... P> static int a(P..., T) { return 2; }
+ template <class T> static int b(T) { return 1; } template <class... P, class T> static int b(P..., T) { return 2; }
+ template <class T> static int c(int, T) { return 1; } template <class T, class... P> static int c(int, P..., T) { return 2; }
+ template <class T> static int d(T, int) { return 1; } template <class T, class... P> static int d(P..., T, int) { return 2; }
+ template <class T, class... P> static int e(T, P...) { return 1; } template <class T, class... P> static int e(P..., T) { return 2; }
+ static int f(int) { return 1; } template <class T, class... P> static int f(P..., T) { return 2; }
+ template <class T> static int g(T*) { return 1; } template <class T, class... P> static int g(P..., T) { return 2; }
+ template <class T> static int h(T) { return 1; } template <class T, class... P> static int h(P..., T*) { return 2; }
+};
+
+B(29, W2, Q::a(1))
+B(30, W2, Q::b(1))
+B(31, W2, Q::c(1, 2))
+B(32, W2, Q::d(1, 2))
+B(33, W2, Q::e(1))
+B(34, W2, Q::f(1))
+B(35, W2, Q::g((int*)0))
+B(36, W2, Q::h((int*)0))
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(u_0());
+    h = h * 31 + static_cast<unsigned>(u_1());
+    h = h * 31 + static_cast<unsigned>(u_2());
+    h = h * 31 + static_cast<unsigned>(u_3());
+    h = h * 31 + static_cast<unsigned>(u_4());
+    h = h * 31 + static_cast<unsigned>(u_5());
+    h = h * 31 + static_cast<unsigned>(u_6());
+    h = h * 31 + static_cast<unsigned>(u_7());
+    h = h * 31 + static_cast<unsigned>(u_8());
+    h = h * 31 + static_cast<unsigned>(u_9());
+    h = h * 31 + static_cast<unsigned>(u_10());
+    h = h * 31 + static_cast<unsigned>(u_11());
+    h = h * 31 + static_cast<unsigned>(u_12());
+    h = h * 31 + static_cast<unsigned>(u_13());
+    h = h * 31 + static_cast<unsigned>(u_14());
+    h = h * 31 + static_cast<unsigned>(u_15());
+    h = h * 31 + static_cast<unsigned>(u_16());
+    h = h * 31 + static_cast<unsigned>(u_17());
+    h = h * 31 + static_cast<unsigned>(u_18());
+    h = h * 31 + static_cast<unsigned>(u_19());
+    h = h * 31 + static_cast<unsigned>(u_20());
+    h = h * 31 + static_cast<unsigned>(u_21());
+    h = h * 31 + static_cast<unsigned>(u_22());
+    h = h * 31 + static_cast<unsigned>(u_23());
+    h = h * 31 + static_cast<unsigned>(u_24());
+    h = h * 31 + static_cast<unsigned>(u_25());
+    h = h * 31 + static_cast<unsigned>(u_26());
+    h = h * 31 + static_cast<unsigned>(u_27());
+    h = h * 31 + static_cast<unsigned>(u_28());
+    h = h * 31 + static_cast<unsigned>(u_29());
+    h = h * 31 + static_cast<unsigned>(u_30());
+    h = h * 31 + static_cast<unsigned>(u_31());
+    h = h * 31 + static_cast<unsigned>(u_32());
+    h = h * 31 + static_cast<unsigned>(u_33());
+    h = h * 31 + static_cast<unsigned>(u_34());
+    h = h * 31 + static_cast<unsigned>(u_35());
+    h = h * 31 + static_cast<unsigned>(u_36());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -3,19 +3,19 @@ target triple = "x86_64-pc-windows-msvc"
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %t0 = getelementptr inbounds i8, ptr null, i64 18
+  %t0 = getelementptr i8, ptr null, i64 18
   %t1 = ptrtoint ptr %t0 to i64
-  %t2 = getelementptr inbounds i8, ptr null, i64 24
+  %t2 = getelementptr i8, ptr null, i64 24
   %t3 = ptrtoint ptr %t2 to i64
   %t4 = sext i32 100 to i64
   %t5 = mul i64 %t3, %t4
   %t6 = add i64 %t1, %t5
-  %t7 = getelementptr inbounds i8, ptr null, i64 8
+  %t7 = getelementptr i8, ptr null, i64 8
   %t8 = ptrtoint ptr %t7 to i64
   %t9 = sext i32 10000 to i64
   %t10 = mul i64 %t8, %t9
   %t11 = add i64 %t6, %t10
-  %t12 = getelementptr inbounds i8, ptr null, i64 32
+  %t12 = getelementptr i8, ptr null, i64 32
   %t13 = ptrtoint ptr %t12 to i64
   %t14 = sext i32 1000000 to i64
   %t15 = mul i64 %t13, %t14
@@ -34,7 +34,7 @@ L0:
 
 define linkonce_odr dso_local i64 @"??$second_at@N@@YA_KXZ"() comdat {
 L0:
-  %t0 = getelementptr inbounds i8, ptr null, i64 8
+  %t0 = getelementptr i8, ptr null, i64 8
   %t1 = ptrtoint ptr %t0 to i64
   ret i64 %t1
 }
@@ -43,7 +43,7 @@ $"??$second_at@N@@YA_KXZ" = comdat any
 
 define linkonce_odr dso_local i64 @"??$second_at@F@@YA_KXZ"() comdat {
 L0:
-  %t0 = getelementptr inbounds i8, ptr null, i64 2
+  %t0 = getelementptr i8, ptr null, i64 2
   %t1 = ptrtoint ptr %t0 to i64
   ret i64 %t1
 }

@@ -1,0 +1,16 @@
+// What makes a class that inherits constructors of a list in braces: the constructor inherited, or the copy of what it makes.
+struct P { int m; double d; }; struct M { int m; M(int x) : m(x) {} };
+struct B { int v; B() { v = 5; } B(P a) { v = a.m; } }; struct D : B { using B::B; }; struct D1 : B { using B::B; int z = 3; }; struct D2 { int v; D2() {} D2(P a) { v = a.m; } };
+int c_a() { return D({1, 2}).v; } int c_b() { return D1({1, 2}).v; } int c_c() { return D2({1, 2}).v; } int c_d() { return B({1, 2}).v; } int c_e() { return D({1}).v; } int c_f() { return D(P{1, 2}).v; } int c_g() { D d({1, 2}); return d.v; } int c_h() { D d{{1, 2}}; return d.v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_a());
+    h = h * 31 + static_cast<unsigned>(c_b());
+    h = h * 31 + static_cast<unsigned>(c_c());
+    h = h * 31 + static_cast<unsigned>(c_d());
+    h = h * 31 + static_cast<unsigned>(c_e());
+    h = h * 31 + static_cast<unsigned>(c_f());
+    h = h * 31 + static_cast<unsigned>(c_g());
+    h = h * 31 + static_cast<unsigned>(c_h());
+    return static_cast<int>(h & 0x7fffffff);
+}

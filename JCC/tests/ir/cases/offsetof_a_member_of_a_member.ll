@@ -9,7 +9,7 @@ L0:
   %v35 = alloca i64, align 8
   store i64 4, ptr %v32, align 8
   store i64 28, ptr %v33, align 8
-  %t0 = getelementptr inbounds i8, ptr null, i64 36
+  %t0 = getelementptr i8, ptr null, i64 36
   %t1 = ptrtoint ptr %t0 to i64
   store i64 %t1, ptr %v34, align 8
   store i64 64, ptr %v35, align 8

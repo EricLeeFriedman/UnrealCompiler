@@ -11,5 +11,11 @@ V(int, a) V(S, c) V(T, e) V(const char*, f)
 int u_vd1(I s) { return T{s}.id; } int u_vd3(I s) { return T{{s}}.id; } int u_vd0(I s) { return by({s}); }
 int run() {
     unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(u_a());
+    h = h * 31 + static_cast<unsigned>(u_b());
+    h = h * 31 + static_cast<unsigned>(u_c());
+    h = h * 31 + static_cast<unsigned>(u_d());
+    h = h * 31 + static_cast<unsigned>(u_e());
+    h = h * 31 + static_cast<unsigned>(u_f());
     return static_cast<int>(h & 0x7fffffff);
 }

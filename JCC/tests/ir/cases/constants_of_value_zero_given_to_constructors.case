@@ -1,0 +1,39 @@
+// With MSVC a constant of value 0 is a null pointer for a constructor, a cast and "new" too.
+struct Z { static constexpr int zero = 0; static constexpr int one = 1; }; struct Pc { int k; Pc(int*) : k(1) {} }; struct Pd { int k; Pd(int*) : k(1) {} Pd(long) : k(2) {} Pd(...) : k(3) {} };
+struct Pe { int k; Pe(int*) : k(1) {} Pe(int) : k(2) {} }; struct Pf { int k; Pf(int*) : k(1) {} Pf(...) : k(2) {} };
+template <class Q> int g0() { return ((Pc)Q::zero).k; } int c_0() { return g0<Z>(); }
+template <class Q> int g1() { return static_cast<Pc>(Q::zero).k; } int c_1() { return g1<Z>(); }
+template <class Q> int g2() { return static_cast<const Pc&>(Q::zero).k; } int c_2() { return g2<Z>(); }
+template <class Q> int g3() { return Pf(Q::zero).k; } int c_3() { return g3<Z>(); }
+template <class Q> int g4() { return ((Pf)Q::zero).k; } int c_4() { return g4<Z>(); }
+template <class Q> int g5() { Pf x = Q::zero; return x.k; } int c_5() { return g5<Z>(); }
+template <class Q> int g6() { return Pe(Q::zero).k; } int c_6() { return g6<Z>(); }
+template <class Q> int g7() { return Pf(Q::one).k; } int c_7() { return g7<Z>(); }
+int c_8() { return ((Pf)Z::zero).k; } int c_9() { Pf x = Z::zero; return x.k; } int c_10() { return static_cast<Pf>(Z::zero).k; } int c_11() { return Pf(Z::zero).k; } int c_12() { return (new Pf(Z::zero))->k; }
+template <class Q> constexpr bool h = requires { Pd(Q::zero); }; template <class Q> constexpr bool i = requires { (Pd)Q::zero; }; template <class Q> constexpr bool j = requires { static_cast<Pd>(Q::zero); }; template <class Q> constexpr bool k = requires { new Pd(Q::zero); }; template <class Q> constexpr bool l = requires { Pc(Q::one); };
+int c_13() { return h<Z>; } int c_14() { return i<Z>; } int c_15() { return j<Z>; } int c_16() { return k<Z>; } int c_17() { return l<Z>; }
+int z(Pf p) { return p.k; } int c_18() { return z(Z::zero); } template <class Q> int g19() { return z(Q::zero); } int c_19() { return g19<Z>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    return static_cast<int>(h & 0x7fffffff);
+}

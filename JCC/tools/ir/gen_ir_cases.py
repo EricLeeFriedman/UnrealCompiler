@@ -108,6 +108,7 @@ HOST_DIFFERENCES = {
     "virtual_bases_are_ended_when_a_constructor_throws": "catching needs the Windows runtime",
     "new_and_delete_told_the_alignment": "catching needs the Windows runtime",
     "objects_by_value_given_to_a_placement_delete": "catching needs the Windows runtime",
+    "operator_delete_after_a_throw": "catching needs the Windows runtime",
     "arrays_and_calls_by_the_programs_own_operator_new": "catching needs the Windows runtime",
     "lambda_call_in_try_may_throw": "catching needs the Windows runtime",
     "a_throwing_arm_beside_a_class_object_or_in_parentheses": "catching needs the Windows runtime",
@@ -322,7 +323,10 @@ def clang_ir(clang, folder, main):
     return open(os.path.join(folder, "theirs.ll"), encoding="utf-8").read()
 
 
-KNOWN = {}  # set in main(): what this host and clang cannot match
+# What this host and clang cannot match, and why: main() adds to it. Here what clang does wrong on every host.
+KNOWN = {
+    "virtual_functions_returning_member_pointers_called_through_one": "clang takes the result's address for \"this\" in the function such a pointer holds, which crashes",
+}
 
 
 def counted(case):

@@ -3524,6 +3524,13 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                 ok = semicolon_missing_after(p, body_close);
                 break;
             }
+            // ("struct B struct A {};": a class's name alone, and another class after it. The ";" was forgotten after the name.)
+            if (body_close == 0 && p->tentative == 0 && !p->lang_c && !ds->is_friend && (k == Kw::struct_ || k == Kw::class_ || k == Kw::union_) && p->pos >= 2 &&
+                p->toks.data[p->pos - 1].kind == Tok::Identifier && p->toks.data[p->pos - 1].reserved == 0 &&
+                (kw_of(p->toks.data[p->pos - 2]) == Kw::struct_ || kw_of(p->toks.data[p->pos - 2]) == Kw::class_ || kw_of(p->toks.data[p->pos - 2]) == Kw::union_)) {
+                ok = semicolon_missing_after(p, p->pos - 1);
+                break;
+            }
             // ("class A { } inline F& G();": nor a specifier that a type's name follows, as clang reads it.)
             if (body_close != 0 && p->tentative == 0 && !p->lang_c && k != Kw::friend_ && is_bare_specifier(t) && type_name_follows(p)) {
                 ok = semicolon_missing_after(p, body_close);

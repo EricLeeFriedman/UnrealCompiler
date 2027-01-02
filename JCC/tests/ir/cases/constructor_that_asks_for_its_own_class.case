@@ -1,0 +1,58 @@
+// Constructors whose enable_if asks whether the argument converts to the class itself.
+template<bool B, class T = void> struct enable_if {}; template<class T> struct enable_if<true, T> { typedef T type; };
+template<bool B, class T = void> using enable_if_t = typename enable_if<B, T>::type;
+template<class A, class B> struct is_conv { static constexpr bool value = __is_convertible_to(A, B); };
+template<class A, class B> struct is_cons { enum { value = __is_constructible(A, B) }; };
+template<class A, class B> constexpr bool is_conv_v = __is_convertible_to(A, B);
+template<class A, class B> inline constexpr bool is_cons_v = __is_constructible(A, B);
+struct S { int r; }; struct S1 { operator int() const { return 9; } };
+struct E0 { int v; E0(int) : v(1) {} template<class Q, enable_if_t<!is_conv_v<Q, E0>, int> = 0> E0(Q&&) : v(3) {} };
+struct E1 { int v; E1(int) : v(1) {} template<class Q, enable_if_t<!is_cons_v<E1, Q>, int> = 0> E1(Q&&) : v(3) {} };
+struct E2 { int v; E2(int) : v(1) {} template<class Q, class = enable_if_t<!is_conv<Q, E2>::value>> E2(Q&&) : v(3) {} };
+struct E3 { int v; E3(int) : v(1) {} template<class Q> E3(Q&&, enable_if_t<!is_cons<E3, Q>::value>* = nullptr) : v(3) {} };
+struct E4 { int v; E4(int) : v(1) {} E4(...) : v(7) {} template<class Q> E4(Q&&, enable_if_t<!is_conv_v<Q, E4>>* = nullptr) : v(3) {} };
+struct E5 { int v; E5(int) : v(1) {} template<class Q> E5(const Q&, enable_if_t<!is_conv<Q, E5>::value>* = nullptr) : v(3) {} template<class Q> explicit E5(Q*) : v(5) {} };
+struct E6 { int v; E6(int) : v(1) {} template<class Q> E6(Q&&, enable_if_t<is_conv<Q, int>::value || !is_conv<Q, E6>::value>* = nullptr) : v(3) {} };
+template <class E> int t(E e) { return e.v; }
+#define U(n, E) int c_##n##0() { return E(S()).v; } int c_##n##1() { return t<E>(S()); } int c_##n##2() { return E(S1()).v; } int c_##n##3() { return is_conv_v<S, E> + 2 * is_conv<S1, E>::value + 4 * is_cons_v<E, S&>; } int c_##n##4() { S s; return E{s}.v + t<E>(s); } int c_##n##5() { E e(1); E f = e; return f.v + E(E(1)).v; }
+U(1, E0) U(2, E1) U(3, E2) U(4, E3) U(6, E5) U(7, E6)
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_24());
+    h = h * 31 + static_cast<unsigned>(c_25());
+    h = h * 31 + static_cast<unsigned>(c_30());
+    h = h * 31 + static_cast<unsigned>(c_31());
+    h = h * 31 + static_cast<unsigned>(c_32());
+    h = h * 31 + static_cast<unsigned>(c_33());
+    h = h * 31 + static_cast<unsigned>(c_34());
+    h = h * 31 + static_cast<unsigned>(c_35());
+    h = h * 31 + static_cast<unsigned>(c_40());
+    h = h * 31 + static_cast<unsigned>(c_41());
+    h = h * 31 + static_cast<unsigned>(c_42());
+    h = h * 31 + static_cast<unsigned>(c_43());
+    h = h * 31 + static_cast<unsigned>(c_44());
+    h = h * 31 + static_cast<unsigned>(c_45());
+    h = h * 31 + static_cast<unsigned>(c_60());
+    h = h * 31 + static_cast<unsigned>(c_61());
+    h = h * 31 + static_cast<unsigned>(c_62());
+    h = h * 31 + static_cast<unsigned>(c_63());
+    h = h * 31 + static_cast<unsigned>(c_64());
+    h = h * 31 + static_cast<unsigned>(c_65());
+    h = h * 31 + static_cast<unsigned>(c_70());
+    h = h * 31 + static_cast<unsigned>(c_71());
+    h = h * 31 + static_cast<unsigned>(c_72());
+    h = h * 31 + static_cast<unsigned>(c_73());
+    h = h * 31 + static_cast<unsigned>(c_74());
+    h = h * 31 + static_cast<unsigned>(c_75());
+    return static_cast<int>(h & 0x7fffffff);
+}

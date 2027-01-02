@@ -4759,7 +4759,8 @@ int made_without_throwing(Sema* s, QualType made, u32 fn, u32 inst) {
     if (takes_nothing) {
         // ("B(...)" is a default constructor, and clang has what it throws as of one that is given: as the base's own, which is none where
         // "B()" beside it is as good.)
-        const OverloadResult own = length != 0 ? constructors_for(s, canonical(s, path[length - 1]) & ~kQualMask, nullptr, 0, false, false, true) : OverloadResult{};
+        const OverloadResult own =
+            length != 0 ? constructors_for(s, canonical(s, path[length - 1]) & ~kQualMask, nullptr, 0, false, false, true) : OverloadResult{};
         if (own.kind == Overload::Chosen || !own.surely_ambiguous) return declared;
     }
     u32 facts = 0;
@@ -8415,7 +8416,8 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                                 // (The one that was chosen with the constructor; beside a constructor that the class declares one that returns the
                                 // object itself goes before it.)
                                 const QualType other = converter_fn != 0 ? conversion_target(s, converter_fn, converter_inst) : 0;
-                                if (chosen.implicit != kImplicitNone || other == 0 || (canonical(s, other) & ~kQualMask) != (canonical(s, t0) & ~kQualMask)) {
+                                if (chosen.implicit != kImplicitNone || other == 0 ||
+                                    (canonical(s, other) & ~kQualMask) != (canonical(s, t0) & ~kQualMask)) {
                                     converter_fn = chosen.converter;
                                     converter_inst = chosen.converter_inst;
                                 }
@@ -8433,8 +8435,11 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
                                 // (And what a reference refers to is copied or moved by the constructor, one that the class declares.)
                                 const QualType gives = conversion_target(s, converter_fn, converter_inst);
                                 const bool copied = gives != 0 && (canonical(s, gives) & ~kQualMask) != (canonical(s, t0) & ~kQualMask);
-                                const DeclSyntax* maker = copied && chosen.kind == Overload::Chosen && chosen.implicit == kImplicitNone ? syntax_or_null(s, chosen.decl) : nullptr;
-                                const bool may_throw = maker != nullptr && !(maker->extra & kSyntaxDefaulted) && nothrow_in(s, chosen.decl, chosen.inst) == 0;
+                                const DeclSyntax* maker = copied && chosen.kind == Overload::Chosen && chosen.implicit == kImplicitNone
+                                                              ? syntax_or_null(s, chosen.decl)
+                                                              : nullptr;
+                                const bool may_throw =
+                                    maker != nullptr && !(maker->extra & kSyntaxDefaulted) && nothrow_in(s, chosen.decl, chosen.inst) == 0;
                                 no_throw = may_throw ? 0 : nothrow_in(s, converter_fn, converter_inst);
                             }
                             // ("T(const T&) = default;" or "T(T&&) = default;" with no noexcept

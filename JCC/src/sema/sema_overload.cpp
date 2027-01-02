@@ -4463,7 +4463,8 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
     const u32 cut_before = s->copied_cut;
     const u32 values_before = s->value_cuts;
     Conv c = convert(s, arg, to, true, false, 0);
-    if (c.user_fn != 0 || c.from_closure || s->copied_cut != cut_before || s->value_cuts != values_before) return c;  // (what tells it from another is more than is kept)
+    if (c.user_fn != 0 || c.from_closure || s->copied_cut != cut_before || s->value_cuts != values_before)
+        return c;  // (what tells it from another is more than is kept)
     u64 bits = static_cast<u64>(c.rank) | (u64{c.ref_quals} << 8) | (u64{c.depth} << 16) | (u64{c.perfect} << 24) | (u64{c.is_ref} << 25) |
                (u64{c.rref} << 26) | (u64{c.qualifies} << 27) | (u64{c.to_bool} << 28) | (u64{c.to_void} << 29) | (u64{c.user_at_best} << 30) |
                (u64{c.function} << 31) | (u64{c.pointee_told} << 32) | (u64{c.pointee_quals} << 43) | (u64{c.promotes_to_underlying} << 40) | (u64{c.deleted_copy} << 41) | (u64{c.user_several} << 42) | (u64{c.ref_made} << 60) |
@@ -9637,14 +9638,15 @@ static bool takes_the_class(Sema* s, const Candidate& cand, QualType self) {
     return (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == self;
 }
 
-// Whether "T({x})" is made two ways: a copy constructor and a move constructor both take the object that the list makes, and where that object is made
-// by the constructors of T alone, "const T&" and "T&&" each take x by a function of its class of their own, or two are as good for one of them.
+// Whether "T({x})" is made two ways: a copy constructor and a move constructor both take the object that the list makes, and where that object is
+// made by the constructors of T alone, "const T&" and "T&&" each take x by a function of its class of their own, or two are as good for one of them.
 // `out` is the one of the two that was chosen.
 static bool copied_list_made_two_ways(Sema* s, const Array<Candidate>& list, const OverloadResult& out, const Expr& given, QualType self) {
     if (given.list_count != 1 || given.list_nested != 0 || given.type == 0 || is_unresolved(s, given.type)) return false;
     const Type from = canonical_type(s, given.type);
     const Type to = canonical_type(s, self);
-    if (from.kind != TypeKind::Record || to.kind != TypeKind::Record || base_distance(s, Entity{from.a, from.d}, Entity{to.a, to.d}, 0) != -1) return false;
+    if (from.kind != TypeKind::Record || to.kind != TypeKind::Record || base_distance(s, Entity{from.a, from.d}, Entity{to.a, to.d}, 0) != -1)
+        return false;
     u32 copies = 0;
     u32 moves = 0;
     bool chosen = false;
@@ -9653,7 +9655,8 @@ static bool copied_list_made_two_ways(Sema* s, const Array<Candidate>& list, con
         if (c.state != kViable || c.conv[0].rank != Rank::User) return false;
         chosen = chosen || (c.decl == out.decl && c.inst == out.inst && c.implicit == out.implicit);
         const QualType type = c.implicit == kImplicitNone ? decl_type(s, c.decl, c.inst) : 0;
-        const bool by_move = type != 0 ? canonical_type(s, s->type_lists.data[canonical_type(s, type).b]).kind == TypeKind::RValueRef : c.implicit == kImplicitMove;
+        const bool by_move =
+            type != 0 ? canonical_type(s, s->type_lists.data[canonical_type(s, type).b]).kind == TypeKind::RValueRef : c.implicit == kImplicitMove;
         ++(by_move ? moves : copies);
     }
     if (!chosen || copies != 1 || moves != 1) return false;
@@ -10680,7 +10683,8 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     }
     if (argc == 1 && args[0].is_list && out.kind != Overload::Chosen && out.why == kWhyAmbiguous && !out.surely_ambiguous)
         out.surely_ambiguous = lists_made_two_ways(s, set.list);
-    if (argc == 1 && args[0].is_list && out.kind == Overload::Chosen && out.worst == 3 && copied_list_made_two_ways(s, set.list, out, args[0], self)) {
+    if (argc == 1 && args[0].is_list && out.kind == Overload::Chosen && out.worst == 3 &&
+        copied_list_made_two_ways(s, set.list, out, args[0], self)) {
         out = {};
         out.kind = Overload::Unknown;
         out.why = kWhyAmbiguous;

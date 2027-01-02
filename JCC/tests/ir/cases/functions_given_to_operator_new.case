@@ -1,0 +1,320 @@
+// Overloaded functions and objects that convert, given to operator new.
+namespace std { template <class E> struct initializer_list { const E* b; decltype(sizeof 0) n; constexpr const E* begin() const noexcept; constexpr const E* end() const noexcept; constexpr decltype(sizeof 0) size() const noexcept; }; }
+struct S { int v; }; struct L { L(std::initializer_list<int>) noexcept; L(int, int) noexcept; L() noexcept; }; 
+struct ToBoth { operator int() const noexcept; operator double() const noexcept; }; struct ToInt { operator int() const noexcept; }; struct ToThrow { operator int() const; operator double() const noexcept; }; struct ToOther { operator int() const noexcept; operator double() const; };
+struct Ag { int a; double b; }; template <class T> struct Id { using type = T; }; int fo(int); int fo(double) noexcept; template <class T> T ft(T);
+template <class T> struct W { T w; };
+struct V { static ToBoth tb; static ToInt ti; static ToThrow tt; static ToOther to; template <class T> static T val(const T&) noexcept; static S arr[2]; static const S carr[2]; };
+struct A0 {  A0(const unsigned&) noexcept; };
+struct A1 {  A1(unsigned) noexcept; };
+struct A2 {  A2(long long&&) noexcept; };
+struct A3 {  A3(const int&) noexcept; };
+struct A4 {  A4(int) noexcept; };
+struct A5 {  A5(double&&) noexcept; };
+struct A6 {  A6(float) noexcept; };
+struct A7 {  A7(const float&) noexcept; };
+struct A8 {  A8(char) noexcept; };
+struct A9 {  A9(bool) noexcept; };
+struct A10 {  A10(Ag) noexcept; };
+struct A11 {  A11(const W<int>&) noexcept; A11(const unsigned&) noexcept; };
+struct A12 {  A12(const unsigned&) noexcept; A12(const S* const&) noexcept; };
+struct A13 {  A13(long long&&) noexcept; A13(Ag) noexcept; A13(L) noexcept; };
+struct A14 {  A14(double&, const int&) noexcept; A14(unsigned) noexcept; };
+struct A15 {  A15(int (*)(int)) noexcept; };
+struct A16 {  A16(int (*)(int)) noexcept; template <class T> A16(T&) noexcept; };
+struct A17 {  A17(int (*)(int)) noexcept; A17(L&, ...) noexcept; };
+struct A18 {  A18(int (*)(int)) noexcept; A18() noexcept; };
+struct A19 {  template <class T> A19(T (&)(T), const T&) noexcept; };
+struct A20 {  template <class T> A20(T (*)(T), const T&) noexcept; };
+struct A21 {  A21(const int&, ...) noexcept; };
+struct A22 {  A22(Ag, int) noexcept; };
+struct A23 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), const unsigned&) noexcept; };
+struct A24 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), unsigned) noexcept; };
+struct A25 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), long long&&) noexcept; };
+struct A26 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), const int&) noexcept; };
+struct A27 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), int) noexcept; };
+struct A28 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), double&&) noexcept; };
+struct A29 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), float) noexcept; };
+struct A30 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), const float&) noexcept; };
+struct A31 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), char) noexcept; };
+struct A32 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), bool) noexcept; };
+struct A33 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), Ag) noexcept; };
+struct A34 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), const W<int>&) noexcept; static void* operator new(decltype(sizeof 0), const unsigned&) noexcept; };
+struct A35 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), const unsigned&) noexcept; static void* operator new(decltype(sizeof 0), const S* const&) noexcept; };
+struct A36 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), long long&&) noexcept; static void* operator new(decltype(sizeof 0), Ag) noexcept; static void* operator new(decltype(sizeof 0), L) noexcept; };
+struct A37 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), double&, const int&) noexcept; static void* operator new(decltype(sizeof 0), unsigned) noexcept; };
+struct A38 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), int (*)(int)) noexcept; };
+struct A39 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), int (*)(int)) noexcept; template <class T> static void* operator new(decltype(sizeof 0), T&) noexcept; };
+struct A40 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), int (*)(int)) noexcept; static void* operator new(decltype(sizeof 0), L&, ...) noexcept; };
+struct A41 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), int (*)(int)) noexcept; static void* operator new(decltype(sizeof 0)) noexcept; };
+struct A42 { static void operator delete(void*); template <class T> static void* operator new(decltype(sizeof 0), T (&)(T), const T&) noexcept; };
+struct A43 { static void operator delete(void*); template <class T> static void* operator new(decltype(sizeof 0), T (*)(T), const T&) noexcept; };
+struct A44 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), const int&, ...) noexcept; };
+struct A45 { static void operator delete(void*); static void* operator new(decltype(sizeof 0), Ag, int) noexcept; };
+#define X(n, ...) template <class T, class K> constexpr bool k##n = requires(K k) { __VA_ARGS__; };
+X(0, T(V::tb))
+X(1, T{V::tb})
+X(2, T({V::tb}))
+X(3, new (V::tb) T)
+X(4, new ({V::tb}) T)
+X(5, T(V::tt))
+X(6, T{V::tt})
+X(7, T({V::tt}))
+X(8, new (V::tt) T)
+X(9, new ({V::tt}) T)
+X(10, T(V::to))
+X(11, T{V::to})
+X(12, T({V::to}))
+X(13, new (V::to) T)
+X(14, new ({V::to}) T)
+X(15, T(V::ti))
+X(16, T{V::ti})
+X(17, T({V::ti}))
+X(18, new (V::ti) T)
+X(19, new ({V::ti}) T)
+X(20, T(V::val(V::tb)))
+X(21, T{V::val(V::tb)})
+X(22, T({V::val(V::tb)}))
+X(23, new (V::val(V::tb)) T)
+X(24, new ({V::val(V::tb)}) T)
+X(25, T((V::tb)))
+X(26, T{(V::tb)})
+X(27, T({(V::tb)}))
+X(28, new ((V::tb)) T)
+X(29, new ({(V::tb)}) T)
+X(30, T(V::tb, 1))
+X(31, T{V::tb, 1})
+X(32, T({V::tb, 1}))
+X(33, new (V::tb, 1) T)
+X(34, new (V::tb, 1) T())
+X(35, T(&fo))
+X(36, T{&fo})
+X(37, T({&fo}))
+X(38, new (&fo) T)
+X(39, new ({&fo}) T)
+X(40, T(ft<int>, 1))
+X(41, T{ft<int>, 1})
+X(42, T({ft<int>, 1}))
+X(43, new (ft<int>, 1) T)
+X(44, new (ft<int>, 1) T())
+X(45, T(ft, 1))
+X(46, T{ft, 1})
+X(47, T({ft, 1}))
+X(48, new (ft, 1) T)
+X(49, new (ft, 1) T())
+X(50, T(&ft<int>, 2))
+X(51, T{&ft<int>, 2})
+X(52, T({&ft<int>, 2}))
+X(53, new (&ft<int>, 2) T)
+X(54, new (&ft<int>, 2) T())
+X(100, requires noexcept(T(V::tb)))
+X(101, requires noexcept(T{V::tb}))
+X(102, requires noexcept(T({V::tb})))
+X(103, requires noexcept(new (V::tb) T))
+X(104, requires noexcept(new ({V::tb}) T))
+X(105, requires noexcept(T(V::tt)))
+X(106, requires noexcept(T{V::tt}))
+X(107, requires noexcept(T({V::tt})))
+X(108, requires noexcept(new (V::tt) T))
+X(109, requires noexcept(new ({V::tt}) T))
+X(110, requires noexcept(T(V::to)))
+X(111, requires noexcept(T{V::to}))
+X(112, requires noexcept(T({V::to})))
+X(113, requires noexcept(new (V::to) T))
+X(114, requires noexcept(new ({V::to}) T))
+X(115, requires noexcept(T(V::ti)))
+X(116, requires noexcept(T{V::ti}))
+X(117, requires noexcept(T({V::ti})))
+X(118, requires noexcept(new (V::ti) T))
+X(119, requires noexcept(new ({V::ti}) T))
+X(120, requires noexcept(T(V::val(V::tb))))
+X(121, requires noexcept(T{V::val(V::tb)}))
+X(122, requires noexcept(T({V::val(V::tb)})))
+X(123, requires noexcept(new (V::val(V::tb)) T))
+X(124, requires noexcept(new ({V::val(V::tb)}) T))
+X(125, requires noexcept(T((V::tb))))
+X(126, requires noexcept(T{(V::tb)}))
+X(127, requires noexcept(T({(V::tb)})))
+X(128, requires noexcept(new ((V::tb)) T))
+X(129, requires noexcept(new ({(V::tb)}) T))
+X(130, requires noexcept(T(V::tb, 1)))
+X(131, requires noexcept(T{V::tb, 1}))
+X(132, requires noexcept(T({V::tb, 1})))
+X(133, requires noexcept(new (V::tb, 1) T))
+X(134, requires noexcept(new (V::tb, 1) T()))
+X(135, requires noexcept(T(&fo)))
+X(136, requires noexcept(T{&fo}))
+X(137, requires noexcept(T({&fo})))
+X(138, requires noexcept(new (&fo) T))
+X(139, requires noexcept(new ({&fo}) T))
+X(140, requires noexcept(T(ft<int>, 1)))
+X(141, requires noexcept(T{ft<int>, 1}))
+X(142, requires noexcept(T({ft<int>, 1})))
+X(143, requires noexcept(new (ft<int>, 1) T))
+X(144, requires noexcept(new (ft<int>, 1) T()))
+X(145, requires noexcept(T(ft, 1)))
+X(146, requires noexcept(T{ft, 1}))
+X(147, requires noexcept(T({ft, 1})))
+X(148, requires noexcept(new (ft, 1) T))
+X(149, requires noexcept(new (ft, 1) T()))
+X(150, requires noexcept(T(&ft<int>, 2)))
+X(151, requires noexcept(T{&ft<int>, 2}))
+X(152, requires noexcept(T({&ft<int>, 2})))
+X(153, requires noexcept(new (&ft<int>, 2) T))
+X(154, requires noexcept(new (&ft<int>, 2) T()))
+X(200, requires !noexcept(T(V::tb)))
+X(201, requires !noexcept(T{V::tb}))
+X(202, requires !noexcept(T({V::tb})))
+X(203, requires !noexcept(new (V::tb) T))
+X(204, requires !noexcept(new ({V::tb}) T))
+X(205, requires !noexcept(T(V::tt)))
+X(206, requires !noexcept(T{V::tt}))
+X(207, requires !noexcept(T({V::tt})))
+X(208, requires !noexcept(new (V::tt) T))
+X(209, requires !noexcept(new ({V::tt}) T))
+X(210, requires !noexcept(T(V::to)))
+X(211, requires !noexcept(T{V::to}))
+X(212, requires !noexcept(T({V::to})))
+X(213, requires !noexcept(new (V::to) T))
+X(214, requires !noexcept(new ({V::to}) T))
+X(215, requires !noexcept(T(V::ti)))
+X(216, requires !noexcept(T{V::ti}))
+X(217, requires !noexcept(T({V::ti})))
+X(218, requires !noexcept(new (V::ti) T))
+X(219, requires !noexcept(new ({V::ti}) T))
+X(220, requires !noexcept(T(V::val(V::tb))))
+X(221, requires !noexcept(T{V::val(V::tb)}))
+X(222, requires !noexcept(T({V::val(V::tb)})))
+X(223, requires !noexcept(new (V::val(V::tb)) T))
+X(224, requires !noexcept(new ({V::val(V::tb)}) T))
+X(225, requires !noexcept(T((V::tb))))
+X(226, requires !noexcept(T{(V::tb)}))
+X(227, requires !noexcept(T({(V::tb)})))
+X(228, requires !noexcept(new ((V::tb)) T))
+X(229, requires !noexcept(new ({(V::tb)}) T))
+X(230, requires !noexcept(T(V::tb, 1)))
+X(231, requires !noexcept(T{V::tb, 1}))
+X(232, requires !noexcept(T({V::tb, 1})))
+X(233, requires !noexcept(new (V::tb, 1) T))
+X(234, requires !noexcept(new (V::tb, 1) T()))
+X(235, requires !noexcept(T(&fo)))
+X(236, requires !noexcept(T{&fo}))
+X(237, requires !noexcept(T({&fo})))
+X(238, requires !noexcept(new (&fo) T))
+X(239, requires !noexcept(new ({&fo}) T))
+X(240, requires !noexcept(T(ft<int>, 1)))
+X(241, requires !noexcept(T{ft<int>, 1}))
+X(242, requires !noexcept(T({ft<int>, 1})))
+X(243, requires !noexcept(new (ft<int>, 1) T))
+X(244, requires !noexcept(new (ft<int>, 1) T()))
+X(245, requires !noexcept(T(ft, 1)))
+X(246, requires !noexcept(T{ft, 1}))
+X(247, requires !noexcept(T({ft, 1})))
+X(248, requires !noexcept(new (ft, 1) T))
+X(249, requires !noexcept(new (ft, 1) T()))
+X(250, requires !noexcept(T(&ft<int>, 2)))
+X(251, requires !noexcept(T{&ft<int>, 2}))
+X(252, requires !noexcept(T({&ft<int>, 2})))
+X(253, requires !noexcept(new (&ft<int>, 2) T))
+X(254, requires !noexcept(new (&ft<int>, 2) T()))
+template <class T> constexpr unsigned long long all_of() {
+    unsigned long long bits = 0;
+    bits = bits * 3 + k0<T, int>; bits = bits * 3 + k1<T, int>; bits = bits * 3 + k2<T, int>; bits = bits * 3 + k3<T, int>; bits = bits * 3 + k4<T, int>; bits = bits * 3 + k5<T, int>; bits = bits * 3 + k6<T, int>; bits = bits * 3 + k7<T, int>; bits = bits * 3 + k8<T, int>; bits = bits * 3 + k9<T, int>; bits = bits * 3 + k10<T, int>; bits = bits * 3 + k11<T, int>; bits = bits * 3 + k12<T, int>; bits = bits * 3 + k13<T, int>; bits = bits * 3 + k14<T, int>; bits = bits * 3 + k15<T, int>; bits = bits * 3 + k16<T, int>; bits = bits * 3 + k17<T, int>; bits = bits * 3 + k18<T, int>; bits = bits * 3 + k19<T, int>; bits = bits * 3 + k20<T, int>; bits = bits * 3 + k21<T, int>; bits = bits * 3 + k22<T, int>; bits = bits * 3 + k23<T, int>; bits = bits * 3 + k24<T, int>; bits = bits * 3 + k25<T, int>; bits = bits * 3 + k26<T, int>; bits = bits * 3 + k27<T, int>; bits = bits * 3 + k28<T, int>; bits = bits * 3 + k29<T, int>; bits = bits * 3 + k30<T, int>; bits = bits * 3 + k31<T, int>; bits = bits * 3 + k32<T, int>; bits = bits * 3 + k33<T, int>; bits = bits * 3 + k34<T, int>; bits = bits * 3 + k35<T, int>; bits = bits * 3 + k36<T, int>; bits = bits * 3 + k37<T, int>; bits = bits * 3 + k38<T, int>; bits = bits * 3 + k39<T, int>; bits = bits * 3 + k40<T, int>; bits = bits * 3 + k41<T, int>; bits = bits * 3 + k42<T, int>; bits = bits * 3 + k43<T, int>; bits = bits * 3 + k44<T, int>; bits = bits * 3 + k45<T, int>; bits = bits * 3 + k46<T, int>; bits = bits * 3 + k47<T, int>; bits = bits * 3 + k48<T, int>; bits = bits * 3 + k49<T, int>; bits = bits * 3 + k50<T, int>; bits = bits * 3 + k51<T, int>; bits = bits * 3 + k52<T, int>; bits = bits * 3 + k53<T, int>; bits = bits * 3 + k54<T, int>; bits = bits * 3 + k100<T, int>; bits = bits * 3 + k101<T, int>; bits = bits * 3 + k102<T, int>; bits = bits * 3 + k103<T, int>; bits = bits * 3 + k104<T, int>; bits = bits * 3 + k105<T, int>; bits = bits * 3 + k106<T, int>; bits = bits * 3 + k107<T, int>; bits = bits * 3 + k108<T, int>; bits = bits * 3 + k109<T, int>; bits = bits * 3 + k110<T, int>; bits = bits * 3 + k111<T, int>; bits = bits * 3 + k112<T, int>; bits = bits * 3 + k113<T, int>; bits = bits * 3 + k114<T, int>; bits = bits * 3 + k115<T, int>; bits = bits * 3 + k116<T, int>; bits = bits * 3 + k117<T, int>; bits = bits * 3 + k118<T, int>; bits = bits * 3 + k119<T, int>; bits = bits * 3 + k120<T, int>; bits = bits * 3 + k121<T, int>; bits = bits * 3 + k122<T, int>; bits = bits * 3 + k123<T, int>; bits = bits * 3 + k124<T, int>; bits = bits * 3 + k125<T, int>; bits = bits * 3 + k126<T, int>; bits = bits * 3 + k127<T, int>; bits = bits * 3 + k128<T, int>; bits = bits * 3 + k129<T, int>; bits = bits * 3 + k130<T, int>; bits = bits * 3 + k131<T, int>; bits = bits * 3 + k132<T, int>; bits = bits * 3 + k133<T, int>; bits = bits * 3 + k134<T, int>; bits = bits * 3 + k135<T, int>; bits = bits * 3 + k136<T, int>; bits = bits * 3 + k137<T, int>; bits = bits * 3 + k138<T, int>; bits = bits * 3 + k139<T, int>; bits = bits * 3 + k140<T, int>; bits = bits * 3 + k141<T, int>; bits = bits * 3 + k142<T, int>; bits = bits * 3 + k143<T, int>; bits = bits * 3 + k144<T, int>; bits = bits * 3 + k145<T, int>; bits = bits * 3 + k146<T, int>; bits = bits * 3 + k147<T, int>; bits = bits * 3 + k148<T, int>; bits = bits * 3 + k149<T, int>; bits = bits * 3 + k150<T, int>; bits = bits * 3 + k151<T, int>; bits = bits * 3 + k152<T, int>; bits = bits * 3 + k153<T, int>; bits = bits * 3 + k154<T, int>; bits = bits * 3 + k200<T, int>; bits = bits * 3 + k201<T, int>; bits = bits * 3 + k202<T, int>; bits = bits * 3 + k203<T, int>; bits = bits * 3 + k204<T, int>; bits = bits * 3 + k205<T, int>; bits = bits * 3 + k206<T, int>; bits = bits * 3 + k207<T, int>; bits = bits * 3 + k208<T, int>; bits = bits * 3 + k209<T, int>; bits = bits * 3 + k210<T, int>; bits = bits * 3 + k211<T, int>; bits = bits * 3 + k212<T, int>; bits = bits * 3 + k213<T, int>; bits = bits * 3 + k214<T, int>; bits = bits * 3 + k215<T, int>; bits = bits * 3 + k216<T, int>; bits = bits * 3 + k217<T, int>; bits = bits * 3 + k218<T, int>; bits = bits * 3 + k219<T, int>; bits = bits * 3 + k220<T, int>; bits = bits * 3 + k221<T, int>; bits = bits * 3 + k222<T, int>; bits = bits * 3 + k223<T, int>; bits = bits * 3 + k224<T, int>; bits = bits * 3 + k225<T, int>; bits = bits * 3 + k226<T, int>; bits = bits * 3 + k227<T, int>; bits = bits * 3 + k228<T, int>; bits = bits * 3 + k229<T, int>; bits = bits * 3 + k230<T, int>; bits = bits * 3 + k231<T, int>; bits = bits * 3 + k232<T, int>; bits = bits * 3 + k233<T, int>; bits = bits * 3 + k234<T, int>; bits = bits * 3 + k235<T, int>; bits = bits * 3 + k236<T, int>; bits = bits * 3 + k237<T, int>; bits = bits * 3 + k238<T, int>; bits = bits * 3 + k239<T, int>; bits = bits * 3 + k240<T, int>; bits = bits * 3 + k241<T, int>; bits = bits * 3 + k242<T, int>; bits = bits * 3 + k243<T, int>; bits = bits * 3 + k244<T, int>; bits = bits * 3 + k245<T, int>; bits = bits * 3 + k246<T, int>; bits = bits * 3 + k247<T, int>; bits = bits * 3 + k248<T, int>; bits = bits * 3 + k249<T, int>; bits = bits * 3 + k250<T, int>; bits = bits * 3 + k251<T, int>; bits = bits * 3 + k252<T, int>; bits = bits * 3 + k253<T, int>; bits = bits * 3 + k254<T, int>;
+    return bits;
+}
+unsigned long long c_0() { constexpr unsigned long long n = all_of<A0>(); return n; }
+unsigned long long c_1() { constexpr unsigned long long n = all_of<A1>(); return n; }
+unsigned long long c_2() { constexpr unsigned long long n = all_of<A2>(); return n; }
+unsigned long long c_3() { constexpr unsigned long long n = all_of<A3>(); return n; }
+unsigned long long c_4() { constexpr unsigned long long n = all_of<A4>(); return n; }
+unsigned long long c_5() { constexpr unsigned long long n = all_of<A5>(); return n; }
+unsigned long long c_6() { constexpr unsigned long long n = all_of<A6>(); return n; }
+unsigned long long c_7() { constexpr unsigned long long n = all_of<A7>(); return n; }
+unsigned long long c_8() { constexpr unsigned long long n = all_of<A8>(); return n; }
+unsigned long long c_9() { constexpr unsigned long long n = all_of<A9>(); return n; }
+unsigned long long c_10() { constexpr unsigned long long n = all_of<A10>(); return n; }
+unsigned long long c_11() { constexpr unsigned long long n = all_of<A11>(); return n; }
+unsigned long long c_12() { constexpr unsigned long long n = all_of<A12>(); return n; }
+unsigned long long c_13() { constexpr unsigned long long n = all_of<A13>(); return n; }
+unsigned long long c_14() { constexpr unsigned long long n = all_of<A14>(); return n; }
+unsigned long long c_15() { constexpr unsigned long long n = all_of<A15>(); return n; }
+unsigned long long c_16() { constexpr unsigned long long n = all_of<A16>(); return n; }
+unsigned long long c_17() { constexpr unsigned long long n = all_of<A17>(); return n; }
+unsigned long long c_18() { constexpr unsigned long long n = all_of<A18>(); return n; }
+unsigned long long c_19() { constexpr unsigned long long n = all_of<A19>(); return n; }
+unsigned long long c_20() { constexpr unsigned long long n = all_of<A20>(); return n; }
+unsigned long long c_21() { constexpr unsigned long long n = all_of<A21>(); return n; }
+unsigned long long c_22() { constexpr unsigned long long n = all_of<A22>(); return n; }
+unsigned long long c_23() { constexpr unsigned long long n = all_of<A23>(); return n; }
+unsigned long long c_24() { constexpr unsigned long long n = all_of<A24>(); return n; }
+unsigned long long c_25() { constexpr unsigned long long n = all_of<A25>(); return n; }
+unsigned long long c_26() { constexpr unsigned long long n = all_of<A26>(); return n; }
+unsigned long long c_27() { constexpr unsigned long long n = all_of<A27>(); return n; }
+unsigned long long c_28() { constexpr unsigned long long n = all_of<A28>(); return n; }
+unsigned long long c_29() { constexpr unsigned long long n = all_of<A29>(); return n; }
+unsigned long long c_30() { constexpr unsigned long long n = all_of<A30>(); return n; }
+unsigned long long c_31() { constexpr unsigned long long n = all_of<A31>(); return n; }
+unsigned long long c_32() { constexpr unsigned long long n = all_of<A32>(); return n; }
+unsigned long long c_33() { constexpr unsigned long long n = all_of<A33>(); return n; }
+unsigned long long c_34() { constexpr unsigned long long n = all_of<A34>(); return n; }
+unsigned long long c_35() { constexpr unsigned long long n = all_of<A35>(); return n; }
+unsigned long long c_36() { constexpr unsigned long long n = all_of<A36>(); return n; }
+unsigned long long c_37() { constexpr unsigned long long n = all_of<A37>(); return n; }
+unsigned long long c_38() { constexpr unsigned long long n = all_of<A38>(); return n; }
+unsigned long long c_39() { constexpr unsigned long long n = all_of<A39>(); return n; }
+unsigned long long c_40() { constexpr unsigned long long n = all_of<A40>(); return n; }
+unsigned long long c_41() { constexpr unsigned long long n = all_of<A41>(); return n; }
+unsigned long long c_42() { constexpr unsigned long long n = all_of<A42>(); return n; }
+unsigned long long c_43() { constexpr unsigned long long n = all_of<A43>(); return n; }
+unsigned long long c_44() { constexpr unsigned long long n = all_of<A44>(); return n; }
+unsigned long long c_45() { constexpr unsigned long long n = all_of<A45>(); return n; }
+int run() {
+    unsigned long long n = 0;
+    n = n * 31 + c_0();
+    n = n * 31 + c_1();
+    n = n * 31 + c_2();
+    n = n * 31 + c_3();
+    n = n * 31 + c_4();
+    n = n * 31 + c_5();
+    n = n * 31 + c_6();
+    n = n * 31 + c_7();
+    n = n * 31 + c_8();
+    n = n * 31 + c_9();
+    n = n * 31 + c_10();
+    n = n * 31 + c_11();
+    n = n * 31 + c_12();
+    n = n * 31 + c_13();
+    n = n * 31 + c_14();
+    n = n * 31 + c_15();
+    n = n * 31 + c_16();
+    n = n * 31 + c_17();
+    n = n * 31 + c_18();
+    n = n * 31 + c_19();
+    n = n * 31 + c_20();
+    n = n * 31 + c_21();
+    n = n * 31 + c_22();
+    n = n * 31 + c_23();
+    n = n * 31 + c_24();
+    n = n * 31 + c_25();
+    n = n * 31 + c_26();
+    n = n * 31 + c_27();
+    n = n * 31 + c_28();
+    n = n * 31 + c_29();
+    n = n * 31 + c_30();
+    n = n * 31 + c_31();
+    n = n * 31 + c_32();
+    n = n * 31 + c_33();
+    n = n * 31 + c_34();
+    n = n * 31 + c_35();
+    n = n * 31 + c_36();
+    n = n * 31 + c_37();
+    n = n * 31 + c_38();
+    n = n * 31 + c_39();
+    n = n * 31 + c_40();
+    n = n * 31 + c_41();
+    n = n * 31 + c_42();
+    n = n * 31 + c_43();
+    n = n * 31 + c_44();
+    n = n * 31 + c_45();
+    return (int)(n % 100003);
+}

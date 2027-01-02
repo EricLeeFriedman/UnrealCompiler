@@ -1,0 +1,25 @@
+// The noexcept of a new expression that is not valid, in a requirement.
+namespace std { template <class E> struct initializer_list { const E* b; decltype(sizeof 0) n; }; }
+struct L { L(std::initializer_list<int>) noexcept; L(int, int) noexcept; L() noexcept; };
+struct ToInt { operator int() const noexcept; }; struct ToB { operator int() const noexcept; operator double() const noexcept; }; struct V { static ToInt tb; static ToB tt; };
+struct A { static void* operator new(decltype(sizeof 0), L) noexcept; }; struct B { static void* operator new(decltype(sizeof 0), double) noexcept; };
+template <class T, class K> int k1() { return requires { requires noexcept(new (K::tb) T); }; }
+template <class T, class K> int k2() { return requires { requires noexcept(new (K::tt) T); }; }
+template <class T, class K> int k3() { return requires { requires noexcept(new ({1, 2}, 1.5) T); }; }
+template <class T, class K> int k4() { return requires { requires noexcept(new (K::tt) T()); }; }
+int c_1() { return k1<A, V>(); }
+int c_2() { return k2<A, V>(); }
+int c_3() { return k3<A, V>(); }
+int c_4() { return k1<B, V>(); }
+int c_5() { return k2<B, V>(); }
+int c_6() { return k4<A, V>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    return static_cast<int>(h & 0x7fffffff);
+}

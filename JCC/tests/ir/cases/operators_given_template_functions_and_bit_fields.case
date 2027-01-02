@@ -1,0 +1,225 @@
+// Operators given functions of templates and bit-fields.
+struct Bits { int f : 5; unsigned u : 3; const int c : 4; long long l : 40; }; template <class T> T ft(T); int fi(int); int fn(int) noexcept;
+template <class T> concept Int = __is_same(T, int);
+struct V { static Bits b; static const Bits cb; static int i; template <class T> static T& ref() noexcept; };
+template <class T> struct N { T v; };
+struct A0 { }; int operator,(const A0&, auto&); int operator+(const A0&, auto&); int operator==(const A0&, auto&); 
+struct A1 { int operator,(auto&); int operator+(auto&); bool operator==(auto&); int operator=(auto&); int operator[](auto&); int operator&&(auto&); int operator->*(auto&); int operator<<(auto&); int operator+=(auto&); int operator()(auto&); bool operator<(auto&); };
+struct A2 { int operator,(int&); int operator+(int&); bool operator==(int&); int operator=(int&); int operator[](int&); int operator&&(int&); int operator->*(int&); int operator<<(int&); int operator+=(int&); int operator()(int&);  bool operator<(int&); operator int() const; };
+struct A3 { template <class T> int operator,(const T&); template <class T> int operator+(const T&); template <class T> bool operator==(const T&); template <class T> int operator=(const T&); int operator()(auto&&); template <class T> bool operator<(T&&); template <class T> bool operator[](T&&); int z; };
+struct A4 { operator int() const; }; template <class U> int operator,(U&, A4&); template <class U> int operator+(U&, A4&); template <class U> bool operator==(U&, const A4&); template <class U> int operator&&(U&, A4&); template <class U> int operator<<(U&, A4&);
+struct A5 { int operator,(const void*); int operator+(const void*); bool operator==(const void*); int operator&&(const void*); int operator[](const void*); int operator^(const void*); int operator()(const void*); int operator<<(const void*); int operator%(const void*); int operator<=>(const void*); };
+struct A6 { operator decltype(&fi)(); }; template <class T> int operator,(const N<T>&, const void* const&);
+struct A7 { int operator()(...); template <class T> int operator,(T*) const; template <class T> int operator+(T*) const; }; int operator,(const A7&, const void*); int operator+(const A7&, const void*); int operator%(const A7&, const void* const&); int operator^(A7, void*); int operator==(A7, void*);
+struct A8 { template <class T> int operator,(T) const; template <class V> int operator,(const V&) const &; template <class T> int operator+(T) const; template <class V> int operator+(const V&) const &; };
+struct A9 { operator const void*() const; }; struct A10 { operator bool() const; int operator+(const void*) const; operator int*() const; };
+#define X(n, ...) template <class T, class K> constexpr bool k##n = requires(K k) { __VA_ARGS__; };
+X(0, V::ref<T>() , (V::b.f))
+X(1, V::ref<T>() + (V::b.f))
+X(2, V::ref<T>() == (V::b.f))
+X(3, V::ref<T>() = (V::b.f))
+X(4, V::ref<T>() && (V::b.f))
+X(5, V::ref<T>() ->* (V::b.f))
+X(6, V::ref<T>() << (V::b.f))
+X(7, V::ref<T>() += (V::b.f))
+X(8, V::ref<T>() < (V::b.f))
+X(9, V::ref<T>() ^ (V::b.f))
+X(10, V::ref<T>() % (V::b.f))
+X(11, V::ref<T>() <=> (V::b.f))
+X(12, (V::b.f), V::ref<T>())
+X(13, (V::b.f) + V::ref<T>())
+X(14, (V::b.f) == V::ref<T>())
+X(15, (V::b.f) << V::ref<T>())
+X(16, V::ref<T>()[V::b.f])
+X(17, V::ref<T>()(V::b.f))
+X(18, V::ref<T>() , (V::b.u))
+X(19, V::ref<T>() + (V::b.u))
+X(20, V::ref<T>() == (V::b.u))
+X(21, V::ref<T>() = (V::b.u))
+X(22, V::ref<T>() && (V::b.u))
+X(23, V::ref<T>() ->* (V::b.u))
+X(24, V::ref<T>() << (V::b.u))
+X(25, V::ref<T>() += (V::b.u))
+X(26, V::ref<T>() < (V::b.u))
+X(27, V::ref<T>() ^ (V::b.u))
+X(28, V::ref<T>() % (V::b.u))
+X(29, V::ref<T>() <=> (V::b.u))
+X(30, (V::b.u), V::ref<T>())
+X(31, (V::b.u) + V::ref<T>())
+X(32, (V::b.u) == V::ref<T>())
+X(33, (V::b.u) << V::ref<T>())
+X(34, V::ref<T>()[V::b.u])
+X(35, V::ref<T>()(V::b.u))
+X(36, V::ref<T>() , (V::b.c))
+X(37, V::ref<T>() + (V::b.c))
+X(38, V::ref<T>() == (V::b.c))
+X(39, V::ref<T>() = (V::b.c))
+X(40, V::ref<T>() && (V::b.c))
+X(41, V::ref<T>() ->* (V::b.c))
+X(42, V::ref<T>() << (V::b.c))
+X(43, V::ref<T>() += (V::b.c))
+X(44, V::ref<T>() < (V::b.c))
+X(45, V::ref<T>() ^ (V::b.c))
+X(46, V::ref<T>() % (V::b.c))
+X(47, V::ref<T>() <=> (V::b.c))
+X(48, (V::b.c), V::ref<T>())
+X(49, (V::b.c) + V::ref<T>())
+X(50, (V::b.c) == V::ref<T>())
+X(51, (V::b.c) << V::ref<T>())
+X(52, V::ref<T>()[V::b.c])
+X(53, V::ref<T>()(V::b.c))
+X(54, V::ref<T>() , (V::cb.f))
+X(55, V::ref<T>() + (V::cb.f))
+X(56, V::ref<T>() == (V::cb.f))
+X(57, V::ref<T>() = (V::cb.f))
+X(58, V::ref<T>() && (V::cb.f))
+X(59, V::ref<T>() ->* (V::cb.f))
+X(60, V::ref<T>() << (V::cb.f))
+X(61, V::ref<T>() += (V::cb.f))
+X(62, V::ref<T>() < (V::cb.f))
+X(63, V::ref<T>() ^ (V::cb.f))
+X(64, V::ref<T>() % (V::cb.f))
+X(65, V::ref<T>() <=> (V::cb.f))
+X(66, (V::cb.f), V::ref<T>())
+X(67, (V::cb.f) + V::ref<T>())
+X(68, (V::cb.f) == V::ref<T>())
+X(69, (V::cb.f) << V::ref<T>())
+X(70, V::ref<T>()[V::cb.f])
+X(71, V::ref<T>()(V::cb.f))
+X(72, V::ref<T>() , (V::b.l))
+X(73, V::ref<T>() + (V::b.l))
+X(74, V::ref<T>() == (V::b.l))
+X(75, V::ref<T>() = (V::b.l))
+X(76, V::ref<T>() && (V::b.l))
+X(77, V::ref<T>() ->* (V::b.l))
+X(78, V::ref<T>() << (V::b.l))
+X(79, V::ref<T>() += (V::b.l))
+X(80, V::ref<T>() < (V::b.l))
+X(81, V::ref<T>() ^ (V::b.l))
+X(82, V::ref<T>() % (V::b.l))
+X(83, V::ref<T>() <=> (V::b.l))
+X(84, (V::b.l), V::ref<T>())
+X(85, (V::b.l) + V::ref<T>())
+X(86, (V::b.l) == V::ref<T>())
+X(87, (V::b.l) << V::ref<T>())
+X(88, V::ref<T>()[V::b.l])
+X(89, V::ref<T>()(V::b.l))
+X(90, V::ref<T>() , (ft<int>))
+X(91, V::ref<T>() + (ft<int>))
+X(92, V::ref<T>() == (ft<int>))
+X(93, V::ref<T>() = (ft<int>))
+X(94, V::ref<T>() && (ft<int>))
+X(95, V::ref<T>() ->* (ft<int>))
+X(96, V::ref<T>() << (ft<int>))
+X(97, V::ref<T>() += (ft<int>))
+X(98, V::ref<T>() < (ft<int>))
+X(99, V::ref<T>() ^ (ft<int>))
+X(100, V::ref<T>() % (ft<int>))
+X(101, V::ref<T>() <=> (ft<int>))
+X(102, (ft<int>), V::ref<T>())
+X(103, (ft<int>) + V::ref<T>())
+X(104, (ft<int>) == V::ref<T>())
+X(105, (ft<int>) << V::ref<T>())
+X(106, V::ref<T>()[ft<int>])
+X(107, V::ref<T>()(ft<int>))
+X(108, V::ref<T>() , (&ft<int>))
+X(109, V::ref<T>() + (&ft<int>))
+X(110, V::ref<T>() == (&ft<int>))
+X(111, V::ref<T>() = (&ft<int>))
+X(112, V::ref<T>() && (&ft<int>))
+X(113, V::ref<T>() ->* (&ft<int>))
+X(114, V::ref<T>() << (&ft<int>))
+X(115, V::ref<T>() += (&ft<int>))
+X(116, V::ref<T>() < (&ft<int>))
+X(117, V::ref<T>() ^ (&ft<int>))
+X(118, V::ref<T>() % (&ft<int>))
+X(119, V::ref<T>() <=> (&ft<int>))
+X(120, (&ft<int>), V::ref<T>())
+X(121, (&ft<int>) + V::ref<T>())
+X(122, (&ft<int>) == V::ref<T>())
+X(123, (&ft<int>) << V::ref<T>())
+X(124, V::ref<T>()[&ft<int>])
+X(125, V::ref<T>()(&ft<int>))
+X(126, V::ref<T>() , (fi))
+X(127, V::ref<T>() + (fi))
+X(128, V::ref<T>() == (fi))
+X(129, V::ref<T>() = (fi))
+X(130, V::ref<T>() && (fi))
+X(131, V::ref<T>() ->* (fi))
+X(132, V::ref<T>() << (fi))
+X(133, V::ref<T>() += (fi))
+X(134, V::ref<T>() < (fi))
+X(135, V::ref<T>() ^ (fi))
+X(136, V::ref<T>() % (fi))
+X(137, V::ref<T>() <=> (fi))
+X(138, (fi), V::ref<T>())
+X(139, (fi) + V::ref<T>())
+X(140, (fi) == V::ref<T>())
+X(141, (fi) << V::ref<T>())
+X(142, V::ref<T>()[fi])
+X(143, V::ref<T>()(fi))
+X(144, V::ref<T>() , (&fn))
+X(145, V::ref<T>() + (&fn))
+X(146, V::ref<T>() == (&fn))
+X(147, V::ref<T>() = (&fn))
+X(148, V::ref<T>() && (&fn))
+X(149, V::ref<T>() ->* (&fn))
+X(150, V::ref<T>() << (&fn))
+X(151, V::ref<T>() += (&fn))
+X(152, V::ref<T>() < (&fn))
+X(153, V::ref<T>() ^ (&fn))
+X(154, V::ref<T>() % (&fn))
+X(155, V::ref<T>() <=> (&fn))
+X(156, (&fn), V::ref<T>())
+X(157, (&fn) + V::ref<T>())
+X(158, (&fn) == V::ref<T>())
+X(159, (&fn) << V::ref<T>())
+X(160, V::ref<T>()[&fn])
+X(161, V::ref<T>()(&fn))
+X(162, V::ref<T>() , (ft))
+X(163, V::ref<T>() + (ft))
+X(164, V::ref<T>() == (ft))
+X(166, V::ref<T>() && (ft))
+X(167, V::ref<T>() ->* (ft))
+X(168, V::ref<T>() << (ft))
+X(169, V::ref<T>() += (ft))
+X(170, V::ref<T>() < (ft))
+X(171, V::ref<T>() ^ (ft))
+X(172, V::ref<T>() % (ft))
+X(173, V::ref<T>() <=> (ft))
+X(174, (ft), V::ref<T>())
+X(175, (ft) + V::ref<T>())
+X(176, (ft) == V::ref<T>())
+X(177, (ft) << V::ref<T>())
+X(178, V::ref<T>()[ft])
+template <class T> constexpr unsigned long long all_of() {
+    unsigned long long bits = 0;
+    bits = bits * 3 + k0<T, int>; bits = bits * 3 + k1<T, int>; bits = bits * 3 + k2<T, int>; bits = bits * 3 + k3<T, int>; bits = bits * 3 + k4<T, int>; bits = bits * 3 + k5<T, int>; bits = bits * 3 + k6<T, int>; bits = bits * 3 + k7<T, int>; bits = bits * 3 + k8<T, int>; bits = bits * 3 + k9<T, int>; bits = bits * 3 + k10<T, int>; bits = bits * 3 + k11<T, int>; bits = bits * 3 + k12<T, int>; bits = bits * 3 + k13<T, int>; bits = bits * 3 + k14<T, int>; bits = bits * 3 + k15<T, int>; bits = bits * 3 + k16<T, int>; bits = bits * 3 + k17<T, int>; bits = bits * 3 + k18<T, int>; bits = bits * 3 + k19<T, int>; bits = bits * 3 + k20<T, int>; bits = bits * 3 + k21<T, int>; bits = bits * 3 + k22<T, int>; bits = bits * 3 + k23<T, int>; bits = bits * 3 + k24<T, int>; bits = bits * 3 + k25<T, int>; bits = bits * 3 + k26<T, int>; bits = bits * 3 + k27<T, int>; bits = bits * 3 + k28<T, int>; bits = bits * 3 + k29<T, int>; bits = bits * 3 + k30<T, int>; bits = bits * 3 + k31<T, int>; bits = bits * 3 + k32<T, int>; bits = bits * 3 + k33<T, int>; bits = bits * 3 + k34<T, int>; bits = bits * 3 + k35<T, int>; bits = bits * 3 + k36<T, int>; bits = bits * 3 + k37<T, int>; bits = bits * 3 + k38<T, int>; bits = bits * 3 + k39<T, int>; bits = bits * 3 + k40<T, int>; bits = bits * 3 + k41<T, int>; bits = bits * 3 + k42<T, int>; bits = bits * 3 + k43<T, int>; bits = bits * 3 + k44<T, int>; bits = bits * 3 + k45<T, int>; bits = bits * 3 + k46<T, int>; bits = bits * 3 + k47<T, int>; bits = bits * 3 + k48<T, int>; bits = bits * 3 + k49<T, int>; bits = bits * 3 + k50<T, int>; bits = bits * 3 + k51<T, int>; bits = bits * 3 + k52<T, int>; bits = bits * 3 + k53<T, int>; bits = bits * 3 + k54<T, int>; bits = bits * 3 + k55<T, int>; bits = bits * 3 + k56<T, int>; bits = bits * 3 + k57<T, int>; bits = bits * 3 + k58<T, int>; bits = bits * 3 + k59<T, int>; bits = bits * 3 + k60<T, int>; bits = bits * 3 + k61<T, int>; bits = bits * 3 + k62<T, int>; bits = bits * 3 + k63<T, int>; bits = bits * 3 + k64<T, int>; bits = bits * 3 + k65<T, int>; bits = bits * 3 + k66<T, int>; bits = bits * 3 + k67<T, int>; bits = bits * 3 + k68<T, int>; bits = bits * 3 + k69<T, int>; bits = bits * 3 + k70<T, int>; bits = bits * 3 + k71<T, int>; bits = bits * 3 + k72<T, int>; bits = bits * 3 + k73<T, int>; bits = bits * 3 + k74<T, int>; bits = bits * 3 + k75<T, int>; bits = bits * 3 + k76<T, int>; bits = bits * 3 + k77<T, int>; bits = bits * 3 + k78<T, int>; bits = bits * 3 + k79<T, int>; bits = bits * 3 + k80<T, int>; bits = bits * 3 + k81<T, int>; bits = bits * 3 + k82<T, int>; bits = bits * 3 + k83<T, int>; bits = bits * 3 + k84<T, int>; bits = bits * 3 + k85<T, int>; bits = bits * 3 + k86<T, int>; bits = bits * 3 + k87<T, int>; bits = bits * 3 + k88<T, int>; bits = bits * 3 + k89<T, int>; bits = bits * 3 + k90<T, int>; bits = bits * 3 + k91<T, int>; bits = bits * 3 + k92<T, int>; bits = bits * 3 + k93<T, int>; bits = bits * 3 + k94<T, int>; bits = bits * 3 + k95<T, int>; bits = bits * 3 + k96<T, int>; bits = bits * 3 + k97<T, int>; bits = bits * 3 + k98<T, int>; bits = bits * 3 + k99<T, int>; bits = bits * 3 + k100<T, int>; bits = bits * 3 + k101<T, int>; bits = bits * 3 + k102<T, int>; bits = bits * 3 + k103<T, int>; bits = bits * 3 + k104<T, int>; bits = bits * 3 + k105<T, int>; bits = bits * 3 + k106<T, int>; bits = bits * 3 + k107<T, int>; bits = bits * 3 + k108<T, int>; bits = bits * 3 + k109<T, int>; bits = bits * 3 + k110<T, int>; bits = bits * 3 + k111<T, int>; bits = bits * 3 + k112<T, int>; bits = bits * 3 + k113<T, int>; bits = bits * 3 + k114<T, int>; bits = bits * 3 + k115<T, int>; bits = bits * 3 + k116<T, int>; bits = bits * 3 + k117<T, int>; bits = bits * 3 + k118<T, int>; bits = bits * 3 + k119<T, int>; bits = bits * 3 + k120<T, int>; bits = bits * 3 + k121<T, int>; bits = bits * 3 + k122<T, int>; bits = bits * 3 + k123<T, int>; bits = bits * 3 + k124<T, int>; bits = bits * 3 + k125<T, int>; bits = bits * 3 + k126<T, int>; bits = bits * 3 + k127<T, int>; bits = bits * 3 + k128<T, int>; bits = bits * 3 + k129<T, int>; bits = bits * 3 + k130<T, int>; bits = bits * 3 + k131<T, int>; bits = bits * 3 + k132<T, int>; bits = bits * 3 + k133<T, int>; bits = bits * 3 + k134<T, int>; bits = bits * 3 + k135<T, int>; bits = bits * 3 + k136<T, int>; bits = bits * 3 + k137<T, int>; bits = bits * 3 + k138<T, int>; bits = bits * 3 + k139<T, int>; bits = bits * 3 + k140<T, int>; bits = bits * 3 + k141<T, int>; bits = bits * 3 + k142<T, int>; bits = bits * 3 + k143<T, int>; bits = bits * 3 + k144<T, int>; bits = bits * 3 + k145<T, int>; bits = bits * 3 + k146<T, int>; bits = bits * 3 + k147<T, int>; bits = bits * 3 + k148<T, int>; bits = bits * 3 + k149<T, int>; bits = bits * 3 + k150<T, int>; bits = bits * 3 + k151<T, int>; bits = bits * 3 + k152<T, int>; bits = bits * 3 + k153<T, int>; bits = bits * 3 + k154<T, int>; bits = bits * 3 + k155<T, int>; bits = bits * 3 + k156<T, int>; bits = bits * 3 + k157<T, int>; bits = bits * 3 + k158<T, int>; bits = bits * 3 + k159<T, int>; bits = bits * 3 + k160<T, int>; bits = bits * 3 + k161<T, int>; bits = bits * 3 + k162<T, int>; bits = bits * 3 + k163<T, int>; bits = bits * 3 + k164<T, int>; bits = bits * 3 + k166<T, int>; bits = bits * 3 + k167<T, int>; bits = bits * 3 + k168<T, int>; bits = bits * 3 + k169<T, int>; bits = bits * 3 + k170<T, int>; bits = bits * 3 + k171<T, int>; bits = bits * 3 + k172<T, int>; bits = bits * 3 + k173<T, int>; bits = bits * 3 + k174<T, int>; bits = bits * 3 + k175<T, int>; bits = bits * 3 + k176<T, int>; bits = bits * 3 + k177<T, int>; bits = bits * 3 + k178<T, int>;
+    return bits;
+}
+unsigned long long c_0() { constexpr unsigned long long n = all_of<A0>(); return n; }
+unsigned long long c_1() { constexpr unsigned long long n = all_of<A1>(); return n; }
+unsigned long long c_2() { constexpr unsigned long long n = all_of<A2>(); return n; }
+unsigned long long c_3() { constexpr unsigned long long n = all_of<A3>(); return n; }
+unsigned long long c_4() { constexpr unsigned long long n = all_of<A4>(); return n; }
+unsigned long long c_5() { constexpr unsigned long long n = all_of<A5>(); return n; }
+unsigned long long c_6() { constexpr unsigned long long n = all_of<A6>(); return n; }
+unsigned long long c_7() { constexpr unsigned long long n = all_of<A7>(); return n; }
+unsigned long long c_8() { constexpr unsigned long long n = all_of<A8>(); return n; }
+unsigned long long c_9() { constexpr unsigned long long n = all_of<A9>(); return n; }
+unsigned long long c_10() { constexpr unsigned long long n = all_of<A10>(); return n; }
+int run() {
+    unsigned long long n = 0;
+    n = n * 31 + c_0();
+    n = n * 31 + c_1();
+    n = n * 31 + c_2();
+    n = n * 31 + c_3();
+    n = n * 31 + c_4();
+    n = n * 31 + c_5();
+    n = n * 31 + c_6();
+    n = n * 31 + c_7();
+    n = n * 31 + c_8();
+    n = n * 31 + c_9();
+    n = n * 31 + c_10();
+    return (int)(n % 100003);
+}

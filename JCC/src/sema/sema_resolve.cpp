@@ -3744,7 +3744,8 @@ static QualType read_decl_type_in(Sema* s, u32 decl, u32 inst, bool as_written) 
     info->align = max_of(info->align, align);
     info->state = static_cast<u16>((info->state & ~kInfoTypeBusy) | kInfoTypeDone);
     // (Not kept where the limit on judged operands cut it short: asked again.)
-    if ((result == 0 || is_unresolved(s, result)) && (s->value_cuts != value_cuts || cut_short(s, type_cuts))) info->state = static_cast<u16>(info->state & ~kInfoTypeDone);
+    if ((result == 0 || is_unresolved(s, result)) && (s->value_cuts != value_cuts || cut_short(s, type_cuts)))
+        info->state = static_cast<u16>(info->state & ~kInfoTypeDone);
     return result;
 }
 

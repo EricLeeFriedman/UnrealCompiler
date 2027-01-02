@@ -1947,6 +1947,14 @@ u32 lookup_member(Parser* p, u32 scope, u32 name) {
     return lookup_linked(p, scope, name);
 }
 
+// C: whether `found` is a struct, a union or an enum, which hides no typedef, variable, function or enumerator of the scopes around:
+// "int f(int n) { struct n {...}; return n; }" returns the parameter. The first tag is kept in `tag`, for where nothing else is found.
+static bool tag_passed_over(const Parser* p, u32 found, u32* tag) {
+    if (!p->lang_c || (p->decls.data[found].kind != DeclKind::Class && p->decls.data[found].kind != DeclKind::Enum)) return false;
+    if (*tag == 0) *tag = found;
+    return true;
+}
+
 u32 lookup_unqualified(Parser* p, u32 name) {
     ++p->stats.lookups;
     ++p->stamp;
@@ -1954,6 +1962,7 @@ u32 lookup_unqualified(Parser* p, u32 name) {
     p->lookup_skip_dependent = true;
     p->lookup_unseen = 0;
     u32 written_in = 0;
+    u32 tag = 0;
     // A using-directive in a block makes the namespace's names as if declared in the nearest
     // namespace around both the function and that namespace, [basic.lookup.unqual], so after the
     // scopes between: the members of the class a member function is of come before them, and so do
@@ -1965,18 +1974,18 @@ u32 lookup_unqualified(Parser* p, u32 name) {
         if ((here->kind == ScopeKind::Block || here->kind == ScopeKind::Function) && here->stamp != p->stamp) {
             in_body |= here->kind == ScopeKind::Block;
             here->stamp = p->stamp;
-            if (u32 found = lookup_local(p, scope, name)) return found;
+            if (u32 found = lookup_local(p, scope, name); found != 0 && !tag_passed_over(p, found, &tag)) return found;
             for (u32 l = here->first_link; l != 0; l = p->links.data[l].next) {
                 u32 to = p->links.data[l].scope;
                 if (p->scopes.data[to].kind == ScopeKind::Namespace) {
                     defer_namespace(&deferred, to);
                     continue;
                 }
-                if (u32 found = lookup_linked(p, to, name)) return found;
+                if (u32 found = lookup_linked(p, to, name); found != 0 && !tag_passed_over(p, found, &tag)) return found;
             }
         } else {
             if (here->kind == ScopeKind::Namespace) {
-                if (u32 found = lookup_at_level(p, scope, scope, name, &deferred)) return found;
+                if (u32 found = lookup_at_level(p, scope, scope, name, &deferred)) return tag != 0 && tag_passed_over(p, found, &tag) ? tag : found;
                 follow_deferred(p, &deferred);
                 for (u32 i = 0; i < deferred.count; ++i) {
                     if (deferred.scope[i] == 0 || !scope_is_within(p, deferred.scope[i], scope)) continue;
@@ -1985,7 +1994,7 @@ u32 lookup_unqualified(Parser* p, u32 name) {
                     follow_deferred(p, &deferred);
                 }
             // (In C a member is in another name space than the types and variables: "typedef int x; struct S { int x; x z; };".)
-            } else if (u32 found = lookup_linked(p, scope, name); found != 0 && !(p->lang_c && p->decls.data[found].kind == DeclKind::Field)) {
+            } else if (u32 found = lookup_linked(p, scope, name); found != 0 && !(p->lang_c && p->decls.data[found].kind == DeclKind::Field) && !tag_passed_over(p, found, &tag)) {
                 // (A member of a base that depends on the template's parameters is not found
                 // where a template parameter of that name is, [temp.local]: "IndexSize" in
                 // "template <int IndexSize> class TBufferArchive : public TMemoryWriter<IndexSize>,
@@ -2051,7 +2060,7 @@ u32 lookup_unqualified(Parser* p, u32 name) {
     for (u32 scope = written_in; scope != 0; scope = p->scopes.data[scope].parent) {
         if (u32 found = lookup_linked(p, scope, name)) return found;
     }
-    return 0;
+    return tag;
 }
 
 // The namespace scopes a lookup sees, each with the namespace around the name it counts as declared in.

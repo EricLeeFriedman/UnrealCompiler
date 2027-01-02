@@ -1887,8 +1887,12 @@ QualType read_specifiers(Reader* r) {
                         }
                         Reader sub = {s, at, spec_end, 0, r->env, false};
                         bool single = false;
-                        found = read_name(&sub, &single);
-                        if (found.kind == NamedKind::Type && at + 1 == spec_end && found.type != 0 && type_of(s, found.type).kind == TypeKind::Typedef) {
+                        // (In C the tag may be of another block than the typedef of its name: the parser found it.)
+                        const u32 tag_found = s->p->lang_c ? s->p->tok_ref.data[t] : 0;
+                        const DeclKind tag_kind = s->p->decls.data[tag_found].kind;
+                        const bool c_tag = tag_kind == DeclKind::Class || tag_kind == DeclKind::Enum;
+                        found = c_tag ? resolve_decl(s, tag_found, r->env.inst, t, false) : read_name(&sub, &single);
+                        if (!c_tag && found.kind == NamedKind::Type && at + 1 == spec_end && found.type != 0 && type_of(s, found.type).kind == TypeKind::Typedef) {
                             // "struct S" beside "typedef struct S S;": the tag, not the typedef's name for it, which may have attributes of its own.
                             const Decl& tdef = s->p->decls.data[type_of(s, found.type).a];
                             const u32* head = s->p->names.find((u64{tdef.scope} << 32) | tdef.name);

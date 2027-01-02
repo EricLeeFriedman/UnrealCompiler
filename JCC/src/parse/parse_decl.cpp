@@ -1267,6 +1267,8 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
             // from "struct X", which looks only for classes ("struct x a = {x};" with a
             // parameter x): the scopes around are searched for one.
             found = tag_behind(p, n.name, false);
+        } else if (p->lang_c && n.decl != 0 && n.name != 0) {
+            found = tag_behind(p, n.name, false);  // (C: nor does a typedef, and the tag may be of a block further in)
         }
         // ("struct N::A;" declares nothing: a class is first declared by its own name.)
         if (qualified && at(p, Tok::Semi) && !has_args && !ds->is_friend && !ds->is_alias_target && ((n.template_qualifiers == 0 && p->head_count == 0) || heads_all_take_parameters(p)) && p->explicit_instantiation == 0 && !p->lang_c && p->tentative == 0) {
@@ -1684,6 +1686,8 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
         if (!named) return fail(p, "expected an enum name or '{'");
         if (found == 0 && (n.kind == NameKind::Value || n.kind == NameKind::FuncTemplate) && !qualified && n.name != 0) {
             // ("enum E E()": a function of the name hides the enum from ordinary lookup but not from "enum E".)
+            found = tag_behind(p, n.name, true);
+        } else if (p->lang_c && named && n.decl != 0 && n.name != 0) {
             found = tag_behind(p, n.name, true);
         }
         // ("enum class N::E : int;": an enumeration is declared ahead by its own name, too.)

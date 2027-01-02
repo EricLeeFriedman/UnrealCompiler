@@ -157,7 +157,6 @@ GH_000178_uniform_int
 GH_000342_filebuf_close
 GH_000431_copy_move_family
 GH_000431_equal_family
-GH_000431_equal_memcmp_is_safe
 GH_000431_iter_copy_move_cat
 GH_000431_lex_compare_family
 GH_000431_lex_compare_memcmp_classify

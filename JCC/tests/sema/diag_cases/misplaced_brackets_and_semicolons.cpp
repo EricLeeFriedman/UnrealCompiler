@@ -24,3 +24,9 @@ int braces[] = {1, 2, 3;};  // error
 // says: unexpected ';' before '}'
 int direct(3);
 void taken() { int x(direct); int y = {x}; }
+void locals() {
+    int [] x = {1};  // error
+    int [3][4] y;  // error
+    int z[2] = {};
+    z[0] = z[1];
+}

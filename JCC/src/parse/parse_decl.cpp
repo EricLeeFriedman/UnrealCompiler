@@ -2137,6 +2137,13 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
     if (!parse_pointer_operators(p, &pointers)) return false;
     if (!(flags & (kDeclaratorConversion | kDeclaratorNew))) {
         if (eat(p, Tok::Ellipsis)) d->is_pack = true;
+        // (Said, and the name read as if the brackets were not there: "int []b = {1, 2};" has no more wrong with it.)
+        if (at(p, Tok::LSquare) && (flags & kDeclaratorNamed) && !d->has_name && p->toks.data[p->pos + 1].kind != Tok::LSquare && brackets_before_name(p)) {
+            fail(p, kBracketsBeforeName);
+            while (at(p, Tok::LSquare)) {
+                if (!skip_balanced(p)) return false;
+            }
+        }
         if (at(p, Tok::LParen) && is_grouping(p, flags)) {
             bump(p);
             u32 saved = nest_begin(p);
@@ -2200,7 +2207,7 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             }
             skip_attributes(p);
         } else if (flags & kDeclaratorNamed) {
-            return fail(p, brackets_before_name(p) ? kBracketsBeforeName : "expected a name in the declaration");
+            return fail(p, "expected a name in the declaration");
         }
     }
     bool after_bound = false;
@@ -5107,7 +5114,8 @@ bool starts_declaration(Parser* p) {
         } else if (k == Tok::Equal && !p->lang_c) {
             result = true;  // ("int = 5;": a declaration that names nothing, which is said where it is read)
         } else if (k == Tok::LSquare) {
-            result = ds.is_auto;
+            // ("int [3] x;" is a declaration written wrongly, and said as one.)
+            result = ds.is_auto || (peek(p).kind != Tok::LSquare && brackets_before_name(p));
         } else if (k == Tok::LParen || k == Tok::ColonColon) {
             Declarator d = {};
             if (parse_declarator(p, &d, kDeclaratorNamed | kDeclaratorMaybeInit) && d.has_name) {

@@ -19020,14 +19020,14 @@ static void nulls_beside_class(Typer* t, Tok op, Expr* operands, u32 left) {
 
 // The name in `node`, "tf", "&tf" or "(tf)", where function templates go by it (perhaps beside plain functions), with *out the argument that is;
 // or 0. "tf<int>" where that leaves something of a template to be deduced.
-static u32 names_templates(Typer* t, u32 node, Expr* out) {
+static u32 names_templates(Typer* t, u32 node, Expr* out, bool given = false) {
     const Parser* p = t->s->p;
     const u32 written = node;
     while (node != 0 && (p->nodes.data[node].kind == NodeKind::Paren || (p->nodes.data[node].kind == NodeKind::Unary && static_cast<Tok>(p->nodes.data[node].op) == Tok::Amp))) node = p->nodes.data[node].first;
     if (node == 0 || !names_set(p->nodes.data[node])) return 0;
     if (tok_is(t->s, p->nodes.data[node].tok + 1, Tok::Less)) {
         *out = type_expr(t, written, 1);
-        return open_template_id(t, written, out);
+        return open_template_id(t, written, out, given);
     }
     u32 tmpl = 0;
     u32 tmpl_inst = 0;
@@ -19039,6 +19039,13 @@ static u32 names_templates(Typer* t, u32 node, Expr* out) {
     out->address_set = tmpl;
     out->address_inst = tmpl_inst;
     return node;
+}
+
+// Whether the argument `node` is a template-id that default arguments complete and that the type it is given to may yet say
+// otherwise, "C c(g<>)" of "template <class T = int> int g(T)" for "C(int (*)(long long))", [temp.deduct.funcaddr].
+static bool open_by_default(Typer* t, u32 node, u32 depth) {
+    Expr out = type_expr(t, node, depth);
+    return out.type != 0 && open_template_id(t, node, &out, true) != 0;
 }
 
 // Reads the operand at `node` as such, and as the argument *out that overload resolution takes one of them for.
@@ -31069,7 +31076,7 @@ static int operator_of_functions_valid(Typer* t, u32 node, u32 depth) {
     };
     if (type_expr(t, second, 0).type != 0 || !functions_as_operand(t, second, &found, &pair[1])) {
         // (On the left: nothing is assigned to them, nor to what "&f" gives.)
-        if (type_expr(t, n.first, 0).type != 0 || !functions_as_operand(t, n.first, &found, &pair[0]) || pair[0].address_count != 0) return -2;
+        if (type_expr(t, n.first, 0).type != 0 || !functions_as_operand(t, n.first, &found, &pair[0]) || (pair[0].address_count != 0 && !compares)) return -2;
         const int valid = expr_valid(t, second, depth + 1);
         if (valid <= 0) return valid;
         pair[1] = type_expr(t, second, 0);
@@ -31077,7 +31084,6 @@ static int operator_of_functions_valid(Typer* t, u32 node, u32 depth) {
         const TypeKind given = canonical_type(s, pair[1].type).kind;
         if (given == TypeKind::Closure) return -1;
         if ((given != TypeKind::Record && given != TypeKind::Enum) || (n.kind == NodeKind::Assign && op == Tok::Equal)) return 0;
-        if (compares && given == TypeKind::Record && !class_shares_no_type(s, pair[1], pointer)) return -1;
         return none_takes() ? 0 : -1;
     }
     const int valid = expr_valid(t, n.first, depth + 1);
@@ -31098,11 +31104,13 @@ static int operator_of_functions_valid(Typer* t, u32 node, u32 depth) {
         const bool none = r.kind == Overload::None && kind == TypeKind::Record && class_shares_no_type(s, pair[0], pointer);
         return none && expr_converts(s, pair[1], canonical(s, pair[0].type) & ~kQualMask) == 0 ? 0 : -1;
     }
+    // (No built-in comparison takes such a name, as clang has it: only an operator the program declares.)
+    if (compares && none_takes()) return 0;
     const Expr e = type_expr(t, node, 0);
     if (t->invalid) return 0;
     if (e.type != 0 && (n.kind != NodeKind::Subscript || typed_operator(t, name, pair, 2, false).kind == Overload::Chosen)) return 1;
-    // (What the class converts to may be compared with one of them, or be assigned to.)
-    if (pair[1].address_count != 0 || (compares && kind == TypeKind::Record && !class_shares_no_type(s, pair[0], pointer))) return -1;
+    // (What the class converts to may be assigned to one of them.)
+    if (pair[1].address_count != 0 && !compares) return -1;
     return none_takes() || operators_tied(t, typed_operator(t, name, pair, 2, false)) ? 0 : -1;
 }
 
@@ -31499,6 +31507,10 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                 return all < 0 ? -1 : destructor_call_valid(t, callee, type_expr(t, callee.first, 0));
             }
             for (u32 arg = callee.next; arg != 0 && all != 0; arg = p->nodes.data[arg].next) {
+                // (No parameter takes "x.f" or "p->f" of several functions, static ones too, [over.over].)
+                u32 named = arg;
+                while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
+                if (p->nodes.data[named].kind == NodeKind::Member && !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) && names_several(t, named)) return 0;
                 int one = expr_valid(t, arg, depth + 1);
                 if (one == 0) return 0;
                 // (Of several functions, the call picks one.)
@@ -37358,8 +37370,8 @@ static OverloadResult constructor_chosen_for(Typer* t, QualType type, u32 init, 
             first_arg = p->nodes.data[n.first].next;
         } else if (n.kind == NodeKind::Construct && !direct && n.first != 0 && p->nodes.data[n.first].next != 0 &&
                    names_functions(p, p->nodes.data[n.first].next) && constructs_self(t, init, self, depth) &&
-                   type_expr(t, p->nodes.data[n.first].next, depth + 1).type == 0) {
-            // ("T(f)" of a name several functions go by: likewise.)
+                   (type_expr(t, p->nodes.data[n.first].next, depth + 1).type == 0 || open_by_default(t, p->nodes.data[n.first].next, depth + 1))) {
+            // ("T(f)" of a name several functions go by, and "T(g<>)": likewise.)
             first_arg = p->nodes.data[n.first].next;
         } else if (n.kind == NodeKind::Construct && !direct) {
             // "T x = T(a, b);": the object is what the inner expression makes.
@@ -37401,7 +37413,7 @@ static OverloadResult constructor_chosen_for(Typer* t, QualType type, u32 init, 
             QualType set_pointers[8] = {};
             u32 set_count = 0;
             Expr set_of_templates = {};
-            if (untyped_function(value) && ((direct && names_functions(p, init)) || names_templates(t, init, &set_of_templates) != 0 || argument_function_set(t, init, &set_name, set_fns, set_insts, set_pointers, &set_count))) {
+            if ((untyped_function(value) || open_by_default(t, init, depth + 1)) && ((direct && names_functions(p, init)) || names_templates(t, init, &set_of_templates, true) != 0 || argument_function_set(t, init, &set_name, set_fns, set_insts, set_pointers, &set_count))) {
                 // "K b = f;" and "(K)f" of several functions: the constructor chosen for a pointer to one picks it, as below.
                 first_arg = init;
                 one_written = true;
@@ -37517,10 +37529,10 @@ static OverloadResult constructor_chosen_for(Typer* t, QualType type, u32 init, 
             }
             // (Or typed as what was picked there before: see named_set_type.)
             if (kind != NodeKind::Pack && template_total < 3 && argc < kMaxCallArgs &&
-                (untyped_function(type_expr(t, arg, depth + 1)) || named_set_type(t, arg, depth))) {
+                (untyped_function(type_expr(t, arg, depth + 1)) || named_set_type(t, arg, depth) || open_by_default(t, arg, depth + 1))) {
                 // "U s(identity);": what it converts to is what the parameter it is given to says.
                 Expr of_templates = {};
-                if (const u32 named = names_templates(t, arg, &of_templates); named != 0) {
+                if (const u32 named = names_templates(t, arg, &of_templates, true); named != 0) {
                     // (Plain functions of the name beside them among them.)
                     templates[template_total++] = {argc, arg, named};
                     args[argc++] = of_templates;

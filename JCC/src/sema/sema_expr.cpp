@@ -23730,54 +23730,72 @@ static u32 qualified_name_start(Sema* s, const Decl& d) {
     return t;
 }
 
+// Whether more than one function template of the name of `d` is declared where it is: "template <> void f(int*) {}" twice may then
+// specialize "f(T)" and "f(T*)".
+static bool of_several_templates(const Parser* p, const Decl& d) {
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    u32 count = 0;
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && count < 2; x = p->decls.data[x].prev_named, ++steps) {
+        count += p->decls.data[x].kind == DeclKind::FunctionTemplate && p->decls.data[x].scope == d.scope;
+        if (steps == 256) return true;
+    }
+    return count > 1;
+}
+
 // "template <> void f<int>() {}" after the same: one specialization has one definition. Told by the name being spelled
 // the same, with its arguments, and the type being the same.
 static bool is_specialization_body(const Decl& d) {
     return d.kind == DeclKind::Function && d.init != 0 && d.name != 0 && (d.flags & kDeclSpecialization) && !(d.flags & (kDeclTemplated | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack));
 }
 
-// Says so where `decl` defines what one of `earlier` does.
-static void check_specialization_redefinition(Sema* s, u32 decl, Slice<u32> earlier) {
-    const Parser* p = s->p;
-    const Decl& d = p->decls.data[decl];
-    const auto end_of_name = [s](const Decl& of) {
-        u32 t = of.tok + 1;
-        for (u32 angles = 0, steps = 0; steps < 64 && (angles != 0 || tok_is(s, t, Tok::Less)); ++t, ++steps) {
-            if (tok_is(s, t, Tok::Less)) ++angles;
-            else if (tok_is(s, t, Tok::Greater)) --angles;
-            else if (tok_is(s, t, Tok::GreaterGreater)) angles = angles > 2 ? angles - 2 : 0;
-        }
-        return t;
-    };
-    const u32 mine = qualified_name_start(s, d);
-    const u32 mine_end = end_of_name(d);
-    for (u32 before : earlier) {
-        const Decl& o = p->decls.data[before];
-        if (o.scope != d.scope || o.name != d.name) continue;
-        const u32 theirs = qualified_name_start(s, o);
-        if (end_of_name(o) - theirs != mine_end - mine) continue;
-        bool same = true;
-        for (u32 i = 0; same && mine + i < mine_end; ++i) same = str_eq(pp_spelling(p->pp, &s->scratch, tok_at(s, mine + i)), pp_spelling(p->pp, &s->scratch, tok_at(s, theirs + i)));
-        if (!same) continue;
-        const QualType type = decl_type(s, decl, 0);
-        const QualType other = decl_type(s, before, 0);
-        if (type == 0 || other == 0 || is_unresolved(s, type) || is_unresolved(s, other) || canonical(s, type) != canonical(s, other)) continue;
-        sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined, o.tok, Str{});
-        return;
-    }
-}
-
 // The explicit specializations of functions that have a body, each against those before it. (They are in no chain of
 // their names.)
 static void check_specialization_redefinitions(Sema* s, Slice<u32> checked) {
-    if (s->p->lang_c) return;
+    const Parser* p = s->p;
+    if (p->lang_c) return;
+    // One of them: where its name and its arguments are written, and the one before it written alike, by its place + 1.
+    struct Written {
+        u32 decl;
+        u32 first;
+        u32 end;
+        u32 before;
+    };
     Temp temp = temp_begin(&s->scratch);
-    Array<u32> seen = {};
+    Array<Written> seen = {};
     seen.init(&s->scratch);
+    HashMap<u64, u32> latest = {};
+    latest.init(&s->scratch);
     for (u32 decl : checked) {
-        if (!is_specialization_body(s->p->decls.data[decl])) continue;
-        check_specialization_redefinition(s, decl, Slice<u32>{seen.data, seen.count});
-        seen.push(decl);
+        const Decl& d = p->decls.data[decl];
+        if (!is_specialization_body(d)) continue;
+        u32 end = d.tok + 1;
+        for (u32 angles = 0, steps = 0; steps < 64 && (angles != 0 || tok_is(s, end, Tok::Less)); ++end, ++steps) {
+            if (tok_is(s, end, Tok::Less)) ++angles;
+            else if (tok_is(s, end, Tok::Greater)) --angles;
+            else if (tok_is(s, end, Tok::GreaterGreater)) angles = angles > 2 ? angles - 2 : 0;
+        }
+        const u32 first = qualified_name_start(s, d);
+        u64 key = hash_u64((u64{d.scope} << 32) | d.name);
+        for (u32 t = first; t < end; ++t) key = hash_str(pp_spelling(p->pp, &s->scratch, tok_at(s, t)), key);
+        u32* head = latest.find_or_add(key | 1, 0);
+        for (u32 at = *head; at != 0; at = seen.data[at - 1].before) {
+            const Written& other = seen.data[at - 1];
+            const Decl& o = p->decls.data[other.decl];
+            if (o.scope != d.scope || o.name != d.name || other.end - other.first != end - first) continue;
+            bool same = true;
+            for (u32 i = 0; same && first + i < end; ++i) {
+                same = str_eq(pp_spelling(p->pp, &s->scratch, tok_at(s, first + i)), pp_spelling(p->pp, &s->scratch, tok_at(s, other.first + i)));
+            }
+            if (!same) continue;
+            const QualType mine = decl_type(s, decl, 0);
+            const QualType theirs = decl_type(s, other.decl, 0);
+            if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs) || canonical(s, mine) != canonical(s, theirs)) continue;
+            if (end == d.tok + 1 && of_several_templates(p, d)) break;  // (no arguments written)
+            sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined, o.tok, Str{});
+            break;
+        }
+        seen.push(Written{decl, first, end, *head});
+        *head = static_cast<u32>(seen.count);
     }
     temp_end(temp);
 }
@@ -24351,6 +24369,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         // (One deleted is defined, with no body.)
         if (!(o.flags & kDeclDefinition) && (is_class || syntax_or_null(s, before) == nullptr || !(syntax_or_null(s, before)->extra & kSyntaxDeleted))) continue;
         if (((o.flags & kDeclSpecialization) != 0) != specialization) continue;
+        if (!is_class && specialization && !tok_is(s, d.tok + 1, Tok::Less) && of_several_templates(p, d)) return;
         if (is_class) {
             if ((o.flags & kDeclUnion) != (d.flags & kDeclUnion)) continue;
             sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined, o.tok, Str{});

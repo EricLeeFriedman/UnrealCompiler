@@ -20,3 +20,9 @@ template<> void k<int>(int) {}
 template<> void k<int>(int*) {}
 namespace A { template<class T> void m(T); template<> void m<int>(int) {} }
 namespace B { template<class T> void m(T); template<> void m<int>(int) {} }
+
+// (Written alike, each of another template.)
+template <class T> int of_two(T) { return 0; }
+template <> int of_two(int*) { return 1; }
+template <class T> int of_two(T*) { return 2; }
+template <> int of_two(int*) { return 3; }

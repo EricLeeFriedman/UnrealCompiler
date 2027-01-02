@@ -14616,10 +14616,12 @@ static void check_instantiated_member(Sema* s, u32 decl) {
             if (tok_is(s, t - 1, Tok::Semi) || tok_is(s, t - 1, Tok::RBrace) || tok_is(s, t - 1, Tok::LBrace)) break;
             external = kw_at(s, t - 1) == Kw::extern_;
         }
-        // (A body written outside the class, or a specialization's, is in no chain of the name.)
-        for (u32 x = 1; x < p->decls.count && !defined && !external; ++x) {
-            const Decl& o = p->decls.data[x];
-            defined = o.name == d.name && o.scope == inside && o.kind == DeclKind::Function && o.init != 0;
+        // (A body written outside the class, or a specialization's, is in no chain of the name. Of a specialization that is declared
+        // alone clang only warns.)
+        if (!defined && !external) {
+            outside_definitions(s);
+            const u32* head = s->outside_defs.find((u64{inside} << 32) | d.name);
+            defined = head != nullptr && *head != 0;
         }
         if (!defined && !external && named.d != 0 && !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InstantiationUndefined);
         return;

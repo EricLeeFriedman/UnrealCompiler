@@ -11,3 +11,8 @@ template<> void V<int>::foo() {}
 template<class T> struct W { void foo(); };
 template void W<int>::foo();
 template<class T> void W<T>::foo() {}
+
+// (A specialization that is declared alone: defined elsewhere.)
+template <class T> struct Elsewhere { void f(); };
+template <> void Elsewhere<int>::f();
+template void Elsewhere<int>::f();

@@ -1597,15 +1597,18 @@ static void check_template_without_arguments(Sema* s, u32 decl, const DeclSyntax
     const Decl& d = p->decls.data[decl];
     // (A function template's own locals are looked at, though nothing may instantiate it.)
     if (p->lang_c || (d.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda)) || ((d.flags & kDeclTemplated) && !(d.flags & kDeclLocal))) return;
-    // (A member defined outside its class is in the class's scope, which is not looked into here.)
-    if (d.tok > 0 && tok_is(s, d.tok - 1, Tok::ColonColon)) return;
-    if (d.kind == DeclKind::Param && d.parent != 0 && p->decls.data[d.parent].tok > 0 && tok_is(s, p->decls.data[d.parent].tok - 1, Tok::ColonColon)) return;
+    // (A member defined outside its class is in the class's scope: there only what the parser found to be a class template at
+    // the name counts, and nothing where the class is a specialization, whose own name may be written alone.)
+    const u32 named = d.kind == DeclKind::Param ? (d.parent != 0 ? p->decls.data[d.parent].tok : 0) : d.tok;
+    const bool outside = named > 1 && tok_is(s, named - 1, Tok::ColonColon);
+    if (outside && !tok_is(s, named - 2, Tok::Identifier)) return;
     u32 depth = 0;
     for (u32 t = x.spec_first; t < x.spec_end; ++t) {
         if (tok_is(s, t, Tok::Less) || tok_is(s, t, Tok::LParen) || tok_is(s, t, Tok::LBrace)) ++depth;
         else if ((tok_is(s, t, Tok::Greater) || tok_is(s, t, Tok::RParen) || tok_is(s, t, Tok::RBrace)) && depth != 0) --depth;
         else if (tok_is(s, t, Tok::GreaterGreater)) depth = depth > 2 ? depth - 2 : 0;
         if (!is_bare_template_name(s, t, d.scope)) continue;
+        if (outside && (t >= p->tok_ref.count || p->tok_ref.data[t] == 0 || p->decls.data[p->tok_ref.data[t]].kind != DeclKind::ClassTemplate)) continue;
         if (depth != 0) {
             // ("TArray<TSet*>": a template argument or a parameter that is a pointer or a reference is a type, which the name alone is not.)
             if (tok_is(s, t + 1, Tok::Star) || tok_is(s, t + 1, Tok::Amp) || tok_is(s, t + 1, Tok::AmpAmp)) return sema_report(s, t, DiagSeverity::Error, DiagCode::TemplateArgumentsNeeded);

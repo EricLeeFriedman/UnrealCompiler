@@ -849,18 +849,31 @@ double as_double(const Value& v) {
 // What a value is as a double: a floating one's own, an integer's converted.
 }  // namespace
 
-// A 128-bit number that needs both halves, as a double.
-static double wide_as_double(const Value& v) {
+// A 128-bit number that needs both halves, as a double or rounded to a float: its first 64 bits, with the last of them set
+// where any after them is, are rounded once, as the number itself would be.
+static double wide_as_double(const Value& v, bool to_float) {
     const bool negative = !v.is_unsigned && static_cast<i64>(v.high) < 0;
-    const u64 low = negative ? 0 - v.bits : v.bits;
-    const u64 high = negative ? ~v.high + (v.bits == 0 ? 1 : 0) : v.high;
-    const double made = static_cast<double>(high) * 18446744073709551616.0 + static_cast<double>(low);
+    u64 low = negative ? 0 - v.bits : v.bits;
+    u64 high = negative ? ~v.high + (v.bits == 0 ? 1 : 0) : v.high;
+    double scale = 18446744073709551616.0;
+    if (high == 0) {
+        high = low;
+        low = 0;
+        scale = 1;
+    }
+    while (low != 0 && (high >> 63) == 0) {
+        high = (high << 1) | (low >> 63);
+        low <<= 1;
+        scale /= 2;
+    }
+    if (low != 0) high |= 1;
+    const double made = (to_float ? static_cast<double>(static_cast<float>(high)) : static_cast<double>(high)) * scale;
     return negative ? -made : made;
 }
 
 double number_double(const Sema* s, const Value& v) {
     if (is_floating(s, v)) return as_double(v);
-    if (v.width == 128) return wide_as_double(v);
+    if (v.width == 128) return wide_as_double(v, false);
     if (v.width == 64) return v.is_unsigned ? static_cast<double>(v.bits) : static_cast<double>(static_cast<i64>(v.bits));
     return v.is_unsigned ? static_cast<double>(static_cast<u32>(v.bits)) : static_cast<double>(value_signed(v));
 }
@@ -882,6 +895,7 @@ Value floating_value(const Sema* s, double d, QualType type) {
 double number_in(const Sema* s, const Value& v, QualType type) {
     if (canonical_type(s, type).builtin != Builtin::Float) return number_double(s, v);
     if (is_floating(s, v)) return static_cast<double>(static_cast<float>(as_double(v)));
+    if (v.width == 128) return wide_as_double(v, true);
     if (v.width == 64) return v.is_unsigned ? static_cast<double>(static_cast<float>(v.bits)) : static_cast<double>(static_cast<float>(static_cast<i64>(v.bits)));
     return v.is_unsigned ? static_cast<double>(static_cast<float>(static_cast<u32>(v.bits))) : static_cast<double>(static_cast<float>(value_signed(v)));
 }
@@ -22206,8 +22220,8 @@ bool eval_truth_node(Sema* s, u32 node, Env env, Value* out, Why* why) {
         return true;
     }
     if (!is_record_value(s, *out)) {
-        // (A data member's offset may be 0, and -0.0's bits are not.)
-        if (data_member_value(s, *out) || is_floating(s, *out)) *out = bool_value(s, is_true(s, *out));
+        // (A data member's offset may be 0, and -0.0's bits are not; 128 bits are two halves.)
+        if (data_member_value(s, *out) || is_floating(s, *out) || out->width == 128) *out = bool_value(s, is_true(s, *out));
         return true;
     }
     Eval e = {s, env, Why::None, nullptr, 0};
@@ -22270,7 +22284,7 @@ bool any_object_as(Sema* s, QualType type, QualType to, Env env, Value* out, boo
 bool object_condition(Sema* s, QualType type, QualType to, Env env, bool* value) {
     Value held = {};
     const bool ok = any_object_as(s, type, to, env, &held, false);
-    if (ok) *value = held.bits != 0;
+    if (ok) *value = is_true(s, held);
     return ok;
 }
 

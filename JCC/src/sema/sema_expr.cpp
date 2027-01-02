@@ -50551,27 +50551,49 @@ static void check_template_template_default(Sema* s, u32 decl) {
     if (wrong) sema_report(s, t, DiagSeverity::Error, DiagCode::TemplateDefaultNotTemplate);
 }
 
+// The names templates go by, gathered in one walk when the first declaration asks.
+struct TemplateNames {
+    HashMap<u32, u32> tokens;  // of a function or variable template: its token, or ~0 where there are several
+    HashMap<u32, u32> any;     // of those, of what is templated and of what a using-declaration brings
+    bool made;
+};
+
+static void template_names_make(Sema* s, TemplateNames* names) {
+    if (names->made) return;
+    names->made = true;
+    const Parser* p = s->p;
+    names->tokens.init(&s->scratch, 64);
+    names->any.init(&s->scratch, 64);
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.name == 0) continue;
+        if (d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::VarTemplate) {
+            const u32* had = names->tokens.find(d.name);
+            names->tokens.put(d.name, had == nullptr || *had == d.tok ? d.tok : ~0u);
+        }
+        if (d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::UsingDecl || (d.flags & kDeclTemplated)) names->any.put(d.name, 1);
+    }
+}
+
 // "void f(int); template void f(int);": an explicit instantiation is of a template, and no declaration of the name is one.
-static void check_instantiated_template(Sema* s, u32 decl) {
+static void check_instantiated_template(Sema* s, TemplateNames* names, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation) || d.name == 0 || d.name >= kNameOperatorTok || p->module_unit != 0 || p->module_imported) return;
-    if (d.tok == 0 || tok_at(s, d.tok).kind != Tok::Identifier || tok_is(s, d.tok - 1, Tok::ColonColon) || !tok_is(s, d.tok + 1, Tok::LParen)) return;
+    if (d.tok == 0 || tok_at(s, d.tok).kind != Tok::Identifier || tok_is(s, d.tok - 1, Tok::ColonColon) || tok_is(s, d.tok - 1, Tok::Tilde) || !tok_is(s, d.tok + 1, Tok::LParen)) return;
     // (The declarations of its own scope first: the template is nearly always one of them.)
     for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
         const Decl& o = p->decls.data[before];
         if (o.kind == DeclKind::FunctionTemplate || (o.flags & kDeclTemplated)) return;
     }
-    for (u32 other = 1; other < p->decls.count; ++other) {
-        const Decl& o = p->decls.data[other];
-        if (o.name == d.name && (o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::UsingDecl || (o.flags & kDeclTemplated))) return;
-    }
+    template_names_make(s, names);
+    if (names->any.find(d.name) != nullptr) return;
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InstantiatesNoTemplate);
 }
 
 // "template<int> int A<0>::i = 0;": the specialization named has no parameter of its own, so a member of it has an empty
 // list or none. A member that is itself a template has one, and no such name is looked into.
-static void check_specialization_member_head(Sema* s, u32 decl) {
+static void check_specialization_member_head(Sema* s, TemplateNames* names, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if ((d.kind != DeclKind::Var && d.kind != DeclKind::Function) || d.tok < 8 || d.name == 0) return;
@@ -50591,10 +50613,9 @@ static void check_specialization_member_head(Sema* s, u32 decl) {
     }
     // (One list, with something in it.)
     if (!tok_is(s, open, Tok::Less) || open + 2 > sx->spec_first - 1 || kw_at(s, open - 1) != Kw::template_ || tok_is(s, open - 2, Tok::Greater)) return;
-    for (u32 other = 1; other < p->decls.count; ++other) {
-        const Decl& o = p->decls.data[other];
-        if (o.name == d.name && o.tok != d.tok && (o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::VarTemplate)) return;
-    }
+    template_names_make(s, names);
+    const u32* other = names->tokens.find(d.name);
+    if (other != nullptr && *other != d.tok) return;
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberHeadNotEmpty);
 }
 
@@ -54812,9 +54833,16 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     }
     for (u32 decl : checked.decls) check_string_fits(s, decl);
     for (u32 decl : checked.decls) check_operator_parameters(s, decl);
-    for (u32 decl : checked.decls) check_specialization_member_head(s, decl);
+    {
+        Temp temp = temp_begin(&s->scratch);
+        TemplateNames names = {};
+        for (u32 decl : checked.decls) {
+            check_specialization_member_head(s, &names, decl);
+            check_instantiated_template(s, &names, decl);
+        }
+        temp_end(temp);
+    }
     for (u32 decl = 1; decl < s->p->decls.count; ++decl) check_template_template_default(s, decl);
-    for (u32 decl : checked.decls) check_instantiated_template(s, decl);
     for (u32 decl : checked.decls) check_literal_operator(s, decl);
     for (u32 decl : checked.decls) check_function_only_attributes(s, decl);
     for (u32 decl : checked.decls) check_attribute_subjects(s, decl);

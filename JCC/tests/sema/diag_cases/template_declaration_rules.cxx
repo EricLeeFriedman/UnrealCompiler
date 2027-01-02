@@ -46,3 +46,7 @@ const char16_t no_room[0] = u"ab"; // error
 char none_either[0] = "ab"; // error
 char fits[3] = "ab";
 template <int N> struct Sized { char text[N] = "ab"; };
+
+// A destructor is instantiated by its class's name after the "~", where no template goes by it.
+template <class T> struct Ended { virtual ~Ended() {} };
+template Ended<int>::~Ended();

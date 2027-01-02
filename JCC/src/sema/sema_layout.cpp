@@ -2087,6 +2087,30 @@ static bool kept_vtable_at(Sema* s, u32 class_decl, u32 inst, u64 offset, Array<
     return true;
 }
 
+// A base's virtual "operator=" that takes a reference to this class, which the class does not
+// declare: its implicit assignment overrides it. No such table is made here yet, so the file
+// is left to clang-cl rather than given the base's function.
+static bool implicit_assignment_overrides(Sema* s, u32 def, u32 env, const Array<VSlot>& out, u32 start) {
+    const Parser* p = s->p;
+    for (u32 i = start; i < out.count; ++i) {
+        const VSlot slot = out.data[i];
+        if (slot.decl == 0 || slot.kind == kSlotDestructor || p->decls.data[slot.decl].name != kNameOperatorTok + static_cast<u32>(Tok::Equal)) continue;
+        if (p->scopes.data[p->decls.data[slot.decl].scope].owner == def && slot.inst == env) continue;
+        const QualType signature = decl_type(s, slot.decl, slot.inst);
+        if (signature == 0 || is_unresolved(s, signature)) continue;
+        const Type fn = canonical_type(s, signature);
+        if (fn.kind != TypeKind::Function || fn.c != 1) continue;
+        const Type reference = canonical_type(s, s->type_lists.data[fn.b]);
+        if (reference.kind != TypeKind::LValueRef && reference.kind != TypeKind::RValueRef) continue;
+        const Type referred = canonical_type(s, reference.a);
+        u32 of = 0;
+        u32 of_env = 0;
+        Why why = Why::None;
+        if (referred.kind == TypeKind::Record && class_pattern(s, referred.a, referred.d, &of, &of_env, &why) && of == def && of_env == env) return true;
+    }
+    return false;
+}
+
 static bool vtable_of(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out, u32 depth) {
     const Parser* p = s->p;
     Why why = Why::None;
@@ -2148,6 +2172,7 @@ static bool vtable_of(Sema* s, u32 class_decl, u32 inst, Array<VSlot>* out, u32 
         // another base's table is not here.
         override_slots(s, out, 0, slot, overridden);
     }
+    unknown = unknown || implicit_assignment_overrides(s, def, env, *out, 0);
     if (out->arena != &s->scratch) temp_end(temp);
     return ok && !unknown;
 }
@@ -2437,6 +2462,7 @@ static bool apply_overriders(Sema* s, u32 def, u32 env, Array<VSlot>* out, u32 s
         find_overridden(s, def, env, Entity{fn, env}, &overridden, &unknown, 0);
         override_slots(s, out, start, slot, overridden);
     }
+    unknown = unknown || implicit_assignment_overrides(s, def, env, *out, start);
     if (out->arena != &s->scratch) temp_end(temp);
     return !unknown;
 }

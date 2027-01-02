@@ -23719,6 +23719,69 @@ static bool c_prototype_conflicts(Sema* s, QualType prototype, QualType other, u
     return false;
 }
 
+// The first token of the qualified name that declaration `d` defines, "S<int>::f" of "void S<int>::f() {}".
+static u32 qualified_name_start(Sema* s, const Decl& d) {
+    u32 t = d.tok;
+    while (t >= 2 && tok_is(s, t - 1, Tok::ColonColon)) {
+        t -= 2;
+        if (tok_is(s, t, Tok::Greater)) t = template_name_before(s, t);
+        if (t == 0) return d.tok;
+    }
+    return t;
+}
+
+// "template <> void f<int>() {}" after the same: one specialization has one definition. Told by the name being spelled
+// the same, with its arguments, and the type being the same.
+static bool is_specialization_body(const Decl& d) {
+    return d.kind == DeclKind::Function && d.init != 0 && d.name != 0 && (d.flags & kDeclSpecialization) && !(d.flags & (kDeclTemplated | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack));
+}
+
+// Says so where `decl` defines what one of `earlier` does.
+static void check_specialization_redefinition(Sema* s, u32 decl, Slice<u32> earlier) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const auto end_of_name = [s](const Decl& of) {
+        u32 t = of.tok + 1;
+        for (u32 angles = 0, steps = 0; steps < 64 && (angles != 0 || tok_is(s, t, Tok::Less)); ++t, ++steps) {
+            if (tok_is(s, t, Tok::Less)) ++angles;
+            else if (tok_is(s, t, Tok::Greater)) --angles;
+            else if (tok_is(s, t, Tok::GreaterGreater)) angles = angles > 2 ? angles - 2 : 0;
+        }
+        return t;
+    };
+    const u32 mine = qualified_name_start(s, d);
+    const u32 mine_end = end_of_name(d);
+    for (u32 before : earlier) {
+        const Decl& o = p->decls.data[before];
+        if (o.scope != d.scope || o.name != d.name) continue;
+        const u32 theirs = qualified_name_start(s, o);
+        if (end_of_name(o) - theirs != mine_end - mine) continue;
+        bool same = true;
+        for (u32 i = 0; same && mine + i < mine_end; ++i) same = str_eq(pp_spelling(p->pp, &s->scratch, tok_at(s, mine + i)), pp_spelling(p->pp, &s->scratch, tok_at(s, theirs + i)));
+        if (!same) continue;
+        const QualType type = decl_type(s, decl, 0);
+        const QualType other = decl_type(s, before, 0);
+        if (type == 0 || other == 0 || is_unresolved(s, type) || is_unresolved(s, other) || canonical(s, type) != canonical(s, other)) continue;
+        sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined, o.tok, Str{});
+        return;
+    }
+}
+
+// The explicit specializations of functions that have a body, each against those before it. (They are in no chain of
+// their names.)
+static void check_specialization_redefinitions(Sema* s, Slice<u32> checked) {
+    if (s->p->lang_c) return;
+    Temp temp = temp_begin(&s->scratch);
+    Array<u32> seen = {};
+    seen.init(&s->scratch);
+    for (u32 decl : checked) {
+        if (!is_specialization_body(s->p->decls.data[decl])) continue;
+        check_specialization_redefinition(s, decl, Slice<u32>{seen.data, seen.count});
+        seen.push(decl);
+    }
+    temp_end(temp);
+}
+
 static void check_redefinition(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -54328,6 +54391,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_specifier_use(s, decl);
     for (u32 decl : checked.decls) check_declaration_forms(s, decl);
     for (u32 decl : checked.decls) check_redefinition(s, decl);
+    check_specialization_redefinitions(s, checked.decls);
     if (p->lang_c) {
         Temp temp = temp_begin(&s->scratch);
         HashMap<u32, u32> linked = {};

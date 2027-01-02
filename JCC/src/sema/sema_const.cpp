@@ -9998,7 +9998,9 @@ static bool construct_inner(Eval* e, QualType type, const Value* args, const Exp
         if (defined != 0 && p->decls.data[defined].init != 0) ctor = defined;
     }
     const Decl fd = p->decls.data[ctor];
-    if (fd.init == 0 || !is_constexpr_function(s, ctor)) return fail(e, Why::Call);
+    // (A constructor that is not constexpr is certainly no constant's, defined here or not.)
+    if (!is_constexpr_function(s, ctor)) return not_constant(e);
+    if (fd.init == 0) return fail(e, Why::Call);
     {
         // A base's constructor the class inherits ("using _Base128::_Base128;"): the base made by
         // it, the class's own members by their default initializers.
@@ -13826,8 +13828,9 @@ static bool types_compatible(Sema* s, QualType a, QualType b, u32 depth) {
 }
 
 // The one member of a class that has no bases and one field, a number or an enum
-// (std::strong_ordering's "signed char _Value"): its type. 0 for any other.
-static QualType lone_number_field(Sema* s, QualType record) {
+// (std::strong_ordering's "signed char _Value"), or with `array` also an array (std::array's):
+// its type. 0 for any other.
+static QualType lone_number_field(Sema* s, QualType record, bool array = false) {
     const Type c = canonical_type(s, record);
     Why why = Why::None;
     const RecordLayout* layout = c.kind == TypeKind::Record ? layout_of(s, c.a, c.d, &why) : nullptr;
@@ -13836,7 +13839,7 @@ static QualType lone_number_field(Sema* s, QualType record) {
     QualType type = s->p->decls.data[field].kind == DeclKind::Field ? decl_type(s, field, layout->inst) : 0;
     if (type == 0 || is_unresolved(s, type)) return 0;
     const TypeKind kind = canonical_type(s, type).kind;
-    return kind == TypeKind::Builtin || kind == TypeKind::Enum ? type : 0;
+    return kind == TypeKind::Builtin || kind == TypeKind::Enum || (array && kind == TypeKind::Array) ? type : 0;
 }
 
 // Whether no constant expression may read an object of type `type` as bytes, or make one of them: a union, a pointer,
@@ -13892,11 +13895,12 @@ static bool eval_bit_cast(Eval* e, const Node& n, Value* out, u32 depth) {
     // The number x is, or holds as its one member, and that number's type.
     QualType number_type = from_type;
     if (canonical_type(s, from_type).kind == TypeKind::Record) {
-        number_type = lone_number_field(s, from_type);
+        number_type = lone_number_field(s, from_type, true);
         u64 have = 0;
         const Value* cells = number_type != 0 && is_record_value(s, from) ? block_slots(e, from.object, &have) : nullptr;
         if (cells == nullptr || from.bits >= have) return fail(e, Why::Constant);
-        from = cells[from.bits];
+        // (An array member's elements are in the object's own block.)
+        if (canonical_type(s, number_type).kind != TypeKind::Array) from = cells[from.bits];
     }
     const Type nc = number_type != 0 ? canonical_type(s, number_type) : Type{};
     u64 bytes = from.bits;

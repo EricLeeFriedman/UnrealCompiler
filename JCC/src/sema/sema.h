@@ -1016,6 +1016,7 @@ enum class DiagCode : u16 {
     ConstraintNotBool,
     ExpansionWithoutPack,
     FoldOfTwoPacks,
+    AlignmentNotPowerOfTwo,
     LocalRedefined,
     VariableConflicting,
     FunctionConflicting,

@@ -489,6 +489,7 @@ bool class_bases(Sema* s, u32 def, u32 inst, const BaseSpec** out, u32* count, W
 // The type conversion function `fn` converts to, read in `inst`: what is written after
 // "operator". 0 if `fn` is not written that way.
 QualType conversion_target(Sema* s, u32 fn, u32 inst);
+bool never_a_constant(Sema* s, u32 node, Env env);
 // The conversion function "operator T" written at `op_tok` names, of class `cls` or of a base:
 // the one to the type written. *none is set where the class and its bases certainly have none to it.
 bool conversion_written(Sema* s, Env env, u32 op_tok, Entity cls, u32* decl, u32* inst, bool* none = nullptr);

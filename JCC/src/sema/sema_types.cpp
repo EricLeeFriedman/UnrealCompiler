@@ -1719,6 +1719,8 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
             return "a constraint has to be of type bool";
         case DiagCode::ExpansionWithoutPack:
             return "nothing that this \"...\" expands names a parameter pack";
+        case DiagCode::AlignmentNotPowerOfTwo:
+            return "the requested alignment is not a power of two";
         case DiagCode::FoldOfTwoPacks:
             return "a fold expression has a parameter pack in both its operands";
         case DiagCode::VariableConflicting: return "a variable is declared again with a different type";

@@ -1015,7 +1015,10 @@ static bool parse_alignas(Parser* p) {
         }
     }
     // Once committed, the tokens are taken whatever happens: the look ahead said they parse.
-    if (ok && expect(p, Tok::RParen, "expected ')' after alignas") && node != 0) p->bounds.put(keyword, node);
+    if (ok && expect(p, Tok::RParen, "expected ')' after alignas") && node != 0) {
+        p->bounds.put(keyword, node);
+        if (p->tentative == 0 && !p->lang_c) p->odd_forms.push(keyword);
+    }
     return true;
 }
 

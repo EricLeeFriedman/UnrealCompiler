@@ -43703,6 +43703,18 @@ static void put_result_move(Arena* out, const ResultMove& move) {
     put(out, str_lit("}\n\n"));
 }
 
+// The function `fn` that a thunk calls is generated too, if this module defines it.
+static void want_definition(Module* m, u32 fn, u32 inst) {
+    Sema* s = m->s;
+    const u32 definition = definition_of(s, fn, inst);
+    bool comdat = false;
+    if (has_body(s, definition) && on_demand(s, definition, inst, &comdat)) {
+        bool added = false;
+        m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
+        if (added) m->wanted.push(Entity{definition, inst});
+    }
+}
+
 // A virtual function's adjustor thunk, for a table whose place `to_this` moves to where the function
 // takes "this" (an override of functions of two bases, "_getUObject" of each interface): it
 // moves "this" back and calls the function. Named as the function is, with its access letter
@@ -43736,10 +43748,14 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, const ThisMove& to_t
     // (A conversion function returns what it converts to, which its type does not say.)
     if (p->decls.data[fn].name == kNameConversion) ft.a = conversion_target(s, fn, inst);
     // (A thunk of a __vectorcall function would have to pass its arguments on in that convention: not generated.)
-    if (ft.kind != TypeKind::Function || (ft.flags & kTypeVariadic) || declared_convention(s, fn, inst) != 0 || (ft.flags & kTypeVectorcall)) return Str{};
+    if (ft.kind != TypeKind::Function || declared_convention(s, fn, inst) != 0 || (ft.flags & kTypeVectorcall)) return Str{};
     if (ft.a == 0 || is_unresolved(s, ft.a)) return Str{};
     Passing result = result_passing(m, s, ft.a, true);
     if (result.how == kPassBad) return Str{};
+    // (The arguments of a "..." are passed on as they are, by a tail call, so a result cannot be moved after it. Nor where the
+    // result's address comes before "this".)
+    const bool forwards = (ft.flags & kTypeVariadic) != 0;
+    if (forwards && (sig != 0 || (result.how == kPassAddress && result_before_this(s, ft.a)))) return Str{};
     // A covariant result: how it is moved, from the class `fn` returns to `sig`'s.
     ResultMove move = {};
     if (sig != 0 && !result_move(s, fn, inst, sig, sig_inst, &move)) return Str{};
@@ -43795,6 +43811,13 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, const ThisMove& to_t
     Str returned = Str{reinterpret_cast<const char*>(m->scratch->base) + result_at, arena_pos(m->scratch) - result_at};
     m->thunks.push(key);
     note_used(m, target, fn, inst, true);
+    if (forwards) {
+        putf(m->out, "define linkonce_odr dso_local void @\"%.*s\"(ptr %%this, ...) \"thunk\" comdat {\nL0:\n", S(name));
+        put_thunk_this(m->out, to_this);
+        putf(m->out, "  musttail call void (ptr, ...) @\"%.*s\"(ptr %%t0, ...)\n  ret void\n}\n\n$\"%.*s\" = comdat any\n\n", S(target), S(name));
+        want_definition(m, fn, inst);
+        return name;
+    }
     // (A result made in the caller's memory is "sret" on both sides, so that the thunk, like the
     // function, gives the memory's address back in rax, as callers MSVC compiled read it.)
     bool sret = result.how == kPassAddress;
@@ -43835,14 +43858,7 @@ static Str emit_adjustor_thunk(Module* m, u32 fn, u32 inst, const ThisMove& to_t
         put(m->out, str_lit("  ret void\n}\n\n"));
     }
     putf(m->out, "$\"%.*s\" = comdat any\n\n", S(name));
-    // The function itself, if this module defines it.
-    u32 definition = definition_of(s, fn, inst);
-    bool comdat = false;
-    if (has_body(s, definition) && on_demand(s, definition, inst, &comdat)) {
-        bool added = false;
-        m->is_wanted.find_or_add((u64{inst} << 32) | definition, 1, &added);
-        if (added) m->wanted.push(Entity{definition, inst});
-    }
+    want_definition(m, fn, inst);
     return name;
 }
 

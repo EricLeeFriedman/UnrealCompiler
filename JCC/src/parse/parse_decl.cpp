@@ -2295,6 +2295,8 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             bool ok = at(p, Tok::RSquare) || (((flags & kDeclaratorNew) && d->first_bound == 0) ? parse_expression(p) : parse_assignment_expression(p));
             nest_end(p, saved);
             if (!ok || !expect(p, Tok::RSquare, "expected ']' after the array bound")) return false;
+            // ("int a[nullptr];": no bound is a null pointer.)
+            if (p->tentative == 0 && !p->lang_c && p->pos == open_tok + 3 && kw_of(p->toks.data[open_tok + 1]) == Kw::nullptr_) fail(p, "an array bound is a whole number");  // (and read on)
             // (Of "new int[][2]" the first bound is left out: the 2 is no bound of the new.)
             if (d->first_bound == 0 && !((flags & kDeclaratorNew) && d->bound_seen)) d->first_bound = p->node;
             d->bound_seen = true;

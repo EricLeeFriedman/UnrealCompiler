@@ -1313,6 +1313,7 @@ int expand_feature_query(Pp* pp, const PpToken& name, u32 builtin, PpToken* out)
     if (builtin == kPpName_has_embed) {
         value = has_embed(pp, name.loc);
     } else if (builtin == kPpName_has_include || builtin == kPpName_has_include_next) {
+        if (pp->in_condition == 0) pp_error(pp, name.loc, "'__has_include' must be used within a preprocessor directive");
         Str header = {};
         bool angled = false;
         if (pp_read_header_name(pp, &header, &angled)) {
@@ -1340,6 +1341,7 @@ int expand_feature_query(Pp* pp, const PpToken& name, u32 builtin, PpToken* out)
         }
         Str asked = {text, length};
         if (builtin == kPpName_has_warning && (length == 0 || text[0] != '"')) pp_error(pp, name.loc, "'__has_warning' takes a string, \"-Wname\"");
+        if (builtin != kPpName_has_warning && length != 0 && text[0] == '"') pp_error(pp, name.loc, "a feature-test built-in takes a name, not a string");
         // (Exceptions and RTTI are as this compile has them, which its macros say: clang's answer to these two
         // is its flags'.)
         const bool of_flags = (builtin == kPpName_has_feature || builtin == kPpName_has_extension) &&
@@ -1477,7 +1479,10 @@ int expand_macro(Pp* pp, const PpToken& name, u32 macro_id, PpToken* out) {
     MacroArgs args = {};
     PpToken rparen = {};
     int result = kExpanded;
-    if (collect_args(pp, name, d, &args, &rparen)) {
+    ++pp->collecting_args;
+    const bool collected = collect_args(pp, name, d, &args, &rparen);
+    --pp->collecting_args;
+    if (collected) {
         // Expand the arguments that need it first, in the order the body uses them, so that
         // nothing below lexes while the expansion is being written.
         for (u32 i = 0; i < body_count; ++i) {
@@ -1931,6 +1936,7 @@ bool run_directive(Pp* pp, PpContext* c, PpToken* out) {
             return false;
         }
         case Dir::Pragma: {
+            if (pp->collecting_args != 0) pp_error(pp, loc, "a \"#pragma\" may not stand among a macro's arguments");
             int how = run_own_pragma(pp, c->file->tokens + d.body_tok, d.end_tok - d.body_tok, c->tu_file, c->loc_base);
             if (how == kPragmaDone) return false;
             // Its tokens go to the output: read the line as ordinary text, bracketed.

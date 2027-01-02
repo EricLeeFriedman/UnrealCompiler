@@ -751,7 +751,11 @@ bool parse_statement(Parser* p) {
             p->node = node_new(p, NodeKind::Asm, first);
             bump(p);
             if (at_gnu_asm(p)) {
-                while (!at(p, Tok::LParen)) bump(p);
+                bool jumps = false;
+                while (!at(p, Tok::LParen)) {
+                    jumps = jumps || at_kw(p, Kw::goto_);
+                    bump(p);
+                }
                 // The GNU form: "text" : outputs : inputs : clobbers : labels. An output or an
                 // input is [name] "constraint" (expression).
                 u32 made = p->node;
@@ -763,6 +767,7 @@ bool parse_statement(Parser* p) {
                 while (ok && (at(p, Tok::Colon) || at(p, Tok::ColonColon))) {
                     section += at(p, Tok::ColonColon) ? 2 : 1;
                     bump(p);
+                    if (section > (jumps ? 4u : 3u) && p->tentative == 0) fail(p, "expected ')' after the asm statement's lists");  // (and read on)
                     if (section > 2) {
                         while (!at(p, Tok::RParen) && !at(p, Tok::Colon) && !at(p, Tok::ColonColon) && !at(p, Tok::Eof)) bump(p);
                         continue;

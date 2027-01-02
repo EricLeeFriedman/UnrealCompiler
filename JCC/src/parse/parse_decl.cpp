@@ -2800,6 +2800,7 @@ static void check_asm_label(Parser* p) {
     if (!at(p, Tok::LParen) || p->tentative != 0 || peek(p).kind < Tok::StringLiteral || peek(p).kind > Tok::Utf32StringLiteral) return;
     const Str written = pp_spelling(p->pp, &p->arena, peek(p));
     if (written.len != 0 && written.data[0] != '"') fail(p, "the name after asm is not a wide string");
+    else if (written.len != 0 && written.data[written.len - 1] != '"') fail(p, "the name after asm takes no user-defined suffix");
     else if (written.len == 2 && !(p->pos + 2 < p->toks.count && p->toks.data[p->pos + 2].kind == Tok::StringLiteral)) fail(p, "the name after asm is not empty");  // (glibc: asm("" "name").)
 }
 
@@ -4272,6 +4273,14 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                 tag->reserved |= ctx == DeclCtx::Class ? kClassAnonymousMember : one_object ? kClassAnonymousGlobal : kClassAnonymousLocal;
                 // (Its members are the class's own, found by name before any outside it.)
                 if (tag->own_scope != 0) scope_link(p, p->scope, tag->own_scope);
+                // ("struct { int b; };" outside a class is nothing: only a union may be anonymous there.)
+                for (u32 tok = ds.first_tok; !p->lang_c && ctx != DeclCtx::Class && tok < p->pos; ++tok) {
+                    const Kw word = kw_of(p->toks.data[tok]);
+                    if (word == Kw::typedef_ || word == Kw::union_) break;
+                    if (word != Kw::struct_ && word != Kw::class_) continue;
+                    fail(p, "anonymous structs and classes must be class members");  // (and read on)
+                    break;
+                }
             }
         }
         if (p->lang_c && ctx == DeclCtx::Class && !ds.defines_tag && ds.type_decl != 0 && p->tentative == 0 && !unnamed_member(p, ds.type_decl)) return false;

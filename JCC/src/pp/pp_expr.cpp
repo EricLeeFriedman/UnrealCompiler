@@ -418,9 +418,11 @@ Value parse_binary(Expr* e, int min_precedence, bool evaluate) {
 bool pp_eval_condition(Pp* pp) {
     Expr e = {};
     e.pp = pp;
+    ++pp->in_condition;
     advance(&e);
     Value value = parse_binary(&e, 1, true);
     if (!e.failed && e.tok.kind != Tok::Eod) fail(&e, "token is not a valid binary operator in a preprocessor expression");
+    --pp->in_condition;
     return !e.failed && value.bits != 0;
 }
 

@@ -408,6 +408,8 @@ struct Pp {
                            //   predefines, as far as the search for quoted includes goes); 0: none
     u32 next_loc_base;
     u32 counter;           // __COUNTER__
+    u32 in_condition;        // reading an #if's expression, where __has_include may stand
+    u32 collecting_args;     // reading a macro call's arguments, where no "#pragma" may stand
     u32 date_time_expanded;  // how many times __DATE__ or __TIME__ was expanded (a precompiled
                              //   prefix that expanded them is only for the same date and time)
     u32 expansion_end;     // location __LINE__ reports inside a macro body: where the outermost call ends

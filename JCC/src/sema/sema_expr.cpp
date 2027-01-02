@@ -28051,6 +28051,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             if (k == Kw::builtin_choose_expr) {
                 // "__builtin_choose_expr(c, a, b)": a or b, as it is (an lvalue stays one).
                 u32 chosen = chosen_operand(s, node, t->env);
+                if (chosen == 0 && s->p->lang_c && !t->judging && n.first != 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
                 return chosen != 0 ? type_expr(t, chosen, depth + 1) : unknown();
             }
             if (k == Kw::generic_) return generic_expr(t, node, depth);
@@ -50516,6 +50517,8 @@ static bool c_variable_bound(Sema* s, u32 decl) {
 }
 
 // "_Atomic(T)" of a C file where T is an array, a function, or has qualifiers already, and "_Atomic F f;" of a type of functions.
+static bool names_a_type(const Sema* s, u32 decl);
+
 static void check_c_atomic_written(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -50538,7 +50541,8 @@ static void check_c_atomic_written(Sema* s, u32 decl) {
             if (t.kind == TypeKind::Array || t.kind == TypeKind::Function || qt_quals(canonical(s, type)) != 0) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CAtomicType);
         } else if (d.kind != DeclKind::Function || tok_is(s, d.tok + 1, Tok::Semi)) {  // (a name of a function type alone)
             type = decl_type(s, decl, 0);
-            if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CAtomicType);
+            // ("_Atomic A x;", A a typedef of an array.)
+            if (type != 0 && !is_unresolved(s, type) && (canonical_type(s, type).kind == TypeKind::Function || (canonical_type(s, type).kind == TypeKind::Array && names_a_type(s, decl) && !tok_is(s, d.tok + 1, Tok::LSquare)))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CAtomicType);
         }
         return;
     }

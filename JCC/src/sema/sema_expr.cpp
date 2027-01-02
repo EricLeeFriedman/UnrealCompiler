@@ -33456,8 +33456,17 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             Expr given[8] = {};
             u32 count = 1;
             for (u32 a = paren != 0 ? p->nodes.data[paren].first : 0; a != 0; a = p->nodes.data[a].next) {
-                if (count == 9 || p->nodes.data[a].kind == NodeKind::Pack || p->nodes.data[a].kind == NodeKind::InitList) return -1;
-                Expr e = type_expr(t, a, 0);
+                const bool listed = p->nodes.data[a].kind == NodeKind::InitList;
+                if (count == 9 || p->nodes.data[a].kind == NodeKind::Pack) return -1;
+                Expr e = {};
+                if (!listed) e = type_expr(t, a, 0);
+                if (e.type == 0 && class_not_aggregate(s, types[0]) && (listed || names_several(t, a))) {
+                    // ("new T({a})" and "new T(f)" of several functions f: by the constructor chosen with them.)
+                    ++s->ending_ignored;
+                    const int r = list_arguments_throw(t, types[0], paren, p->nodes.data[paren].first);
+                    --s->ending_ignored;
+                    return r == 1 || (r < 0 && result == 0) ? r : result;
+                }
                 if (e.type == 0 || is_unresolved(s, e.type)) return -1;
                 Type ec = canonical_type(s, e.type);
                 QualType bare = ec.kind == TypeKind::LValueRef || ec.kind == TypeKind::RValueRef ? ec.a : e.type;

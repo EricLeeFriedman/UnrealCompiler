@@ -2061,22 +2061,10 @@ bool parse_postfix(Parser* p) {
     return parse_postfix_after(p, p->node);
 }
 
-// "[y = 0]<typename y>(y) {}": a template parameter of the lambda may not take the name of a capture. `scope`: the parameters'.
-static void report_capture_shadowed(Parser* p, u32 scope) {
-    u32 open = p->pos;
-    for (u32 depth = 0; open != 0 && !(depth == 0 && p->toks.data[open].kind == Tok::LSquare); --open) {
-        const Tok kind = p->toks.data[open - 1].kind;
-        if (kind == Tok::RSquare) ++depth;
-        if (kind == Tok::LSquare && depth != 0) {
-            --depth;
-            if (depth == 0) {
-                --open;
-                break;
-            }
-        }
-    }
+// "[y = 0]<typename y>(y) {}": a template parameter of the lambda may not take the name of a capture. `open`: the lambda's "["; `scope`: the parameters'.
+static void report_capture_shadowed(Parser* p, u32 open, u32 scope) {
     u32 depth = 0;
-    for (u32 tok = open + 1; open != 0 && tok < p->pos; ++tok) {
+    for (u32 tok = open + 1; tok < p->pos; ++tok) {
         const Tok kind = p->toks.data[tok].kind;
         if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) ++depth;
         if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) {
@@ -2534,7 +2522,7 @@ bool parse_lambda(Parser* p) {
         ok = parse_template_parameter_list(p, &head);
         if (ok && head.empty) fail(p, "a lambda's template parameter list cannot be empty");
         // ("[x]<class x>(x) {}": a capture and a template parameter of one name.)
-        if (ok && p->tentative == 0) report_capture_shadowed(p, head.scope);
+        if (ok && p->tentative == 0) report_capture_shadowed(p, p->nodes.data[made].tok, head.scope);
         if (ok) {
             p->scope = head.scope;
             give(p, &head.params);

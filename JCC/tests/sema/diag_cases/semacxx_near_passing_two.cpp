@@ -99,3 +99,10 @@ int bits() {
     return masked(1);
 }
 }
+// The brackets in a lambda's template parameters are not its captures.
+void brackets(int kept) {
+    auto a = []<int n, class T = int[n]>(T& t) { return n; };
+    auto b = [kept]<int n, int (&r)[n]>() { return kept; };
+    auto c = [kept]<int n, int (&r)[n], class kept>() { return 1; };  // error
+    (void)a, (void)b, (void)c;
+}

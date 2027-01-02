@@ -1,0 +1,18 @@
+template<class A, class B> int Size() { return (int)(sizeof(A) * 10 + sizeof(B)); }
+template<int N> int Of() { return N; }
+struct L {
+    template<int N> using Elem = char[N + 1];
+    template<int N> static constexpr int kValue = N * 3;
+    template<int N> static int Twice() { return N * 2; }
+    static constexpr int kSmall = 5;
+    static L Partial();
+};
+int run() {
+    L l;
+    int s = Size<int, decltype(L::Partial())::Elem<1>>() + Size<decltype(l)::Elem<2>, int>();
+    s = s * 100 + (int)sizeof(decltype(l)::Elem<3>);
+    s = s * 100 + decltype(l)::kValue<2> + decltype(l)::Twice<4>();
+    s = s * 100 + Of<decltype(l)::kValue<1>>();
+    s = s * 10 + (decltype(l)::kSmall < 7) + (decltype(l)::kSmall > 2);
+    return s;
+}

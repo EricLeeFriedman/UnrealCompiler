@@ -48927,6 +48927,26 @@ static u8* delayed_bodies(Sema* s) {
     return in;
 }
 
+// "x::m" where every "x" the file declares is a variable, a parameter, a member or a function: none of them has a scope,
+// in a template that nothing uses either.
+static void check_qualifiers_are_scopes(Sema* s, u32 end) {
+    const Parser* p = s->p;
+    const u32 idents = p->pp->session->idents.entries.count;
+    // (By identifier: 1 something with no scope declares it, 2 something else does.)
+    u8* declared = static_cast<u8*>(arena_push_zero(&s->arena, idents, 1));
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        const Decl& d = p->decls.data[decl];
+        if (d.name >= idents) continue;
+        const bool value = d.kind == DeclKind::Var || d.kind == DeclKind::Param || d.kind == DeclKind::Field || d.kind == DeclKind::Function;
+        declared[d.name] |= value ? 1 : 2;
+    }
+    for (u32 t = checks_begin_tokens(s); t + 1 < end; ++t) {
+        const PpToken& x = tok_at(s, t);
+        if (x.kind != Tok::Identifier || p->toks.data[t].reserved != 0 || x.ident >= idents || declared[x.ident] != 1 || !tok_is(s, t + 1, Tok::ColonColon)) continue;
+        if (!error_reported_at(s, t)) sema_report(s, t, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
+    }
+}
+
 static void check_names_declared(Sema* s) {
     Parser* p = s->p;
     const u8* delayed = delayed_bodies(s);
@@ -49068,6 +49088,7 @@ static void check_names_declared(Sema* s) {
         if (ident >= idents || !declared[ident]) at.tok = end;  // (judged above)
     }
     check_names_in_reach(s, end);
+    if (!p->lang_c) check_qualifiers_are_scopes(s, end);
 }
 
 // Where the definition whose declarator names `tok` ends: its body's "}", or the ";" of one with none. `*body` is its "{".

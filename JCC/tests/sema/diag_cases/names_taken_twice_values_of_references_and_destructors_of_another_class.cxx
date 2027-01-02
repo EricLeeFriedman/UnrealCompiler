@@ -68,3 +68,17 @@ struct Autonew { auto operator new(decltype(sizeof(0))); };  // error
 template <static class T> struct Stored {};  // error
 const char few[2] = "abc";  // error
 const int *none = new const int;  // error
+struct Declared;
+struct RetFirst { virtual Base *f(); };
+struct RetNever : RetFirst { Declared *f() override; };  // error
+typedef int Base::*ToBase; typedef int Derived::*ToDerived;
+void members(ToBase b) {
+    (void)const_cast<ToBase>(b);
+    (void)const_cast<ToDerived>(b);  // error
+}
+struct Held4 {
+    char four[4];
+    char five[5];
+    Held4() : four("bugs"),  // error
+              five("bugs") {}
+};

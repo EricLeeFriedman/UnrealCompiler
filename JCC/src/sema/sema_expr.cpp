@@ -32528,6 +32528,8 @@ static bool head_typer(Sema* s, u32 tok, u32 fn, Env env, Typer* out) {
 
 static u64 pack_variant(Sema* s, u64 variant);
 
+static bool open_alone(Typer* t, u32 node, u32 depth);
+
 static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand, bool* invalid) {
     const Parser* p = s->p;
     Typer t = {};
@@ -32537,6 +32539,8 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
     ++s->unevaluated;
     QualType out = 0;
     int holds = alone_valid(&t, operand, 0);
+    // (Nor one that leaves something of a template to be said, "-> decltype(T::template f<int>, 1)".)
+    if (holds != 0 && open_alone(&t, operand, 0)) holds = 0;
     if (holds == 0) *invalid = true;
     if (holds == 1) {
         const Node n = p->nodes.data[operand];

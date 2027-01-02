@@ -431,6 +431,9 @@ static bool same_parameters(Sema* s, u32 a, u32 b) {
 }
 static void report_member_there_twice(Typer* t, const Node& n);
 
+// (A function hides a class or an enumeration of its name and scope.)
+static bool is_class_or_enum(DeclKind kind) { return kind == DeclKind::Class || kind == DeclKind::Enum; }
+
 // Whether the scope of function `fn` declares another function of its name that takes something else, or a template.
 static bool several_functions(Sema* s, u32 fn, u32 before) {
     const Parser* p = s->p;
@@ -440,7 +443,8 @@ static bool several_functions(Sema* s, u32 fn, u32 before) {
     for (u32 x = latest != nullptr ? *latest : 0; x != 0; x = p->decls.data[x].prev_named) {
         const Decl& other = p->decls.data[x];
         // (A friend is found by its class's arguments only. `before`, the token of the name, where it must be sure: what "using" brings into a class may be hidden by the class's own.)
-        if (x == fn || (before != 0 && other.tok >= before) || (other.flags & kDeclFriend) || (own_alone && other.kind == DeclKind::UsingDecl)) continue;
+        // (Nor is a class or an enumeration of that name, "struct stat; int stat(...);", a function.)
+        if (x == fn || (before != 0 && other.tok >= before) || (other.flags & kDeclFriend) || (own_alone && other.kind == DeclKind::UsingDecl) || is_class_or_enum(other.kind)) continue;
         if (other.kind != DeclKind::Function || !same_parameters(s, x, fn)) return true;
     }
     return false;
@@ -8349,10 +8353,13 @@ static bool only_function_of_namespace(Sema* s, u32 decl) {
     const Parser* p = s->p;
     if (p->scopes.data[p->decls.data[decl].scope].kind != ScopeKind::Namespace || decl_is_dependent(s, decl)) return false;
     for (u32 d = p->decls.data[decl].prev_named, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+        if (is_class_or_enum(p->decls.data[d].kind)) continue;
         if (p->decls.data[d].kind != DeclKind::Function || canonical(s, decl_type(s, d, 0)) != canonical(s, decl_type(s, decl, 0))) return false;
     }
     const u32* latest = p->names.find((u64{p->decls.data[decl].scope} << 32) | p->decls.data[decl].name);
-    return latest == nullptr || *latest == decl;
+    u32 newest = latest != nullptr ? *latest : decl;
+    while (newest != 0 && newest != decl && is_class_or_enum(p->decls.data[newest].kind)) newest = p->decls.data[newest].prev_named;
+    return newest == decl;
 }
 
 static bool builtin_argument(Sema* s, u32 tok);
@@ -13235,7 +13242,7 @@ static bool function_overloads(Sema* s, u32 decl, u32* fns, u32* count, bool ski
     for (u32 h = 0; h < head_count; ++h) {
         for (u32 x = heads[h]; x != 0; x = p->decls.data[x].prev_named) {
             const Decl& d = p->decls.data[x];
-            if (d.scope != p->decls.data[heads[h]].scope || d.kind == DeclKind::UsingDecl) continue;
+            if (d.scope != p->decls.data[heads[h]].scope || d.kind == DeclKind::UsingDecl || is_class_or_enum(d.kind)) continue;
             if (skip_templates && ++steps <= 64 && (d.kind == DeclKind::FunctionTemplate || (d.kind == DeclKind::Function && (d.flags & kDeclTemplated)))) {
                 skipped = true;
                 continue;
@@ -13294,6 +13301,7 @@ static bool member_overloads(Sema* s, u32 decl, u32 inst, u32* fns, u32* insts, 
             *beside = true;
             continue;
         }
+        if (is_class_or_enum(d.kind)) continue;
         if (++steps > 64 || d.kind != DeclKind::Function || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend))) return false;
         QualType type = decl_type(s, x, of_inst);
         if (type == 0 || is_unresolved(s, type)) return false;
@@ -15244,7 +15252,7 @@ static bool only_one_of_its_name(Sema* s, u32 decl) {
     const QualType type = decl_type(s, decl, 0);
     for (u32 other = s->p->decls.data[decl].prev_named; other != 0; other = s->p->decls.data[other].prev_named) {
         const Decl& o = s->p->decls.data[other];
-        if (o.scope == s->p->decls.data[decl].scope && (o.kind != DeclKind::Function || canonical(s, decl_type(s, other, 0)) != canonical(s, type))) return false;
+        if (o.scope == s->p->decls.data[decl].scope && !is_class_or_enum(o.kind) && (o.kind != DeclKind::Function || canonical(s, decl_type(s, other, 0)) != canonical(s, type))) return false;
     }
     return type != 0 && !is_unresolved(s, type);
 }

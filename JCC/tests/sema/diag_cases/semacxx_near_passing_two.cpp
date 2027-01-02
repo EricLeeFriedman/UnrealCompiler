@@ -87,3 +87,15 @@ template <class T> void f() {
   int g(int b);  // error
 }
 }
+
+// A reference or a pointer to an array of no bound is returned; a capture's value may name what a template parameter hides.
+namespace near_two_valid {
+extern int numbers[];
+auto by_reference = []() -> int (&)[] { return numbers; };
+auto by_pointer = []() -> int (*)[] { return &numbers; };
+int bits() {
+    int mask = 3, held = 1;
+    auto masked = [both = mask & held]<class held>(held) { return both; };
+    return masked(1);
+}
+}

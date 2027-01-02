@@ -2085,6 +2085,7 @@ static void report_capture_shadowed(Parser* p, u32 scope) {
         }
         const Tok before = p->toks.data[tok - 1].kind;
         if (depth != 0 || kind != Tok::Identifier || (before != Tok::LSquare && before != Tok::Comma && before != Tok::Amp)) continue;
+        if (before == Tok::Amp && tok - 2 != open && p->toks.data[tok - 2].kind != Tok::Comma) continue;  // ("[y = a & x]")
         const u32* named = p->names.find((u64{scope} << 32) | p->toks.data[tok].ident);
         if (named != nullptr && *named != 0) {
             const u32 at = p->pos;
@@ -2618,9 +2619,9 @@ bool parse_lambda(Parser* p) {
             const u32 type_first = p->pos;
             ok = parse_return_type_after_arrow(p);
             p->scope = saved_scope;
-            // ("-> int[]", also of a generic lambda that is never called.)
+            // ("-> int[]", also of a generic lambda that is never called. Not "-> int (&)[]".)
             if (ok && p->tentative == 0 && p->pos > type_first + 2 && p->toks.data[p->pos - 1].kind == Tok::RSquare && p->toks.data[p->pos - 2].kind == Tok::LSquare &&
-                p->toks.data[type_first].kind == Tok::Identifier && kw_of(p->toks.data[type_first]) != Kw::decltype_ && p->toks.data[p->pos - 3].kind != Tok::RSquare)
+                p->toks.data[type_first].kind == Tok::Identifier && kw_of(p->toks.data[type_first]) != Kw::decltype_ && p->toks.data[p->pos - 3].kind != Tok::RSquare && p->toks.data[p->pos - 3].kind != Tok::RParen)
                 fail(p, "a function cannot return an array");  // (and read on)
             // ("[]() -> decltype(this) {}" in no function and no class: there is no "this" to name.)
             const bool file_level = outer_scope == 0 || p->scopes.data[outer_scope].kind == ScopeKind::Namespace;

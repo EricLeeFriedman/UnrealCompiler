@@ -425,7 +425,7 @@ struct Module {
     u32 making_variable;           // the variable emit_variable is making, or 0
     u32 instantiating;             // the explicit instantiation whose variables are being made, or 0
     u32 only_if_computed;  // a static member being made though unused: not where its value is a constant
-    // The names of the class templates' static members whose initializers are calls, and of the functions of templates
+    // The names of the class templates' static members and variable templates whose initializers are calls, and of the functions of templates
     // whose bodies name one of these: an inline function nothing calls that names one still instantiates it.
     HashMap<u32, u32> reaching_names;
     Array<IrNamedMember> roots;  // those inline functions
@@ -9190,7 +9190,7 @@ bool made_at_start(Module* m, u32 pattern, u32 var_inst, QualType type) {
         return false;
     }
     u64 len = arena_pos(m->out) - at;
-    if (m->named != nullptr && var_inst != 0 && s->p->scopes.data[s->p->decls.data[pattern].scope].kind == ScopeKind::Class) {
+    if (m->named != nullptr && var_inst != 0) {
         bool listed = false;
         for (u32 i = 0; i < m->named->count && !listed; ++i) listed = m->named->list[i].decl == pattern && m->named->list[i].inst == var_inst;
         if (!listed && m->named->count < kMaxNamedMembers) m->named->list[m->named->count++] = IrNamedMember{pattern, var_inst};
@@ -47081,9 +47081,11 @@ static void note_reaching_member(Module* m, ReachingNames* quick, u32 var) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[var];
     if (d.init == 0 || d.name == 0 || p->nodes.data[d.init].kind != NodeKind::Call) return;
-    const u32 owner = p->scopes.data[d.scope].owner;
-    if (owner == 0 || !in_a_template(p, owner)) return;
-    if (has_specifier(s, var, Kw::constexpr_) || (d.parent == owner && !has_specifier(s, var, Kw::inline_))) return;
+    // (Or a variable template.)
+    const bool member = p->scopes.data[d.scope].kind == ScopeKind::Class;
+    const u32 owner = member ? p->scopes.data[d.scope].owner : 0;
+    if ((d.flags & kDeclTemplated) == 0 && (owner == 0 || !in_a_template(p, owner))) return;
+    if (has_specifier(s, var, Kw::constexpr_) || (member && d.parent == owner && !has_specifier(s, var, Kw::inline_))) return;
     add_reaching_name(m, quick, d.name);
 }
 
@@ -47226,7 +47228,7 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             continue;
         }
         if (d.kind != DeclKind::Var || (where != ScopeKind::Namespace && where != ScopeKind::Class)) continue;
-        if (where == ScopeKind::Class && reaching) note_reaching_member(m, quick, decl);
+        if (reaching) note_reaching_member(m, quick, decl);
         // (A partial specialization of a member template, "template <class A> int C<int>::w<A*> = 1;", is made where it is used.)
         if (where == ScopeKind::Class && (d.flags & kDeclSpecialization) && has_template_parameters(p, decl)) continue;
         // An explicit specialization of a variable template is a variable like any other, used here

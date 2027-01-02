@@ -1,0 +1,11 @@
+// A function that nothing calls still instantiates the variable template it names, whose initializer then runs when
+// the program starts. What only an uninstantiated template names is not made.
+int n;
+template <class T> int reg() { n += sizeof(T); return 1; }
+template <class T> inline int registered = reg<T>();
+struct S { static void bind() { (void)registered<char[10]>; } };
+inline void free_one() { (void)registered<char[100]>; }
+static void stat() { (void)&registered<char[1000]>; }
+template <class T> struct Gen { static void bind() { (void)registered<char[10000]>; (void)registered<T>; } };
+
+int run() { return n; }

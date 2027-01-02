@@ -22,3 +22,8 @@ struct Plain { int a; };
 template <Runtime R> struct Takes1 {}; // error
 template <Literal L> struct Takes2 {};
 template <Plain P> struct Takes3 {};
+// (Of an enumeration only declared, what follows its type may have its name.)
+typedef long Index;
+typedef enum Compared : Index Compared;
+enum Compared : Index { less, more };
+Compared compared = more;

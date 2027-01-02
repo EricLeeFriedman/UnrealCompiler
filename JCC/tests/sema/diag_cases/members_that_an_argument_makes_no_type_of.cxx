@@ -50,3 +50,11 @@ template <class T> struct Constrained {
     template <class... U> void t(U...);
 };
 Constrained<int> c;
+// (Versions for different processors, and functions that "enable_if" tells apart, are declared alike.)
+template <class T> struct Versions {
+    __attribute__((target("sse4.2"))) int f(int) { return 0; }
+    __attribute__((target("default"))) int f(int) { return 1; }
+    int g(T n) __attribute__((enable_if(n == 1, ""))) { return 0; }
+    int g(T n) __attribute__((enable_if(n == 2, ""))) { return 1; }
+};
+int versions() { Versions<int> v; return v.g(1); }

@@ -23051,7 +23051,7 @@ static void check_declaration_forms(Sema* s, u32 decl) {
         return;
     }
     // ("enum E : Id<E>::type {}": the enumeration is not there yet to be named.)
-    if (d.kind == DeclKind::Enum && d.name != 0 && d.name < kNameSpecial && d.prev_named == 0 && tok_is(s, d.tok + 1, Tok::Colon)) {
+    if (d.kind == DeclKind::Enum && (d.flags & kDeclDefinition) && d.name != 0 && d.name < kNameSpecial && d.prev_named == 0 && tok_is(s, d.tok + 1, Tok::Colon)) {
         for (u32 t = d.tok + 2; t < p->tok_ref.count && !tok_is(s, t, Tok::LBrace) && !tok_is(s, t, Tok::Semi) && !tok_is(s, t, Tok::Eof); ++t) {
             if (tok_at(s, t).kind != Tok::Identifier || tok_at(s, t).ident != d.name || tok_is(s, t - 1, Tok::ColonColon)) continue;
             if (p->tok_ref.data[t] != decl && p->tok_ref.data[t] != 0) continue;
@@ -52783,7 +52783,7 @@ static void check_instance_overloads(Sema* s, u32 cls, u32 inst) {
                         ((taken.flags ^ other.flags) & (kTaken | kTypeUnresolvedPart)) == 0;
             for (u32 i = 0; i < taken.c && same; ++i)
                 same = canonical(s, s->type_lists.data[taken.b + i]) == canonical(s, s->type_lists.data[other.b + i]);
-            if (!same) continue;
+            if (!same || is_version_for_target(s, child) || is_version_for_target(s, x) || limited_by_enable_if(s, child) || limited_by_enable_if(s, x)) continue;
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::OverloadsMadeAlike);
             break;
         }

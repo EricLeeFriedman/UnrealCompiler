@@ -6232,7 +6232,10 @@ static u32 block_operator_usings(Sema* s, u32 from, u32 before, u32 limit, u32 n
         if (suffix.len != 0 && !has_literal_suffix(s, s->operator_usings.data[i].decl, suffix)) continue;
         if (!using_reaches(s, &s->operator_usings.data[i], before)) continue;
         if (d.kind != DeclKind::Function) {
-            out[count++] = d.target;
+            // (One that names another using-declaration, "using io::operator<<;" where "io" has "using out::operator<<;".)
+            u32 named = d.target;
+            for (u32 steps = 0; steps < 8 && p->decls.data[named].kind == DeclKind::UsingDecl && p->decls.data[named].target != 0; ++steps) named = p->decls.data[named].target;
+            out[count++] = named;
         } else if (!redeclares_namespace_function(s, s->operator_usings.data[i].decl, limit)) {
             out[count++] = s->operator_usings.data[i].decl;
         }

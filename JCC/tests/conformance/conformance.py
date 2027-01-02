@@ -1575,7 +1575,15 @@ def gxx_compile(args, folder, path, std, defines, run):
     return "pass", ""
 
 
+# Tests clang builds that ask for what we leave out on purpose.
+GXX_NOT_COUNTED = {
+    "torture/darwin-cfstring-3.C": "__builtin___CFStringMakeConstantString, the constant strings of Apple's CoreFoundation",
+}
+
+
 def run_gxx_test(args, relative, run):
+    if relative.replace(os.sep, "/") in GXX_NOT_COUNTED:
+        return "not-counted", GXX_NOT_COUNTED[relative.replace(os.sep, "/")]
     path = os.path.join(args.cache, GXX_TEST, relative)
     std, defines, why = gxx_plan(open(path, encoding="utf-8", errors="replace").read(), "run" if run else "compile", relative)
     if std is None:

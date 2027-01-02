@@ -1701,6 +1701,12 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UnqualifiedUsing);
     }
     if (d.kind == DeclKind::FunctionTemplate && !p->lang_c) return check_member_template_again(s, decl);
+    // ("template <int int>": a parameter's type is written as any is.)
+    if (d.kind == DeclKind::TemplateValueParam && !p->lang_c) {
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (x != nullptr && !specifiers_fit(s, decl, specifiers_of(s, *x))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecifiersDoNotFit);
+        return;
+    }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef) return;
     const DeclSyntax* found = syntax_or_null(s, decl);
     if (found == nullptr) return;

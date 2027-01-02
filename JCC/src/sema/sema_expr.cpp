@@ -18470,7 +18470,9 @@ static void report_not_an_lvalue(Typer* t, const Node& n, const Expr& e) {
         // ("&Red": an enumerator has no address.)
         const Node* named = &s->p->nodes.data[n.first];
         while (named->kind == NodeKind::Paren && named->first != 0) named = &s->p->nodes.data[named->first];
-        if (named->kind == NodeKind::Name && named->ref != 0 && named->ref < s->p->decls.count && s->p->decls.data[named->ref].kind == DeclKind::Enumerator) {
+        // ("&x.a" of a member "a" that is an enumerator: a member that is not one would be an lvalue or an xvalue.)
+        if ((named->kind == NodeKind::Member && e.category == kPrvalue) ||
+            (named->kind == NodeKind::Name && named->ref != 0 && named->ref < s->p->decls.count && s->p->decls.data[named->ref].kind == DeclKind::Enumerator)) {
             // (An operator function of the program's own may take one.)
             const u32 outer_tok = t->op_tok;
             t->op_tok = tok;
@@ -44594,6 +44596,11 @@ static bool begins_with_case(const Parser* p, u32 node, bool after, u32 depth) {
 static void report_overload_unused(Sema* s, u32 node) {
     const Parser* p = s->p;
     while (node != 0 && p->nodes.data[node].kind == NodeKind::Paren) node = p->nodes.data[node].first;
+    // ("x++, g": each operand of a comma statement.)
+    if (node != 0 && p->nodes.data[node].kind == NodeKind::Comma) {
+        for (u32 part = p->nodes.data[node].first; part != 0; part = p->nodes.data[part].next) report_overload_unused(s, part);
+        return;
+    }
     if (node == 0 || p->nodes.data[node].kind != NodeKind::Name || tok_is(s, p->nodes.data[node].tok + 1, Tok::Less)) return;
     const u32 ref = p->nodes.data[node].ref;
     if (ref == 0 || p->decls.data[ref].kind != DeclKind::Function) return;
@@ -44717,6 +44724,12 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
                 if (op == Tok::EqualEqual || op == Tok::ExclaimEqual || op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual) continue;
                 if (value_unused_plainly(c->s, cur, 0)) sema_report(c->s, p->nodes.data[cur].tok, DiagSeverity::Warning, DiagCode::UnusedExpressionResult);
             }
+        }
+        if (n.kind == NodeKind::For && !c->s->p->lang_c && n.first != 0) {
+            // ("for (;; f);": the increment is a statement of its own.)
+            const u32 condition = p->nodes.data[n.first].next;
+            const u32 step = condition != 0 ? p->nodes.data[condition].next : 0;
+            if (step != 0) report_overload_unused(c->s, step);
         }
         if ((n.kind == NodeKind::Compound || n.kind == NodeKind::Body) && !c->s->p->lang_c) {
             for (u32 cur = n.first; cur != 0; cur = p->nodes.data[cur].next) report_overload_unused(c->s, cur);

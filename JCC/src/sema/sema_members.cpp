@@ -1603,6 +1603,16 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
     else check_template_without_arguments(s, decl, x);
     const bool in_class = d.scope != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class;
     if (in_class) check_member_again(s, decl);
+    // ("friend void bar();" in a local class, not defining it: only a function declared in a block around it can be meant, [class.friend]/11.)
+    if (d.kind == DeclKind::Function && (d.flags & kDeclFriend) && !(d.flags & (kDeclDefinition | kDeclTemplated | kDeclSpecialization | kDeclDependent)) && !p->lang_c && d.name != 0 && d.name < kNameSpecial &&
+        d.parent != 0 && p->decls.data[d.parent].kind == DeclKind::Class && (p->decls.data[d.parent].flags & kDeclLocal) && d.tok > 0 && !tok_is(s, d.tok - 1, Tok::ColonColon)) {
+        bool declared = false;
+        for (u32 o = 1; o < decl && !declared; ++o) {
+            const Decl& other = p->decls.data[o];
+            declared = other.name == d.name && !(other.flags & kDeclFriend) && (other.kind != DeclKind::Function || (other.flags & kDeclLocal) == 0 ? false : functions_clash(s, decl, o));
+        }
+        if (!declared) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefinesNoMember);
+    }
     if (d.kind == DeclKind::Function && (x.extra & kSyntaxDeleted) && !p->lang_c) check_deleted_first(s, decl);
     // ("typedef D5 D6; D6::~D6() {}": a destructor is written with its class's own name.)
     if (d.kind == DeclKind::Function && d.name == kNameDestructor && !p->lang_c && d.tok > 0 && in_class) {

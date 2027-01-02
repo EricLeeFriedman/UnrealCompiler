@@ -1266,7 +1266,14 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
         if (n.kind == NameKind::Dependent || n.dependent_scope) ds->is_dependent = true;
         // ("friend class N::C;" of a template C.)
         if (ds->is_friend && qualified && !has_args && n.kind == NameKind::ClassTemplate && ds->first_tok > 0 && p->toks.data[ds->first_tok - 1].kind != Tok::Greater && !p->lang_c && p->tentative == 0) {
-            fail(p, "a class template cannot be named as a class");  // (and read on)
+            // ("template<bool B> requires B friend class ::C;": the header ends in its requires-clause.)
+            bool clause = false;
+            for (u32 t = ds->first_tok, steps = 0; t > 0 && steps < 64 && !clause; --t, ++steps) {
+                const Tok before = p->toks.data[t - 1].kind;
+                if (before == Tok::Semi || before == Tok::LBrace || before == Tok::RBrace) break;
+                clause = kw_of(p->toks.data[t - 1]) == Kw::requires_;
+            }
+            if (!clause) fail(p, "a class template cannot be named as a class");  // (and read on)
         }
         bool declares = false;
         bool elaborated = false;

@@ -32080,6 +32080,9 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                 }
                 for (u32 arg = list ? part.first : child; arg != 0; arg = list ? p->nodes.data[arg].next : 0) {
                     int one = expr_valid(t, arg, depth + 1);
+                    // (A function template's name has no type of its own: what it is given to says which function, below.)
+                    Expr named = {};
+                    if (one < 0 && list && functions_in_list(t, arg, &named)) continue;
                     if (one <= 0) return one;
                 }
                 // (The bound of an array, written in the type: converted to a size_t, [expr.new]/9.)

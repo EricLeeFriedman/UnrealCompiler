@@ -5444,6 +5444,8 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
         if (ft.kind != TypeKind::Function || ft.c < argc) return false;
         bool viable = true;
         for (u32 i = 0; i < argc && viable; ++i) viable = expr_converts(s, args[i], s->type_lists.data[ft.b + i]) != 0;
+        // ("K(T&&) -> K<T>" where K's constraints refuse that T: no class, so no guide.)
+        if (viable && ft.a != 0 && is_unresolved(s, ft.a) && unresolved_why(s, ft.a) == Why::Substitution) continue;
         if (viable) return false;
     }
     if (!from_list && no_guide_takes(s, tmpl, args, argc, guides_before)) return true;
@@ -5513,6 +5515,13 @@ bool class_deduction_fails(Sema* s, u32 tmpl, u32 parent, const Expr* args, u32 
             if (!deduce_from_argument(&deduction, param, args[i]) && told) all = false;
         }
         for (u32 i = 0; i < deduction.count && all && !pack; ++i) all = deduction.slots[i].kind != ArgKind::None || p->decls.data[deduction.params[i]].init != 0;
+        // (Nor does a constructor of a class that the constraints do not let be made of them.)
+        bool told_each = true;
+        for (u32 i = 0; i < deduction.count && all && !pack; ++i) told_each = told_each && deduction.slots[i].kind != ArgKind::None;
+        if (all && !pack && told_each) {
+            const QualType of = apply_template(s, tmpl, 0, deduction.slots, deduction.count, td.tok);
+            all = !(is_unresolved(s, of) && unresolved_why(s, of) == Why::Substitution);
+        }
         if (all) return false;
     }
     return true;

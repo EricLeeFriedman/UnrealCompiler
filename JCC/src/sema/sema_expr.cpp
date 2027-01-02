@@ -39895,9 +39895,10 @@ static Str annotate_expression_word(void* context, u32 node, u32 function, const
         return Str{reinterpret_cast<const char*>(scratch->base) + start, scratch->pos - start};
     }
     if (s->p->nodes.data[node].kind == NodeKind::DeclStmt && s->p->nodes.data[node].op == 1 && a->inst != 0 && !a->typer.in_template) {
-        check_instance_assert(s, s->p->nodes.data[node].ref, a->typer.env);
-        // (What cannot be told there, "sizeof" of a class that is never defined, is said where the condition is typed.)
+        // (What is no expression, "sizeof" of a class that is never defined, is said where the condition is typed.)
+        const u32 told = s->error_count;
         type_written_operand(&a->typer, s->p->static_asserts.data[s->p->nodes.data[node].ref].node, 0);
+        if (s->error_count == told) check_instance_assert(s, s->p->nodes.data[node].ref, a->typer.env);
     }
     if (s->p->nodes.data[node].kind == NodeKind::DeclStmt) return annotate_declarations(s, &a->typer, node, a->quiet, scratch);
     if (s->p->nodes.data[node].kind == NodeKind::Construct) return annotate_construction(s, &a->typer, node, a->quiet, scratch);
@@ -52704,11 +52705,12 @@ static void check_instance_using_access(Sema* s, u32 cls, u32 inst) {
     }
 }
 
-static void check_made_names_once(Sema* s, HashMap<u32, u32>* names, Array<MadeName>* kept, HashMap<u64, u32>* made, HashMap<u32, u32>* friends,
+// The checks of the instance `inst` of class `cls`, once for each. True where its members are still to be looked at: nothing is wrong so far.
+static bool check_made_names_once(Sema* s, HashMap<u32, u32>* names, Array<MadeName>* kept, HashMap<u64, u32>* made, HashMap<u32, u32>* friends,
                                   u32 cls, u32 inst) {
     bool added = false;
     made->find_or_add((u64{cls} << 32) | inst, 0, &added);  // (a class in a template has the instance around it)
-    if (!added) return;
+    if (!added) return false;
     check_instance_bases(s, cls, inst);
     check_instance_usings(s, cls, inst);
     check_instance_using_access(s, cls, inst);
@@ -52719,9 +52721,7 @@ static void check_made_names_once(Sema* s, HashMap<u32, u32>* names, Array<MadeN
     const u32 told = s->error_count;
     for (u32 at = head != nullptr ? *head : 0; at != 0; at = kept->data[at - 1].next) check_qualified_name(s, Env{inst, cls}, kept->data[at - 1].tok, true);
     // (A name that is missing is told as that.)
-    if (s->error_count == told) check_instance_member_types(s, cls, inst);
-    if (s->error_count == told) check_instance_overloads(s, cls, inst);
-    if (s->error_count == told) check_needed_constants(s, cls, inst);
+    return s->error_count == told;
 }
 
 // Whether the constructor `ctor` gives member `field` a value of its own, or leaves that to another constructor of class `cls`.
@@ -52862,14 +52862,29 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         const u32* tok = asked_at.find(inst);
         return tok != nullptr ? new_ask(s, *tok) : otherwise;
     };
-    auto made_once = [&](u32 cls, u32 inst) {
+    // (`whole_wanted`: an object of it is declared. One that cannot be laid out is not met with the classes laid out.)
+    auto made_once = [&](u32 cls, u32 inst, bool whole_wanted) {
         const u32 around = s->current_ask;
         s->current_ask = ask_of(inst, around);
-        check_made_names_once(s, &names, &kept, &made, &friends, cls, inst);
+        const u32 before = static_cast<u32>(s->looked_into.count);
         const u32* above = constant_depth.find(inst);
         const u32 depth = above != nullptr ? *above : 0;
+        if (check_made_names_once(s, &names, &kept, &made, &friends, cls, inst) && depth < 1024 && !s->instances_too_deep) {
+            // (A class whose static_assert fails is made no further.)
+            bool whole = true;
+            const u32* asserts = first.find(cls);
+            for (u32 at = asserts != nullptr ? *asserts : 0; at != 0 && whole; at = next[at - 1]) {
+                Value holds = {};
+                Why why = Why::None;
+                whole =
+                    !eval_truth_node(s, p->static_asserts.data[at - 1].node, Env{inst, cls}, &holds, &why) || holds.object != 0 || holds.bits != 0;
+            }
+            const u32 told = s->error_count;
+            if (whole) check_instance_member_types(s, cls, inst);
+            if (whole && s->error_count == told) check_instance_overloads(s, cls, inst);
+            if (whole && s->error_count == told) check_needed_constants(s, cls, inst);
+        }
         if (depth < 1024) {
-            const u32 before = static_cast<u32>(s->looked_into.count);
             check_instance_constants(s, cls, inst);
             for (u32 i = before; i < s->looked_into.count; ++i) constant_depth.put(s->looked_into.data[i].inst, depth + 1);
         } else if (!too_deep) {
@@ -52877,7 +52892,8 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
             sema_report(s, p->decls.data[cls].tok, DiagSeverity::Error, DiagCode::TemplateTooDeep);
         }
         const u32* head = first.find(cls);
-        if (head != nullptr && has_void_field(s, cls, inst)) {
+        Why unmade = Why::None;
+        if (head != nullptr && (has_void_field(s, cls, inst) || (whole_wanted && layout_of(s, cls, inst, &unmade) == nullptr))) {
             for (u32 at = *head; at != 0; at = next[at - 1]) check_instance_assert(s, at - 1, Env{inst, cls});
         }
         s->current_ask = around;
@@ -52908,7 +52924,7 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         u32 env = 0;
         Why why = Why::None;
         if (cls.inst == 0 || (s->insts.data[cls.inst].flags & (kInstDependent | kInstRaw)) || !class_defined(s, cls.decl, cls.inst) || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) continue;
-        made_once(def, env);
+        made_once(def, env, false);
     }
     // (Asking about one may lay out more.)
     for (u32 i = 0; i < s->layouts.count; ++i) {
@@ -52931,7 +52947,7 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
             if (tok_is(s, open, Tok::LParen)) check_qualified_names(s, Env{laid.inst, laid.decl}, start, skip_group(s, open, p->toks.count));
         }
         s->current_ask = around;
-        made_once(laid.decl, laid.inst);
+        made_once(laid.decl, laid.inst, false);
     }
     // (And the classes of variables: one that could not be laid out for such a name is not among those.)
     for (u32 decl : checked) {
@@ -52944,7 +52960,7 @@ static void check_class_asserts(Sema* s, Slice<u32> checked) {
         u32 env = 0;
         Why why = Why::None;
         if (c.kind != TypeKind::Record || c.d == 0 || (s->insts.data[c.d].flags & (kInstDependent | kInstRaw)) || !class_defined(s, c.a, c.d) || !class_pattern(s, c.a, c.d, &def, &env, &why)) continue;
-        made_once(def, env);
+        made_once(def, env, true);
         // ("W<S> w;" and "W<S> w(1);", not "= make()", which may construct nothing here.)
         if (canonical_type(s, type).kind == TypeKind::Record && !tok_is(s, p->decls.data[decl].tok + 1, Tok::Equal)) {
             const u32 around = s->current_ask;

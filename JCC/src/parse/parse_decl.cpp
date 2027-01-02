@@ -4363,7 +4363,9 @@ static void note_declaring_nothing(Parser* p, const DeclSpec& ds, bool in_class)
     const bool empty_union = !in_class && !ds.is_typedef && ds.end_tok >= ds.first_tok + 3 && p->toks.data[ds.end_tok - 1].kind == Tok::RBrace && p->toks.data[ds.end_tok - 2].kind == Tok::LBrace &&
                              kw_of(p->toks.data[ds.end_tok - 3]) == Kw::union_ &&
                              !(ds.first_tok != 0 && is_ident(p->toks.data[ds.first_tok - 1]) && str_eq(pp_spelling(p->pp, &p->arena, p->toks.data[ds.first_tok - 1]), str_lit("export")));
-    if (!ds.is_typedef && !empty_union) {
+    // ("enum {};" names nothing and holds nothing.)
+    const bool empty_enum = !ds.is_typedef && ds.end_tok >= ds.first_tok + 3 && p->toks.data[ds.end_tok - 1].kind == Tok::RBrace && p->toks.data[ds.end_tok - 2].kind == Tok::LBrace && kw_of(p->toks.data[ds.end_tok - 3]) == Kw::enum_;
+    if (!ds.is_typedef && !empty_union && !empty_enum) {
         if (ds.is_friend || ds.tag_decl != 0 || !ds.has_type || (ds.first_tok != 0 && kw_of(p->toks.data[ds.first_tok - 1]) == Kw::template_)) return;
         for (u32 tok = ds.first_tok; tok < ds.end_tok; ++tok) {
             const Kw word = kw_of(p->toks.data[tok]);

@@ -46362,13 +46362,15 @@ static void check_unused_results(Typer* t, u32 node, u32 depth, u32* sets = null
         case NodeKind::Switch:
         case NodeKind::While:
         case NodeKind::RangeFor:
+            // ("switch (f(), g; x)": what is written before the condition is a statement of its own.)
+            if (n.kind == NodeKind::Switch && n.reserved != 0) check_unused_results(t, n.first, depth + 1, sets);
             check_unused_results(t, n.last, depth + 1, sets);
             return;
         case NodeKind::If: {
             // [init] condition then [else]; "if consteval" has no condition.
             u32 first_branch = n.op >= 2 ? 0 : (n.reserved & 1) + 1;
             for (u32 c = n.first; c != 0; c = p->nodes.data[c].next, ++at) {
-                if (at >= first_branch) check_unused_results(t, c, depth + 1, sets);
+                if (at >= first_branch || (at == 0 && (n.reserved & 1))) check_unused_results(t, c, depth + 1, sets);
             }
             return;
         }

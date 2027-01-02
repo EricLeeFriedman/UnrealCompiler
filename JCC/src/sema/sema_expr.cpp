@@ -23731,7 +23731,7 @@ static u32 qualified_name_start(Sema* s, const Decl& d) {
 }
 
 // Whether more than one function template of the name of `d` is declared where it is: "template <> void f(int*) {}" twice may then
-// specialize "f(T)" and "f(T*)".
+// specialize "f(T)" and "f(T*)", and "void f<int>() {}" two that are constrained otherwise.
 static bool of_several_templates(const Parser* p, const Decl& d) {
     const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
     u32 count = 0;
@@ -23769,6 +23769,12 @@ static void check_specialization_redefinitions(Sema* s, Slice<u32> checked) {
         const Decl& d = p->decls.data[decl];
         if (!is_specialization_body(d)) continue;
         u32 end = d.tok + 1;
+        if (kw_at(s, d.tok) == Kw::operator_) {
+            // ("operator()<int>", "operator new[]<int>", "operator< <int>": what it is the operator of is no list of arguments.)
+            if (kw_at(s, end) == Kw::new_ || kw_at(s, end) == Kw::delete_) ++end;
+            else if (!tok_is(s, end, Tok::LParen) && !tok_is(s, end, Tok::LSquare)) ++end;
+            if ((tok_is(s, end, Tok::LParen) && tok_is(s, end + 1, Tok::RParen) && end == d.tok + 1) || (tok_is(s, end, Tok::LSquare) && tok_is(s, end + 1, Tok::RSquare))) end += 2;
+        }
         for (u32 angles = 0, steps = 0; steps < 64 && (angles != 0 || tok_is(s, end, Tok::Less)); ++end, ++steps) {
             if (tok_is(s, end, Tok::Less)) ++angles;
             else if (tok_is(s, end, Tok::Greater)) --angles;
@@ -23790,7 +23796,7 @@ static void check_specialization_redefinitions(Sema* s, Slice<u32> checked) {
             const QualType mine = decl_type(s, decl, 0);
             const QualType theirs = decl_type(s, other.decl, 0);
             if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs) || canonical(s, mine) != canonical(s, theirs)) continue;
-            if (end == d.tok + 1 && of_several_templates(p, d)) break;  // (no arguments written)
+            if (of_several_templates(p, d)) break;
             sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::FunctionRedefined, o.tok, Str{});
             break;
         }
@@ -24369,7 +24375,7 @@ static void check_redefinition(Sema* s, u32 decl) {
         // (One deleted is defined, with no body.)
         if (!(o.flags & kDeclDefinition) && (is_class || syntax_or_null(s, before) == nullptr || !(syntax_or_null(s, before)->extra & kSyntaxDeleted))) continue;
         if (((o.flags & kDeclSpecialization) != 0) != specialization) continue;
-        if (!is_class && specialization && !tok_is(s, d.tok + 1, Tok::Less) && of_several_templates(p, d)) return;
+        if (!is_class && specialization && of_several_templates(p, d)) return;
         if (is_class) {
             if ((o.flags & kDeclUnion) != (d.flags & kDeclUnion)) continue;
             sema_report_more(s, d.tok, DiagSeverity::Error, DiagCode::ClassRedefined, o.tok, Str{});
@@ -40857,7 +40863,8 @@ void lambda_subs_hide(Sema* s, QualType closure, HiddenSubs* hidden) {
         // (Those of the lambdas it is written in, where the closure says what they are.)
         bool own = false;
         for (u32 lambda = c.a, steps = 0; lambda != 0 && !own && steps < 8 && hidden->count < kMaxHiddenSubs; ++steps) {
-            own = param_of_lambda(s, lambda, sub.param);
+            // (Not the packs of one around it: its own are written with them, "[](decltype(a)... b)" in "[](auto... a)".)
+            own = param_of_lambda(s, lambda, sub.param) && (lambda == c.a || !(s->p->decls.data[sub.param].flags & kDeclPack));
             const u64* site = c.b != 0 ? s->lambda_functions.find(lambda) : nullptr;
             lambda = site != nullptr ? static_cast<u32>(*site >> 32) : 0;
         }

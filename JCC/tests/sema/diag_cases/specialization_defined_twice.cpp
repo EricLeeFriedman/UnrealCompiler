@@ -26,3 +26,20 @@ template <class T> int of_two(T) { return 0; }
 template <> int of_two(int*) { return 1; }
 template <class T> int of_two(T*) { return 2; }
 template <> int of_two(int*) { return 3; }
+
+// (Operators: their arguments come after what they are the operator of.)
+struct Called {
+    template <class T> int operator()() { return 0; }
+    template <class T> int operator[](int) { return 0; }
+    template <class T> int operator<(T) { return 0; }
+    template <class T> int operator+(T) { return 0; }
+};
+template <> int Called::operator()<int>() { return 1; }
+template <> int Called::operator()<char>() { return 2; }
+template <> int Called::operator[]<int>(int) { return 1; }
+template <> int Called::operator[]<char>(int) { return 2; }
+template <> int Called::operator< <int>(int) { return 1; }
+template <> int Called::operator< <char>(char) { return 1; }
+template <> int Called::operator+<int>(int) { return 1; }
+template <> int Called::operator+<char>(char) { return 1; }
+template <> int Called::operator()<int>() { return 3; }  // error

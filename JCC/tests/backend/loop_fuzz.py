@@ -120,14 +120,15 @@ class Program:
         for type, name in sums:
             text += f"    {type} {name} = ({type}){r.choice(['0', '-1', '5', 'k']) if name != 'last' else '0'};\n"
         body = once = " ".join(lines)
+        by = r.choice(["i++", "i++", "i++", "i++", "i += 2", "i += 4", "i += 8", "i += 3"])
         if self.steps:
             body += " " + " ".join(f"p{k}++;" for k in range(len(self.arrays)))
-            head = r.choice([f"{self.arrays[0]}* e = p0 + n; while (p0 != e)", "for (; n; n--)", f"for ({counter} i = 0; i < n; i++)"])
+            head = r.choice([f"{self.arrays[0]}* e = p0 + n; while (p0 != e)", "for (; n; n--)", f"for ({counter} i = {first}; i < n; {by})"])
         else:
-            test = r.choice(["<", "<", "!="]) if first == "0" else "<"
-            head = f"for ({counter} i = {first}; i {test} n; i++)"
+            test = r.choice(["<", "<", "!="]) if first == "0" and by == "i++" else "<"
+            head = f"for ({counter} i = {first}; i {test} n; {by})"
             if r.random() < 0.15:  # (which goes around once whatever the limit is)
-                head, body = f"{counter} i = {first}; do", f"{body} i++; }} while (i < n); {{"
+                head, body = f"{counter} i = {first}; do", f"{body} {by}; }} while (i < n); {{"
         if r.random() < 0.15:
             text += f"    if (n > 0) {{ {counter} m = 0; {once.replace('[i', '[m').replace(')i', ')m')} }}\n" if not self.steps else ""
         text += f"    {head} {{ {body} }}\n"

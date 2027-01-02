@@ -199,7 +199,7 @@ indexes took a copy in each step for it.
 
 **Tests and small ifs** (`opt_clean.cpp`). Two tests of one number that lead to one place are one test when the numbers
 that lead there are one row, going around: `c >= '0' && c <= '9'` is `c - '0' < 10`. An `if` whose sides only make
-numbers (two instructions together, no load, division or call) for at most two phis becomes selects. One that chooses the smaller or the larger of two floats does too, which is one
+numbers (two instructions together, no load, division or call; cutting a number off is none) for at most two phis becomes selects. One that chooses the smaller or the larger of two floats does too, which is one
 instruction (`minss`), also when one of them is a constant. A side may compare two floats, so `x < low ? low : x < high ? x : high` of three variables,
 which chooses one of their addresses, chooses one of their numbers and leaves none in memory. What is made on
 a side that was not taken promises nothing, so it loses its `nsw` and `nuw`. Two tests for some
@@ -207,6 +207,11 @@ bits of a number, the sign being one, are one too: `(f & 1) || (f & 4)`. A choic
 again, so `x < low ? low : x > high ? high : x` has no branch. Two ranges in one condition (`is letter`, either case) are
 each one test (`join_tests`), and `a != 0 || b != 0` is one test of `a | b`. A load that both sides of a branch start with is made once, before it
 (`load_early`): both ways would have made it, so it cannot fault where neither did.
+
+**Not done: a branch in place of a choice that an address depends on.** A heap or a binary search chooses the next place to read, and with `cmov` the
+next load waits for this one; a branch guesses it and reads ahead. clang writes the branch. Measured (Intel Xeon, 2.6 GHz): with `cmov` a heap sort takes
+0.5 to 0.8 of clang's time up to 30,000 elements, a search without branches in its source 0.2 to 0.3, and they only get slower than clang's between
+1 and 8 million elements (2.1 and 1.2 times at 8 million), where nothing is in the cache.
 
 **Bit-fields.** Fields that are copied one after another from one number to another are copied at once (`join_masks`): a chain of `and` and `or` that takes some
 bits of one number and some of another becomes two masks and one `or`, or the number itself when all its bits are taken.

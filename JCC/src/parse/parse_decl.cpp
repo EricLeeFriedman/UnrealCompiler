@@ -1415,6 +1415,7 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     ds->defines_tag = true;
     // ("struct A::C {};" where C is a typedef.)
     if (qualified && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef && !p->lang_c && p->tentative == 0) fail(p, "a type alias cannot be defined as a class");  // (and read on)
+    if (qualified && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Enum && !p->lang_c && p->tentative == 0) fail(p, "an enumeration is declared again as a class");  // (and read on)
     if (ds->is_friend) fail(p, "cannot define a type in a friend declaration");
     if (p->tentative != 0) {
         while (!at(p, Tok::LBrace) && !at(p, Tok::Eof) && !at(p, Tok::Semi)) bump(p);
@@ -1480,6 +1481,10 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     const bool template_for_instance = qualified && !has_args && c.is_template && c.count > 1 && c.quals.first == 0 && found != 0 && p->decls.data[found].kind == DeclKind::ClassTemplate;
     u32 cls = 0;
     u32 name = named ? n.name : 0;
+    // ("template <int I> struct N::A {};" of a class N::A that is no template.)
+    if (c.is_template && qualified && c.count == 1 && n.template_qualifiers == 0 && n.scope != 0 && p->scopes.data[n.scope].kind == ScopeKind::Namespace && found != 0 && p->decls.data[found].kind == DeclKind::Class && !has_args &&
+        !p->lang_c && p->tentative == 0)
+        fail(p, "a class is declared again as a class template");  // (and read on)
     if (c.is_template) {
         u32 tmpl = qualified ? declare_unnamed(p, DeclKind::ClassTemplate, name, tok, scope, 0)
                              : declare(p, DeclKind::ClassTemplate, name, tok, scope, 0);
@@ -1738,6 +1743,8 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     if (qualified && (n.kind == NameKind::Dependent || n.dependent_scope) && !p->lang_c && qualifier_names_parameter(p, n.name_tok)) {
         fail(p, "what a template's parameter qualifies cannot be declared");  // (and read on)
     }
+    // ("enum N::X {}" of a class N::X.)
+    if (qualified && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Class && !p->lang_c) fail(p, "a class is declared again as an enumeration");  // (and read on)
     // ("enum N::X {}" where N declares no X.)
     if (qualified && found == 0 && n.decl == 0 && n.scope != 0 && n.template_qualifiers == 0 && !p->lang_c && !(p->scopes.data[n.scope].flags & kScopeTemplated) && n.name_tok >= 2 &&
         p->toks.data[n.name_tok - 3 < p->toks.count ? n.name_tok - 3 : 0].kind != Tok::ColonColon) {

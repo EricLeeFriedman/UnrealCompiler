@@ -45090,7 +45090,8 @@ static void check_value_parameter_type(Sema* s, u32 decl) {
     const QualType type = decl_type_written(s, decl);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type c = canonical_type(s, type);
-    if ((c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) || (c.kind == TypeKind::Record && c.d == 0 && never_defined_class(s, type))) {
+    const Type element = c.kind == TypeKind::Array ? canonical_type(s, c.a) : Type{};
+    if ((c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) || (element.kind == TypeKind::Builtin && element.builtin == Builtin::Void) || (c.kind == TypeKind::Record && c.d == 0 && never_defined_class(s, type))) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TemplateParameterIncomplete);
     }
 }
@@ -49569,6 +49570,26 @@ static u32 template_name_before(Sema* s, u32 tok) {
     return 0;
 }
 
+// "void A<0>::f() {}" with no "template<>" before it, of a template with no explicit specialization: one of its instances is not
+// declared so.
+static void check_instance_member_defined(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || (d.kind != DeclKind::Function && d.kind != DeclKind::Var) || (d.flags & (kDeclTemplated | kDeclHidden | kDeclFriend)) || d.tok < 5 || !tok_is(s, d.tok - 1, Tok::ColonColon) || !tok_is(s, d.tok - 2, Tok::Greater) ||
+        p->module_unit != 0 || p->module_imported) return;
+    const u32 name = template_name_before(s, d.tok - 2);
+    if (name == 0 || name >= p->tok_ref.count) return;
+    const u32 tmpl = p->tok_ref.data[name];
+    if (tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate || (p->decls.data[tmpl].reserved & kTemplateSpecialized)) return;
+    // (The whole declaration has no "template": not in its head, and not as the keyword of an explicit instantiation.)
+    for (u32 i = name, steps = 0; i > 0 && steps < 64; --i, ++steps) {
+        const Tok kind = tok_at(s, i - 1).kind;
+        if (kind == Tok::Semi || kind == Tok::RBrace || kind == Tok::LBrace) break;
+        if (kw_at(s, i - 1) == Kw::template_ || steps == 63) return;
+    }
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializationNeedsHeader);
+}
+
 // Whether nothing in the file declares a type or a template of this name.
 static bool no_type_named(Sema* s, u32 ident) {
     const Parser* p = s->p;
@@ -50597,7 +50618,7 @@ static void check_instance_members(Sema* s, u32 cls, u32 inst) {
         const bool object = d.kind == DeclKind::Field || d.kind == DeclKind::Var;
         if ((!object && d.kind != DeclKind::Typedef) || d.name == 0 || d.name >= kNameSpecial || d.tok == 0) continue;
         // (A member with an initializer, "T t{};", as one without.)
-        if (!(tok_is(s, d.tok + 1, Tok::Semi) || tok_is(s, d.tok + 1, Tok::LSquare) || (d.kind == DeclKind::Field && (tok_is(s, d.tok + 1, Tok::LBrace) || tok_is(s, d.tok + 1, Tok::Equal))))) continue;
+        if (!(tok_is(s, d.tok + 1, Tok::Semi) || tok_is(s, d.tok + 1, Tok::LSquare) || (d.kind == DeclKind::Var && tok_is(s, d.tok + 1, Tok::Equal)) || (d.kind == DeclKind::Field && (tok_is(s, d.tok + 1, Tok::LBrace) || tok_is(s, d.tok + 1, Tok::Equal))))) continue;
         Tok between = Tok::None;
         if (parameter_typed(s, d.tok, &between) == 0) continue;
         const u32 written = d.tok - (between == Tok::None ? 1u : 2u);
@@ -52736,6 +52757,8 @@ static void check_using_conflict(Sema* s, u32 decl) {
         // (A function or variable with C linkage is the same one in every namespace, also in an 'extern "C" { }'.)
         if (!tag(o.kind) && o.kind == named.kind && (o.reserved & kDeclCLinkage) && (named.reserved & kDeclCLinkage)) continue;
         bool clash = tag(o.kind) ? tag(named.kind) : object(o.kind) && (object(named.kind) || named.kind == DeclKind::Function);
+        // (A member that is no function and one that is, of one name, in a class: "void A(); using bar::A;" of an "int A".)
+        if (home == ScopeKind::Class && ((object(named.kind) && o.kind == DeclKind::Function) || (object(o.kind) && named.kind == DeclKind::Function))) clash = true;
         // ("using N::f; void f(int);" beside "N::f(int)": the same name and parameters in one namespace or block.)
         if (o.kind == DeclKind::Function && named.kind == DeclKind::Function && home != ScopeKind::Class && p->scopes.data[named.scope].kind == ScopeKind::Namespace && !((named.reserved | o.reserved) & kDeclCLinkage) && !written_extern(s, named.tok) && !written_extern(s, o.tok)) {
             const QualType mine = decl_type(s, other, 0);
@@ -53906,6 +53929,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_union_virtual(s, decl);
     for (u32 decl : checked.decls) check_local_class_member(s, decl);
     for (u32 decl : checked.decls) check_qualified_friend(s, decl);
+    for (u32 decl : checked.decls) check_instance_member_defined(s, decl);
     for (u32 decl : checked.decls) check_specifier_use(s, decl);
     for (u32 decl : checked.decls) check_declaration_forms(s, decl);
     for (u32 decl : checked.decls) check_redefinition(s, decl);

@@ -19989,6 +19989,12 @@ bool weighs_given_assignments(Sema* s, QualType self, bool* can_move, bool* temp
     return true;
 }
 
+// Whether the type is a union, if only a declared one.
+static bool named_union(Sema* s, QualType type) {
+    const Type c = canonical_type(s, type);
+    return c.kind == TypeKind::Record && c.a != 0 && (s->p->decls.data[c.a].flags & kDeclUnion) != 0;
+}
+
 // Whether the type is, or is an array of, a class the translation unit never defines: not a
 // template, not a class made from one, nor a member of one.
 bool never_defined_class(Sema* s, QualType type) {
@@ -23717,7 +23723,7 @@ static void check_written_forms(Sema* s) {
                 named = kw_at(s, u) == Kw::asm_ || str_eq(text, str_lit("__asm__")) || str_eq(text, str_lit("__asm"));
             }
             if (named) continue;
-            if (!pp_before_cxx17(p->pp->options) && !(s->options.warnings.words[2] & kThirdOldCxxOff) && !pp_in_system_header(p->pp, tok_at(s, t).loc) && !noted_before(p, i)) {
+            if (!pp_before_cxx17(p->pp->options) && !((s->options.warnings.words[2] | parse_warnings_off_at(p, t).words[2]) & kThirdOldCxxOff) && !pp_in_system_header(p->pp, tok_at(s, t).loc) && !noted_before(p, i)) {
                 sema_report(s, t, DiagSeverity::Error, kw == Kw::register_ ? DiagCode::RegisterInCxx17 : DiagCode::ExceptionSpecInCxx17);
             }
             continue;
@@ -27012,7 +27018,7 @@ static void report_trait_of_incomplete(Typer* t, const Node& n) {
         const QualType base = node_type(t, n.first);
         const QualType derived = node_type(t, second);
         if (base != 0 && derived != 0 && !is_unresolved(s, base) && !is_unresolved(s, derived) && canonical_type(s, base).kind == TypeKind::Record && canonical_type(s, derived).kind == TypeKind::Record &&
-            ((canonical(s, base) ^ canonical(s, derived)) & ~kQualMask) != 0 && never_defined_class(s, derived))
+            ((canonical(s, base) ^ canonical(s, derived)) & ~kQualMask) != 0 && !named_union(s, base) && !named_union(s, derived) && never_defined_class(s, derived))
             sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteTrait);
         return;
     }
@@ -39687,6 +39693,7 @@ static void report_class_for_ellipsis(Typer* t, u32 arg) {
     if (s->options.warnings.words[2] & kThirdNonPodVarargsOff) return;
     if (canonical_type(s, given.type).kind != TypeKind::Record || never_defined_class(s, given.type) || !copied_or_ended_by_code(s, given.type)) return;
     if (may_be_unevaluated(s, n.tok)) return;  // (in "sizeof", or a branch that may be discarded)
+    if (parse_warnings_off_at(p, n.tok).words[2] & kThirdNonPodVarargsOff) return;
     sema_report_types(s, n.tok, DiagCode::ClassForEllipsis, given.type, 0);
 }
 

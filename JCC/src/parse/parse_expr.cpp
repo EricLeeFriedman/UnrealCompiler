@@ -2209,7 +2209,9 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 if (from_namespace) n.decl = 0;
                 if (!named) return false;
                 // ("p->~Q;": a destructor is named only to be called, [class.dtor].)
-                if ((n.flags & kNameIsDestructor) && !at(p, Tok::LParen) && !p->lang_c && p->tentative == 0) fail(p, "a destructor is named only to be called");  // (and read on)
+                u32 after = p->pos;  // ("(p->~Q)();" too)
+                while ((n.flags & kNameIsDestructor) && p->toks.data[after].kind == Tok::RParen) ++after;
+                if ((n.flags & kNameIsDestructor) && p->toks.data[after].kind != Tok::LParen && !p->lang_c && p->tentative == 0) fail(p, "a destructor is named only to be called");  // (and read on)
                 if (made != 0) {
                     p->nodes.data[made].extra = p->nodes.data[made].tok;
                     p->nodes.data[made].tok = n.name_tok;

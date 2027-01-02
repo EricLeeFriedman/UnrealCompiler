@@ -273,6 +273,7 @@ enum : u64 {
     kThirdDuplicateSpecifier = u64{1} << 59,     // "virtual virtual" (the parser's)
     kThirdMutableReference = u64{1} << 60,        // "mutable int &r;"
     kThirdOldCxxOff = u64{1} << 63,               // -Wno-register, -Wno-dynamic-exception-spec: what C++17 took away is no error
+    kThirdErrorsOff = kThirdNonPodVarargsOff | kThirdImplicitIntOff | kThirdStaticFloatInitOff | kThirdOldCxxOff,
     kThirdIgnoredQualifiers = u64{1} << 58,     // "const int f();"
     kThirdInvalidToken = u64{1} << 61,           // a quote that its line does not close (the preprocessor's)
     kThirdBackslashSpace = u64{1} << 62,         // white space between a splice's backslash and the line's end

@@ -785,7 +785,7 @@ void check_static_member_value(Sema* s, u32 decl, const Specifiers& spec) {
     if (!number || !(qt_quals(canonical(s, type)) & kQualConst)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
     // (A floating-point one is an error too, unless turned off: C++11 wants "constexpr". Not in a system header, as clang has it.)
     if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble) && !s->p->before_cxx20 && !(s->options.warnings.words[2] & kThirdStaticFloatInitOff) &&
-        !pp_in_system_header(s->p->pp, s->p->toks.data[d.tok].loc))
+        !pp_in_system_header(s->p->pp, s->p->toks.data[d.tok].loc) && !(parse_warnings_off_at(s->p, d.tok).words[2] & kThirdStaticFloatInitOff))
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
 }
 

@@ -330,6 +330,11 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
                 const u64 errors_off = sema_apply_more_warning_flag(0, Str{off, text.len + 1}) & kMoreErrorsOff;
                 named.words[1] |= errors_off;
                 if (spelled_as(p, t[2], "warning")) p->diag_off.words[1] |= errors_off, named.words[1] &= ~errors_off;
+                // (And C++'s: "register" from C++17 on.)
+                const u64 third_off = sema_apply_third_warning_flag(0, Str{off, text.len + 1}) & kThirdErrorsOff;
+                named.words[2] |= third_off;
+                if (spelled_as(p, t[2], "warning")) p->diag_off.words[2] |= third_off, named.words[2] &= ~third_off;
+                if (spelled_as(p, t[2], "error") || spelled_as(p, t[2], "fatal")) p->diag_off.words[2] &= ~third_off;
                 if (spelled_as(p, t[2], "error") || spelled_as(p, t[2], "fatal")) p->diag_off.words[1] &= ~errors_off;
             }
             p->arena.pos = mark;

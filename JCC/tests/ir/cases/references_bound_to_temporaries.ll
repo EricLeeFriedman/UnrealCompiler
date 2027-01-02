@@ -142,7 +142,7 @@ $"?l6@@3V<lambda_1>@0@A" = comdat any
 define dso_local i64 @"?c_0@@YA_KXZ"() {
 L0:
   %v87 = alloca i64, align 8
-  store i64 4867273535672201796, ptr %v87, align 8
+  store i64 0, ptr %v87, align 8
   %t0 = load i64, ptr %v87, align 8
   ret i64 %t0
 }
@@ -150,7 +150,7 @@ L0:
 define dso_local i64 @"?c_1@@YA_KXZ"() {
 L0:
   %v91 = alloca i64, align 8
-  store i64 2456866630737693516, ptr %v91, align 8
+  store i64 10847951595, ptr %v91, align 8
   %t0 = load i64, ptr %v91, align 8
   ret i64 %t0
 }
@@ -158,7 +158,7 @@ L0:
 define dso_local i64 @"?c_2@@YA_KXZ"() {
 L0:
   %v95 = alloca i64, align 8
-  store i64 9431944528789517044, ptr %v95, align 8
+  store i64 150735195946274943, ptr %v95, align 8
   %t0 = load i64, ptr %v95, align 8
   ret i64 %t0
 }
@@ -166,7 +166,7 @@ L0:
 define dso_local i64 @"?c_3@@YA_KXZ"() {
 L0:
   %v99 = alloca i64, align 8
-  store i64 4867273535672201796, ptr %v99, align 8
+  store i64 0, ptr %v99, align 8
   %t0 = load i64, ptr %v99, align 8
   ret i64 %t0
 }
@@ -174,7 +174,7 @@ L0:
 define dso_local i64 @"?c_4@@YA_KXZ"() {
 L0:
   %v103 = alloca i64, align 8
-  store i64 2456866630737693516, ptr %v103, align 8
+  store i64 0, ptr %v103, align 8
   %t0 = load i64, ptr %v103, align 8
   ret i64 %t0
 }
@@ -182,7 +182,7 @@ L0:
 define dso_local i64 @"?c_5@@YA_KXZ"() {
 L0:
   %v107 = alloca i64, align 8
-  store i64 9431944528789517044, ptr %v107, align 8
+  store i64 930980256873196795, ptr %v107, align 8
   %t0 = load i64, ptr %v107, align 8
   ret i64 %t0
 }
@@ -190,7 +190,7 @@ L0:
 define dso_local i64 @"?c_6@@YA_KXZ"() {
 L0:
   %v111 = alloca i64, align 8
-  store i64 4867273535672201796, ptr %v111, align 8
+  store i64 133925319, ptr %v111, align 8
   %t0 = load i64, ptr %v111, align 8
   ret i64 %t0
 }
@@ -198,7 +198,7 @@ L0:
 define dso_local i64 @"?c_7@@YA_KXZ"() {
 L0:
   %v115 = alloca i64, align 8
-  store i64 6564, ptr %v115, align 8
+  store i64 0, ptr %v115, align 8
   %t0 = load i64, ptr %v115, align 8
   ret i64 %t0
 }

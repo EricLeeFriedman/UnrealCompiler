@@ -9277,8 +9277,8 @@ static bool trait_value_walk(Sema* s, Trait trait, const QualType* types, u32 co
             const QualType to_plain = canonical(s, c0.a) & ~kQualMask;
             bool derived = false;
             if (from_plain == to_plain) {
-                // (A prvalue: the reference binds to the object it materializes. Not where its type has a qualifier that the reference's has not.)
-                result = answer(itself && (qt_quals(canonical(s, object)) & ~qt_quals(canonical(s, c0.a))) == 0);
+                // (A prvalue: the reference binds to the object it materializes. Not to a lambda's with a qualifier that the reference's has not.)
+                result = answer(itself && (from.kind != TypeKind::Closure || (qt_quals(canonical(s, object)) & ~qt_quals(canonical(s, c0.a))) == 0));
             } else if (from.kind == TypeKind::Array && to.kind == TypeKind::Array) {
                 // (An array for one of unknown bound, "const int(&)[]" to an int[3]: the array itself.)
                 result = answer(itself);

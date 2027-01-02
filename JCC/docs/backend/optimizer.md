@@ -199,7 +199,7 @@ indexes took a copy in each step for it.
 
 **Tests and small ifs** (`opt_clean.cpp`). Two tests of one number that lead to one place are one test when the numbers
 that lead there are one row, going around: `c >= '0' && c <= '9'` is `c - '0' < 10`. An `if` whose sides only make
-numbers (two instructions together, no load, division or call) for at most two phis becomes selects. One that chooses the smaller or the larger of two floats does too, which is one
+numbers (two instructions together, no load, division or call; cutting a number off is none) for at most two phis becomes selects. One that chooses the smaller or the larger of two floats does too, which is one
 instruction (`minss`), also when one of them is a constant. A side may compare two floats, so `x < low ? low : x < high ? x : high` of three variables,
 which chooses one of their addresses, chooses one of their numbers and leaves none in memory. What is made on
 a side that was not taken promises nothing, so it loses its `nsw` and `nuw`. Two tests for some
@@ -207,6 +207,11 @@ bits of a number, the sign being one, are one too: `(f & 1) || (f & 4)`. A choic
 again, so `x < low ? low : x > high ? high : x` has no branch. Two ranges in one condition (`is letter`, either case) are
 each one test (`join_tests`), and `a != 0 || b != 0` is one test of `a | b`. A load that both sides of a branch start with is made once, before it
 (`load_early`): both ways would have made it, so it cannot fault where neither did.
+
+**Not done: a branch in place of a choice that an address depends on.** A heap or a binary search chooses the next place to read, and with `cmov` the
+next load waits for this one; a branch guesses it and reads ahead. clang writes the branch. Measured (Intel Xeon, 2.6 GHz): with `cmov` a heap sort takes
+0.5 to 0.8 of clang's time up to 30,000 elements, a search without branches in its source 0.2 to 0.3, and they only get slower than clang's between
+1 and 8 million elements (2.1 and 1.2 times at 8 million), where nothing is in the cache.
 
 **Bit-fields.** Fields that are copied one after another from one number to another are copied at once (`join_masks`): a chain of `and` and `or` that takes some
 bits of one number and some of another becomes two masks and one `or`, or the number itself when all its bits are taken.
@@ -392,14 +397,17 @@ finished, as in a function that is copied into another single members are easier
 **Several elements at once** (`opt_loops.cpp`). A loop of one block that does the same to one element of an array after the other does it to 16
 bytes of them, and to 32 in a round when little is done and there are at most four in a vector: a copy, a fill, bytes made characters of 16 bits
 or the other way, a sum, `a[i] = a[i] * k + b[i]`. How often it goes around has to be known when it starts, from a counter or an address
-that goes to a limit which stays the same. Everything in it is then a number or address that grows by the same amount in each round, something worked out from elements that lie
+that goes to a limit which stays the same, the limit itself included or not. Everything in it is then a number or address that grows by the same amount in each round, something worked out from elements that lie
 next to each other, or a sum of such (also with `&`, `|` or `^`; not of floating-point numbers, whose order matters), or a flag that
 a round can only set (`Any |= C > 127`), which is as wide as what it asks about there. Anything else, a call or a second way out
 of the loop among it, and it stays as it is. Numbers that are narrower than the widest take the first part of a register.
 - *What is asked first*: whether there are enough rounds, and for two arrays that nothing is known of whether they are far enough apart: when both go
   on by the same, by a subtraction and one compare. A "no" goes to the loop as it was, which also does the rounds that are left over.
+- *Loads may be some way apart*: a column of a matrix, a field of structs, or backwards (`step != size` in `write_vector`). Each lane is loaded by itself, so this is
+  only for numbers as wide as the widest and of 32 bits at least, and where such loads are a third at most of what is done in vectors. What a store might change
+  but is one place (`*factor`) is asked about, and then loaded once before the loop. Both are compared with a store as whole ranges.
 - *When none are left over*, the way goes on behind the loop. If something after it uses more than its sums and counters, at least one round is left for it.
-- It is done when every function is finished, before numbers are packed. LLVM does more: arrays read backwards or in steps, loops with an `if` around a store,
+- It is done when every function is finished, before numbers are packed. LLVM does more: arrays written backwards or in steps, loops with an `if` around a store,
   the smallest or largest, and more rounds in one. In the Unreal modules looked at nearly every loop that it does in vectors is one of those above.
 
 What a function writes its result to (`sret`) is taken to be none of the memory whose address it is passed, nor a variable, as clang has it with `noalias`: an

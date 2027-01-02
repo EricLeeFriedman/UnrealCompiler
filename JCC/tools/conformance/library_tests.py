@@ -14,10 +14,17 @@ import subprocess
 import sys
 
 LIBRARIES = {
+    "catch2": ("https://github.com/catchorg/Catch2.git", "2b60af89e23d28eefc081bc930831ee9d45ea58b"),
     "doctest": ("https://github.com/doctest/doctest.git", "d44d4f6e66232d716af82f00a063759e9d0e50d6"),
+    "entt": ("https://github.com/skypjack/entt.git", "ace774301958a876175cf65e6987f8c9a922788a"),
     "fmt": ("https://github.com/fmtlib/fmt.git", "efef5fd6748410bb0accd5b9816e6a689d95af0b"),
+    "glm": ("https://github.com/g-truc/glm.git", "0af55ccecd98d4e5a8d1fad7de25ba429d60e863"),
+    "json": ("https://github.com/nlohmann/json.git", "55f93686c01528224f448c19128836e7df245f72"),
     "magic_enum": ("https://github.com/Neargye/magic_enum.git", "2f0985aa0d8815847b5c934540df22f76ac179b7"),
 }
+
+# What a library's tests are built with, fetched beside it.
+NEEDS = {"entt": ("googletest", "https://github.com/google/googletest.git", "52eb8108c5bdec04579160ae17225d66034bd723")}
 
 FLAGS = ["/nologo", "/EHsc", "/MD", "/bigobj", "/utf-8", "/w", "/D_ALLOW_COMPILER_AND_STL_VERSION_MISMATCH"]
 
@@ -25,6 +32,17 @@ FLAGS = ["/nologo", "/EHsc", "/MD", "/bigobj", "/utf-8", "/w", "/D_ALLOW_COMPILE
 def programs(library, root):
     """[(name, sources, include folders, flags, arguments)] of `library`, checked out in `root`."""
     join = lambda *parts: os.path.join(root, *parts)
+    if library == "catch2":
+        # (The header CMake would configure, with nothing chosen.)
+        with open(join("src", "catch2", "catch_user_config.hpp.in"), encoding="utf-8") as f:
+            text = f.read().replace("@CATCH_CONFIG_DEFAULT_REPORTER@", "console").replace("@CATCH_CONFIG_CONSOLE_WIDTH@", "80")
+        os.makedirs(join("generated", "catch2"), exist_ok=True)
+        with open(join("generated", "catch2", "catch_user_config.hpp"), "w", encoding="utf-8") as f:
+            f.write(re.sub(r"#cmakedefine (\w+).*", r"/* #undef \1 */", text))
+        sources = [os.path.join(folder, f) for top in (join("src", "catch2"), join("tests", "SelfTest")) for folder, _, files in os.walk(top)
+                   for f in files if f.endswith(".cpp") and f != "Misc.tests.cpp"]  # (clang-cl 20.1.8 rejects its last test)
+        includes = [join("src"), join("generated"), join("tests", "SelfTest")]
+        return [("SelfTest", sorted(sources), includes, ["/std:c++17"], ["-r", "compact", "--order", "decl", "--rng-seed", "1"])]
     if library == "doctest":
         folder = join("examples", "all_features")
         # (assert_returns_disabled_evaluate.cpp is a program of its own: it implements doctest too.)
@@ -32,6 +50,15 @@ def programs(library, root):
         flags = ["/std:c++20", "/DDOCTEST_CONFIG_COLORS_NONE", "/DDOCTEST_CONFIG_NO_POSIX_SIGNALS", "/DDOCTEST_CONFIG_NO_WINDOWS_SEH"]
         # (What threads print has no order.)
         return [("all_features", sources, [root, join("doctest", "parts")], flags, ["--no-version", "--no-skipped-summary", "-sfe=*concurrency.cpp"])]
+    if library == "entt":
+        gtest = os.path.join(os.path.dirname(root), "googletest")
+        main = [os.path.join(gtest, *part) for part in (("googletest", "src", "gtest-all.cc"), ("googlemock", "src", "gmock-all.cc"), ("googletest", "src", "gtest_main.cc"))]
+        includes = [join("src"), join("test")] + [os.path.join(gtest, *part) for part in (("googletest", "include"), ("googletest",), ("googlemock", "include"), ("googlemock",))]
+        # (Not registry, group and meta_type: functions of theirs are not generated yet.)
+        names = ["entity/view", "entity/storage", "entity/snapshot", "entity/organizer", "entity/sparse_set", "meta/meta_any", "meta/meta_container",
+                 "core/any", "core/hashed_string", "core/type_info", "core/tuple", "signal/dispatcher", "signal/sigh", "signal/delegate", "signal/emitter",
+                 "container/dense_map", "container/dense_set", "process/process", "resource/resource_cache", "locator/locator", "graph/flow"]
+        return [(name.replace("/", "-"), [join("test", "entt", *(name + ".cpp").split("/")), *main], includes, ["/std:c++20"], []) for name in names]
     if library == "fmt":
         main = [join("test", f) for f in ("test-main.cc", "gtest-extra.cc", "util.cc")]
         main += [join("test", "gtest", "gmock-gtest-all.cc"), join("src", "os.cc")]
@@ -51,6 +78,23 @@ def programs(library, root):
                 own = own + ["/DFMT_ENFORCE_COMPILE_STRING"]
             result.append((name, sources, includes, own, []))
         return result
+    if library == "glm":
+        result = []
+        for folder in ("core", "gtc", "ext"):
+            with open(join("test", folder, "CMakeLists.txt"), encoding="utf-8") as f:
+                names = re.findall(r"^glmCreateTestGTC\((\w+)\)", f.read(), re.MULTILINE)
+            result += [(name, [join("test", folder, name + ".cpp")], [root], ["/std:c++17", "/D_CRT_SECURE_NO_WARNINGS"], []) for name in names]
+        return result
+    if library == "json":
+        includes = [join("single_include"), join("tests", "thirdparty", "doctest"), join("tests", "src")]
+        flags = ["/std:c++20", "/DDOCTEST_CONFIG_SUPER_FAST_ASSERTS", "/DJSON_TEST_KEEP_MACROS"]
+        # (The tests that need no downloaded test data, less the slowest.)
+        names = ["algorithms", "allocator", "alt-string", "byte_container_with_subtype", "capacity", "class_const_iterator", "class_iterator", "class_lexer",
+                 "concepts", "constructor1", "constructor2", "convenience", "conversions", "custom-base-class", "element_access1", "element_access2",
+                 "hash", "items", "iterators1", "merge_patch", "meta", "modifiers", "noexcept", "ordered_json", "ordered_map", "pointer_access",
+                 "reference_access", "serialization", "to_chars", "type_traits", "udt", "udt_macro", "user_defined_input", "wstring"]
+        main = join("tests", "src", "unit.cpp")
+        return [(name, [join("tests", "src", "unit-" + name + ".cpp"), main], includes, flags, ["--no-version", "--no-colors"]) for name in names]
     if library == "magic_enum":
         includes = [join("include"), join("test"), join("test", "3rdparty")]
         flags = ["/std:c++20", "/DDOCTEST_CONFIG_USE_STD_HEADERS"]
@@ -66,8 +110,8 @@ def programs(library, root):
     raise ValueError(library)
 
 
-def fetch(library, cache):
-    url, commit = LIBRARIES[library]
+def fetch(library, cache, needed=None):
+    url, commit = needed or LIBRARIES[library]
     root = os.path.join(cache, library)
     if not os.path.isdir(os.path.join(root, ".git")):
         os.makedirs(root, exist_ok=True)
@@ -110,6 +154,7 @@ def comparable(output):
     """What a program printed, less what differs between two runs of one program."""
     output = re.sub(r"\(\d+ ms( total)?\)", "", output)
     output = re.sub(r"0x[0-9a-fA-F]{6,}|\b[0-9A-F]{16}\b", "<address>", output)
+    output = re.sub(r"\b\d+ (microseconds|clocks)\b", r"<n> \1", output)  # (glm prints how long it took)
     return output.replace("\r\n", "\n")
 
 
@@ -134,6 +179,8 @@ def main():
     details = []
     for library in [args.only] if args.only else sorted(LIBRARIES):
         root = fetch(library, cache)
+        if library in NEEDS:
+            fetch(NEEDS[library][0], cache, NEEDS[library][1:])
         for level in args.level or ["/Od", "/O2"]:
             out = os.path.join(cache, "out", library + level[1:])
             objects = {"ref": {}, "jcc": {}}

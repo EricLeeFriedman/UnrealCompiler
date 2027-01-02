@@ -1,0 +1,20 @@
+// "auto x = {1, 2, 3};" with std::initializer_list in an inline namespace of std, as libc++ has it.
+namespace std {
+inline namespace __1 {
+template <class T>
+class initializer_list {
+    const T* b;
+    const T* e;
+
+public:
+    const T* begin() const { return b; }
+    const T* end() const { return e; }
+};
+}
+}
+int run() {
+    auto x = {1, 2, 3};
+    int s = 0;
+    for (const int* p = x.begin(); p != x.end(); ++p) s = s * 10 + *p;
+    return s;
+}

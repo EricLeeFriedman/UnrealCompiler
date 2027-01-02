@@ -7140,7 +7140,8 @@ static Expr template_id_value(Typer* t, u32 node, const Node& n, u32 decl, u32 i
         t->invalid = true;
         return unknown();
     }
-    report_member_access(t, n, fn, 0);
+    // (clang does not ask for access to "&T::template f<int>", and it is followed.)
+    if (!(n.kind == NodeKind::Name && n.extra != 0 && tok_is(s, n.extra - 1, Tok::Amp))) report_member_access(t, n, fn, 0);
     // (A deleted one has no address, "&T::template f<int>".)
     if (const DeclSyntax* x = syntax_or_null(s, fn); x != nullptr && (x->extra & kSyntaxDeleted) && t->env.inst != 0 && s->unevaluated != 0) {
         t->invalid = true;
@@ -32349,7 +32350,7 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
                         QualType declared = expr_decl_type(s, named, named_inst);
                         if (declared != 0 && !is_unresolved(s, declared)) out = declared;
                     } else if (p->decls.data[named].kind == DeclKind::Function && e.type != 0 && !t.invalid && canonical_type(s, e.type).kind == TypeKind::Function) {
-                        out = e.type;  // (a static member function's type)
+                        out = type_reference(s, e.type, false);  // (a static member function: a reference to it, as clang has it)
                     } else if (p->decls.data[named].kind == DeclKind::Property) {
                         out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
                     }
@@ -35767,8 +35768,9 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
                 if (declared != 0 && unresolved_why(s, declared) == Why::Auto) declared = body_auto_type(&t, decl);
                 if (declared != 0 && !is_unresolved(s, declared)) out = declared;
             } else if (p->decls.data[decl].kind == DeclKind::Function) {
-                // "decltype(a.f)" of a static member function: its function type.
-                out = named_function_type(&t, *kept);
+                // "decltype(a.f)" of a static member function: a reference to it, as clang has it.
+                const QualType type = named_function_type(&t, *kept);
+                out = type != 0 ? type_reference(s, type, false) : 0;
             } else if (p->decls.data[decl].kind == DeclKind::Property) {
                 Expr e = type_expr(&t, *kept, 0);
                 if (e.type != 0 && !is_unresolved(s, e.type)) out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);

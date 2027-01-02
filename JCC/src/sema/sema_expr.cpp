@@ -7923,14 +7923,16 @@ static bool attribute_names(Sema* s, u32 first, u32 end, Str name, Str other, u3
 
 // Whether `decl`, or an earlier declaration of the same name in its scope, is written with a
 // "deprecated" attribute: "[[deprecated]]", "__attribute__((deprecated))" or "__declspec(deprecated)". `where`: given the attribute's token.
-static bool decl_is_deprecated(Sema* s, u32 decl, u32* where = nullptr) {
+static bool decl_is_deprecated(Sema* s, u32 decl, u32* where = nullptr, bool unavailable = false) {
     const Parser* p = s->p;
+    const Str word = unavailable ? str_lit("unavailable") : str_lit("deprecated");
+    const Str reserved = unavailable ? str_lit("__unavailable__") : str_lit("__deprecated__");
     if (p->decls.data[decl].kind == DeclKind::Enumerator) {
         // "A [[deprecated]]" and "A __attribute__((deprecated))": the attribute follows the name, before any value.
         u32 after = p->decls.data[decl].tok + 1;
         if (!(kw_at(s, after) == Kw::attribute || (tok_is(s, after, Tok::LSquare) && tok_is(s, after + 1, Tok::LSquare)))) return false;
         for (u32 t = after; t < after + 8 && t < p->toks.count; ++t) {
-            if (tok_at(s, t).kind == Tok::Identifier && (str_eq(ident_text(s, tok_at(s, t).ident), str_lit("deprecated")) || str_eq(ident_text(s, tok_at(s, t).ident), str_lit("__deprecated__")))) {
+            if (tok_at(s, t).kind == Tok::Identifier && (str_eq(ident_text(s, tok_at(s, t).ident), word) || str_eq(ident_text(s, tok_at(s, t).ident), reserved))) {
                 if (where != nullptr) *where = t;
                 return true;
             }
@@ -7942,7 +7944,7 @@ static bool decl_is_deprecated(Sema* s, u32 decl, u32* where = nullptr) {
         if (x == nullptr) continue;
         // (The declarations of one name before a function's include its other overloads: only one of its type is it again.)
         if (d != decl && p->decls.data[d].kind == DeclKind::Function && canonical(s, decl_type(s, d, 0)) != canonical(s, decl_type(s, decl, 0))) continue;
-        if (attribute_names(s, x->spec_first, x->decl_end, str_lit("deprecated"), str_lit("__deprecated__"), p->decls.data[d].tok, where)) return true;
+        if (attribute_names(s, x->spec_first, x->decl_end, word, reserved, p->decls.data[d].tok, where)) return true;
     }
     return false;
 }
@@ -8036,10 +8038,12 @@ static bool in_deprecated(Sema* s, u32 function) {
 // outside a deprecated function (which may use it, as it may use itself).
 static void report_deprecated_use(Typer* t, u32 tok, u32 decl) {
     Sema* s = t->s;
-    if (!(s->options.warnings.words[0] & kWarnDeprecatedDeclarations) || t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
+    if (t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
     const Decl& d = s->p->decls.data[decl];
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Enumerator) return;
-    if (!decl_is_deprecated(s, decl)) return;
+    // ("__attribute__((unavailable))": no use of it at all.)
+    if (decl_is_deprecated(s, decl, nullptr, true) && !(t->function != 0 && decl_is_deprecated(s, t->function, nullptr, true))) sema_report(s, tok, DiagSeverity::Error, DiagCode::UnavailableUse);
+    if (!(s->options.warnings.words[0] & kWarnDeprecatedDeclarations) || !decl_is_deprecated(s, decl)) return;
     if (t->function != 0 && in_deprecated(s, t->function)) return;
     if (parse_warnings_off_at(s->p, tok).words[0] & kWarnDeprecatedDeclarations) return;
     report_deprecated(s, tok, decl);
@@ -22668,6 +22672,7 @@ static void named_decls_fill(Sema* s, Arena* arena, Slice<u32> checked, NamedDec
     }
 }
 
+
 // "int A::f() {...}" or "int N::x = 1;" where the class or namespace declares nothing of that name, or, of a class that
 // is no template's, functions that all take other parameters.
 static bool variable_types_conflict(const Sema* s, QualType a, QualType b, bool lang_c, u32 depth);
@@ -26961,6 +26966,10 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
     // ("new int&(x)": no reference is made by "new".)
     if (typed_for_code(t) && type != 0 && !is_unresolved(s, type) && (canonical_type(s, type).kind == TypeKind::LValueRef || canonical_type(s, type).kind == TypeKind::RValueRef)) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NewReference);
+    }
+    // ("new const int": a const object needs a value, as a variable does.)
+    if (typed_for_code(t) && !t->in_template && (canonical(s, type) & kQualConst) && s->p->nodes.data[type_node].next == 0 && const_default_inits(s, type, 0) == 0) {
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ConstWithoutValue);
     }
     if (!array && (t->body_inst == 0 ? !t->judging && s->unevaluated == 0 : typed_for_code(t))) {
         for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) {

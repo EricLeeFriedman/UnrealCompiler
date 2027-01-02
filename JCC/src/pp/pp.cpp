@@ -870,6 +870,12 @@ int run_own_pragma(Pp* pp, const PpToken* tokens, u32 count, u32 tu_file, u32 lo
                 if (tu_file > 1) pp->tu_files.data[tu_file].system = 1;
                 return kPragmaDone;
             }
+            if (tokens[0].ident == kPpName_clang && count >= 2 && tokens[1].kind == Tok::Identifier) {
+                const auto is = [&](u32 i, const char* text) { return tokens[i].ident == strtab_intern(&pp->session->idents, str_from_cstr(text)).value; };
+                // ("#pragma clang deprecated(NAME)", "final(NAME)" and "optimize on" or "off".)
+                if ((is(1, "deprecated") || is(1, "final")) && (count < 3 || tokens[2].kind != Tok::LParen)) pp_error(pp, tokens[1].loc + loc_add, "expected '(' after '#pragma clang deprecated' or 'final'");
+                if (is(1, "optimize") && (count != 3 || tokens[2].kind != Tok::Identifier || (!is(2, "on") && !is(2, "off")))) pp_error(pp, tokens[1].loc + loc_add, "'#pragma clang optimize' takes \"on\" or \"off\"");
+            }
             pragma_warnings(pp, tokens, count, loc_add);
             return kPragmaPassUnexpanded;
         case kPpName_warning:
@@ -1566,6 +1572,13 @@ void define_macro(Pp* pp, PpContext* c, u32 directive_index) {
         return;
     }
     if (d.flags & kDirHasVaOpt) check_va_opt(pp, c, d, loc);
+    // ("#@" with no parameter after it, in a macro of parameters.)
+    for (u32 i = d.body_tok; d.param_count != 0 && i < d.end_tok; ++i) {
+        if (c->file->tokens[i].kind == Tok::HashAt && (i + 1 >= d.end_tok || c->file->tokens[i + 1].kind != Tok::MacroParam)) {
+            pp_error(pp, loc, "'#@' is not followed by a macro parameter");
+            return;
+        }
+    }
     PpMacro macro = {};
     macro.file = pp->tu_files.data[c->tu_file].file;
     macro.directive = directive_index;

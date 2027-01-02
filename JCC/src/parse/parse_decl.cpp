@@ -2239,7 +2239,16 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
             p->node = 0;
             // (C99's "int a[static const restrict n]" and "int a[*]" of a parameter.)
             if (p->lang_c) {
-                while (at_kw(p, Kw::static_) || at_kw(p, Kw::const_) || at_kw(p, Kw::volatile_) || at_kw(p, Kw::restrict_)) bump(p);
+                bool said = false;
+                bool sized = false;  // "static" asks for a size
+                while (at_kw(p, Kw::static_) || at_kw(p, Kw::const_) || at_kw(p, Kw::volatile_) || at_kw(p, Kw::restrict_)) {
+                    said = true;
+                    sized = sized || at_kw(p, Kw::static_);
+                    bump(p);
+                }
+                // (Only a parameter's first bound says these.)
+                if (said && p->tentative == 0 && (!(flags & kDeclaratorParam) || d->bound_seen)) fail(p, "'static' and qualifiers in '[]' are for a parameter's first bound");  // (and read on)
+                if (sized && p->tentative == 0 && at(p, Tok::RSquare)) fail(p, "'static' in '[]' needs a size after it");  // (and read on)
             }
             if ((p->lang_c || (flags & kDeclaratorParam)) && at(p, Tok::Star) && peek(p).kind == Tok::RSquare) {
                 // ("[*]": clang has it in C++ too.)
@@ -4657,6 +4666,11 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                     const Tok message = p->toks.data[p->pos - 2].kind;
                     const Tok before = p->toks.data[p->pos - 3].kind;
                     if (message > Tok::StringLiteral && message <= Tok::Utf32StringLiteral && before == Tok::Comma) fail(p, "an unevaluated string literal cannot have an encoding prefix");
+                }
+                // (Before C++26 the message is a string literal.)
+                if (ok && (p->lang_c || !p->cxx26) && p->tentative == 0 && p->node != 0) {
+                    const u32 message = p->nodes.data[p->node].next;
+                    if (message != 0 && p->nodes.data[message].kind != NodeKind::String) fail(p, "the message of static_assert is a string literal");  // (and read on)
                 }
                 // (The condition is the first of the list; the message after it is not kept.)
                 if (ok && p->tentative == 0 && p->node != 0) {

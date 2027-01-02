@@ -8341,7 +8341,10 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     if (t->s->p->decls.data[decl].kind != DeclKind::Function || (function_overloads(t->s, decl, alone, &overloads, false, name_place(n)) ? overloads == 1 : only_function_of_namespace(t->s, decl))) {
         report_deprecated_use(t, n.tok, decl);
     }
-    if (t->s->p->decls.data[decl].kind != DeclKind::Function) report_member_access(t, n, decl, depth);
+    // ("auto p = C::f;" of a private static function: named, not called. "&C::f" and a call are looked at where they are.)
+    if (t->s->p->decls.data[decl].kind != DeclKind::Function ||
+        (n.extra != 0 && n.extra < n.tok && !tok_is(t->s, n.extra - 1, Tok::Amp) && !tok_is(t->s, n.tok + 1, Tok::LParen) && !tok_is(t->s, n.tok + 1, Tok::Less) && !several_functions(t->s, decl, 0)))
+        report_member_access(t, n, decl, depth);
     through_variable_template_using(t->s->p, &decl);
     if (t->s->p->decls.data[decl].kind == DeclKind::Property) {
         PropertyUse use = {};
@@ -17070,6 +17073,10 @@ static bool pointers_meet(Sema* s, QualType a, QualType b) {
 static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 count) {
     Sema* s = t->s;
     if (count != 2 || t->op_tok == 0 || t->judging || s->unevaluated != 0) return;
+    // (C: complex numbers have no order.)
+    for (u32 i = 0; i < 2 && s->p->lang_c && (op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual); ++i) {
+        if (operands[i].type != 0 && !is_unresolved(s, operands[i].type) && canonical_type(s, operands[i].type).kind == TypeKind::Complex) return sema_report_types(s, t->op_tok, DiagCode::InvalidOperands, operands[0].type, operands[1].type);
+    }
     const Scalar a = scalar_kind(t, operands[0]);
     const Scalar b = scalar_kind(t, operands[1]);
     if (a == Scalar::None || b == Scalar::None) return;
@@ -26390,6 +26397,10 @@ Expr cast_expr(Typer* t, const Node& n) {
     const Type c = canonical_type(s, type);
     const u32 value_node = n.first != 0 ? s->p->nodes.data[n.first].next : 0;
     require_complete(t, type, n.tok, DiagCode::IncompleteCast);
+    // ("(int())a": no cast gives a function or an array.)
+    if (n.kind == NodeKind::CStyleCast && !t->judging && !t->in_template && t->body_inst == 0 && !is_unresolved(s, type) && (c.kind == TypeKind::Function || c.kind == TypeKind::Array)) {
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+    }
     if (n.kind == NodeKind::NamedCast && typed_for_code(t) && value_node != 0 &&
         s->p->nodes.data[value_node].next == 0 && s->p->nodes.data[value_node].kind != NodeKind::InitList && s->p->nodes.data[value_node].kind != NodeKind::Pack &&
         !is_unresolved(s, type)) {
@@ -43640,13 +43651,17 @@ static void check_statements(StatementCheck* c, u32 node, u32 loops, u32 switche
             case NodeKind::SehExcept:
             case NodeKind::SehFinally: break;
             case NodeKind::DeclStmt: {
-                // (C++: a variable a jump may not go past: one that is initialized, or whose type is not trivial.)
-                if (c->s->p->lang_c) continue;
+                // (C++: a variable a jump may not go past: one that is initialized, or whose type is not trivial. C: an array whose
+                // length is not constant.)
                 for (u32 x = n.ref; x < n.extra && x < c->s->p->decls.count && c->var_count < 64; ++x) {
                     const Decl& v = c->s->p->decls.data[x];
                     if (v.kind != DeclKind::Var || (v.flags & kDeclTemplated) || has_specifier(c->s, x, Kw::static_) || has_specifier(c->s, x, Kw::extern_) || has_specifier(c->s, x, Kw::typedef_)) continue;
                     bool bypassable = v.init != 0;
-                    if (!bypassable) {
+                    if (c->s->p->lang_c) {
+                        const QualType type = decl_type(c->s, x, 0);
+                        const Type array = type != 0 && !is_unresolved(c->s, type) ? canonical_type(c->s, type) : Type{};
+                        bypassable = array.kind == TypeKind::Array && (array.flags & kTypeVariable) != 0;
+                    } else if (!bypassable) {
                         QualType type = decl_type(c->s, x, 0);
                         bypassable = type_is_trivial(c->s, type) == 0;
                     }
@@ -44355,7 +44370,7 @@ static void check_function_statements(Sema* s, u32 decl) {
         }
     }
     // (A goto past a variable's declaration is clang-cl's -Wmicrosoft-goto, not an error.)
-    if (c.local_labels || p->lang_c || !s->options.strict) return;
+    if (c.local_labels || (!p->lang_c && !s->options.strict)) return;
     for (u32 g = 0; g < c.goto_count; ++g) {
         for (u32 l = 0; l < c.label_count; ++l) {
             if (tok_at(s, c.labels[l]).ident != tok_at(s, c.gotos[g]).ident) continue;
@@ -49060,6 +49075,11 @@ static void check_string_fits(Sema* s, u32 decl) {
         whole = element.kind == TypeKind::Builtin && (element.builtin == Builtin::Char || element.builtin == Builtin::SChar || element.builtin == Builtin::UChar);
     }
     if (whole && string_of_other_characters(s, type, init)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StringOfOtherCharacters);
+    // ("float a[] = "x";": a string is the whole of no such array.)
+    if (init == d.init && canonical_type(s, type).kind == TypeKind::Array && tok_is(s, p->nodes.data[init].tok - 1, Tok::Equal)) {
+        const Type element = canonical_type(s, canonical_type(s, type).a);
+        if (element.kind == TypeKind::Pointer || (element.kind == TypeKind::Builtin && is_arithmetic(element) && !builtin_is_integer(element.builtin))) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StringOfOtherCharacters);
+    }
     if (p->lang_c) return;
     if (string_overflows(s, type, init)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StringTooLong);
 }

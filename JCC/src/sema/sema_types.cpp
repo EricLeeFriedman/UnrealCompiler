@@ -1680,6 +1680,7 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::MemberOfDeclaredClass: return "a member is reached in a class that is only declared";
         case DiagCode::StaticInAnonymousUnion: return "an anonymous class or union cannot have a static data member";
         case DiagCode::InstantiationUndefined: return "an explicit instantiation of a template that is not defined";
+        case DiagCode::AccessRedeclared: return "a member is declared again with another access than it had";
         case DiagCode::MemberWithoutTemplateArguments: return "a member of a class template is defined with the template's parameters, \"A<T>::\"";
         case DiagCode::MemberHeadDiffers: return "the template parameters do not match the class template's";
         case DiagCode::ConceptRedefined: return "a concept is defined twice";

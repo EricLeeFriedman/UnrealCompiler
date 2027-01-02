@@ -23836,6 +23836,19 @@ static void check_redefinition(Sema* s, u32 decl) {
             }
         }
     }
+    if (is_class && !p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && (d.reserved & kDeclAccessMask) != 0 && p->scopes.data[d.scope].kind == ScopeKind::Class &&
+        !(d.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization | kDeclFriend | kDeclLocal | kDeclLambda | kDeclTypedefName))) {
+        // "public: class A; private: class A {};": a member is declared again with the access it had.
+        for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 64; before = p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = p->decls.data[before];
+            if (o.scope != d.scope || o.kind != DeclKind::Class || (o.reserved & kDeclAccessMask) == 0 || (o.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization | kDeclFriend))) continue;
+            if ((o.reserved & kDeclAccessMask) != (d.reserved & kDeclAccessMask)) {
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AccessRedeclared);
+                return;
+            }
+            break;
+        }
+    }
     if (d.kind == DeclKind::Enum && d.name != 0 && d.name < kNameSpecial && d.own_scope != 0 && !(d.flags & (kDeclTemplated | kDeclHidden | kDeclSpecialization | kDeclFriend)) &&
         !(p->scopes.data[d.scope].flags & kScopeTemplated)) {
         for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 64; before = p->decls.data[before].prev_named, ++steps) {

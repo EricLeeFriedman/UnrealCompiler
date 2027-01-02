@@ -13818,7 +13818,9 @@ void check_member_of_template(Sema* s, u32 decl) {
         return;
     }
     if (tok_at(s, d.tok - 2).kind == Tok::Identifier) {
-        if (tok_at(s, d.tok - 2).ident == c.name) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberWithoutTemplateArguments);
+        // (The class may name itself again, "A<T>::A::f".)
+        const bool again = d.tok >= 4 && tok_is(s, d.tok - 3, Tok::ColonColon) && tok_is(s, d.tok - 4, Tok::Greater);
+        if (tok_at(s, d.tok - 2).ident == c.name && !again) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberWithoutTemplateArguments);
         return;
     }
     if (!tok_is(s, d.tok - 2, Tok::Greater)) return;

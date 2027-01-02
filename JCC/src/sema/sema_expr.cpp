@@ -8211,8 +8211,13 @@ static void report_deprecated_use(Typer* t, u32 tok, u32 decl, bool by_name = fa
     // ("__attribute__((unavailable))": no use of it at all.)
     // (Not of one of several functions of a name, of which another may be the one chosen.)
     if (marked_unavailable(t, decl) && !((by_name || s->p->lang_c) && d.kind == DeclKind::Function && one_of_several_functions(s, decl))) sema_report(s, tok, DiagSeverity::Error, DiagCode::UnavailableUse);
-    // (An enumerator of an enumeration marked deprecated is used as one marked itself.)
-    const bool of_deprecated = d.kind == DeclKind::Enumerator && d.parent != 0 && s->p->decls.data[d.parent].kind == DeclKind::Enum && deprecated_by_name(s, d.parent);
+    // (An enumerator of an enumeration marked deprecated is used as one marked itself, but not by the others: "{a, b = a + 1}".)
+    bool of_deprecated = d.kind == DeclKind::Enumerator && d.parent != 0 && s->p->decls.data[d.parent].kind == DeclKind::Enum && deprecated_by_name(s, d.parent);
+    if (of_deprecated) {
+        u32 end = d.tok;
+        while (end < tok && !tok_is(s, end, Tok::RBrace)) ++end;
+        of_deprecated = end < tok;
+    }
     if (!(s->options.warnings.words[0] & kWarnDeprecatedDeclarations) || !(of_deprecated || decl_is_deprecated(s, decl))) return;
     if (t->function != 0 && in_deprecated(s, t->function)) return;
     if (parse_warnings_off_at(s->p, tok).words[0] & kWarnDeprecatedDeclarations) return;
@@ -46360,15 +46365,25 @@ static bool has_no_effect(Typer* t, u32 node, u32 depth) {
 }
 
 // An expression whose value nothing takes.
-// The C library functions that clang marks "const": nothing but their result comes of a call.
-static bool only_of_its_arguments(Str name) {
+// Whether `fn` is one of the C library functions that clang marks "const", declared as the library does: nothing but their result comes of a call.
+static bool only_of_its_arguments(Sema* s, u32 fn) {
+    const Str name = ident_text(s, s->p->decls.data[fn].name);
+    bool named = false;
     static const char* const names[] = {"abs", "fabs", "ceil", "floor", "cbrt", "copysign", "fmax", "fmin", "nearbyint", "rint", "round", "trunc", "fma"};
     for (const char* known : names) {
         const Str one = str_from_cstr(known);
         // ("ceilf" too, but no "absf".)
-        if (str_eq(name, one) || (name.len == one.len + 1 && name.data[one.len] == 'f' && !str_eq(one, str_lit("abs")) && str_eq(Str{name.data, one.len}, one))) return true;
+        if (str_eq(name, one) || (name.len == one.len + 1 && name.data[one.len] == 'f' && !str_eq(one, str_lit("abs")) && str_eq(Str{name.data, one.len}, one))) named = true;
     }
-    return false;
+    if (!named) return false;
+    // (Each takes only what it returns: an int, a double, or a float where the name says so.)
+    const Type f = canonical_type(s, decl_type(s, fn, 0));
+    if (f.kind != TypeKind::Function || f.c == 0) return false;
+    const QualType number = type_builtin(s, str_eq(name, str_lit("abs")) ? Builtin::Int : name.data[name.len - 1] == 'f' ? Builtin::Float : Builtin::Double);
+    for (u32 i = 0; i < f.c; ++i) {
+        if ((canonical(s, s->type_lists.data[f.b + i]) & ~kQualMask) != canonical(s, number)) return false;
+    }
+    return canonical(s, f.a) == canonical(s, number);
 }
 
 // "static_cast<S>(z);": a conversion function of z's own class to S that says its result must be used.
@@ -46500,7 +46515,7 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
     if (!warn && n.kind == NodeKind::Call && (s->options.warnings.words[0] & kWarnUnusedValue) && !(parse_warnings_off_at(s->p, n.tok).words[0] & kWarnUnusedValue)) {
         const u64* chosen = s->callees.find(node_key(t, node));
         const u32 fn = chosen != nullptr && (*chosen >> 32) < 0xFFFFFFF0u ? static_cast<u32>(*chosen) : 0;
-        if (fn != 0 && fn < p->decls.count && p->decls.data[fn].kind == DeclKind::Function && (p->decls.data[fn].reserved & kDeclCLinkage) && only_of_its_arguments(ident_text(s, p->decls.data[fn].name)))
+        if (fn != 0 && fn < p->decls.count && p->decls.data[fn].kind == DeclKind::Function && (p->decls.data[fn].reserved & kDeclCLinkage) && only_of_its_arguments(s, fn))
             sema_report(s, first_token(s->p, node, 0), DiagSeverity::Warning, DiagCode::UnusedExpressionResult);
     }
 }

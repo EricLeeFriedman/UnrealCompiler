@@ -30986,14 +30986,14 @@ static bool qualified_name_refused(Typer* t, const Node& n, bool address, bool a
 }
 
 // Whether `member`, named with its class, is functions that are all called on an object.
-static bool names_only_methods(Typer* t, u32 member) {
+static bool names_only_methods(Typer* t, u32 member, bool templates = false) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (member == 0) return false;
     const u32 scope = p->decls.data[member].scope;
     for (u32 x = member; x != 0; x = p->decls.data[x].prev_named) {
         const DeclKind kind = p->decls.data[x].kind;
-        if (p->decls.data[x].scope == scope && ((kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) || is_static_member(s, x))) return false;
+        if (p->decls.data[x].scope == scope && ((kind != DeclKind::Function && !(templates && kind == DeclKind::FunctionTemplate)) || is_static_member(s, x))) return false;
     }
     return true;
 }
@@ -31770,7 +31770,7 @@ if (name.kind == NodeKind::Name && name.extra != 0 && name.extra != name.tok) {
                     u32 member_inst = 0;
                     // (Of a template-id, "T::template f<X>", whose class the arguments tell.)
                     if (member == 0 && tok_is(s, name.tok + 1, Tok::Less) && !resolve_name(t, name, &member, &member_inst)) member = 0;
-                    if (names_only_methods(t, member)) return 0;
+                    if (names_only_methods(t, member, true)) return 0;
                 }
                 int one = alone_valid(t, child, depth + 1);
                 if (one == 0) return 0;

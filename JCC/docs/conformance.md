@@ -218,7 +218,7 @@ For the code on `main` on 2027-01-01 (MSVC STL, `SingleSource` C++ and the rows 
 | clang, valid code compiled (`clang-accept`) | 4,963 | 565 | 564 | 99.8% |
 | clang, more valid code checked (`clang-valid`) | 8,985 | 2,649 | 2,643 | 99.8% |
 | lldb, compiler-rt and libc++abi test programs (`programs`) | 3,506 | 2,149 | 2,149 | 100% |
-| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,754 | 7,754 | 100% |
+| libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,751 | 7,751 | 100% |
 | libc++, wrong uses of the library (`libcxx-verify`) | 487 | 472 | 434 | 91.9% |
 | GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,321 | 602 | 600 | 99.7% |
 | The same on Windows | 1,321 | 852 | 842 | 98.8% |

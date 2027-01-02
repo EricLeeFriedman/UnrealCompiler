@@ -24681,7 +24681,8 @@ static Val reference_to_listed(Emit* e, u32 node, u32 list, const Expr& typed) {
     u64 size = 0;
     u32 align = 0;
     Why why = Why::None;
-    if ((!is_array && plain_layout(s, made) == nullptr) || !sema_size_align(s, made, &size, &align, &why) || size > 0xFFFFFFFFu) {
+    const TypeKind made_kind = canonical_type(s, made).kind;
+    if ((!is_array && made_kind == TypeKind::Record && plain_layout(s, made) == nullptr) || !sema_size_align(s, made, &size, &align, &why) || size > 0xFFFFFFFFu) {
         return fail(e, "a reference made from a list for a type of this form");
     }
     Val v = {};
@@ -24690,8 +24691,16 @@ static Val reference_to_listed(Emit* e, u32 node, u32 list, const Expr& typed) {
     v.is_lvalue = true;
     const u32 site_before = e->object_site;
     e->object_site = kSiteStart | node;
-    if (is_array) array_into(e, list, v.text, made & ~kQualMask);
-    else construct_here(e, made & ~kQualMask, list, true, v.text);
+    const Scalar sc = is_array || made_kind == TypeKind::Record ? Scalar{} : scalar_of(s, made);
+    if (is_array) {
+        array_into(e, list, v.text, made & ~kQualMask);
+    } else if (made_kind != TypeKind::Record && s->p->nodes.data[list].first == 0) {
+        // (A number or a pointer: its value-initialized value.)
+        const bool boolean = sc.kind == kBool;  // (an i8 in memory)
+        putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", boolean ? "i8" : reg_type(sc), S(boolean ? str_lit("0") : zero_text(s, made, sc)), S(v.text), align);
+    } else {
+        construct_here(e, made & ~kQualMask, list, true, v.text);
+    }
     e->object_site = site_before;
     push_temp(e, v.text, made & ~kQualMask);
     return v;
@@ -24710,7 +24719,9 @@ Val cast_expr(Emit* e, u32 node) {
             return reference_to_listed(e, node, operand_node, typed);
         }
         const Node& list = s->p->nodes.data[operand_node];
-        if (list.first == 0 || list.first != list.last) return fail(e, "a reference made from a list of several");
+        // ("R{}" of a reference type: a temporary of the type referred to, value-initialized.)
+        if (list.first == 0) return reference_to_listed(e, node, operand_node, typed);
+        if (list.first != list.last) return fail(e, "a reference made from a list of several");
         operand_node = list.first;
     }
     if (n.kind == NodeKind::NamedCast && kw_at(s, n.tok) == Kw::dynamic_cast_) {

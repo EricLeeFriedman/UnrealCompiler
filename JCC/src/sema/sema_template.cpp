@@ -14340,6 +14340,26 @@ static void check_default_added_to_member(Sema* s, u32 decl) {
     }
 }
 
+// "template<class T> void f(T); template<class T> void f(T a = T()) {}": a function template is given the default arguments of its
+// function where it is first declared.
+static void check_default_added_to_template(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::FunctionTemplate || d.target == 0 || d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden)) ||
+        p->scopes.data[d.scope].kind == ScopeKind::Class || p->module_unit != 0 || p->module_imported) {
+        return;
+    }
+    u32 given = 0;
+    for (u32 c = p->decls.data[d.target].first_child; c != 0 && given == 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::Param && p->decls.data[c].init != 0) given = c;
+    }
+    for (u32 x = d.prev_named, steps = 0; given != 0 && x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& other = p->decls.data[x];
+        if (other.kind != DeclKind::FunctionTemplate || other.scope != d.scope || other.target == 0 || (other.flags & (kDeclSpecialization | kDeclFriend | kDeclHidden))) continue;
+        if (function_template_redefined(s, decl, x)) return sema_report(s, p->decls.data[given].tok, DiagSeverity::Error, DiagCode::DefaultArgumentAddedToTemplate);
+    }
+}
+
 // A deduction guide, "A(int) -> A<int>;": what it returns, where it stands, its template parameters, and that it is
 // written once.
 static void check_guide(Sema* s, u32 decl) {
@@ -14603,6 +14623,7 @@ void check_template_declaration(Sema* s, u32 decl) {
     }
     check_instantiated_member(s, decl);
     check_default_added_to_member(s, decl);
+    check_default_added_to_template(s, decl);
     check_guide(s, decl);
     check_specialized_where_declared(s, decl);
     check_may_be_specialized(s, decl);

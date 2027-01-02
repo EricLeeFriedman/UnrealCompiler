@@ -1056,6 +1056,7 @@ enum class DiagCode : u16 {
     PlaceholderConstraint,  // "std::integral auto x = 1.5;"
     SizeofNotPack,          // "sizeof...(T)" of a name that is no pack
     VoidForEllipsis,        // "printf(f())" of a function that returns none
+    DefaultArgumentAddedToTemplate,
     Count,
 };
 struct SemaDiag {

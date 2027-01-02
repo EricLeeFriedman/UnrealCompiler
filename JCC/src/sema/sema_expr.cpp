@@ -7140,6 +7140,12 @@ static Expr template_id_value(Typer* t, u32 node, const Node& n, u32 decl, u32 i
         t->invalid = true;
         return unknown();
     }
+    report_member_access(t, n, fn, 0);
+    // (A deleted one has no address, "&T::template f<int>".)
+    if (const DeclSyntax* x = syntax_or_null(s, fn); x != nullptr && (x->extra & kSyntaxDeleted) && t->env.inst != 0 && s->unevaluated != 0) {
+        t->invalid = true;
+        return unknown();
+    }
     QualType type = expr_decl_type(s, fn, made);
     if (type == 0 || is_unresolved(s, type)) return unknown();
     note_callee(s, node_key(t, node), fn, made);
@@ -8349,6 +8355,7 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         return property_named(t, n, &use) ? property_value(t, use) : unknown();
     }
     if (t->s->p->decls.data[decl].kind == DeclKind::VarTemplate) {
+        report_member_access(t, n, decl, depth);
         // A variable template's specialization is a variable of the type declared, with the arguments.
         u32 pattern = 0;
         u32 var_inst = 0;
@@ -9605,7 +9612,9 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
         QualType qualifier = 0;
         bool is_namespace = false;
         Why why = Why::None;
-        if (!tok_is(s, n.tok - 1, Tok::ColonColon) || !read_qualifier(s, n.extra, n.tok - 1, t->env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0) return;
+        // ("T::template f<int>" as "T::f<int>".)
+        const u32 colons = n.tok > 2 && kw_at(s, n.tok - 1) == Kw::template_ ? n.tok - 2 : n.tok - 1;
+        if (!tok_is(s, colons, Tok::ColonColon) || !read_qualifier(s, n.extra, colons, t->env, &qualifier, &is_namespace, &why) || is_namespace || qualifier == 0) return;
         const Type q = canonical_type(s, qualifier);
         if (q.kind == TypeKind::Enum && m->kind == DeclKind::Enum && n.tok >= 4 && tok_is(s, n.tok - 3, Tok::ColonColon) && tok_at(s, n.tok - 2).kind == Tok::Identifier &&
             tok_at(s, n.tok - 2).ident == m->name) {
@@ -32335,9 +32344,12 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
                 u32 quals = 0;
                 u8 category = kLvalue;
                 if (member_decl(&t, n, &named, &named_inst, &quals, &category, 0)) {
-                    if (p->decls.data[named].kind == DeclKind::Field) {
+                    if (p->decls.data[named].kind == DeclKind::Field || p->decls.data[named].kind == DeclKind::Var) {
+                        // (A static one's too, "decltype(a.s)".)
                         QualType declared = expr_decl_type(s, named, named_inst);
                         if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+                    } else if (p->decls.data[named].kind == DeclKind::Function && e.type != 0 && !t.invalid && canonical_type(s, e.type).kind == TypeKind::Function) {
+                        out = e.type;  // (a static member function's type)
                     } else if (p->decls.data[named].kind == DeclKind::Property) {
                         out = e.category == kPrvalue ? e.type : type_reference(s, e.type, e.category == kXvalue);
                     }

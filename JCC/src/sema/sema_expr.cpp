@@ -45829,6 +45829,15 @@ static void check_name_rival(Sema* s, const NameRival& rival) {
     sema_report(s, rival.tok, DiagSeverity::Error, DiagCode::AmbiguousReference);
 }
 
+// What a member initializer makes its member or base from: the list of "name{a, b}" itself, or the initializer, whose children
+// are the arguments of "name(a, b)". ("name({a})" gives a constructor a list.)
+static u32 initializer_given(const Sema* s, u32 child) {
+    const Parser* p = s->p;
+    const u32 first = p->nodes.data[child].first;
+    const bool list = first != 0 && p->nodes.data[first].kind == NodeKind::InitList && p->nodes.data[first].next == 0 && !tok_is(s, p->nodes.data[first].tok - 1, Tok::LParen);
+    return list ? first : child;
+}
+
 // Whether a member initializer is "name()".
 static bool given_nothing(const Sema* s, const Node& n) {
     return tok_is(s, n.extra, Tok::LParen) && tok_is(s, n.extra + 1, Tok::RParen);
@@ -52887,7 +52896,7 @@ static void want_initializer_constructors(Sema* s, u32 fn, u32 inst) {
         const bool field = n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Field;
         const QualType type = field ? decl_type(s, n.ref, inst) : read_type_id(s, n.tok, n.extra, t.env);
         if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record || !class_not_aggregate(s, type) || std_list_element(s, type) != 0) continue;
-        const OverloadResult made = constructor_for(&t, canonical(s, type) & ~kQualMask, child, true, 0);
+        const OverloadResult made = constructor_for(&t, canonical(s, type) & ~kQualMask, initializer_given(s, child), true, 0);
         if (made.kind == Overload::Chosen && made.implicit == kImplicitNone) want_body(s, made.decl, made.inst);
     }
 }
@@ -53364,7 +53373,7 @@ static u32 delegated_to(Sema* s, u32 ctor) {
     Typer t = {};
     typer_begin_body(s, &t, ctor);
     if (t.in_template) return 0;
-    const bool braces = init.first != 0 && p->nodes.data[init.first].kind == NodeKind::InitList && p->nodes.data[init.first].next == 0 && !tok_is(s, p->nodes.data[init.first].tok - 1, Tok::LParen);
+    const bool braces = initializer_given(s, child) != child;
     const OverloadResult r = constructor_for(&t, canonical(s, type_record(s, cls, 0)) & ~kQualMask, braces ? init.first : child, true, 0);
     return r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.inst == 0 ? r.decl : 0;
 }
@@ -53460,7 +53469,7 @@ static void check_member_initializers(Sema* s, u32 decl) {
                     Typer t = {};
                     typer_begin_body(s, &t, decl);
                     if (!t.in_template && canonical_type(s, named).d == 0) {
-                        const bool braces = n.first != 0 && p->nodes.data[n.first].kind == NodeKind::InitList && p->nodes.data[n.first].next == 0 && !tok_is(s, p->nodes.data[n.first].tok - 1, Tok::LParen);
+                        const bool braces = initializer_given(s, child) != child;
                         const OverloadResult r = constructor_for(&t, canonical(s, named) & ~kQualMask, braces ? n.first : child, true, 0);
                         if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0) {
                             const QualType here = decl_type(s, decl, 0);
@@ -54061,7 +54070,7 @@ static void check_delegation(Sema* s, u32 ctor, u32 inst) {
     }
     const QualType self = inst != 0 ? t.this_type : special != 0 ? type_record(s, p->decls.data[s->insts.data[special].tmpl].target, special) : type_record(s, tag_key(s, home.owner), 0);
     const Node& init = p->nodes.data[node];
-    const bool braces = init.first != 0 && p->nodes.data[init.first].kind == NodeKind::InitList && p->nodes.data[init.first].next == 0 && !tok_is(s, p->nodes.data[init.first].tok - 1, Tok::LParen);
+    const bool braces = initializer_given(s, node) != node;
     const OverloadResult r = constructor_for(&t, canonical(s, self) & ~kQualMask, braces ? init.first : node, true, 0);
     report_no_constructor(s, &t, init.tok, r);
     report_constructor_called(s, &t, init.tok, braces ? init.first : node, r);
@@ -54148,7 +54157,7 @@ static void check_parts_made(Sema* s, u32 decl) {
         else made = read_type_id(s, init.tok, init.extra, t.env);
         if (made == 0 || is_unresolved(s, made)) continue;
         // ("member{t}": from the list in its braces; "member({t})" gives a constructor one.)
-        const bool braces = init.first != 0 && p->nodes.data[init.first].kind == NodeKind::InitList && p->nodes.data[init.first].next == 0 && !tok_is(s, p->nodes.data[init.first].tok - 1, Tok::LParen);
+        const bool braces = initializer_given(s, child) != child;
         const TypeKind kind = canonical_type(s, made).kind;
         if (braces && kind != TypeKind::LValueRef && kind != TypeKind::RValueRef) report_made_by_list(&t, made, init.first, true);
         if (kind != TypeKind::Record) continue;

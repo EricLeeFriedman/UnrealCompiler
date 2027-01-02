@@ -3550,6 +3550,8 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                               std_list_element(s, target) != 0);
         if (related) {
             Expr element = list_element(s, arg);
+            // (A reference that could change a bit-field is judged as beside any object, and is an error once chosen.)
+            if (tc.kind == TypeKind::LValueRef && (qt_quals(target) & kQualConst) == 0) element.bit_width = 0;
             return convert(s, element, to, false, false, 0);
         }
         if (const TypeKind kind = type_of(s, target).kind;
@@ -3721,7 +3723,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             Expr element = list_element(s, arg);
             element.is_null = arg.list_zero;
             // (A bit-field is promoted by its width; a reference that could change it is judged as beside any object, and is an error once chosen.)
-            if (tc.kind != TypeKind::LValueRef || (target_quals & kQualConst) != 0) element.bit_width = arg.list_bits;
+            if (tc.kind == TypeKind::LValueRef && (target_quals & kQualConst) == 0) element.bit_width = 0;
             return convert(s, element, to, false, false, 0);
         }
         if (arg.list_count == 1 && arg.list_nested == 0 && arg.designated == 0 && arg.type != 0 && !is_unresolved(s, arg.type) &&

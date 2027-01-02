@@ -25829,7 +25829,8 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         // (That is made as by "T t = x": an explicit constructor that ties with another in "T t(x)" is none of it.)
         if (up == 0 && down == 0)
             return (tc.kind == TypeKind::RValueRef || (object_qualifiers(s, tc.a) & kQualMask) == kQualConst) && class_not_made_of(s, tc.a, from) &&
-                           expr_converts(s, from, to) != 1
+                           !(resolve_constructor(s, canonical(s, tc.a) & ~kQualMask, &from, 1, true, false).surely_ambiguous &&
+                             expr_converts(s, from, to) == 1)
                        ? 0
                        : -1;
         if (drops || !taken) return 0;
@@ -34134,7 +34135,11 @@ static int chosen_throws(ListItems* items, QualType self, const OverloadResult& 
         const QualType gives = conversion_target(s, chosen.converter, chosen.converter_inst);
         note_throws(items, function_throws(s, chosen.converter, chosen.converter_inst, 0));
         if (gives != 0 && (canonical(s, gives) & ~kQualMask) == self) return items->result;
-        const QualType from_itself[2] = {self, gives};
+        // (By the copy or the move itself, no template that would take what the function returns as well.)
+        const bool copied = chosen.implicit == kImplicitCopy;
+        const QualType taken =
+            copied ? type_reference(s, self | kQualConst, false) : chosen.implicit == kImplicitMove ? type_reference(s, self, true) : gives;
+        const QualType from_itself[2] = {self, taken};
         note_throws(items, chosen.decl != 0 && chosen.implicit == kImplicitNone ? maker_throws(s, self, chosen.decl, chosen.inst, 0)
                                                                                 : constructing_throws(s, from_itself, 2));
         return items->result;

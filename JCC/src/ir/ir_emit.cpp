@@ -20114,7 +20114,8 @@ static Val new_array(Emit* e, u32 node, const NewParts& parts, NewCheck* check) 
             fixed = count.text.data[i] >= '0' && count.text.data[i] <= '9' && known <= ~u32{0};
             known = known * 10 + static_cast<u64>(count.text.data[i] - '0');
         }
-        wide = !fixed && count.scalar.bits > 32;
+        // (Or one that may be negative, which is a number near the largest once it is 64 bits wide: "new int[-1]".)
+        wide = !fixed && (count.scalar.bits > 32 || count.scalar.is_signed || count.scalar.signed_number);
     }
     fixed = fixed && known <= ~u32{0};
     u64 given = 0;

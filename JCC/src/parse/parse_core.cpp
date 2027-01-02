@@ -551,6 +551,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->ptms.init(&p->arena);
     p->early_members.init(&p->arena);
     p->pragma_unused.init(&p->arena);
+    p->lost_captures.init(&p->arena);
     p->class_only_declspecs.init(&p->arena);
     p->vtordisp_value = 0;
     p->vtordisp_depth = 0;

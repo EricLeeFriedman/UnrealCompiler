@@ -610,6 +610,7 @@ struct Parser {
     Array<u32> trait_nodes;         // the TypeTrait nodes read to their ")"; `op` is how many operands each has, 0xFFFF with a "..."
     Array<u32> virtual_names;       // the names of functions written "virtual", each as often as it is
     Array<u32> consteval_names;     // the names of functions written "consteval" (a constructor's is its class's), each as often as it is
+    Array<u32> lost_captures;       // the tokens of the names a lambda captures that nothing visible declares
     Array<u32> typedefs;            // every declaration that is a Typedef or an AliasTemplate, in order
     Array<OutsideName> outside_names;
     Array<UnfoundName> unfound_names;  // (not one that a base which depends on a template's parameters may have; may hold one twice)

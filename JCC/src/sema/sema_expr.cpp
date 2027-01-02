@@ -47412,6 +47412,9 @@ static void check_names_declared(Sema* s) {
     // (After a parse error declarations may be missing.)
     u32 end = p->toks.count;
     for (u32 i = 0; i < p->diags.count; ++i) end = p->diags.data[i].tok < end ? p->diags.data[i].tok : end;
+    for (u32 i = 0; i < p->lost_captures.count; ++i) {
+        if (p->lost_captures.data[i] < end) sema_report(s, p->lost_captures.data[i], DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
+    }
     u32 attribute_end = 0;
     u32 offset_member = 0;  // the name after the comma of the last "offsetof(type, member)"
     u32 argument_end = 0;  // of an attribute whose arguments are looked at

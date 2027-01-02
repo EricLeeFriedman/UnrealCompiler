@@ -2286,6 +2286,10 @@ bool parse_lambda(Parser* p) {
                 const NameKind kind = found != 0 ? classify(p, found) : NameKind::Unknown;
                 const DeclKind of = found != 0 ? p->decls.data[found].kind : DeclKind::Var;
                 if (p->tentative == 0 && (kind == NameKind::Type || kind == NameKind::ClassTemplate || kind == NameKind::Namespace || of == DeclKind::Field || of == DeclKind::Enumerator)) fail(p, "a lambda captures a variable");  // (and read on)
+                // (A variable to capture is a local one, all of which are declared by now: a name that nothing
+                // visible declares is wrong, whatever else in the file has that name. Not "__func__" and its like.)
+                const Str text = found == 0 && p->tentative == 0 ? strtab_get(&p->pp->session->idents, StrId{name}) : Str{};
+                if (text.len != 0 && !(text.len > 1 && text.data[0] == '_' && text.data[1] == '_')) p->lost_captures.push(name_tok);
             }
             if (at(p, Tok::Equal) || at(p, Tok::LBrace) || at(p, Tok::LParen)) {
                 // An init-capture declares a variable, which its own initializer does not see:

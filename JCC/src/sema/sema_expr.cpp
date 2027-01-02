@@ -32701,7 +32701,7 @@ static int lambda_noexcept_for_call(Typer* t, u32 lambda, u32 call, QualType clo
     return result;
 }
 
-static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth);
+int function_throws(Sema* s, u32 fn, u32 inst, u32 depth);
 
 // Whether the comparison operator `fn` declared "= default" may throw: as the comparisons of the class's bases and members it is made of
 // do ([except.spec]/11). 0, 1 or -1 as function_throws has them.
@@ -32792,7 +32792,7 @@ static int defaulted_special_throws(Sema* s, u32 fn, u32 inst) {
 
 // Whether calling function `fn` (in `inst`) may throw, by its exception specification: 0 if it
 // certainly does not, 1 if it may, -1 if not told.
-static int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
+int function_throws(Sema* s, u32 fn, u32 inst, u32 depth) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[fn];
     if (d.kind != DeclKind::Function) return -1;

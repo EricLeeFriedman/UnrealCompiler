@@ -6822,6 +6822,16 @@ int assigning_throws(Sema* s, const Expr& to, const Expr& from) {
 int making_throws(Sema* s, const Expr& from, QualType to) {
     if (from.type == 0 || is_unresolved(s, from.type) || is_unresolved(s, to) || from.is_list) return -1;
     const QualType types[2] = {to, type_reference(s, canonical(s, from.type), from.category != kLvalue)};
+    // (This is copy-initialization: no explicit constructor is among them, though is_constructible's "T t(a)" may find one the better match.)
+    const Type made = canonical_type(s, to);
+    const Type source = canonical_type(s, from.type);
+    if (made.kind == TypeKind::Record && !(source.kind == TypeKind::Record && source.a == made.a && source.d == made.d)) {
+        const OverloadResult r = resolve_constructor(s, canonical(s, to) & ~kQualMask, &from, 1, true, false);
+        if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.converter == 0 && r.decl != 0 && constructor_is_explicit(s, r.decl, r.inst) == 0) {
+            const int throws = function_throws(s, r.decl, r.inst, 0);
+            if (throws >= 0) return throws == 1 || defaults_throw(s, types, 2) ? 1 : 0;
+        }
+    }
     Value quiet = {};
     Why why = Why::None;
     if (!trait_value(s, Trait::IsNothrowConstructible, types, 2, &quiet, &why)) return -1;

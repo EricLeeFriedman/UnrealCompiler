@@ -31267,7 +31267,6 @@ static void report_function_cast(Typer* t, u32 tok, Kw word, u32 operand, QualTy
     if (named_cast_judged(s, word, target, given) == 0) sema_report(s, tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
 }
 
-// Whether `node` names several functions or templates, which an argument of a call or an operand picks one of.
 // Whether "x.f" names several member functions of the object's class, those a using-declaration brings among them.
 static bool names_several_members(Typer* t, const Node& member) {
     u32 fns[8] = {};
@@ -31279,6 +31278,7 @@ static bool names_several_members(Typer* t, const Node& member) {
     return resolve_set(t, member, &found, &inst) && member_overloads(t->s, found, inst, fns, insts, pointers, &count) && count > 1;
 }
 
+// Whether `node` names several functions or templates, which an argument of a call or an operand picks one of.
 static bool names_several(Typer* t, u32 node) {
     NamedFunctions found = {};
     Expr set = {};
@@ -31765,7 +31765,7 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                 u32 named = child;
                 while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
                 const Node& name = p->nodes.data[named];
-if (name.kind == NodeKind::Name && name.extra != 0 && name.extra != name.tok) {
+                if (name.kind == NodeKind::Name && name.extra != 0 && name.extra != name.tok) {
                     u32 member = qualified_member(t, name);
                     u32 member_inst = 0;
                     // (Of a template-id, "T::template f<X>", whose class the arguments tell.)
@@ -37382,8 +37382,6 @@ static bool static_member_functions(Typer* t, const Node& nn, u32* fns, u32* ins
     *count = kept;
     return kept != 0;
 }
-
-
 
 static bool list_makes_object(Typer* t, u32 list, QualType type, u32 depth);
 static bool list_makes_scalar(Typer* t, u32 list, QualType type, u32 depth);
@@ -46389,6 +46387,32 @@ static u32 names_declaration(const Parser* p, u32 node, u32 decl, u32 depth) {
 }
 
 // "[[likely]] int x;" and "int a[10] [[maybe_unused]];": the one is of statements and not of a declaration, the other here of a type.
+// -Wignored-qualifiers: "const int f();". Of a type that is no class, a value returned has no "const" or "volatile":
+// clang says so where one is written, not where a type's name brings it.
+static void check_return_qualifiers(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || d.tok == 0 || p->lang_c || (d.flags & (kDeclTemplated | kDeclSpecialization)) || (p->scopes.data[d.scope].flags & kScopeTemplated) || decl_is_dependent(s, decl)) return;
+    if (d.name == kNameConstructor || d.name == kNameDestructor || d.name == kNameConversion) return;
+    const QualType ft = decl_type(s, decl, 0);
+    if (ft == 0 || is_unresolved(s, ft)) return;
+    const Type f = canonical_type(s, ft);
+    if (f.kind != TypeKind::Function || f.a == 0 || is_unresolved(s, f.a) || qt_quals(canonical(s, f.a)) == 0) return;
+    const Type r = canonical_type(s, f.a);
+    if (r.kind != TypeKind::Builtin && r.kind != TypeKind::Enum && r.kind != TypeKind::Pointer && r.kind != TypeKind::MemberPointer) return;
+    // (What is written before the name: of a pointer, only what follows its last "*" is the value's own.)
+    const bool pointer = r.kind == TypeKind::Pointer || r.kind == TypeKind::MemberPointer;
+    u32 said = 0;
+    for (u32 t = d.tok - 1, angles = 0, steps = 0; t != 0 && steps < 48; --t, ++steps) {
+        if (tok_is(s, t, Tok::Greater)) ++angles;
+        else if (tok_is(s, t, Tok::Less)) angles -= angles != 0;
+        if (angles != 0) continue;
+        if (tok_is(s, t, Tok::Semi) || tok_is(s, t, Tok::LBrace) || tok_is(s, t, Tok::RBrace) || tok_is(s, t, Tok::Colon) || tok_is(s, t, Tok::RParen) || (pointer && tok_is(s, t, Tok::Star))) break;
+        if (kw_at(s, t) == Kw::const_ || kw_at(s, t) == Kw::volatile_) said = t;
+    }
+    if (said != 0) sema_report(s, said, DiagSeverity::Warning, DiagCode::IgnoredQualifiers);
+}
+
 static void check_attribute_placement(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -49097,6 +49121,18 @@ static bool plain_value(const Parser* p, u32 value, u32 depth) {
     return true;
 }
 
+// Whether computing the value does nothing else: plain values and what the operators make of them.
+static bool reads_alone(const Parser* p, u32 value, u32 depth) {
+    if (value == 0 || plain_value(p, value, 0)) return true;
+    const Node& n = p->nodes.data[value];
+    if (n.kind == NodeKind::Sizeof || n.kind == NodeKind::Alignof) return true;
+    if (depth > 8 || (n.kind != NodeKind::InitList && n.kind != NodeKind::ParenInit && n.kind != NodeKind::Unary && n.kind != NodeKind::Binary && n.kind != NodeKind::Conditional && n.kind != NodeKind::Paren)) return false;
+    for (u32 child = n.first; child != 0; child = p->nodes.data[child].next) {
+        if (!reads_alone(p, child, depth + 1)) return false;
+    }
+    return true;
+}
+
 // Whether a value of `type` is numbers and pointers only, which making and dropping does nothing else.
 static bool plain_numbers(Sema* s, QualType type) {
     for (u32 depth = 0; depth < 8 && type != 0 && !is_unresolved(s, type); ++depth) {
@@ -49177,7 +49213,11 @@ static void check_unused_members(Sema* s) {
             if (!fields || (d.reserved & kDeclAccessMask) != kDeclPrivate || !in_main_file(s, d.tok) || !plain_numbers(s, decl_type(s, decl, 0)) || !plain_value(p, d.init, 0)) continue;
         } else if (d.kind == DeclKind::Var) {
             const QualType type = decl_type(s, decl, 0);
-            if (!constants || x == nullptr || p->scopes.data[d.scope].kind != ScopeKind::Namespace || (d.reserved & kDeclCLinkage) || !in_main_file(s, d.tok) || !plain_numbers(s, type) || !plain_value(p, d.init, 0)) continue;
+            if (!constants || x == nullptr || p->scopes.data[d.scope].kind != ScopeKind::Namespace || (d.reserved & kDeclCLinkage) || !in_main_file(s, d.tok) || !plain_numbers(s, type)) continue;
+            // (A "constexpr" one's value does nothing else, whatever it is written as.)
+            bool constant = false;
+            for (u32 t = x->spec_first; t < d.tok && !constant; ++t) constant = kw_at(s, t) == Kw::constexpr_;
+            if (!constant && !reads_alone(p, d.init, 0)) continue;
             bool internal = declared_static(s, x);
             for (u32 scope = d.scope; !internal && scope != 0 && p->scopes.data[scope].kind == ScopeKind::Namespace; scope = p->scopes.data[scope].parent) {
                 const u32 owner = p->scopes.data[scope].owner;
@@ -54910,6 +54950,9 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_c_enum(s, decl);
     for (u32 decl : checked.decls) check_c_alignment_and_parameters(s, decl);
     for (u32 decl : checked.decls) check_attribute_placement(s, decl);
+    if (s->options.warnings.words[2] & kThirdIgnoredQualifiers) {
+        for (u32 decl : checked.decls) check_return_qualifiers(s, decl);
+    }
     for (u32 decl : checked.decls) check_array_size(s, decl);
     for (u32 decl : checked.decls) check_unknown_type(s, decl);
     for (u32 decl : checked.decls) check_template_name_reached(s, decl);

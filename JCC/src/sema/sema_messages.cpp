@@ -226,6 +226,7 @@ const char* text_with_name(DiagCode code) {
     switch (code) {
         case DiagCode::UnusedVariable: return "the variable '%' is never used";
         case DiagCode::UnusedLambdaCapture: return "lambda capture '%' is not used";
+        case DiagCode::IgnoredQualifiers: return "'%' on the type a function returns has no effect";
         case DiagCode::UnusedLocalTypedef: return "unused typedef '%'";
         case DiagCode::UnusedPrivateField: return "private field '%' is not used";
         case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qualifier";
@@ -997,7 +998,7 @@ Str sema_write_warnings(Sema* s, Arena* arena, const MessageOptions& options) {
     w.p = s->p;
     for (u32 i = 0; i < pp->warnings.count; ++i) write_pp_warning(&w, i);
     write_sema_messages(&w, s, false);
-    if (pp->warning_count > pp->warnings.count || s->diags.count - s->error_count >= kMaxDiags)
+    if (pp->warning_count > pp->warnings.count || s->diags.count - s->error_count >= kMaxWarnings)
         put(&w, str_lit("note: there may be more warnings than are shown for this file\n"));
     return Str{w.text.data, w.text.count};
 }
@@ -1020,6 +1021,7 @@ Str sema_warning_name(DiagCode code) {
     switch (code) {
         case DiagCode::UnusedVariable: return str_lit("unused-variable");
         case DiagCode::UnusedLambdaCapture: return str_lit("unused-lambda-capture");
+        case DiagCode::IgnoredQualifiers: return str_lit("ignored-qualifiers");
         case DiagCode::UnusedLocalTypedef: return str_lit("unused-local-typedef");
         case DiagCode::UnusedPrivateField: return str_lit("unused-private-field");
         case DiagCode::UnusedConstVariable: return str_lit("unused-const-variable");

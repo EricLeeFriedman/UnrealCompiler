@@ -821,6 +821,7 @@ u64 sema_third_warning_bit(DiagCode code) {
         case DiagCode::UninitializedLocal: return kThirdUninitializedLocal;
         case DiagCode::MisleadingIndentation: return kThirdMisleadingIndentation;
         case DiagCode::UnusedLambdaCapture: return kThirdUnusedLambdaCapture;
+        case DiagCode::IgnoredQualifiers: return kThirdIgnoredQualifiers;
         case DiagCode::UnusedLocalTypedef: return kThirdUnusedLocalTypedef;
         case DiagCode::UnusedPrivateField: return kThirdUnusedPrivateField;
         case DiagCode::UnusedConstVariable: return kThirdUnusedConstVariable;
@@ -949,7 +950,7 @@ void sema_report_more(Sema* s, u32 tok, DiagSeverity severity, DiagCode code, u3
     if (severity == DiagSeverity::Warning && warnings_any(parse_warnings_off_at(s->p, tok), sema_warning_bits(code))) return;
     if (s->diags.arena == nullptr) s->diags.init(&s->arena);
     // (Counted apart: an error is not lost for the warnings before it.)
-    if ((severity == DiagSeverity::Error ? s->error_count : s->diags.count - s->error_count) >= kMaxDiags) return;
+    if (severity == DiagSeverity::Error ? s->error_count >= kMaxDiags : s->diags.count - s->error_count >= kMaxWarnings) return;
     for (u32 i = 0; i < s->diags.count; ++i) {
         SemaDiag& told = s->diags.data[i];
         if (told.tok != tok) continue;
@@ -1598,6 +1599,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::DeprecatedDeclaration: return "a function, variable or member marked deprecated is used";
         case DiagCode::UnusedVariable: return "a local variable is never used";
         case DiagCode::UnusedLambdaCapture: return "a lambda capture is not used";
+        case DiagCode::IgnoredQualifiers: return "a qualifier on a return type has no effect";
         case DiagCode::UnusedLocalTypedef: return "a local typedef is never used";
         case DiagCode::UnusedPrivateField: return "a private field is never used";
 case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qualifier";

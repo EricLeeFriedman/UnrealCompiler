@@ -8367,6 +8367,12 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
         return of_declared(t->s, type, true);
     }
     DeclKind named_kind = t->s->p->decls.data[decl].kind;
+    // ("T::template f<int>" of a T whose f is no template: no expression, which takes a specialization away.)
+    if (t->env.inst != 0 && (named_kind == DeclKind::Var || named_kind == DeclKind::Field || named_kind == DeclKind::Enumerator) && n.tok > 1 &&
+        kw_at(t->s, n.tok - 1) == Kw::template_ && tok_is(t->s, n.tok + 1, Tok::Less)) {
+        t->invalid = true;
+        return unknown();
+    }
     // (A class's "using B::f;" does too; one of a member that is no function was gone through above.)
     const bool of_class = named_kind == DeclKind::UsingDecl && t->s->p->scopes.data[t->s->p->decls.data[decl].scope].kind == ScopeKind::Class;
     if ((named_kind == DeclKind::FunctionTemplate || named_kind == DeclKind::Function || of_class || brings_functions(t->s->p, decl)) &&

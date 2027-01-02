@@ -2997,6 +2997,15 @@ QualType read_declarator(Reader* r, QualType base, bool* has_name) {
                 }
                 continue;
             }
+            // ("int a[E::e];" of a scoped enumeration, "constexpr float n = 3; int a[n];".)
+            if (!s->p->lang_c && v.type != 0 && v.object == 0 && !is_unresolved(s, v.type)) {
+                const Type of = canonical_type(s, v.type);
+                if ((of.kind == TypeKind::Enum && expr_is_scoped_enum(s, of)) || (of.kind == TypeKind::Builtin && (of.builtin == Builtin::Float || of.builtin == Builtin::Double || of.builtin == Builtin::LongDouble))) {
+                    if (r->env.inst == 0) sema_report(s, one.open + 1, DiagSeverity::Error, DiagCode::ArraySizeNotInteger);
+                    base = type_unresolved(s, Why::Substitution, one.open);
+                    continue;
+                }
+            }
             if (!v.is_unsigned && value_signed(v) < 0) {
                 // A negative bound: no type, "int(&)[!!B * 2 - 1]" failing to substitute. Written
                 // with numbers alone, "int a[-1];", it is an error whatever the context.

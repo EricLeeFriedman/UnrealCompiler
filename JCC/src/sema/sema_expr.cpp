@@ -26716,7 +26716,7 @@ static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& fr
     // ("const_cast<int&&>(0)": a number or a pointer has no object to refer to, though a class or an array prvalue is given one.)
     if (tc.kind == TypeKind::RValueRef && !glvalue && word == Kw::const_cast_ && (is_arithmetic(dc) || dc.kind == TypeKind::Enum || (dc.kind == TypeKind::Pointer && fc.kind != TypeKind::Array))) return true;
     if (word == Kw::const_cast_) {
-        if (tc.kind == TypeKind::MemberPointer) return canonical_type(s, tc.a).kind == TypeKind::Function || (!from_null && dc.kind != TypeKind::MemberPointer);
+        if (tc.kind == TypeKind::MemberPointer) return canonical_type(s, tc.a).kind == TypeKind::Function || (!from_null && (dc.kind != TypeKind::MemberPointer || !similar_types(s, to, source)));
         if (to_ref) return canonical_type(s, tc.a).kind == TypeKind::Function || !similar_types(s, tc.a, from.type) || !same_array_bounds(s, tc.a, from.type);
         if (tc.kind != TypeKind::Pointer || canonical_type(s, tc.a).kind == TypeKind::Function) return true;
         return !from_null && (dc.kind != TypeKind::Pointer || !similar_types(s, to, source) || !same_array_bounds(s, to, source));
@@ -45537,6 +45537,11 @@ static void check_parts_made(Sema* s, u32 fn, u32 inst) {
     u32 given_count = 0;
     for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
         const Node& n = p->nodes.data[child];
+        // ("C() : z(\"bugs\")" of a "char z[4]": the string is longer than the member.)
+        if (n.kind == NodeKind::MemInit && n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Field && n.first != 0 && p->nodes.data[n.first].kind == NodeKind::String && p->nodes.data[n.first].next == 0 && !p->lang_c) {
+            const QualType held = decl_type(s, n.ref, own);
+            if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::Array && string_overflows(s, held, n.first)) sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::StringTooLong);
+        }
         if (n.kind != NodeKind::MemInit || (n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Field)) continue;
         // ("A(...)" in class A, a specialization of it included.)
         if (tok_at(s, n.tok).kind == Tok::Identifier && tok_at(s, n.tok).ident == p->decls.data[home.owner].name) return;

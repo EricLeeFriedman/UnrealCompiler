@@ -24632,7 +24632,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
             if (assignment_members(s, self, &declares, &moves, &templates) && !declares && !templates && !aggregate_of_parts(s, self) && std_list_element(s, self) == 0) {
                 const OverloadResult made = constructor_for(t, self, right_node, false, 0);
                 report_deleted_constructor(s, t, n.tok, made);
-                report_explicit_constructor(s, t, right_node, made);  // ("t = {1};" by an explicit T(int))
+                report_explicit_constructor(s, t, self, right_node, made);  // ("t = {1};" by an explicit T(int))
             }
         }
         if (weighed_list_assignment(t, pair, t->op_key, &given)) return given;

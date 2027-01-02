@@ -191,7 +191,7 @@ enum : u32 {
     kPpWarnPragmaMessage = 16,  // -W#pragma-messages (told by the parser, which reads the pragmas that are not the preprocessor's own)
     kPpWarnComment = 32,        // -Wcomment
     kPpWarnIgnoredPragma = 64,  // -Wignored-pragmas (told by the parser too)
-    kPpNoPasteError = 64,       // -Wno-invalid-token-paste: a "##" that makes no token is no error
+    kPpNoPasteError = 128,      // -Wno-invalid-token-paste: a "##" that makes no token is no error
 };
 
 // When the body of a template is read.

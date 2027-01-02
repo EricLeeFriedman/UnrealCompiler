@@ -7779,21 +7779,44 @@ static bool constant_used_as_object(Sema* s, u32 decl, u32 tok) {
     return found == Found::Yes && member != 0 && s->p->decls.data[member].kind == DeclKind::Function;
 }
 
+// Whether the member that `n` names is one of its object's own, not a static one. False where not told.
+static bool names_own_field(Typer* t, const Node& n) {
+    Sema* s = t->s;
+    if (n.ref != 0) return s->p->decls.data[n.ref].kind == DeclKind::Field || (s->p->decls.data[n.ref].kind == DeclKind::Var && !has_specifier(s, n.ref, Kw::static_));
+    const Expr object = tok_at(s, n.tok).kind == Tok::Identifier ? type_expr(t, n.first, 0) : Expr{};
+    if (object.type == 0 || is_unresolved(s, object.type)) return false;
+    Type c = canonical_type(s, object.type);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);
+    if (c.kind == TypeKind::Pointer) c = canonical_type(s, c.a);
+    u32 found = 0;
+    u32 found_inst = 0;
+    Why why = Why::None;
+    if (c.kind != TypeKind::Record || lookup_in_class(s, c.a, c.d, tok_at(s, n.tok).ident, &found, &found_inst, &why, 0) != Found::Yes || found == 0) return false;
+    const DeclKind kind = s->p->decls.data[found].kind;
+    return kind == DeclKind::Field || (kind == DeclKind::Var && !has_specifier(s, found, Kw::static_));
+}
+
 // Whether the local reference `decl` is bound to what only the running function has: a part of a parameter, of a local object or
-// of "*this", "R& r = q->parts[i];". Such a reference is in no constant expression, and a lambda has to capture it.
-static bool reference_into_frame(Sema* s, u32 decl, u32 depth) {
+// of "*this", "R& r = q->parts[i];". Such a reference is in no constant expression, and a lambda has to capture it. (A static
+// member is no part of its object, and what a constexpr pointer points at is known.)
+static bool reference_into_frame(Typer* t, u32 decl, u32 depth, bool pointed_at) {
+    Sema* s = t->s;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.kind == DeclKind::Param) return true;
     if (d.kind != DeclKind::Var || !(d.flags & kDeclLocal) || d.init == 0 || depth > 8 || has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_)) return false;
+    if (pointed_at && has_specifier(s, decl, Kw::constexpr_)) return false;
     const bool reference = tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp);
     if (!reference) return depth > 0;  // (a local object itself)
     u32 node = d.init;
     for (u32 steps = 0; node != 0 && steps < 16; ++steps) {
         const Node& n = p->nodes.data[node];
         if (n.kind == NodeKind::This) return true;
-        if (n.kind == NodeKind::Name) return n.ref != 0 && n.ref != decl && reference_into_frame(s, n.ref, depth + 1);
-        if (n.kind != NodeKind::Member && n.kind != NodeKind::Subscript && n.kind != NodeKind::Paren && !(n.kind == NodeKind::Unary && n.op == static_cast<u16>(Tok::Star))) return false;
+        if (n.kind == NodeKind::Name) return n.ref != 0 && n.ref != decl && reference_into_frame(t, n.ref, depth + 1, pointed_at);
+        const bool star = n.kind == NodeKind::Unary && n.op == static_cast<u16>(Tok::Star);
+        if (n.kind != NodeKind::Member && n.kind != NodeKind::Subscript && n.kind != NodeKind::Paren && !star) return false;
+        if (n.kind == NodeKind::Member && !names_own_field(t, n)) return false;
+        pointed_at = pointed_at || star || n.kind == NodeKind::Subscript || (n.kind == NodeKind::Member && tok_is(s, n.tok - 1, Tok::Arrow));
         node = n.first;
     }
     return false;
@@ -7825,7 +7848,7 @@ static void report_uncaptured(Typer* t, const Node& n, u32 decl) {
         if (constant_used_as_object(s, decl, n.tok)) sema_report_more(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured, p->decls.data[decl].tok, Str{});
         return;
     }
-    if (reference_into_frame(s, decl, 0)) return sema_report_more(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured, p->decls.data[decl].tok, Str{});
+    if (reference_into_frame(t, decl, 0, false)) return sema_report_more(s, n.tok, DiagSeverity::Error, DiagCode::NotCaptured, p->decls.data[decl].tok, Str{});
     const QualType type = t->in_template ? decl_type_written(s, decl) : decl_type(s, decl, 0);
     if (type == 0) return;
     // (A range-for's variable is no constant, whatever it is declared.)

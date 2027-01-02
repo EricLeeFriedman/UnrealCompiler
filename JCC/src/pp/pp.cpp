@@ -828,11 +828,12 @@ void pragma_warnings(Pp* pp, const PpToken* tokens, u32 count, u32 loc_add) {
     } else if (count > 3 && tokens[3].kind == Tok::StringLiteral) {
         const Str flag = string_content(pp, tokens[3], loc_add);
         const bool all = str_eq(flag, str_lit("-Weverything"));
-        u32 others = all ? kPpWarnMacroRedefined | kPpWarnExtraTokens | kPpWarnDirective | kPpWarnComment : 0u;
+        u32 others = all ? kPpWarnMacroRedefined | kPpWarnExtraTokens | kPpWarnDirective | kPpWarnComment | kPpWarnIgnoredPragma : 0u;
         if (str_eq(flag, str_lit("-Wmacro-redefined"))) others = kPpWarnMacroRedefined;
         if (str_eq(flag, str_lit("-Wextra-tokens"))) others = kPpWarnExtraTokens;
         if (str_eq(flag, str_lit("-W#warnings")) || str_eq(flag, str_lit("-Wcpp"))) others = kPpWarnDirective;
         if (str_eq(flag, str_lit("-Wcomment")) || str_eq(flag, str_lit("-Wcomments")) || str_eq(flag, str_lit("-Wall")) || str_eq(flag, str_lit("-Wmost"))) others = kPpWarnComment;
+        if (str_eq(flag, str_lit("-Wignored-pragmas"))) others = kPpWarnIgnoredPragma;
         if (str_eq(flag, str_lit("-Winvalid-token-paste"))) others = kPpNoPasteError;
         pp->warnings_off = str_eq(verb, str_lit("ignored")) ? pp->warnings_off | others : pp->warnings_off & ~others;
         if (!all && !str_eq(flag, str_lit("-Wundef"))) return;

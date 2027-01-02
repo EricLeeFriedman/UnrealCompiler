@@ -137,11 +137,41 @@ u32 pragma_number(Parser* p, const PpToken& t) {
     return value;
 }
 
+// -Wignored-pragmas for "#pragma pack": what is wrong with its form, and a "pop" of nothing. `depth` is the pushes held.
+void warn_of_pack(Parser* p, const PpToken* t, u32 count, u32 depth) {
+    const u32* words = p->keywords->words;
+    const auto say = [&](u32 at, const char* message) { pp_warn(p->pp, t[at < count ? at : count - 1].loc, 1, kPpWarnIgnoredPragma, message, Str{}, "", 0); };
+    if (count < 2 || t[1].kind != Tok::LParen) return say(count < 2 ? 0 : 1, "missing '(' after '#pragma pack' - ignoring");
+    u32 i = 2;
+    if (i < count && t[i].kind == Tok::Number) {
+        const u32 value = pragma_number(p, t[i]);
+        if (value != 0 && value != 1 && value != 2 && value != 4 && value != 8 && value != 16) say(0, "expected #pragma pack parameter to be '1', '2', '4', '8', or '16'");
+        ++i;
+    } else if (i < count && t[i].kind == Tok::Identifier) {
+        const bool pop = t[i].ident == words[kWord_pop];
+        if (!pop && t[i].ident != words[kWord_push]) {
+            if (str_eq(strtab_get(&p->pp->session->idents, StrId{t[i].ident}), str_lit("show"))) return;
+            return say(i, "unknown action for '#pragma pack' - ignored");
+        }
+        ++i;
+        while (i < count && t[i].kind == Tok::Comma) {
+            if (i + 1 >= count || (t[i + 1].kind != Tok::Number && t[i + 1].kind != Tok::Identifier)) return say(i + 1, "expected integer or identifier in '#pragma pack' - ignored");
+            i += 2;
+            if (t[i - 1].kind == Tok::Number) break;  // nothing follows the value
+        }
+        if (pop && depth == 0) say(0, "#pragma pack(pop, ...) failed: stack empty");
+    }
+    if (i >= count || t[i].kind != Tok::RParen) return say(i, "missing ')' after '#pragma pack' - ignoring");
+    if (i + 1 < count) say(i + 1, "extra tokens at end of '#pragma pack' - ignored");
+}
+
 // One pragma's tokens, after "#pragma": acts on "pack(...)" and records the value it leaves.
 // MSVC's forms: pack(), pack(n), pack(push[, label][, n]), pack(pop[, label | n]), pack(show).
 void pragma_pack(Parser* p, PackState* s, const PpToken* t, u32 count) {
     const u32* words = p->keywords->words;
-    if (count < 3 || t[0].kind != Tok::Identifier || t[0].ident != words[kWord_pack] || t[1].kind != Tok::LParen) return;
+    if (count == 0 || t[0].kind != Tok::Identifier || t[0].ident != words[kWord_pack]) return;
+    warn_of_pack(p, t, count, s->depth);
+    if (count < 3 || t[1].kind != Tok::LParen) return;
     u32 old = s->value;
     u32 i = 2;
     if (t[i].kind == Tok::RParen) {
@@ -202,6 +232,7 @@ void pragma_vtordisp(Parser* p, const PpToken* t, u32 count) {
         if (i + 1 < count && t[i].kind == Tok::Comma) ++i;
     } else if (t[i].kind == Tok::Identifier && t[i].ident == words[kWord_pop]) {
         if (p->vtordisp_depth > 0) p->vtordisp_value = p->vtordisp_stack[--p->vtordisp_depth];
+        else pp_warn(p->pp, t[0].loc, 1, kPpWarnIgnoredPragma, "#pragma vtordisp(pop, ...) failed: stack empty", Str{}, "", 0);
         ++i;
     }
     if (t[i].kind == Tok::Number) {

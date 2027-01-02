@@ -3533,6 +3533,13 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                     bump(p);
                     continue;
                 case Kw::mutable_: case Kw::register_: case Kw::thread_local_: case Kw::thread:
+                    // ("__thread register int r;": a register variable is of no thread.)
+                    if (k == Kw::register_ && p->tentative == 0 && !p->lang_c) {
+                        for (u32 at_tok = ds->first_tok; at_tok < p->pos; ++at_tok) {
+                            const Kw word = kw_of(p->toks.data[at_tok]);
+                            if (word == Kw::thread || word == Kw::thread_local_) fail(p, "cannot combine 'register' with a thread's storage");  // (and read on)
+                        }
+                    }
                     friend_storage(p, ds);
                     bump(p);
                     continue;

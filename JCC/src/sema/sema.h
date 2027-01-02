@@ -890,6 +890,7 @@ enum class DiagCode : u16 {
     ReferenceMemberPointer, // "&A::y" of a member that is a reference
     QualifiedFunctionParameter,
     ReferenceInUnion,
+    TypeidNeedsTypeinfo,
     ConstexprForm,          // "constexpr int f() {}", "constexpr virtual int f()" before C++20, a virtual base
     UsingNotAType,
     FieldOfFunctionType,

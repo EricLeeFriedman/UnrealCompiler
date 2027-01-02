@@ -28767,6 +28767,8 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     }
                 }
                 if (info == 0) return unknown();
+                // (Only the parser's own: no header and no line of the program declares it, which clang refuses.)
+                if ((p->decls.data[info].flags & kDeclHidden) && !t->judging && !t->in_template && t->body_inst == 0 && !p->lang_c) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::TypeidNeedsTypeinfo);
                 QualType type = type_record(s, (p->decls.data[info].flags & kDeclHidden) ? info : tag_key(s, info), 0);
                 if (type == 0) return unknown();
                 return lvalue(type | kQualConst);

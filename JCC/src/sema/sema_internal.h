@@ -2209,6 +2209,7 @@ OperandWanted operand_wanted(Sema* s, Tok op, const Expr& object, const Expr& ot
 int class_operand_conversion(Sema* s, const Expr& object, bool explicit_too, Expr* out, OperandWanted wanted);
 // The function that conversion is by; 0 if there is none, or it is not told.
 u32 class_operand_function(Sema* s, const Expr& object, bool explicit_too, OperandWanted wanted);
+u32 class_converts_from_base(Sema* s, QualType cls);
 u32 class_operand_function(Sema* s, QualType cls, bool explicit_too, u32* inst, OperandWanted wanted);
 // Whether an object of a class converts to `to`, a number or a pointer, by a conversion function
 // (explicit ones too) or a lambda's closure it derives from: 1, 0, or -1 if that is not known.

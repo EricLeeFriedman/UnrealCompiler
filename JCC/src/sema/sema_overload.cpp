@@ -1660,7 +1660,12 @@ static Giver class_giver(Sema* s, const Expr& arg, QualType to, bool made, bool 
         if (up < 0 || found[i].repeated || found[i].is_explicit || (qt_quals(given) & kQualVolatile)) return Giver::Untold;
         givers[count++] = {i, Entity{gc.a, gc.d}, qt_quals(given), up, reference ? gives.kind : TypeKind::None};
     }
-    if (count == 0) return Giver::Untold;
+    if (count == 0) {
+        // (Every function there is wants another object, "operator T&() &" of a temporary: none gives one, unless a constructor takes it.)
+        bool any = false;
+        for (u32 i = 0; i < found_count && !any; ++i) any = takes_object(found[i], object, arg.category);
+        return found_count != 0 && !any && constructor_conversion(s, arg, wt, depth) == Rank::None ? Giver::None : Giver::Untold;
+    }
     const auto fits = [&](const ClassGiver& g) { return (g.quals & ~quals) == 0; };
     u32 best = 0;
     Giver one = Giver::None;
@@ -11741,6 +11746,19 @@ bool class_converts_to_no_number(Sema* s, QualType cls) {
     u32 fn = 0;
     u32 inst = 0;
     return scalar_conversion(s, cls, false, kConvertNumbers, &fn, &inst) == 0;
+}
+
+// The one class whose conversion functions class `cls` has, where that is a base of it: the declaration of that class, or 0.
+u32 class_converts_from_base(Sema* s, QualType cls) {
+    ConversionChoice list[kMostConversions] = {};
+    u32 count = 0;
+    bool templates = false;
+    const Type c = canonical_type(s, cls);
+    if (c.kind != TypeKind::Record || !gather_conversions(s, c, 0, false, list, &count, &templates) || templates || count == 0) return 0;
+    for (u32 i = 0; i < count; ++i) {
+        if (list[i].cls.decl != list[0].cls.decl || list[i].cls.inst != 0 || list[i].cls.decl == c.a) return 0;
+    }
+    return list[0].cls.decl;
 }
 
 bool class_converts_by_templates_only(Sema* s, QualType cls) {

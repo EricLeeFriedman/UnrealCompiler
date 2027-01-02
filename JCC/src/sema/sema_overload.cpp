@@ -9556,16 +9556,32 @@ OverloadResult best_list_constructor(Sema* s, QualType cls, const Expr& list, bo
 // Whether constructor `fn` of instance `inst` is explicit: 1, 0, or -1 if its condition has no value.
 int constructor_is_explicit(Sema* s, u32 fn, u32 inst) { return explicit_in(s, fn, inst); }
 
+// Whether the class defined by `def` declares a constructor that may be called with nothing, one that none chooses or a template among them,
+// "template <class... P> T(P...)": the class is given no default constructor then.
+static bool declares_a_default_constructor(Sema* s, u32 def) {
+    const u32 scope = s->p->decls.data[def].own_scope;
+    const u32* found = scope != 0 ? s->p->names.find((u64{scope} << 32) | kNameConstructor) : nullptr;
+    for (u32 x = found != nullptr ? *found : 0; x != 0; x = s->p->decls.data[x].prev_named) {
+        const Decl& d = s->p->decls.data[x];
+        const u32 fn = d.kind == DeclKind::FunctionTemplate ? d.target : x;
+        u32 count = 0;
+        bool pack = false;
+        if (d.scope == scope && fn != 0 && required_params(s, fn, &count, &pack) == 0) return true;
+    }
+    return false;
+}
+
 // The same of `fn`, which makes a `cls` from nothing. (A base's that is inherited is not taken itself: the class is given a default constructor
-// of its own for it, which is never explicit.)
+// of its own for it, which is never explicit, where it declares none.)
 int default_constructor_is_explicit(Sema* s, QualType cls, u32 fn, u32 inst) {
     const Type c = canonical_type(s, cls);
     u32 def = 0;
     u32 env = 0;
     Why why = Why::None;
     const bool found = c.kind == TypeKind::Record && class_pattern(s, c.a, c.d, &def, &env, &why);
-    return found && s->p->decls.data[fn].scope != s->p->decls.data[def].own_scope && class_inherits_constructors(s, def) ? 0
-                                                                                                                         : explicit_in(s, fn, inst);
+    const bool given = found && s->p->decls.data[fn].scope != s->p->decls.data[def].own_scope && class_inherits_constructors(s, def) &&
+                       !declares_a_default_constructor(s, def);
+    return given ? 0 : explicit_in(s, fn, inst);
 }
 
 // Whether the constructor that "{a, b}" chooses for a `cls` copied from it is an explicit one: that is ill-formed once the function is
@@ -9616,6 +9632,38 @@ static bool takes_the_class(Sema* s, const Candidate& cand, QualType self) {
     if (ft.kind != TypeKind::Function || ft.c == 0) return false;
     const Type first = canonical_type(s, s->type_lists.data[ft.b]);
     return (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == self;
+}
+
+// Whether "T({x})" is made two ways: a copy constructor and a move constructor both take the object that the list makes, and where that object is made
+// by the constructors of T alone, "const T&" and "T&&" each take x by a function of its class of their own, or two are as good for one of them.
+// `out` is the one of the two that was chosen.
+static bool copied_list_made_two_ways(Sema* s, const Array<Candidate>& list, const OverloadResult& out, const Expr& given, QualType self) {
+    if (given.list_count != 1 || given.list_nested != 0 || given.type == 0 || is_unresolved(s, given.type)) return false;
+    const Type from = canonical_type(s, given.type);
+    const Type to = canonical_type(s, self);
+    if (from.kind != TypeKind::Record || to.kind != TypeKind::Record || base_distance(s, Entity{from.a, from.d}, Entity{to.a, to.d}, 0) != -1) return false;
+    u32 copies = 0;
+    u32 moves = 0;
+    bool chosen = false;
+    for (const Candidate& c : list) {
+        if (c.conv_count != 1 || !takes_the_class(s, c, self)) continue;
+        if (c.state != kViable || c.conv[0].rank != Rank::User) return false;
+        chosen = chosen || (c.decl == out.decl && c.inst == out.inst && c.implicit == out.implicit);
+        const QualType type = c.implicit == kImplicitNone ? decl_type(s, c.decl, c.inst) : 0;
+        const bool by_move = type != 0 ? canonical_type(s, s->type_lists.data[canonical_type(s, type).b]).kind == TypeKind::RValueRef : c.implicit == kImplicitMove;
+        ++(by_move ? moves : copies);
+    }
+    if (!chosen || copies != 1 || moves != 1) return false;
+    Expr x = expr_of_declared(s, given.type | given.list_quals, false);
+    x.category = given.list_category;
+    ConversionFound copied_by = {};
+    ConversionFound moved_by = {};
+    Conv after = {};
+    const Giver copied = class_giver(s, x, type_reference(s, self | kQualConst, false), false, false, 0, &copied_by, &after);
+    if (copied != Giver::One && copied != Giver::Several) return false;
+    const Giver moved = class_giver(s, x, type_reference(s, self, true), false, false, 0, &moved_by, &after);
+    if (copied == Giver::Several || moved == Giver::Several) return moved != Giver::Untold;
+    return moved == Giver::One && (copied_by.decl != moved_by.decl || copied_by.inst != moved_by.inst);
 }
 
 // How the conversion functions of an object's class are weighed against the constructors of the class it is made into.
@@ -10599,6 +10647,12 @@ static OverloadResult constructors_in(Sema* s, QualType cls, const Expr* args, u
     }
     if (argc == 1 && args[0].is_list && out.kind != Overload::Chosen && out.why == kWhyAmbiguous && !out.surely_ambiguous)
         out.surely_ambiguous = lists_made_two_ways(s, set.list);
+    if (argc == 1 && args[0].is_list && out.kind == Overload::Chosen && out.worst == 3 && copied_list_made_two_ways(s, set.list, out, args[0], self)) {
+        out = {};
+        out.kind = Overload::Unknown;
+        out.why = kWhyAmbiguous;
+        out.surely_ambiguous = true;
+    }
     if (!copy_init) find_makers(s, &out, args, argc, 0);
     if (!copy_init && argc == 1 && out.kind == Overload::Chosen && out.worst == 3 && (out.implicit == kImplicitCopy || out.implicit == kImplicitMove)) {
         // (The same of the copy or the move constructor that the class does not declare.)

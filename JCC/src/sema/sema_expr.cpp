@@ -19235,18 +19235,23 @@ static bool no_constructor_takes(Typer* t, QualType record, u32 first, Expr* giv
 
 static bool take_null_by_value(Typer* t, u32 node, Expr* arg) {
     const Parser* p = t->s->p;
-    if (arg->is_list && node != 0 && arg->list_count > 1 && arg->list_count <= 64 && arg->list_elems != 0 && arg->designated == 0 &&
-        p->nodes.data[node].kind == NodeKind::InitList) {
-        // ("{a, 0 * N}": each of its own, where each initializer is one expression.)
+    if (arg->is_list && node != 0 && arg->list_count > 1 && arg->list_count <= 64 && arg->designated == 0 && p->nodes.data[node].kind == NodeKind::InitList &&
+        (arg->list_elems != 0 || arg->list_deep_elems != 0 || arg->list_items != 0)) {
+        // ("{a, 0 * N}": each of its own, where each initializer is one expression, or a list.)
         u64 nulls = 0;
         u32 at = 0;
+        bool inner = false;
         for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next, ++at) {
             const NodeKind kind = p->nodes.data[item].kind;
-            if (kind == NodeKind::Pack || kind == NodeKind::Designator) return false;
+            if (kind == NodeKind::Pack || kind == NodeKind::Designator || at == arg->list_count) return false;
+            if (kind == NodeKind::InitList && arg->list_items != 0) inner = take_null_by_value(t, item, &t->s->list_items.data[arg->list_items - 1 + at]) || inner;
             if (kind != NodeKind::InitList && null_by_value(t, item, type_expr(t, item, 0))) nulls |= u64{1} << at;
         }
-        if (at != arg->list_count || (nulls & ~arg->list_nulls) == 0) return false;
+        if (at != arg->list_count || ((nulls & ~arg->list_nulls) == 0 && !inner)) return false;
         arg->list_nulls |= nulls;
+        for (u32 i = 0; arg->list_items != 0 && i < at; ++i) {
+            if (nulls >> i & 1) t->s->list_items.data[arg->list_items - 1 + i].is_null = true;
+        }
         return true;
     }
     if (arg->is_list) {
@@ -19254,6 +19259,7 @@ static bool take_null_by_value(Typer* t, u32 node, Expr* arg) {
             return false;
         const u32 only = p->nodes.data[node].first;
         const NodeKind kind = p->nodes.data[only].kind;
+        if (kind == NodeKind::InitList && arg->list_items != 0) return take_null_by_value(t, only, &t->s->list_items.data[arg->list_items - 1]);
         if (kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator || !null_by_value(t, only, type_expr(t, only, 0)))
             return false;
         arg->list_zero = true;
@@ -26534,7 +26540,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             u32 at = 1;
             for (u32 arg = s->p->nodes.data[placement].first; arg != 0 && at < argc; arg = s->p->nodes.data[arg].next, ++at) {
                 if (s->p->nodes.data[arg].kind == NodeKind::Pack || (r.kind != Overload::None && s->numbers_to_pointers == pointers_before)) break;
-                if (s->p->nodes.data[arg].kind != NodeKind::InitList) nulls = take_null_by_value(t, arg, &args[at]) || nulls;
+                nulls = take_null_by_value(t, arg, &args[at]) || nulls;
             }
             return nulls;
         };
@@ -27079,9 +27085,14 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             if (object.type == 0) return unknown();
             const Type oc = canonical_type(s, object.type);
             if (t->judging && index.type != 0 && !p->lang_c && (oc.kind == TypeKind::Record || oc.kind == TypeKind::Closure || canonical_type(s, index.type).kind == TypeKind::Record)) {
-                const Expr operands[2] = {object, index};
+                Expr operands[2] = {object, index};
                 BestOperator best = {};
-                const int fits = operator_fits(s, t->function, Tok::LSquare, kNameOperatorSubscript, operands, 2, &best);
+                int fits = operator_fits(s, t->function, Tok::LSquare, kNameOperatorSubscript, operands, 2, &best);
+                if (fits == 0 && comma_index.type == 0 && take_null_by_value(t, index_node, &operands[1])) {
+                    // (With what is a null pointer constant by its value taken as one.)
+                    index = operands[1];
+                    fits = operator_fits(s, t->function, Tok::LSquare, kNameOperatorSubscript, operands, 2, &best);
+                }
                 if (fits == 0) {
                     t->invalid = true;
                     return unknown();
@@ -27127,6 +27138,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 if (!list.is_list) return unknown();
                 Expr operands[2] = {object, list};
                 OverloadResult r = typed_operator(t, kNameOperatorSubscript, operands, 2, false);
+                if (r.kind == Overload::None && take_null_by_value(t, index_node, &operands[1])) r = typed_operator(t, kNameOperatorSubscript, operands, 2, false);
                 if (r.kind != Overload::Chosen) {
                     report_list_operator(t, n.tok, r);
                     return unknown();
@@ -27158,7 +27170,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 // (Or whose parameter does not take the index: a "C&" one given what only a temporary is made of.)
                 const QualType only_type = quick.type != 0 && chosen_decl != 0 && index.type != 0 && !has_explicit_object_param(p, chosen_decl) ? decl_type(s, chosen_decl, chosen_inst) : 0;
                 const Type only = only_type != 0 && !is_unresolved(s, only_type) ? canonical_type(s, only_type) : Type{};
-                const bool index_refused = only.kind == TypeKind::Function && only.c == 1 && !is_unresolved(s, index.type) && expr_converts(s, index, s->type_lists.data[only.b]) == 0;
+                const QualType only_param = only.kind == TypeKind::Function && only.c == 1 && !is_unresolved(s, index.type) ? s->type_lists.data[only.b] : 0;
+                bool index_refused = only_param != 0 && expr_converts(s, index, only_param) == 0;
+                // (Unless it is a null pointer constant by its value.)
+                if (index_refused && comma_index.type == 0 && take_null_by_value(t, index_node, &index)) index_refused = expr_converts(s, index, only_param) == 0;
                 if (quick.type != 0 && chosen_decl != 0 && index.type != 0 &&
                     (index_refused || object_refused(s, chosen_decl, chosen_inst, qt_quals(canonical(s, object.type)), object.category)) &&
                     class_operand_conversion(s, object, false, &pointed, OperandWanted{0, true, false}) == 1) {
@@ -27202,6 +27217,10 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                 OverloadResult r = {};
                 if (has_own != Found::No) {
                     r = typed_operator(t, kNameOperatorSubscript, operands, 2, false);
+                    if (r.kind == Overload::None && comma_index.type == 0 && take_null_by_value(t, index_node, &index)) {
+                        operands[1] = index;
+                        r = typed_operator(t, kNameOperatorSubscript, operands, 2, false);
+                    }
                     // (None of them takes the index: what a conversion function to a pointer or a number gives is indexed, or indexes.)
                     BestOperator best = {};
                     if (r.kind == Overload::None && !t->in_template && operator_fits(s, t->function, Tok::LSquare, kNameOperatorSubscript, operands, 2, &best) == 1 && best.built_in) {
@@ -28903,7 +28922,12 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
         // ("T({a})" and "T{{a}}": an object of the class made of the list, for the parameter of its copy or move.)
         const QualType param = r.implicit == kImplicitMove ? type_reference(s, self, true) : type_reference(s, self | kQualConst, false);
         if (list_binds(t, param, given.nodes[0])) {
-            const Expr held = type_expr(t, s->p->nodes.data[given.nodes[0]].first, depth + 1);
+            Expr held = type_expr(t, s->p->nodes.data[given.nodes[0]].first, depth + 1);
+            if (held.type != 0 && (canonical(s, held.type) & ~kQualMask) == self) {
+                // (The constructor is chosen: no template that the object itself would be given to is asked.)
+                held = prvalue(r.implicit == kImplicitMove ? self : self | static_cast<u32>(kQualConst));
+                held.category = r.implicit == kImplicitMove ? kXvalue : kLvalue;
+            }
             const int copied = class_constructible_from(s, self, held, true);
             // (An object of another class: no explicit function converts it here, as below.)
             if (copied != 0 || canonical_type(s, held.type).kind != TypeKind::Record) return copied;
@@ -32373,6 +32397,12 @@ static int arguments_made_throw(Sema* s, u32 fn, u32 inst, const Expr* args, u32
     return result;
 }
 
+// Whether the constructor `fn` chosen to make a `cls`, one of a base's that is inherited too, may throw: 0, 1 or -1 as above.
+static int maker_throws(Sema* s, QualType cls, u32 fn, u32 inst, u32 depth) {
+    const int quiet = made_without_throwing(s, cls, fn, inst);
+    return quiet >= 0 ? 1 - quiet : function_throws(s, fn, inst, depth);
+}
+
 // Whether making an object of class `cls` from arguments, some of them the literal 0, may throw: 0, 1 or -1 as above. It is a null pointer too, which
 // its type, all that the trait is asked with, does not say. 2 where none is, or where no constructor that the class declares is chosen.
 static int null_given_throws(Sema* s, QualType cls, const Expr* args, u32 count, bool braces, u32 depth) {
@@ -32382,7 +32412,7 @@ static int null_given_throws(Sema* s, QualType cls, const Expr* args, u32 count,
     if (!nulls) return 2;
     const OverloadResult made = resolve_constructor(s, cls, args, count, false, braces);
     if (made.kind != Overload::Chosen || made.decl == 0 || made.implicit != 0) return 2;
-    const int throws = made_without_throwing(s, cls, made.decl, made.inst) != 0 ? function_throws(s, made.decl, made.inst, depth) : 1;
+    const int throws = maker_throws(s, cls, made.decl, made.inst, depth);
     return throws != 0 ? throws : arguments_made_throw(s, made.decl, made.inst, args, count, depth);
 }
 
@@ -33246,9 +33276,7 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 } else if (r == 1 && given_new_object(s, given, count - 1)) {
                     // (A parameter given an object made there is that object, where the trait asks for a copy of one.)
                     const OverloadResult made = resolve_constructor(s, types[0], given, count - 1, false, braces);
-                    const int told = made.kind == Overload::Chosen && made.decl != 0 && made_without_throwing(s, types[0], made.decl, made.inst) != 0
-                                         ? function_throws(s, made.decl, made.inst, depth)
-                                         : -1;
+                    const int told = made.kind == Overload::Chosen && made.decl != 0 && made.converter == 0 ? maker_throws(s, types[0], made.decl, made.inst, depth) : -1;
                     if (told == 0) r = arguments_made_throw(s, made.decl, made.inst, given, count - 1, depth);
                 }
                 if (r == 1) return 1;
@@ -33568,9 +33596,10 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                     if (pc.kind == TypeKind::Record && !given_class && !given.is_list) {
                         // (An object made from a number or a pointer: by the one constructor that takes it.)
                         take_null_by_value(t, arg, &given);
-                        const OverloadResult made = resolve_constructor(s, canonical(s, by_reference ? canonical_type(s, param).a : param) & ~kQualMask, &given, 1, true, false);
+                        const QualType object = canonical(s, by_reference ? canonical_type(s, param).a : param) & ~kQualMask;
+                        const OverloadResult made = resolve_constructor(s, object, &given, 1, true, false);
                         if (made.kind != Overload::Chosen || made.decl == 0 || made.implicit != 0) return false;
-                        const int r = function_throws(s, made.decl, made.inst, depth);
+                        const int r = maker_throws(s, object, made.decl, made.inst, depth);
                         if (r < 0) return false;
                         if (r == 1) result = 1;
                         child(arg);
@@ -33615,7 +33644,7 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                             TypeKind gk = canonical_type(s, gives).kind;
                             if (gk == TypeKind::LValueRef || gk == TypeKind::RValueRef) return false;
                         }
-                        int r = conv != 0 ? function_throws(s, conv, conv_inst, depth) : function_throws(s, made.decl, made.inst, depth);
+                        int r = conv != 0 ? function_throws(s, conv, conv_inst, depth) : maker_throws(s, made_type, made.decl, made.inst, depth);
                         // (And that constructor's own parameter, "Z(D)" given a D.)
                         if (conv == 0 && r == 0) r = arguments_made_throw(s, made.decl, made.inst, &given, 1, depth);
                         if (r == 1) {
@@ -34024,6 +34053,16 @@ static int chosen_throws(ListItems* items, QualType self, const OverloadResult& 
         note_throws(items, constructing_throws(s, from_itself, 2));
         return items->result;
     }
+    if (chosen.kind == Overload::Chosen && chosen.weighed && chosen.converter != 0 && items->count == 1 && items->pack[0] == 0) {
+        // (By the function that was chosen with the constructor: what it returns is the object itself, or copied or moved.)
+        const QualType gives = conversion_target(s, chosen.converter, chosen.converter_inst);
+        note_throws(items, function_throws(s, chosen.converter, chosen.converter_inst, 0));
+        if (gives != 0 && (canonical(s, gives) & ~kQualMask) == self) return items->result;
+        const QualType from_itself[2] = {self, gives};
+        note_throws(items, chosen.decl != 0 && chosen.implicit == kImplicitNone ? maker_throws(s, self, chosen.decl, chosen.inst, 0)
+                                                                                : constructing_throws(s, from_itself, 2));
+        return items->result;
+    }
     if (chosen.kind == Overload::Chosen && (chosen.implicit == kImplicitCopy || chosen.implicit == kImplicitMove) && items->count == 1 &&
         items->pack[0] == 0) {
         // ("T{d}" of an object d of a class derived from T, or that a conversion function makes one of.)
@@ -34034,7 +34073,7 @@ static int chosen_throws(ListItems* items, QualType self, const OverloadResult& 
         return items->result;
     }
     if (chosen.kind != Overload::Chosen || chosen.decl == 0) return -1;
-    note_throws(items, function_throws(s, chosen.decl, chosen.inst, 0));
+    note_throws(items, maker_throws(s, self, chosen.decl, chosen.inst, 0));
     // (Then what makes the constructor's parameters from the elements, one for each, or the elements of its std::initializer_list.)
     const QualType type_of_it = expr_decl_type(s, chosen.decl, chosen.inst);
     const Type ft = type_of_it != 0 && !is_unresolved(s, type_of_it) ? canonical_type(s, type_of_it) : Type{};

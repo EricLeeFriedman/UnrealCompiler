@@ -53130,7 +53130,7 @@ static void check_using_conflict(Sema* s, u32 decl) {
             if (around == named.scope) continue;
         }
         // ("using N::f; void f(int);" beside "N::f(int)": the same name and parameters in one namespace or block.)
-        if (o.kind == DeclKind::Function && named.kind == DeclKind::Function && home != ScopeKind::Class && p->scopes.data[named.scope].kind == ScopeKind::Namespace && !written_extern(s, named.tok) && !written_extern(s, o.tok)) {
+        if (o.kind == DeclKind::Function && named.kind == DeclKind::Function && home != ScopeKind::Class && p->scopes.data[named.scope].kind == ScopeKind::Namespace) {
             const QualType mine = decl_type(s, other, 0);
             const QualType theirs = decl_type(s, target, 0);
             clash = mine != 0 && theirs != 0 && !is_unresolved(s, mine) && !is_unresolved(s, theirs) && canonical(s, mine) == canonical(s, theirs);
@@ -53138,7 +53138,7 @@ static void check_using_conflict(Sema* s, u32 decl) {
         // ("using N::S; struct S {};": clang takes a class after one that is only declared, and "struct S;" after any.)
         if (o.tok > d.tok && tag(named.kind) && (tok_is(s, named.tok + 1, Tok::Semi) || tok_is(s, o.tok + 1, Tok::Semi))) continue;
         // (The same variable again, "extern int x;" or "extern \"C\"".)
-        if (clash && !(o.kind == DeclKind::Var && written_extern(s, named.tok))) return sema_report(s, o.tok > d.tok ? o.tok : d.tok, DiagSeverity::Error, DiagCode::UsingConflicts);  // (said at the later of the two)
+        if (clash && !(o.kind == DeclKind::Var && home != ScopeKind::Namespace && written_extern(s, named.tok))) return sema_report(s, o.tok > d.tok ? o.tok : d.tok, DiagSeverity::Error, DiagCode::UsingConflicts);  // (said at the later of the two)
     }
 }
 

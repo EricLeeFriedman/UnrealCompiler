@@ -10973,8 +10973,13 @@ static void report_bindings(Typer* t, u32 whole) {
     while (whole + 1 + count < p->decls.count && p->decls.data[whole + 1 + count].kind == DeclKind::Binding) ++count;
     // (Not where its initializer names one of them, "auto [a] = a;", which typing would go round and round.)
     bool past_names = false;
-    for (u32 tok = p->decls.data[whole].tok, steps = 0; count != 0 && tok < p->toks.count && !tok_is(s, tok, Tok::Semi); ++tok) {
+    bool past_end = false;
+    for (u32 tok = p->decls.data[whole].tok, steps = 0, open = 0; count != 0 && tok < p->toks.count && !tok_is(s, tok, Tok::Semi); ++tok) {
         if (++steps > 256) return;
+        // (A range-based for's or a condition's ")" ends the initializer: what follows is the statement, "int x = a;".)
+        past_end = past_end || (open == 0 && tok_is(s, tok, Tok::RParen));
+        open += tok_is(s, tok, Tok::LParen);
+        open -= !past_end && tok_is(s, tok, Tok::RParen);
         past_names = past_names || tok_is(s, tok, Tok::RSquare);
         const PpToken& word = tok_at(s, tok);
         for (u32 i = 0; past_names && word.kind == Tok::Identifier && i < count; ++i) {
@@ -10982,7 +10987,7 @@ static void report_bindings(Typer* t, u32 whole) {
             // ("auto [o] = o;" names what is being declared. "auto [a] = s.a;" does not.)
             if (tok_is(s, tok - 1, Tok::Period) || tok_is(s, tok - 1, Tok::Arrow) || tok_is(s, tok - 1, Tok::ColonColon)) continue;
             // (Only "= o;" alone is told: a lambda or a loop's body further on may have names of its own.)
-            if (tok_is(s, tok - 1, Tok::Equal) && tok_is(s, tok + 1, Tok::Semi) && tok < p->tok_ref.count && p->tok_ref.data[tok] == whole + 1 + i) {
+            if (!past_end && tok_is(s, tok - 1, Tok::Equal) && tok_is(s, tok + 1, Tok::Semi) && tok < p->tok_ref.count && p->tok_ref.data[tok] == whole + 1 + i) {
                 sema_report(s, tok, DiagSeverity::Error, DiagCode::BindingInOwnInitializer);
             }
             return;

@@ -68,11 +68,11 @@ $"?seven@@YAHXZ" = comdat any
 
 @llvm.used = appending global [5 x ptr] [ptr @"__cxx_init_fn_ptr.1", ptr @"__cxx_init_fn_ptr.2", ptr @"__cxx_init_fn_ptr.3", ptr @"?chosen@@3HA", ptr @"?v@?$S@H@@2HA"], section "llvm.metadata"
 
-@"__cxx_init_fn_ptr.1" = private constant ptr @"global.init.0", section ".mine$u"
+@"__cxx_init_fn_ptr.1" = internal constant ptr @"global.init.0", section ".mine$u"
 
-@"__cxx_init_fn_ptr.2" = private constant ptr @"global.init.1", section ".mine$u", comdat($"?chosen@@3HA")
+@"__cxx_init_fn_ptr.2" = internal constant ptr @"global.init.1", section ".mine$u", comdat($"?chosen@@3HA")
 
-@"__cxx_init_fn_ptr.3" = private constant ptr @"??__E?v@?$S@H@@2HA@@YAXXZ", section ".mine$u", comdat($"?v@?$S@H@@2HA")
+@"__cxx_init_fn_ptr.3" = internal constant ptr @"??__E?v@?$S@H@@2HA@@YAXXZ", section ".mine$u", comdat($"?v@?$S@H@@2HA")
 
 define linkonce_odr dso_local void @"??__E?v@?$S@H@@2HA@@YAXXZ"() comdat {
 L0:

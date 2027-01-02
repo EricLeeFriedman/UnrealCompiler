@@ -411,8 +411,8 @@ MergedMessages merge_messages(Arena* arena, Str our_text, Str clangs_text) {
         }
         const Message* same = theirs.same != 0 ? &ours.data[theirs.same - 1] : nullptr;
         if (theirs.kind == Kind::Error) ++(same != nullptr ? merged.confirmed : merged.only_clangs);
-        put(theirs.chain);
         if (same == nullptr) {
+            put(theirs.chain);
             put_theirs(&text, theirs.body);
             put(theirs.notes);
             // (What we say of the line that is something else.)
@@ -431,6 +431,7 @@ MergedMessages merge_messages(Arena* arena, Str our_text, Str clangs_text) {
         bool said = false;
         for (u32 i = 0; i < heads.count && !said; ++i) said = str_eq(heads.data[i], ours_head);
         if (said && !str_eq(ours_head, plain(arena, first_line(theirs.body)))) continue;
+        put(theirs.chain);
         heads.push(ours_head);
         put_respelled(&text, same->body, paths);
         put_respelled(&text, same->notes, paths);

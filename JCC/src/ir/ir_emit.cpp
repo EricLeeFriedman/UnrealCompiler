@@ -43063,7 +43063,8 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
                 putf(m->scratch, "__cxx_init_fn_ptr.%u", m->global_inits);
                 const Str pointer = Str{reinterpret_cast<const char*>(m->scratch->base) + pointer_at, arena_pos(m->scratch) - pointer_at};
                 const u64 text_at = arena_pos(m->scratch);
-                putf(m->scratch, "@\"%.*s\" = private constant ptr @\"%.*s\", section %.*s", S(pointer), S(init_name), S(segment));
+                // (Clang says "private", of which LLVM keeps the symbol here all the same, as llvm.used names it: both backends do so of "internal".)
+                putf(m->scratch, "@\"%.*s\" = internal constant ptr @\"%.*s\", section %.*s", S(pointer), S(init_name), S(segment));
                 // (That of an inline variable or a template's goes, and is dropped, with its variable.)
                 const Str key = m->global_init_keys.data[m->global_init_keys.count - 1];
                 if (key.len != 0) putf(m->scratch, ", comdat($\"%.*s\")", S(key));

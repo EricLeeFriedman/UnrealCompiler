@@ -77,6 +77,9 @@ static void test(Arena* arena) {
     // A file is named as clang-cl names it, and "./" begins a name where it does in clang-cl's.
     CHECK_MERGE("In file included from a.cpp:1:\n.\\h.h(1): error: ours\n.\\other.h(2): note: our note\n", "In file included from a.cpp:1:\n./h.h(1): error: theirs\n",
                 "In file included from a.cpp:1:\n./h.h(1): error: ours\n./other.h(2): note: our note\n", 1, 0, 0);
+    // Ours told twice where clang-cl's two differ: once, and no "In file included from" is left with nothing under it.
+    CHECK_MERGE("In file included from a.cpp:1:\n./h.h(1): error: ours\nIn file included from a.cpp:1:\n./h.h(1): error: ours\n",
+                "In file included from a.cpp:1:\n./h.h(1): error: one\nIn file included from a.cpp:1:\n./h.h(1): error: two\n", "In file included from a.cpp:1:\n./h.h(1): error: ours\n", 2, 0, 0);
 }
 
 int main() {

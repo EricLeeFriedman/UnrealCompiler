@@ -614,6 +614,8 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                 }
                 if (general != 0 && (p->decls.data[general].kind == DeclKind::Function || p->decls.data[general].kind == DeclKind::FunctionTemplate)) decl = general;
             }
+            // ("foo::string s;" before any "namespace foo": semantic analysis asks again whether it was declared only further on.)
+            if (decl == 0 && !qualified && p->tentative == 0 && !p->lang_c && !p->lookup_dependent && at(p, Tok::ColonColon)) p->unfound_names.push(UnfoundName{out->name_tok, p->scope});
             // Also while looking ahead: a reading that is kept with look_keep is not parsed again.
             p->tok_ref.data[out->name_tok] = decl;
             if (decl != 0 && !qualified && p->lookup_unseen != 0 && !(mode & (kNameDeclarator | kNameTag))) note_outside_name(p, name, out->name_tok, p->lookup_unseen);

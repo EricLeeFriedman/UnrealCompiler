@@ -737,6 +737,13 @@ bool parse_name_still_unfound(Parser* p, const UnfoundName& at) {
     const u32 found = lookup_unqualified(p, p->toks.data[at.tok].ident);
     p->scope = scope;
     if (p->lookup_dependent || p->lookup_unseen != 0) return false;
+    // (Before "::" a namespace or a class that is declared after it is used. What is not found at all is judged by its name alone.)
+    if (p->toks.data[at.tok + 1].kind == Tok::ColonColon) {
+        if (found == 0) return false;
+        const Decl& q = p->decls.data[found];
+        return (q.kind == DeclKind::Namespace || q.kind == DeclKind::Class || q.kind == DeclKind::ClassTemplate) && p->scopes.data[q.scope].kind == ScopeKind::Namespace &&
+               q.tok > parse_names_until(p, at.tok) && !(q.flags & (kDeclHidden | kDeclFriend));
+    }
     if (at.type != 0) {
         // ("B b; struct B {};": a type of a namespace, declared only further on, or only where it is not looked for, "template <class T> struct S {}; T v;".)
         if (found == 0) return true;

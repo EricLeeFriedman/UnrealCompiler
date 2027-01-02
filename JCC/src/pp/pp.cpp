@@ -1916,6 +1916,11 @@ bool run_directive(Pp* pp, PpContext* c, PpToken* out) {
         case Dir::Include:
         case Dir::IncludeNext:
         case Dir::Import:
+            // (As clang does: the line is an error and nothing is read for it. A ')' left out would else take the files read after it for arguments.)
+            if (pp->collecting_args != 0) {
+                pp_error(pp, loc, "an \"#include\" may not stand among a macro's arguments");
+                return false;
+            }
             do_include(pp, c, d);
             return false;
         case Dir::Embed:

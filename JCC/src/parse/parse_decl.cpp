@@ -1366,6 +1366,8 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
             adopt(p, &c.quals, cls);
         }
         if (ds->is_friend) p->decls.data[cls].flags |= kDeclFriend;
+        // (A template first declared by a friend is not found by its name, [namespace.memdef]/3, as clang has it even for Microsoft.)
+        if (ds->is_friend && c.is_template && found == 0 && !qualified) p->decls.data[p->decls.data[cls].parent].flags |= kDeclFriend;
         claim_set_owner(p, c, cls);
         if (found == 0) ds->type_decl = c.is_template ? p->decls.data[cls].parent : cls;
         if (model_bits != 0) syntax_of(p, cls)->extra |= model_bits;

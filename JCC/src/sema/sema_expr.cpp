@@ -22572,9 +22572,17 @@ static void check_local_class_member(Sema* s, u32 decl) {
 static void check_union_virtual(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (d.kind != DeclKind::Function || d.scope == 0 || (d.flags & kDeclFriend)) return;
+    if ((d.kind != DeclKind::Function && d.kind != DeclKind::Field) || d.scope == 0 || (d.flags & kDeclFriend)) return;
     const Scope& home = p->scopes.data[d.scope];
     if (home.kind != ScopeKind::Class || home.owner == 0 || !(p->decls.data[home.owner].flags & kDeclUnion)) return;
+    // ("union U { int& r; };": a member of a union cannot be a reference, [class.union.general]/4. Microsoft's compiler takes it no more than clang does.)
+    if (d.kind == DeclKind::Field) {
+        if (p->lang_c || (d.flags & (kDeclTemplated | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+        const QualType type = decl_type(s, decl, 0);
+        const TypeKind kind = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type).kind : TypeKind::Builtin;
+        if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ReferenceInUnion);
+        return;
+    }
     const DeclSyntax* x = syntax_or_null(s, decl);
     if (x != nullptr && (x->extra & kSyntaxVirtual)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VirtualInUnion);
 }
@@ -50197,6 +50205,19 @@ static void check_string_fits(Sema* s, u32 decl) {
     const Decl& d = p->decls.data[decl];
     if ((d.kind != DeclKind::Var && d.kind != DeclKind::Field) || d.init == 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclPack)) || decl_is_dependent(s, decl)) return;
     if (p->scopes.data[d.scope].flags & kScopeTemplated) return;
+    // ('char names[3][4] = {"ok", "too long"};': each string is the whole of one row.)
+    const QualType held = p->nodes.data[d.init].kind == NodeKind::InitList && !p->lang_c ? decl_type(s, decl, 0) : 0;
+    if (held != 0 && !is_unresolved(s, held) && canonical_type(s, held).kind == TypeKind::Array && canonical_type(s, canonical_type(s, held).a).kind == TypeKind::Array) {
+        const QualType row = canonical_type(s, held).a;
+        // ("int a[][0] = {0};": a row of no element takes no value.)
+        const Type of_row = canonical_type(s, row);
+        if (of_row.b == 0 && !(of_row.flags & (kTypeIncomplete | kTypeVariable)) && p->nodes.data[d.init].first != 0 && p->nodes.data[p->nodes.data[d.init].first].kind == NodeKind::Number) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TooManyInitializers);
+        }
+        for (u32 item = p->nodes.data[d.init].first; item != 0; item = p->nodes.data[item].next) {
+            if (string_overflows(s, row, item)) sema_report(s, p->nodes.data[item].tok, DiagSeverity::Error, DiagCode::StringTooLong);
+        }
+    }
     u32 init = d.init;
     if (p->nodes.data[init].kind == NodeKind::InitList && p->nodes.data[init].first != 0 && p->nodes.data[init].first == p->nodes.data[init].last) init = p->nodes.data[init].first;
     if (p->nodes.data[init].kind != NodeKind::String) return;

@@ -889,6 +889,7 @@ enum class DiagCode : u16 {
     StaticInAnonymousUnion, UnavailableUse, MemberOfDeclaredClass, AccessRedeclared, SpecializationNeedsHeader,
     ReferenceMemberPointer, // "&A::y" of a member that is a reference
     QualifiedFunctionParameter,
+    ReferenceInUnion,
     ConstexprForm,          // "constexpr int f() {}", "constexpr virtual int f()" before C++20, a virtual base
     UsingNotAType,
     FieldOfFunctionType,

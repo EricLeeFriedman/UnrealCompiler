@@ -1706,7 +1706,7 @@ u32 lookup_local(Parser* p, u32 scope, u32 name) {
     }
     for (u32 steps = 0; decl != 0 && steps < 64; ++steps) {
         const Decl& d = p->decls.data[decl];
-        bool friend_function = (d.flags & kDeclFriend) && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate) &&
+        bool friend_function = (d.flags & kDeclFriend) && (d.kind == DeclKind::Function || d.kind == DeclKind::FunctionTemplate || d.kind == DeclKind::ClassTemplate) &&
                                p->scopes.data[scope].kind == ScopeKind::Namespace;
         if (!friend_function) return decl;
         decl = d.prev_named;

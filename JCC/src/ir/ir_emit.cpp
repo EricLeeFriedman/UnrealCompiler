@@ -23992,9 +23992,8 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
         const Expr other = p->nodes.data[from].kind != NodeKind::InitList ? body_expr(&e->typer, from) : Expr{};
         // ("T({x})" too: the copy is given x itself, where a template "T(U&&)" would be chosen for x.)
         unwrapped = (unwrapped || from != args[0]) && other.type != 0 && other.category != kPrvalue;
-        if (unwrapped ||
-            (direct && other.type != 0 && !is_unresolved(s, other.type) && !class_or_derived(s, other.type, type) &&
-             canonical_type(s, other.type).kind == TypeKind::Record && constructor_given_derived(s, r, type, other))) {
+        if (unwrapped || (direct && other.type != 0 && !is_unresolved(s, other.type) && !class_or_derived(s, other.type, type) &&
+                          canonical_type(s, other.type).kind == TypeKind::Record && constructor_given_derived(s, r, type, other))) {
             // (What the constructor's reference is bound to, which may not be what an object is made of.)
             const Val object = with_address(e, expr(e, from));
             if (e->why != nullptr) return;

@@ -8,8 +8,8 @@
 // is built from it: an answer is given only where it is known. See docs/frontend.md.
 //
 // Checked against the types clang's -ast-dump gives (tools/sema/compare_types.py).
-#include <bit>
 #include <cstdio>
+#include <bit>
 #include <cstring>
 
 #include "sema/sema_internal.h"
@@ -19145,6 +19145,20 @@ static bool no_constructor_takes(Typer* t, QualType record, u32 first, Expr* giv
 
 static bool take_null_by_value(Typer* t, u32 node, Expr* arg) {
     const Parser* p = t->s->p;
+    if (arg->is_list && node != 0 && arg->list_count > 1 && arg->list_count <= 64 && arg->list_elems != 0 && arg->designated == 0 &&
+        p->nodes.data[node].kind == NodeKind::InitList) {
+        // ("{a, 0 * N}": each of its own, where each initializer is one expression.)
+        u64 nulls = 0;
+        u32 at = 0;
+        for (u32 item = p->nodes.data[node].first; item != 0; item = p->nodes.data[item].next, ++at) {
+            const NodeKind kind = p->nodes.data[item].kind;
+            if (kind == NodeKind::Pack || kind == NodeKind::Designator) return false;
+            if (kind != NodeKind::InitList && null_by_value(t, item, type_expr(t, item, 0))) nulls |= u64{1} << at;
+        }
+        if (at != arg->list_count || (nulls & ~arg->list_nulls) == 0) return false;
+        arg->list_nulls |= nulls;
+        return true;
+    }
     if (arg->is_list) {
         if (node == 0 || arg->list_count != 1 || arg->list_zero || arg->designated != 0 || p->nodes.data[node].kind != NodeKind::InitList)
             return false;
@@ -19725,9 +19739,12 @@ static void report_ambiguous_constructor(Sema* s, Typer* t, u32 tok, const Overl
 }
 
 // An object made of the list in braces at `list` in "T x = {a};", "return {a};" or a list around it, where the constructor chosen is explicit.
-static void report_explicit_constructor(Sema* s, Typer* t, u32 list, const OverloadResult& r) {
+static void report_explicit_constructor(Sema* s, Typer* t, QualType cls, u32 list, const OverloadResult& r, bool from_nothing = false) {
     if (r.kind != Overload::Chosen || r.implicit != kImplicitNone || r.decl == 0 || !typed_for_code(t)) return;
-    if (constructor_is_explicit(s, r.decl, r.inst) == 1) sema_report(s, s->p->nodes.data[list].tok, DiagSeverity::Error, DiagCode::ExplicitInCopyList);
+    const bool of_nothing =
+        from_nothing || (s->p->nodes.data[list].kind == NodeKind::InitList && s->p->nodes.data[list].first == 0 && r.list_element == 0);
+    if ((of_nothing ? default_constructor_is_explicit(s, cls, r.decl, r.inst) : constructor_is_explicit(s, r.decl, r.inst)) != 1) return;
+    sema_report(s, s->p->nodes.data[list].tok, DiagSeverity::Error, DiagCode::ExplicitInCopyList);
 }
 
 // A variable made by a constructor that is declared "= delete": an error, where the class's constructors
@@ -20271,7 +20288,7 @@ static bool report_invalid_parts(Sema* s, Typer* t, QualType type, u32 list, u32
             const u32 tok = p->nodes.data[list].tok;
             report_deleted_constructor(s, t, tok, r);
             report_private_constructor(s, t, tok, part, r);
-            report_explicit_constructor(s, t, list, r);
+            report_explicit_constructor(s, t, part, list, r, true);
         }
     }
     return true;
@@ -25667,8 +25684,9 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         if (target.kind == TypeKind::Array && fc.kind == TypeKind::Array && (fc.flags & kTypeIncomplete) && !(target.flags & kTypeIncomplete)) return 0;
         // (A class rvalue or const reference from what is no class: a temporary, if a constructor makes one. That nothing can end it is
         // not asked here: "decltype(static_cast<T&&>(1))" is valid.)
-        if (is_static && taken && target.kind == TypeKind::Record && (fc.kind == TypeKind::Builtin || fc.kind == TypeKind::Enum || fc.kind == TypeKind::Pointer) &&
-            expr_converts(s, from, to) == 0) return 0;
+        if (is_static && taken && target.kind == TypeKind::Record &&
+            (fc.kind == TypeKind::Builtin || fc.kind == TypeKind::Enum || fc.kind == TypeKind::Pointer) && expr_converts(s, from, to) == 0)
+            return 0;
         if (target.kind != TypeKind::Record || fc.kind != TypeKind::Record) return similar_types(s, tc.a, from.type) ? (taken && casts_away_qualifiers(s, from.type, tc.a) == CastsAway::No ? 1 : 0) : -1;
         // (To the class itself or a base of it, or from a class down to one derived from it.)
         const Entity given = {fc.a, fc.d};
@@ -26422,7 +26440,8 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         if (in_class == Found::Yes) {
             OverloadResult r = resolve_allocation(t, own_type, own, allocation, own_inst, args, argc, &told);
             if (nulls_taken(r)) r = resolve_allocation(t, own_type, own, allocation, own_inst, args, argc, &told);
-            if (r.kind == Overload::Chosen && any_list && t->judging && !told && !lists_make_parameters(t, r, args, lists, argc, depth)) return unknown();
+            if (r.kind == Overload::Chosen && any_list && t->judging && !told && !lists_make_parameters(t, r, args, lists, argc, depth))
+                return unknown();
             if (r.kind == Overload::Chosen) {
                 note_callee(s, node_key(t, node), r.decl, r.inst);
                 report_deleted_allocation(t, n.tok, r.decl, own_type);
@@ -26439,7 +26458,8 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
             if (!anywhere && nulls_taken(r)) r = resolve_allocation(t, own_type, 0, allocation, 0, args, argc, &told);
             // (MSVC's: where no operator new[] takes the arguments, the class's own or not, a global operator new that does.)
             if (anywhere || (array && r.kind == Overload::None)) r = resolve_call(s, t->function, 0, kNameOperatorNew, 0, nullptr, args, argc, true, nullptr, 0);
-            if (r.kind == Overload::Chosen && any_list && t->judging && !told && !lists_make_parameters(t, r, args, lists, argc, depth)) return unknown();
+            if (r.kind == Overload::Chosen && any_list && t->judging && !told && !lists_make_parameters(t, r, args, lists, argc, depth))
+                return unknown();
             if (r.kind == Overload::None && t->judging) t->invalid = true;
             if (r.kind == Overload::None && checked_here(t) && !t->judging) {
                 // (Every program has "operator new(size_t, std::align_val_t)", declared or not.)
@@ -28660,8 +28680,24 @@ static int object_made(Typer* t, QualType made, Form form, u32 first, u32 depth)
     if (given.count == 0) {
         if (!braces) return value_init_valid(t, self);
         const OverloadResult r = resolve_constructor(s, self, nullptr, 0, false, false);
-        if (r.kind == Overload::Unknown && r.why == kWhyAmbiguous && r.surely_ambiguous) return 0;
-        if (form == Form::CopyBraces && r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && constructor_is_explicit(s, r.decl, r.inst) == 1) return 0;
+        if (r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) {
+            // (Of several that take nothing none is the default constructor: one that takes a list, or none, as where a base's are inherited.)
+            u32 def = 0;
+            u32 env = 0;
+            Why why = Why::None;
+            if (class_pattern(s, c.a, c.d, &def, &env, &why) && class_inherits_constructors(s, def)) return 0;
+            Expr empty = prvalue(type_builtin(s, Builtin::Void));
+            empty.is_list = true;
+            const OverloadResult listed = best_list_constructor(s, self, empty, form == Form::CopyBraces);
+            if (listed.kind != Overload::Chosen) return listed.kind == Overload::None ? 0 : -1;
+            const bool refused = constructor_usable(s, listed) == 0 || constructor_barred(t, listed) ||
+                                 (form == Form::CopyBraces && constructor_is_explicit(s, listed.decl, listed.inst) == 1);
+            return refused ? 0 : 1;
+        }
+        if (form == Form::CopyBraces && r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 &&
+            default_constructor_is_explicit(s, self, r.decl, r.inst) == 1) {
+            return 0;
+        }
         const int made_so = class_list_value_inits(s, self);
         if (made_so >= 0) return made_so;
         if (class_is_aggregate(s, self) && !class_not_aggregate(s, self)) return aggregate_from(t, self, &in, 0);
@@ -35932,12 +35968,26 @@ static bool templates_only(Sema* s, u32 decl) {
 // `list`, and a class with several constructors from a std::initializer_list, the best of these.
 static OverloadResult constructor_of_args(Typer* t, QualType type, u32 list, const Expr* args, u32 argc, bool copy_init, bool braces, u32 depth) {
     const OverloadResult r = resolve_constructor(t->s, type, args, argc, copy_init, braces);
+    if (braces && argc == 0 && r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) {
+        // ("T{}" where several take nothing: none is the default constructor, and one that takes a list is given the empty one.)
+        Expr empty = prvalue(type_builtin(t->s, Builtin::Void));
+        empty.is_list = true;
+        const OverloadResult listed = best_list_constructor(t->s, type, empty, copy_init);
+        return listed.kind == Overload::Chosen ? listed : r;
+    }
     if (!braces || r.kind != Overload::Unknown || r.why != kWhyList || t->s->p->nodes.data[list].kind != NodeKind::InitList) return r;
-    const OverloadResult best = best_list_constructor(t->s, type, list_argument(t, list, depth + 1), copy_init);
+    const Expr written = list_argument(t, list, depth + 1);
+    OverloadResult best = best_list_constructor(t->s, type, written, copy_init);
+    // (Of constructors that are templates, "T(std::initializer_list<U>)".)
+    if (best.kind == Overload::Unknown && !best.surely_ambiguous) best = whole_list_constructor(t->s, type, written, copy_init);
     if (best.kind != Overload::None) return best.kind == Overload::Chosen ? best : r;
     // (None takes the list: the others, as for parentheses.)
-    for (u32 i = 0; i < argc; ++i) {
-        if (args[i].is_list) return r;
+    if (argc == 1 && args[0].is_list) {
+        // ("T{{a, b}}": or the T that the inner list makes is the object.)
+        t->s->lists_refused = true;
+        const OverloadResult others = resolve_constructor(t->s, type, args, argc, copy_init, braces);
+        t->s->lists_refused = false;
+        return others;
     }
     return resolve_constructor(t->s, type, args, argc, copy_init, false);
 }
@@ -35945,7 +35995,8 @@ static OverloadResult constructor_of_args(Typer* t, QualType type, u32 list, con
 // constructor_of_args, of the arguments written from node `nulls_from` on (0: not one node for each), and where none takes them, or a number was
 // taken for a pointer, with what is a null pointer constant by its value taken as one. In a template the constructor is chosen where that is
 // instantiated, whatever the arguments depend on.
-static OverloadResult constructor_with_nulls(Typer* t, QualType type, u32 list, Expr* args, u32 argc, u32 nulls_from, bool copy_init, bool braces, u32 depth) {
+static OverloadResult constructor_with_nulls(Typer* t, QualType type, u32 list, Expr* args, u32 argc, u32 nulls_from, bool copy_init, bool braces,
+                                             u32 depth) {
     Sema* s = t->s;
     const u32 pointers_before = s->numbers_to_pointers;
     const OverloadResult made = constructor_of_args(t, type, list, args, argc, copy_init, braces, depth);
@@ -35977,7 +36028,7 @@ static bool list_makes_scalar(Typer* t, u32 list, QualType type, u32 depth) {
         return makes;
     }
     if (p->nodes.data[item].next != 0 || kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) return false;
-    const Expr one = initializer_expr(t, item, depth + 1);
+    const Expr one = with_null(t, item, initializer_expr(t, item, depth + 1), type);
     return one.type != 0 && expr_converts(s, one, type) == 1;
 }
 
@@ -35996,6 +36047,18 @@ static bool copy_listed(Sema* s, u32 tok) {
     if (tok < 2) return false;
     return tok_is(s, tok - 1, Tok::Equal) || kw_at(s, tok - 1) == Kw::return_ || tok_is(s, tok - 1, Tok::LParen) || tok_is(s, tok - 1, Tok::Comma) ||
            tok_is(s, tok - 1, Tok::LBrace);
+}
+
+// Whether an argument has no type of its own: what names several functions. (Once a constructor is chosen the name is typed as the function
+// it picked there, and the next to ask would choose for that one alone.)
+static bool named_set_type(Typer* t, u32 arg, u32 depth) {
+    Sema* s = t->s;
+    const Expr one = type_expr(t, arg, depth + 1);
+    if (one.type == 0) return true;
+    if (!names_functions(s->p, arg) || is_unresolved(s, one.type)) return false;
+    const Type c = canonical_type(s, one.type);
+    return c.kind == TypeKind::Function || (c.kind == TypeKind::Pointer && canonical_type(s, c.a).kind == TypeKind::Function) ||
+           c.kind == TypeKind::MemberPointer;
 }
 
 OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u32 depth) {
@@ -36213,7 +36276,7 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                     continue;
                 }
             }
-            if (kind != NodeKind::Pack && set_total < 3 && argc < kMaxCallArgs && type_expr(t, arg, depth + 1).type == 0) {
+            if (kind != NodeKind::Pack && set_total < 3 && argc < kMaxCallArgs && named_set_type(t, arg, depth)) {
                 Expr assignments = {};
                 offer_given_assignments(t, arg, &assignments);
                 if (assignments.type != 0) {
@@ -36221,7 +36284,8 @@ OverloadResult constructor_for(Typer* t, QualType type, u32 init, bool direct, u
                     continue;
                 }
                 FunctionSet& set = sets[set_total];
-                if (argument_function_set(t, arg, &set.name, set.fns, set.insts, set.pointers, &set.count)) {
+                if (argument_function_set(t, arg, &set.name, set.fns, set.insts, set.pointers, &set.count) &&
+                    (set.count > 1 || type_expr(t, arg, depth + 1).type == 0)) {
                     set.at = argc;
                     set.node = arg;
                     ++set_total;
@@ -36648,7 +36712,7 @@ static void report_made_by_list(Typer* t, QualType type, u32 list, bool direct) 
     const OverloadResult made = constructor_for(t, canonical(s, type) & ~kQualMask, list, direct, 0);
     if (!direct) {
         report_no_constructor(s, t, s->p->nodes.data[list].tok, made);
-        report_explicit_constructor(s, t, list, made);
+        report_explicit_constructor(s, t, type, list, made);
         report_constructor_called(s, t, s->p->nodes.data[list].tok, list, made);
         // ("return {1};" and "g({1})" by a constructor that is private.)
         if (made.kind == Overload::Chosen && made.implicit == kImplicitNone && made.decl != 0 && s->p->decls.data[made.decl].name == kNameConstructor) {
@@ -36902,7 +36966,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         }
         if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::InitList && tok_is(s, p->nodes.data[d.init].tok - 1, Tok::Equal)) {
             report_no_constructor(s, t, d.tok, r);
-            report_explicit_constructor(s, t, d.init, r);
+            report_explicit_constructor(s, t, type, d.init, r);
         }
         if (d.init != 0 && p->nodes.data[d.init].kind == NodeKind::ParenInit) report_ambiguous_constructor(s, t, d.tok, r);
         if (direct) report_constructor_called(s, t, d.tok, d.init, r);
@@ -44030,7 +44094,7 @@ static void check_global_initializer(Sema* s, u32 decl) {
                 report_no_constructor(s, &nt, d.tok, r);
                 if (d.kind == DeclKind::Var) report_private_constructor(s, &nt, d.tok, nty, r);
                 report_constructor_called(s, &nt, d.tok, d.init, r);
-                if (tok_is(s, p->nodes.data[d.init].tok - 1, Tok::Equal)) report_explicit_constructor(s, &nt, d.init, r);
+                if (tok_is(s, p->nodes.data[d.init].tok - 1, Tok::Equal)) report_explicit_constructor(s, &nt, nty, d.init, r);
                 report_narrowing_constructor(&nt, nty, d.init, r);
             }
         }

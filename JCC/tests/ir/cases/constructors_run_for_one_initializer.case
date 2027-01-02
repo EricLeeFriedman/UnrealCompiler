@@ -1,0 +1,23 @@
+// Which constructors run for "T({x})" and "T{x}"
+extern "C" int printf(const char*, ...);
+int log;
+struct F6 { int n; template <class T> F6(T&&) noexcept : n(4) { log = log * 10 + 4; } };
+struct F7 { int n; template <class T> F7(T&&) noexcept : n(4) { log = log * 10 + 4; } F7(const F7& o) : n(o.n) { log = log * 10 + 5; } };
+struct F8 { int n; template <class T> explicit F8(T&&) noexcept : n(4) { log = log * 10 + 4; } };
+struct F9 { int n; template <class T> F9(T&) noexcept : n(4) { log = log * 10 + 4; } F9(int, ...) { log = log * 10 + 6; } F9() {} };
+struct Z { static F6 f6; static F7 f7; static F8 f8; static F9 f9; };
+F6 Z::f6(1); F7 Z::f7(1); F8 Z::f8(1); F9 Z::f9;
+template <class F> void take(F) {} template <class F> void tref(const F&) {}
+#define P(x) log = 0; x; printf("%d " #x "\n", log);
+template <class Z, class F6, class F7, class F8, class F9> void dep() {
+ P((void)F6({Z::f6})) P((void)F6{{Z::f6}}) P(take<F6>({Z::f6})) P(take<F6>({{Z::f6}})) P(tref<F6>({Z::f6})) P(tref<F6>({{Z::f6}})) P((void)F6(Z::f6)) P((void)F6{Z::f6}) P(take<F6>(Z::f6)) P((void)F6({{Z::f6}}))
+ P((void)F7({Z::f7})) P((void)F7{{Z::f7}}) P(take<F7>({Z::f7})) P(take<F7>({{Z::f7}})) P(tref<F7>({Z::f7})) P(tref<F7>({{Z::f7}})) P((void)F7(Z::f7)) P((void)F7{Z::f7}) P(take<F7>(Z::f7)) P((void)F7({{Z::f7}}))
+ P((void)F8({Z::f8})) P((void)F8{{Z::f8}}) P(take<F8>({{Z::f8}})) P(tref<F8>({{Z::f8}})) P((void)F8(Z::f8)) P((void)F8{Z::f8}) P(take<F8>(Z::f8)) P((void)F8({{Z::f8}}))
+ P((void)F9({Z::f9})) P((void)F9{{Z::f9}}) P(take<F9>({Z::f9})) P(take<F9>({{Z::f9}})) P(tref<F9>({Z::f9})) P(tref<F9>({{Z::f9}})) P((void)F9(Z::f9)) P((void)F9{Z::f9}) P(take<F9>(Z::f9)) P((void)F9({{Z::f9}}))
+}
+int run() { dep<Z, F6, F7, F8, F9>(); printf("--\n");
+ P((void)F6({Z::f6})) P((void)F6{{Z::f6}}) P(take<F6>({Z::f6})) P(take<F6>({{Z::f6}})) P(tref<F6>({Z::f6})) P(tref<F6>({{Z::f6}})) P((void)F6(Z::f6)) P((void)F6{Z::f6}) P(take<F6>(Z::f6)) P((void)F6({{Z::f6}}))
+ P((void)F7({Z::f7})) P((void)F7{{Z::f7}}) P(take<F7>({Z::f7})) P(take<F7>({{Z::f7}})) P(tref<F7>({Z::f7})) P(tref<F7>({{Z::f7}})) P((void)F7(Z::f7)) P((void)F7{Z::f7}) P(take<F7>(Z::f7)) P((void)F7({{Z::f7}}))
+ P((void)F8({Z::f8})) P((void)F8{{Z::f8}}) P((void)F8(Z::f8)) P((void)F8{Z::f8}) P(take<F8>(Z::f8)) P((void)F8({{Z::f8}}))
+ P((void)F9({Z::f9})) P((void)F9{{Z::f9}}) P(take<F9>({Z::f9})) P(take<F9>({{Z::f9}})) P(tref<F9>({Z::f9})) P(tref<F9>({{Z::f9}})) P((void)F9(Z::f9)) P((void)F9{Z::f9}) P(take<F9>(Z::f9)) P((void)F9({{Z::f9}}))
+ return 0; }

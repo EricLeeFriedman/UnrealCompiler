@@ -1979,6 +1979,7 @@ bool copied_list_takes_explicit(Sema* s, QualType cls, const Expr* args, u32 arg
 // Of the constructors `cls` declares from a std::initializer_list alone, the best for `list`, all that is written in
 // braces, [over.match.list]. Chosen, None where none takes it, or Unknown.
 OverloadResult best_list_constructor(Sema* s, QualType cls, const Expr& list, bool copy_init);
+OverloadResult whole_list_constructor(Sema* s, QualType cls, const Expr& list, bool copy_init);
 // The braces at `list`, no operand of anything evaluated, as an argument of a call. No type where that is not told.
 Expr list_expr(Sema* s, u32 list, Env env);
 // The constructor of `cls` that "cls{...}" with the braces at `list` calls. Not Chosen where that is not told.
@@ -2077,6 +2078,7 @@ u32 union_slots(Sema* s, const RecordLayout* layout, u32 depth);
 // Whether `cls` is an aggregate although it declares constructors (C++17 and before).
 bool aggregate_declaring_constructors(Sema* s, QualType cls);
 int constructor_is_explicit(Sema* s, u32 fn, u32 inst);
+int default_constructor_is_explicit(Sema* s, QualType cls, u32 fn, u32 inst);
 int const_default_inits(Sema* s, QualType type, u32 depth);
 // Whether the implicit default constructor of the class `type` is certainly deleted.
 bool implicit_default_deleted(Sema* s, QualType type);

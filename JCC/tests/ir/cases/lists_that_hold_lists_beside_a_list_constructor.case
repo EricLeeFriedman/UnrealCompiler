@@ -1,0 +1,28 @@
+// Lists that hold lists, for classes with constructors from a list, templates and not
+typedef decltype(sizeof 0) size_t; namespace std { template <class T> class initializer_list { const T* b; size_t n; public: constexpr size_t size() const { return n; } const T* begin() const { return b; } }; }
+struct F7 { int v; F7(const int*) : v(1) {} F7() : v(2) {} template <class V = int> explicit F7(std::initializer_list<int> l) : v(30 + (int)l.size()) {} F7(const long&, unsigned) : v(4) {} };
+struct F0 { int v; template <class T> F0(std::initializer_list<T> l) : v(100 + sizeof(T) * 10 + (int)l.size()) {} F0(std::initializer_list<double> l) : v(200 + (int)l.size()) {} F0(short, short) : v(3) {} };
+int f(F0 x) { return x.v; } int k(F7 x) { return x.v; } int k(...) { return 9; }
+int c_0() { return F7{1, {}}.v; } int c_1() { return F7{{1}, 2}.v; } int c_2() { return F7{}.v; } int c_3() { return F7{1}.v; } int c_4() { return F7{1, 2}.v; } int c_5() { return F7(1, 2).v; } int c_6() { return F7({1, 2}).v; }
+int c_10() { return F0{{}, 0LL}.v; } int c_11() { return F0{1, {}}.v; } int c_12() { return F0{{}, {}}.v; } int c_13() { return F0{{1.5}, {2}}.v; } int c_14() { return f({{}, 1.5}); } int c_15() { return f({{}, 'a', {}}); } int c_16() { return F0{1, 2}.v; } int c_17() { return f({1.5}); } int c_18() { return F0{{}, {1.5f}, 2LL}.v; } int c_19() { short s = 1; return F0{{s}, s}.v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    return static_cast<int>(h & 0x7fffffff);
+}

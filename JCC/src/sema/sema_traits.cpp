@@ -9863,7 +9863,8 @@ static int empty_list_member_inits(Sema* s, QualType member, u32 depth) {
     // (A class with "explicit S() = default;" declares a constructor, though plain_aggregate, which
     // asks for a user-provided one, takes it.)
     OverloadResult r = resolve_constructor(s, canonical(s, member) & ~kQualMask, nullptr, 0, false, false);
-    if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && constructor_is_explicit(s, r.decl, r.inst) == 1) return 0;
+    if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && default_constructor_is_explicit(s, member, r.decl, r.inst) == 1)
+        return 0;
     if (!plain_aggregate(s, member)) {
         if (r.kind == Overload::Chosen) return 1;
         // (Two that are as good, "S(); S(int = 0);".)

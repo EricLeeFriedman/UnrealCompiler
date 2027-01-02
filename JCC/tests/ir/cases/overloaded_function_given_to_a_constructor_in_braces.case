@@ -1,0 +1,21 @@
+// An overloaded function's name given to constructors, a template that takes anything beside one that takes a pointer
+int fo(int x) { return x; } double fo(double x) { return x; } int fn(int x) { return x; } template <class T> T ft(T x) { return x; }
+struct F1 { int v; template <class T> F1(const double&, T (*)(int)) : v(1) {} template <class... P> F1(P&&...) : v(2) {} };
+struct F2 { int v; F2(const double&, int (*)(int)) : v(1) {} template <class T> F2(T&&, T&&) : v(2) {} template <class T> F2(bool, T) : v(3) {} };
+int c_0() { return F1{true, fo}.v; } int c_1() { return F1(true, fo).v; } int c_2() { return F1{true, fn}.v; } int c_3() { return F1{1, fo}.v; } int c_4() { return F1{1.5, fo}.v; } int c_5() { F1 f = {1, fo}; return f.v; } int c_6() { return F1{true, &fo}.v; } int c_7() { return F1{true, ft<int>}.v; } int c_8() { return F2{true, fo}.v; }  int c_9() { F1 f{true, fo}; return f.v; } int c_10() { F1 f = {true, fo}; return f.v; } int c_11() { return (new F1{true, fo})->v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    return static_cast<int>(h & 0x7fffffff);
+}

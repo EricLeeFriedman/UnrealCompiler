@@ -1,0 +1,63 @@
+// Deleted constructors, and classes made from nothing two ways, asked about in a requires
+typedef decltype(sizeof 0) size_t; inline void* operator new(size_t, void* p) { return p; } namespace std { template <class T> class initializer_list { const T* b; size_t n; public: constexpr size_t size() const { return n; } const T* begin() const { return b; } }; }
+struct B4 { template <class... P> explicit B4(P... ps); template <class... P> B4(const P&... ps); }; struct F4 : B4 { using B4::B4; F4(double p0) = delete; };
+struct A1 { A1(int = 0); A1(const char* = 0); }; struct A2 { A2(); A2(int = 0); }; struct D1 { A1 a; }; struct D2 : A1 {}; template <class Q, class T> struct Dep { using type = T; };
+struct Z { static int f; static const int zero = 0; static void* pv; }; template <class T> void take(T);
+#define A(n, ...) template <class Q> constexpr int k##n() { return requires { __VA_ARGS__; }; } int c_##n() { return k##n<Z>(); }
+#define T_(T) typename Dep<Q, T>::type
+#define C(n, T) D(n, T_(T))
+#define D(n, T) A(n##0, take<int>((T{}, 0))) A(n##1, take<int>((T(), 0))) A(n##2, new T{}) A(n##3, new T) A(n##4, take<T>({})) A(n##5, new (Q::pv) T{}) A(n##6, T({})) 
+C(1, F4) C(2, A1) C(3, A2) C(4, D1) C(5, D2)
+struct P1 { int v; P1(int*&& a, int b) : v(a == nullptr ? b : 0) {} P1(...) : v(9) {} }; struct P2 { int v; P2(int* const& a, int b) : v(a == nullptr ? b : 0) {} }; struct P3 { int v; P3(int* a, int b) : v(a == nullptr ? b : 0) {} };
+int vv(P2 p) { return p.v; } static const int zero = 0;
+int c_60() { return P1({zero}, 5).v; } int c_61() { return P2({zero}, 5).v; } int c_62() { return P3({zero}, 5).v; } int c_63() { return P1{{zero}, 5}.v; } int c_64() { return vv({{zero}, 7}); } int c_65() { P3 a({0}, 6); return a.v; } int c_66() { return (new P2({zero}, 5))->v; }
+template <class T> int tt(int n) { return P1({T::zero}, n).v; } int c_67() { return tt<Z>(4); } int fp(int*&& p, int n) { return p == nullptr ? n : 0; } int c_68() { return fp({zero}, 4); } int c_69() { return fp(zero, 4); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_24());
+    h = h * 31 + static_cast<unsigned>(c_25());
+    h = h * 31 + static_cast<unsigned>(c_26());
+    h = h * 31 + static_cast<unsigned>(c_30());
+    h = h * 31 + static_cast<unsigned>(c_31());
+    h = h * 31 + static_cast<unsigned>(c_32());
+    h = h * 31 + static_cast<unsigned>(c_33());
+    h = h * 31 + static_cast<unsigned>(c_34());
+    h = h * 31 + static_cast<unsigned>(c_35());
+    h = h * 31 + static_cast<unsigned>(c_36());
+    h = h * 31 + static_cast<unsigned>(c_40());
+    h = h * 31 + static_cast<unsigned>(c_41());
+    h = h * 31 + static_cast<unsigned>(c_42());
+    h = h * 31 + static_cast<unsigned>(c_43());
+    h = h * 31 + static_cast<unsigned>(c_44());
+    h = h * 31 + static_cast<unsigned>(c_45());
+    h = h * 31 + static_cast<unsigned>(c_46());
+    h = h * 31 + static_cast<unsigned>(c_50());
+    h = h * 31 + static_cast<unsigned>(c_51());
+    h = h * 31 + static_cast<unsigned>(c_52());
+    h = h * 31 + static_cast<unsigned>(c_53());
+    h = h * 31 + static_cast<unsigned>(c_54());
+    h = h * 31 + static_cast<unsigned>(c_55());
+    h = h * 31 + static_cast<unsigned>(c_56());
+    h = h * 31 + static_cast<unsigned>(c_60());
+    h = h * 31 + static_cast<unsigned>(c_61());
+    h = h * 31 + static_cast<unsigned>(c_62());
+    h = h * 31 + static_cast<unsigned>(c_63());
+    h = h * 31 + static_cast<unsigned>(c_64());
+    h = h * 31 + static_cast<unsigned>(c_65());
+    h = h * 31 + static_cast<unsigned>(c_66());
+    h = h * 31 + static_cast<unsigned>(c_67());
+    h = h * 31 + static_cast<unsigned>(c_68());
+    h = h * 31 + static_cast<unsigned>(c_69());
+    return static_cast<int>(h & 0x7fffffff);
+}

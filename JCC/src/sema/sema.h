@@ -1404,6 +1404,7 @@ struct Sema {
     QualType end_let;            // the class class_constructible_from asks about without how an object of it is ended; 0 for none
     u32 copied_depth;             // while it is being answered (a constructor that takes the class by value) has no answer
     bool direct_list;            // the list that constructors_in is given next is "T{x}" or "T t{x}", and no "T t = {x}": explicit conversion functions count
+    bool lists_refused;          // no constructor from a std::initializer_list takes the list that constructors_in is given next, as is told already
     bool makers_judged;           // whether a constructor or a conversion function makes an object for a "T&&" is being told: not told again within
     u32 copied_cut;               // how many had none: a conversion judged by one is not kept
     u32 taken_depth;                    // how many taken_without_throwing ask one another: two classes made of each other never end

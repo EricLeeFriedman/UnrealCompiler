@@ -1,0 +1,16 @@
+// Deleted constructors from a list, asked about in two forms one after the other
+typedef decltype(sizeof 0) size_t; namespace std { template <class T> class initializer_list { const T* b; size_t n; public: constexpr size_t size() const { return n; } const T* begin() const { return b; } }; }
+struct Bd { template <class U> Bd(std::initializer_list<U>) = delete; Bd(int); }; struct Fd : Bd { using Bd::Bd; Fd(char, char); };struct Be { template <class U> Be(std::initializer_list<U>) = delete; Be(int); };
+template <class T> void take2(T);struct ZZ { template <class T> using as = T; static int i; };
+template <class Q> constexpr int k_1() { return requires { typename Q::template as<Fd>{Q::i}; }; } template <class Q> constexpr int k_2() { return requires { take2<typename Q::template as<Fd>>({Q::i}); }; } 
+template <class Q> constexpr int k_3() { return requires { typename Q::template as<Be>{Q::i}; }; } template <class Q> constexpr int k_4() { return requires { take2<typename Q::template as<Be>>({Q::i}); }; }  template <class Q> constexpr int k_5() { return requires { take2<typename Q::template as<Be>>({Q::i, 1}); }; }
+int c_1() { return k_1<ZZ>(); } int c_2() { return k_2<ZZ>(); } int c_3() { return k_3<ZZ>(); } int c_4() { return k_4<ZZ>(); } int c_5() { return k_5<ZZ>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    return static_cast<int>(h & 0x7fffffff);
+}

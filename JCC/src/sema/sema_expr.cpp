@@ -947,6 +947,7 @@ void outside_definitions(Sema* s) {
 namespace {
 
 u32 member_specialization_inst(Sema* s, u32 function);
+static bool declarator_is_qualified(Sema* s, const Decl& d);
 u32 own_member_template_inst(Sema* s, u32 function);
 
 }  // namespace
@@ -3003,15 +3004,23 @@ static QualType array_from_initializer_inner(Sema* s, u32 decl, u32 inst, QualTy
             return bounded == referred ? type : type_reference(s, bounded, c.kind == TypeKind::RValueRef);
         }
     }
-    // (C's "extern int z[3]; int z[] = {1};": the bound written before stays, whatever the list has.)
-    if (s->p->lang_c && d.kind == DeclKind::Var && type != 0 && !is_unresolved(s, type)) {
-        const Type c = canonical_type(s, type);
-        for (u32 before = d.prev_named, steps = 0; c.kind == TypeKind::Array && (c.flags & kTypeIncomplete) && before != 0 && steps < 8; before = s->p->decls.data[before].prev_named, ++steps) {
+    // ("extern int z[3]; int z[] = {1};" and "const int C::z[] = {1};" of a member declared "const int z[3]": the bound written before stays,
+    // whatever the list has, [dcl.array]/8.)
+    const Type c = d.kind == DeclKind::Var && type != 0 && !is_unresolved(s, type) && !(d.flags & kDeclLocal) ? canonical_type(s, type) : Type{};
+    if (c.kind == TypeKind::Array && (c.flags & kTypeIncomplete)) {
+        // (A definition "C::z" is not among the names of its scope.)
+        const u32* latest = declarator_is_qualified(s, d) ? s->p->names.find((u64{d.scope} << 32) | d.name) : nullptr;
+        const u32 of = inst != 0 || latest == nullptr ? inst : member_specialization_inst(s, decl);
+        u32 before = latest != nullptr ? *latest : d.prev_named;
+        for (u32 steps = 0; before != 0 && steps < 64; before = s->p->decls.data[before].prev_named, ++steps) {
             const Decl& o = s->p->decls.data[before];
-            if (o.scope != d.scope || o.kind != DeclKind::Var || o.init != 0) continue;
-            const QualType theirs = decl_type(s, before, inst);
+            if (before == decl || o.scope != d.scope || o.kind != DeclKind::Var || o.init != 0 || (o.flags & (kDeclSpecialization | kDeclHidden))) continue;
+            // (One with no bound of its own may be asking for this one's: "static int z[];", or of a typedef's type as this one is.)
+            if (tok_is(s, o.tok + 1, Tok::LSquare) ? tok_is(s, o.tok + 2, Tok::RSquare) : !tok_is(s, d.tok + 1, Tok::LSquare)) continue;
+            const QualType theirs = decl_type(s, before, of);
             const Type other = theirs != 0 && !is_unresolved(s, theirs) ? canonical_type(s, theirs) : Type{};
-            if (other.kind == TypeKind::Array && !(other.flags & kTypeIncomplete) && other.b != 0) return type_array(s, canonical(s, c.a) | qt_quals(canonical(s, type)), other.b, false);
+            if (other.kind != TypeKind::Array || (other.flags & kTypeIncomplete) || other.b == 0) continue;
+            return type_array(s, canonical(s, c.a) | qt_quals(canonical(s, type)), other.b, false);
         }
     }
     return array_from_list(s, d.init, Env{inst, decl}, type);

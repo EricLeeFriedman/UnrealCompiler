@@ -66,7 +66,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local i64 @"??$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AUTask@@V<lambda_1>@?1??run@@YAHXZ@HH@Z"(i8 %a0, i32 %a1, i32 %a2) presplitcoroutine comdat {
+define internal i64 @"??$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AUTask@@V<lambda_1>@?1??run@@YAHXZ@HH@Z"(i8 %a0, i32 %a1, i32 %a2) presplitcoroutine {
 L0:
   %m0 = alloca [8 x i8], align 8
   %m1 = alloca [4 x i8], align 4
@@ -164,8 +164,6 @@ L3:
   ret i64 %t14
 }
 
-$"??$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AUTask@@V<lambda_1>@?1??run@@YAHXZ@HH@Z" = comdat any
-
 define linkonce_odr dso_local void @"?destroy@?$coroutine_handle@Upromise_type@Task@@@std@@QEAAXXZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -243,7 +241,7 @@ L0:
 
 $"?await_resume@suspend_never@std@@QEBAXXZ" = comdat any
 
-define linkonce_odr dso_local void @"??$await_transform@V<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AUTask@@V1?1??run@@YAHXZ@HH@Z@@promise_type@Task@@QEAA?A_PV<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AU1@V2?1??run@@YAHXZ@HH@Z@PEAX@Z"(ptr %this, ptr sret([32 x i8]) align 8 %ret, ptr %a0, ptr %a1) comdat {
+define internal void @"??$await_transform@V<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AUTask@@V1?1??run@@YAHXZ@HH@Z@@promise_type@Task@@QEAA?A_PV<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AU1@V2?1??run@@YAHXZ@HH@Z@PEAX@Z"(ptr %this, ptr sret([32 x i8]) align 8 %ret, ptr %a0, ptr %a1) {
 L0:
   %this.addr = alloca ptr, align 8
   %v93 = alloca ptr, align 8
@@ -260,16 +258,12 @@ L0:
   ret void
 }
 
-$"??$await_transform@V<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AUTask@@V1?1??run@@YAHXZ@HH@Z@@promise_type@Task@@QEAA?A_PV<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AU1@V2?1??run@@YAHXZ@HH@Z@PEAX@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"?await_ready@result@?1???$await_transform@V<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AUTask@@V1?1??run@@YAHXZ@HH@Z@@promise_type@Task@@QEAA?A_PV<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AU3@V4?1??run@@YAHXZ@HH@Z@PEAX@Z@QEBA_NXZ"(ptr %this) comdat {
+define internal zeroext i1 @"?await_ready@result@?1???$await_transform@V<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AUTask@@V1?1??run@@YAHXZ@HH@Z@@promise_type@Task@@QEAA?A_PV<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AU3@V4?1??run@@YAHXZ@HH@Z@PEAX@Z@QEBA_NXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   ret i1 false
 }
-
-$"?await_ready@result@?1???$await_transform@V<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AUTask@@V1?1??run@@YAHXZ@HH@Z@@promise_type@Task@@QEAA?A_PV<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AU3@V4?1??run@@YAHXZ@HH@Z@PEAX@Z@QEBA_NXZ" = comdat any
 
 define internal ptr @"lambda.2"(ptr %closure, ptr %a0) {
 L0:
@@ -296,7 +290,7 @@ L0:
   ret ptr %t5
 }
 
-define linkonce_odr dso_local void @"?await_suspend@result@?1???$await_transform@V<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AUTask@@V1?1??run@@YAHXZ@HH@Z@@promise_type@Task@@QEAA?A_PV<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AU3@V4?1??run@@YAHXZ@HH@Z@PEAX@Z@QEAAXU?$coroutine_handle@X@std@@@Z"(ptr %this, i64 %a0) comdat {
+define internal void @"?await_suspend@result@?1???$await_transform@V<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AUTask@@V1?1??run@@YAHXZ@HH@Z@@promise_type@Task@@QEAA?A_PV<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AU3@V4?1??run@@YAHXZ@HH@Z@PEAX@Z@QEAAXU?$coroutine_handle@X@std@@@Z"(ptr %this, i64 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v104 = alloca [8 x i8], align 8
@@ -310,16 +304,12 @@ L0:
   ret void
 }
 
-$"?await_suspend@result@?1???$await_transform@V<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AUTask@@V1?1??run@@YAHXZ@HH@Z@@promise_type@Task@@QEAA?A_PV<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AU3@V4?1??run@@YAHXZ@HH@Z@PEAX@Z@QEAAXU?$coroutine_handle@X@std@@@Z" = comdat any
-
-define linkonce_odr dso_local void @"?await_resume@result@?1???$await_transform@V<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AUTask@@V1?1??run@@YAHXZ@HH@Z@@promise_type@Task@@QEAA?A_PV<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AU3@V4?1??run@@YAHXZ@HH@Z@PEAX@Z@QEBAXXZ"(ptr %this) comdat {
+define internal void @"?await_resume@result@?1???$await_transform@V<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AUTask@@V1?1??run@@YAHXZ@HH@Z@@promise_type@Task@@QEAA?A_PV<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AU3@V4?1??run@@YAHXZ@HH@Z@PEAX@Z@QEBAXXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   ret void
 }
-
-$"?await_resume@result@?1???$await_transform@V<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AUTask@@V1?1??run@@YAHXZ@HH@Z@@promise_type@Task@@QEAA?A_PV<lambda_1>@?1???$initiate@V<lambda_1>@?1??run@@YAHXZ@H@@YA?AU3@V4?1??run@@YAHXZ@HH@Z@PEAX@Z@QEBAXXZ" = comdat any
 
 define linkonce_odr dso_local void @"?return_void@promise_type@Task@@QEAAXXZ"(ptr %this) comdat {
 L0:
@@ -383,7 +373,7 @@ L0:
 
 $"?from_promise@?$coroutine_handle@Upromise_type@Task@@@std@@SA?AU12@AEAUpromise_type@Task@@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$do_init@V<lambda_1>@?1??run@@YAHXZ@H@@YAPEAUThread@@PEAUFrame@@AEAV<lambda_1>@?1??run@@YAHXZ@HAEAH@Z"(ptr %a0, ptr %a1, i32 %a2, ptr %a3) comdat {
+define internal ptr @"??$do_init@V<lambda_1>@?1??run@@YAHXZ@H@@YAPEAUThread@@PEAUFrame@@AEAV<lambda_1>@?1??run@@YAHXZ@HAEAH@Z"(ptr %a0, ptr %a1, i32 %a2, ptr %a3) {
 L0:
   %v109 = alloca ptr, align 8
   %v110 = alloca ptr, align 8
@@ -400,8 +390,6 @@ L0:
   call void @"lambda.0"(ptr %t0, ptr %t3, i32 %t2)
   ret ptr null
 }
-
-$"??$do_init@V<lambda_1>@?1??run@@YAHXZ@H@@YAPEAUThread@@PEAUFrame@@AEAV<lambda_1>@?1??run@@YAHXZ@HAEAH@Z" = comdat any
 
 declare token @llvm.coro.id(i32, ptr readnone, ptr nocapture readonly, ptr)
 

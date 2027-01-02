@@ -78,7 +78,7 @@ L0:
   ret i32 %t3
 }
 
-define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?1???0M@@QEAA@XZ@@@YAHV<lambda_1>@?1???0M@@QEAA@XZ@@Z"(i64 %a0) comdat {
+define internal i32 @"??$call@V<lambda_1>@?1???0M@@QEAA@XZ@@@YAHV<lambda_1>@?1???0M@@QEAA@XZ@@Z"(i64 %a0) {
 L0:
   %v19 = alloca [8 x i8], align 8
   store i64 %a0, ptr %v19, align 8
@@ -86,22 +86,18 @@ L0:
   ret i32 %t0
 }
 
-$"??$call@V<lambda_1>@?1???0M@@QEAA@XZ@@@YAHV<lambda_1>@?1???0M@@QEAA@XZ@@Z" = comdat any
-
 define internal i32 @"?Get@FTag@?1???R<lambda_1>@?1??k@@YAHXZ@QEBA@XZ@SAHXZ"() {
 L0:
   ret i32 50
 }
 
-define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?1??k@@YAHXZ@@@YAHV<lambda_1>@?1??k@@YAHXZ@@Z"(i8 %a0) comdat {
+define internal i32 @"??$call@V<lambda_1>@?1??k@@YAHXZ@@@YAHV<lambda_1>@?1??k@@YAHXZ@@Z"(i8 %a0) {
 L0:
   %v19 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v19, align 1
   %t0 = call i32 @"lambda.2"(ptr %v19)
   ret i32 %t0
 }
-
-$"??$call@V<lambda_1>@?1??k@@YAHXZ@@@YAHV<lambda_1>@?1??k@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"?Get@FTag@?1???R<lambda_1>@?1???0M@@QEAA@XZ@QEBA@XZ@SAHXZ"() {
 L0:

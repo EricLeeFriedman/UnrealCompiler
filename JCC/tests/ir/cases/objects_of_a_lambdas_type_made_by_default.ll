@@ -863,20 +863,18 @@ L0:
 
 $"??$sh@V<lambda_835_arg_5>@?A0x74C3D617@@@named@@YAHV<lambda_835_arg_5>@?A0x74C3D617@@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$sh@V<lambda_918_arg>@?A0x74C3D617@@@named@@YAHV<lambda_918_arg>@?A0x74C3D617@@@Z"(i8 %a0) comdat {
+define internal i32 @"??$sh@V<lambda_918_arg>@?A0x74C3D617@@@named@@YAHV<lambda_918_arg>@?A0x74C3D617@@@Z"(i8 %a0) {
 L0:
   %v79 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v79, align 1
   %t0 = call i32 @"lambda.9"(ptr %v79, i32 1)
-  %t1 = load i32, ptr @"?n@?1???$sh@V<lambda_918_arg>@?A0x74C3D617@@@named@@YAHV<lambda_918_arg>@?A0x74C3D617@@@Z@4HA", align 4
+  %t1 = load i32, ptr @"static.82.8", align 4
   %t2 = add nsw i32 %t1, 1
-  store i32 %t2, ptr @"?n@?1???$sh@V<lambda_918_arg>@?A0x74C3D617@@@named@@YAHV<lambda_918_arg>@?A0x74C3D617@@@Z@4HA", align 4
-  %t3 = load i32, ptr @"?n@?1???$sh@V<lambda_918_arg>@?A0x74C3D617@@@named@@YAHV<lambda_918_arg>@?A0x74C3D617@@@Z@4HA", align 4
+  store i32 %t2, ptr @"static.82.8", align 4
+  %t3 = load i32, ptr @"static.82.8", align 4
   %t4 = add nsw i32 %t0, %t3
   ret i32 %t4
 }
-
-$"??$sh@V<lambda_918_arg>@?A0x74C3D617@@@named@@YAHV<lambda_918_arg>@?A0x74C3D617@@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$sh@V<lambda_1187_arg_14>@?A0x74C3D617@@@variables@@YAHV<lambda_1187_arg_14>@?A0x74C3D617@@@Z"(i8 %a0) comdat {
 L0:
@@ -982,9 +980,7 @@ $"?n@?1???$sh@V<lambda_835_arg_5>@?A0x74C3D617@@@named@@YAHV<lambda_835_arg_5>@?
 
 @"?n@?1???$sh@V<lambda_835_arg_5>@?A0x74C3D617@@@named@@YAHV<lambda_835_arg_5>@?A0x74C3D617@@@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
-$"?n@?1???$sh@V<lambda_918_arg>@?A0x74C3D617@@@named@@YAHV<lambda_918_arg>@?A0x74C3D617@@@Z@4HA" = comdat any
-
-@"?n@?1???$sh@V<lambda_918_arg>@?A0x74C3D617@@@named@@YAHV<lambda_918_arg>@?A0x74C3D617@@@Z@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.82.8" = internal global i32 0, align 4
 
 $"?n@?1???$sh@V<lambda_1187_arg_14>@?A0x74C3D617@@@variables@@YAHV<lambda_1187_arg_14>@?A0x74C3D617@@@Z@4HA" = comdat any
 

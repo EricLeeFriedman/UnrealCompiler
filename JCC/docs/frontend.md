@@ -2258,7 +2258,14 @@ static is named after the variable as one of a variable not static is; what its 
 an argument of is then this object file's alone (internal), as another file may have a
 variable of that name. So is what a template makes of a static function or variable, of its
 address, of an object that holds that address, or of an enumeration with no name (`own_file_arg`):
-with `static int f()` in two files, each has a `call<f>` of its own.
+with `static int f()` in two files, each has a `call<f>` of its own. And so is what a template makes of a
+lambda, or of a class, written in a function or a variable of a namespace that is not inline: no other file
+defines that, so the template's function can be copied into its only caller whatever its size (clang has it so too).
+
+A bit-field is read from as few bytes as hold it, and written with all those of its declared type (`find_unit`
+in `ir_emit.cpp`), which hold nothing but bit-fields. Fields written one after another then join into one
+number, and who reads the whole object next finds it in one piece: a processor waits when a word is read whose
+bytes were just written one by one. Not in a packed class, where those bytes may begin anywhere.
 
 A function used as a value is its address also where it is reached through a reference,
 "Forward<FunctorType>(InFunc)" with FunctorType a reference to a function (a TFunction made

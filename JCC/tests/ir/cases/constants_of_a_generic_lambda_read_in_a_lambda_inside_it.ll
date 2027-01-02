@@ -587,7 +587,7 @@ L3:
   ret i32 %t3
 }
 
-define linkonce_odr dso_local i32 @"??$cl@V<lambda_2_3bd59637b0f693d3>@?1??h1@@YAHXZ@@@YAHV<lambda_2_3bd59637b0f693d3>@?1??h1@@YAHXZ@@Z"(i8 %a0) comdat {
+define internal i32 @"??$cl@V<lambda_2_3bd59637b0f693d3>@?1??h1@@YAHXZ@@@YAHV<lambda_2_3bd59637b0f693d3>@?1??h1@@YAHXZ@@Z"(i8 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [1 x i8], align 1
@@ -601,8 +601,6 @@ L0:
   %t5 = add nsw i32 %t2, %t4
   ret i32 %t5
 }
-
-$"??$cl@V<lambda_2_3bd59637b0f693d3>@?1??h1@@YAHXZ@@@YAHV<lambda_2_3bd59637b0f693d3>@?1??h1@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.41"(ptr %closure, i8 %a0) {
 L0:
@@ -642,7 +640,7 @@ L3:
   ret i32 %t3
 }
 
-define linkonce_odr dso_local i32 @"??$cl@V<lambda_2_97cd7602386a21e1>@?1??h1@@YAHXZ@@@YAHV<lambda_2_97cd7602386a21e1>@?1??h1@@YAHXZ@@Z"(i8 %a0) comdat {
+define internal i32 @"??$cl@V<lambda_2_97cd7602386a21e1>@?1??h1@@YAHXZ@@@YAHV<lambda_2_97cd7602386a21e1>@?1??h1@@YAHXZ@@Z"(i8 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [1 x i8], align 1
@@ -656,8 +654,6 @@ L0:
   %t5 = add nsw i32 %t2, %t4
   ret i32 %t5
 }
-
-$"??$cl@V<lambda_2_97cd7602386a21e1>@?1??h1@@YAHXZ@@@YAHV<lambda_2_97cd7602386a21e1>@?1??h1@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.43"(ptr %closure, i8 %a0) {
 L0:
@@ -685,7 +681,7 @@ L0:
   ret i32 %t3
 }
 
-define linkonce_odr dso_local i32 @"??$cl@V<lambda_2_3bd59637b0f693d3>@?1??h2@@YAHXZ@@@YAHV<lambda_2_3bd59637b0f693d3>@?1??h2@@YAHXZ@@Z"(i8 %a0) comdat {
+define internal i32 @"??$cl@V<lambda_2_3bd59637b0f693d3>@?1??h2@@YAHXZ@@@YAHV<lambda_2_3bd59637b0f693d3>@?1??h2@@YAHXZ@@Z"(i8 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [1 x i8], align 1
@@ -699,8 +695,6 @@ L0:
   %t5 = add nsw i32 %t2, %t4
   ret i32 %t5
 }
-
-$"??$cl@V<lambda_2_3bd59637b0f693d3>@?1??h2@@YAHXZ@@@YAHV<lambda_2_3bd59637b0f693d3>@?1??h2@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.45"(ptr %closure, i8 %a0) {
 L0:
@@ -728,7 +722,7 @@ L0:
   ret i32 %t3
 }
 
-define linkonce_odr dso_local i32 @"??$cl@V<lambda_2_97cd7602386a21e1>@?1??h2@@YAHXZ@@@YAHV<lambda_2_97cd7602386a21e1>@?1??h2@@YAHXZ@@Z"(i8 %a0) comdat {
+define internal i32 @"??$cl@V<lambda_2_97cd7602386a21e1>@?1??h2@@YAHXZ@@@YAHV<lambda_2_97cd7602386a21e1>@?1??h2@@YAHXZ@@Z"(i8 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %m1 = alloca [1 x i8], align 1
@@ -742,8 +736,6 @@ L0:
   %t5 = add nsw i32 %t2, %t4
   ret i32 %t5
 }
-
-$"??$cl@V<lambda_2_97cd7602386a21e1>@?1??h2@@YAHXZ@@@YAHV<lambda_2_97cd7602386a21e1>@?1??h2@@YAHXZ@@Z" = comdat any
 
 define internal void @"?part0@@YAXXZ"() {
 L0:

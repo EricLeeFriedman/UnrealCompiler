@@ -94,7 +94,7 @@ L0:
   ret i32 %t7
 }
 
-define linkonce_odr dso_local i32 @"?go@?$P@V<lambda_1>@?1??run@@YAHXZ@@@QEAAHXZ"(ptr %this) comdat {
+define internal i32 @"?go@?$P@V<lambda_1>@?1??run@@YAHXZ@@@QEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -102,17 +102,13 @@ L0:
   ret i32 %t0
 }
 
-$"?go@?$P@V<lambda_1>@?1??run@@YAHXZ@@@QEAAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"?go@?$P@V<lambda_2>@?1??run@@YAHXZ@@@QEAAHXZ"(ptr %this) comdat {
+define internal i32 @"?go@?$P@V<lambda_2>@?1??run@@YAHXZ@@@QEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
   %t0 = call i32 @"?take@@YAHW4Mode@@@Z"(i32 0)
   ret i32 %t0
 }
-
-$"?go@?$P@V<lambda_2>@?1??run@@YAHXZ@@@QEAAHXZ" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

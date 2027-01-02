@@ -212,13 +212,11 @@ L0:
 
 $"??$p@H@n0@@YAXXZ" = comdat any
 
-define linkonce_odr dso_local void @"??$p@V<lambda_1>@?1??run@n0@@YAHXZ@@n0@@YAXXZ"() comdat {
+define internal void @"??$p@V<lambda_1>@?1??run@n0@@YAHXZ@@n0@@YAXXZ"() {
 L0:
   %t0 = call i32 @"??$printf@_N_N_N_N_N@n0@@YAHPEBD_N1111@Z"(ptr @.str.0, i1 zeroext false, i1 zeroext true, i1 zeroext false, i1 zeroext false, i1 zeroext true)
   ret void
 }
-
-$"??$p@V<lambda_1>@?1??run@n0@@YAHXZ@@n0@@YAXXZ" = comdat any
 
 define linkonce_odr dso_local void @"??$p@UA@n1@@@n1@@YAXXZ"() comdat {
 L0:

@@ -176,7 +176,7 @@ L0:
 
 $"??$?0H@?$nt@UM@@@@QEAA@UStr@@$$QEAH@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$?0AEAV<lambda_1>@?1??a3@@YAHXZ@@?$nt@V<lambda_1>@?1??a3@@YAHXZ@@@QEAA@UStr@@AEAV<lambda_1>@?1??a3@@YAHXZ@@Z"(ptr %this, i64 %a0, ptr %a1) comdat {
+define internal ptr @"??$?0AEAV<lambda_1>@?1??a3@@YAHXZ@@?$nt@V<lambda_1>@?1??a3@@YAHXZ@@@QEAA@UStr@@AEAV<lambda_1>@?1??a3@@YAHXZ@@Z"(ptr %this, i64 %a0, ptr %a1) {
 L0:
   %this.addr = alloca ptr, align 8
   %v56 = alloca [8 x i8], align 8
@@ -195,8 +195,6 @@ L0:
   ret ptr %t5
 }
 
-$"??$?0AEAV<lambda_1>@?1??a3@@YAHXZ@@?$nt@V<lambda_1>@?1??a3@@YAHXZ@@@QEAA@UStr@@AEAV<lambda_1>@?1??a3@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??0SV@@QEAA@PEBD@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -213,7 +211,7 @@ L0:
 
 $"??0SV@@QEAA@PEBD@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??0?$nt@V<lambda_1>@?1??a4@@YAHXZ@@@QEAA@USV@@$$QEAV<lambda_1>@?1??a4@@YAHXZ@@Z"(ptr %this, i64 %a0, ptr %a1) comdat {
+define internal ptr @"??0?$nt@V<lambda_1>@?1??a4@@YAHXZ@@@QEAA@USV@@$$QEAV<lambda_1>@?1??a4@@YAHXZ@@Z"(ptr %this, i64 %a0, ptr %a1) {
 L0:
   %this.addr = alloca ptr, align 8
   %v60 = alloca [8 x i8], align 8
@@ -231,8 +229,6 @@ L0:
   %t5 = load ptr, ptr %this.addr, align 8
   ret ptr %t5
 }
-
-$"??0?$nt@V<lambda_1>@?1??a4@@YAHXZ@@@QEAA@USV@@$$QEAV<lambda_1>@?1??a4@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$fwd@H@@YA$$QEAHAEAH@Z"(ptr %a0) comdat {
 L0:
@@ -272,7 +268,7 @@ L0:
 
 $"??0M@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$fwd@AEAV<lambda_1>@?1??a3@@YAHXZ@@@YAAEAV<lambda_1>@?1??a3@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %a0) comdat {
+define internal ptr @"??$fwd@AEAV<lambda_1>@?1??a3@@YAHXZ@@@YAAEAV<lambda_1>@?1??a3@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v25 = alloca ptr, align 8
   store ptr %a0, ptr %v25, align 8
@@ -280,17 +276,13 @@ L0:
   ret ptr %t0
 }
 
-$"??$fwd@AEAV<lambda_1>@?1??a3@@YAHXZ@@@YAAEAV<lambda_1>@?1??a3@@YAHXZ@AEAV0?1??1@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$fwd@V<lambda_1>@?1??a4@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??a4@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %a0) comdat {
+define internal ptr @"??$fwd@V<lambda_1>@?1??a4@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??a4@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v25 = alloca ptr, align 8
   store ptr %a0, ptr %v25, align 8
   %t0 = load ptr, ptr %v25, align 8
   ret ptr %t0
 }
-
-$"??$fwd@V<lambda_1>@?1??a4@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??a4@@YAHXZ@AEAV0?1??1@YAHXZ@@Z" = comdat any
 
 @.str.0 = private unnamed_addr constant [2 x i8] c"x\00", align 1
 

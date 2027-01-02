@@ -57,7 +57,7 @@ L0:
 
 @"?$RT1@add@@3AEBV<lambda_1>@0?A0x74C3D617@@EB" = internal global [1 x i8] zeroinitializer, align 1
 
-@"?add@@3AEBV<lambda_1>@0?A0x74C3D617@@EB" = dso_local constant ptr @"?$RT1@add@@3AEBV<lambda_1>@0?A0x74C3D617@@EB", align 8
+@"?add@@3AEBV<lambda_1>@0?A0x74C3D617@@EB" = internal constant ptr @"?$RT1@add@@3AEBV<lambda_1>@0?A0x74C3D617@@EB", align 8
 
 @"?u@@3UU@@A" = dso_local global [4 x i8] zeroinitializer, align 4
 
@@ -101,63 +101,62 @@ L0:
 
 define dso_local i32 @"?run@@YAHXZ"() {
 L0:
-  %t0 = trunc i32 2 to i8
-  %t1 = load i8, ptr @"?u@@3UU@@A", align 1
-  %t2 = and i8 %t1, -8
-  %t3 = and i8 %t0, 7
-  %t4 = shl i8 %t3, 0
-  %t5 = or i8 %t2, %t4
-  store i8 %t5, ptr @"?u@@3UU@@A", align 1
-  %t6 = load ptr, ptr @"??$v@H@@3AEAHEA", align 8
-  %t7 = load i32, ptr %t6, align 4
-  %t8 = add nsw i32 %t7, 1
-  store i32 %t8, ptr %t6, align 4
-  %t9 = load ptr, ptr @"?cc@@3AEAHEA", align 8
-  %t10 = load i32, ptr %t9, align 4
-  %t11 = add nsw i32 %t10, 1
-  store i32 %t11, ptr %t9, align 4
-  %t12 = load ptr, ptr @"?fp@@3AEBQ6AHXZEB", align 8
-  %t13 = load ptr, ptr %t12, align 8
-  %t14 = call i32 %t13()
-  %t15 = load ptr, ptr @"?add@@3AEBV<lambda_1>@0?A0x74C3D617@@EB", align 8
-  %t16 = call i32 @"lambda.1"(ptr %t15, i32 1)
-  %t17 = add nsw i32 %t14, %t16
-  %t18 = load ptr, ptr @"?bf@@3AEBHEB", align 8
-  %t19 = load i32, ptr %t18, align 4
-  %t20 = add nsw i32 %t17, %t19
-  %t21 = load ptr, ptr @"?qw@@3AEBUQ@@EB", align 8
-  %t22 = load i32, ptr %t21, align 4
-  %t23 = add nsw i32 %t20, %t22
-  %t24 = load i32, ptr @"?early@@3HA", align 4
-  %t25 = add nsw i32 %t24, %t23
-  store i32 %t25, ptr @"?early@@3HA", align 4
-  %t26 = load ptr, ptr @"?rr@@3$$QEAHEA", align 8
-  %t27 = load i32, ptr %t26, align 4
-  %t28 = add nsw i32 %t27, 1
-  store i32 %t28, ptr %t26, align 4
-  %t29 = load i32, ptr @"?n@@3HA", align 4
-  %t30 = add nsw i32 %t29, 1
-  store i32 %t30, ptr @"?n@@3HA", align 4
-  %t31 = load i32, ptr @"?early@@3HA", align 4
-  %t32 = mul nsw i32 %t31, 10000
-  %t33 = load ptr, ptr @"?r@@3AEBHEB", align 8
-  %t34 = load i32, ptr %t33, align 4
-  %t35 = mul nsw i32 %t34, 1000
-  %t36 = add nsw i32 %t32, %t35
-  %t37 = load ptr, ptr @"?rr@@3$$QEAHEA", align 8
-  %t38 = load i32, ptr %t37, align 4
-  %t39 = mul nsw i32 %t38, 100
-  %t40 = add nsw i32 %t36, %t39
-  %t41 = load ptr, ptr @"?a@@3AEAHEA", align 8
-  %t42 = load i32, ptr %t41, align 4
-  %t43 = mul nsw i32 %t42, 10
-  %t44 = add nsw i32 %t40, %t43
-  %t45 = sext i32 1 to i64
-  %t46 = getelementptr inbounds i8, ptr @.str.0, i64 %t45
-  %t47 = load i8, ptr %t46, align 1
-  %t48 = sext i8 %t47 to i32
-  %t49 = add nsw i32 %t44, %t48
-  ret i32 %t49
+  %t0 = load i32, ptr @"?u@@3UU@@A", align 1
+  %t1 = and i32 %t0, -8
+  %t2 = and i32 2, 7
+  %t3 = shl i32 %t2, 0
+  %t4 = or i32 %t1, %t3
+  store i32 %t4, ptr @"?u@@3UU@@A", align 1
+  %t5 = load ptr, ptr @"??$v@H@@3AEAHEA", align 8
+  %t6 = load i32, ptr %t5, align 4
+  %t7 = add nsw i32 %t6, 1
+  store i32 %t7, ptr %t5, align 4
+  %t8 = load ptr, ptr @"?cc@@3AEAHEA", align 8
+  %t9 = load i32, ptr %t8, align 4
+  %t10 = add nsw i32 %t9, 1
+  store i32 %t10, ptr %t8, align 4
+  %t11 = load ptr, ptr @"?fp@@3AEBQ6AHXZEB", align 8
+  %t12 = load ptr, ptr %t11, align 8
+  %t13 = call i32 %t12()
+  %t14 = load ptr, ptr @"?add@@3AEBV<lambda_1>@0?A0x74C3D617@@EB", align 8
+  %t15 = call i32 @"lambda.1"(ptr %t14, i32 1)
+  %t16 = add nsw i32 %t13, %t15
+  %t17 = load ptr, ptr @"?bf@@3AEBHEB", align 8
+  %t18 = load i32, ptr %t17, align 4
+  %t19 = add nsw i32 %t16, %t18
+  %t20 = load ptr, ptr @"?qw@@3AEBUQ@@EB", align 8
+  %t21 = load i32, ptr %t20, align 4
+  %t22 = add nsw i32 %t19, %t21
+  %t23 = load i32, ptr @"?early@@3HA", align 4
+  %t24 = add nsw i32 %t23, %t22
+  store i32 %t24, ptr @"?early@@3HA", align 4
+  %t25 = load ptr, ptr @"?rr@@3$$QEAHEA", align 8
+  %t26 = load i32, ptr %t25, align 4
+  %t27 = add nsw i32 %t26, 1
+  store i32 %t27, ptr %t25, align 4
+  %t28 = load i32, ptr @"?n@@3HA", align 4
+  %t29 = add nsw i32 %t28, 1
+  store i32 %t29, ptr @"?n@@3HA", align 4
+  %t30 = load i32, ptr @"?early@@3HA", align 4
+  %t31 = mul nsw i32 %t30, 10000
+  %t32 = load ptr, ptr @"?r@@3AEBHEB", align 8
+  %t33 = load i32, ptr %t32, align 4
+  %t34 = mul nsw i32 %t33, 1000
+  %t35 = add nsw i32 %t31, %t34
+  %t36 = load ptr, ptr @"?rr@@3$$QEAHEA", align 8
+  %t37 = load i32, ptr %t36, align 4
+  %t38 = mul nsw i32 %t37, 100
+  %t39 = add nsw i32 %t35, %t38
+  %t40 = load ptr, ptr @"?a@@3AEAHEA", align 8
+  %t41 = load i32, ptr %t40, align 4
+  %t42 = mul nsw i32 %t41, 10
+  %t43 = add nsw i32 %t39, %t42
+  %t44 = sext i32 1 to i64
+  %t45 = getelementptr inbounds i8, ptr @.str.0, i64 %t44
+  %t46 = load i8, ptr %t45, align 1
+  %t47 = sext i8 %t46 to i32
+  %t48 = add nsw i32 %t43, %t47
+  ret i32 %t48
 }
 
 define internal void @"static.end.0"() {

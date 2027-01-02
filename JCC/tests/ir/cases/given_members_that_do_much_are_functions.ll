@@ -120,184 +120,181 @@ L0:
   %v116 = alloca [24 x i8], align 4
   store i32 5, ptr %v106, align 4
   call void @llvm.memset.p0.i64(ptr align 8 %v107, i8 0, i64 88, i1 false)
-  %t0 = trunc i32 1 to i8
-  %t1 = load i8, ptr %v107, align 1
-  %t2 = and i8 %t1, -2
-  %t3 = and i8 %t0, 1
-  %t4 = shl i8 %t3, 0
-  %t5 = or i8 %t2, %t4
-  store i8 %t5, ptr %v107, align 1
-  %t6 = trunc i32 5 to i8
-  %t7 = load i8, ptr %v107, align 1
-  %t8 = and i8 %t7, -15
-  %t9 = and i8 %t6, 7
-  %t10 = shl i8 %t9, 1
-  %t11 = or i8 %t8, %t10
-  store i8 %t11, ptr %v107, align 1
-  %t12 = getelementptr inbounds i8, ptr %v107, i64 1
-  %t13 = trunc i32 300 to i16
-  %t14 = load i16, ptr %t12, align 1
-  %t15 = and i16 %t14, -512
-  %t16 = and i16 %t13, 511
-  %t17 = shl i16 %t16, 0
-  %t18 = or i16 %t15, %t17
-  store i16 %t18, ptr %t12, align 1
-  %t19 = getelementptr inbounds i8, ptr %v107, i64 8
-  %t20 = sext i32 123456789 to i64
-  %t21 = trunc i64 %t20 to i40
-  %t22 = load i40, ptr %t19, align 1
-  %t23 = and i40 %t22, -1099511627776
-  %t24 = and i40 %t21, 1099511627775
-  %t25 = shl i40 %t24, 0
-  %t26 = or i40 %t23, %t25
-  store i40 %t26, ptr %t19, align 1
-  %t27 = getelementptr inbounds i8, ptr %v107, i64 16
-  call void @llvm.memset.p0.i64(ptr align 4 %t27, i8 0, i64 12, i1 false)
-  %t28 = sitofp i32 1 to float
-  store float %t28, ptr %t27, align 4
-  %t29 = getelementptr inbounds i8, ptr %t27, i64 4
-  %t30 = sitofp i32 2 to float
-  store float %t30, ptr %t29, align 4
-  %t31 = getelementptr inbounds i8, ptr %t27, i64 8
-  %t32 = sitofp i32 3 to float
-  store float %t32, ptr %t31, align 4
-  %t33 = getelementptr inbounds i8, ptr %v107, i64 28
-  call void @llvm.memset.p0.i64(ptr align 2 %t33, i8 0, i64 4, i1 false)
-  %t34 = trunc i32 4 to i16
-  store i16 %t34, ptr %t33, align 2
-  %t35 = getelementptr inbounds i8, ptr %t33, i64 2
-  %t36 = trunc i32 5 to i8
-  store i8 %t36, ptr %t35, align 1
-  %t37 = getelementptr inbounds i8, ptr %v107, i64 32
-  %t38 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t37, i32 11)
-  %t39 = getelementptr inbounds i8, ptr %v107, i64 36
-  %t40 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t39, i32 12)
-  %t41 = getelementptr inbounds i8, ptr %v107, i64 40
-  store i32 13, ptr %t41, align 4
-  %t42 = getelementptr inbounds i8, ptr %v107, i64 44
-  store i32 14, ptr %t42, align 4
-  %t43 = getelementptr inbounds i8, ptr %v107, i64 48
-  store i32 15, ptr %t43, align 4
-  %t44 = getelementptr inbounds i8, ptr %v107, i64 52
-  call void @llvm.memset.p0.i64(ptr align 4 %t44, i8 0, i64 8, i1 false)
-  %t45 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t44, i32 16)
-  %t46 = getelementptr inbounds i8, ptr %t44, i64 4
-  %t47 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t46, i32 17)
-  %t48 = getelementptr inbounds i8, ptr %v107, i64 64
-  store ptr @.str.0, ptr %t48, align 8
-  %t49 = getelementptr inbounds i8, ptr %v107, i64 72
-  store ptr %v106, ptr %t49, align 8
-  %t50 = getelementptr inbounds i8, ptr %v107, i64 80
-  %t51 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t50, i32 18)
-  %t52 = call ptr @"??0Big@@QEAA@AEBU0@@Z"(ptr %v108, ptr %v107)
+  %t0 = load i32, ptr %v107, align 1
+  %t1 = and i32 %t0, -2
+  %t2 = and i32 1, 1
+  %t3 = shl i32 %t2, 0
+  %t4 = or i32 %t1, %t3
+  store i32 %t4, ptr %v107, align 1
+  %t5 = load i32, ptr %v107, align 1
+  %t6 = and i32 %t5, -15
+  %t7 = and i32 5, 7
+  %t8 = shl i32 %t7, 1
+  %t9 = or i32 %t6, %t8
+  store i32 %t9, ptr %v107, align 1
+  %t10 = getelementptr inbounds i8, ptr %v107, i64 1
+  %t11 = getelementptr inbounds i8, ptr %t10, i64 -1
+  %t12 = load i32, ptr %t11, align 1
+  %t13 = and i32 %t12, -130817
+  %t14 = and i32 300, 511
+  %t15 = shl i32 %t14, 8
+  %t16 = or i32 %t13, %t15
+  store i32 %t16, ptr %t11, align 1
+  %t17 = getelementptr inbounds i8, ptr %v107, i64 8
+  %t18 = sext i32 123456789 to i64
+  %t19 = load i64, ptr %t17, align 1
+  %t20 = and i64 %t19, -1099511627776
+  %t21 = and i64 %t18, 1099511627775
+  %t22 = shl i64 %t21, 0
+  %t23 = or i64 %t20, %t22
+  store i64 %t23, ptr %t17, align 1
+  %t24 = getelementptr inbounds i8, ptr %v107, i64 16
+  call void @llvm.memset.p0.i64(ptr align 4 %t24, i8 0, i64 12, i1 false)
+  %t25 = sitofp i32 1 to float
+  store float %t25, ptr %t24, align 4
+  %t26 = getelementptr inbounds i8, ptr %t24, i64 4
+  %t27 = sitofp i32 2 to float
+  store float %t27, ptr %t26, align 4
+  %t28 = getelementptr inbounds i8, ptr %t24, i64 8
+  %t29 = sitofp i32 3 to float
+  store float %t29, ptr %t28, align 4
+  %t30 = getelementptr inbounds i8, ptr %v107, i64 28
+  call void @llvm.memset.p0.i64(ptr align 2 %t30, i8 0, i64 4, i1 false)
+  %t31 = trunc i32 4 to i16
+  store i16 %t31, ptr %t30, align 2
+  %t32 = getelementptr inbounds i8, ptr %t30, i64 2
+  %t33 = trunc i32 5 to i8
+  store i8 %t33, ptr %t32, align 1
+  %t34 = getelementptr inbounds i8, ptr %v107, i64 32
+  %t35 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t34, i32 11)
+  %t36 = getelementptr inbounds i8, ptr %v107, i64 36
+  %t37 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t36, i32 12)
+  %t38 = getelementptr inbounds i8, ptr %v107, i64 40
+  store i32 13, ptr %t38, align 4
+  %t39 = getelementptr inbounds i8, ptr %v107, i64 44
+  store i32 14, ptr %t39, align 4
+  %t40 = getelementptr inbounds i8, ptr %v107, i64 48
+  store i32 15, ptr %t40, align 4
+  %t41 = getelementptr inbounds i8, ptr %v107, i64 52
+  call void @llvm.memset.p0.i64(ptr align 4 %t41, i8 0, i64 8, i1 false)
+  %t42 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t41, i32 16)
+  %t43 = getelementptr inbounds i8, ptr %t41, i64 4
+  %t44 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t43, i32 17)
+  %t45 = getelementptr inbounds i8, ptr %v107, i64 64
+  store ptr @.str.0, ptr %t45, align 8
+  %t46 = getelementptr inbounds i8, ptr %v107, i64 72
+  store ptr %v106, ptr %t46, align 8
+  %t47 = getelementptr inbounds i8, ptr %v107, i64 80
+  %t48 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t47, i32 18)
+  %t49 = call ptr @"??0Big@@QEAA@AEBU0@@Z"(ptr %v108, ptr %v107)
   call void @"?show@@YAXAEBUBig@@@Z"(ptr %v108)
-  %t53 = call ptr @"??0Big@@QEAA@$$QEAU0@@Z"(ptr %v109, ptr %v107)
+  %t50 = call ptr @"??0Big@@QEAA@$$QEAU0@@Z"(ptr %v109, ptr %v107)
   call void @"?show@@YAXAEBUBig@@@Z"(ptr %v109)
   call void @"?show@@YAXAEBUBig@@@Z"(ptr %v107)
-  %t54 = load i32, ptr @"?made@@3HA", align 4
-  %t55 = load i32, ptr @"?live@@3HA", align 4
-  call void @"??$add@HH@@YAXHH@Z"(i32 %t55, i32 %t54)
+  %t51 = load i32, ptr @"?made@@3HA", align 4
+  %t52 = load i32, ptr @"?live@@3HA", align 4
+  call void @"??$add@HH@@YAXHH@Z"(i32 %t52, i32 %t51)
   call void @"??1Big@@QEAA@XZ"(ptr %v109)
   call void @"??1Big@@QEAA@XZ"(ptr %v108)
   call void @"??1Big@@QEAA@XZ"(ptr %v107)
   call void @llvm.memset.p0.i64(ptr align 4 %v110, i8 0, i64 20, i1 false)
-  %t56 = call ptr @"??0Part@@QEAA@H@Z"(ptr %v110, i32 1)
-  %t57 = getelementptr inbounds i8, ptr %v110, i64 4
-  %t58 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t57, i32 2)
-  %t59 = getelementptr inbounds i8, ptr %v110, i64 8
-  %t60 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t59, i32 3)
-  %t61 = getelementptr inbounds i8, ptr %v110, i64 12
-  %t62 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t61, i32 4)
-  %t63 = getelementptr inbounds i8, ptr %v110, i64 16
-  store i32 5, ptr %t63, align 4
+  %t53 = call ptr @"??0Part@@QEAA@H@Z"(ptr %v110, i32 1)
+  %t54 = getelementptr inbounds i8, ptr %v110, i64 4
+  %t55 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t54, i32 2)
+  %t56 = getelementptr inbounds i8, ptr %v110, i64 8
+  %t57 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t56, i32 3)
+  %t58 = getelementptr inbounds i8, ptr %v110, i64 12
+  %t59 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t58, i32 4)
+  %t60 = getelementptr inbounds i8, ptr %v110, i64 16
+  store i32 5, ptr %t60, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v111, i8 0, i64 20, i1 false)
-  %t64 = call ptr @"??0Part@@QEAA@H@Z"(ptr %v111, i32 6)
-  %t65 = getelementptr inbounds i8, ptr %v111, i64 4
-  %t66 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t65, i32 7)
-  %t67 = getelementptr inbounds i8, ptr %v111, i64 8
-  %t68 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t67, i32 8)
-  %t69 = getelementptr inbounds i8, ptr %v111, i64 12
-  %t70 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t69, i32 9)
-  %t71 = getelementptr inbounds i8, ptr %v111, i64 16
-  store i32 10, ptr %t71, align 4
-  %t72 = call ptr @"??4?$Holds@UPart@@@@QEAAAEAU0@AEBU0@@Z"(ptr %v110, ptr %v111)
-  %t73 = getelementptr inbounds i8, ptr %v110, i64 16
-  %t74 = load i32, ptr %t73, align 4
-  %t75 = getelementptr inbounds i8, ptr %v110, i64 12
-  %t76 = load i32, ptr %t75, align 4
-  %t77 = getelementptr inbounds i8, ptr %v110, i64 8
-  %t78 = load i32, ptr %t77, align 4
-  %t79 = getelementptr inbounds i8, ptr %v110, i64 4
-  %t80 = load i32, ptr %t79, align 4
-  %t81 = load i32, ptr %v110, align 4
-  call void @"??$add@HHHHH@@YAXHHHHH@Z"(i32 %t81, i32 %t80, i32 %t78, i32 %t76, i32 %t74)
-  %t82 = call ptr @"??4?$Holds@UPart@@@@QEAAAEAU0@$$QEAU0@@Z"(ptr %v110, ptr %v111)
-  %t83 = load i32, ptr %v111, align 4
-  %t84 = getelementptr inbounds i8, ptr %v110, i64 16
-  %t85 = load i32, ptr %t84, align 4
-  %t86 = getelementptr inbounds i8, ptr %v110, i64 12
-  %t87 = load i32, ptr %t86, align 4
-  %t88 = getelementptr inbounds i8, ptr %v110, i64 8
-  %t89 = load i32, ptr %t88, align 4
-  %t90 = getelementptr inbounds i8, ptr %v110, i64 4
-  %t91 = load i32, ptr %t90, align 4
-  %t92 = load i32, ptr %v110, align 4
-  call void @"??$add@HHHHHH@@YAXHHHHHH@Z"(i32 %t92, i32 %t91, i32 %t89, i32 %t87, i32 %t85, i32 %t83)
-  %t93 = call ptr @"??0Derived@@QEAA@H@Z"(ptr %v112, i32 20)
-  %t94 = call ptr @"??0Derived@@QEAA@AEBU0@@Z"(ptr %v113, ptr %v112)
+  %t61 = call ptr @"??0Part@@QEAA@H@Z"(ptr %v111, i32 6)
+  %t62 = getelementptr inbounds i8, ptr %v111, i64 4
+  %t63 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t62, i32 7)
+  %t64 = getelementptr inbounds i8, ptr %v111, i64 8
+  %t65 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t64, i32 8)
+  %t66 = getelementptr inbounds i8, ptr %v111, i64 12
+  %t67 = call ptr @"??0Part@@QEAA@H@Z"(ptr %t66, i32 9)
+  %t68 = getelementptr inbounds i8, ptr %v111, i64 16
+  store i32 10, ptr %t68, align 4
+  %t69 = call ptr @"??4?$Holds@UPart@@@@QEAAAEAU0@AEBU0@@Z"(ptr %v110, ptr %v111)
+  %t70 = getelementptr inbounds i8, ptr %v110, i64 16
+  %t71 = load i32, ptr %t70, align 4
+  %t72 = getelementptr inbounds i8, ptr %v110, i64 12
+  %t73 = load i32, ptr %t72, align 4
+  %t74 = getelementptr inbounds i8, ptr %v110, i64 8
+  %t75 = load i32, ptr %t74, align 4
+  %t76 = getelementptr inbounds i8, ptr %v110, i64 4
+  %t77 = load i32, ptr %t76, align 4
+  %t78 = load i32, ptr %v110, align 4
+  call void @"??$add@HHHHH@@YAXHHHHH@Z"(i32 %t78, i32 %t77, i32 %t75, i32 %t73, i32 %t71)
+  %t79 = call ptr @"??4?$Holds@UPart@@@@QEAAAEAU0@$$QEAU0@@Z"(ptr %v110, ptr %v111)
+  %t80 = load i32, ptr %v111, align 4
+  %t81 = getelementptr inbounds i8, ptr %v110, i64 16
+  %t82 = load i32, ptr %t81, align 4
+  %t83 = getelementptr inbounds i8, ptr %v110, i64 12
+  %t84 = load i32, ptr %t83, align 4
+  %t85 = getelementptr inbounds i8, ptr %v110, i64 8
+  %t86 = load i32, ptr %t85, align 4
+  %t87 = getelementptr inbounds i8, ptr %v110, i64 4
+  %t88 = load i32, ptr %t87, align 4
+  %t89 = load i32, ptr %v110, align 4
+  call void @"??$add@HHHHHH@@YAXHHHHHH@Z"(i32 %t89, i32 %t88, i32 %t86, i32 %t84, i32 %t82, i32 %t80)
+  %t90 = call ptr @"??0Derived@@QEAA@H@Z"(ptr %v112, i32 20)
+  %t91 = call ptr @"??0Derived@@QEAA@AEBU0@@Z"(ptr %v113, ptr %v112)
   store ptr %v113, ptr %v114, align 8
-  %t95 = load ptr, ptr %v114, align 8
-  %t96 = getelementptr inbounds i8, ptr %t95, i64 8
-  %t97 = getelementptr inbounds i8, ptr %v112, i64 8
+  %t92 = load ptr, ptr %v114, align 8
+  %t93 = getelementptr inbounds i8, ptr %t92, i64 8
+  %t94 = getelementptr inbounds i8, ptr %v112, i64 8
+  %t95 = call ptr @"??4Part@@QEAAAEAU0@AEBU0@@Z"(ptr %t93, ptr %t94)
+  %t96 = getelementptr inbounds i8, ptr %t92, i64 12
+  %t97 = getelementptr inbounds i8, ptr %v112, i64 12
   %t98 = call ptr @"??4Part@@QEAAAEAU0@AEBU0@@Z"(ptr %t96, ptr %t97)
-  %t99 = getelementptr inbounds i8, ptr %t95, i64 12
-  %t100 = getelementptr inbounds i8, ptr %v112, i64 12
-  %t101 = call ptr @"??4Part@@QEAAAEAU0@AEBU0@@Z"(ptr %t99, ptr %t100)
-  %t102 = getelementptr inbounds i8, ptr %v113, i64 28
-  %t103 = load i32, ptr %t102, align 4
-  %t104 = getelementptr inbounds i8, ptr %v113, i64 24
-  %t105 = load i32, ptr %t104, align 4
-  %t106 = getelementptr inbounds i8, ptr %v113, i64 16
-  %t107 = load i32, ptr %t106, align 4
-  %t108 = getelementptr inbounds i8, ptr %v113, i64 12
-  %t109 = load i32, ptr %t108, align 4
-  %t110 = getelementptr inbounds i8, ptr %v113, i64 8
-  %t111 = load i32, ptr %t110, align 4
-  %t112 = load ptr, ptr %v114, align 8
-  %t113 = load ptr, ptr %t112, align 8
-  %t114 = getelementptr inbounds ptr, ptr %t113, i64 0
-  %t115 = load ptr, ptr %t114, align 8
-  %t116 = call i32 %t115(ptr %t112)
-  call void @"??$add@HHHHHH@@YAXHHHHHH@Z"(i32 %t116, i32 %t111, i32 %t109, i32 %t107, i32 %t105, i32 %t103)
-  %t117 = call ptr @"??4Derived@@QEAAAEAU0@$$QEAU0@@Z"(ptr %v113, ptr %v112)
-  %t118 = getelementptr inbounds i8, ptr %v113, i64 28
-  %t119 = load i32, ptr %t118, align 4
-  %t120 = getelementptr inbounds i8, ptr %v112, i64 20
-  %t121 = load i32, ptr %t120, align 4
-  %t122 = getelementptr inbounds i8, ptr %v113, i64 20
-  %t123 = load i32, ptr %t122, align 4
-  %t124 = getelementptr inbounds i8, ptr %v113, i64 12
-  %t125 = load i32, ptr %t124, align 4
-  call void @"??$add@HHHH@@YAXHHHH@Z"(i32 %t125, i32 %t123, i32 %t121, i32 %t119)
-  %t126 = call ptr @"??0Changes@@QEAA@H@Z"(ptr %v115, i32 3)
-  %t127 = call ptr @"??0Changes@@QEAA@AEAU0@@Z"(ptr %v116, ptr %v115)
-  %t128 = getelementptr inbounds i8, ptr %v116, i64 12
-  %t129 = load i32, ptr %t128, align 4
-  %t130 = getelementptr inbounds i8, ptr %v115, i64 20
-  %t131 = load i32, ptr %t130, align 4
-  %t132 = getelementptr inbounds i8, ptr %v116, i64 20
-  %t133 = load i32, ptr %t132, align 4
-  call void @"??$add@HHH@@YAXHHH@Z"(i32 %t133, i32 %t131, i32 %t129)
+  %t99 = getelementptr inbounds i8, ptr %v113, i64 28
+  %t100 = load i32, ptr %t99, align 4
+  %t101 = getelementptr inbounds i8, ptr %v113, i64 24
+  %t102 = load i32, ptr %t101, align 4
+  %t103 = getelementptr inbounds i8, ptr %v113, i64 16
+  %t104 = load i32, ptr %t103, align 4
+  %t105 = getelementptr inbounds i8, ptr %v113, i64 12
+  %t106 = load i32, ptr %t105, align 4
+  %t107 = getelementptr inbounds i8, ptr %v113, i64 8
+  %t108 = load i32, ptr %t107, align 4
+  %t109 = load ptr, ptr %v114, align 8
+  %t110 = load ptr, ptr %t109, align 8
+  %t111 = getelementptr inbounds ptr, ptr %t110, i64 0
+  %t112 = load ptr, ptr %t111, align 8
+  %t113 = call i32 %t112(ptr %t109)
+  call void @"??$add@HHHHHH@@YAXHHHHHH@Z"(i32 %t113, i32 %t108, i32 %t106, i32 %t104, i32 %t102, i32 %t100)
+  %t114 = call ptr @"??4Derived@@QEAAAEAU0@$$QEAU0@@Z"(ptr %v113, ptr %v112)
+  %t115 = getelementptr inbounds i8, ptr %v113, i64 28
+  %t116 = load i32, ptr %t115, align 4
+  %t117 = getelementptr inbounds i8, ptr %v112, i64 20
+  %t118 = load i32, ptr %t117, align 4
+  %t119 = getelementptr inbounds i8, ptr %v113, i64 20
+  %t120 = load i32, ptr %t119, align 4
+  %t121 = getelementptr inbounds i8, ptr %v113, i64 12
+  %t122 = load i32, ptr %t121, align 4
+  call void @"??$add@HHHH@@YAXHHHH@Z"(i32 %t122, i32 %t120, i32 %t118, i32 %t116)
+  %t123 = call ptr @"??0Changes@@QEAA@H@Z"(ptr %v115, i32 3)
+  %t124 = call ptr @"??0Changes@@QEAA@AEAU0@@Z"(ptr %v116, ptr %v115)
+  %t125 = getelementptr inbounds i8, ptr %v116, i64 12
+  %t126 = load i32, ptr %t125, align 4
+  %t127 = getelementptr inbounds i8, ptr %v115, i64 20
+  %t128 = load i32, ptr %t127, align 4
+  %t129 = getelementptr inbounds i8, ptr %v116, i64 20
+  %t130 = load i32, ptr %t129, align 4
+  call void @"??$add@HHH@@YAXHHH@Z"(i32 %t130, i32 %t128, i32 %t126)
   call void @"??1Changes@@QEAA@XZ"(ptr %v116)
   call void @"??1Changes@@QEAA@XZ"(ptr %v115)
   call void @"??1Derived@@UEAA@XZ"(ptr %v113)
   call void @"??1Derived@@UEAA@XZ"(ptr %v112)
   call void @"??1?$Holds@UPart@@@@QEAA@XZ"(ptr %v111)
   call void @"??1?$Holds@UPart@@@@QEAA@XZ"(ptr %v110)
-  %t134 = load i32, ptr @"?live@@3HA", align 4
-  call void @"?add@@YAXH@Z"(i32 %t134)
-  %t135 = load i32, ptr @"?sum@@3IA", align 4
-  ret i32 %t135
+  %t131 = load i32, ptr @"?live@@3HA", align 4
+  call void @"?add@@YAXH@Z"(i32 %t131)
+  %t132 = load i32, ptr @"?sum@@3IA", align 4
+  ret i32 %t132
 }
 
 define linkonce_odr dso_local ptr @"??0Big@@QEAA@AEBU0@@Z"(ptr %this, ptr %other) comdat {

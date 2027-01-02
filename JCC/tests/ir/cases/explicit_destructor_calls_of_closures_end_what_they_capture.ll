@@ -163,7 +163,7 @@ L0:
 
 $"??0T@@QEAA@AEBU0@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?2??run@@YAHXZ@@Func@@QEAA@V<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??$?0V<lambda_1>@?2??run@@YAHXZ@@Func@@QEAA@V<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v77 = alloca ptr, align 8
@@ -181,8 +181,6 @@ L0:
   %t7 = load ptr, ptr %this.addr, align 8
   ret ptr %t7
 }
-
-$"??$?0V<lambda_1>@?2??run@@YAHXZ@@Func@@QEAA@V<lambda_1>@?2??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local void @"?add@Registry@@QEAAXUFunc@@@Z"(ptr %this, ptr %a0) comdat {
 L0:
@@ -290,7 +288,7 @@ L1:
 
 $"??1Func@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_2>@?3??run@@YAHXZ@@Func@@QEAA@V<lambda_2>@?3??run@@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??$?0V<lambda_2>@?3??run@@YAHXZ@@Func@@QEAA@V<lambda_2>@?3??run@@YAHXZ@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v77 = alloca ptr, align 8
@@ -308,8 +306,6 @@ L0:
   %t7 = load ptr, ptr %this.addr, align 8
   ret ptr %t7
 }
-
-$"??$?0V<lambda_2>@?3??run@@YAHXZ@@Func@@QEAA@V<lambda_2>@?3??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$mv@UFunc@@@@YA$$QEAUFunc@@AEAU0@@Z"(ptr %a0) comdat {
 L0:
@@ -356,15 +352,13 @@ L2:
 
 $"??0Func@@QEAA@$$QEAU0@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$mv@V<lambda_3>@?4??run@@YAHXZ@@@YA$$QEAV<lambda_3>@?4??run@@YAHXZ@AEAV0?4??1@YAHXZ@@Z"(ptr %a0) comdat {
+define internal ptr @"??$mv@V<lambda_3>@?4??run@@YAHXZ@@@YA$$QEAV<lambda_3>@?4??run@@YAHXZ@AEAV0?4??1@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v39 = alloca ptr, align 8
   store ptr %a0, ptr %v39, align 8
   %t0 = load ptr, ptr %v39, align 8
   ret ptr %t0
 }
-
-$"??$mv@V<lambda_3>@?4??run@@YAHXZ@@@YA$$QEAV<lambda_3>@?4??run@@YAHXZ@AEAV0?4??1@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0T@@QEAA@$$QEAU0@@Z"(ptr %this, ptr %a0) comdat {
 L0:
@@ -447,7 +441,7 @@ L4:
   ret i32 %t15
 }
 
-define linkonce_odr dso_local i32 @"?call@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAHPEAXH@Z"(ptr %a0, i32 %a1) comdat {
+define internal i32 @"?call@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAHPEAXH@Z"(ptr %a0, i32 %a1) {
 L0:
   %v59 = alloca ptr, align 8
   %v60 = alloca i32, align 4
@@ -459,9 +453,7 @@ L0:
   ret i32 %t2
 }
 
-$"?call@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAHPEAXH@Z" = comdat any
-
-define linkonce_odr dso_local void @"?copy@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAXPEAXPEBX@Z"(ptr %a0, ptr %a1) comdat {
+define internal void @"?copy@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAXPEAXPEBX@Z"(ptr %a0, ptr %a1) {
 L0:
   %v62 = alloca ptr, align 8
   %v63 = alloca ptr, align 8
@@ -473,9 +465,7 @@ L0:
   ret void
 }
 
-$"?copy@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAXPEAXPEBX@Z" = comdat any
-
-define linkonce_odr dso_local void @"?move@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAXPEAX0@Z"(ptr %a0, ptr %a1) comdat {
+define internal void @"?move@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAXPEAX0@Z"(ptr %a0, ptr %a1) {
 L0:
   %v65 = alloca ptr, align 8
   %v66 = alloca ptr, align 8
@@ -488,9 +478,7 @@ L0:
   ret void
 }
 
-$"?move@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAXPEAX0@Z" = comdat any
-
-define linkonce_odr dso_local void @"?destroy@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAXPEAX@Z"(ptr %a0) comdat {
+define internal void @"?destroy@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAXPEAX@Z"(ptr %a0) {
 L0:
   %v68 = alloca ptr, align 8
   store ptr %a0, ptr %v68, align 8
@@ -499,17 +487,13 @@ L0:
   ret void
 }
 
-$"?destroy@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAXPEAX@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$mv@V<lambda_1>@?2??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?2??run@@YAHXZ@AEAV0?2??1@YAHXZ@@Z"(ptr %a0) comdat {
+define internal ptr @"??$mv@V<lambda_1>@?2??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?2??run@@YAHXZ@AEAV0?2??1@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v39 = alloca ptr, align 8
   store ptr %a0, ptr %v39, align 8
   %t0 = load ptr, ptr %v39, align 8
   ret ptr %t0
 }
-
-$"??$mv@V<lambda_1>@?2??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?2??run@@YAHXZ@AEAV0?2??1@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??4Func@@QEAAAEAU0@$$QEAU0@@Z"(ptr %this, ptr %a0) comdat {
 L0:
@@ -560,7 +544,7 @@ L4:
 
 $"??4Func@@QEAAAEAU0@$$QEAU0@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?call@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAHPEAXH@Z"(ptr %a0, i32 %a1) comdat {
+define internal i32 @"?call@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAHPEAXH@Z"(ptr %a0, i32 %a1) {
 L0:
   %v59 = alloca ptr, align 8
   %v60 = alloca i32, align 4
@@ -572,9 +556,7 @@ L0:
   ret i32 %t2
 }
 
-$"?call@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAHPEAXH@Z" = comdat any
-
-define linkonce_odr dso_local void @"?copy@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAXPEBX@Z"(ptr %a0, ptr %a1) comdat {
+define internal void @"?copy@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAXPEBX@Z"(ptr %a0, ptr %a1) {
 L0:
   %v62 = alloca ptr, align 8
   %v63 = alloca ptr, align 8
@@ -586,9 +568,7 @@ L0:
   ret void
 }
 
-$"?copy@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAXPEBX@Z" = comdat any
-
-define linkonce_odr dso_local void @"?move@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAX0@Z"(ptr %a0, ptr %a1) comdat {
+define internal void @"?move@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAX0@Z"(ptr %a0, ptr %a1) {
 L0:
   %v65 = alloca ptr, align 8
   %v66 = alloca ptr, align 8
@@ -601,9 +581,7 @@ L0:
   ret void
 }
 
-$"?move@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAX0@Z" = comdat any
-
-define linkonce_odr dso_local void @"?destroy@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAX@Z"(ptr %a0) comdat {
+define internal void @"?destroy@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAX@Z"(ptr %a0) {
 L0:
   %v68 = alloca ptr, align 8
   store ptr %a0, ptr %v68, align 8
@@ -612,9 +590,7 @@ L0:
   ret void
 }
 
-$"?destroy@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAX@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$mv@V<lambda_2>@?3??run@@YAHXZ@@@YA$$QEAV<lambda_2>@?3??run@@YAHXZ@AEAV0?3??1@YAHXZ@@Z"(ptr %a0) comdat {
+define internal ptr @"??$mv@V<lambda_2>@?3??run@@YAHXZ@@@YA$$QEAV<lambda_2>@?3??run@@YAHXZ@AEAV0?3??1@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v39 = alloca ptr, align 8
   store ptr %a0, ptr %v39, align 8
@@ -622,13 +598,7 @@ L0:
   ret ptr %t0
 }
 
-$"??$mv@V<lambda_2>@?3??run@@YAHXZ@@@YA$$QEAV<lambda_2>@?3??run@@YAHXZ@AEAV0?3??1@YAHXZ@@Z" = comdat any
+@"?ops@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@2UOps@@B" = internal constant <{ ptr, ptr, ptr, ptr }> <{ ptr @"?call@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAHPEAXH@Z", ptr @"?copy@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAXPEAXPEBX@Z", ptr @"?move@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAXPEAX0@Z", ptr @"?destroy@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAXPEAX@Z" }>, align 8
 
-$"?ops@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@2UOps@@B" = comdat any
-
-@"?ops@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@2UOps@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr }> <{ ptr @"?call@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAHPEAXH@Z", ptr @"?copy@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAXPEAXPEBX@Z", ptr @"?move@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAXPEAX0@Z", ptr @"?destroy@?$OpsFor@V<lambda_1>@?2??run@@YAHXZ@@@SAXPEAX@Z" }>, comdat, align 8
-
-$"?ops@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@2UOps@@B" = comdat any
-
-@"?ops@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@2UOps@@B" = linkonce_odr dso_local constant <{ ptr, ptr, ptr, ptr }> <{ ptr @"?call@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAHPEAXH@Z", ptr @"?copy@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAXPEBX@Z", ptr @"?move@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAX0@Z", ptr @"?destroy@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAX@Z" }>, comdat, align 8
+@"?ops@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@2UOps@@B" = internal constant <{ ptr, ptr, ptr, ptr }> <{ ptr @"?call@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAHPEAXH@Z", ptr @"?copy@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAXPEBX@Z", ptr @"?move@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAX0@Z", ptr @"?destroy@?$OpsFor@V<lambda_2>@?3??run@@YAHXZ@@@SAXPEAX@Z" }>, align 8
 

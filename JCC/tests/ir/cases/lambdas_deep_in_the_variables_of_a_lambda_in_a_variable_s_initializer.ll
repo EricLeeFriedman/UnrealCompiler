@@ -265,7 +265,7 @@ L0:
   ret i32 %t1
 }
 
-define linkonce_odr dso_local i32 @"??$uid_of@V<lambda_6_d46ecc233eb74457>@b@?A0x74C3D617@@@@YAHAEBV<lambda_6_d46ecc233eb74457>@b@?A0x74C3D617@@@Z"(ptr %a0) comdat {
+define internal i32 @"??$uid_of@V<lambda_6_d46ecc233eb74457>@b@?A0x74C3D617@@@@YAHAEBV<lambda_6_d46ecc233eb74457>@b@?A0x74C3D617@@@Z"(ptr %a0) {
 L0:
   %v16 = alloca ptr, align 8
   store ptr %a0, ptr %v16, align 8
@@ -273,9 +273,7 @@ L0:
   ret i32 %t0
 }
 
-$"??$uid_of@V<lambda_6_d46ecc233eb74457>@b@?A0x74C3D617@@@@YAHAEBV<lambda_6_d46ecc233eb74457>@b@?A0x74C3D617@@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid_of@V<lambda_6_bf792f67046d34a9>@b@?A0x74C3D617@@@@YAHAEBV<lambda_6_bf792f67046d34a9>@b@?A0x74C3D617@@@Z"(ptr %a0) comdat {
+define internal i32 @"??$uid_of@V<lambda_6_bf792f67046d34a9>@b@?A0x74C3D617@@@@YAHAEBV<lambda_6_bf792f67046d34a9>@b@?A0x74C3D617@@@Z"(ptr %a0) {
 L0:
   %v16 = alloca ptr, align 8
   store ptr %a0, ptr %v16, align 8
@@ -283,9 +281,7 @@ L0:
   ret i32 %t0
 }
 
-$"??$uid_of@V<lambda_6_bf792f67046d34a9>@b@?A0x74C3D617@@@@YAHAEBV<lambda_6_bf792f67046d34a9>@b@?A0x74C3D617@@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid_of@V<lambda_6_a777fb256530219d>@b@?A0x74C3D617@@@@YAHAEBV<lambda_6_a777fb256530219d>@b@?A0x74C3D617@@@Z"(ptr %a0) comdat {
+define internal i32 @"??$uid_of@V<lambda_6_a777fb256530219d>@b@?A0x74C3D617@@@@YAHAEBV<lambda_6_a777fb256530219d>@b@?A0x74C3D617@@@Z"(ptr %a0) {
 L0:
   %v16 = alloca ptr, align 8
   store ptr %a0, ptr %v16, align 8
@@ -293,9 +289,7 @@ L0:
   ret i32 %t0
 }
 
-$"??$uid_of@V<lambda_6_a777fb256530219d>@b@?A0x74C3D617@@@@YAHAEBV<lambda_6_a777fb256530219d>@b@?A0x74C3D617@@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid_of@V<lambda_6_8e537590df4dd99b>@b@?A0x74C3D617@@@@YAHAEBV<lambda_6_8e537590df4dd99b>@b@?A0x74C3D617@@@Z"(ptr %a0) comdat {
+define internal i32 @"??$uid_of@V<lambda_6_8e537590df4dd99b>@b@?A0x74C3D617@@@@YAHAEBV<lambda_6_8e537590df4dd99b>@b@?A0x74C3D617@@@Z"(ptr %a0) {
 L0:
   %v16 = alloca ptr, align 8
   store ptr %a0, ptr %v16, align 8
@@ -303,51 +297,41 @@ L0:
   ret i32 %t0
 }
 
-$"??$uid_of@V<lambda_6_8e537590df4dd99b>@b@?A0x74C3D617@@@@YAHAEBV<lambda_6_8e537590df4dd99b>@b@?A0x74C3D617@@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_6_d46ecc233eb74457>@b@?A0x74C3D617@@@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_6_d46ecc233eb74457>@b@?A0x74C3D617@@@@YAHXZ"() {
 L0:
-  %t0 = load i32, ptr @"?mine@?1???$uid@V<lambda_6_d46ecc233eb74457>@b@?A0x74C3D617@@@@YAHXZ@4HA", align 4
+  %t0 = load i32, ptr @"static.14.0", align 4
   %t1 = add nsw i32 %t0, 1
-  store i32 %t1, ptr @"?mine@?1???$uid@V<lambda_6_d46ecc233eb74457>@b@?A0x74C3D617@@@@YAHXZ@4HA", align 4
-  %t2 = load i32, ptr @"?mine@?1???$uid@V<lambda_6_d46ecc233eb74457>@b@?A0x74C3D617@@@@YAHXZ@4HA", align 4
+  store i32 %t1, ptr @"static.14.0", align 4
+  %t2 = load i32, ptr @"static.14.0", align 4
   ret i32 %t2
 }
 
-$"??$uid@V<lambda_6_d46ecc233eb74457>@b@?A0x74C3D617@@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_6_bf792f67046d34a9>@b@?A0x74C3D617@@@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_6_bf792f67046d34a9>@b@?A0x74C3D617@@@@YAHXZ"() {
 L0:
-  %t0 = load i32, ptr @"?mine@?1???$uid@V<lambda_6_bf792f67046d34a9>@b@?A0x74C3D617@@@@YAHXZ@4HA", align 4
+  %t0 = load i32, ptr @"static.14.1", align 4
   %t1 = add nsw i32 %t0, 1
-  store i32 %t1, ptr @"?mine@?1???$uid@V<lambda_6_bf792f67046d34a9>@b@?A0x74C3D617@@@@YAHXZ@4HA", align 4
-  %t2 = load i32, ptr @"?mine@?1???$uid@V<lambda_6_bf792f67046d34a9>@b@?A0x74C3D617@@@@YAHXZ@4HA", align 4
+  store i32 %t1, ptr @"static.14.1", align 4
+  %t2 = load i32, ptr @"static.14.1", align 4
   ret i32 %t2
 }
 
-$"??$uid@V<lambda_6_bf792f67046d34a9>@b@?A0x74C3D617@@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_6_a777fb256530219d>@b@?A0x74C3D617@@@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_6_a777fb256530219d>@b@?A0x74C3D617@@@@YAHXZ"() {
 L0:
-  %t0 = load i32, ptr @"?mine@?1???$uid@V<lambda_6_a777fb256530219d>@b@?A0x74C3D617@@@@YAHXZ@4HA", align 4
+  %t0 = load i32, ptr @"static.14.2", align 4
   %t1 = add nsw i32 %t0, 1
-  store i32 %t1, ptr @"?mine@?1???$uid@V<lambda_6_a777fb256530219d>@b@?A0x74C3D617@@@@YAHXZ@4HA", align 4
-  %t2 = load i32, ptr @"?mine@?1???$uid@V<lambda_6_a777fb256530219d>@b@?A0x74C3D617@@@@YAHXZ@4HA", align 4
+  store i32 %t1, ptr @"static.14.2", align 4
+  %t2 = load i32, ptr @"static.14.2", align 4
   ret i32 %t2
 }
 
-$"??$uid@V<lambda_6_a777fb256530219d>@b@?A0x74C3D617@@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_6_8e537590df4dd99b>@b@?A0x74C3D617@@@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_6_8e537590df4dd99b>@b@?A0x74C3D617@@@@YAHXZ"() {
 L0:
-  %t0 = load i32, ptr @"?mine@?1???$uid@V<lambda_6_8e537590df4dd99b>@b@?A0x74C3D617@@@@YAHXZ@4HA", align 4
+  %t0 = load i32, ptr @"static.14.3", align 4
   %t1 = add nsw i32 %t0, 1
-  store i32 %t1, ptr @"?mine@?1???$uid@V<lambda_6_8e537590df4dd99b>@b@?A0x74C3D617@@@@YAHXZ@4HA", align 4
-  %t2 = load i32, ptr @"?mine@?1???$uid@V<lambda_6_8e537590df4dd99b>@b@?A0x74C3D617@@@@YAHXZ@4HA", align 4
+  store i32 %t1, ptr @"static.14.3", align 4
+  %t2 = load i32, ptr @"static.14.3", align 4
   ret i32 %t2
 }
-
-$"??$uid@V<lambda_6_8e537590df4dd99b>@b@?A0x74C3D617@@@@YAHXZ" = comdat any
 
 define internal void @"global.init.ordered"() {
 L0:
@@ -357,21 +341,13 @@ L0:
 
 @llvm.global_ctors = appending global [1 x { i32, ptr, ptr }] [{ i32, ptr, ptr } { i32 65535, ptr @"global.init.ordered", ptr null }]
 
-$"?mine@?1???$uid@V<lambda_6_d46ecc233eb74457>@b@?A0x74C3D617@@@@YAHXZ@4HA" = comdat any
+@"static.14.0" = internal global i32 0, align 4
 
-@"?mine@?1???$uid@V<lambda_6_d46ecc233eb74457>@b@?A0x74C3D617@@@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.14.1" = internal global i32 0, align 4
 
-$"?mine@?1???$uid@V<lambda_6_bf792f67046d34a9>@b@?A0x74C3D617@@@@YAHXZ@4HA" = comdat any
+@"static.14.2" = internal global i32 0, align 4
 
-@"?mine@?1???$uid@V<lambda_6_bf792f67046d34a9>@b@?A0x74C3D617@@@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-$"?mine@?1???$uid@V<lambda_6_a777fb256530219d>@b@?A0x74C3D617@@@@YAHXZ@4HA" = comdat any
-
-@"?mine@?1???$uid@V<lambda_6_a777fb256530219d>@b@?A0x74C3D617@@@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-$"?mine@?1???$uid@V<lambda_6_8e537590df4dd99b>@b@?A0x74C3D617@@@@YAHXZ@4HA" = comdat any
-
-@"?mine@?1???$uid@V<lambda_6_8e537590df4dd99b>@b@?A0x74C3D617@@@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.14.3" = internal global i32 0, align 4
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

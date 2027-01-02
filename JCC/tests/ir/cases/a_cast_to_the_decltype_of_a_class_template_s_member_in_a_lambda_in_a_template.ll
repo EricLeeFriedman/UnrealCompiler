@@ -49,7 +49,7 @@ L0:
   ret double %t5
 }
 
-define linkonce_odr dso_local double @"??$in_lambda@V<lambda_1>@?1??run@@YAHXZ@@@YANNV<lambda_1>@?1??run@@YAHXZ@@Z"(double %a0, i8 %a1) comdat {
+define internal double @"??$in_lambda@V<lambda_1>@?1??run@@YAHXZ@@@YANNV<lambda_1>@?1??run@@YAHXZ@@Z"(double %a0, i8 %a1) {
 L0:
   %m0 = alloca [16 x i8], align 8
   %v18 = alloca double, align 8
@@ -65,8 +65,6 @@ L0:
   %t2 = call double @"lambda.1"(ptr %v22)
   ret double %t2
 }
-
-$"??$in_lambda@V<lambda_1>@?1??run@@YAHXZ@@@YANNV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.2"(ptr %closure) {
 L0:

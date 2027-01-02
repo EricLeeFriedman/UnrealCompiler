@@ -42,7 +42,7 @@ L3:
   ret i32 %t3
 }
 
-define linkonce_odr dso_local zeroext i1 @"??$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal zeroext i1 @"??$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %m0 = alloca [8 x i8], align 8
   %v62 = alloca ptr, align 8
@@ -57,9 +57,7 @@ L0:
   ret i1 %t3
 }
 
-$"??$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$forward@AEAV<lambda_1>@?1??run@@YAHXZ@@std@@YAAEAV<lambda_1>@?1??run@@YAHXZ@AEAV1?1??2@YAHXZ@@Z"(ptr %a0) comdat {
+define internal ptr @"??$forward@AEAV<lambda_1>@?1??run@@YAHXZ@@std@@YAAEAV<lambda_1>@?1??run@@YAHXZ@AEAV1?1??2@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v32 = alloca ptr, align 8
   store ptr %a0, ptr %v32, align 8
@@ -67,9 +65,7 @@ L0:
   ret ptr %t0
 }
 
-$"??$forward@AEAV<lambda_1>@?1??run@@YAHXZ@@std@@YAAEAV<lambda_1>@?1??run@@YAHXZ@AEAV1?1??2@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$move@AEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV1?1??run@@YAHXZ@@Z@@std@@YA$$QEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV1?1??run@@YAHXZ@@Z@AEAV1?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_N0@Z@@Z"(ptr %a0) comdat {
+define internal ptr @"??$move@AEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV1?1??run@@YAHXZ@@Z@@std@@YA$$QEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV1?1??run@@YAHXZ@@Z@AEAV1?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_N0@Z@@Z"(ptr %a0) {
 L0:
   %v36 = alloca ptr, align 8
   store ptr %a0, ptr %v36, align 8
@@ -77,9 +73,7 @@ L0:
   ret ptr %t0
 }
 
-$"??$move@AEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV1?1??run@@YAHXZ@@Z@@std@@YA$$QEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV1?1??run@@YAHXZ@@Z@AEAV1?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_N0@Z@@Z" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$Range@HV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV1?1??run@@YAHXZ@@Z@@@YA_N$$QEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV0?1??run@@YAHXZ@@Z@H@Z"(ptr %a0, i32 %a1) comdat {
+define internal zeroext i1 @"??$Range@HV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV1?1??run@@YAHXZ@@Z@@@YA_N$$QEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV0?1??run@@YAHXZ@@Z@H@Z"(ptr %a0, i32 %a1) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v54 = alloca ptr, align 8
@@ -99,8 +93,6 @@ L0:
   %t2 = call zeroext i1 @"??$Invoke@AEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV1?1??run@@YAHXZ@@Z@AEAU?$TView@H@@HAEAH@@YA_NAEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV0?1??run@@YAHXZ@@Z@AEAU?$TView@H@@$$QEAHAEAH@Z"(ptr %t1, ptr %v59, ptr %m0, ptr %v55)
   ret i1 %t2
 }
-
-$"??$Range@HV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV1?1??run@@YAHXZ@@Z@@@YA_N$$QEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV0?1??run@@YAHXZ@@Z@H@Z" = comdat any
 
 define internal zeroext i1 @"lambda.2"(ptr %closure, ptr %a0, i32 %a1, i32 %a2) {
 L0:
@@ -147,7 +139,7 @@ L4:
   ret i1 true
 }
 
-define linkonce_odr dso_local zeroext i1 @"??$Invoke@AEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV1?1??run@@YAHXZ@@Z@AEAU?$TView@H@@HAEAH@@YA_NAEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV0?1??run@@YAHXZ@@Z@AEAU?$TView@H@@$$QEAHAEAH@Z"(ptr %a0, ptr %a1, ptr %a2, ptr %a3) comdat {
+define internal zeroext i1 @"??$Invoke@AEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV1?1??run@@YAHXZ@@Z@AEAU?$TView@H@@HAEAH@@YA_NAEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV0?1??run@@YAHXZ@@Z@AEAU?$TView@H@@$$QEAHAEAH@Z"(ptr %a0, ptr %a1, ptr %a2, ptr %a3) {
 L0:
   %v48 = alloca ptr, align 8
   %v78 = alloca ptr, align 8
@@ -166,8 +158,6 @@ L0:
   %t6 = call zeroext i1 @"lambda.2"(ptr %t0, ptr %t5, i32 %t4, i32 %t2)
   ret i1 %t6
 }
-
-$"??$Invoke@AEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV1?1??run@@YAHXZ@@Z@AEAU?$TView@H@@HAEAH@@YA_NAEAV<lambda_1>@?1???$Multi@HAEAV<lambda_1>@?1??run@@YAHXZ@@@YA_NAEAV0?1??run@@YAHXZ@@Z@AEAU?$TView@H@@$$QEAHAEAH@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??A?$TView@H@@QEBAAEAHH@Z"(ptr %this, i32 %a0) comdat {
 L0:

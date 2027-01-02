@@ -54,7 +54,7 @@ L0:
   ret i32 %t4
 }
 
-define linkonce_odr dso_local void @"??$Register@V<lambda_1>@?1???R1Measure@?A0x74C3D617@Net@@QEBA@H@Z@@Tool@@QEAAXV<lambda_1>@?1???R1Measure@?A0x74C3D617@Net@@QEBA@H@Z@@Z"(ptr %this, i8 %a0) comdat {
+define internal void @"??$Register@V<lambda_1>@?1???R1Measure@?A0x74C3D617@Net@@QEBA@H@Z@@Tool@@QEAAXV<lambda_1>@?1???R1Measure@?A0x74C3D617@Net@@QEBA@H@Z@@Z"(ptr %this, i8 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v25 = alloca [1 x i8], align 1
@@ -68,9 +68,7 @@ L0:
   ret void
 }
 
-$"??$Register@V<lambda_1>@?1???R1Measure@?A0x74C3D617@Net@@QEBA@H@Z@@Tool@@QEAAXV<lambda_1>@?1???R1Measure@?A0x74C3D617@Net@@QEBA@H@Z@@Z" = comdat any
-
-define linkonce_odr dso_local void @"??$Create@V<lambda_1>@Measure@?A0x74C3D617@Net@@@Delegate@@SA?AU0@V<lambda_1>@Measure@?A0x74C3D617@Net@@@Z"(ptr sret([16 x i8]) align 8 %ret, i8 %a0) comdat {
+define internal void @"??$Create@V<lambda_1>@Measure@?A0x74C3D617@Net@@@Delegate@@SA?AU0@V<lambda_1>@Measure@?A0x74C3D617@Net@@@Z"(ptr sret([16 x i8]) align 8 %ret, i8 %a0) {
 L0:
   %v17 = alloca [1 x i8], align 1
   %v20 = getelementptr inbounds i8, ptr %ret, i64 0
@@ -82,8 +80,6 @@ L0:
   store i32 %t1, ptr %t0, align 4
   ret void
 }
-
-$"??$Create@V<lambda_1>@Measure@?A0x74C3D617@Net@@@Delegate@@SA?AU0@V<lambda_1>@Measure@?A0x74C3D617@Net@@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0Command@@QEAA@PEBDUDelegate@@@Z"(ptr %this, ptr %a0, ptr %a1) comdat {
 L0:

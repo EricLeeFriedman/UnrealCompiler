@@ -26,7 +26,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local i32 @"??$Run@V<lambda_1>@?1??run@@YAHXZ@@@YA?AU?$Fut@X@@AEAH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0, ptr %a1) comdat {
+define internal i32 @"??$Run@V<lambda_1>@?1??run@@YAHXZ@@@YA?AU?$Fut@X@@AEAH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0, ptr %a1) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v24 = alloca ptr, align 8
@@ -45,17 +45,13 @@ L0:
   ret i32 %t5
 }
 
-$"??$Run@V<lambda_1>@?1??run@@YAHXZ@@@YA?AU?$Fut@X@@AEAH$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local ptr @"??$Fwd@V<lambda_1>@?1??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %a0) comdat {
+define internal ptr @"??$Fwd@V<lambda_1>@?1??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAV0?1??1@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v12 = alloca ptr, align 8
   store ptr %a0, ptr %v12, align 8
   %t0 = load ptr, ptr %v12, align 8
   ret ptr %t0
 }
-
-$"??$Fwd@V<lambda_1>@?1??run@@YAHXZ@@@YA$$QEAV<lambda_1>@?1??run@@YAHXZ@AEAV0?1??1@YAHXZ@@Z" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

@@ -11796,6 +11796,9 @@ static CastTo cast_refers_to(Emit* e, u32 node, u32 given, const Expr& typed) {
     if (n.kind == NodeKind::NamedCast ? kw_at(s, n.tok) != Kw::static_cast_ : n.kind != NodeKind::CStyleCast && n.kind != NodeKind::Construct) return CastTo::Operand;
     if (typed.type == 0 || typed.category == kPrvalue || is_unresolved(s, typed.type)) return CastTo::Operand;
     const Expr operand = body_expr(&e->typer, given);
+    // (Of the name of several functions, which has no type: an object made of one of them.)
+    if (operand.type == 0 && s->p->nodes.data[given].kind != NodeKind::InitList && canonical_type(s, typed.type).kind == TypeKind::Record)
+        return CastTo::Temporary;
     if (operand.type == 0 || is_unresolved(s, operand.type)) return CastTo::Operand;
     const QualType from = canonical(s, operand.type) & ~kQualMask;
     const QualType to = canonical(s, typed.type) & ~kQualMask;
@@ -14662,6 +14665,12 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to, bool rvalue, bool cas
         // (The name of several functions, or of a template: of the type of the one that the constructor chosen takes.)
         const OverloadResult made = body_constructor(&e->typer, canonical(s, to) & ~kQualMask, arg, cast);
         if (made.kind == Overload::Chosen) written = body_expr(&e->typer, arg);
+        if (made.kind == Overload::Chosen && written.type == 0 && made.decl != 0) {
+            // (A template's name has no type of its own.)
+            const QualType maker = expr_decl_type(s, made.decl, made.inst);
+            const Type mc = maker != 0 && !is_unresolved(s, maker) ? canonical_type(s, maker) : Type{};
+            if (mc.kind == TypeKind::Function && mc.c != 0) written = expr_of_declared(s, s->type_lists.data[mc.b], false);
+        }
     }
     if (written.type == 0) return Str{};
     QualType from = canonical(s, written.type) & ~kQualMask;
@@ -25131,7 +25140,9 @@ Val cast_expr(Emit* e, u32 node) {
         // the class made from it, as "const S& r(0);" binds.
         Expr operand = body_expr(&e->typer, operand_node);
         QualType from = operand.type != 0 && !is_unresolved(s, operand.type) ? canonical(s, operand.type) & ~kQualMask : 0;
-        const RecordLayout* layout = from != 0 && canonical_type(s, from).kind != TypeKind::Record ? plain_layout(s, typed.type) : nullptr;
+        // (Or of the name of several functions, which has no type.)
+        const bool made_here = from != 0 ? canonical_type(s, from).kind != TypeKind::Record : operand.type == 0 && s->p->nodes.data[operand_node].kind != NodeKind::InitList;
+        const RecordLayout* layout = made_here ? plain_layout(s, typed.type) : nullptr;
         if (layout != nullptr) {
             Val made = {};
             made.text = temp_slot(e, layout->size, layout->align);

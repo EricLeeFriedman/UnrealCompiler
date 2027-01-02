@@ -846,8 +846,18 @@ double as_double(const Value& v) {
 // What a value is as a double: a floating one's own, an integer's converted.
 }  // namespace
 
+// A 128-bit number that needs both halves, as a double.
+static double wide_as_double(const Value& v) {
+    const bool negative = !v.is_unsigned && static_cast<i64>(v.high) < 0;
+    const u64 low = negative ? 0 - v.bits : v.bits;
+    const u64 high = negative ? ~v.high + (v.bits == 0 ? 1 : 0) : v.high;
+    const double made = static_cast<double>(high) * 18446744073709551616.0 + static_cast<double>(low);
+    return negative ? -made : made;
+}
+
 double number_double(const Sema* s, const Value& v) {
     if (is_floating(s, v)) return as_double(v);
+    if (v.width == 128) return wide_as_double(v);
     if (v.width == 64) return v.is_unsigned ? static_cast<double>(v.bits) : static_cast<double>(static_cast<i64>(v.bits));
     return v.is_unsigned ? static_cast<double>(static_cast<u32>(v.bits)) : static_cast<double>(value_signed(v));
 }
@@ -1000,7 +1010,7 @@ bool is_true(const Sema* s, Value v) {
     if (v.object != 0 && !is_record_value(s, v)) return true;
     // (A lambda's closure: true, as the pointer to its function it converts to is.)
     if (is_closure_value(s, v)) return true;
-    return is_floating(s, v) ? as_double(v) != 0 : v.bits != 0;
+    return is_floating(s, v) ? as_double(v) != 0 : v.bits != 0 || v.width == 128;
 }
 
 }  // namespace
@@ -1487,18 +1497,14 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
         type = type_of(s, t).canonical;
     }
     if (b == Builtin::Bool) {
-        Value r = int_value(v.bits != 0 ? 1 : 0);
+        Value r = int_value(v.bits != 0 || v.width == 128 ? 1 : 0);
         r.type = type;
         return r;
     }
     u32 size = builtin_size(b);
     bool is_signed = builtin_is_signed(b);
-    u64 bits = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
-    if (size == 16 && (bits >> 63) != 0 && (v.width == 64 && v.is_unsigned) == is_signed) {
-        // (More than an __int128's 64 bits held here: 2^63 and up in a signed one, a negative number in an unsigned one.)
-        *ok = false;
-        return v;
-    }
+    u64 bits = v.width >= 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+    if (size == 16) return wide_number(bits, high_half(v), !is_signed, type);
     if (size < 8) {
         u64 mask = (1ull << (size * 8)) - 1;
         bits &= mask;
@@ -1514,6 +1520,22 @@ Value convert_to(const Sema* s, Value v, QualType t, bool* ok) {
     }
     r.type = type;
     return r;
+}
+
+// The place of a number of 128 bits in Sema::wide_args, one place for equal ones.
+static u32 wide_place(Sema* s, const Value& v) {
+    const u64 words[3] = {v.bits, v.high, v.is_unsigned ? u64{1} : u64{0}};
+    const u32 count = s->wide_args.count / 3;
+    u32 at = 0;
+    while (at < count && std::memcmp(s->wide_args.data + 3 * at, words, sizeof(words)) != 0) ++at;
+    for (u32 i = 0; at == count && i < 3; ++i) s->wide_args.push(words[i]);
+    return at;
+}
+
+// The number at that place, of type `type`.
+static Value wide_at(const Sema* s, u64 place, QualType type) {
+    const u64* words = s->wide_args.data + 3 * place;
+    return wide_number(words[0], words[1], words[2] != 0, type);
 }
 
 // A template argument that is a value, as a Value.
@@ -1532,8 +1554,10 @@ Value value_of_arg(const Sema* s, const TArg& arg) {
         v.type = static_cast<QualType>(arg.value & 0xFFFFFFFFu);
         return v;
     }
+    if (arg.reserved == kArgWide) return wide_at(s, arg.value, canonical(const_cast<Sema*>(s), arg.type) & ~kQualMask);
     Value v = make_value(arg.value, 64, false);
     if (arg.type == 0) return v;
+    v.is_unsigned = holds_uint128(s, arg.type);
     if (const Type& c = canonical_type(s, arg.type); c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr) {
         v = make_value(0, 64, true);  // (as "nullptr" itself)
         v.type = canonical(s, arg.type) & ~kQualMask;
@@ -1747,7 +1771,7 @@ QualType expression_type(Eval* e, u32 node, u32 depth) {
                 if (!find_binding(s, e->env.inst, n.ref, &arg) || arg.kind != ArgKind::Value) return 0;
                 if (arg.reserved == kArgObject || (arg.reserved == kArgParamObject && arg.reserved2 == 0)) return arg.type;
                 // (One declared "auto": the value's own type, which an element of a pack of them has apart from the others.)
-                if (arg.reserved == kArgFloating || (arg.reserved == 0 && arg.reserved2 == kArgAutoType)) return arg.type;
+                if (arg.reserved == kArgFloating || arg.reserved == kArgWide || (arg.reserved == 0 && arg.reserved2 == kArgAutoType)) return arg.type;
                 if (arg.reserved != kArgVariable && arg.reserved != kArgSubobject) return 0;
                 if (canonical_type(s, arg.type).kind == TypeKind::LValueRef) return canonical_type(s, arg.type).a;
                 return arg.type;
@@ -1937,66 +1961,151 @@ bool apply_binary(Sema* s, Tok op, Value a, Value b, Value* out) {
     return true;
 }
 
-// Whether a value is an __int128 or an unsigned one. One that needs more than 64 bits is not held (convert_to): what makes it
-// has no value here, though it may be a constant.
+// Whether a value is an __int128 or an unsigned one.
 static bool is_int128(const Sema* s, const Value& v) {
     if (v.type == 0 || v.object != 0 || is_unresolved(s, v.type)) return false;
     const Type& c = canonical_type(s, v.type);
     return c.kind == TypeKind::Builtin && (c.builtin == Builtin::Int128 || c.builtin == Builtin::UInt128);
 }
 
-// "a op b" where either is an __int128, `out` of that type. False too where the result needs more than the 64 bits held.
+// The two halves of a 128-bit number.
+struct Halves {
+    u64 low;
+    u64 high;
+};
+UC_ASSERT_PLAIN_DATA(Halves);
+
+static Halves halves_add(Halves a, Halves b) { return {a.low + b.low, a.high + b.high + (a.low + b.low < a.low ? 1 : 0)}; }
+static Halves halves_negate(Halves a) { return {0 - a.low, ~a.high + (a.low == 0 ? 1 : 0)}; }
+static bool halves_below(Halves a, Halves b) { return a.high != b.high ? a.high < b.high : a.low < b.low; }
+
+static Halves halves_left(Halves a, u32 by) {
+    if (by == 0) return a;
+    if (by >= 64) return {0, a.low << (by - 64)};
+    return {a.low << by, (a.high << by) | (a.low >> (64 - by))};
+}
+
+static Halves halves_right(Halves a, u32 by, bool keeps_sign) {
+    const u64 fill = keeps_sign && static_cast<i64>(a.high) < 0 ? ~u64{0} : 0;
+    if (by == 0) return a;
+    if (by >= 64) return {by == 64 ? a.high : (a.high >> (by - 64)) | (fill << (128 - by)), fill};
+    return {(a.low >> by) | (a.high << (64 - by)), (a.high >> by) | (fill << (64 - by))};
+}
+
+// The low 128 bits of the product.
+static Halves halves_times(Halves a, Halves b) {
+    const u64 al = a.low & 0xFFFFFFFFu, ah = a.low >> 32, bl = b.low & 0xFFFFFFFFu, bh = b.low >> 32;
+    const u64 first = al * bl, middle = ah * bl + (first >> 32), other = al * bh + (middle & 0xFFFFFFFFu);
+    return {(other << 32) | (first & 0xFFFFFFFFu), ah * bh + (middle >> 32) + (other >> 32) + a.high * b.low + a.low * b.high};
+}
+
+// Unsigned a / b and a % b, b not 0.
+static Halves halves_divide(Halves a, Halves b, Halves* rest) {
+    Halves quotient = {};
+    Halves left = {};
+    for (u32 i = 128; i-- != 0;) {
+        const bool over = (left.high >> 63) != 0;
+        left = halves_left(left, 1);
+        left.low |= halves_right(a, i, false).low & 1;
+        if (over || !halves_below(left, b)) {
+            left = halves_add(left, halves_negate(b));
+            const Halves one = halves_left({1, 0}, i);
+            quotient = {quotient.low | one.low, quotient.high | one.high};
+        }
+    }
+    *rest = left;
+    return quotient;
+}
+
+// "a op b" where either is an __int128, `out` of that type. False where that is no constant: division by zero, a signed
+// result that does not fit, a shift by too much.
 static bool int128_binary(Sema* s, Tok op, const Value& a, const Value& b, Value* out) {
     const bool shift = op == Tok::LessLess || op == Tok::GreaterGreater;
-    const bool of_a = is_int128(s, a);
+    const bool of_a = is_int128(s, a) || a.width == 128;
+    const bool of_b = is_int128(s, b) || b.width == 128;
     if (shift && !of_a) {
+        if (b.width == 128) return false;
         Value count = b;
         count.type = 0;
         return apply_binary_numbers(s, op, a, count, out);
     }
-    const Builtin wide = (of_a && canonical_type(s, a.type).builtin == Builtin::UInt128) || (!shift && is_int128(s, b) && canonical_type(s, b.type).builtin == Builtin::UInt128)
-                             ? Builtin::UInt128
-                             : Builtin::Int128;
-    const QualType type = type_builtin(s, wide);
-    const bool u = wide == Builtin::UInt128;
+    const bool u = (of_a && a.is_unsigned) || (!shift && of_b && b.is_unsigned);
+    const QualType type = type_builtin(s, u ? Builtin::UInt128 : Builtin::Int128);
     bool ok = false;
-    Value x = convert_to(s, a, type, &ok);
+    const Value from = convert_to(s, a, type, &ok);
     if (!ok) return false;
-    Value y = b;
-    if (!shift) y = convert_to(s, b, type, &ok);
+    const Value to = shift ? b : convert_to(s, b, type, &ok);
     if (!ok) return false;
-    x.type = 0;
-    y.type = 0;
-    if (shift) {
-        if (y.bits >= 128) return false;
-        const u32 count = static_cast<u32>(y.bits);
-        if (op == Tok::GreaterGreater) {
-            x.bits = count < 64 ? (u ? x.bits >> count : static_cast<u64>(as_signed(x) >> count)) : !u && as_signed(x) < 0 ? ~u64{0} : 0;
-        } else if (x.bits != 0) {
-            if (count >= 64) return false;
-            const u64 moved = x.bits << count;
-            if (u ? moved >> count != x.bits : static_cast<i64>(moved) >> count != as_signed(x)) return false;
-            x.bits = moved;
+    const Halves x = {from.bits, high_half(from)};
+    Halves y = {to.bits, high_half(to)};
+    const bool x_below = !u && static_cast<i64>(x.high) < 0;
+    const bool y_below = !u && static_cast<i64>(y.high) < 0;
+    Halves made = {};
+    switch (op) {
+        case Tok::LessLess:
+        case Tok::GreaterGreater:
+            if (y.high != 0 || y.low >= 128) return false;
+            made = op == Tok::LessLess ? halves_left(x, static_cast<u32>(y.low)) : halves_right(x, static_cast<u32>(y.low), !u);
+            break;
+        case Tok::Plus:
+            made = halves_add(x, y);
+            if (!u && x_below == y_below && x_below != (static_cast<i64>(made.high) < 0)) return false;
+            break;
+        case Tok::Minus:
+            made = halves_add(x, halves_negate(y));
+            if (u) break;
+            if (x_below != y_below && x_below != (static_cast<i64>(made.high) < 0)) return false;
+            break;
+        case Tok::Star: {
+            made = halves_times(x, y);
+            if (u) break;
+            const Halves p = x_below ? halves_negate(x) : x;
+            const Halves q = y_below ? halves_negate(y) : y;
+            if ((p.low | p.high) == 0) break;
+            Halves rest = {};
+            const Halves size = halves_times(p, q);
+            const Halves back = halves_divide(size, p, &rest);
+            const bool least = size.low == 0 && size.high == u64{1} << 63;
+            if (back.low != q.low || back.high != q.high || (static_cast<i64>(size.high) < 0 && !(least && x_below != y_below))) return false;
+            break;
         }
-        *out = x;
-        out->type = type;
-        return true;
+        case Tok::Slash:
+        case Tok::Percent: {
+            if ((y.low | y.high) == 0) return false;
+            if (!u && y.low == ~u64{0} && y.high == ~u64{0} && x.low == 0 && x.high == u64{1} << 63) return false;
+            Halves rest = {};
+            const Halves quotient = halves_divide(x_below ? halves_negate(x) : x, y_below ? halves_negate(y) : y, &rest);
+            if (op == Tok::Slash)
+                made = x_below != y_below ? halves_negate(quotient) : quotient;
+            else
+                made = x_below ? halves_negate(rest) : rest;
+            break;
+        }
+        case Tok::Amp: made = {x.low & y.low, x.high & y.high}; break;
+        case Tok::Pipe: made = {x.low | y.low, x.high | y.high}; break;
+        case Tok::Caret: made = {x.low ^ y.low, x.high ^ y.high}; break;
+        case Tok::AmpAmp:
+        case Tok::PipePipe:
+            return apply_binary_numbers(s, op, int_value((x.low | x.high) != 0), int_value((y.low | y.high) != 0), out);
+        case Tok::EqualEqual:
+        case Tok::ExclaimEqual:
+        case Tok::Less:
+        case Tok::Greater:
+        case Tok::LessEqual:
+        case Tok::GreaterEqual:
+        case Tok::Spaceship: {
+            const int order = x.low == y.low && x.high == y.high ? 0 : x_below != y_below ? (x_below ? -1 : 1) : halves_below(x, y) ? -1 : 1;
+            return apply_binary_numbers(s, op, int_value(order), int_value(0), out);
+        }
+        default: return false;
     }
-    if (u) {
-        if (op == Tok::Plus && x.bits + y.bits < x.bits) return false;
-        if (op == Tok::Minus && x.bits < y.bits) return false;
-        if (op == Tok::Star && x.bits != 0 && y.bits > ~u64{0} / x.bits) return false;
-    } else if (overflows(op, as_signed(x), as_signed(y), 64)) {
-        return false;
-    }
-    if (!apply_binary_numbers(s, op, x, y, out)) return false;
-    if (out->type == 0) out->type = type;  // (a comparison's is bool)
+    *out = wide_number(made.low, made.high, u, type);
     return true;
 }
 
 static bool apply_binary_numbers(Sema* s, Tok op, Value a, Value b, Value* out) {
     if (is_floating(s, a) || is_floating(s, b)) return floating_binary(s, op, a, b, out);
-    if (is_int128(s, a) || is_int128(s, b)) return int128_binary(s, op, a, b, out);
+    if (is_int128(s, a) || is_int128(s, b) || a.width == 128 || b.width == 128) return int128_binary(s, op, a, b, out);
     if (data_member_value(s, a) || data_member_value(s, b)) {
         if (op != Tok::EqualEqual && op != Tok::ExclaimEqual) return false;
         const u64 x = null_constant(s, a) ? kNullDataMember : a.bits;
@@ -2284,7 +2393,7 @@ bool eval_concept(Eval* e, u32 decl, const TArg* args, u32 arg_count, Value* out
                 if (!eval_node(s, pd.init, env, &v, &w)) return fail(e, w == Why::None ? Why::Constraint : w);
                 filled[i].kind = ArgKind::Value;
                 filled[i].type = v.type;
-                filled[i].value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+                filled[i].value = v.width >= 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
                 if (function_address_value(s, v)) filled[i].reserved = kArgFunction;  // (a function's address)
             } else {
                 return fail(e, Why::Constraint);
@@ -3336,7 +3445,7 @@ enum class Flow : u8 { Next, Return, Fail, Break, Continue };
 // A value as the place it is stored in holds it: that place's width and signedness, and its
 // type if it is a bool, an enum or a character.
 Value stored_as(const Value& slot, const Value& v) {
-    u64 bits = v.is_unsigned || v.width == 64 ? v.bits : static_cast<u64>(value_signed(v));
+    u64 bits = v.is_unsigned || v.width >= 64 ? v.bits : static_cast<u64>(value_signed(v));
     const bool sized = slot.width != 0 && slot.width != kWidthUnknown;
     Value out = make_value(bits, sized ? slot.width : v.width, sized ? slot.is_unsigned : v.is_unsigned);
     out.type = slot.type;
@@ -3948,7 +4057,7 @@ u32 persist_block(Sema* s, QualType type, const Value* slots, u32 length) {
             // (A member zero-filled, never written, is the same as one written zero: "P{}" and "P{0, 0}".)
             // (But the pointer a lambda converts to, held as its closure, is not zero.)
             const bool unwritten = a.bits == 0 && a.object == 0 && ((a.width == 0 && a.type == 0 && !is_closure(s, slots[i].type)) || (slots[i].width == 0 && slots[i].type == 0 && !is_closure(s, a.type)));
-            same = a.bits == slots[i].bits && a.object == slots[i].object && ((a.width == slots[i].width && a.type == slots[i].type) || unwritten);
+            same = same_bits(a, slots[i]) && a.object == slots[i].object && ((a.width == slots[i].width && a.type == slots[i].type) || unwritten);
         }
         if (same) {
             for (u32 i = 0; i < length; ++i) {
@@ -5381,7 +5490,7 @@ static bool row_at(Eval* e, const Value& at, u64 stride, Value* out) {
 }
 
 static Value scaled(const Value& n, u64 stride) {
-    const u64 count = n.is_unsigned || n.width == 64 ? n.bits : static_cast<u64>(value_signed(n));
+    const u64 count = n.is_unsigned || n.width >= 64 ? n.bits : static_cast<u64>(value_signed(n));
     return make_value(count * stride, 64, false);
 }
 
@@ -5536,7 +5645,7 @@ static bool opaque_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
         *out = make_value(static_cast<u64>(apart / static_cast<i64>(each)), 64, false);
         return apart % static_cast<i64>(each) == 0 || fail(e, Why::Constant);
     }
-    const i64 by = b.is_unsigned || b.width == 64 ? static_cast<i64>(b.bits) : value_signed(b);
+    const i64 by = b.is_unsigned || b.width >= 64 ? static_cast<i64>(b.bits) : value_signed(b);
     const i64 most = static_cast<i64>(room / each);
     // (Out of an array: no constant. An object may have more after it than its class says, an array of no length.)
     const bool certain = canonical_type(s, whole).kind == TypeKind::Array;
@@ -6022,7 +6131,7 @@ static bool within_block(Eval* e, const Value& v) {
 bool pointer_binary(Eval* e, Tok op, Value a, Value b, Value* out) {
     Sema* s = e->s;
     if (is_record_value(s, a) || is_record_value(s, b)) return fail(e, Why::Constant);
-    auto offset = [](const Value& v) { return v.is_unsigned || v.width == 64 ? v.bits : static_cast<u64>(value_signed(v)); };
+    auto offset = [](const Value& v) { return v.is_unsigned || v.width >= 64 ? v.bits : static_cast<u64>(value_signed(v)); };
     if (a.object != b.object && a.object != 0 && b.object != 0) at_bytes_both(s, &a, &b);
     // (Not a pointer into a variable whose contents are not known: its offset is in bytes.)
     if ((opaque_variable_block(s, a.object) || opaque_variable_block(s, b.object)) && a.object != b.object && (op == Tok::Plus || op == Tok::Minus)) return fail(e, Why::Constant);
@@ -6153,7 +6262,7 @@ static Value* member_element(Eval* e, u32 array_node, u32 index_node, u32 depth,
         fail(e, Why::Call);
         return nullptr;
     }
-    u64 k = index.is_unsigned || index.width == 64 ? index.bits : static_cast<u64>(value_signed(index));
+    u64 k = index.is_unsigned || index.width >= 64 ? index.bits : static_cast<u64>(value_signed(index));
     slots = block_slots(e, object, &length);
     if (slots != nullptr && k < tc.b && at + k < length) return &slots[at + k];
     // (Past its end: no element. "&a[3]" of an int[3] is a place, though.)
@@ -6209,7 +6318,7 @@ static Value* class_element(Eval* e, u32 node, u32 base_node, u32 index_node, u3
             return nullptr;
         u64 length = 0;
         Value* slots = index.object == 0 ? block_slots(e, object.object, &length) : nullptr;
-        const u64 at = object.bits + (index.is_unsigned || index.width == 64 ? index.bits : static_cast<u64>(value_signed(index)));
+        const u64 at = object.bits + (index.is_unsigned || index.width >= 64 ? index.bits : static_cast<u64>(value_signed(index)));
         const Type pointer = canonical_type(s, object.type);
         if (slots != nullptr && at < length && pointer.kind == TypeKind::Pointer && !is_unresolved(s, pointer.a) &&
             canonical_type(s, pointer.a).kind != TypeKind::Record && slot_count(s, pointer.a, 0) == 1) {
@@ -6357,7 +6466,7 @@ static Value* stand_in(Eval* e, u32 node, const Value* known, u32 depth) {
         }
         if (!variable_block(s, at.object)) return nullptr;
         if (form == NodeKind::Subscript && (!eval(&probe, s->p->nodes.data[first].next, &by, depth + 1) || by.object != 0)) return nullptr;
-        at.bits += by.is_unsigned || by.width == 64 ? by.bits : static_cast<u64>(value_signed(by));
+        at.bits += by.is_unsigned || by.width >= 64 ? by.bits : static_cast<u64>(value_signed(by));
         u64 length = 0;
         const Value* slots = block_slots(e, at.object, &length);
         type = scalar_lvalue_type(e, node);
@@ -6477,7 +6586,7 @@ static Value* find_place(Eval* e, u32 node, u32 depth) {
         u64 length = 0;
         Value* slots = index.object == 0 && !is_record_value(s, base) ? block_slots(e, base.object, &length) : nullptr;
         if (slots != nullptr) {
-            const u64 by = index.is_unsigned || index.width == 64 ? index.bits : static_cast<u64>(value_signed(index));
+            const u64 by = index.is_unsigned || index.width >= 64 ? index.bits : static_cast<u64>(value_signed(index));
             const u64 at = base.bits + by;
             // (Not past the end of a row, where the next one's begin.)
             const bool within = at < length;
@@ -6962,7 +7071,7 @@ static u32 switch_label(Eval* e, u32 node, u64 wanted, u32 pass, bool* failed, u
                         *failed = true;
                         return 0;
                     }
-                    values[i] = at.is_unsigned || at.width == 64 ? at.bits : static_cast<u64>(value_signed(at));
+                    values[i] = at.is_unsigned || at.width >= 64 ? at.bits : static_cast<u64>(value_signed(at));
                 }
                 const bool below_zero = static_cast<i64>(values[0]) < 0;
                 if (n.op == 0 ? values[0] == wanted
@@ -8582,7 +8691,7 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
             // (An object of a class: the number its conversion function gives.)
             if (is_record_value(s, on) && !number_of_object(e, on, declares ? 0 : cond, Tok::None, &on, depth + 1)) return Flow::Fail;
             if (e->cells != nullptr && !end_objects(e, living, true, depth)) return Flow::Fail;
-            u64 wanted = on.is_unsigned || on.width == 64 ? on.bits : static_cast<u64>(value_signed(on));
+            u64 wanted = on.is_unsigned || on.width >= 64 ? on.bits : static_cast<u64>(value_signed(on));
             bool failed = false;
             // (A body that is one labelled statement, "switch (x) case 1: return 2;": looked for from the switch down.)
             const u32 within = p->nodes.data[body].kind == NodeKind::Compound ? body : node;
@@ -11521,7 +11630,7 @@ static bool run_operator_at(Eval* e, u32 fn, u32 fn_inst, QualType fn_type, Valu
     for (u32 i = 0; i < argc && i < 2 && i < ft.c; ++i) {
         // (Written, and where it is is not known.)
         if (!writes_through(s, s->type_lists.data[ft.b + i]) || is_record_value(s, given[i])) continue;
-        if (args[i].bits != given[i].bits || args[i].width != given[i].width || args[i].object != given[i].object) return fail(e, Why::Call);
+        if (!same_bits(args[i], given[i]) || args[i].width != given[i].width || args[i].object != given[i].object) return fail(e, Why::Call);
     }
     return true;
 }
@@ -16614,7 +16723,7 @@ bool eval_call_in(Eval* e, const Node& n, Value* out, u32 depth) {
     for (u32 i = 0; i < argc && i < ft.c; ++i) {
         if (!writes_through(s, s->type_lists.data[ft.b + i]) || is_record_value(s, given[i]) || (list_args & (1u << i))) continue;
         const Value& now = args[i];
-        if (now.bits == given[i].bits && now.width == given[i].width && now.object == given[i].object) continue;
+        if (same_bits(now, given[i]) && now.width == given[i].width && now.object == given[i].object) continue;
         Value* place = arg_nodes[i] != 0 && !((expanded | placed) & (1u << i)) && plain_place(p, arg_nodes[i], 0) ? place_of(e, arg_nodes[i], depth + 1) : nullptr;
         if (place == nullptr || is_persistent_slot(s, place)) return fail(e, Why::Call);
         note_write(e, place);
@@ -16973,7 +17082,7 @@ static bool subscript_row(Eval* e, const Node& n, Value* out, u32 depth) {
         return false;
     u64 length = 0;
     Value* slots = block_slots(&probe, base.object, &length);
-    u64 i = index.is_unsigned || index.width == 64 ? index.bits : static_cast<u64>(value_signed(index));
+    u64 i = index.is_unsigned || index.width >= 64 ? index.bits : static_cast<u64>(value_signed(index));
     if (slots == nullptr || base.bits + i >= length) return false;
     u64 stride = slot_count(s, bc.a, 0);
     if (i >= bc.b && !(bc.flags & (kTypeIncomplete | kTypeVariable)) && bc.b != 0) return not_constant(e);
@@ -17088,7 +17197,7 @@ static bool subscript_call(Eval* e, u32 node, const Node& n, Value* out, u32 dep
         if (!is_record_value(s, pointer) && (!eval(e, n.first, &pointer, depth + 1) || !is_record_value(s, pointer))) return fail(e, Why::Call);
         if (!pointer_of_object(e, n.first, &pointer, depth) || !eval_operand(e, index_node, Tok::LSquare, &index, depth + 1, n.first)) return false;
         if (index.object != 0) return fail(e, Why::Constant);
-        pointer.bits += index.is_unsigned || index.width == 64 ? index.bits : static_cast<u64>(value_signed(index));
+        pointer.bits += index.is_unsigned || index.width >= 64 ? index.bits : static_cast<u64>(value_signed(index));
         return read_pointed(e, pointer, out);
     }
     if (own != Found::Yes) return fail(e, Why::Call);
@@ -17536,7 +17645,7 @@ static bool objects_equal(Eval* e, QualType cls, const Value& a, const Value& b,
         if (is_floating(s, x) || is_floating(s, y)) {
             *equal = as_double(x) == as_double(y);
         } else {
-            *equal = x.bits == y.bits;
+            *equal = same_bits(x, y);
         }
     }
     return true;
@@ -18784,7 +18893,7 @@ static bool number_address(Eval* e, u32 node, u64* bits, u32 depth) {
     Eval quiet = *e;
     if (!eval(&quiet, inner, &v, depth + 1) || v.object != 0 || is_floating(s, v) || function_address_value(s, v)) return false;
     if (v.type != 0 && (is_unresolved(s, v.type) || canonical_type(s, v.type).kind == TypeKind::Pointer)) return false;
-    *bits = v.is_unsigned || v.width == 64 ? v.bits : static_cast<u64>(value_signed(v));
+    *bits = v.is_unsigned || v.width >= 64 ? v.bits : static_cast<u64>(value_signed(v));
     return true;
 }
 
@@ -19289,7 +19398,7 @@ static bool opaque_place(Eval* e, u32 node, Value* out, QualType* type, u32 dept
         if (!eval(e, index, &by, depth + 1) || by.object != 0 || is_floating(s, by)) return false;
         const bool array = canonical_type(s, out->type).kind == TypeKind::Array;
         const Type row = array ? canonical_type(s, out->type) : Type{};
-        const u64 count = by.is_unsigned || by.width == 64 ? by.bits : static_cast<u64>(value_signed(by));
+        const u64 count = by.is_unsigned || by.width >= 64 ? by.bits : static_cast<u64>(value_signed(by));
         if (array && !(row.flags & kTypeIncomplete) && count > row.b) return row.b != 0 && not_constant(e);
         const Value from = *out;
         if (!opaque_binary(e, Tok::Plus, from, by, out)) return false;
@@ -19923,13 +20032,15 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
             if (is_int128(s, v) && (static_cast<Tok>(n.op) == Tok::Minus || static_cast<Tok>(n.op) == Tok::Tilde)) {
                 // (-x is 0 - x, and ~x is -1 - x where x is signed.)
                 const bool negates = static_cast<Tok>(n.op) == Tok::Minus;
-                if (!negates && v.is_unsigned) return fail(e, Why::Constant);
                 return apply_binary(s, Tok::Minus, int_value(negates ? 0 : -1), v, out) || fail(e, Why::Constant);
             }
             switch (static_cast<Tok>(n.op)) {
                 case Tok::Plus:
+                    if (is_int128(s, v)) {
+                        *out = v;
+                        return true;
+                    }
                     *out = make_value(v.bits, v.width, v.is_unsigned);
-                    if (is_int128(s, v)) out->type = v.type;
                     keep_long(s, v, v, out);
                     return true;
                 case Tok::Minus:
@@ -20498,7 +20609,7 @@ static bool eval_node(Eval* e, u32 node, Value* out, u32 depth) {
                     if (next_index == 0 || ac.kind != TypeKind::Array || !sema_size_align(s, ac.a, &element, &align, &why)) return fail(e, Why::Constant);
                     if (!eval(e, next_index, &index, depth + 1) || index.object != 0 || is_floating(s, index)) return false;
                     next_index = s->p->nodes.data[next_index].next;
-                    total += (index.is_unsigned || index.width == 64 ? index.bits : static_cast<u64>(value_signed(index))) * element;
+                    total += (index.is_unsigned || index.width >= 64 ? index.bits : static_cast<u64>(value_signed(index))) * element;
                     within = ac.a;
                     // (Past the brackets: to the "]" that closes them.)
                     u32 nesting = 0;
@@ -20580,6 +20691,7 @@ static bool enumerator_bits(Sema* s, u32 decl, u32 parent, u32 inst, Why* why) {
         }
         // The enumerators of the enum, in order, up to this one.
         u64 previous = 0;
+        u64 previous_high = 0;  // (of an enumeration of 128 bits)
         bool have_previous = false;
         bool previous_unsigned = false;
         for (u32 one = parent != 0 ? p->decls.data[parent].first_child : decl; one != 0; one = p->decls.data[one].next) {
@@ -20594,6 +20706,7 @@ static bool enumerator_bits(Sema* s, u32 decl, u32 parent, u32 inst, Why* why) {
                 u32 init = p->decls.data[one].init;
                 bool ok = true;
                 u64 bits = 0;
+                u64 high = 0;
                 bool is_unsigned = false;
                 Why reason = Why::None;
                 if (init != 0) {
@@ -20617,10 +20730,12 @@ static bool enumerator_bits(Sema* s, u32 decl, u32 parent, u32 inst, Why* why) {
                         instance_end(s);
                     }
                     reason = e.why;
-                    if (ok) bits = v.is_unsigned || v.width == 64 ? v.bits : static_cast<u64>(value_signed(v));
+                    if (ok) bits = v.is_unsigned || v.width >= 64 ? v.bits : static_cast<u64>(value_signed(v));
+                    if (ok) high = high_half(v);
                     is_unsigned = ok && v.is_unsigned;
                 } else if (have_previous) {
                     bits = previous + 1;
+                    high = previous_high + (bits == 0 ? 1 : 0);
                     is_unsigned = previous_unsigned || previous == ~u64{0} >> 1;
                 }
                 oi = info_of(s, one, inst);
@@ -20632,11 +20747,25 @@ static bool enumerator_bits(Sema* s, u32 decl, u32 parent, u32 inst, Why* why) {
                     return false;
                 }
                 oi->value = bits;
+                // (Both halves where the enumeration has 128 bits and the low one with its sign does not say them.)
+                const Value whole = wide_number(bits, high, is_unsigned, 0);
+                const DeclSyntax* fixed = parent != 0 && whole.width == 128 ? syntax_or_null(s, parent) : nullptr;
+                if (fixed != nullptr && fixed->spec_first != fixed->spec_end) {
+                    oi->reserved |= kInfoValueWide;
+                    oi->value = wide_place(s, whole);
+                }
                 if (is_unsigned) oi->facts |= kFactUnsignedValue;
                 oi->state |= kInfoValueDone;
             }
-            previous = oi->value;
             previous_unsigned = (oi->facts & kFactUnsignedValue) != 0;
+            if (oi->reserved & kInfoValueWide) {
+                const Value whole = wide_at(s, oi->value, 0);
+                previous = whole.bits;
+                previous_high = whole.high;
+            } else {
+                previous = oi->value;
+                previous_high = !previous_unsigned && static_cast<i64>(previous) < 0 ? ~u64{0} : 0;
+            }
             have_previous = true;
             if (one == decl) break;
         }
@@ -20751,6 +20880,16 @@ QualType enum_number_type(Sema* s, u32 decl, u32 inst) {
     return type_builtin(s, builtin_size(canonical_type(s, own).builtin) == 8 ? Builtin::LongLong : Builtin::Int);
 }
 
+bool holds_uint128(const Sema* s, QualType type) {
+    Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Enum) {
+        const QualType held = enum_number_type(const_cast<Sema*>(s), c.a, c.d);
+        if (held == 0 || is_unresolved(s, held)) return false;
+        c = canonical_type(s, held);
+    }
+    return c.kind == TypeKind::Builtin && c.builtin == Builtin::UInt128;
+}
+
 namespace {
 
 bool enumerator_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
@@ -20776,7 +20915,13 @@ bool enumerator_value(Sema* s, u32 decl, u32 inst, Value* out, Why* why) {
     }
     if (!enumerator_bits(s, decl, in_enum ? parent : 0, inst, why)) return false;
     bool ok = false;
-    Value v = make_value(info_of(s, decl, inst)->value, 64, false);
+    const DeclInfo* kept = info_of(s, decl, inst);
+    Value v = make_value(kept->value, 64, false);
+    const Type& held = canonical_type(s, under);
+    if (kept->reserved & kInfoValueWide)
+        v = wide_at(s, kept->value, under);
+    else if (held.kind == TypeKind::Builtin && (held.builtin == Builtin::Int128 || held.builtin == Builtin::UInt128))
+        v.is_unsigned = (kept->facts & kFactUnsignedValue) != 0;
     *out = convert_to(s, v, under, &ok);
     if (in_enum) out->type = type_enum(s, tag_key(s, parent), inst);
     if (!ok) *why = Why::Constant;
@@ -20867,9 +21012,14 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
             out->type = info->value_type;
             return true;
         }
+        if ((info->state & kInfoValueDone) && (info->reserved & kInfoValueWide)) {
+            *out = wide_at(s, info->value, info->value_type);
+            return true;
+        }
         if (info->state & kInfoValueDone) {
             *out = make_value(info->value, 64, false);
             bool ok = false;
+            if (info->value_type != 0 && holds_uint128(s, info->value_type)) out->is_unsigned = true;
             Value as_address = *out;
             as_address.type = info->value_type;
             as_address.is_unsigned = true;
@@ -21226,10 +21376,13 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
         *why = info->why;
         return false;
     }
-    info->value = result.width == 64 || result.is_unsigned ? result.bits : static_cast<u64>(value_signed(result));
+    info->value = result.width >= 64 || result.is_unsigned ? result.bits : static_cast<u64>(value_signed(result));
     if (result.object != 0) {
         info->reserved |= kInfoValueObject;
         info->value = (u64{result.object} << 32) | (result.bits & 0xFFFFFFFFull);
+    } else if (result.width == 128) {
+        info->reserved |= kInfoValueWide;
+        info->value = wide_place(s, result);
     }
     info->value_type = result_type;
     info->state |= kInfoValueDone;
@@ -21476,10 +21629,15 @@ TArg arg_of_value(Sema* s, const Value& v) {
     TArg arg = {};
     arg.kind = ArgKind::Value;
     arg.type = v.type;
-    arg.value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+    arg.value = v.width >= 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
     if (is_floating(s, v)) {
         arg.reserved = kArgFloating;
         arg.type = canonical(s, v.type) & ~kQualMask;
+        return arg;
+    }
+    if (v.width == 128 && v.object == 0) {
+        arg.reserved = kArgWide;
+        arg.value = wide_place(s, v);
         return arg;
     }
     if (is_closure_value(s, v)) {
@@ -21506,6 +21664,27 @@ TArg arg_of_value(Sema* s, const Value& v) {
     return arg;
 }
 
+// Integer `in` for a parameter of type `type`, where 64 bits do not say one of the two: converted as numbers are. False
+// where they do, which is the caller's.
+bool wide_arg(Sema* s, QualType type, const TArg& in, TArg* out) {
+    Type to = canonical_type(s, type);
+    if (to.kind == TypeKind::Enum) {
+        const QualType held = enum_number_type(s, to.a, to.d);
+        if (held == 0 || is_unresolved(s, held)) return false;
+        to = canonical_type(s, held);
+    }
+    if (to.kind != TypeKind::Builtin || (!builtin_is_integer(to.builtin) && to.builtin != Builtin::Bool)) return false;
+    if (in.reserved != kArgWide && (in.reserved != 0 || (to.builtin != Builtin::Int128 && to.builtin != Builtin::UInt128))) return false;
+    Value v = value_of_arg(s, in);
+    if (in.type == 0 && in.reserved2 != 0) v.is_unsigned = (in.reserved2 & 1) == 0;  // (as the literal was)
+    bool ok = false;
+    Value converted = convert_to(s, v, type, &ok);
+    if (!ok) return false;
+    converted.type = type_of(s, type).canonical & ~kQualMask;
+    *out = arg_of_value(s, converted);
+    return true;
+}
+
 bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out) {
     if (in.reserved != kArgFloating || !is_floating_type(s, type)) return false;
     *out = in;
@@ -21518,15 +21697,15 @@ bool floating_arg(Sema* s, QualType type, const TArg& in, TArg* out) {
 bool number_fits(Sema* s, const Value& v, QualType type) {
     if (v.object != 0 || (v.type != 0 && (is_unresolved(s, v.type) || canonical_type(s, v.type).kind != TypeKind::Builtin)) || is_floating(s, v)) return true;
     const Type c = canonical_type(s, type);
-    if (c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin) || (v.width != 32 && v.width != 64)) return true;
+    if (c.kind != TypeKind::Builtin || !builtin_is_integer(c.builtin) || (v.width != 32 && v.width != 64 && v.width != 128)) return true;
     bool ok = false;
     const Value to = convert_to(s, v, type, &ok);
     if (!ok) return true;
-    const i64 before = v.width == 64 || v.is_unsigned ? static_cast<i64>(v.bits) : value_signed(v);
-    const i64 after = to.width == 64 || to.is_unsigned ? static_cast<i64>(to.bits) : value_signed(to);
+    const i64 before = v.width >= 64 || v.is_unsigned ? static_cast<i64>(v.bits) : value_signed(v);
+    const i64 after = to.width >= 64 || to.is_unsigned ? static_cast<i64>(to.bits) : value_signed(to);
     const bool before_negative = !v.is_unsigned && before < 0;
     const bool after_negative = !to.is_unsigned && after < 0;
-    return before == after && before_negative == after_negative;
+    return before == after && before_negative == after_negative && high_half(v) == high_half(to);
 }
 
 // Whether two types differ only in qualifiers, an array's element's too.
@@ -22053,7 +22232,7 @@ bool object_arg_converted(Sema* s, const TArg& in, QualType to, TArg* out) {
     *out = {};
     out->kind = ArgKind::Value;
     out->type = v.type != 0 ? v.type : canonical(s, to) & ~kQualMask;
-    out->value = v.width == 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
+    out->value = v.width >= 64 || v.is_unsigned ? v.bits : static_cast<u64>(value_signed(v));
     if (function_address_value(s, v)) out->reserved = kArgFunction;  // (a function's address)
     return true;
 }
@@ -23500,7 +23679,7 @@ bool write_object_in(Sema* s, QualType t, const Value* slots, u32 length, u32* a
             u64 bytes = 0;
             u32 align = 0;
             Why why = Why::None;
-            if (*at >= length || !sema_size_align(s, t, &bytes, &align, &why) || bytes > 8 || offset + bytes > size) return false;
+            if (*at >= length || !sema_size_align(s, t, &bytes, &align, &why) || bytes > 16 || offset + bytes > size) return false;
             const Value v = slots[(*at)++];
             if (c.kind == TypeKind::Pointer && v.object != 0 && bytes == 8 && sink_variable(s, sink, v, t, offset)) return true;  // (a variable's address)
             if (c.kind == TypeKind::Pointer && v.object != 0 && bytes == 8) return sink_string(s, sink, v, offset);  // (its bytes are the address's)
@@ -23546,7 +23725,8 @@ bool write_object_in(Sema* s, QualType t, const Value* slots, u32 length, u32* a
             if (v.object != 0) return false;
             u64 bits = c.kind == TypeKind::Builtin && c.builtin == Builtin::Bool ? (v.bits != 0 ? 1 : 0) : v.bits;
             if (!v.is_unsigned && v.width == 32) bits = static_cast<u64>(value_signed(v));
-            for (u64 i = 0; i < bytes; ++i) out[offset + i] = static_cast<u8>(bits >> (8 * i));
+            const u64 upper = bytes > 8 ? high_half(v) : 0;
+            for (u64 i = 0; i < bytes; ++i) out[offset + i] = static_cast<u8>(i < 8 ? bits >> (8 * i) : upper >> (8 * (i - 8)));
             return true;
         }
         case TypeKind::MemberPointer: {

@@ -125,6 +125,8 @@ bool case_value(StatementWalk* w, const SwitchLabels* labels, u32 value_node, u6
     if (v.object != 0) return false;
     u64 bits = v.width == 32 ? (v.is_unsigned ? static_cast<u32>(v.bits) : static_cast<u64>(static_cast<i64>(static_cast<i32>(v.bits)))) : v.bits;
     if (labels->narrow && v.width > 32) bits = labels->is_unsigned ? static_cast<u32>(bits) : static_cast<u64>(static_cast<i64>(static_cast<i32>(bits)));
+    // (One of 128 bits that 64 do not say: a number for both halves, to tell it from the others.)
+    if (v.width == 128) bits = hash_u64(v.bits) ^ v.high;
     *out = bits;
     return true;
 }

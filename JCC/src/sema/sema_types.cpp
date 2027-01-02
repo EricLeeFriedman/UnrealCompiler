@@ -1891,6 +1891,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->insts.push(no_inst);
     s->inst_hash.init(&s->arena, 1 << 12);
     s->targs.init(&s->targ_arena, 1 << 12);
+    s->wide_args.init(&s->arena);
     s->subobject_places.init(&s->arena, 16);
     TArg no_arg = {};
     s->targs.push(no_arg);

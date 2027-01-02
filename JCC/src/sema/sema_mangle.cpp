@@ -469,6 +469,34 @@ void put_number(Mangler* m, i64 value) {
     put_bits(m, n);
 }
 
+// A 128-bit number. One with its top bit set is written as a negative number, an unsigned one too, as clang writes it.
+static void put_wide_number(Mangler* m, const Value& v) {
+    u64 low = v.bits;
+    u64 high = high_half(v);
+    if (static_cast<i64>(high) < 0) {
+        put(m, '?');
+        low = 0 - low;
+        high = ~high + (low == 0 ? 1 : 0);
+    }
+    if (high == 0) return put_bits(m, low);
+    char digits[32] = {};
+    u32 count = 0;
+    for (; count < 16; low >>= 4) digits[count++] = static_cast<char>('A' + (low & 15));
+    for (; high != 0; high >>= 4) digits[count++] = static_cast<char>('A' + (high & 15));
+    while (count != 0) put(m, digits[--count]);
+    put(m, '@');
+}
+
+// The number a template argument is.
+static void put_arg_number(Mangler* m, const TArg& arg) {
+    if (arg.reserved == kArgWide) {
+        const u64* words = m->s->wide_args.data + 3 * arg.value;
+        return put_wide_number(m, wide_number(words[0], words[1], words[2] != 0, arg.type));
+    }
+    if (arg.type != 0 && holds_uint128(m->s, arg.type)) return put_bits(m, arg.value);
+    put_number(m, static_cast<i64>(arg.value));
+}
+
 // A floating number, `bits` as the evaluator holds it, a double: "A" and a float's bits, "B" and a double's, each as a number
 // (-0.0 is not 0.0).
 static void put_floating(Mangler* m, Builtin b, u64 bits) {
@@ -1097,7 +1125,9 @@ bool put_object_value(Mangler* m, QualType type, const Value* slots, u32 length,
             put(m, '0');
             if (is_bool) {
                 put_number(m, v.bits != 0 ? 1 : 0);
-            } else if (v.is_unsigned || v.width == 64) {
+            } else if (v.width == 128 || holds_uint128(m->s, type)) {
+                put_wide_number(m, v);
+            } else if (v.is_unsigned || v.width >= 64) {
                 put_number(m, static_cast<i64>(v.bits));
             } else {
                 put_number(m, value_signed(v));
@@ -1426,7 +1456,7 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
                     return false;
                 }
                 put(m, '0');
-                put_number(m, static_cast<i64>(arg.value));
+                put_arg_number(m, arg);
                 return true;
             }
             if (arg.reserved == kArgFloating) {
@@ -1494,7 +1524,7 @@ bool put_template_arg(Mangler* m, const TArg& arg, u32 depth) {
             if (arg.type != 0 && vt.kind != TypeKind::Builtin && vt.kind != TypeKind::Enum) return false;
             if (vt.kind == TypeKind::Builtin && (vt.builtin == Builtin::NullPtr || vt.builtin == Builtin::Float || vt.builtin == Builtin::Double)) return false;
             put(m, str_lit("$0"));
-            put_number(m, static_cast<i64>(arg.value));
+            put_arg_number(m, arg);
             return true;
         }
         case ArgKind::Pack: {

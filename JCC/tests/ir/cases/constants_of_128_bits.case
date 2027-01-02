@@ -1,0 +1,35 @@
+// Constant values of 128 bits: template arguments, whose names are written as clang-cl writes them, members of
+// an object argument, enumerators, cases of a switch and static variables, each with both halves.
+typedef unsigned __int128 u128;
+typedef __int128 i128;
+typedef unsigned long long u64;
+constexpr u128 big = u128(0x1234) << 100;
+template <u128 V> struct U { static u128 get() { return V; } };
+template <i128 V> struct I { static i128 get() { return V; } };
+template <auto V> int a() { return (int)sizeof(V) * 100 + (V > 0); }
+template <u128 V> int top() { return (int)(u64)(V >> 100); }
+template <class T, T V> struct IC { static constexpr T value = V; };
+struct S { u128 a; i128 b; int c; };
+template <S s> struct C { static int p() { return (int)(u64)(s.a >> 100) * 100 + (int)s.b + s.c; } };
+enum E : u128 { A = u64(-1), B, D = u128(1) << 99 };
+enum H : i128 { H0 = -2, H1, H2 };
+template <E e> int ee() { return (int)(u64)(e >> 64) * 10 + (int)(u64)e; }
+int sw(u128 x) { switch (x) { case 1: return 1; case u128(1) << 64: return 2; case (u128(1) << 64) + 1: return 3; case u64(-1): return 4; case u128(-1): return 5; default: return 9; } }
+constexpr u128 table[] = {big, u64(-1), u128(-1)};
+int run() {
+    if (U<u128(1) << 64>::get() != (u128(1) << 64) || U<u64(-1)>::get() != u64(-1) || U<u128(-1)>::get() != ~u128(0)) return 1;
+    if (I<-(i128(1) << 100)>::get() != -(i128(1) << 100) || I<u64(-1)>::get() != u64(-1) || I<-1>::get() != -1) return 2;
+    if (a<u128(-1)>() != 1601 || a<i128(-5)>() != 1600 || a<u128(1) << 64>() != 1601) return 3;
+    if (top<big>() != 0x1234 || top<big + (u128(1) << 120)>() != 0x101234) return 4;
+    if (IC<u128, u64(-1)>::value != u64(-1) || IC<i128, -(i128(3) << 90)>::value != -(i128(3) << 90)) return 5;
+    if (C<S{big, -1, 2}>::p() != 0x1234 * 100 + 1 || C<S{big + (u128(1) << 120), -1, 2}>::p() != 0x101234 * 100 + 1) return 6;
+    if (ee<A>() != -1 || ee<B>() != 10 || (H0 < H1) != 1 || H2 != 0) return 7;
+    if (sw(1) != 1 || sw(u128(1) << 64) != 2 || sw((u128(1) << 64) + 1) != 3 || sw(u64(-1)) != 4 || sw(u128(-1)) != 5 || sw(0) != 9) return 8;
+    static constexpr u128 k = big; static u128 m = u64(-1); static i128 n = -(i128(1) << 100);
+    if (k != big || m != u64(-1) || n != -(i128(1) << 100)) return 9;
+    if (table[0] != big || table[1] != u64(-1) || table[2] != u128(-1)) return 10;
+    static_assert(!__is_same(U<u128(1) << 64>, U<0>) && !__is_same(U<u64(-1)>, U<u128(-1)>) && __is_same(U<u128(-1)>, U<~u128(0)>));
+    static_assert((u128(1) << 127) / 3 * 3 + (u128(1) << 127) % 3 == u128(1) << 127);
+    static_assert(-(i128(1) << 100) / 7 * 7 + -(i128(1) << 100) % 7 == -(i128(1) << 100));
+    return 0;
+}

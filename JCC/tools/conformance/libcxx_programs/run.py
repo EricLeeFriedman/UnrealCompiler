@@ -102,9 +102,6 @@ def one(setup, path):
         if rc != 0 or not os.path.isfile(module):
             return "crash", f"the frontend ends with {rc}\n{out[-800:]}"
         left = [line[2:].strip() for line in open(module, errors="replace") if line.startswith("; not generated:")]
-        # (std::format's writer of a 128-bit integer is not made yet: the evaluator holds constants of 64 bits. A program
-        # that formats none does not call it, so the rest of the program is still compared.)
-        left = [line for line in left if not ("$__format_integer@_L" in line or "$__format_integer@_M" in line)]
         if left:
             return "not generated", "\n".join(left[:5])
         for level in ("0", "2"):

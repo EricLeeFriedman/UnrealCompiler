@@ -1063,15 +1063,35 @@ u64 constant_bits(Value value, Scalar sc) {
     return sc.bits >= 64 || sc.kind == kPointer ? bits : bits & ((1ull << sc.bits) - 1);
 }
 
-// Whether a constant is below zero: for a 128-bit integer, whose upper half is then all ones
-// (the evaluator's numbers are 64 bits at most).
+// Whether a constant is below zero: for a 128-bit integer whose low half says it all, whose upper half is then all ones.
 bool constant_negative(Value value) {
     if (value.is_unsigned) return false;
+    if (value.width == 128) return (value.high >> 63) != 0;
     return value.width == 32 ? (value.bits & 0x80000000ull) != 0 : (value.bits >> 63) != 0;
 }
 
-// The text of an integer constant of the type `sc`: a 128-bit one below zero is written so.
-Str wide_text(Arena* scratch, u64 bits, Scalar sc, bool negative) {
+// The text of an integer constant of the type `sc`: a 128-bit one below zero is written so, and one that needs both halves
+// in all its digits.
+Str wide_text(Arena* scratch, u64 bits, Scalar sc, Value value) {
+    const bool negative = constant_negative(value);
+    if (sc.kind == kInt && sc.bits == 128 && value.width == 128) {
+        u64 low = negative ? 0 - value.bits : value.bits;
+        u64 high = negative ? ~value.high + (value.bits == 0 ? 1 : 0) : value.high;
+        u32 parts[4] = {static_cast<u32>(high >> 32), static_cast<u32>(high), static_cast<u32>(low >> 32), static_cast<u32>(low)};
+        char* digits = static_cast<char*>(arena_push(scratch, 48, 1));
+        u32 at = 48;
+        do {
+            u64 rest = 0;
+            for (u32 i = 0; i < 4; ++i) {
+                const u64 one = (rest << 32) | parts[i];
+                parts[i] = static_cast<u32>(one / 10);
+                rest = one % 10;
+            }
+            digits[--at] = static_cast<char>('0' + rest);
+        } while ((parts[0] | parts[1] | parts[2] | parts[3]) != 0);
+        if (negative) digits[--at] = '-';
+        return Str{digits + at, 48 - at};
+    }
     char* text = static_cast<char*>(arena_push(scratch, 24, 1));
     int n = sc.kind == kInt && sc.bits == 128 && negative ? std::snprintf(text, 24, "%lld", static_cast<long long>(bits))
                                                          : std::snprintf(text, 24, "%llu", static_cast<unsigned long long>(bits));
@@ -8019,6 +8039,7 @@ bool inline_member_value(Sema* s, u32 decl, u32 inst, u64* bits) {
     Why why = Why::None;
     // (A pointer only a null one: not one to an object, "= T" of a template parameter object.)
     if (!scalar_node(s, init, Env{inst, decl}, &value, &why) || (sc.kind == kPointer && (value.bits != 0 || value.object != 0))) return false;
+    if (sc.kind == kInt && sc.bits == 128 && value.width == 128) return false;  // (64 bits do not say it)
     *bits = constant_bits(value, sc);
     return true;
 }
@@ -8771,6 +8792,10 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
                     if (null) bits = data_member_null(s, type);
                 }
                 std::snprintf(value, 32, "%llu", static_cast<unsigned long long>(sc.kind == kBool ? (v.bits != 0 ? 1 : 0) : bits));
+                if (sc.kind == kInt && sc.bits == 128) {
+                    const Str whole = wide_text(e->scratch, bits, sc, v);
+                    std::snprintf(value, 48, "%.*s", S(whole));
+                }
             }
         } else if (sc.kind == kPointer) {
             std::snprintf(value, 32, "null");
@@ -9098,7 +9123,7 @@ Val constant_of(Emit* e, QualType type, const Value& value) {
     if (value.object != 0) return fail(e, "an address the evaluator holds, as a constant");
     if (!is_function_address(s, value)) {
         Val made = constant(e, type, value.bits);
-        if (made.scalar.kind == kInt && made.scalar.bits == 128 && e->why == nullptr) made.text = wide_text(e->scratch, value.bits, made.scalar, constant_negative(value));
+        if (made.scalar.kind == kInt && made.scalar.bits == 128 && e->why == nullptr) made.text = wide_text(e->scratch, value.bits, made.scalar, value);
         return made;
     }
     u32 decl = static_cast<u32>(value.bits & 0xFFFFFFFFu);
@@ -32491,7 +32516,8 @@ static void collect_label(Emit* e, u32 node, Scalar sc, u32* default_label, Case
         const bool bind = e->typer.auto_count != 0 || e->typer.auto_pack != 0 || e->typer.own_value_count != 0;
         const u32 pushed = bind ? bind_auto_subs(&e->typer) : 0;
         // (An object of a class, "case umax:", is what it converts to of the switch's type.)
-        const QualType wanted = type_builtin(e->s, sc.bits == 64 ? (sc.is_signed ? Builtin::LongLong : Builtin::ULongLong) : (sc.is_signed ? Builtin::Int : Builtin::UInt));
+        const QualType wanted = type_builtin(e->s, sc.bits == 128 ? (sc.is_signed ? Builtin::Int128 : Builtin::UInt128) :
+                                                    sc.bits == 64 ? (sc.is_signed ? Builtin::LongLong : Builtin::ULongLong) : (sc.is_signed ? Builtin::Int : Builtin::UInt));
         auto label_value = [&](u32 given, Value* out) {
             return eval_number_node(e->s, given, e->typer.env, out, &why) ||
                    (!e->s->p->lang_c &&
@@ -32504,8 +32530,13 @@ static void collect_label(Emit* e, u32 node, Scalar sc, u32* default_label, Case
             return;
         }
         u64 bits = constant_bits(value, sc);
-        if (n.op == 0) {
+        if (n.op == 0 && sc.bits == 128) {
+            const Str text = wide_text(e->scratch, bits, sc, value);
+            putf(e->out, "    i128 %.*s, label %%L%u\n", static_cast<int>(text.len), text.data, label);
+        } else if (n.op == 0) {
             putf(e->out, "    %s %llu, label %%L%u\n", reg_type(sc), static_cast<unsigned long long>(bits), label);
+        } else if (sc.bits == 128) {
+            fail(e, "a case range of 128 bits");
         } else {
             // GNU's "case low ... high": each value, or past a few the range tested apart.
             u64 mask = sc.bits >= 64 ? ~0ull : (1ull << sc.bits) - 1;
@@ -38526,7 +38557,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
             } else if (sc.kind == kPointer) {
                 putf(m->out, "%s null", mem_type(sc));
             } else {
-                Str text = wide_text(m->scratch, sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits, sc, constant_negative(value));
+                Str text = wide_text(m->scratch, sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits, sc, value);
                 putf(m->out, "%s %.*s", mem_type(sc), S(text));
             }
         }
@@ -39017,7 +39048,7 @@ static void emit_variable_here(Module* m, u32 var) {
     if (is_extern && d.init == 0) return;  // a declaration: defined elsewhere, or later here
     // The initializer's value, if it is a constant.
     u64 bits = 0;
-    bool below_zero = false;  // (of a 128-bit integer: its upper half all ones)
+    Value held = {};  // (a 128-bit integer's upper half is taken from it)
     Str floating = str_lit("0.0");
     if (d.init != 0) {
         Value value = {};
@@ -39057,7 +39088,7 @@ static void emit_variable_here(Module* m, u32 var) {
             return;
         }
         bits = constant_bits(value, sc);
-        below_zero = constant_negative(value);
+        held = value;
         if (sc.kind == kPointer && bits != 0) {
             // An address ("const TCHAR* const X = TEXT("...")", "&Y"): written as a constant
             // where it is one, else computed when the program starts.
@@ -39124,7 +39155,7 @@ static void emit_variable_here(Module* m, u32 var) {
     } else if (parts) {
         put(m->out, str_lit("zeroinitializer"));
     } else {
-        Str text = wide_text(m->scratch, sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits, sc, below_zero);
+        Str text = wide_text(m->scratch, sc.kind == kBool ? (bits != 0 ? 1 : 0) : bits, sc, held);
         put(m->out, text);
     }
     Str section = section_text(s, m->scratch, var, ", ");
@@ -40576,7 +40607,11 @@ static bool image_scalar(Emit* e, ConstImage* image, QualType type, u32 node, u6
     u64 bits = constant_bits(value, sc);
     // (The upper half of a 128-bit integer: its sign.)
     u8 upper = sc.kind == kInt && sc.bits == 128 && constant_negative(value) ? 0xFF : 0;
-    for (u32 i = 0; i < bytes; ++i) image->bytes[offset + i] = i < 8 ? static_cast<u8>(bits >> (8 * i)) : upper;
+    for (u32 i = 0; i < bytes; ++i) {
+        image->bytes[offset + i] = i < 8                ? static_cast<u8>(bits >> (8 * i))
+                                   : value.width == 128 ? static_cast<u8>(value.high >> (8 * (i - 8)))
+                                                        : upper;
+    }
     return true;
 }
 

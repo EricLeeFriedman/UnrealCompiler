@@ -452,6 +452,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
         u32 decl = 0;
 
         if (at(p, Tok::Tilde)) {
+            if (template_keyword) return fail(p, "'template' is not written before the name of a destructor");
             // A destructor's name: ~T, ~T<args>, ~decltype(x).
             bump(p);
             out->name_tok = p->pos;

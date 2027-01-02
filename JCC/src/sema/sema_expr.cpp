@@ -49621,6 +49621,30 @@ static u32 union_initializers(const Parser* p, u32 cls, u32* second, u32 so_far,
     return count;
 }
 
+// "void f(int x) { union { int x; }; }": the members of a union without a name are names of the block around it.
+static void check_anonymous_union_names(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Class || d.name != 0 || !(d.flags & kDeclUnion) || !(d.reserved & (kClassAnonymousMember | kClassAnonymousLocal)) || (d.flags & kDeclHidden) || d.scope == 0) return;
+    const ScopeKind home = p->scopes.data[d.scope].kind;
+    if (home != ScopeKind::Block && home != ScopeKind::Function) return;
+    for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
+        const Decl& m = p->decls.data[c];
+        if (m.kind != DeclKind::Field || m.name == 0 || m.name >= kNameSpecial) continue;
+        // (The block's own names, and the parameters for the outermost block.)
+        u32 scope = d.scope;
+        for (u32 level = 0; level < 2 && scope != 0; ++level) {
+            const u32* latest = p->names.find((u64{scope} << 32) | m.name);
+            for (u32 other = latest != nullptr ? *latest : 0, n = 0; other != 0 && n < 64; other = p->decls.data[other].prev_named, ++n) {
+                const Decl& o = p->decls.data[other];
+                if ((o.kind == DeclKind::Var || o.kind == DeclKind::Param) && o.tok < m.tok) return sema_report(s, m.tok, DiagSeverity::Error, DiagCode::MemberRedeclared);
+            }
+            scope = p->scopes.data[scope].parent;
+            if (scope == 0 || p->scopes.data[scope].kind != ScopeKind::Function) break;
+        }
+    }
+}
+
 // "union U { int x = 0; union { int y = 1; }; };": one member of a union is initialized at most.
 static void check_union_initializers(Sema* s, u32 decl) {
     const Parser* p = s->p;
@@ -52306,11 +52330,21 @@ static void check_using_in_template_class(Sema* s, u32 decl) {
     if (d.kind != DeclKind::UsingDecl || d.name == 0 || d.name >= kNameSpecial || p->lang_c || (d.flags & (kDeclSpecialization | kDeclInheriting))) return;
     if (d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class || !scope_is_templated(p, d.scope)) return;
     const PpToken& word = tok_at(s, d.tok);
-    if (word.kind != Tok::Identifier || word.reserved != 0 || d.tok < 3 || !tok_is(s, d.tok - 1, Tok::ColonColon) || tok_at(s, d.tok - 2).kind != Tok::Identifier ||
-        tok_at(s, d.tok - 2).ident == word.ident || kw_at(s, d.tok - 3) != Kw::using_ || tok_is(s, d.tok + 1, Tok::Less)) {
-        return;
-    }
+    // ("using A::operator();" too.)
+    const bool of_operator = d.tok >= 3 && kw_at(s, d.tok) == Kw::operator_;
+    if ((!of_operator && (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, d.tok + 1, Tok::Less))) || d.tok < 4 || !tok_is(s, d.tok - 1, Tok::ColonColon)) return;
     const u32 owner = p->scopes.data[d.scope].owner;
+    // ("using typename B<int>::type;" in a class with no bases.)
+    if (tok_is(s, d.tok - 2, Tok::Greater)) {
+        const u32 name = template_name_before(s, d.tok - 2);
+        const DeclSyntax* sx = syntax_or_null(s, owner);
+        if (name == 0 || sx == nullptr || kw_at(s, name - 1) != Kw::typename_ || kw_at(s, name - 2) != Kw::using_) return;
+        for (u32 t = sx->spec_first; t < sx->spec_end; ++t) {
+            if (tok_is(s, t, Tok::Colon)) return;
+        }
+        return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNotABase);
+    }
+    if (tok_at(s, d.tok - 2).kind != Tok::Identifier || tok_at(s, d.tok - 2).ident == word.ident || kw_at(s, d.tok - 3) != Kw::using_) return;
     // ("using C::name;" in C itself.)
     if (tok_at(s, d.tok - 2).ident == p->decls.data[owner].name) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNotABase);
     QualType type = 0;
@@ -52322,9 +52356,9 @@ static void check_using_in_template_class(Sema* s, u32 decl) {
     if (named.kind != TypeKind::Record || named.d != 0 || named.a == 0 || decl_is_dependent(s, named.a)) return;
     u32 member = 0;
     u32 member_inst = 0;
-    if (class_member(s, type, ident_text(s, word.ident), &member, &member_inst) && p->decls.data[member].kind == DeclKind::Enumerator) return;
+    if (!of_operator && class_member(s, type, ident_text(s, word.ident), &member, &member_inst) && p->decls.data[member].kind == DeclKind::Enumerator) return;
     if (certainly_not_a_base(s, owner, named.a, 0)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNotABase);
-    if (class_has_no_member(s, type, word.ident)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMember);
+    if (!of_operator && class_has_no_member(s, type, word.ident)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMember);
 }
 
 // "using B::a; using B::a;": a class declares a name it takes from a base once.
@@ -52343,7 +52377,7 @@ static void check_using_repeated(Sema* s, u32 decl) {
         if (plain(tok)) return tok - 2;
         if (tok < 4 || !tok_is(s, tok - 1, Tok::ColonColon) || !tok_is(s, tok - 2, Tok::Greater) || !(tok_is(s, tok + 1, Tok::Semi) || tok_is(s, tok + 1, Tok::Comma))) return 0;
         const u32 name = template_name_before(s, tok - 2);
-        return name != 0 && kw_at(s, name - 1) == Kw::using_ ? name : 0;
+        return name != 0 && (kw_at(s, name - 1) == Kw::using_ || (kw_at(s, name - 1) == Kw::typename_ && kw_at(s, name - 2) == Kw::using_)) ? name : 0;
     };
     const u32 mine = written(d.tok);
     if (mine == 0) return;
@@ -52410,9 +52444,35 @@ static void check_using_class_member(Sema* s, u32 decl) {
 }
 
 // "using Base::x;" in a class, of a member that is private in that base.
+// "struct B { using A::operator(); };" and "using typename C<int>::type;" in a class that does not derive from what is named.
+static void check_using_from_no_base(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::UsingDecl || d.name == 0 || p->lang_c || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclInheriting))) return;
+    if (d.scope == 0 || p->scopes.data[d.scope].kind != ScopeKind::Class || scope_is_templated(p, d.scope) || d.tok < 4 || !tok_is(s, d.tok - 1, Tok::ColonColon)) return;
+    const u32 owner = p->scopes.data[d.scope].owner;
+    if (tok_is(s, d.tok - 2, Tok::Greater)) {
+        const u32 name = template_name_before(s, d.tok - 2);
+        const DeclSyntax* sx = syntax_or_null(s, owner);
+        if (name == 0 || sx == nullptr || kw_at(s, name - 1) != Kw::typename_ || kw_at(s, name - 2) != Kw::using_) return;
+        for (u32 t = sx->spec_first; t < sx->spec_end; ++t) {
+            if (tok_is(s, t, Tok::Colon)) return;  // (it has bases)
+        }
+        return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNotABase);
+    }
+    if (kw_at(s, d.tok) != Kw::operator_ || tok_at(s, d.tok - 2).kind != Tok::Identifier || kw_at(s, d.tok - 3) != Kw::using_) return;
+    QualType type = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    if (!read_qualifier(s, d.tok - 2, d.tok - 1, Env{0, decl}, &type, &is_namespace, &why) || is_namespace) return;
+    const Type named = canonical_type(s, type);
+    if (named.kind == TypeKind::Record && named.d == 0 && named.a != 0 && !decl_is_dependent(s, named.a) && certainly_not_a_base(s, owner, named.a, 0)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UsingNotABase);
+}
+
 static void check_using_of_private(Sema* s, u32 decl) {
     check_using_typename(s, decl);
     check_using_class_member(s, decl);
+    check_using_from_no_base(s, decl);
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::UsingDecl || d.name == 0 || d.name >= kNameSpecial || p->lang_c || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclInheriting))) return;
@@ -53514,6 +53574,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_constexpr_import(s, decl);
     for (u32 decl : checked.decls) check_decl_attributes(s, decl);
     for (u32 decl : checked.decls) check_base_name_access(s, decl);
+    for (u32 decl : checked.decls) check_anonymous_union_names(s, decl);
     for (u32 decl : checked.decls) check_declspec_storage(s, decl);
     for (u32 decl : checked.decls) check_function_statements(s, decl);
     for (u32 decl : checked.decls) check_placeholder_constraint(s, decl);

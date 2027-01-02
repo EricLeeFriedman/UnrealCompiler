@@ -1,0 +1,33 @@
+// "*p;" and "(void)*p;" read a volatile object, in the forms [expr.context]/2 has: a device's register may be read for what the reading does.
+// An assignment or an increment is not read again. A volatile bit-field is read and written a whole unit of its type at a time, each time as
+// written: one that is waited for would be read once only.
+struct Register { volatile unsigned ready : 3; volatile unsigned mode : 9; volatile int data; char pad; volatile unsigned short high : 9, low : 3; volatile unsigned long long wide : 40, rest : 20; volatile bool on : 1; };
+struct Plain { unsigned a : 3; int b : 7; };
+struct Object { int v; volatile int w; static volatile int shared; };
+struct Star { int seen; volatile int held; volatile int& operator*() { seen++; return held; } volatile int& operator[](int) { seen += 2; return held; } };
+volatile int Object::shared = 4;
+volatile int whole = 7;
+volatile int several[4] = {1, 2, 3, 4};
+const volatile int fixed = 3;
+int ignored(Register* r, volatile int* p, volatile int& by, bool c, volatile int Object::*member, Object* o) {
+    *p; (void)*p; static_cast<void>(*p); (void(*p)); (((*p)));
+    whole; (void)whole; fixed; several; several[2]; 1 [several]; by; o->w; o->shared; o->*member; r->data; r->ready; (void)r->low; r->on;
+    c ? *p : by; c ? *p : (by = 3); c ? (void)*p : (void)by;
+    int n = (*p, 1) + (1, *p) + (void(*p), 3); *p, by;
+    for (*p; n > 100; *p) n--;
+    *p = 4; ++*p; (*p += 2);
+    return n;
+}
+template <class... T> int folded(T&... t) { (t, ...); (void)(..., t); ((void)t, ...); (t, ..., 1); return sizeof...(t); }
+int overloaded(Star s) { *s; s[1]; (void)*s; return s.seen; }
+int fields(Register* r, volatile Plain* p, int v) {
+    r->ready = 1; r->ready = 2; r->mode = v; r->mode += 5; r->ready++; int n = (r->high = 300); r->low = v; r->wide = 1ull << 39 | v; r->rest = v + 9; r->on = v > 2;
+    p->a = 5; p->b = -v; p->b--;
+    while (!p->a) {}
+    return n + r->ready + r->mode * 3 + r->high * 5 + r->low * 7 + (int)(r->wide >> 20) + r->rest + r->on + p->a + p->b;
+}
+int run() {
+    Register r = {}; Object o = {5, 6}; Plain p = {}; volatile int x = 8, y = 9;
+    int n = ignored(&r, &x, y, true, &Object::w, &o) + ignored(&r, &y, x, false, &Object::w, &o) * 3;
+    return n * 1000 + folded(x, y) + overloaded(Star{}) * 10 + fields(&r, &p, 3) + x * 5 + y;
+}

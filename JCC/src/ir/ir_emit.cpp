@@ -2364,6 +2364,7 @@ static Str widened(Emit* e, Scalar sc, Str text) {
 }
 
 u32 address_align(Emit* e, Str address, u32 align);
+static u32 bits_held(Emit* e, Val* v);
 
 Val load(Emit* e, Val lvalue) {
     if (e->why != nullptr) return Val{};
@@ -2388,9 +2389,11 @@ Val load(Emit* e, Val lvalue) {
         // A bit-field: the bytes that hold it, moved down to bit 0, cut to its width and
         // widened to its type as that is signed or not.
         u32 width = lvalue.bit_width;
-        u32 held = (lvalue.bit_shift + width + 7u) / 8u * 8u;
+        // (Of a volatile one the whole unit, each time as written, as clang has it: a device may mind how much of a register is read.)
+        const bool each_time = is_volatile(e, lvalue);
+        const u32 held = each_time ? bits_held(e, &lvalue) : (lvalue.bit_shift + width + 7u) / 8u * 8u;
         Str text = temp_name(e);
-        putf(e->out, "  %.*s = load i%u, ptr %.*s, align 1\n", S(text), held, S(lvalue.text));
+        putf(e->out, "  %.*s = load%s i%u, ptr %.*s, align 1\n", S(text), each_time ? " volatile" : "", held, S(lvalue.text));
         if (lvalue.bit_shift != 0) {
             Str moved = temp_name(e);
             putf(e->out, "  %.*s = lshr i%u %.*s, %u\n", S(moved), held, S(text), static_cast<unsigned>(lvalue.bit_shift));
@@ -2482,6 +2485,20 @@ static void find_unit(Val* to, const RecordLayout* layout, u64 bits, u32 size) {
     to->unit_before = static_cast<u8>(bits / 8 % size);
 }
 
+// The bit-field `v` as some of the bits of its whole unit, where it has one: the address and the place in it are changed to the unit's. Returns
+// how many bits are to be read there.
+static u32 bits_held(Emit* e, Val* v) {
+    const u32 held = (v->bit_shift + v->bit_width + 7u) / 8u * 8u;
+    if (v->unit == 0 || v->unit * 8u <= held) return held;
+    v->bit_shift = static_cast<u8>(v->bit_shift + v->unit_before * 8u);
+    if (v->unit_before != 0) {
+        const Str start = temp_name(e);
+        putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 -%u\n", S(start), S(v->text), static_cast<unsigned>(v->unit_before));
+        v->text = start;
+    }
+    return v->unit * 8u;
+}
+
 // Stores the value `v`, already of the object's type, in the object `to` is. In a bit-field:
 // the bytes that hold it are read, its bits replaced, and the bytes written back.
 void store_in(Emit* e, Val v, Val to) {
@@ -2523,16 +2540,8 @@ void store_in(Emit* e, Val v, Val to) {
     }
     ensure_block(e);
     u32 width = to.bit_width;
-    u32 held = (to.bit_shift + width + 7u) / 8u * 8u;
-    if (to.unit != 0 && to.unit * 8u > held) {
-        held = to.unit * 8u;
-        to.bit_shift = static_cast<u8>(to.bit_shift + to.unit_before * 8u);
-        if (to.unit_before != 0) {
-            const Str start = temp_name(e);
-            putf(e->out, "  %.*s = getelementptr inbounds i8, ptr %.*s, i64 -%u\n", S(start), S(to.text), static_cast<unsigned>(to.unit_before));
-            to.text = start;
-        }
-    }
+    const u32 held = bits_held(e, &to);
+    const char* vol = is_volatile(e, to) ? " volatile" : "";
     u32 have = v.scalar.kind == kBool ? 1u : v.scalar.bits;
     Str value = v.text;
     if (have != held) {
@@ -2548,12 +2557,12 @@ void store_in(Emit* e, Val v, Val to) {
     Str cut = temp_name(e);
     Str placed = temp_name(e);
     Str joined = temp_name(e);
-    putf(e->out, "  %.*s = load i%u, ptr %.*s, align 1\n", S(old), held, S(to.text));
+    putf(e->out, "  %.*s = load%s i%u, ptr %.*s, align 1\n", S(old), vol, held, S(to.text));
     putf(e->out, "  %.*s = and i%u %.*s, %lld\n", S(kept), held, S(old), static_cast<long long>(~placed_mask));
     putf(e->out, "  %.*s = and i%u %.*s, %lld\n", S(cut), held, S(value), static_cast<long long>(mask));
     putf(e->out, "  %.*s = shl i%u %.*s, %u\n", S(placed), held, S(cut), static_cast<unsigned>(to.bit_shift));
     putf(e->out, "  %.*s = or i%u %.*s, %.*s\n", S(joined), held, S(kept), S(placed));
-    putf(e->out, "  store i%u %.*s, ptr %.*s, align 1\n", held, S(joined), S(to.text));
+    putf(e->out, "  store%s i%u %.*s, ptr %.*s, align 1\n", vol, held, S(joined), S(to.text));
 }
 
 // Stores `value` in the member `field` of an object of `layout`'s class: the member is at bit
@@ -6874,6 +6883,46 @@ static Val property_put(Emit* e, const PropertyUse& use, Tok op, u32 rhs, bool p
     return postfix ? old : result;
 }
 
+bool is_overloaded(Emit* e, u32 node);
+
+// Whether a volatile object that the expression at `node` names is read where its value is not used: [expr.context]/2 has the forms.
+static bool read_when_ignored(Emit* e, u32 node, u32 depth) {
+    const Parser* p = e->s->p;
+    if (node == 0 || depth > kTreeDepth) return false;
+    const Node& n = p->nodes.data[node];
+    switch (n.kind) {
+        case NodeKind::Name:
+        case NodeKind::Member: return true;
+        case NodeKind::Subscript: return !is_overloaded(e, node);
+        case NodeKind::Paren: return read_when_ignored(e, n.first, depth + 1);
+        case NodeKind::Unary: return static_cast<Tok>(n.op) == Tok::Star && !is_overloaded(e, node);
+        case NodeKind::Binary: {
+            const Tok op = static_cast<Tok>(n.op);
+            return (op == Tok::PeriodStar || op == Tok::ArrowStar) && !is_overloaded(e, node);
+        }
+        case NodeKind::Comma: return !is_overloaded(e, node) && read_when_ignored(e, n.last, depth + 1);
+        case NodeKind::Conditional: {
+            const u32 second = n.first != 0 ? p->nodes.data[n.first].next : 0;
+            return second != 0 && second != n.last && read_when_ignored(e, second, depth + 1) && read_when_ignored(e, n.last, depth + 1);
+        }
+        case NodeKind::Fold: {
+            // (Over commas: its last operand.)
+            FoldUse f = {};
+            if (static_cast<Tok>(n.op) != Tok::Comma || !body_fold_use(&e->typer, node, &f)) return false;
+            return read_when_ignored(e, f.first != 0 && (!f.left || f.use.count == 0) ? f.first : f.pattern, depth + 1);
+        }
+        default: return false;
+    }
+}
+
+// The expression at `node` evaluated for what it does, its value not used: "*p;", "(void)*p;". A volatile object so named is read.
+static void ignored(Emit* e, u32 node) {
+    const Val v = expr(e, node);
+    if (e->why != nullptr || !v.is_lvalue || v.scalar.kind == kNone || v.scalar.kind == kVoid || !is_volatile(e, v)) return;
+    if (v.bit_width == 0 && is_atomic(e, v) && !atomic_scalar(v.scalar)) return;
+    if (read_when_ignored(e, node, 0)) load(e, v);
+}
+
 // "x" of "x.f", "&x.f" and "(p->f)" where f is a static member: evaluated for what it does.
 static void object_of_static(Emit* e, u32 node) {
     const Parser* p = e->s->p;
@@ -6885,7 +6934,7 @@ static void object_of_static(Emit* e, u32 node) {
     if (n.op == static_cast<u16>(Tok::Arrow))
         arrow_object(e, n.first);
     else
-        expr(e, n.first);
+        ignored(e, n.first);
 }
 
 Val member_expr(Emit* e, u32 node) {
@@ -13898,10 +13947,17 @@ Val fold_expr(Emit* e, u32 node) {
             }
         }
         // (Written first is evaluated first, whichever side the "..." is on.)
-        if (f.first != 0 && f.left) made = expr(e, f.first);
+        if (f.first != 0 && f.left) {
+            if (f.use.count == 0) return expr(e, f.first);
+            ignored(e, f.first);
+        }
         for (u32 i = 0; i < f.use.count && e->why == nullptr; ++i) {
             u32 before = body_pack_begin(&e->typer, f.use, i);
-            made = expr(e, f.pattern);
+            if (i + 1 < f.use.count || (f.first != 0 && !f.left)) {
+                ignored(e, f.pattern);
+            } else {
+                made = expr(e, f.pattern);
+            }
             body_pack_end(&e->typer, f.use, before);
         }
         if (f.first != 0 && !f.left && e->why == nullptr) made = expr(e, f.first);
@@ -22686,7 +22742,7 @@ static Val closure_made(Emit* e, u32 node, Str to, QualType closure) {
         if (n.kind == NodeKind::Paren && n.first != 0) {
             node = n.first;
         } else if (n.kind == NodeKind::Comma && is_builtin_comma(e, node)) {
-            expr(e, n.first);  // ("(n++, [t] { ... })": the closure is the last operand's)
+            ignored(e, n.first);  // ("(n++, [t] { ... })": the closure is the last operand's)
             if (e->why != nullptr) return Val{};
             node = n.last;
         } else {
@@ -23970,7 +24026,7 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
     if (comma != 0 && p->nodes.data[comma].kind == NodeKind::Comma && is_builtin_comma(e, comma)) {
         const Expr whole = body_expr(&e->typer, comma);
         if (whole.type != 0 && whole.category == kPrvalue && canonical(s, whole.type & ~kQualMask) == canonical(s, type & ~kQualMask)) {
-            expr(e, p->nodes.data[comma].first);
+            ignored(e, p->nodes.data[comma].first);
             e->part = part;
             e->delegate = delegate;
             construct_into(e, type, p->nodes.data[comma].last, false, to);
@@ -25241,8 +25297,7 @@ Val cast_expr(Emit* e, u32 node) {
     if (operand_node == 0 || operand_node == n.first) return fail(e, "a cast without an operand");
     if (scalar_of(s, typed.type).kind == kVoid) {
         // "(void)x": x is worked out, whatever it is, and nothing is made of it.
-        Val ignored = expr(e, operand_node);
-        (void)ignored;
+        ignored(e, operand_node);
         Val nothing = {};
         nothing.type = typed.type;
         nothing.scalar = Scalar{kVoid, 0, false};
@@ -26060,7 +26115,7 @@ void co_return_statement(Emit* e, u32 node) {
     }
     bool is_value = returning.fn != e->co.return_void.fn || returning.inst != e->co.return_void.inst;
     if (n.first != 0 && !is_value) {
-        expr(e, n.first);
+        ignored(e, n.first);
         flush_temps(e);
     }
     if (e->why != nullptr) return;
@@ -26804,7 +26859,7 @@ static Val expr_here(Emit* e, u32 node) {
             if (objects && declares_comma_operator(s) && !body_builtin_comma(&e->typer, node)) {
                 return fail(e, "a comma with an operand of class or enum type");
             }
-            expr(e, n.first);
+            ignored(e, n.first);
             return expr(e, n.last);
         }
         case NodeKind::Call: return call_expr(e, node);
@@ -26905,7 +26960,7 @@ static Val expr_here(Emit* e, u32 node) {
                 }
                 if (operand != 0) {
                     u32 before = packed ? body_pack_begin(&e->typer, one_pack, 0) : 0;
-                    expr(e, operand);
+                    ignored(e, operand);
                     if (packed) body_pack_end(&e->typer, one_pack, before);
                     if (e->why != nullptr) return Val{};
                 }
@@ -32657,7 +32712,7 @@ void statement_inner(Emit* e, u32 node) {
             put(e->out, str_lit("  call void asm sideeffect \"nop\", \"~{dirflag},~{fpsr},~{flags}\"()\n"));
             return;
         }
-        default: expr(e, node); return;  // an expression statement
+        default: ignored(e, node); return;  // an expression statement
     }
 }
 

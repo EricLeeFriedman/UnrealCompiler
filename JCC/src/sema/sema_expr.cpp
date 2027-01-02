@@ -30992,7 +30992,8 @@ static bool names_only_methods(Typer* t, u32 member) {
     if (member == 0) return false;
     const u32 scope = p->decls.data[member].scope;
     for (u32 x = member; x != 0; x = p->decls.data[x].prev_named) {
-        if (p->decls.data[x].scope == scope && (p->decls.data[x].kind != DeclKind::Function || is_static_member(s, x))) return false;
+        const DeclKind kind = p->decls.data[x].kind;
+        if (p->decls.data[x].scope == scope && ((kind != DeclKind::Function && kind != DeclKind::FunctionTemplate) || is_static_member(s, x))) return false;
     }
     return true;
 }
@@ -31764,7 +31765,13 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                 u32 named = child;
                 while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
                 const Node& name = p->nodes.data[named];
-                if (name.kind == NodeKind::Name && name.extra != 0 && name.extra != name.tok && names_only_methods(t, qualified_member(t, name))) return 0;
+if (name.kind == NodeKind::Name && name.extra != 0 && name.extra != name.tok) {
+                    u32 member = qualified_member(t, name);
+                    u32 member_inst = 0;
+                    // (Of a template-id, "T::template f<X>", whose class the arguments tell.)
+                    if (member == 0 && tok_is(s, name.tok + 1, Tok::Less) && !resolve_name(t, name, &member, &member_inst)) member = 0;
+                    if (names_only_methods(t, member)) return 0;
+                }
                 int one = alone_valid(t, child, depth + 1);
                 if (one == 0) return 0;
                 if (one < 0) all = -1;
@@ -36102,6 +36109,11 @@ static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) 
     // (One with no type may be one that certainly has none, and one with a type may be an expression that is not valid,
     // "static_cast<A>(b)" of a b that no A is made from: the alias is no type then.)
     if (!t.invalid && alone_valid(&t, operand, 0) == 0) t.invalid = true;
+    // ("decltype(T::f(1))" of methods: a call with no object, which an alias template's arguments take away too.)
+    if (const Node& call = s->p->nodes.data[operand]; !t.invalid && call.kind == NodeKind::Call) {
+        const Node& callee = s->p->nodes.data[call.first];
+        if (callee.kind == NodeKind::Name && callee.extra != 0 && callee.extra != callee.tok && t.cls == 0 && names_only_methods(&t, qualified_member(&t, callee))) t.invalid = true;
+    }
     // (Nor one whose value is discarded, "decltype((void)(declval<S&>() << declval<T>()))" or
     // "decltype(declval<T>().foo(), void())": void whatever its operand, which may have none.)
     if (e.type != 0 && !t.invalid && discards_invalid(&t, operand, e.type, 0)) t.invalid = true;

@@ -610,6 +610,7 @@ struct Parser {
     Array<u32> trait_nodes;         // the TypeTrait nodes read to their ")"; `op` is how many operands each has, 0xFFFF with a "..."
     Array<u32> virtual_names;       // the names of functions written "virtual", each as often as it is
     Array<u32> consteval_names;     // the names of functions written "consteval" (a constructor's is its class's), each as often as it is
+    Array<u32> lost_captures;       // the tokens of the names a lambda captures that nothing visible declares
     Array<u32> typedefs;            // every declaration that is a Typedef or an AliasTemplate, in order
     Array<OutsideName> outside_names;
     Array<UnfoundName> unfound_names;  // (not one that a base which depends on a template's parameters may have; may hold one twice)
@@ -636,6 +637,8 @@ struct Parser {
     HashMap<u32, u32> requires_ends;     // the token after a requires-clause with a lambda in it to its "requires" token
     bool cxx_designator_chains;     // a C++ list has a chain of designators, ".a.b = 1", a range or several "[n] =" (clang extensions)
     HashMap<u32, u32> decltypes;    // a decl-specifier's "decltype" token to its operand's Node
+    u32 knr_untyped[16];            // names of such lists, in definitions, that no declaration gives a type
+    u32 knr_untyped_count;
     HashMap<u32, u32> knr_lists;    // in C, an identifier list's "(" to the function it declares,
                                     //   "f(a, b) int a; char* b; {...}": its parameters' types are theirs
     HashMap<u32, u32> noexcepts;    // a function declarator's "noexcept" token, where a condition
@@ -699,6 +702,8 @@ struct Parser {
     u64 extra_qualified_in_namespace;  // a bit for each of them: "void N::g();" in namespace N
     u32 declares_nothing[64];  // "int;", "typedef struct A {};": the first tokens, the first of them
     u32 declares_nothing_count;
+    u32 ranged_literals[64];  // floating literals that their type cannot hold: the token * 2, + 1 where too small
+    u32 ranged_literal_count;
     u32 unqualified_friends[64];  // "friend class B;" of a B outside the innermost namespace: the names
     u32 unqualified_friend_count;
     u32 reopened_inline_namespaces[64];  // "namespace N {}" of an N that is inline, written without "inline": the names

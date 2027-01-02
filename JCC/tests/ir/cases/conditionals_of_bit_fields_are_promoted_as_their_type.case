@@ -1,0 +1,26 @@
+// (c ? s.bits : s.bits) - 6 of an unsigned bit-field is unsigned.
+enum E : unsigned { e0, e1 }; struct Bi { unsigned u : 4; int f : 3; unsigned v : 3; unsigned char c : 2; long long l : 5; unsigned long long w : 33; E e : 2; bool b : 1; unsigned short us : 9; };
+int c_6() { Bi b = {5, 1, 7}; bool c = b.f; return (c ? b.u : b.v) - 6 < 0; } constexpr bool e(bool c) { Bi b = {5, 1, 7}; return (c ? b.u : b.v) - 6 < 0; } int c_7() { constexpr bool x = e(true); return x; } int c_8() { Bi b = {5, 1, 7}; return -(b.f ? b.u : b.v) / 2; }
+template <class T> struct V { static constexpr int v = 1; }; template <> struct V<int> { static constexpr int v = 9; }; template <> struct V<unsigned> { static constexpr int v = 7; }; template <> struct V<long long> { static constexpr int v = 5; }; 
+extern Bi b; extern bool c; 
+#define A(n, ...) int c_##n() { return V<decltype(__VA_ARGS__)>::v; }
+A(10, +(c ? b.c : b.c)) A(11, +(c ? b.l : b.l)) A(12, +(c ? b.w : b.w)) A(13, +(c ? b.e : b.e)) A(14, +(c ? b.b : b.b)) A(15, +(c ? b.us : b.us)) A(16, +(c ? b.u : b.f)) A(17, (c ? b.u : 1)) A(18, (c ? b.u : b.f)) A(19, +b.l) A(20, +b.e) A(21, +(c ? b.u : b.e))
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    return static_cast<int>(h & 0x7fffffff);
+}

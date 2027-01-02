@@ -1,0 +1,24 @@
+// The bound an array was declared with stays where its definition is written "[]", whatever the list has.
+struct R { static const unsigned char b[6]; static int c[3]; static int own[]; static const char s[8]; static int rows[3][2]; static int again[]; };
+const unsigned char R::b[] = {1, 2};
+int R::c[] = {1};
+int R::own[] = {1, 2, 3, 4};
+const char R::s[] = "abc";
+int R::rows[][2] = {{1, 2}, {3}};
+int R::again[] = {7, 8};
+extern int g[4]; int g[] = {1, 2};
+extern char n[8]; char n[] = "abc";
+namespace N { extern int k[3]; } int N::k[] = {5};
+typedef int Five[5]; extern Five five; int five[] = {1};
+template <class T> struct Q { static int q[5]; static T own[]; }; template <class T> int Q<T>::q[] = {1, 2}; template <class T> T Q<T>::own[] = {1, 2, 3};
+template <int N> struct S { static int v[N]; }; template <int N> int S<N>::v[] = {3};
+extern int later[]; int later[] = {1, 2, 3}; extern int later[3];
+static int sum(const int* p, int n) { int t = 0; for (int i = 0; i < n; ++i) t += p[i] * (i + 1); return t; }
+int run() {
+    int t = sizeof(R::b) + 10 * sizeof(R::c) + 100 * sizeof(R::own) + 1000 * sizeof(R::s) + 10000 * sizeof(R::rows) + sizeof(R::again);
+    t = t * 3 + sizeof(g) + 10 * sizeof(n) + 100 * sizeof(N::k) + 1000 * sizeof(five) + 10000 * sizeof(later);
+    t = t * 3 + sizeof(Q<int>::q) + 10 * sizeof(Q<short>::own) + 100 * sizeof(S<4>::v) + 1000 * sizeof(S<2>::v);
+    t += sum(R::c, 3) + sum(R::own, 4) + sum(&R::rows[0][0], 6) + sum(g, 4) + sum(N::k, 3) + sum(five, 5) + sum(later, 3) + sum(Q<int>::q, 5) + sum(S<4>::v, 4) + sum(S<2>::v, 2) + sum(R::again, 2);
+    for (int i = 0; i < 8; ++i) t += R::s[i] + n[i] + (i < 6 ? R::b[i] : 0) + (i < 3 ? Q<short>::own[i] : 0);
+    return t;
+}

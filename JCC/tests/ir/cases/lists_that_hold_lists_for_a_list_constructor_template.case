@@ -1,0 +1,33 @@
+// "T{{}, a}" and "T{{a, b}, c}" of classes whose constructor from a list is a template
+typedef decltype(sizeof 0) size_t; namespace std { template <class T> class initializer_list { const T* b; size_t n; public: constexpr size_t size() const { return n; } const T* begin() const { return b; } }; }
+struct Bd { template <class U> Bd(std::initializer_list<U>) = delete; Bd(int); }; struct Fd : Bd { using Bd::Bd; Fd(char, char); };
+template <class T> int take(T t) { return 1; } struct ZZ { template <class T> using as = T; static int i; };
+template <class Q> constexpr int k_1 = requires { typename Q::template as<Fd>{Q::i}; }; template <class Q> constexpr int k_2 = requires { take<typename Q::template as<Fd>>({Q::i}); }; template <class Q> constexpr int k_3 = 2 * requires { take<typename Q::template as<Fd>>({Q::i}); }; 
+int c_1() { return k_1<ZZ>; } int c_2() { return k_2<ZZ>; } int c_3() { return k_3<ZZ>; }
+struct P { int a, b; }; template <class T> int il(std::initializer_list<T> l) { return sizeof(T); } int c_4() { int* p = nullptr; return il({{}, p}); } int c_5() { return il({{}, P{1, 2}}); }
+struct L { int v; template <class T> L(std::initializer_list<T> l) : v(sizeof(T)) {} L(int, P) : v(50) {} L(int, int*) : v(60) {} }; int c_6() { return L{{}, P{1, 2}}.v; } int c_7() { int* p = nullptr; L l{{}, p}; return l.v; } int c_8() { int* p = nullptr; L l = {p, {}}; return l.v; }
+int tk(L l) { return l.v; } int c_9() { int* p = nullptr; return tk({{}, p}); } int c_10() { return tk({P{1, 2}, {}}); } int c_11() { return tk({{}, {}}); } int c_12() { return L{{}, {1, 2}}.v; } int c_13() { return L{{}, {1, 2}, P{3, 4}}.v; } 
+struct M { int v; template <class T> M(std::initializer_list<T> l) : v(sizeof(T)) {} M(P, int) : v(50) {} }; struct N : M { using M::M; N(int, int) : M(P{}, 1) {} }; int c_14() { return M{{1, 2}, 3}.v; } int c_15() { return N{{1, 2}, 3}.v; } int c_16() { return N{{}, 3}.v; } int c_17() { N n = {{1, 2}, 3}; return n.v; } int c_18() { return (new M{{1}, 3.5})->v; } struct O { M m; int k; }; int c_19() { O o{{{}, 4}, 5}; return o.m.v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    return static_cast<int>(h & 0x7fffffff);
+}

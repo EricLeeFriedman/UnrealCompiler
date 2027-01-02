@@ -1,0 +1,68 @@
+// Conversion functions beside constructors that take "...", asked about in a requires
+#define A(n, ...) template <class Q> constexpr int k##n() { return requires { __VA_ARGS__; }; } int c_##n() { return k##n<Z>(); }
+namespace std { template <class T> class initializer_list { const T* b; decltype(sizeof 0) n; }; }
+struct S { int v; }; struct F5 { F5(); F5(...); }; struct H5 { operator const F5&() const; operator F5() const; };
+struct G5 { G5(); }; struct I5 { operator const G5&() const; operator G5() const; };
+struct F2 { F2(...); F2(const F2&); }; struct H2 { explicit operator F2&(); };
+struct G2 { G2(); }; struct I2 { explicit operator G2&(); }; struct J2 { operator G2&(); }; struct K2 { explicit operator F2(); }; struct L2 { operator F2&(); };
+struct F8 { F8(const S*); template <class T> F8(T); explicit F8(auto&&); }; struct G8 { explicit G8(int); G8(double); }; struct F9 { explicit F9(const S*); };
+struct F4 { template <class T, int N> explicit F4(const T (&)[N]); template <class U, class... P> explicit F4(U*, P...); }; struct G4 { template <class T, int N> G4(const T (&)[N]); template <class U> G4(U*); };
+struct H4 { G4 g(); G4 h(); };
+template <class T, int N> int f4(const T (&)[N]); template <class U, class... P> int f4(U*, P...); template <class T, int N> int g4(T (&)[N]); template <class U, class... P> int g4(U*, P...);
+struct Z { static H5 h5; static const H5 c5; static I5 i5; static H2 h2; static I2 i2; static J2 j2; static K2 k2; static L2 l2; static S* ps; static long long ll; static int i; static int ai[3]; static const int ci[3]; };
+template <class T> void take(T); template <class T> void tr(const T&); template <class T> void tm(T&&);
+A(0, F5{Q::h5}) A(1, F5(Q::h5)) A(2, take<F5>({Q::h5})) A(3, take<F5>(Q::h5)) A(4, F5{Q::c5}) A(5, G5{Q::i5}) A(6, G5(Q::i5)) A(7, take<G5>({Q::i5})) A(8, tr<F5>({Q::h5})) 
+A(10, F2{Q::h2}) A(11, F2(Q::h2)) A(12, take<F2>({Q::h2})) A(13, take<F2>(Q::h2)) A(14, F2({Q::h2})) A(15, G2{Q::i2}) A(16, G2(Q::i2)) A(17, G2{Q::j2}) A(18, G2(Q::j2)) A(19, F2{Q::k2}) A(20, F2(Q::k2)) A(21, F2{Q::l2}) A(22, F2(Q::l2)) A(23, take<F2>({Q::l2})) A(24, take<F2>(Q::l2)) A(25, static_cast<F2>(Q::h2)) A(26, static_cast<F2>(Q::k2)) A(27, static_cast<const F2&>(Q::h2))
+A(30, static_cast<const F8&>(Q::ps)) A(31, static_cast<const G8&>(Q::i)) A(32, static_cast<const G8&>(Q::ll)) A(33, static_cast<const F9&>(Q::ps)) A(34, static_cast<F8&&>(Q::ps)) A(35, (const F8&)Q::ps) A(36, (const F9&)Q::ps) A(38, static_cast<F9&&>(Q::ps))
+A(40, F4{Q::ai}) A(41, F4(Q::ai)) A(42, F4{Q::ci}) A(43, F4(Q::ci)) A(44, G4{Q::ai}) A(45, G4(Q::ai)) A(46, G4(Q::ci)) A(47, take<G4>(Q::ai)) A(48, f4(Q::ai)) A(49, f4(Q::ci)) A(50, g4(Q::ai)) A(51, take<G4>({Q::ai}))
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_24());
+    h = h * 31 + static_cast<unsigned>(c_25());
+    h = h * 31 + static_cast<unsigned>(c_26());
+    h = h * 31 + static_cast<unsigned>(c_27());
+    h = h * 31 + static_cast<unsigned>(c_30());
+    h = h * 31 + static_cast<unsigned>(c_31());
+    h = h * 31 + static_cast<unsigned>(c_32());
+    h = h * 31 + static_cast<unsigned>(c_33());
+    h = h * 31 + static_cast<unsigned>(c_34());
+    h = h * 31 + static_cast<unsigned>(c_35());
+    h = h * 31 + static_cast<unsigned>(c_36());
+    h = h * 31 + static_cast<unsigned>(c_38());
+    h = h * 31 + static_cast<unsigned>(c_40());
+    h = h * 31 + static_cast<unsigned>(c_41());
+    h = h * 31 + static_cast<unsigned>(c_42());
+    h = h * 31 + static_cast<unsigned>(c_43());
+    h = h * 31 + static_cast<unsigned>(c_44());
+    h = h * 31 + static_cast<unsigned>(c_45());
+    h = h * 31 + static_cast<unsigned>(c_46());
+    h = h * 31 + static_cast<unsigned>(c_47());
+    h = h * 31 + static_cast<unsigned>(c_48());
+    h = h * 31 + static_cast<unsigned>(c_49());
+    h = h * 31 + static_cast<unsigned>(c_50());
+    h = h * 31 + static_cast<unsigned>(c_51());
+    return static_cast<int>(h & 0x7fffffff);
+}

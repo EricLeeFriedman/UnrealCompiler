@@ -1,0 +1,83 @@
+// Lists in braces for classes with constructors from "..." and from a std::initializer_list, asked about in a requires
+typedef decltype(sizeof 0) size_t; namespace std { template <class T> class initializer_list { const T* b; size_t n; public: constexpr size_t size() const { return n; } const T* begin() const { return b; } }; }
+struct S { int a; }; struct E { int e; }; struct ToBoth { operator int() const; operator double() const; }; struct Hp { explicit operator const char*(); }; struct Lp { Lp(); };
+struct L1 { L1(const std::initializer_list<int>&); L1(...) = delete; explicit L1(); }; struct L2 { L2(); L2(const std::initializer_list<double>&); L2(void* = 0); }; struct L3 { L3(); L3(void* = 0); };
+struct T1 { template <class U> T1(U*); T1(int); T1(...); explicit T1(E&&); }; struct T2 { T2(int); T2(...); }; struct T3 { T3(int); explicit T3(E&&); }; struct T4 { T4(int); };
+struct V1 { V1(int); V1(...) = delete; }; struct V2 { V2(...); }; struct V3 { V3(...) = delete; };
+struct W1 { template <class... P> explicit W1(S p0, P*...); explicit W1(bool&&, const char&, ...); }; struct W2 { explicit W2(S); }; struct W3 { template <class T, int = sizeof(T)> explicit W3(std::initializer_list<T>); explicit W3(S); };
+struct Z { static ToBoth tb; static Hp hp; static int i; static void fm(int); }; template <class T> void take(T); template <class T> void take_ref(const T&); void fn(int);
+struct ZZ : Z { template <class T> using as = T; };
+#define A(n, ...) template <class Q> constexpr int k##n() { return requires { __VA_ARGS__; }; } int c_##n() { return k##n<ZZ>(); }
+#define C(n, T, ...) A(n##0, new (typename Q::template as<T>){__VA_ARGS__}) A(n##1, new (typename Q::template as<T>)(__VA_ARGS__)) A(n##2, take<typename Q::template as<T>>({__VA_ARGS__})) A(n##4, typename Q::template as<T>({__VA_ARGS__}))
+C(1, L1, ) C(2, L2, ) C(3, L3, ) C(5, T2, Q::tb) C(6, T3, Q::tb) C(7, T4, Q::tb) C(8, W1, {1}) C(9, W2, {1}) C(10, W3, {1}) C(11, V1, Q::hp) C(12, V2, Q::hp) C(13, V3, Q::hp) C(14, W1, {}) C(15, W3, {}) 
+A(200, take<V1>(Q::hp)) A(201, take<V2>(Q::hp)) A(202, take<V3>(Q::hp)) A(203, take_ref<V1>(Q::hp)) A(204, take_ref<V3>(Q::hp)) A(205, take_ref<V2>(Q::hp)) A(206, take<V1>(Q::fm)) A(207, take<V3>(Q::i)) A(208, take_ref<V3>(Q::i)) A(209, take<V3>(Q::fm))
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_24());
+    h = h * 31 + static_cast<unsigned>(c_30());
+    h = h * 31 + static_cast<unsigned>(c_31());
+    h = h * 31 + static_cast<unsigned>(c_32());
+    h = h * 31 + static_cast<unsigned>(c_34());
+    h = h * 31 + static_cast<unsigned>(c_50());
+    h = h * 31 + static_cast<unsigned>(c_51());
+    h = h * 31 + static_cast<unsigned>(c_52());
+    h = h * 31 + static_cast<unsigned>(c_54());
+    h = h * 31 + static_cast<unsigned>(c_60());
+    h = h * 31 + static_cast<unsigned>(c_61());
+    h = h * 31 + static_cast<unsigned>(c_62());
+    h = h * 31 + static_cast<unsigned>(c_64());
+    h = h * 31 + static_cast<unsigned>(c_70());
+    h = h * 31 + static_cast<unsigned>(c_71());
+    h = h * 31 + static_cast<unsigned>(c_72());
+    h = h * 31 + static_cast<unsigned>(c_74());
+    h = h * 31 + static_cast<unsigned>(c_80());
+    h = h * 31 + static_cast<unsigned>(c_81());
+    h = h * 31 + static_cast<unsigned>(c_82());
+    h = h * 31 + static_cast<unsigned>(c_84());
+    h = h * 31 + static_cast<unsigned>(c_90());
+    h = h * 31 + static_cast<unsigned>(c_91());
+    h = h * 31 + static_cast<unsigned>(c_92());
+    h = h * 31 + static_cast<unsigned>(c_94());
+    h = h * 31 + static_cast<unsigned>(c_100());
+    h = h * 31 + static_cast<unsigned>(c_101());
+    h = h * 31 + static_cast<unsigned>(c_102());
+    h = h * 31 + static_cast<unsigned>(c_104());
+    h = h * 31 + static_cast<unsigned>(c_110());
+    h = h * 31 + static_cast<unsigned>(c_111());
+    h = h * 31 + static_cast<unsigned>(c_112());
+    h = h * 31 + static_cast<unsigned>(c_114());
+    h = h * 31 + static_cast<unsigned>(c_120());
+    h = h * 31 + static_cast<unsigned>(c_121());
+    h = h * 31 + static_cast<unsigned>(c_122());
+    h = h * 31 + static_cast<unsigned>(c_124());
+    h = h * 31 + static_cast<unsigned>(c_130());
+    h = h * 31 + static_cast<unsigned>(c_131());
+    h = h * 31 + static_cast<unsigned>(c_132());
+    h = h * 31 + static_cast<unsigned>(c_134());
+    h = h * 31 + static_cast<unsigned>(c_140());
+    h = h * 31 + static_cast<unsigned>(c_141());
+    h = h * 31 + static_cast<unsigned>(c_142());
+    h = h * 31 + static_cast<unsigned>(c_144());
+    h = h * 31 + static_cast<unsigned>(c_150());
+    h = h * 31 + static_cast<unsigned>(c_151());
+    h = h * 31 + static_cast<unsigned>(c_152());
+    h = h * 31 + static_cast<unsigned>(c_154());
+    h = h * 31 + static_cast<unsigned>(c_200());
+    h = h * 31 + static_cast<unsigned>(c_201());
+    h = h * 31 + static_cast<unsigned>(c_202());
+    h = h * 31 + static_cast<unsigned>(c_203());
+    h = h * 31 + static_cast<unsigned>(c_204());
+    h = h * 31 + static_cast<unsigned>(c_205());
+    h = h * 31 + static_cast<unsigned>(c_206());
+    h = h * 31 + static_cast<unsigned>(c_207());
+    h = h * 31 + static_cast<unsigned>(c_208());
+    h = h * 31 + static_cast<unsigned>(c_209());
+    return static_cast<int>(h & 0x7fffffff);
+}

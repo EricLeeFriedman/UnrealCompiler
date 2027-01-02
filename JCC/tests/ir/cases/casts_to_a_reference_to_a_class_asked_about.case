@@ -1,0 +1,34 @@
+// static_cast to a reference to a class, of what is no class
+struct S; struct F8 { F8(const S*); template <class T> F8(T); explicit F8(auto&&); }; struct F7 { F7(const S*); template <class T> F7(T); }; struct G8 { explicit G8(int); G8(double); };
+struct Z { static S* ps; static int i; }; void g(const F8&); void h(F8); void g7(const F7&); void gg(const G8&);
+#define A(n, ...) template <class Q> constexpr int k##n() { return requires { __VA_ARGS__; }; } int c_##n() { return k##n<Z>(); }
+A(0, static_cast<const F8&>(Q::ps)) A(1, g(Q::ps)) A(2, h(Q::ps)) A(3, g7(Q::ps)) A(4, static_cast<const F7&>(Q::ps)) A(5, (const F8&)Q::ps) A(6, gg(Q::i)) A(7, static_cast<const G8&>(Q::i))
+
+struct Nd { Nd(int); ~Nd() = delete; }; struct Np { Np(int); private: ~Np(); }; struct Ex { explicit Ex(int); }; struct Ab { Ab(int); virtual void f() = 0; }; struct Ag { int a; };
+template <class T> int z() { return 0; }
+#define B(n, T) template <class Q> constexpr int k##n() { return requires { static_cast<T>(Q::i); } * 2 + requires { typename W<decltype(static_cast<T>(Q::i))>; }; } int c_##n() { return k##n<Z>(); }
+template <class T> using W = T;
+B(20, const Nd&) B(21, Nd&&) B(22, const Np&) B(23, const Ex&) B(24, Ex&&) B(25, const Ab&) B(26, Ab&&) B(27, const Ag&) B(28, Ag&&) B(29, volatile Nd&&) B(30, Nd&)
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_24());
+    h = h * 31 + static_cast<unsigned>(c_25());
+    h = h * 31 + static_cast<unsigned>(c_26());
+    h = h * 31 + static_cast<unsigned>(c_27());
+    h = h * 31 + static_cast<unsigned>(c_28());
+    h = h * 31 + static_cast<unsigned>(c_29());
+    h = h * 31 + static_cast<unsigned>(c_30());
+    return static_cast<int>(h & 0x7fffffff);
+}

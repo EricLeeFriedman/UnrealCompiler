@@ -1,0 +1,26 @@
+// a < b of a class with an operator< template and an operator<=> that is none.
+template <class T> concept Small = sizeof(T) <= 4; struct R4;
+struct A1 { template <class U> R4& operator<(U) const; operator const char*() const; }; int operator<=>(const A1&&, Small auto);
+struct A2 { template <class U> R4& operator<(U) const; }; int operator<=>(const A2&&, Small auto);
+struct A3 { template <class U> R4& operator<(U) const; }; int operator<=>(const A3&, Small auto);
+struct A4 { template <class U> R4& operator<(U) const; operator const char*() const; }; int operator<=>(const A4&, Small auto);
+struct A5 { template <class U> R4& operator<(U) const; }; template <Small U> int operator<=>(const A5&&, U);
+struct Z { static const bool b; static int i; template <class T> static T obj(); };
+template <class T> struct V { static constexpr int v = 1; }; template <> struct V<bool> { static constexpr int v = 8; }; template <> struct V<R4&> { static constexpr int v = 4; };
+#define A(n, ...) template <class Q> constexpr int k##n() { if constexpr (requires { __VA_ARGS__; }) return V<decltype((__VA_ARGS__))>::v; else return 0; } int c_##n() { return k##n<Z>(); }
+#define T_(n, C) A(n##0, Q::template obj<C>() < Q::i) A(n##1, Q::template obj<C>() < Q::b) 
+T_(1, A1) T_(2, A2) T_(3, A3) T_(4, A4) T_(5, A5)
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_30());
+    h = h * 31 + static_cast<unsigned>(c_31());
+    h = h * 31 + static_cast<unsigned>(c_40());
+    h = h * 31 + static_cast<unsigned>(c_41());
+    h = h * 31 + static_cast<unsigned>(c_50());
+    h = h * 31 + static_cast<unsigned>(c_51());
+    return static_cast<int>(h & 0x7fffffff);
+}

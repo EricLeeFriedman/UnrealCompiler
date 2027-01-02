@@ -1,0 +1,15 @@
+// a < b of a class with an operator< template and an operator<=> that is none, by what runs.
+namespace std { struct strong_ordering { signed char v; static const strong_ordering less, equal, greater; }; template <class T> struct Dummy {}; }
+struct Ord { int v; }; bool operator<(Ord o, int) { return o.v < 0; } bool operator>(Ord o, int) { return o.v > 0; }
+struct A { int a; template <class U> bool operator<(const U&) const { return true; } int operator<=>(const A& o) const { return a - o.a; } };
+struct B { int a; bool operator<(const B&) { return true; } int operator<=>(const B& o) const { return a - o.a; } };
+struct C { int a; bool operator<(const C&) const { return true; } template <class U> int operator<=>(const U& o) const { return -1; } };
+struct D { int a; }; template <class T> bool operator>(const T&, const D&) { return true; } int operator<=>(const D& x, const D& y) { return x.a - y.a; }
+struct E { int a; bool operator>=(E&) const { return true; } int operator<=>(const E& o) { return a - o.a; } };
+struct F { int a; template <class U> bool operator<(U&&) const { return true; } int operator<=>(const F& o) const { return a - o.a; } };
+struct G { int a; }; bool operator<(const G&, const G&) { return true; } int operator<=>(G& x, G& y) { return x.a - y.a; }
+
+template <class T> int all() { T x{1}, y{2}; const T c{3}, d{1}; int r = 0; if constexpr (requires { x < y; }) r = r * 2 + (y < x); if constexpr (requires { c < d; }) r = r * 2 + (c < d); if constexpr (requires { c > y; }) r = r * 2 + (d > y);if constexpr (requires { x > y; }) r = r * 2 + (x > y); if constexpr (requires { x >= y; }) r = r * 2 + (x >= y); if constexpr (requires { c >= y; }) r = r * 2 + (x >= d);if constexpr (requires { x <= c; }) r = r * 2 + (y <= d); if constexpr (requires { x < c; }) r = r * 2 + (y < d); return r; }
+int u_0() { return all<A>(); } int u_1() { return all<B>(); } int u_2() { return all<C>(); } int u_3() { return all<D>(); } int u_4() { return all<E>(); } int u_5() { return all<F>(); } int u_6() { return all<G>(); }
+int u_7() { A x{2}, y{1}; return x < y; } int u_8() { const B x{2}, y{1}; B z{2}; return (x < y) * 2 + (z < y); } int u_9() { G x{2}, y{1}; const G z{1}; return (x < y) * 2 + (x < z); } int u_11() { F x{2}, y{1}; const F z{1}; return (x < y) * 2 + (z < z) + 4 * (x < z); } int u_12() { D x{1}, y{2}; return x > y; }
+int run() { int h = 0; h = (h * 7 + u_0()) % 100003; h = (h * 7 + u_1()) % 100003; h = (h * 7 + u_2()) % 100003; h = (h * 7 + u_3()) % 100003; h = (h * 7 + u_4()) % 100003; h = (h * 7 + u_5()) % 100003; h = (h * 7 + u_6()) % 100003; h = (h * 7 + u_7()) % 100003; h = (h * 7 + u_8()) % 100003; h = (h * 7 + u_9()) % 100003; h = (h * 7 + u_11()) % 100003; h = (h * 7 + u_12()) % 100003; return h; }

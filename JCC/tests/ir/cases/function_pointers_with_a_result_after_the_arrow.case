@@ -1,0 +1,16 @@
+// A pointer to a function whose result is written after the arrow, null and not.
+int twice(int a) { return a * 2; }
+auto (*none)(int) -> int = nullptr;
+auto (*some)(int) -> int = twice;
+struct S { int m; int get() { return m; } };
+int run() {
+    auto (*local)(int) -> int = nullptr;
+    if (local == nullptr && none == nullptr) local = twice;
+    none = local;
+    auto (*zero)() -> long long = 0;
+    auto (S::*member)() -> int = nullptr;
+    int n = member == nullptr;
+    member = &S::get;
+    S s{5};
+    return local(1) + none(10) + some(100) + n * 1000 + (s.*member)() * 10000 + (sizeof(zero()) == 8);
+}

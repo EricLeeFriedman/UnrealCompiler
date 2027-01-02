@@ -1,0 +1,20 @@
+// "{}" of a class that can be made from nothing two ways: the constructor from a std::initializer_list
+typedef decltype(sizeof 0) size_t; namespace std { template <class T> class initializer_list { const T* b; size_t n; public: constexpr size_t size() const { return n; } const T* begin() const { return b; } }; }
+struct L2 { int v; L2() : v(1) {} L2(const std::initializer_list<double>& l) : v(20 + (int)l.size()) {} L2(void* = 0) : v(3) {} }; int vv(L2 l) { return l.v; } struct L4 { L2 a; int b; }; struct L5 { L2 a{}; };
+int c_0() { L2 a{}; return a.v; } int c_1() { return vv({}); } int c_2() { return L2{}.v; } int c_3() { L2 a = {}; return a.v; } int c_4() { return (new L2{})->v; } int c_5() { L4 a{{}, 3}; return a.a.v; } int c_6() { return L5{}.a.v; }
+template <class T> int t() { T a{}; return a.v + vv({}) + T{}.v; } int c_7() { return t<L2>(); } int c_8() { L2 a[2] = {{}, {}}; return a[1].v; } int c_9() { const L2& r = {}; return r.v; } L2 rr() { return {}; } int c_10() { return rr().v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    return static_cast<int>(h & 0x7fffffff);
+}

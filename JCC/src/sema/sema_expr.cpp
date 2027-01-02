@@ -48829,6 +48829,27 @@ static bool error_reported_at(const Sema* s, u32 tok) {
     return false;
 }
 
+// "G<grid> grid;" and "double v[sizeof(v)];": a name is not declared until its declarator ends. Only a variable or a
+// member whose name nothing else in the file declares.
+static bool names_its_own_variable(Sema* s, u32 tok) {
+    const Parser* p = s->p;
+    const u32 ident = tok_at(s, tok).ident;
+    u32 only = 0;
+    for (u32 decl = 1; decl < p->decls.count; ++decl) {
+        if (p->decls.data[decl].name != ident) continue;
+        if (only != 0) return false;
+        only = decl;
+    }
+    if (only == 0) return false;
+    const Decl& d = p->decls.data[only];
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Field) || d.tok == tok) return false;
+    if (tok > d.tok) return tok_is(s, d.tok + 1, Tok::LSquare) && tok < closing_bracket(s, d.tok + 1, p->toks.count);
+    for (u32 t = tok; t < d.tok; ++t) {
+        if (tok_is(s, t, Tok::Semi) || tok_is(s, t, Tok::LBrace) || tok_is(s, t, Tok::RBrace)) return false;
+    }
+    return true;
+}
+
 // A name in an expression that the file declares, but nowhere it is looked for, or only further on: in a template that nothing uses, a lambda... Not of a
 // call with arguments or template arguments, whose types may tell where a function is found.
 static void check_names_in_reach(Sema* s, u32 end) {
@@ -48836,7 +48857,7 @@ static void check_names_in_reach(Sema* s, u32 end) {
     for (u32 i = 0; i < p->unfound_names.count; ++i) {
         const UnfoundName at = p->unfound_names.data[i];
         if (at.tok < checks_begin_tokens(s) || at.tok >= end || tok_is(s, at.tok + 1, Tok::Less) || (tok_is(s, at.tok + 1, Tok::LParen) && !tok_is(s, at.tok + 2, Tok::RParen))) continue;
-        if (!parse_name_still_unfound(p, at)) continue;
+        if (!parse_name_still_unfound(p, at) && !names_its_own_variable(s, at.tok)) continue;
         // ("f()" in a template waits for an instance, where a base may have it: clang-cl takes it so of any class.)
         if (tok_is(s, at.tok + 1, Tok::LParen) && name_place(s, at.tok).templated) continue;
         const u32 ident = tok_at(s, at.tok).ident;

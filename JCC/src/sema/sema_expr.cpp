@@ -31050,6 +31050,13 @@ static int expr_valid_inner(Typer* t, u32 node, u32 depth) {
                     return 0;
                 }
             }
+            // (Nor to a reference to an object that two constructors make of a value equally well.)
+            if (const Type tc = is_static && target != 0 && !is_unresolved(s, target) ? canonical_type(s, target) : Type{};
+                (tc.kind == TypeKind::LValueRef || tc.kind == TypeKind::RValueRef) && !is_unresolved(s, tc.a) && canonical_type(s, tc.a).kind == TypeKind::Record &&
+                canonical_type(s, from.type).kind != TypeKind::Record) {
+                const OverloadResult made = constructors_for(s, canonical(s, tc.a) & ~kQualMask, &from, 1, true, false, true);
+                if (made.kind != Overload::Chosen && made.why == kWhyAmbiguous && made.surely_ambiguous) return 0;
+            }
             if (is_static && target != 0 && !is_unresolved(s, target) && canonical_type(s, target).kind != TypeKind::Record &&
                 (expr_converts(s, from, target) == 1 || class_given(s, from, target))) {
                 return 1;
@@ -32404,11 +32411,11 @@ static int maker_throws(Sema* s, QualType cls, u32 fn, u32 inst, u32 depth) {
 }
 
 // Whether making an object of class `cls` from arguments, some of them the literal 0, may throw: 0, 1 or -1 as above. It is a null pointer too, which
-// its type, all that the trait is asked with, does not say. 2 where none is, or where no constructor that the class declares is chosen.
+// its type, all that the trait is asked with, does not say. (Nor does a bit-field's say that it is promoted to int.) 2 where none is, or where no constructor that the class declares is chosen.
 static int null_given_throws(Sema* s, QualType cls, const Expr* args, u32 count, bool braces, u32 depth) {
     bool nulls = false;
     for (u32 i = 0; i < count; ++i)
-        nulls = nulls || (args[i].is_null && args[i].type != 0 && canonical_type(s, args[i].type).kind == TypeKind::Builtin);
+        nulls = nulls || args[i].bit_width != 0 || (args[i].is_null && args[i].type != 0 && canonical_type(s, args[i].type).kind == TypeKind::Builtin);
     if (!nulls) return 2;
     const OverloadResult made = resolve_constructor(s, cls, args, count, false, braces);
     if (made.kind != Overload::Chosen || made.decl == 0 || made.implicit != 0) return 2;

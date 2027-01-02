@@ -3012,6 +3012,7 @@ Expr list_element(Sema* s, const Expr& list) {
     if (list.list_category != kPrvalue || canonical_type(s, list.type).kind == TypeKind::Record) element.type |= list.list_quals;
     element.is_null = list.list_zero;
     element.is_string = (list.list_strings & 1u) != 0;
+    element.bit_width = list.list_count == 1 ? list.list_bits : u8{0};
     return element;
 }
 
@@ -3415,7 +3416,8 @@ static bool list_not_constructed(Sema* s, const Expr& arg, QualType target, bool
     // (The zero of "{0}" may be a null pointer, which its type does not say.)
     bool none = !arg.list_zero && class_constructible_from(s, made_class, element) == 0;
     // (Of an object of another class: no explicit function converts it here, which beside another would be ambiguous.)
-    if (none && canonical_type(s, element.type).kind == TypeKind::Record)
+    // (Nor do constructors asked by the type alone tell what a bit-field converts to without loss.)
+    if (none && (element.bit_width != 0 || canonical_type(s, element.type).kind == TypeKind::Record))
         none = constructors_for(s, made_class, &element, 1, true, true, false).kind != Overload::Chosen;
     // (A constructor that takes the list itself, "X(std::initializer_list<T>)", makes it whatever the others do. An explicit one that is
     // chosen, [over.match.list], is ill-formed.)

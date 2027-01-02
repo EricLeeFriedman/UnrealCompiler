@@ -637,6 +637,8 @@ struct Parser {
     HashMap<u32, u32> requires_ends;     // the token after a requires-clause with a lambda in it to its "requires" token
     bool cxx_designator_chains;     // a C++ list has a chain of designators, ".a.b = 1", a range or several "[n] =" (clang extensions)
     HashMap<u32, u32> decltypes;    // a decl-specifier's "decltype" token to its operand's Node
+    u32 knr_untyped[16];            // names of such lists, in definitions, that no declaration gives a type
+    u32 knr_untyped_count;
     HashMap<u32, u32> knr_lists;    // in C, an identifier list's "(" to the function it declares,
                                     //   "f(a, b) int a; char* b; {...}": its parameters' types are theirs
     HashMap<u32, u32> noexcepts;    // a function declarator's "noexcept" token, where a condition

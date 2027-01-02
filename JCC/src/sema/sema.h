@@ -927,7 +927,7 @@ enum class DiagCode : u16 {
     MemberNamedAsItsClass,
     NamespaceAsValue,
     TypedefAsTag,
-    NoreturnNotFunction,
+    NoreturnNotFunction, StorageClassNotHere, ParameterNotDeclared,
     NoreturnNotFirst,
     FallthroughOutsideSwitch,
     FallthroughOnDeclaration,

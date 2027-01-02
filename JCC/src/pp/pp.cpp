@@ -849,6 +849,13 @@ void pragma_warnings(Pp* pp, const PpToken* tokens, u32 count, u32 loc_add) {
 // file). Returns kPragmaDone if it was, else how its tokens go to the output.
 int run_own_pragma(Pp* pp, const PpToken* tokens, u32 count, u32 tu_file, u32 loc_add) {
     if (count == 0 || tokens[0].kind != Tok::Identifier) return kPragmaPass;
+    // ("#pragma comment(libary, ...)": no kind of comment the linker knows.)
+    if (count >= 3 && tokens[1].kind == Tok::LParen && tokens[2].kind == Tok::Identifier && tokens[0].ident == strtab_intern(&pp->session->idents, str_lit("comment")).value) {
+        static const char* const kinds[] = {"compiler", "exestr", "lib", "linker", "user"};
+        bool known = false;
+        for (const char* kind : kinds) known = known || tokens[2].ident == strtab_intern(&pp->session->idents, str_from_cstr(kind)).value;
+        if (!known) pp_error(pp, tokens[2].loc + loc_add, "unknown kind of '#pragma comment'");
+    }
     switch (tokens[0].ident) {
         case kPpName_once:
             pp->tu_files.data[tu_file].once = 1;
@@ -1332,6 +1339,7 @@ int expand_feature_query(Pp* pp, const PpToken& name, u32 builtin, PpToken* out)
             if (length + t.length <= sizeof(text)) length += write_spelling(pp, t, text + length);
         }
         Str asked = {text, length};
+        if (builtin == kPpName_has_warning && (length == 0 || text[0] != '"')) pp_error(pp, name.loc, "'__has_warning' takes a string, \"-Wname\"");
         // (Exceptions and RTTI are as this compile has them, which its macros say: clang's answer to these two
         // is its flags'.)
         const bool of_flags = (builtin == kPpName_has_feature || builtin == kPpName_has_extension) &&

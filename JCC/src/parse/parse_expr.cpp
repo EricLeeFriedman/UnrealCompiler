@@ -87,6 +87,9 @@ bool parse_operator_id(Parser* p, NameInfo* out) {
             // operator"" _x, or operator""_x where the suffix is part of the string token.
             const Str written = pp_spelling(p->pp, &p->arena, cur(p));
             bool suffixed = written.len != 0 && written.data[written.len - 1] != '"';
+            if (written.len < 2 || written.data[0] != '"' || written.data[1] != '"') {
+                if (p->tentative == 0) fail(p, "the string of a literal operator is \"\"");  // (and read on)
+            }
             bump(p);
             // (More empty strings join it, CWG 1473: operator"" "" _x.)
             while (tk(p) == Tok::StringLiteral) {
@@ -1375,8 +1378,7 @@ static const char* literal_error(Str text, Tok kind, bool cpp, u32* odd) {
     if (wrong != nullptr || !character) return wrong;
     // (Four characters are a code such as 'RIFF', which clang warns of only when asked.)
     if (kind == Tok::CharConstant && units > 1 && units != 4) *odd |= kOddMultiCharacter;
-    // (C refuses u8'ab', u'ab' and U'ab' too; L'ab' it takes.)
-    if (units > 1 && (cpp ? kind != Tok::CharConstant : kind == Tok::Utf8CharConstant || kind == Tok::Utf16CharConstant || kind == Tok::Utf32CharConstant)) return "a character literal with a prefix holds one character";
+    if (units > 1 && kind != Tok::CharConstant) return "a character literal with a prefix holds one character";
     if (wide && units == 1 && bits == 8 && cpp) return "the character does not fit in a narrow character literal";
     if (astral && units == 1 && bits == 16 && cpp) return "the character takes two units and does not fit in one character literal";
     return nullptr;

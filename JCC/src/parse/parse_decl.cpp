@@ -4197,6 +4197,14 @@ static bool knr_declarations(Parser* p, u32 fn, u32 open) {
         }
         if (!expect(p, Tok::Semi, "expected ';' after a parameter's declaration")) return false;
     }
+    if (at(p, Tok::Semi) && p->tentative == 0 && p->pos > 0 && p->toks.data[p->pos - 1].kind == Tok::RParen) fail(p, "a list of names without types is for a function's definition");  // (and read on)
+    // ("int f(x) { ... }": a name of the list that no declaration gives a type, which C99 has no "int" for.)
+    for (u32 c = at(p, Tok::LBrace) && p->tentative == 0 ? p->decls.data[fn].first_child : 0; c != 0; c = p->decls.data[c].next) {
+        if (p->decls.data[c].kind == DeclKind::Param && p->decls.data[c].name != 0 && syntax_of(p, c)->spec_first <= p->decls.data[c].tok) {
+            if (p->knr_untyped_count < 16) p->knr_untyped[p->knr_untyped_count++] = p->decls.data[c].tok;
+            break;
+        }
+    }
     return true;
 }
 

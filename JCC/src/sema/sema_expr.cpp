@@ -44964,10 +44964,12 @@ static bool c_prototype(Typer* t, u32 callee, Type* function) {
     const Parser* p = s->p;
     u32 name = callee;
     while (name != 0 && p->nodes.data[name].kind == NodeKind::Paren) name = p->nodes.data[name].first;
-    // (A reserved name may be a builtin, which takes what it takes.)
+    // (A reserved name may be a builtin, which takes what it takes. One that starts "_x", an intrinsic such as "_mm_add_epi32" or
+    // "_byteswap_ulong", takes what its declaration says.)
     if (name != 0 && p->nodes.data[name].kind == NodeKind::Name && tok_at(s, p->nodes.data[name].tok).kind == Tok::Identifier) {
         const Str spelled = ident_text(s, tok_at(s, p->nodes.data[name].tok).ident);
-        if (spelled.len == 0 || spelled.data[0] == '_') return false;
+        if (spelled.len == 0 || (spelled.data[0] == '_' && (spelled.len < 2 || spelled.data[1] == '_' || (spelled.data[1] >= 'A' && spelled.data[1] <= 'Z'))))
+            return false;
     }
     const Expr e = type_expr(t, callee, 0);
     if (e.type == 0 || is_unresolved(s, e.type)) return false;
@@ -45601,7 +45603,7 @@ static void check_c_expression(Sema* s, Typer* t, u32 node, u32 depth) {
                     operand = part.first;
                 }
                 const Node& of = p->nodes.data[operand];
-                if (operand != 0 && of.kind == NodeKind::Name && of.ref != 0 && p->decls.data[of.ref].kind == DeclKind::Var && has_specifier(s, of.ref, Kw::register_)) {
+                if (operand != 0 && of.kind == NodeKind::Name && of.ref != 0 && (p->decls.data[of.ref].kind == DeclKind::Var || p->decls.data[of.ref].kind == DeclKind::Param) && has_specifier(s, of.ref, Kw::register_)) {
                     sema_report(s, n.tok, DiagSeverity::Error, DiagCode::InvalidOperands);
                 }
             }
@@ -50446,12 +50448,14 @@ static u32 c_reads_or_calls(Sema* s, u32 node, u32 depth) {
             return kind == TypeKind::Builtin || kind == TypeKind::Pointer || kind == TypeKind::Enum || kind == TypeKind::Record ? node : 0;
         }
         case NodeKind::Call: {
-            // (Not a builtin, which may be folded: a reserved name, or a library function a system header declares.)
+            // (Not a builtin, which may be folded: a reserved name, or a library function a system header declares. No builtin has a name
+            // that starts with a capital, "GetLastError".)
             const Node& callee = p->nodes.data[n.first];
             if (callee.kind != NodeKind::Name || callee.ref == 0 || p->decls.data[callee.ref].kind != DeclKind::Function) return 0;
             const Str name = ident_text(s, tok_at(s, callee.tok).ident);
             u32 near = 0;
-            return name.len != 0 && name.data[0] != '_' && !pp_in_system_header(p->pp, p->toks.data[p->decls.data[callee.ref].tok].loc, &near) ? node : 0;
+            if (name.len == 0 || name.data[0] == '_') return 0;
+            return (name.data[0] >= 'A' && name.data[0] <= 'Z') || !pp_in_system_header(p->pp, p->toks.data[p->decls.data[callee.ref].tok].loc, &near) ? node : 0;
         }
         case NodeKind::Unary: {
             if (static_cast<Tok>(n.op) != Tok::Amp) return c_reads_or_calls(s, n.first, depth + 1);
@@ -50643,6 +50647,10 @@ static void check_c_declaration(Sema* s, u32 decl) {
     const Decl& d = p->decls.data[decl];
     if (!p->lang_c || d.name == 0) return;
     const ScopeKind home = p->scopes.data[d.scope].kind;
+    // ("auto int x;" and "register int x;" are of a block. "auto x = 1;" is C23's inferred type.)
+    if (d.kind == DeclKind::Var && home == ScopeKind::Namespace && ((has_specifier(s, decl, Kw::auto_) && kw_at(s, d.tok - 1) != Kw::auto_) || (has_specifier(s, decl, Kw::register_) && !tok_is(s, d.tok + 1, Tok::LParen) && kw_at(s, d.tok + 1) != Kw::asm_)))
+        return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StorageClassNotHere);
+    if ((d.kind == DeclKind::Var || d.kind == DeclKind::Typedef) && has_specifier(s, decl, Kw::noreturn_)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoreturnNotFunction);
     if ((d.kind == DeclKind::Var || d.kind == DeclKind::Field || d.kind == DeclKind::Param) && d.tok != 0 && kw_at(s, d.tok - 1) == Kw::restrict_) {
         // ("int restrict x;", "void (*restrict f)(void);": only a pointer to an object.)
         const QualType type = decl_type(s, decl, 0);
@@ -53150,12 +53158,16 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     SourceFile in = {};
     for (const StaticAssertNote& note : p->static_asserts) {
         if (note.node < checks_begin_nodes(s)) continue;
+        // (In C the condition is a constant: no variable is read and no function called.)
+        if (const u32 found = p->lang_c ? c_reads_or_calls(s, note.node, 0) : 0) sema_report(s, p->nodes.data[found].tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
         check_static_assert(s, note, !s->options.source_files_only || in_source_file(s, first_token(p, note.node, 0), &in));
     }
     for (u32 decl : checked.decls) check_constant_operands(s, decl);
     for (u32 decl : checked.decls) check_consteval_initializer(s, decl);
     for (u32 decl : checked.decls) check_c_static_variable(s, decl);
     for (u32 decl : checked.decls) check_c_declaration(s, decl);
+    // ("int f(x) { ... }": C99 has no "int" for a parameter that nothing declares.)
+    for (u32 i = 0; i < p->knr_untyped_count && !(s->options.warnings.words[2] & kThirdImplicitIntOff); ++i) sema_report(s, p->knr_untyped[i], DiagSeverity::Error, DiagCode::ParameterNotDeclared);
     for (u32 decl : checked.decls) check_c_unnamed_members(s, decl);
     for (u32 decl : checked.decls) check_c_enum(s, decl);
     for (u32 decl : checked.decls) check_c_alignment_and_parameters(s, decl);

@@ -1758,6 +1758,8 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::ConstevalNotConstant: return "a call of a consteval function is given what is no constant";
         case DiagCode::DeclspecStorage: return "this __declspec cannot be given to a declaration of this kind";
         case DiagCode::NoreturnNotFunction: return "'noreturn' can only be written on a function";
+        case DiagCode::ParameterNotDeclared: return "the parameter is not declared";
+        case DiagCode::StorageClassNotHere: return "'auto' and 'register' are for a variable of a block";
         case DiagCode::NoreturnNotFirst: return "a function declared 'noreturn' must say so on its first declaration";
         case DiagCode::FallthroughOutsideSwitch: return "'fallthrough' is only allowed inside a switch";
         case DiagCode::AttributeNotOfDeclaration: return "this attribute cannot be applied where it is written";

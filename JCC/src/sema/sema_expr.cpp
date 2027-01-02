@@ -47132,7 +47132,19 @@ static void check_inherited_from(Sema* s, u32 decl) {
     const Entity base = {tag_key(s, named), 0};
     bool is_base = false;
     Why why = Why::None;
-    if (is_base_of(s, base, derived, &is_base, &why, 0) && (is_base ? !is_direct_base(s, derived, base) : named != owner)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InheritFromIndirectBase);
+    if (!is_base_of(s, base, derived, &is_base, &why, 0)) return;
+    if (!is_base) {
+        // (Of a class that is no base at all, only where every base is a plain class: a template's is not looked into.)
+        const BaseSpec* bases = nullptr;
+        u32 count = 0;
+        if (named == owner || !class_bases(s, owner, 0, &bases, &count, &why)) return;
+        for (u32 i = 0; i < count; ++i) {
+            if (bases[i].inst != 0 || (p->decls.data[bases[i].decl].flags & (kDeclTemplated | kDeclSpecialization))) return;
+        }
+    } else if (is_direct_base(s, derived, base)) {
+        return;
+    }
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InheritFromIndirectBase);
 }
 
 // "B::B();" and "x = B::B(1);": in an expression "B::B" names the constructor, which cannot be called. (Only where what is around it

@@ -49158,7 +49158,7 @@ static void check_names_declared(Sema* s) {
         }
         // (A name some other scope declares, written after "::" of one that does not have it.)
         if (t >= 3 && tok.ident < idents && declared[tok.ident] && !p->lang_c && p->tok_ref.data[t] == 0 && tok_is(s, t - 1, Tok::ColonColon) && ident_text(s, tok.ident).data[0] != '_' &&
-            !name_place(s, t).templated && qualified_name_missing(s, t)) {
+            qualified_name_missing(s, t) && !name_place(s, t).templated) {  // (name_place last: it goes through every declaration)
             if (!error_reported_at(s, t)) sema_report(s, t, DiagSeverity::Error, DiagCode::NoMember);
             continue;
         }

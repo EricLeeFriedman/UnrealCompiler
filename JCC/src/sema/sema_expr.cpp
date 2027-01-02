@@ -17578,6 +17578,11 @@ static void report_scalar_operands(Typer* t, Tok op, const Expr* operands, u32 c
     for (u32 i = 0; i < 2 && s->p->lang_c && (op == Tok::Less || op == Tok::Greater || op == Tok::LessEqual || op == Tok::GreaterEqual); ++i) {
         if (operands[i].type != 0 && !is_unresolved(s, operands[i].type) && canonical_type(s, operands[i].type).kind == TypeKind::Complex) return sema_report_types(s, t->op_tok, DiagCode::InvalidOperands, operands[0].type, operands[1].type);
     }
+    // ("n += pop();" of a function that returns nothing.)
+    for (u32 i = 0; i < 2 && !s->p->lang_c && compound_operator(op) != Tok::Eof; ++i) {
+        const Type given = operands[i].type != 0 && !is_unresolved(s, operands[i].type) ? canonical_type(s, operands[i].type) : Type{};
+        if (given.kind == TypeKind::Builtin && given.builtin == Builtin::Void) return sema_report_types(s, t->op_tok, DiagCode::InvalidOperands, operands[0].type, operands[1].type);
+    }
     const Scalar a = scalar_kind(t, operands[0]);
     const Scalar b = scalar_kind(t, operands[1]);
     if (a == Scalar::None || b == Scalar::None) return;

@@ -794,6 +794,10 @@ Str parse_token_use_file(const Parser* p, u32 tok, u32* near) { return tok < p->
 bool fail(Parser* p, const char* message) {
     if (p->tentative != 0) return false;
     ++p->error_count;
+    // (At the end of the file one '}' is said to be missing, not one for each block that is open there.)
+    if (p->diags.count != 0 && p->toks.data[p->pos].kind == Tok::Eof && p->diags.data[p->diags.count - 1].tok == p->pos && strncmp(message, "expected '}'", 12) == 0 &&
+        strncmp(p->diags.data[p->diags.count - 1].message, "expected '}'", 12) == 0)
+        return false;
     if (p->diags.count < 32) {
         ParseDiag diag = {p->pos, message};
         p->diags.push(diag);

@@ -404,7 +404,7 @@ void paste_pass(Pp* pp, u32 mark, const PpToken& name) {
                 // makes a comment.)
                 const PpToken& left = tokens[w - 1];
                 if (left.kind != Tok::Comma && !(left.kind == Tok::Slash && (tokens[r].kind == Tok::Slash || tokens[r].kind == Tok::Star)) && !((pp->options.warnings | pp->warnings_off) & kPpNoPasteError) && !pp_in_system_header(pp, left.loc))
-                    pp_error(pp, written_near(name, left.loc), "pasting these two tokens does not make a token");
+                    pp_error(pp, pp->call_loc != 0 ? pp->call_loc : written_near(name, left.loc), "pasting these two tokens does not make a token");
                 tokens[w++] = tokens[r];
             }
             continue;
@@ -1916,6 +1916,11 @@ bool run_directive(Pp* pp, PpContext* c, PpToken* out) {
         case Dir::Include:
         case Dir::IncludeNext:
         case Dir::Import:
+            // (As clang does: the line is an error and nothing is read for it. A ')' left out would else take the files read after it for arguments.)
+            if (pp->collecting_args != 0) {
+                pp_error(pp, loc, "an \"#include\" may not stand among a macro's arguments");
+                return false;
+            }
             do_include(pp, c, d);
             return false;
         case Dir::Embed:

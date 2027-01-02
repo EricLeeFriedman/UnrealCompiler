@@ -762,6 +762,7 @@ enum class DiagCode : u16 {
     UninitializedLocal,
     UnusedLambdaCapture,
     IgnoredQualifiers,
+    TypeStorageIgnored, VirtualTwice, SwitchNoMatch, MutableReference,
     UnusedLocalTypedef,
     UnusedPrivateField,
     UnusedConstVariable,

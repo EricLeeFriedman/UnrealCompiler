@@ -1,0 +1,37 @@
+// noexcept and requires of calls and casts given the name of several member functions.
+struct Mem { int v; int o(int x) ; int o(double) const ; template <class T> T t(T x) ; static int s(int x) ; static int s(double) ; static int ev(int, ...); static int ev(double); };
+struct K { K(int (Mem::*q)(int)) noexcept; }; struct L { L(int (*q)(int)) noexcept;  }; struct E { E(int (Mem::*q)(int)) noexcept; E(...) noexcept; };
+template <class T> void take(T) noexcept; template <class T> void ref(const T&) noexcept;  void tk(K) noexcept; void tl(L) noexcept; void fk(int (Mem::*)(int)) noexcept; void fl(int (*)(int)) noexcept;
+int c_1() { return noexcept(tk(&Mem::o)); } int c_2() { return noexcept(take<K>(&Mem::o)); } int c_3() { return noexcept(ref<K>(&Mem::o)); } int c_4() { return noexcept(static_cast<K>(&Mem::o)); } int c_5() { return noexcept(static_cast<const K&>(&Mem::o)); }
+int c_6() { return noexcept(tl(&Mem::s)); } int c_7() { return noexcept(take<L>(&Mem::s)); } int c_8() { return noexcept(static_cast<L>(&Mem::s)); } int c_9() { return noexcept(tl(Mem::s)); } int c_10() { return noexcept(fk(&Mem::o)); } int c_11() { return noexcept(fl(&Mem::s)); } int c_12() { return noexcept(K(&Mem::o)); }
+int c_13() { return noexcept(tk(&Mem::t)); } int c_14() { return noexcept(static_cast<K>(&Mem::t)); } int c_15() { return noexcept(fk(&Mem::t)); } int c_16() { return noexcept(take<K>({&Mem::o})); } int c_18() { return noexcept(take<E>(&Mem::t)); } int c_19() { return noexcept(static_cast<L>(Mem::s)); }
+template <class T> int g() { if constexpr (requires { static_cast<const T&>(&Mem::o); }) return 1; return 0; } int c_20() { return g<K>(); } template <class T> int g2() { if constexpr (requires { static_cast<T>(&Mem::s); }) return 1; return 0; } int c_21() { return g2<L>(); } 
+template <class T> int g3() { if constexpr (requires { take<T>(&Mem::s); }) return 1; return 0; } int c_22() { return g3<E>(); } int c_23() { return g3<L>(); } template <class T> int g4() { if constexpr (requires { take<T>(&Mem::o); }) return 1; return 0; } int c_24() { return g4<K>(); } int c_25() { return g4<E>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_24());
+    h = h * 31 + static_cast<unsigned>(c_25());
+    return static_cast<int>(h & 0x7fffffff);
+}

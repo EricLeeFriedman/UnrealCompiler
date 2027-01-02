@@ -378,6 +378,22 @@ void check_switch_values(StatementWalk* w, const Node& n, u32 condition, const S
     if (!missing && !open && labels->has_default && (s->options.warnings.words[2] & kThirdCoveredSwitchDefault)) sema_report(s, labels->default_tok, DiagSeverity::Warning, DiagCode::CoveredSwitchDefault);
 }
 
+// "switch (1) { case 2: }": no case is reached, whatever the program does.
+static void check_constant_switch(StatementWalk* w, const Node& n, u32 condition, const SwitchLabels* labels) {
+    Sema* s = w->s;
+    if (labels->unknown || labels->has_default || labels->count == 0 || cases_written(s, n.tok) != labels->cases || labels->count != labels->cases) return;
+    const Expr value = body_expr(w->t, condition);
+    if (value.type == 0 || is_unresolved(s, value.type) || canonical_type(s, value.type).kind != TypeKind::Builtin) return;
+    Value known = {};
+    Why why = Why::None;
+    if (!eval_number_node(s, condition, w->t->env, &known, &why)) return;
+    // (The low half only: a label is converted to the condition's type.)
+    for (u32 i = 0; i < labels->count; ++i) {
+        if (static_cast<u32>(labels->values[i]) == static_cast<u32>(widened(known))) return;
+    }
+    sema_report(s, s->p->nodes.data[condition].tok, DiagSeverity::Warning, DiagCode::SwitchNoMatch);
+}
+
 void switch_statement(StatementWalk* w, const Node& n, u32 depth) {
     Sema* s = w->s;
     const Parser* p = s->p;
@@ -414,6 +430,7 @@ void switch_statement(StatementWalk* w, const Node& n, u32 depth) {
         }
     }
     statements(w, n.last, own, false, depth + 1);
+    if (condition != 0 && (s->options.warnings.words[1] & kMoreSwitch) && !w->t->in_template && p->nodes.data[condition].kind != NodeKind::DeclStmt) check_constant_switch(w, n, condition, own);
     if (condition != 0 && ((s->options.warnings.words[1] & kMoreSwitch) || (s->options.warnings.words[2] & (kThirdSwitchEnum | kThirdCoveredSwitchDefault))) && !w->t->in_template && !p->lang_c) check_switch_values(w, n, condition, own);
     if (condition != 0 && (s->options.warnings.words[2] & kThirdSwitchDefault) && !own->has_default && !w->t->in_template) sema_report(s, p->nodes.data[condition].tok, DiagSeverity::Warning, DiagCode::SwitchDefault);
 }
@@ -608,16 +625,37 @@ static bool holds_default(const Parser* p, u32 node, u32 depth) {
 }
 
 // Whether making or ending an object of `type` may be a call that does not return, "[[noreturn]] ~Fatal()".
-static bool lives_noreturn(Sema* s, QualType type) {
+static bool class_ends_noreturn(Sema* s, u32 def, u32 inst, u32 depth) {
     const Parser* p = s->p;
-    if (type == 0 || is_unresolved(s, type)) return false;
-    const Type c = canonical_type(s, type);
-    if (c.kind != TypeKind::Record || c.a == 0 || c.a >= p->decls.count) return false;
-    for (u32 member = p->decls.data[c.a].first_child; member != 0; member = p->decls.data[member].next) {
+    if (def == 0 || def >= p->decls.count || depth > 8) return false;
+    for (u32 member = p->decls.data[def].first_child; member != 0; member = p->decls.data[member].next) {
         const Decl& m = p->decls.data[member];
         if (m.kind == DeclKind::Function && (m.name == kNameDestructor || m.name == kNameConstructor) && expr_says_noreturn(s, member)) return true;
+        // (And a member's of a class type.)
+        if (m.kind == DeclKind::Field) {
+            const QualType held = decl_type(s, member, inst);
+            Type h = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
+            while (h.kind == TypeKind::Array) h = canonical_type(s, h.a);
+            if (h.kind == TypeKind::Record && class_ends_noreturn(s, h.a, h.d, depth + 1)) return true;
+        }
+    }
+    // (A base's is called by the class's own, written or not.)
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    Why why = Why::None;
+    if (!class_bases(s, def, inst, &bases, &count, &why)) return false;
+    for (u32 b = 0; b < count; ++b) {
+        if (class_ends_noreturn(s, bases[b].decl, bases[b].inst, depth + 1)) return true;
     }
     return false;
+}
+
+static bool lives_noreturn(Sema* s, QualType type) {
+    if (type == 0 || is_unresolved(s, type)) return false;
+    Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) c = canonical_type(s, c.a);  // (a temporary bound to it ends here)
+    while (c.kind == TypeKind::Array) c = canonical_type(s, c.a);
+    return c.kind == TypeKind::Record && class_ends_noreturn(s, c.a, c.d, 0);
 }
 
 // Whether the expression `node` surely goes on after it: each function it calls is known, and none is one that does not return.

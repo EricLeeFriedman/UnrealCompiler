@@ -1,0 +1,15 @@
+// "T({}, f)" of several functions f: no template deduces a parameter from f, whichever of them is picked for another constructor.
+int fo(int) { return 0; } int fo(double) { return 0; } template <class T> T ft(T t) { return t; } struct E { int a, b; };
+struct A { int k; template <class P> A(int, const P&) : k(1) {} A(const E&, int (*)(int)) : k(2) {} }; struct B { int k; template <class... P> B(int, P...) : k(1) {} B(const E&, int (*)(int)) : k(2) {} };
+int c_1() { return A({}, fo).k; } int c_2() { A a({}, fo); return a.k; } int c_3() { return B({}, fo).k; } int c_4() { return A{{}, fo}.k; } int c_5() { return A({}, ft).k; } int c_6() { return B({}, &ft).k; } int c_7() { return A({}, 1).k; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    return static_cast<int>(h & 0x7fffffff);
+}

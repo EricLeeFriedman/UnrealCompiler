@@ -1,0 +1,17 @@
+// Two member templates of a class template, one for an array and one for a pointer, take an array equally well, static ones and "operator new" too.
+typedef decltype(sizeof 0) Sz; template <class T> T& ref() noexcept;
+template <int> struct A { int k; template <class T, int N> static void* operator new(Sz, T (&)[N]); template <class U, class... P> static void* operator new(Sz, U*, P*...); template <class T, int N> static void* g(T (&)[N]); template <class U> static void* g(U*); template <class T, int N> void* h(T (&)[N]); template <class U> void* h(U*); template <class T, int N> static int i(T (&)[N]); template <class U> static long long i(U&); };
+#define N(n, ...) template <class K> constexpr int x##n() { if constexpr (requires { __VA_ARGS__; }) return 1; return 0; } int c_##n() { return x##n<A<1>>(); }
+N(1, new ("abc") K) N(2, new (ref<int*>()) K) N(3, K::g("abc")) N(4, K::g(ref<int*>())) N(5, ref<K>().h("abc")) N(6, ref<K>().g(ref<int[2]>())) N(7, K::operator new(1, "abc")) int c_8() { return sizeof(A<1>::i("abc")); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    return static_cast<int>(h & 0x7fffffff);
+}

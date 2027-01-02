@@ -1574,6 +1574,9 @@ static bool conversions_with_templates(Sema* s, const Type& from, QualType wante
     for (u32 i = 0; i < all && told; ++i) {
         const ConversionChoice& f = list[i];
         const TypeKind gives = canonical_type(s, f.gives).kind;
+        const TypeKind object =
+            gives == TypeKind::LValueRef || gives == TypeKind::RValueRef ? canonical_type(s, canonical_type(s, f.gives).a).kind : gives;
+        if (f.deleted && object != TypeKind::Record) continue;  // (one that makes no class: "operator bool() = delete")
         bool hidden = false;
         for (u32 k = 0; k < i && !f.is_template; ++k) hidden = hidden || (!list[k].is_template && canonical(s, list[k].gives) == canonical(s, f.gives) && (list[k].cls.decl != f.cls.decl || list[k].cls.inst != f.cls.inst));
         told = !f.deleted && !hidden &&
@@ -5572,6 +5575,16 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
         bool declared_before = d.tok < set->until || (is_friend && set->before != 0 && friend_class_encloses(s, x, set->before));
         if (set->phase == 1 && !declared_before) continue;
         if (set->phase == 2 && declared_before) continue;
+        // A function declared only as a friend is found through its class alone: by argument-dependent lookup, if the class is one of the
+        // arguments' classes. (Asked before what follows, which reads tokens: an engine file has thousands of operators that are friends.)
+        u32 cls = 0;
+        if (is_friend && !friends_too) {
+            bool through_class = false;
+            cls = d.parent;
+            while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].parent;
+            for (u32 i = 0; i < friend_def_count && !through_class && cls != 0; ++i) through_class = friend_defs[i] == cls;
+            if (!through_class) continue;
+        }
         // (Nor, there, is one declared further down: the class is not complete in a declarator.)
         bool too_soon = is_friend && set->before != 0 && in_own_declarator(s, x, set->before);
         for (u32 earlier = is_friend && d.tok > set->before ? d.prev_named : 0, hops = 0; earlier != 0 && !too_soon && hops < 64; earlier = p->decls.data[earlier].prev_named, ++hops) {
@@ -5579,13 +5592,6 @@ void add_scope_candidates(Set* set, u32 first, u32 inst, const Expr* object, con
         }
         if (too_soon) continue;
         if (is_friend && !friends_too) {
-            // A function declared only as a friend is found through its class alone: by
-            // argument-dependent lookup, if the class is one of the arguments' classes.
-            bool through_class = false;
-            u32 cls = d.parent;
-            while (cls != 0 && p->decls.data[cls].kind != DeclKind::Class) cls = p->decls.data[cls].parent;
-            for (u32 i = 0; i < friend_def_count && !through_class && cls != 0; ++i) through_class = friend_defs[i] == cls;
-            if (!through_class) continue;
             // (A class written inside a class template too: it is one of each instance's.)
             if (inst == 0 && set->friend_classes != nullptr && ((p->decls.data[cls].flags & (kDeclTemplated | kDeclSpecialization)) || decl_is_dependent(s, cls))) {
                 // A friend written in a class template is a function of each instance of
@@ -7083,10 +7089,16 @@ static bool templates_tied(Sema* s, const Candidate& a, const Candidate& b) {
     const u32 given = a.tmpl != 0 && b.tmpl != 0 ? compared_parameters(s, a, b, compared) : compared;
     // (Members of a class template's instance: of the one class, and with nothing of the class's own parameters in theirs.)
     const bool own_alone = a.has_object == b.has_object && (!a.tmpl_of_instance && !b.tmpl_of_instance);
-    const bool of_instance = !own_alone && a.has_object && b.has_object && a.tmpl != 0 && b.tmpl != 0 && a.tmpl_owner == b.tmpl_owner &&
-                             s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope;
+    // (Static ones named with no object too, as a class's "operator new" is.)
+    const auto of_class = [&](const Candidate& c) {
+        const Decl& d = s->p->decls.data[c.tmpl];
+        return c.has_object || (s->p->scopes.data[d.scope].kind == ScopeKind::Class && (d.flags & kDeclFriend) == 0 && c.decl != 0 &&
+                                (s->p->decls.data[c.decl].flags & kDeclFriend) == 0);
+    };
+    const bool of_instance = !own_alone && a.has_object == b.has_object && a.tmpl != 0 && b.tmpl != 0 && a.tmpl_owner == b.tmpl_owner &&
+                             s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope && of_class(a) && of_class(b);
     // (Friends defined in a class template, of its instance: the same of their parameters.)
-    const bool of_friend = !own_alone && !a.has_object && !b.has_object && a.tmpl != 0 && b.tmpl != 0;
+    const bool of_friend = !own_alone && !of_instance && !a.has_object && !b.has_object && a.tmpl != 0 && b.tmpl != 0;
     // (Members that using-declarations bring from two classes, or one of them.)
     const bool of_bases = !own_alone && !of_instance && a.has_object && b.has_object && (a.inherited || b.inherited);
     bool tied = a.is_template && b.is_template && a.tmpl != 0 && b.tmpl != 0 && a.reversed == b.reversed &&
@@ -9689,6 +9701,27 @@ static bool takes_the_class(Sema* s, const Candidate& cand, QualType self) {
     return (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) && (canonical(s, first.a) & ~kQualMask) == self;
 }
 
+// How the conversion functions of an object's class are weighed against the constructors of the class it is made into.
+enum class Weighed : u8 {
+    Value,         // an object is made
+    Not,           // they are not candidates
+    LRefOnly,      // an lvalue reference is bound, [over.match.ref]: those that return an lvalue reference, and no constructor
+    LRef,          // a const lvalue reference that none of those binds: any function, or a constructor of a temporary
+    RRef,          // an rvalue reference: the same, but no function that returns an lvalue reference
+    RRefExplicit,  // ... with "explicit" functions too, "static_cast<T&&>(x)"; and so the next
+    LRefExplicit,
+    LRefOnlyExplicit,
+    RRefToConstExplicit,
+    RRefToConst,  // a "const T&&", which a "const T" that is returned is bound to as well
+};
+static bool binds_rvalue(Weighed w) {
+    return w == Weighed::RRef || w == Weighed::RRefExplicit || w == Weighed::RRefToConst || w == Weighed::RRefToConstExplicit;
+}
+static Weighed weighed_for_rvalue(QualType referred, bool explicit_too) {
+    if (qt_quals(referred) & kQualConst) return explicit_too ? Weighed::RRefToConstExplicit : Weighed::RRefToConst;
+    return explicit_too ? Weighed::RRefExplicit : Weighed::RRef;
+}
+
 // Whether "T({x})" is made two ways: a copy constructor and a move constructor both take the object that the list makes, and where that object is
 // made by the constructors of T alone, "const T&" and "T&&" each take x by a function of its class of their own, or two are as good for one of them.
 // `out` is the one of the two that was chosen.
@@ -9713,6 +9746,9 @@ static bool copied_list_made_two_ways(Sema* s, const Array<Candidate>& list, con
     if (!chosen || copies != 1 || moves != 1) return false;
     Expr x = expr_of_declared(s, given.type | given.list_quals, false);
     x.category = given.list_category;
+    // (One that takes x itself, "template <class U> T(U&&)", makes the object, whichever functions the class of x has.)
+    const OverloadResult taken = constructors_in(s, self, &x, 1, true, false, false, true, Weighed::Not);
+    if (taken.kind == Overload::Chosen && taken.implicit == kImplicitNone && taken.worst < 3) return false;
     ConversionFound copied_by = {};
     ConversionFound moved_by = {};
     Conv after = {};
@@ -9721,27 +9757,6 @@ static bool copied_list_made_two_ways(Sema* s, const Array<Candidate>& list, con
     const Giver moved = class_giver(s, x, type_reference(s, self, true), false, false, 0, &moved_by, &after);
     if (copied == Giver::Several || moved == Giver::Several) return moved != Giver::Untold;
     return moved == Giver::One && (copied_by.decl != moved_by.decl || copied_by.inst != moved_by.inst);
-}
-
-// How the conversion functions of an object's class are weighed against the constructors of the class it is made into.
-enum class Weighed : u8 {
-    Value,         // an object is made
-    Not,           // they are not candidates
-    LRefOnly,      // an lvalue reference is bound, [over.match.ref]: those that return an lvalue reference, and no constructor
-    LRef,          // a const lvalue reference that none of those binds: any function, or a constructor of a temporary
-    RRef,          // an rvalue reference: the same, but no function that returns an lvalue reference
-    RRefExplicit,  // ... with "explicit" functions too, "static_cast<T&&>(x)"; and so the next
-    LRefExplicit,
-    LRefOnlyExplicit,
-    RRefToConstExplicit,
-    RRefToConst,  // a "const T&&", which a "const T" that is returned is bound to as well
-};
-static bool binds_rvalue(Weighed w) {
-    return w == Weighed::RRef || w == Weighed::RRefExplicit || w == Weighed::RRefToConst || w == Weighed::RRefToConstExplicit;
-}
-static Weighed weighed_for_rvalue(QualType referred, bool explicit_too) {
-    if (qt_quals(referred) & kQualConst) return explicit_too ? Weighed::RRefToConstExplicit : Weighed::RRefToConst;
-    return explicit_too ? Weighed::RRefExplicit : Weighed::RRef;
 }
 
 // Adds the conversion functions of `arg`'s class that make a `self` to the candidates, in the place of the copy and the move constructor,

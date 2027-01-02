@@ -1,8 +1,10 @@
 // The messages of a compile that clang-cl did after our frontend found an error in it: the ones both have, in our words.
 //
-// clang-cl decides what is told. Where it gives an error or warning at a line where our frontend has one of the same kind,
-// ours takes its place; what only clang-cl has stays as it wrote it, and what only we have is not told, as we may be wrong.
-// An error of ours keeps clang-cl's notes (the functions that do not fit a call, say) if it has none of its own.
+// clang-cl decides what is told. Where it gives an error or warning at a line where our frontend has one of the same kind
+// about the same thing (the same column, or what one marks is within or beside what the other marks), ours takes its place;
+// where ours says something else of that line, both are told. What only clang-cl has stays as it wrote it (but for a few
+// errors put in our words), once where it repeats itself, and what only we have of other lines is not told, as we may be wrong. Files are named as clang-cl names
+// them. An error of ours keeps clang-cl's notes (the functions that do not fit a call, say) if it has none of its own.
 #pragma once
 
 #include "base/arena.h"

@@ -98,7 +98,11 @@ class P:
                 say(f'{t}({c}, {s.ty()})'); say(f'{t}({c}, {s.ty()}, {s.ty()})')
             for t in TWO[:3]:
                 for q in r.sample(['C','C&','const C&'],2): say(f'{t}({c}&, {q.replace("C",c)})')
-        for _ in range(60): say(f'{r.choice(TWO+TWO[:6])}({s.ty()}, {s.ty()})')
+        for _ in range(60):
+            t, to, given = r.choice(TWO+TWO[:6]), s.ty(), s.ty()
+            # (clang keeps the const of a number given by value, "int&&" from a "const int", which Microsoft's tests of its library say has none.)
+            if t.startswith('__reference_') and '&' not in given: given = given.replace('const ', '').replace('volatile ', '')
+            say(f'{t}({to}, {given})')
         for _ in range(12): say(f'{r.choice(MADE)}({s.ty()}, {s.ty()})')
         return o+'int run() {\n'+'\n'.join(dict.fromkeys(uses))+'\nreturn 0; }\n'
 for i in range(n):

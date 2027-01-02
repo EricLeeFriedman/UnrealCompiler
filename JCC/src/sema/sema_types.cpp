@@ -1754,6 +1754,7 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::MemberIsType: return "a member that is a type cannot be named after '.' or '->'";
         case DiagCode::CatchRValueReference: return "an exception cannot be caught by rvalue reference";
         case DiagCode::NoexceptMissing: return "this function is declared again without the \"noexcept\" it was declared with";
+        case DiagCode::ConstexprForm: return "a function cannot be constexpr as it is written";
         case DiagCode::ConstexprNoLiteral: return "a constexpr variable or function uses a class that no constant expression can make";
         case DiagCode::ConstexprMismatch: return "one declaration of the function says \"constexpr\" and another does not";
         case DiagCode::ConstinitNotConstant: return "a constinit variable is not given a constant value";

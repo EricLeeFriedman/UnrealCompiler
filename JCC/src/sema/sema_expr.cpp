@@ -21516,7 +21516,27 @@ static void check_constexpr_signature(Sema* s, u32 decl) {
         const u32 owner = p->scopes.data[d.scope].owner;
         Why why = Why::None;
         const RecordLayout* layout = owner != 0 && !(p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization)) ? sema_type_layout(s, type_record(s, tag_key(s, owner), 0), &why) : nullptr;
-        if (layout != nullptr && layout->vbase_count != 0) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNoLiteral);
+        if (layout != nullptr && layout->vbase_count != 0) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprForm);
+    }
+    // ("constexpr int f() {}" has no "return" at all; "constexpr virtual int f()" needs C++20. Neither is a template's.)
+    if (d.kind == DeclKind::Function && !p->lang_c && !p->cxx23 && (d.flags & kDeclDefinition) && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclLambda | kDeclHidden)) &&
+        !(p->scopes.data[d.scope].flags & kScopeTemplated) && d.name < kNameSpecial && d.init != 0 && p->nodes.data[d.init].kind == NodeKind::Body && has_specifier(s, decl, Kw::constexpr_)) {
+        if (p->before_cxx20 && p->scopes.data[d.scope].kind == ScopeKind::Class && has_specifier(s, decl, Kw::virtual_)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprForm);
+        const u32 open = p->nodes.data[d.init].tok;
+        const QualType type = decl_type(s, decl, 0);
+        if (tok_is(s, open, Tok::LBrace) && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Function) {
+            const QualType result = canonical_type(s, type).a;
+            const Type r = result != 0 && !is_unresolved(s, result) ? canonical_type(s, result) : Type{};
+            if (result != 0 && !is_unresolved(s, result) && !(r.kind == TypeKind::Builtin && r.builtin == Builtin::Void)) {
+                const u32 end = skip_group(s, open, p->toks.count);
+                bool returns = false;
+                for (u32 tok = open + 1; !returns && tok < end; ++tok) {
+                    const Kw word = kw_at(s, tok);
+                    returns = word == Kw::return_ || word == Kw::co_return_ || word == Kw::throw_ || word == Kw::asm_;
+                }
+                if (!returns) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprForm);
+            }
+        }
     }
     if (d.kind != DeclKind::Function || p->lang_c || p->cxx23 || !(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclLambda | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated) ||
         d.name >= kNameSpecial || !has_specifier(s, decl, Kw::constexpr_) || decl_is_dependent(s, decl)) return;

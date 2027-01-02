@@ -887,6 +887,7 @@ enum class DiagCode : u16 {
     RequiresClauseVirtual,
     RequiresClauseNotTemplated,
     StaticInAnonymousUnion, UnavailableUse, MemberOfDeclaredClass,
+    ConstexprForm,          // "constexpr int f() {}", "constexpr virtual int f()" before C++20, a virtual base
     UsingNotAType,
     FieldOfFunctionType,
     MemberTypeNotFormed,

@@ -8922,8 +8922,8 @@ static bool arrow_refused(Sema* s, const Expr& object) {
 // The operator-> a class object is given, from its declarations from `found`: as
 // pick_function picks it, or the only one, a template whose arguments are all defaults
 // ("template <class T2 = T, enable_if_t<...> = 0> T2* operator->() const", std::shared_ptr's).
-// *inst becomes the template's instance.
-static u32 pick_arrow(Sema* s, u32 found, u32* inst, u32 quals, u8 category, bool* certain) {
+// *inst becomes the template's instance. `cls`: the object's class.
+static u32 pick_arrow(Sema* s, u32 found, u32* inst, QualType cls, u32 quals, u8 category, bool* certain) {
     // (Of several with ref-qualifiers, the one for an object that is an rvalue or not.)
     u32 fn = pick_function(s, found, *inst, 0, quals, category, certain);
     if (fn != 0 && *certain) return fn;
@@ -8934,6 +8934,19 @@ static u32 pick_arrow(Sema* s, u32 found, u32* inst, u32 quals, u8 category, boo
     if (fn != 0) return fn;
     const Parser* p = s->p;
     const Decl& d = p->decls.data[found];
+    // (One of its own beside a base's that a using-declaration names, "using Base::operator->;":
+    // chosen among them all, as "x.operator->()" is.)
+    for (u32 x = found; x != 0; x = p->decls.data[x].prev_named) {
+        if (p->decls.data[x].scope != d.scope || p->decls.data[x].kind != DeclKind::UsingDecl) continue;
+        Expr object = {};
+        object.type = cls | quals;
+        object.category = category;
+        const OverloadResult r = resolve_call(s, 0, found, kNameOperatorTok + static_cast<u32>(Tok::Arrow), *inst, &object, nullptr, 0, false, nullptr, 0);
+        if (r.kind != Overload::Chosen || r.decl == 0) return 0;
+        *inst = r.inst;
+        *certain = true;
+        return r.decl;
+    }
     for (u32 x = d.prev_named; x != 0; x = p->decls.data[x].prev_named) {
         if (p->decls.data[x].scope == d.scope) return pick_arrow_template(s, found, inst, quals, certain);  // (more than one)
     }
@@ -8961,7 +8974,7 @@ Expr member_operator(Sema* s, Entity cls, u32 quals, u8 category, u32 name, u32 
     if (lookup_in_class(s, cls.decl, cls.inst, name, &found, &inst, &why, 0) != Found::Yes) return unknown();
     base_members_of_using(s, &found, &inst);
     bool certain = false;
-    u32 fn = argc == 0 && name == kNameOperatorTok + static_cast<u32>(Tok::Arrow) ? pick_arrow(s, found, &inst, quals, category, &certain) : pick_function(s, found, inst, argc, quals, category, &certain);
+    u32 fn = argc == 0 && name == kNameOperatorTok + static_cast<u32>(Tok::Arrow) ? pick_arrow(s, found, &inst, type_record(s, cls.decl, cls.inst), quals, category, &certain) : pick_function(s, found, inst, argc, quals, category, &certain);
     if (fn == 0) return unknown();
     if (call != 0 && certain) note_callee(s, call, fn, inst);
     if (call == 0 && certain) want_body(s, fn, inst);
@@ -40852,7 +40865,7 @@ u32 body_arrow_function(Sema* s, QualType object, u32* inst) {
     if (lookup_in_class(s, c.a, c.d, kNameOperatorTok + static_cast<u32>(Tok::Arrow), &found, inst, &why, 0) != Found::Yes) return 0;
     base_members_of_using(s, &found, inst);
     bool certain = false;
-    u32 fn = pick_arrow(s, found, inst, qt_quals(canonical(s, cls)), whole.kind == TypeKind::RValueRef ? kXvalue : kLvalue, &certain);
+    u32 fn = pick_arrow(s, found, inst, canonical(s, cls) & ~kQualMask, qt_quals(canonical(s, cls)), whole.kind == TypeKind::RValueRef ? kXvalue : kLvalue, &certain);
     if (fn == 0 || !certain) return 0;
     want_body(s, fn, *inst);
     return fn;

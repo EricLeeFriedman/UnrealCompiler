@@ -403,6 +403,7 @@ static bool report_function_access(Typer* t, u32 tok, u32 fn, QualType object, u
 static bool qualified_member_class(Typer* t, const Node& n, u32 after, Entity* cls, u32* quals, u8* category, u32 depth);
 static bool report_base_access(Typer* t, u32 tok, Entity derived, Entity base);
 static bool as_written(const Typer* t);
+static bool access_asked(const Typer* t);
 static bool report_ambiguous_base(Typer* t, u32 tok, const Expr& value, QualType to, bool cast, bool dynamic, bool any_access = false);
 static bool report_given_base(Typer* t, u32 tok, const Expr& value, QualType to, bool direct);
 static void report_deleted_callee(Typer* t, u32 tok, u32 fn, u32 inst);
@@ -9696,7 +9697,7 @@ static void report_member_access(Typer* t, const Node& n, u32 member, u32 depth,
     const bool judged = t->judging && !t->in_template && !p->lang_c;
     // (In "sizeof", a template argument and the like a member is named by the same rules.)
     const bool unevaluated = s->unevaluated != 0 && !t->in_template && !t->judging && t->body_inst == 0 && !p->lang_c;
-    if (member == 0 || (!judged && !unevaluated && !typed_for_code(t)) || (n.kind != NodeKind::Member && n.kind != NodeKind::Name)) return;
+    if (member == 0 || (!judged && !unevaluated && !access_asked(t)) || (n.kind != NodeKind::Member && n.kind != NodeKind::Name)) return;
     const Decl* m = &p->decls.data[member];
     if (m->kind == DeclKind::Enumerator) {
         // (Named as a member of the class its enumeration is one of.)
@@ -9835,6 +9836,14 @@ static void report_repeated_object(Typer* t, const Node& n, u32 fn, u32 inst, u3
 // Whether `t` types C++ as it is written: no template, no instance of one, nothing that is only judged or not evaluated.
 static bool as_written(const Typer* t) { return typed_for_code(t); }
 
+// Whether who may name what is to be said here: of code as it is written, and of a template's body as it is read, whose
+// expressions that depend on no parameter have their types. (clang reads those bodies from C++20; before it, MSVC's way,
+// only their instances.)
+static bool access_asked(const Typer* t) {
+    if (typed_for_code(t)) return true;
+    return t->in_template && t->body_inst == 0 && t->env.inst == 0 && !t->judging && t->s->unevaluated == 0 && !t->s->p->lang_c && !t->s->p->before_cxx20;
+}
+
 // Whether what is typed is code to be generated: written outside templates, or in an instance whose arguments are all told; not only judged.
 static bool typed_for_code(const Typer* t) {
     if (t->s->p->lang_c || t->in_template || t->judging || t->s->unevaluated != 0) return false;
@@ -9898,7 +9907,7 @@ static bool constructor_hidden(Typer* t, u32 fn) {
 // the class `object`: an error at `tok` where it is private or protected and the code has no access to it.
 static bool report_function_access(Typer* t, u32 tok, u32 fn, QualType object, u32 inst) {
     Sema* s = t->s;
-    if (!as_written(t) || fn == 0 || fn >= s->p->decls.count || object == 0 || is_unresolved(s, object)) return false;
+    if (!access_asked(t) || fn == 0 || fn >= s->p->decls.count || object == 0 || is_unresolved(s, object)) return false;
     const Type c = canonical_type(s, object);
     const Decl& d = s->p->decls.data[fn];
     if (c.kind != TypeKind::Record || d.kind != DeclKind::Function || d.scope == 0 || s->p->scopes.data[d.scope].kind != ScopeKind::Class) return false;

@@ -1,0 +1,17 @@
+// "&f<int>" of a template is no void*: noexcept of an object made from it asks the constructor that is run.
+template <class T> T ft(T) { return T(); } int f1(int) { return 0; }
+struct H { int k; H(void*) noexcept : k(1) {} H(...) noexcept(false) : k(2) {} }; H* made();
+int c_1() { return noexcept(H(&ft<int>)) * 10 + H(&ft<int>).k; } int c_2() { return noexcept(H{ft<int>}) * 10 + H{ft<int>}.k; } int c_3() { return noexcept(static_cast<H>(&ft<int>)) * 10 + static_cast<H>(&ft<int>).k; }
+int c_4() { return noexcept(H((&ft<int>))); } int c_5() { return noexcept((H)&ft<int>); } int c_6() { return noexcept(H(&f1)) * 10 + H(&f1).k; } template <class T, class K> int y() { return noexcept(K(&ft<T>)) * 10 + K(&ft<T>).k; } int c_7() { return y<int, H>(); } int c_8() { return noexcept(static_cast<const H&>(&ft<int>)); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    return static_cast<int>(h & 0x7fffffff);
+}

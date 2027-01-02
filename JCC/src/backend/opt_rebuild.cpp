@@ -392,12 +392,11 @@ void escape(Rebuild* r, u32 i, u32 place, Operand o) {
     if (!is_value(o) || !r->root[op_payload(o) - 1]) return;
     Slot* s = &r->slots.data[r->root[op_payload(o) - 1] - 1];
     if (!s->escaped) s->escape_place = s->leave_place = OPT_NONE;
-    if (r->leaves[place] && s->leave_place == OPT_NONE) {
-        s->leave_place = place;
-        s->leave_inst = i;
-    } else if (!r->leaves[place] && s->escape_place == OPT_NONE) {
-        s->escape_place = place;
-        s->escape_inst = i;
+    u32* first = r->leaves[place] ? &s->leave_place : &s->escape_place;
+    u32* inst = r->leaves[place] ? &s->leave_inst : &s->escape_inst;
+    if (place < *first || (place == *first && i < *inst)) {
+        *first = place;
+        *inst = i;
     }
     s->escaped = 1;
     s->split = 0;
@@ -516,6 +515,15 @@ void find_uses(Rebuild* r) {
                     each_operand(v.extra, &inst, [&](Operand* slot) { escape(r, i, b, *slot); });
                     break;
             }
+        }
+    }
+    // What a phi is given by an edge that closes a loop is made further down: only now is it known to be an address in a slot.
+    for (u32 b = 0; b < r->g.n; b++) {
+        bool loops = false;
+        for (u32 k = r->g.first_pred[b]; k < r->g.first_pred[b + 1]; k++) loops |= r->g.preds[k] >= b;
+        const Block& block = v.blocks[r->g.order.data[b]];
+        for (u32 i = block.first_inst; loops && i < block.first_inst + block.inst_count && v.insts[i].op == OP_PHI; i++) {
+            each_operand(v.extra, &v.insts[i], [&](Operand* slot) { escape(r, i, b, *slot); });
         }
     }
 }

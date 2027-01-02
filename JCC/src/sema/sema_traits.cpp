@@ -6823,10 +6823,16 @@ int making_throws(Sema* s, const Expr& from, QualType to) {
     if (from.type == 0 || is_unresolved(s, from.type) || is_unresolved(s, to) || from.is_list) return -1;
     const QualType types[2] = {to, type_reference(s, canonical(s, from.type), from.category != kLvalue)};
     // (This is copy-initialization: no explicit constructor is among them, though is_constructible's "T t(a)" may find one the better match.)
-    const Type made = canonical_type(s, to);
+    // (A reference to a class binds a temporary made the same way, where the value is not of the class or of one derived from it.)
+    Type made = canonical_type(s, to);
+    QualType target = to;
+    if (made.kind == TypeKind::LValueRef || made.kind == TypeKind::RValueRef) made = canonical_type(s, target = made.a);
     const Type source = canonical_type(s, from.type);
-    if (made.kind == TypeKind::Record && !(source.kind == TypeKind::Record && source.a == made.a && source.d == made.d)) {
-        const OverloadResult r = resolve_constructor(s, canonical(s, to) & ~kQualMask, &from, 1, true, false);
+    bool base = false;
+    Why derived_why = Why::None;
+    if (made.kind == TypeKind::Record && !(source.kind == TypeKind::Record &&
+                                          ((source.a == made.a && source.d == made.d) || (is_base_of(s, Entity{made.a, made.d}, Entity{source.a, source.d}, &base, &derived_why, 0) && base)))) {
+        const OverloadResult r = resolve_constructor(s, canonical(s, target) & ~kQualMask, &from, 1, true, false);
         if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.converter == 0 && r.decl != 0 && constructor_is_explicit(s, r.decl, r.inst) == 0) {
             const int throws = function_throws(s, r.decl, r.inst, 0);
             if (throws >= 0) return throws == 1 || defaults_throw(s, types, 2) ? 1 : 0;

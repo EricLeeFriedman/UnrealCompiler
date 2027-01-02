@@ -1711,6 +1711,16 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::AnonymousBitFieldInit: return "an unnamed bit-field cannot have a default member initializer";
         case DiagCode::TypedefRedefined: return "a typedef is declared twice in one class";
         case DiagCode::EnumeratorRedefined: return "an enumerator is declared twice in one scope";
+        case DiagCode::EnumDeclaredOfOtherType:
+            return "this enumeration was declared with another underlying type, or with none";
+        case DiagCode::ConditionNotBool:
+            return "the condition of 'noexcept' and 'explicit' has to be a bool, or the constant 0 or 1";
+        case DiagCode::ConstraintNotBool:
+            return "a constraint has to be of type bool";
+        case DiagCode::ExpansionWithoutPack:
+            return "nothing that this \"...\" expands names a parameter pack";
+        case DiagCode::FoldOfTwoPacks:
+            return "a fold expression has a parameter pack in both its operands";
         case DiagCode::VariableConflicting: return "a variable is declared again with a different type";
         case DiagCode::LocalRedefined: return "a variable is declared twice in one block";
         case DiagCode::DefinesNoMember: return "this defines a member that its class or namespace does not declare";

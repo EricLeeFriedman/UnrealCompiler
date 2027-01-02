@@ -451,6 +451,7 @@ bool parse_function_body(Parser* p) {
     if (is_try && made != 0) p->nodes.data[made].op = 1;
     if (eat(p, Tok::Colon)) {
         for (;;) {
+            const u32 first_tok = p->pos;
             u32 init = node_new(p, NodeKind::MemInit, p->pos);
             NameInfo n = {};
             if (at_kw(p, Kw::decltype_)) {
@@ -485,7 +486,7 @@ bool parse_function_body(Parser* p) {
             }
             node_add(p, init, p->node);
             node_add(p, made, init);
-            eat(p, Tok::Ellipsis);
+            if (eat(p, Tok::Ellipsis)) note_expansion(p, first_tok, p->pos - 1, p->pos - 1, false);
             if (!eat(p, Tok::Comma)) break;
         }
     }

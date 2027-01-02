@@ -334,7 +334,7 @@ bool parse_template_args(Parser* p) {
                 u32* slot = p->targ_nodes.find_or_add(arg_first, 0);
                 if (p->node != 0) *slot = p->node;
             }
-            eat(p, Tok::Ellipsis);
+            if (eat(p, Tok::Ellipsis)) note_expansion(p, arg_first, p->pos - 1, p->pos - 1, false);
             if (!eat(p, Tok::Comma)) break;
         }
     }
@@ -1518,6 +1518,7 @@ bool parse_primary(Parser* p) {
         }
         case Tok::LParen: {
             u32 open = p->pos;
+            u32 dots = 0;  // a fold's "..."
             const u32 first_node = p->nodes.count;
             bump(p);
             u32 saved = nest_begin(p);
@@ -1531,6 +1532,7 @@ bool parse_primary(Parser* p) {
             } else if (at(p, Tok::Ellipsis)) {
                 // ( ... op e )
                 made = node_new(p, NodeKind::Fold, open);
+                dots = p->pos;
                 bump(p);
                 if (!is_fold_operator(tk(p))) {
                     ok = fail(p, "expected an operator in a fold expression");
@@ -1558,6 +1560,7 @@ bool parse_primary(Parser* p) {
                     if (made != 0) p->nodes.data[made].op = static_cast<u16>(folded);
                     if (inner != 0 && p->tentative == 0 && operator_unparenthesized(p, inner)) ok = fail(p, "an operand of a fold expression must be in parentheses");
                     bump(p);
+                    dots = p->pos;
                     bump(p);
                     if (ok && !at(p, Tok::RParen)) {
                         if (!is_fold_operator(tk(p))) {
@@ -1576,6 +1579,7 @@ bool parse_primary(Parser* p) {
                 }
             }
             if (made != 0 && p->nodes.data[made].kind == NodeKind::Fold) mark_pattern_lambdas(p, first_node);
+            if (ok && dots != 0) note_expansion(p, open, p->pos, dots, true);
             nest_end(p, saved);
             p->node = made;
             return ok && expect(p, Tok::RParen, "expected ')'");
@@ -2434,7 +2438,7 @@ bool parse_lambda(Parser* p) {
             u32 name = cur(p).ident;
             u32 name_tok = p->pos;
             bump(p);
-            eat(p, Tok::Ellipsis);
+            if (eat(p, Tok::Ellipsis)) note_expansion(p, name_tok, name_tok + 1, name_tok + 1, false);
             // (A variable captured by name: what lookup finds, for its place in the closure.)
             if (!at(p, Tok::Equal) && !at(p, Tok::LBrace) && !at(p, Tok::LParen)) {
                 const u32 found = lookup_unqualified(p, name);
@@ -2585,7 +2589,10 @@ bool parse_lambda(Parser* p) {
                 u32 saved_scope = p->scope;
                 if (d.proto_scope != 0) p->scope = d.proto_scope;
                 ok = parse_constant_expression(p);
-                if (ok && p->tentative == 0 && p->node != 0) p->noexcepts.put(noexcept_tok, p->node);
+                if (ok && p->tentative == 0 && p->node != 0) {
+                    p->noexcepts.put(noexcept_tok, p->node);
+                    note_condition(p, noexcept_tok, p->node);
+                }
                 p->scope = saved_scope;
                 nest_end(p, saved);
                 ok = ok && expect(p, Tok::RParen, "expected ')' after noexcept's condition");
@@ -2754,8 +2761,10 @@ bool parse_requires_expression(Parser* p) {
             }
         } else if (at_kw(p, Kw::requires_)) {
             form = 3;
+            const u32 requires_tok = p->pos;
             bump(p);
             ok = parse_binary(p, 4);
+            if (ok) note_condition(p, requires_tok, p->node);
             node_add(p, requirement, p->node);
         } else {
             ok = parse_expression(p);
@@ -2846,6 +2855,7 @@ bool parse_requires_clause(Parser* p) {
         }
         if (p->tentative == 0 && any != 0) {
             p->requires_clauses.put(requires_tok, any);
+            note_condition(p, requires_tok, any);
             bool has_lambda = false;
             for (u32 n = first_node; n < p->nodes.count && !has_lambda; ++n) has_lambda = p->nodes.data[n].kind == NodeKind::Lambda;
             if (has_lambda) p->requires_ends.put(p->pos, requires_tok);
@@ -3065,6 +3075,7 @@ bool parse_braced_init_list(Parser* p) {
             }
         }
         const u32 first_node = p->nodes.count;
+        const u32 first_tok = p->pos;
         ok = parse_initializer_clause(p);
         u32 element = p->node;
         if (designator != 0) {
@@ -3072,6 +3083,7 @@ bool parse_braced_init_list(Parser* p) {
             element = designator;
         }
         if (at(p, Tok::Ellipsis)) {
+            note_expansion(p, first_tok, p->pos, p->pos, false);
             mark_pattern_lambdas(p, first_node);
             element = node_wrap(p, NodeKind::Pack, p->pos, element);
             bump(p);
@@ -3091,10 +3103,12 @@ bool parse_expression_list(Parser* p, Tok closer) {
     u32 last = 0;
     for (;;) {
         const u32 first_node = p->nodes.count;
+        const u32 first_tok = p->pos;
         if (closer == Tok::RParen) no_braces_in_c(p);
         if (!parse_initializer_clause(p)) return false;
         u32 element = p->node;
         if (at(p, Tok::Ellipsis)) {
+            note_expansion(p, first_tok, p->pos, p->pos, false);
             mark_pattern_lambdas(p, first_node);
             element = node_wrap(p, NodeKind::Pack, p->pos, element);
             bump(p);

@@ -1081,7 +1081,7 @@ bool parse_base_clause(Parser* p, u32 class_scope) {
             p->scopes.data[class_scope].reserved |= kScopeUnseenBase;
             if (!tokens_depend(p, base_first, p->pos)) p->scopes.data[class_scope].reserved |= kScopeUnseenMember;
         }
-        eat(p, Tok::Ellipsis);
+        if (eat(p, Tok::Ellipsis)) note_expansion(p, base_first, p->pos - 1, p->pos - 1, false);
         if (!eat(p, Tok::Comma)) break;
     }
     for (u32 i = 0; i < linked_count; ++i) scope_link(p, class_scope, linked[i].scope, linked[i].dependent, linked[i].is_virtual);
@@ -2231,7 +2231,10 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                         u32 saved_scope = p->scope;
                         p->scope = proto;
                         bool ok = parse_constant_expression(p);
-                        if (ok && p->tentative == 0 && p->node != 0) p->noexcepts.put(noexcept_tok, p->node);
+                        if (ok && p->tentative == 0 && p->node != 0) {
+                            p->noexcepts.put(noexcept_tok, p->node);
+                            note_condition(p, noexcept_tok, p->node);
+                        }
                         p->scope = saved_scope;
                         nest_end(p, saved);
                         if (!ok || !expect(p, Tok::RParen, "expected ')' after noexcept's condition")) return false;
@@ -3225,6 +3228,7 @@ bool parse_template_declaration(Parser* p, DeclCtx ctx) {
                 break;
             }
             if (ok && concept_decl != 0) p->decls.data[concept_decl].init = p->node;
+            if (ok && concept_decl != 0) note_condition(p, name_tok - 1, p->node);
             ok = ok && expect(p, Tok::Semi, "expected ';' after the concept");
             parent_end(p, saved);
         }
@@ -3591,7 +3595,10 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
                         u32 saved = nest_begin(p);
                         ok = parse_constant_expression(p);
                         nest_end(p, saved);
-                        if (ok && p->tentative == 0 && p->node != 0) p->requires_clauses.put(explicit_tok, p->node);
+                        if (ok && p->tentative == 0 && p->node != 0) {
+                            p->requires_clauses.put(explicit_tok, p->node);
+                            note_condition(p, explicit_tok, p->node);
+                        }
                         ok = ok && expect(p, Tok::RParen, "expected ')'");
                     }
                     if (!ok) break;
@@ -4270,7 +4277,10 @@ bool run_deferred(Parser* p, u32 from) {
         if (later.kind == kDeferredNoexcept) {
             // (Its "(" is the token before; its "noexcept" the one before that.)
             ok = parse_constant_expression(p) && at(p, Tok::RParen);
-            if (ok && p->node != 0) p->noexcepts.put(later.tok - 2, p->node);
+            if (ok && p->node != 0) {
+                p->noexcepts.put(later.tok - 2, p->node);
+                note_condition(p, later.tok - 2, p->node);
+            }
             continue;
         }
         if (later.kind == kDeferredInit) {

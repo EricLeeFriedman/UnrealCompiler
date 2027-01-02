@@ -340,6 +340,17 @@ u32 node_new(Parser* p, NodeKind kind, u32 tok);
 void node_add(Parser* p, u32 parent, u32 child);
 // A new node with one child.
 u32 node_wrap(Parser* p, NodeKind kind, u32 tok, u32 child);
+
+// The "..." at `at` expands what is written from `first` to `end` (Parser::expansions).
+inline void note_expansion(Parser* p, u32 first, u32 end, u32 at, bool fold) {
+    if (p->tentative == 0 && !p->lang_c) p->expansions.push(PackNote{first, end, at, fold});
+}
+// See Parser::conditions.
+inline void note_condition(Parser* p, u32 tok, u32 node) {
+    const NodeKind kind = node != 0 ? p->nodes.data[node].kind : NodeKind::Bool;
+    if (kind != NodeKind::Bool && kind != NodeKind::Noexcept && kind != NodeKind::Requires && p->tentative == 0)
+        p->conditions.push(ConditionNote{tok, node});
+}
 // A Type node for the tokens [first, p->pos).
 inline u32 node_type(Parser* p, u32 first) {
     u32 id = node_new(p, NodeKind::Type, first);

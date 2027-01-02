@@ -23604,6 +23604,116 @@ static bool noted_before(const Parser* p, u32 i) {
     return earlier != i;
 }
 
+// Whether the tokens [first, end) surely name no parameter pack: each name in them is known, and is none.
+static bool surely_without_pack(Sema* s, u32 first, u32 end) {
+    const Parser* p = s->p;
+    for (u32 t = first; t < end; ++t) {
+        if (tok_at(s, t).kind != Tok::Identifier || kw_at(s, t) != Kw::none) continue;
+        const u32 ref = p->tok_ref.data[t];
+        if (ref != 0 && (p->decls.data[ref].flags & kDeclPack)) return false;
+        const Tok before = t > first ? tok_at(s, t - 1).kind : Tok::None;
+        if (ref == 0 && before != Tok::Period && before != Tok::Arrow && before != Tok::ColonColon) return false;
+    }
+    return true;
+}
+
+// "(1 + ...)", "struct A : T... {}" of one type T, "(t + ... + t)".
+static void check_expansions(Sema* s, u32 begin, u32 end) {
+    const Parser* p = s->p;
+    for (const PackNote& note : p->expansions) {
+        if (note.first < begin || note.end > end || pp_in_system_header(p->pp, p->toks.data[note.at].loc)) continue;
+        const bool none_before = surely_without_pack(s, note.first, note.at);
+        const bool none_after = surely_without_pack(s, note.at, note.end);
+        if (none_before && none_after) {
+            sema_report(s, note.at, DiagSeverity::Error, DiagCode::ExpansionWithoutPack);
+        } else if (note.fold && !none_before && !none_after) {
+            const auto named = [&](u32 first, u32 last) {
+                u32 depth = 0;
+                bool found = false;
+                for (u32 t = first; t < last; ++t) {
+                    // (One that is expanded in there is no longer one.)
+                    if (tok_is(s, t, Tok::Ellipsis)) return false;
+                    if (tok_is(s, t, Tok::LBrace) && ++depth > 0) return false;
+                    const u32 ref = p->tok_ref.data[t];
+                    if (ref != 0 && (p->decls.data[ref].flags & kDeclPack)) found = true;
+                }
+                return found;
+            };
+            if (named(note.first, note.at) && named(note.at + 1, note.end)) sema_report(s, note.at, DiagSeverity::Error, DiagCode::FoldOfTwoPacks);
+        }
+    }
+}
+
+// Whether the constraint `node` is of a type that is surely not bool, in each of what "&&" and "||" join: that one's node, or 0.
+static u32 constraint_not_bool(Typer* t, u32 node, u32 depth) {
+    Sema* s = t->s;
+    const Node& n = s->p->nodes.data[node];
+    if (depth > 64) return 0;
+    if (n.kind == NodeKind::Paren && n.first != 0) return constraint_not_bool(t, n.first, depth + 1);
+    if (n.kind == NodeKind::Binary && n.first != 0 && (static_cast<Tok>(n.op) == Tok::AmpAmp || static_cast<Tok>(n.op) == Tok::PipePipe)) {
+        const u32 left = constraint_not_bool(t, n.first, depth + 1);
+        return left != 0 ? left : constraint_not_bool(t, s->p->nodes.data[n.first].next, depth + 1);
+    }
+    if (n.kind == NodeKind::Bool || n.kind == NodeKind::Requires || n.kind == NodeKind::Noexcept) return 0;
+    const Expr value = type_expr(t, node, 0);
+    if (value.type == 0 || is_unresolved(s, value.type)) return 0;
+    const Type c = canonical_type(s, value.type);
+    if (c.kind == TypeKind::Record || c.kind == TypeKind::Enum || c.kind == TypeKind::Pointer) return node;
+    return c.kind == TypeKind::Builtin && c.builtin != Builtin::Bool && c.builtin != Builtin::Void ? node : 0;
+}
+
+// Whether the condition `node` of a "noexcept" or an "explicit" is surely no bool: [except.spec]/2, a converted constant expression.
+static bool condition_not_bool(Typer* t, u32 node) {
+    Sema* s = t->s;
+    const Expr value = type_expr(t, node, 0);
+    if (value.type == 0 || is_unresolved(s, value.type) || value.is_list) return false;
+    const QualType to = type_builtin(s, Builtin::Bool);
+    const Type from = canonical_type(s, value.type);
+    switch (from.kind) {
+        case TypeKind::Pointer:
+        case TypeKind::MemberPointer:
+        case TypeKind::Array:
+            return true;
+        case TypeKind::Record: {
+            bool deleted = false;
+            bool ambiguous = false;
+            return conversion_maker(s, value, to, true, &deleted, &ambiguous) == 0 && !deleted && !ambiguous && expr_converts(s, value, to) == 0;
+        }
+        case TypeKind::Enum:
+            if (is_scoped_enum(s, from)) return true;
+            break;
+        case TypeKind::Builtin:
+            if (from.builtin == Builtin::NullPtr || from.builtin == Builtin::Float || from.builtin == Builtin::Double ||
+                from.builtin == Builtin::LongDouble)
+                return true;
+            if (!builtin_is_integer(from.builtin) || from.builtin == Builtin::Bool) return false;
+            break;
+        default:
+            return false;
+    }
+    if (s->options.warnings.words[0] & kWarnNarrowingOff) return false;
+    Value v = {};
+    Why why = Why::None;
+    return eval_number_node(s, node, t->env, &v, &why) && constant_fits(v, canonical_type(s, to)) == 0;
+}
+
+static void check_noted_conditions(Sema* s, u32 begin, u32 end) {
+    const Parser* p = s->p;
+    for (const ConditionNote& note : p->conditions) {
+        if (note.tok < begin || note.tok >= end || pp_in_system_header(p->pp, p->toks.data[note.tok].loc)) continue;
+        const Kw kw = kw_at(s, note.tok);
+        Typer t = {};
+        typer_begin(s, &t, p->global_decl);
+        t.judging = true;
+        if (kw == Kw::requires_ || kw == Kw::concept_) {
+            const u32 atom = constraint_not_bool(&t, note.node, 0);
+            if (atom != 0) sema_report(s, first_token(p, atom, 0), DiagSeverity::Error, DiagCode::ConstraintNotBool);
+        } else if (condition_not_bool(&t, note.node)) {
+            sema_report(s, first_token(p, note.node, 0), DiagSeverity::Error, DiagCode::ConditionNotBool);
+        }
+    }
+}
+
 static void check_written_forms(Sema* s) {
     const Parser* p = s->p;
     u32 end = p->toks.count;
@@ -23611,6 +23721,10 @@ static void check_written_forms(Sema* s) {
     u32 near = 0;
     // Only where the parser saw what may be one of these: it can have read a place more than once.
     const u32 begin = checks_begin_tokens(s);
+    if (!p->lang_c) {
+        check_expansions(s, begin, end);
+        check_noted_conditions(s, begin, end);
+    }
     for (u32 i = 0; i < p->odd_forms.count; ++i) {
         const u32 t = p->odd_forms.data[i];
         if (t < begin || t + 1 >= end) continue;
@@ -39144,6 +39258,38 @@ static void report_no_value_in_instance(Sema* s, u32 decl, QualType type) {
 static bool check_instance_local(Sema* s, u32 decl, u32 inst);
 static bool never_a_constant(Sema* s, u32 node, Env env);
 
+// What "auto" stands for in the declarator of the variable `decl`, "auto p", "auto *p" or "auto &p" by `op`, without the qualifiers
+// written beside it; 0 if that is not known.
+static QualType auto_of_declarator(Typer* t, u32 decl, Tok op) {
+    Sema* s = t->s;
+    QualType type = decl_expr(t, decl, t->body_inst != 0 ? t->env.inst : 0, 0).type;
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) type = c.a;
+    if (op == Tok::Star) {
+        if (c.kind != TypeKind::Pointer) return 0;
+        type = c.a;
+    }
+    if (op == Tok::None) type &= ~kQualMask;
+    if (type == 0 || is_unresolved(s, type)) return 0;
+    type = canonical(s, type);
+    if (op == Tok::None) type &= ~kQualMask;
+    if (has_specifier(s, decl, Kw::const_)) type &= ~kQualConst;
+    if (has_specifier(s, decl, Kw::volatile_)) type &= ~kQualVolatile;
+    return type;
+}
+
+// Whether "auto" is surely deduced as two types for the variables `other` and `decl` of one declaration, "auto p = 1, *q = &d;".
+static bool auto_differs(Typer* t, u32 other, u32 decl) {
+    Sema* s = t->s;
+    Tok ops[2] = {Tok::None, Tok::None};
+    if (!simple_declarator(s, other, &ops[0]) || !simple_declarator(s, decl, &ops[1]) || ops[0] == Tok::AmpAmp || ops[1] == Tok::AmpAmp) return false;
+    if (has_specifier(s, decl, Kw::decltype_)) return false;
+    const QualType first = auto_of_declarator(t, other, ops[0]);
+    const QualType second = first != 0 ? auto_of_declarator(t, decl, ops[1]) : 0;
+    return second != 0 && first != second;
+}
+
 // What sema_print_expression_types writes after "DeclStmt": "@" and, for each variable the
 // statement declares, "|" between them: the parameter types of the constructor that initializes
 // it, "(const~T~&)"; "-" if none does (not a class, a reference, an aggregate's braces, a value
@@ -39154,6 +39300,7 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
     u64 start = scratch->pos;
     put_text(scratch, str_lit("@"));
     bool first = true;
+    u32 auto_before = 0;  // the variable of "auto" before this one
     for (u32 decl = n.ref; decl < n.extra; ++decl) {
         const Decl d = p->decls.data[decl];
         if (d.kind == DeclKind::Decomposition && d.parent == n.last && d.init != 0) {
@@ -39189,6 +39336,10 @@ static Str annotate_declarations(Sema* s, Typer* t, u32 node, bool quiet, Arena*
         if (is_auto) {
             Tok op = Tok::None;
             report_auto_not_deduced(t, decl);
+            if (auto_before != 0 && d.init != 0 && (t->body_inst != 0 || t->lambda_count != 0) && !t->judging && auto_differs(t, auto_before, decl)) {
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoDeducedDiffers);
+            }
+            if (d.init != 0) auto_before = decl;
             // "auto& x" and "auto&& x" are references, "auto* x" a pointer: no constructor.
             if (simple_declarator(s, decl, &op) && op != Tok::None) {
                 if (d.init != 0) report_auto_reference(t, decl);
@@ -53668,8 +53819,48 @@ static void check_constant_operands(Sema* s, u32 decl) {
     }
 }
 
+// "template <class T> void f(T... t);": a parameter pack whose type names no pack.
+static void check_pack_parameter(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (d.kind != DeclKind::Param || !(d.flags & kDeclPack) || d.tok == 0 || sx == nullptr || sx->spec_first == 0) return;
+    for (u32 t = sx->spec_first; t < sx->decl_end; ++t) {
+        if (kw_at(s, t) == Kw::auto_) return;
+    }
+    if (surely_without_pack(s, sx->spec_first, sx->spec_end) && surely_without_pack(s, sx->decl_first, d.tok) &&
+        surely_without_pack(s, d.tok + 1, sx->decl_end))
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ExpansionWithoutPack);
+}
+
+// "enum E : int; enum E : short;", "enum E { a }; enum E : int;": an enumeration declared again has the type it had, and one where it had one.
+static void check_enum_declared_again(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Enum || d.name == 0 || (d.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization)) ||
+        decl_is_dependent(s, decl))
+        return;
+    const u32 key = tag_key(s, decl);
+    for (u32 x = d.prev_named, steps = 0; key != decl && x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (o.kind != DeclKind::Enum || (o.flags & kDeclHidden) || o.scope != d.scope || tag_key(s, x) != key) continue;
+        // (Only one of the two scoped: told elsewhere.)
+        if ((o.flags ^ d.flags) & kDeclScoped) return;
+        const bool fixed = enum_type_written(s, decl);
+        bool differs = fixed != enum_type_written(s, x);
+        if (!differs && fixed) {
+            const QualType mine = decl_type(s, decl, 0);
+            const QualType before = decl_type(s, x, 0);
+            if (mine == 0 || before == 0 || is_unresolved(s, mine) || is_unresolved(s, before)) return;
+            differs = (canonical(s, mine) & ~kQualMask) != (canonical(s, before) & ~kQualMask);
+        }
+        if (differs) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::EnumDeclaredOfOtherType);
+        return;
+    }
+}
+
 // "auto a = 1, b = 2.0;": "auto" stands for one type in all the declarators of a declaration.
-// *before is the variable of "auto" seen last. Only declarators of one shape are compared.
+// *before is the variable of "auto" seen last.
 static void check_auto_declarators(Sema* s, u32 decl, u32* before) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -53682,10 +53873,15 @@ static void check_auto_declarators(Sema* s, u32 decl, u32* before) {
     if (mine == nullptr || first == nullptr || mine->spec_first != first->spec_first || p->decls.data[other].parent != d.parent) return;
     Tok op = Tok::None;
     Tok other_op = Tok::None;
-    if (!simple_declarator(s, decl, &op) || !simple_declarator(s, other, &other_op) || op != other_op || decl_is_dependent(s, decl) || decl_is_dependent(s, other)) return;
+    if (!simple_declarator(s, decl, &op) || !simple_declarator(s, other, &other_op) || decl_is_dependent(s, decl) || decl_is_dependent(s, other))
+        return;
     Typer t = {};
     typer_begin(s, &t, decl);
     if (t.in_template) return;
+    if (op != other_op) {
+        if (auto_differs(&t, other, decl)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoDeducedDiffers);
+        return;
+    }
     QualType types[2] = {};
     const u32 pair[2] = {other, decl};
     for (u32 i = 0; i < 2; ++i) {
@@ -56098,6 +56294,8 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     if (s->options.warnings.words[1] & kMoreUnusedFunction) check_unused_functions(s, checked.decls);
     if (s->options.warnings.words[2] & (kThirdUnusedPrivateField | kThirdUnusedConstVariable)) check_unused_members(s);
     for (u32 decl : checked.decls) check_ignored_attributes(s, decl);
+    for (u32 decl : checked.decls) check_enum_declared_again(s, decl);
+    for (u32 decl : checked.decls) check_pack_parameter(s, decl);
     for (u32 decl : checked.decls) check_using_declaration(s, decl);
     for (u32 decl : checked.decls) check_using_conflict(s, decl);
     for (u32 decl : checked.decls) check_using_of_private(s, decl);

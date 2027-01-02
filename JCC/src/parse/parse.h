@@ -571,6 +571,22 @@ struct LambdaSpan {
 };
 UC_ASSERT_PLAIN_DATA(LambdaSpan);
 
+// What a "..." expands: the tokens from `first` to `end`, the "..." itself being `at`. (`fold`: "( p op ... op q )", all of it.)
+struct PackNote {
+    u32 first;
+    u32 end;
+    u32 at;
+    bool fold;
+};
+UC_ASSERT_PLAIN_DATA(PackNote);
+
+// The condition `node` after the "noexcept", "explicit", "requires" or "concept C" at `tok`.
+struct ConditionNote {
+    u32 tok;
+    u32 node;
+};
+UC_ASSERT_PLAIN_DATA(ConditionNote);
+
 struct Parser {
     Pp* pp;
     const KeywordTable* keywords;
@@ -606,6 +622,8 @@ struct Parser {
     Array<u32> extra_semis;
     Array<u32> odd_literals;        // literals clang warns of: an escape that is none, more than one character (token * 4 + kOddEscape | kOddMultiCharacter)
     u32 else_of_if;                 // while "else if" is parsed: the "else", which the indentation of the "if" is judged by
+    Array<PackNote> expansions;     // the patterns written before a "...", and the folds
+    Array<ConditionNote> conditions;  // those that are not plainly a bool as written; one may be noted twice
     Array<u32> odd_forms;           // the first tokens of what may be written wrongly (check_written_forms); one may be noted twice
     Array<u32> trait_nodes;         // the TypeTrait nodes read to their ")"; `op` is how many operands each has, 0xFFFF with a "..."
     Array<u32> virtual_names;       // the names of functions written "virtual", each as often as it is

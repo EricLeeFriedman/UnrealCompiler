@@ -1319,6 +1319,12 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
                                                                                     : n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Enum)) {
             fail(p, "this name was declared as another kind of tag");  // (and read on)
         }
+        // ("typedef struct { int a; } B; struct B;": a typedef's name is no tag's, [dcl.typedef]/3.)
+        if (!p->lang_c && p->tentative == 0 && !has_args && !qualified && p->head_count == 0 && !ds->is_friend && at(p, Tok::Semi) && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef &&
+            p->decls.data[n.decl].scope == p->scope && p->scopes.data[p->scope].kind == ScopeKind::Namespace) {
+            const u32 aliased = p->decls.data[n.decl].target;
+            if (aliased == 0 || p->decls.data[aliased].name != n.name) fail(p, "this name is a typedef's");  // (and read on)
+        }
         // ("template <class T> friend class B;" of a class B that is no template. Not "template <class T> friend struct B f(T);", a function.)
         if (ds->is_friend && !has_args && at(p, Tok::Semi) && p->head_count != 0 && n.template_qualifiers == 0 && found != 0 && p->decls.data[found].kind == DeclKind::Class &&
             !(p->decls.data[found].flags & (kDeclTemplated | kDeclSpecialization)) && !p->lang_c && p->tentative == 0 &&
@@ -4155,6 +4161,15 @@ bool parse_template_parameter_list(Parser* p, TemplateHead* head) {
                 if (ok && !ds.has_type) ok = fail(p, "expected a template parameter");
                 if (!ok) break;
                 if (ds.is_typedef && p->tentative == 0 && !p->lang_c) fail(p, "a template parameter cannot be declared 'typedef'");  // (and read on)
+                if (p->tentative == 0 && !p->lang_c) {
+                    for (u32 at_tok = ds.first_tok; at_tok < p->pos; ++at_tok) {
+                        const Kw word = kw_of(p->toks.data[at_tok]);
+                        if (word == Kw::thread || word == Kw::thread_local_ || word == Kw::static_ || word == Kw::extern_) {
+                            fail(p, "a template parameter has no storage class");  // (and read on)
+                            break;
+                        }
+                    }
+                }
                 Declarator d = {};
                 ok = parse_declarator(p, &d, 0);
                 if (!ok) break;

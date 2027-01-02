@@ -1638,6 +1638,11 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
         (d.name == kNameOperatorNew || d.name == kNameOperatorNewArray || d.name == kNameOperatorDelete || d.name == kNameOperatorDeleteArray) && params_written(s, decl) < 2) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
     }
+    // ("auto operator delete(void*) {}": what these return is written, [basic.stc.dynamic].)
+    if (d.kind == DeclKind::Function && !p->lang_c && (d.name == kNameOperatorNew || d.name == kNameOperatorNewArray || d.name == kNameOperatorDelete || d.name == kNameOperatorDeleteArray) &&
+        has_specifier(s, decl, Kw::auto_)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
+    }
     if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return;
     if (d.kind == DeclKind::Param && !param_checked_alone(s, decl)) return;
     const bool plain = (d.kind == DeclKind::Function || d.kind == DeclKind::Field) && plainly_right(s, d, x, spec, names);

@@ -1946,6 +1946,8 @@ bool parameter_clause(Parser* p, Declarator* d, bool strict, u32* proto_out) {
 // At "(" after a declarator's name: parameters, or the start of an initializer?
 bool looks_like_parameters(Parser* p, bool strict) {
     if (peek(p).kind == Tok::RParen) return true;
+    // (No expression begins with "const": what is wrong further on is wrong in a parameter list, "void f(const T& x {".)
+    if (peek(p).kind == Tok::Identifier && peek(p).reserved != 0 && kw_of(peek(p)) == Kw::const_) return true;
     Mark mark = look_begin(p);
     Declarator probe = {};
     bool ok = parameter_clause(p, &probe, strict, nullptr);

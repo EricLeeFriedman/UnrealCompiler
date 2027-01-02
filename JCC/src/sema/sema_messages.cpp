@@ -485,6 +485,15 @@ void put_text(Writer* w, const SemaDiag& diag) {
     // (A deleted function named where it is called: it is the one that is deleted.)
     if (code == DiagCode::DeletedFunction && named != nullptr && diag.note != 0 && w->p->toks.data[diag.note].kind == Tok::Identifier &&
         w->p->toks.data[diag.note].ident == tok.ident) named = "'%' is deleted";
+    // (Which of '.' and '->' is wrong of what, and a value that is returned goes to no variable.)
+    if (code == DiagCode::MemberOfNonClass && diag.tok != 0) {
+        if (w->p->toks.data[diag.tok - 1].kind == Tok::Period && diag.detail.len > 2 && diag.detail.data[diag.detail.len - 2] == '*')
+            named = "this is a pointer, so its members are reached with '->', not '.'";
+    }
+    if (code == DiagCode::InvalidConversion && diag.tok != 0 && diag.detail.len != 0) {
+        const PpToken& before = w->p->toks.data[diag.tok - 1];
+        if ((before.kind == Tok::Identifier && kw_of(before) == Kw::return_) || (tok.kind == Tok::Identifier && kw_of(tok) == Kw::return_)) named = "the value cannot be converted to what the function returns";
+    }
     for (const char* c = named != nullptr ? named : sema_diag_text(code); *c != 0; ++c) {
         if (named != nullptr && *c == '%') put(w, strtab_get(&w->p->pp->session->idents, StrId{tok.ident}));
         else w->text.push(*c);
@@ -650,7 +659,14 @@ void write_parse_error(Writer* w, const ParseDiag& diag) {
         }
     }
     begin_message(w, place.loc, Kind::Error);
-    put(w, str_from_cstr(diag.message));
+    const PpToken& at = w->p->toks.data[diag.tok];
+    if (strcmp(diag.message, "a type name that is not declared") == 0 && at.kind == Tok::Identifier) {
+        put(w, str_lit("there is no type named '"));
+        put(w, strtab_get(&w->p->pp->session->idents, StrId{at.ident}));
+        put(w, str_lit("'"));
+    } else {
+        put(w, str_from_cstr(diag.message));
+    }
     put_tail(w, place.loc, place.length, Str{}, false);
     put_macro_note(w, diag.tok, place);
 }

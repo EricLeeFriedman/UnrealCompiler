@@ -11,21 +11,21 @@ L0:
   %t1 = zext i32 5 to i64
   %t2 = atomicrmw add ptr %v15, i64 %t1 seq_cst, align 8
   store i32 5, ptr %v16, align 4
-  %t4 = load atomic volatile i64, ptr %v15 acquire, align 8
-  store i64 %t4, ptr %v17, align 8
-  %t5 = load i32, ptr %v16, align 4
-  %t6 = mul nsw i32 %t5, 100
-  %t7 = load i64, ptr %v17, align 8
-  %t8 = sext i32 32 to i64
-  %t9 = ashr i64 %t7, %t8
-  %t10 = trunc i64 %t9 to i32
-  %t11 = mul nsw i32 %t10, 10
-  %t12 = add nsw i32 %t6, %t11
-  %t13 = load i64, ptr %v17, align 8
-  %t14 = zext i32 4294967295 to i64
-  %t15 = and i64 %t13, %t14
-  %t16 = trunc i64 %t15 to i32
-  %t17 = add nsw i32 %t12, %t16
-  ret i32 %t17
+  %t3 = load atomic volatile i64, ptr %v15 acquire, align 8
+  store i64 %t3, ptr %v17, align 8
+  %t4 = load i32, ptr %v16, align 4
+  %t5 = mul nsw i32 %t4, 100
+  %t6 = load i64, ptr %v17, align 8
+  %t7 = sext i32 32 to i64
+  %t8 = ashr i64 %t6, %t7
+  %t9 = trunc i64 %t8 to i32
+  %t10 = mul nsw i32 %t9, 10
+  %t11 = add nsw i32 %t5, %t10
+  %t12 = load i64, ptr %v17, align 8
+  %t13 = zext i32 4294967295 to i64
+  %t14 = and i64 %t12, %t13
+  %t15 = trunc i64 %t14 to i32
+  %t16 = add nsw i32 %t11, %t15
+  ret i32 %t16
 }
 

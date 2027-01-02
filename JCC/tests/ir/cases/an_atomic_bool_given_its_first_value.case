@@ -1,0 +1,4 @@
+// "__c11_atomic_init" of an atomic bool: the value is made a byte once.
+int f(bool b) { _Atomic(bool) a; __c11_atomic_init(&a, b); return __c11_atomic_load(&a, 5) ? 3 : 4; }
+int g(bool b, int i) { int x = i + 1, y = x + i, z = y + x; _Atomic(bool) a; __c11_atomic_init(&a, z > i && b); return __c11_atomic_load(&a, 5) ? z : y; }
+int run() { return f(true) * 100 + f(false) * 10 + g(true, 1); }

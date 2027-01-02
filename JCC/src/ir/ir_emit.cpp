@@ -17435,7 +17435,8 @@ static Val atomic_operation(Emit* e, Str rest, bool c11, const u32* args, u32 ar
         const Val value = convert(e, rvalue(e, args[1]), cell.held, false);
         if (e->why != nullptr) return Val{};
         ensure_block(e);
-        putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(into_cell(e, cell, value.text, false)), S(place.text), align);
+        const Str kept = into_cell(e, cell, value.text, false);
+        putf(e->out, "  store %s %.*s, ptr %.*s, align %u\n", ty, S(kept), S(place.text), align);
         return v;
     }
     if (by_pointers && argc == (str_eq(rest, exchange) ? 4u : str_eq(rest, compare) ? 0u : 3u)) {
@@ -18474,7 +18475,8 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             ensure_block(e);
             const Str wider = temp_name(e);
             putf(e->out, "  %.*s = zext i32 %.*s to i64\n", S(wider), S(operand.text));
-            putf(e->out, "  %.*s = atomicrmw add ptr %.*s, i64 %.*s seq_cst, align 8\n", S(temp_name(e)), S(place.text), S(wider));
+            const Str before = temp_name(e);
+            putf(e->out, "  %.*s = atomicrmw add ptr %.*s, i64 %.*s seq_cst, align 8\n", S(before), S(place.text), S(wider));
             v.text = operand.text;
             return v;
         }

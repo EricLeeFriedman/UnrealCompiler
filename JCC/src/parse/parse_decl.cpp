@@ -56,6 +56,19 @@ u32 find_tag(const Parser* p, u32 decl, bool want_enum) {
     return 0;
 }
 
+// C: whether a typedef of the name of the tag `decl` is seen, which a tag of that name does not hide.
+static bool typedef_of_tag_name(const Parser* p, u32 decl) {
+    const u32 name = p->decls.data[decl].name;
+    for (u32 sc = p->scope, depth = 0; sc != 0 && depth < 64; sc = sc > 1 ? p->scopes.data[sc].parent : 0, ++depth) {
+        const u32* latest = p->names.find((u64{sc} << 32) | name);
+        u32 steps = 0;
+        for (u32 d = latest != nullptr ? *latest : 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
+            if (p->decls.data[d].kind == DeclKind::Typedef) return true;
+        }
+    }
+    return false;
+}
+
 // The class or enum `name` in the bases of the class of `scope`, "struct I" where the class has a member I of its own and the base
 // a class I. (A base that depends on a template parameter is not looked in, [temp.dep]/3.)
 static u32 tag_in_bases(Parser* p, u32 scope, u32 name, bool want_enum, u32 depth) {
@@ -3999,6 +4012,13 @@ bool parse_decl_specifiers(Parser* p, DeclSpec* ds, DeclCtx ctx) {
             }
         }
         // (A name that is not found to be a type has its own error.)
+        // ("struct R {...}; R r;": C keeps a tag's name apart, and it names no type on its own.)
+        if (p->lang_c && p->tentative == 0 && !guessed && n.kind == NameKind::Type && n.decl != 0 &&
+            (p->decls.data[n.decl].kind == DeclKind::Class || p->decls.data[n.decl].kind == DeclKind::Enum) && !typedef_of_tag_name(p, n.decl)) {
+            fail(p, p->decls.data[n.decl].kind == DeclKind::Enum ? "must use 'enum' tag to refer to the type"
+                    : (p->decls.data[n.decl].flags & kDeclUnion) ? "must use 'union' tag to refer to the type"
+                                                                 : "must use 'struct' tag to refer to the type");  // (and read on)
+        }
         ds->named_type = !guessed && (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate);
         ds->has_type = true;
         if (n.kind == NameKind::Type || n.kind == NameKind::ClassTemplate) {

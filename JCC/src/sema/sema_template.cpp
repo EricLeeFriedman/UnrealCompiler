@@ -5675,6 +5675,8 @@ struct Normalized {
     u32 in_concept;  // how many concepts are being followed
     u32 origin;      // the concept being followed
     bool failed;  // too many atoms or tokens, or brackets that do not match
+    const u32* params;  // the tokens of the parameters of a function of another level than the other constraint's: no atom with one of these
+    u32 param_count;    // is the same as one of the other's
 };
 
 // The concept `name` names from `scope` outward: the innermost scope that declares one by it.
@@ -6065,6 +6067,13 @@ static bool same_atom(Sema* s, const Normalized* a, u32 j, const Normalized* b, 
     if (a->origins[j] != 0 && b->origins[i] != 0 && a->origins[j] != b->origins[i]) return false;
     const u32* x = a->toks + a->starts[j];
     const u32* y = b->toks + b->starts[i];
+    const Normalized* levelled = a->params != nullptr ? a : b;
+    for (u32 k = 0; k < n && levelled->params != nullptr; ++k) {
+        if (kw_at(s, x[k]) == Kw::auto_) return false;
+        for (u32 i2 = 0; i2 < levelled->param_count; ++i2) {
+            if (x[k] == levelled->params[i2] || y[k] == levelled->params[i2]) return false;
+        }
+    }
     bool shared = (!a->written[j] && !b->written[i]) || may_hold_more(s, x, n);
     for (u32 k = 0; k < n; ++k) {
         // (An "auto" stands for the parameter it was invented for: the same token, not one written alike.)
@@ -6107,6 +6116,10 @@ static u32 disjunction_operands(Sema* s, const Normalized* from, u32 at, u32* be
 static void append_normalized(Sema* s, const Normalized* from, u32 at, u32 begin, u32 end, Normalized* out) {
     out->in_concept = from->written[at] ? 0 : 1;
     out->origin = from->origins[at];
+    if (from->params != nullptr) {
+        out->params = from->params;
+        out->param_count = from->param_count;
+    }
     normalize_into(s, from->scopes[at], from->toks + from->starts[at] + begin, end - begin, out, 0);
 }
 
@@ -6499,9 +6512,31 @@ static bool packs_constrained(Sema* s, u32 a_fn, const Deduction& a, u32 b_fn, c
     return !s->p->cxx26 && any(a_fn, a) && any(b_fn, b);
 }
 
+// What the function template `tmpl` is written in, as a member or a friend: a number that two templates have in common where as many classes of
+// the same kinds are around them. where that differs, a parameter of the one is of another level than the other's for clang, and no constraint
+// on it the same: one that names no parameter still is.
+static u32 classes_around(const Sema* s, u32 tmpl) {
+    const Parser* p = s->p;
+    u32 told = 0;
+    u32 plain = 0;
+    u32 shift = 0;
+    for (u32 at = p->decls.data[tmpl].parent; at != 0 && shift < 32; at = p->decls.data[at].parent) {
+        const Decl& d = p->decls.data[at];
+        if (d.kind != DeclKind::Class) continue;
+        if (p->decls.data[d.parent].kind == DeclKind::ClassTemplate || (d.flags & kDeclSpecialization)) {
+            told |= plain | (is_explicit_specialization(s, at) ? 2u : 1u) << shift;
+        } else {
+            plain |= 3u << shift;  // (a class that is no template counts only where one is around it)
+        }
+        shift += 2;
+    }
+    return told;
+}
+
 // Of two function templates of like parameters, both constrained, the one whose constraints subsume the other's
 // ([temp.constr.order]): -1 if `a_fn`'s, 1 if `b_fn`'s, 0 if neither, both or not told.
-static int function_constraints_order(Sema* s, u32 a_fn, const Deduction* a_own, u32 b_fn, const Deduction* b_own, u32 a_cls = 0, u32 b_cls = 0) {
+static int function_constraints_order(Sema* s, u32 a_fn, const Deduction* a_own, u32 b_fn, const Deduction* b_own, u32 a_cls = 0, u32 b_cls = 0,
+                                      bool levels_differ = false) {
     if (packs_constrained(s, a_fn, *a_own, b_fn, *b_own)) return 0;
     Temp temp = temp_begin(&s->scratch);
     Normalized a = normalized_begin(s);
@@ -6511,6 +6546,10 @@ static int function_constraints_order(Sema* s, u32 a_fn, const Deduction* a_own,
     for (u32 i = 0; i < a_own->count; ++i) {
         stand[i] = param_token(s, a_own->params[i]);
         if (stand[i] == 0) stand[i] = param_token(s, b_own->params[i]);
+    }
+    if (levels_differ) {
+        a.params = stand;
+        a.param_count = a_own->count;
     }
     normalize_function_constraints(s, a_fn, a_own, stand, &a, a_cls);
     if (!a.failed) normalize_function_constraints(s, b_fn, b_own, stand, &b, b_cls);
@@ -6670,11 +6709,15 @@ static u32 templated_function(const Parser* p, u32 tmpl) {
     return 0;
 }
 
+}  // namespace
+
 // The type of the function that function template `tmpl` declares, in instance `inst` of its class; for 0 as it is written.
-static QualType templated_type(Sema* s, u32 tmpl, u32 inst) {
+QualType templated_type(Sema* s, u32 tmpl, u32 inst) {
     const u32 fn = templated_function(s->p, tmpl);
     return fn == 0 ? 0 : inst != 0 ? decl_type(s, fn, inst) : decl_type_written(s, fn);
 }
+
+namespace {
 
 // Whether one of the first `argc` parameters of function `fn` is written with the template parameter `param`.
 static bool named_by_parameters(const Sema* s, u32 fn, u32 argc, u32 param) {
@@ -7938,27 +7981,6 @@ static bool has_constraints(Sema* s, u32 fn, const Deduction& own) {
     return any;
 }
 
-// What the function template `tmpl` is written in, as a member or a friend: a number that two templates have in common where as many classes of
-// the same kinds are around them. clang does not order two templates by their constraints where that differs: a parameter of the one is of another
-// level than the other's, and no constraint on it the same.
-static u32 classes_around(const Sema* s, u32 tmpl) {
-    const Parser* p = s->p;
-    u32 told = 0;
-    u32 plain = 0;
-    u32 shift = 0;
-    for (u32 at = p->decls.data[tmpl].parent; at != 0 && shift < 32; at = p->decls.data[at].parent) {
-        const Decl& d = p->decls.data[at];
-        if (d.kind != DeclKind::Class) continue;
-        if (p->decls.data[d.parent].kind == DeclKind::ClassTemplate || (d.flags & kDeclSpecialization)) {
-            told |= plain | (is_explicit_specialization(s, at) ? 2u : 1u) << shift;
-        } else {
-            plain |= 3u << shift;  // (a class that is no template counts only where one is around it)
-        }
-        shift += 2;
-    }
-    return told;
-}
-
 bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     const Parser* p = s->p;
     u32 a_fn = p->decls.data[a].target;
@@ -8021,7 +8043,8 @@ bool function_templates_surely_tied(Sema* s, u32 a, u32 b, u32 argc) {
     for (u32 i = 0; i < argc && same; ++i) same = same_by_position(s, canonical(s, s->type_lists.data[at.b + i]), canonical(s, s->type_lists.data[bt.b + i]), da, db, 0);
     if (!same && (from_a || from_b) && (value_type_may_order(s, &da, a_fn, argc) || value_type_may_order(s, &db, b_fn, argc))) return false;
     if (!(from_a && from_b) || constraints_not_compared(s, a_fn, &da, b_fn, &db)) return true;
-    if (has_constraints(s, a_fn, da) && has_constraints(s, b_fn, db) && classes_around(s, a) != classes_around(s, b)) return true;
+    if (has_constraints(s, a_fn, da) && has_constraints(s, b_fn, db) && classes_around(s, a) != classes_around(s, b))
+        return function_constraints_order(s, a_fn, &da, b_fn, &db, 0, 0, true) == 0;
     if (constrained) return function_constraints_apart(s, a_fn, &da, b_fn, &db);
     // Neither constrained, or each by a requires-clause with a part of its own, which the
     // other's does not imply.
@@ -8078,7 +8101,7 @@ int function_template_constraint_order(Sema* s, u32 a, u32 b, u32 argc, u32 a_in
     const bool b_constrained = has_constraints(s, b_fn, db);
     if (!a_constrained && !b_constrained) return 0;
     if (!function_templates_alike(s, a, b, argc, a_inst, b_inst)) return 0;
-    if (a_constrained && b_constrained) return classes_around(s, a) == classes_around(s, b) ? function_constraints_order(s, a_fn, &da, b_fn, &db) : 0;
+    if (a_constrained && b_constrained) return function_constraints_order(s, a_fn, &da, b_fn, &db, 0, 0, classes_around(s, a) != classes_around(s, b));
     return a_constrained ? -1 : 1;
 }
 

@@ -1,0 +1,24 @@
+// The noexcept of lists in lists and of new, and new expressions that are not valid in a requirement.
+namespace std { template <class E> struct initializer_list { const E* b; decltype(sizeof 0) n; }; }
+struct L { L(std::initializer_list<int>) noexcept; L(int, int) noexcept; L() noexcept; };
+struct ToInt { operator int() const noexcept; }; struct Q { static ToInt tb; };
+struct A { static void* operator new(decltype(sizeof 0), L) noexcept; }; struct B { static void* operator new(decltype(sizeof 0), int) noexcept; };
+struct C { C() noexcept; static void* operator new(decltype(sizeof 0), int) noexcept; };
+int c_1() { return noexcept(new ({{1, 2}}) A); }
+int c_2() { return noexcept(new ({1, 2}) A); }
+int c_3() { return noexcept(new (Q::tb) B); }
+int c_4() { return noexcept(new (3) B); }
+int c_5() { return noexcept(new (Q::tb) C); }
+int c_6() { return noexcept(new (3) C); }
+int c_7() { return noexcept(new (3) B()); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    return static_cast<int>(h & 0x7fffffff);
+}

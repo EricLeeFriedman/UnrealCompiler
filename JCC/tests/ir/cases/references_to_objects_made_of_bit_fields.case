@@ -1,0 +1,34 @@
+// References to objects made of a bit-field, in a list and by a cast.
+struct B { long long l : 40; unsigned u : 3; }; struct T { T(char); T(int); }; struct T2 { T2(int); T2(unsigned); }; template <class X> X& lv(); template <class X> void take(X); template <class X> void tc(const X&);
+#define R(n, ...) template <class T, class B, class L> int k##n() { return requires { __VA_ARGS__; }; } int c_1##n() { return k##n<::T, ::B, long long>(); } int c_2##n() { return k##n<::T2, ::B, unsigned>(); }
+R(0, static_cast<const T&>(lv<L>()))
+R(1, static_cast<const T&>(lv<B>().l))
+R(2, static_cast<const T&>(lv<B>().u))
+R(3, take<T>({lv<B>().u}))
+R(4, take<T>({lv<L>()}))
+R(5, tc<T>({lv<B>().u}))
+R(6, take<T>(lv<B>().u))
+R(7, static_cast<T&&>(lv<B>().l))
+R(8, (const T&)(lv<B>().l))
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_24());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_25());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_26());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_27());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_28());
+    return static_cast<int>(h & 0x7fffffff);
+}

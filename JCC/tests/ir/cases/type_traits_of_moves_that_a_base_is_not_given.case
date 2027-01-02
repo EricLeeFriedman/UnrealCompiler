@@ -1,0 +1,203 @@
+// Type traits that copy, move and assign classes whose base declares a destructor and so is given no move.
+struct T0 { T0(); explicit T0(const T0&) = default; private: template <class W> T0(W&&); };
+struct T2 { T2(); T2(const T2&) noexcept(false); T2(T2&&) noexcept; };
+struct T3 { T3(T3&&) = delete; T3(const T3&); T3& operator=(T3&&) = delete; T3& operator=(const T3&); };
+struct T5 { T5(T5&) noexcept; T5(const T5&); T5& operator=(T5&) noexcept; T5& operator=(const T5&); };
+struct T6 { explicit T6(T6&&) noexcept; T6(const T6&); };
+struct T7 { const int c; T7(T7&&) noexcept; T7(const T7&); };
+struct L1 { L1& operator=(const L1&) &; L1& operator=(L1&&) noexcept; };
+struct L2 { L2& operator=(const L2&) noexcept; L2& operator=(L2&&); };
+struct L3 : L1 { ~L3() = default; }; struct L4 : private L1 { ~L4() = default; };
+struct L5 { L5& operator=(const L5&) = delete; L5& operator=(L5&&) noexcept; }; 
+struct L6 { ~L6() = default; T2 t; }; struct L7 { L7& operator=(L7) noexcept; }; struct L8 { L8(const L8&); L8& operator=(L8) noexcept; };
+template <class B> struct D1 : protected B { int m; }; template <class B> struct D2 : B { ~D2() = default; }; template <class B> struct D3 : D2<B> {};
+template <class B> struct D4 final : public D1<B> {}; template <class B> struct D5 { B b; }; template <class B> struct D6 : B { D6(const D6&) = default; D6& operator=(const D6&) = default; };
+template <class B> struct D7 : B { D7(D7&&) = default; D7& operator=(D7&&) = default; }; template <class B> struct D8 : D7<B> { D8(const D8&) = default; D8& operator=(const D8&) = default; };
+#define ROW(n, h) struct A##n##0 { using F = D1<h>; using G = D4<h>; }; struct A##n##1 { using F = D2<h>; using G = F; }; struct A##n##2 { using F = D2<h>; using G = D3<h>; }; struct A##n##3 { using F = D3<h>; using G = F; }; struct A##n##4 { using F = D5<h>; using G = F; }; struct A##n##5 { using F = D6<h>; using G = F; }; struct A##n##6 { using F = D7<h>; using G = F; }; struct A##n##7 { using F = D8<h>; using G = F; }; struct A##n##8 { using F = D7<h>; using G = D8<h>; };
+ROW(20, T0) ROW(21, T2) ROW(2, T3)   ROW(5, T7) ROW(6, L1)  ROW(8, L3) ROW(9, L4)  ROW(11, L6) ROW(12, L7) 
+#define X(n, ...) template <class T, class K> constexpr bool k##n = requires(K k) { __VA_ARGS__; };
+X(0, __is_constructible(typename T::F, typename T::G))
+X(1, __is_constructible(typename T::F, typename T::G&))
+X(2, __is_constructible(typename T::F, const typename T::G&))
+X(3, __is_constructible(typename T::F, const typename T::G))
+X(4, __is_nothrow_constructible(typename T::F, typename T::G))
+X(5, __is_nothrow_constructible(typename T::F, typename T::G&))
+X(6, __is_nothrow_constructible(typename T::F, const typename T::G&))
+X(7, __is_nothrow_constructible(typename T::F, const typename T::G))
+X(8, __is_trivially_constructible(typename T::F, typename T::G))
+X(9, __is_trivially_constructible(typename T::F, typename T::G&))
+X(10, __is_trivially_constructible(typename T::F, const typename T::G&))
+X(11, __is_trivially_constructible(typename T::F, const typename T::G))
+X(12, __is_assignable(typename T::F&, typename T::G))
+X(13, __is_assignable(typename T::F&, typename T::G&))
+X(14, __is_assignable(typename T::F&, const typename T::G&))
+X(15, __is_assignable(typename T::F&, const typename T::G))
+X(16, __is_nothrow_assignable(typename T::F&, typename T::G))
+X(17, __is_nothrow_assignable(typename T::F&, typename T::G&))
+X(18, __is_nothrow_assignable(typename T::F&, const typename T::G&))
+X(19, __is_nothrow_assignable(typename T::F&, const typename T::G))
+X(20, __is_trivially_assignable(typename T::F&, typename T::G))
+X(21, __is_trivially_assignable(typename T::F&, typename T::G&))
+X(22, __is_trivially_assignable(typename T::F&, const typename T::G&))
+X(23, __is_trivially_assignable(typename T::F&, const typename T::G))
+X(24, __is_convertible(typename T::G, typename T::F))
+X(25, __is_convertible(typename T::G&, typename T::F))
+X(26, __is_convertible(const typename T::G&, typename T::F))
+X(27, __is_convertible(const typename T::G, typename T::F))
+X(28, __is_nothrow_convertible(typename T::G, typename T::F))
+X(29, __is_nothrow_convertible(typename T::G&, typename T::F))
+X(30, __is_nothrow_convertible(const typename T::G&, typename T::F))
+X(31, __is_nothrow_convertible(const typename T::G, typename T::F))
+template <class T> constexpr unsigned long long all_of() {
+    unsigned long long bits = 0;
+    bits |= (unsigned long long)k0<T, int> << 0; bits |= (unsigned long long)k1<T, int> << 1; bits |= (unsigned long long)k2<T, int> << 2; bits |= (unsigned long long)k3<T, int> << 3; bits |= (unsigned long long)k4<T, int> << 4; bits |= (unsigned long long)k5<T, int> << 5; bits |= (unsigned long long)k6<T, int> << 6; bits |= (unsigned long long)k7<T, int> << 7; bits |= (unsigned long long)k8<T, int> << 8; bits |= (unsigned long long)k9<T, int> << 9; bits |= (unsigned long long)k10<T, int> << 10; bits |= (unsigned long long)k11<T, int> << 11; bits |= (unsigned long long)k12<T, int> << 12; bits |= (unsigned long long)k13<T, int> << 13; bits |= (unsigned long long)k14<T, int> << 14; bits |= (unsigned long long)k15<T, int> << 15; bits |= (unsigned long long)k16<T, int> << 16; bits |= (unsigned long long)k17<T, int> << 17; bits |= (unsigned long long)k18<T, int> << 18; bits |= (unsigned long long)k19<T, int> << 19; bits |= (unsigned long long)k20<T, int> << 20; bits |= (unsigned long long)k21<T, int> << 21; bits |= (unsigned long long)k22<T, int> << 22; bits |= (unsigned long long)k23<T, int> << 23; bits |= (unsigned long long)k24<T, int> << 24; bits |= (unsigned long long)k25<T, int> << 25; bits |= (unsigned long long)k26<T, int> << 26; bits |= (unsigned long long)k27<T, int> << 27; bits |= (unsigned long long)k28<T, int> << 28; bits |= (unsigned long long)k29<T, int> << 29; bits |= (unsigned long long)k30<T, int> << 30; bits |= (unsigned long long)k31<T, int> << 31;
+    return bits;
+}
+unsigned long long c_21() { constexpr unsigned long long n = all_of<A21>(); return n; }
+unsigned long long c_22() { constexpr unsigned long long n = all_of<A22>(); return n; }
+unsigned long long c_23() { constexpr unsigned long long n = all_of<A23>(); return n; }
+unsigned long long c_24() { constexpr unsigned long long n = all_of<A24>(); return n; }
+unsigned long long c_25() { constexpr unsigned long long n = all_of<A25>(); return n; }
+unsigned long long c_26() { constexpr unsigned long long n = all_of<A26>(); return n; }
+unsigned long long c_27() { constexpr unsigned long long n = all_of<A27>(); return n; }
+unsigned long long c_28() { constexpr unsigned long long n = all_of<A28>(); return n; }
+unsigned long long c_51() { constexpr unsigned long long n = all_of<A51>(); return n; }
+unsigned long long c_52() { constexpr unsigned long long n = all_of<A52>(); return n; }
+unsigned long long c_53() { constexpr unsigned long long n = all_of<A53>(); return n; }
+unsigned long long c_54() { constexpr unsigned long long n = all_of<A54>(); return n; }
+unsigned long long c_55() { constexpr unsigned long long n = all_of<A55>(); return n; }
+unsigned long long c_56() { constexpr unsigned long long n = all_of<A56>(); return n; }
+unsigned long long c_57() { constexpr unsigned long long n = all_of<A57>(); return n; }
+unsigned long long c_58() { constexpr unsigned long long n = all_of<A58>(); return n; }
+unsigned long long c_61() { constexpr unsigned long long n = all_of<A61>(); return n; }
+unsigned long long c_62() { constexpr unsigned long long n = all_of<A62>(); return n; }
+unsigned long long c_63() { constexpr unsigned long long n = all_of<A63>(); return n; }
+unsigned long long c_64() { constexpr unsigned long long n = all_of<A64>(); return n; }
+unsigned long long c_65() { constexpr unsigned long long n = all_of<A65>(); return n; }
+unsigned long long c_66() { constexpr unsigned long long n = all_of<A66>(); return n; }
+unsigned long long c_67() { constexpr unsigned long long n = all_of<A67>(); return n; }
+unsigned long long c_68() { constexpr unsigned long long n = all_of<A68>(); return n; }
+unsigned long long c_81() { constexpr unsigned long long n = all_of<A81>(); return n; }
+unsigned long long c_82() { constexpr unsigned long long n = all_of<A82>(); return n; }
+unsigned long long c_83() { constexpr unsigned long long n = all_of<A83>(); return n; }
+unsigned long long c_84() { constexpr unsigned long long n = all_of<A84>(); return n; }
+unsigned long long c_85() { constexpr unsigned long long n = all_of<A85>(); return n; }
+unsigned long long c_86() { constexpr unsigned long long n = all_of<A86>(); return n; }
+unsigned long long c_87() { constexpr unsigned long long n = all_of<A87>(); return n; }
+unsigned long long c_88() { constexpr unsigned long long n = all_of<A88>(); return n; }
+unsigned long long c_91() { constexpr unsigned long long n = all_of<A91>(); return n; }
+unsigned long long c_92() { constexpr unsigned long long n = all_of<A92>(); return n; }
+unsigned long long c_93() { constexpr unsigned long long n = all_of<A93>(); return n; }
+unsigned long long c_94() { constexpr unsigned long long n = all_of<A94>(); return n; }
+unsigned long long c_95() { constexpr unsigned long long n = all_of<A95>(); return n; }
+unsigned long long c_96() { constexpr unsigned long long n = all_of<A96>(); return n; }
+unsigned long long c_97() { constexpr unsigned long long n = all_of<A97>(); return n; }
+unsigned long long c_98() { constexpr unsigned long long n = all_of<A98>(); return n; }
+unsigned long long c_111() { constexpr unsigned long long n = all_of<A111>(); return n; }
+unsigned long long c_112() { constexpr unsigned long long n = all_of<A112>(); return n; }
+unsigned long long c_113() { constexpr unsigned long long n = all_of<A113>(); return n; }
+unsigned long long c_114() { constexpr unsigned long long n = all_of<A114>(); return n; }
+unsigned long long c_115() { constexpr unsigned long long n = all_of<A115>(); return n; }
+unsigned long long c_116() { constexpr unsigned long long n = all_of<A116>(); return n; }
+unsigned long long c_117() { constexpr unsigned long long n = all_of<A117>(); return n; }
+unsigned long long c_118() { constexpr unsigned long long n = all_of<A118>(); return n; }
+unsigned long long c_121() { constexpr unsigned long long n = all_of<A121>(); return n; }
+unsigned long long c_122() { constexpr unsigned long long n = all_of<A122>(); return n; }
+unsigned long long c_123() { constexpr unsigned long long n = all_of<A123>(); return n; }
+unsigned long long c_124() { constexpr unsigned long long n = all_of<A124>(); return n; }
+unsigned long long c_125() { constexpr unsigned long long n = all_of<A125>(); return n; }
+unsigned long long c_126() { constexpr unsigned long long n = all_of<A126>(); return n; }
+unsigned long long c_127() { constexpr unsigned long long n = all_of<A127>(); return n; }
+unsigned long long c_128() { constexpr unsigned long long n = all_of<A128>(); return n; }
+unsigned long long c_201() { constexpr unsigned long long n = all_of<A201>(); return n; }
+unsigned long long c_202() { constexpr unsigned long long n = all_of<A202>(); return n; }
+unsigned long long c_203() { constexpr unsigned long long n = all_of<A203>(); return n; }
+unsigned long long c_204() { constexpr unsigned long long n = all_of<A204>(); return n; }
+unsigned long long c_205() { constexpr unsigned long long n = all_of<A205>(); return n; }
+unsigned long long c_206() { constexpr unsigned long long n = all_of<A206>(); return n; }
+unsigned long long c_207() { constexpr unsigned long long n = all_of<A207>(); return n; }
+unsigned long long c_208() { constexpr unsigned long long n = all_of<A208>(); return n; }
+unsigned long long c_211() { constexpr unsigned long long n = all_of<A211>(); return n; }
+unsigned long long c_212() { constexpr unsigned long long n = all_of<A212>(); return n; }
+unsigned long long c_213() { constexpr unsigned long long n = all_of<A213>(); return n; }
+unsigned long long c_214() { constexpr unsigned long long n = all_of<A214>(); return n; }
+unsigned long long c_215() { constexpr unsigned long long n = all_of<A215>(); return n; }
+unsigned long long c_216() { constexpr unsigned long long n = all_of<A216>(); return n; }
+unsigned long long c_217() { constexpr unsigned long long n = all_of<A217>(); return n; }
+unsigned long long c_218() { constexpr unsigned long long n = all_of<A218>(); return n; }
+int run() {
+    unsigned long long n = 0;
+    n = n * 31 + c_21();
+    n = n * 31 + c_22();
+    n = n * 31 + c_23();
+    n = n * 31 + c_24();
+    n = n * 31 + c_25();
+    n = n * 31 + c_26();
+    n = n * 31 + c_27();
+    n = n * 31 + c_28();
+    n = n * 31 + c_51();
+    n = n * 31 + c_52();
+    n = n * 31 + c_53();
+    n = n * 31 + c_54();
+    n = n * 31 + c_55();
+    n = n * 31 + c_56();
+    n = n * 31 + c_57();
+    n = n * 31 + c_58();
+    n = n * 31 + c_61();
+    n = n * 31 + c_62();
+    n = n * 31 + c_63();
+    n = n * 31 + c_64();
+    n = n * 31 + c_65();
+    n = n * 31 + c_66();
+    n = n * 31 + c_67();
+    n = n * 31 + c_68();
+    n = n * 31 + c_81();
+    n = n * 31 + c_82();
+    n = n * 31 + c_83();
+    n = n * 31 + c_84();
+    n = n * 31 + c_85();
+    n = n * 31 + c_86();
+    n = n * 31 + c_87();
+    n = n * 31 + c_88();
+    n = n * 31 + c_91();
+    n = n * 31 + c_92();
+    n = n * 31 + c_93();
+    n = n * 31 + c_94();
+    n = n * 31 + c_95();
+    n = n * 31 + c_96();
+    n = n * 31 + c_97();
+    n = n * 31 + c_98();
+    n = n * 31 + c_111();
+    n = n * 31 + c_112();
+    n = n * 31 + c_113();
+    n = n * 31 + c_114();
+    n = n * 31 + c_115();
+    n = n * 31 + c_116();
+    n = n * 31 + c_117();
+    n = n * 31 + c_118();
+    n = n * 31 + c_121();
+    n = n * 31 + c_122();
+    n = n * 31 + c_123();
+    n = n * 31 + c_124();
+    n = n * 31 + c_125();
+    n = n * 31 + c_126();
+    n = n * 31 + c_127();
+    n = n * 31 + c_128();
+    n = n * 31 + c_201();
+    n = n * 31 + c_202();
+    n = n * 31 + c_203();
+    n = n * 31 + c_204();
+    n = n * 31 + c_205();
+    n = n * 31 + c_206();
+    n = n * 31 + c_207();
+    n = n * 31 + c_208();
+    n = n * 31 + c_211();
+    n = n * 31 + c_212();
+    n = n * 31 + c_213();
+    n = n * 31 + c_214();
+    n = n * 31 + c_215();
+    n = n * 31 + c_216();
+    n = n * 31 + c_217();
+    n = n * 31 + c_218();
+    return (int)(n % 100003);
+}

@@ -1,0 +1,55 @@
+// Functions, and the names of several, converted to a class by a constructor that takes one, is deleted, explicit, private or a template.
+struct Mem { int v; }; struct C {}; int fi(int); int fo(int); long fo(long); double fo(double, int); static long long buf[4];
+template <class T> void take(T); template <class T> void take_ref(const T&); template <class T> void take_moved(T&&); template <class T> void take_l(T&);
+typedef int (*FP)(int); typedef int FT(int);
+struct A0 { A0(int Mem::*); A0(int); template <class T> A0(T (&)(T)); };
+struct A1 { template <class T> A1(T (&)(T)); }; struct A2 { A2(FT&); }; struct A3 { A3(FP); }; struct A4 { A4(FP) = delete; A4(int); }; struct A5 { A5(FT&) = delete; }; struct A6 { template <class T> A6(T (*)(T)) = delete; }; struct A7 { template <class T> A7(T); }; struct A8 { A8(bool); A8(FP) = delete; }; struct A9 { explicit A9(FP); A9(bool); }; struct A10 { A10(const FP&) = delete; A10(FP&&, int = 0); }; struct A11 { A11(FP); A11(long (*)(long)); }; struct A12 { private: A12(FP); }; struct A13 { A13(FP) = delete; A13(...); }; struct A14 { A14(FP); A14(void*) = delete; A14(bool) = delete; }; struct A15 { A15(long (*)(long)) = delete; A15(int&); };
+struct Id { int operator()(int); }; struct B { B(FP) = delete; B(int Mem::*); }; struct A16 : B { using B::B; }; struct A17 : B { using B::B; A17(FP); };
+#define X(n, ...) template <class T, class K> constexpr bool k##n = requires(K k) { __VA_ARGS__; };
+X(0, static_cast<const T&>(fi)) X(1, static_cast<T&&>(fi)) X(2, static_cast<T>(fi)) X(3, take<T>(fi)) X(4, take_ref<T>(fi)) X(5, take_moved<T>(fi)) X(6, T(fi)) X(7, T{fi}) X(8, take<T>({fi}))
+X(9, static_cast<const T&>(&fi)) X(10, static_cast<T&&>(&fi)) X(11, static_cast<T>(&fi)) X(12, take<T>(&fi)) X(13, take_ref<T>(&fi)) X(14, take_moved<T>(&fi)) X(15, T(&fi)) X(16, T{&fi}) X(17, take<T>({&fi}))
+X(18, static_cast<const T&>(&fo)) X(19, static_cast<T&&>(&fo)) X(20, static_cast<T>(&fo)) X(21, take<T>(&fo)) X(22, take_ref<T>(&fo)) X(23, take_moved<T>(&fo)) X(24, T(&fo)) X(25, T{&fo}) X(26, take<T>({&fo}))
+X(27, static_cast<const T&>(fo)) X(28, static_cast<T&&>(fo)) X(29, static_cast<T>(fo)) X(30, take<T>(fo)) X(31, take_ref<T>(fo)) X(32, take_moved<T>(fo)) X(33, T(fo)) X(34, T{fo}) X(35, take<T>({fo})) X(36, new T(&fo)) X(37, (T)&fo) X(38, (const T&)fo)  X(39, (const T&)fi)
+template <class T> constexpr unsigned long long all_of() {
+    unsigned long long bits = 0;
+    bits |= (unsigned long long)k0<T, int> << 0; bits |= (unsigned long long)k1<T, int> << 1; bits |= (unsigned long long)k2<T, int> << 2; bits |= (unsigned long long)k3<T, int> << 3; bits |= (unsigned long long)k4<T, int> << 4; bits |= (unsigned long long)k5<T, int> << 5; bits |= (unsigned long long)k6<T, int> << 6; bits |= (unsigned long long)k7<T, int> << 7; bits |= (unsigned long long)k8<T, int> << 8; bits |= (unsigned long long)k9<T, int> << 9; bits |= (unsigned long long)k10<T, int> << 10; bits |= (unsigned long long)k11<T, int> << 11; bits |= (unsigned long long)k12<T, int> << 12; bits |= (unsigned long long)k13<T, int> << 13; bits |= (unsigned long long)k14<T, int> << 14; bits |= (unsigned long long)k15<T, int> << 15; bits |= (unsigned long long)k16<T, int> << 16; bits |= (unsigned long long)k17<T, int> << 17; bits |= (unsigned long long)k18<T, int> << 18; bits |= (unsigned long long)k19<T, int> << 19; bits |= (unsigned long long)k20<T, int> << 20; bits |= (unsigned long long)k21<T, int> << 21; bits |= (unsigned long long)k22<T, int> << 22; bits |= (unsigned long long)k23<T, int> << 23; bits |= (unsigned long long)k24<T, int> << 24; bits |= (unsigned long long)k25<T, int> << 25; bits |= (unsigned long long)k26<T, int> << 26; bits |= (unsigned long long)k27<T, int> << 27; bits |= (unsigned long long)k28<T, int> << 28; bits |= (unsigned long long)k29<T, int> << 29; bits |= (unsigned long long)k30<T, int> << 30; bits |= (unsigned long long)k31<T, int> << 31; bits |= (unsigned long long)k32<T, int> << 32; bits |= (unsigned long long)k33<T, int> << 33; bits |= (unsigned long long)k34<T, int> << 34; bits |= (unsigned long long)k35<T, int> << 35; bits |= (unsigned long long)k36<T, int> << 36; bits |= (unsigned long long)k37<T, int> << 37; bits |= (unsigned long long)k38<T, int> << 38; bits |= (unsigned long long)k39<T, int> << 39;
+    return bits;
+}
+unsigned long long c_0() { constexpr unsigned long long n = all_of<A0>(); return n; }
+unsigned long long c_1() { constexpr unsigned long long n = all_of<A1>(); return n; }
+unsigned long long c_2() { constexpr unsigned long long n = all_of<A2>(); return n; }
+unsigned long long c_3() { constexpr unsigned long long n = all_of<A3>(); return n; }
+unsigned long long c_4() { constexpr unsigned long long n = all_of<A4>(); return n; }
+unsigned long long c_5() { constexpr unsigned long long n = all_of<A5>(); return n; }
+unsigned long long c_6() { constexpr unsigned long long n = all_of<A6>(); return n; }
+unsigned long long c_7() { constexpr unsigned long long n = all_of<A7>(); return n; }
+unsigned long long c_8() { constexpr unsigned long long n = all_of<A8>(); return n; }
+unsigned long long c_9() { constexpr unsigned long long n = all_of<A9>(); return n; }
+unsigned long long c_10() { constexpr unsigned long long n = all_of<A10>(); return n; }
+unsigned long long c_12() { constexpr unsigned long long n = all_of<A12>(); return n; }
+unsigned long long c_13() { constexpr unsigned long long n = all_of<A13>(); return n; }
+unsigned long long c_14() { constexpr unsigned long long n = all_of<A14>(); return n; }
+unsigned long long c_15() { constexpr unsigned long long n = all_of<A15>(); return n; }
+unsigned long long c_16() { constexpr unsigned long long n = all_of<A16>(); return n; }
+unsigned long long c_17() { constexpr unsigned long long n = all_of<A17>(); return n; }
+int run() {
+    unsigned long long n = 0;
+    n = n * 31 + c_0();
+    n = n * 31 + c_1();
+    n = n * 31 + c_2();
+    n = n * 31 + c_3();
+    n = n * 31 + c_4();
+    n = n * 31 + c_5();
+    n = n * 31 + c_6();
+    n = n * 31 + c_7();
+    n = n * 31 + c_8();
+    n = n * 31 + c_9();
+    n = n * 31 + c_10();
+    n = n * 31 + c_12();
+    n = n * 31 + c_13();
+    n = n * 31 + c_14();
+    n = n * 31 + c_15();
+    n = n * 31 + c_16();
+    n = n * 31 + c_17();
+    return (int)(n % 100003);
+}

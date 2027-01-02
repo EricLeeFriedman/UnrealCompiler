@@ -1,0 +1,92 @@
+// Type traits asked of classes whose conversion functions take only an lvalue, or only an rvalue.
+struct P { int a; }; struct Q { Q(); Q(const Q&); }; struct W { virtual void v(); }; struct M { M(M&&); };
+struct A0 { using F = P; operator P&() &; };
+struct A1 { using F = Q; operator Q&() &; };
+struct A2 { using F = W; operator W&() &; };
+struct A3 { using F = W; operator W() &; };
+struct A4 { using F = P; operator P() &; };
+struct A5 { using F = Q; operator const Q&() &; };
+struct A6 { using F = Q; operator Q&&() &; };
+struct A7 { using F = M; operator M() &; };
+struct A8 { using F = M; operator M&&() &; };
+struct A9 { using F = W; operator W&() &&; };
+struct A10 { using F = W; operator W() &&; };
+struct A11 { using F = P; operator P&&() &&; };
+struct A12 { using F = Q; operator Q&() &; operator Q() &&; };
+struct A13 { using F = int; operator int() &; };
+struct A14 { using F = int; operator int&() &; };
+struct A15 { using F = int; operator int() &&; };
+struct A16 { using F = W; operator W&() const &; };
+struct A17 { using F = W; operator W&(); operator W() & = delete; };
+struct A18 { using F = P; template <class T> operator T&() &; };
+struct A19 { using F = Q; explicit operator Q&() &; };
+struct A20 { using F = Q; explicit operator Q() &; };
+struct A21 { using F = P; explicit operator P&() &; };
+struct A22 { using F = P; operator P&() volatile &; };
+template <class T> void take(T); template <class T> void take_c(const T&); template <class T> void take_r(T&&);
+template <class T> T&& rv(); template <class T> T& lv(); template <class T> const T& cl();
+#define X(n, ...) template <class T, class K> constexpr bool k##n = requires(K k) { __VA_ARGS__; };
+X(0, __is_constructible(typename T::F, T))
+X(1, __is_constructible(typename T::F, T&))
+X(2, __is_constructible(typename T::F, const T&))
+X(3, __is_convertible(T, typename T::F))
+X(4, __is_convertible(T&, typename T::F))
+X(5, __is_constructible(const typename T::F&, T))
+X(6, __is_constructible(typename T::F&&, T))
+X(7, __is_constructible(typename T::F&, T))
+X(8, __is_nothrow_constructible(typename T::F, T))
+X(9, __is_trivially_constructible(typename T::F, T))
+X(10, __is_assignable(typename T::F&, T))
+template <class T> constexpr unsigned long long all_of() {
+    unsigned long long bits = 0;
+    bits |= (unsigned long long)k0<T, int> << 0; bits |= (unsigned long long)k1<T, int> << 1; bits |= (unsigned long long)k2<T, int> << 2; bits |= (unsigned long long)k3<T, int> << 3; bits |= (unsigned long long)k4<T, int> << 4; bits |= (unsigned long long)k5<T, int> << 5; bits |= (unsigned long long)k6<T, int> << 6; bits |= (unsigned long long)k7<T, int> << 7; bits |= (unsigned long long)k8<T, int> << 8; bits |= (unsigned long long)k9<T, int> << 9; bits |= (unsigned long long)k10<T, int> << 10;
+    return bits;
+}
+unsigned long long c_0() { constexpr unsigned long long n = all_of<A0>(); return n; }
+unsigned long long c_1() { constexpr unsigned long long n = all_of<A1>(); return n; }
+unsigned long long c_2() { constexpr unsigned long long n = all_of<A2>(); return n; }
+unsigned long long c_3() { constexpr unsigned long long n = all_of<A3>(); return n; }
+unsigned long long c_4() { constexpr unsigned long long n = all_of<A4>(); return n; }
+unsigned long long c_5() { constexpr unsigned long long n = all_of<A5>(); return n; }
+unsigned long long c_6() { constexpr unsigned long long n = all_of<A6>(); return n; }
+unsigned long long c_7() { constexpr unsigned long long n = all_of<A7>(); return n; }
+unsigned long long c_8() { constexpr unsigned long long n = all_of<A8>(); return n; }
+unsigned long long c_9() { constexpr unsigned long long n = all_of<A9>(); return n; }
+unsigned long long c_10() { constexpr unsigned long long n = all_of<A10>(); return n; }
+unsigned long long c_11() { constexpr unsigned long long n = all_of<A11>(); return n; }
+unsigned long long c_12() { constexpr unsigned long long n = all_of<A12>(); return n; }
+unsigned long long c_13() { constexpr unsigned long long n = all_of<A13>(); return n; }
+unsigned long long c_14() { constexpr unsigned long long n = all_of<A14>(); return n; }
+unsigned long long c_15() { constexpr unsigned long long n = all_of<A15>(); return n; }
+unsigned long long c_16() { constexpr unsigned long long n = all_of<A16>(); return n; }
+unsigned long long c_18() { constexpr unsigned long long n = all_of<A18>(); return n; }
+unsigned long long c_19() { constexpr unsigned long long n = all_of<A19>(); return n; }
+unsigned long long c_20() { constexpr unsigned long long n = all_of<A20>(); return n; }
+unsigned long long c_21() { constexpr unsigned long long n = all_of<A21>(); return n; }
+unsigned long long c_22() { constexpr unsigned long long n = all_of<A22>(); return n; }
+int run() {
+    unsigned long long n = 0;
+    n = n * 31 + c_0();
+    n = n * 31 + c_1();
+    n = n * 31 + c_2();
+    n = n * 31 + c_3();
+    n = n * 31 + c_4();
+    n = n * 31 + c_5();
+    n = n * 31 + c_6();
+    n = n * 31 + c_7();
+    n = n * 31 + c_8();
+    n = n * 31 + c_9();
+    n = n * 31 + c_10();
+    n = n * 31 + c_11();
+    n = n * 31 + c_12();
+    n = n * 31 + c_13();
+    n = n * 31 + c_14();
+    n = n * 31 + c_15();
+    n = n * 31 + c_16();
+    n = n * 31 + c_18();
+    n = n * 31 + c_19();
+    n = n * 31 + c_20();
+    n = n * 31 + c_21();
+    n = n * 31 + c_22();
+    return (int)(n % 100003);
+}

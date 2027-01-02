@@ -1,0 +1,24 @@
+// References to static variables, strings and constants, named in lambdas made into function pointers and in members of local classes.
+struct P { int a, b; constexpr int sum() const { return a + b; } };
+constexpr P gp{3, 4};
+int c_0() { static constexpr P p{3, 4}; constexpr const P& r = p; int (*f)(int) = [](int k) { return r.a + k; }; return f(1); }
+int c_1() { static const P p{3, 4}; const P& r = p; int (*f)(int) = [](int k) { return r.a + k; }; return f(1); }
+int c_2() { static constexpr int p = 3; constexpr const int& r = p; int (*f)(int) = [](int k) { return r + k; }; return f(1); }
+int c_3() { static constexpr int p[] = {3, 4}; constexpr auto& r = p; int (*f)(int) = [](int k) { return r[k] + k; }; return f(1); }
+int c_4() { static constexpr P p{3, 4}; constexpr const P& r = p; struct L { int m() { return r.a + r.sum(); } const P* q() { return &r; } }; return L{}.m() + (L{}.q() == &p); }
+int c_5() { const auto& r = "abc"; int (*f)(int) = [](int k) { return r[k] + k; }; struct L { int m() { return r[2]; } }; return f(1) + L{}.m(); }
+int c_6() { const P& p = gp; const int& r = p.b; int (*f)(int) = [](int k) { return r + k; }; struct L { int m() { return r; } }; return f(1) + L{}.m(); }
+template <class T> int ft() { constexpr T a[] = {3, 4, 5}; auto l = [](auto k) { return a[k] * 2; }; return l(1) + l(2L) + int(sizeof(l)); }
+int c_7() { return ft<int>() + ft<char>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    return static_cast<int>(h & 0x7fffffff);
+}

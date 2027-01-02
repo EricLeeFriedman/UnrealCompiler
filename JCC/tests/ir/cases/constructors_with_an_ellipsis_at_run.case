@@ -1,0 +1,46 @@
+// Which constructor makes an object where one takes an ellipsis.
+int log_; struct X1 { double d; X1(double x) : d(x) { log_ = log_ * 10 + 1; } };
+struct B0 { int v; B0(X1 x) : v(1) { log_ = log_ * 10 + 2; } B0(...) : v(2) { log_ = log_ * 10 + 3; } B0(const B0& o) : v(o.v) { log_ = log_ * 10 + 4; } B0(B0&& o) : v(o.v) { log_ = log_ * 10 + 5; } };
+struct A0 : B0 { using B0::B0; };
+struct A1 : B0 { using B0::B0; A1(const A1& o) : B0(o) { log_ = log_ * 10 + 6; } A1(A1&& o) : B0(o) { log_ = log_ * 10 + 7; } };
+struct A2 { int v; A2(...) : v(3) { log_ = log_ * 10 + 3; } A2(A2&& o) : v(o.v) { log_ = log_ * 10 + 7; } };
+template <class T> T f(T x) { return x; }
+int done(int v) { int r = log_ * 10 + v; log_ = 0; return r; }
+int c_1() { A0 a(2.5); return done(a.v); }
+int c_2() { return done(A0(2.5).v); }
+int c_3() { A0 a{2.5}; return done(a.v); }
+int c_4() { A0 a({2.5}); return done(a.v); }
+int c_5() { A1 a(2.5); return done(a.v); }
+int c_6() { A1 a{2.5}; return done(a.v); }
+int c_7() { A1 a({2.5}); return done(a.v); }
+int c_8() { A1 a = 2.5; return done(a.v); }
+int c_9() { A1 a = {2.5}; return done(a.v); }
+int c_10() { A1* a = new A1(2.5); int r = a->v; delete a; return done(r); }
+int c_11() { return done(static_cast<A1>(2.5).v); }
+int c_12() { const A1& a = static_cast<const A1&>(2.5); return done(a.v); }
+int c_13() { A2 a(2.5); return done(a.v); }
+int c_14() { A2 a{2.5}; return done(a.v); }
+int c_15() { A2 a({2.5}); return done(a.v); }
+int c_16() { A2* a = new A2{2.5}; int r = a->v; delete a; return done(r); }
+struct H { A1 a; A1 b; H() : a(2.5), b{1.5} {} }; int c_17() { H h; return done(h.a.v + h.b.v * 2); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    return static_cast<int>(h & 0x7fffffff);
+}

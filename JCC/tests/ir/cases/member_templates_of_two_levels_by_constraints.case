@@ -1,0 +1,36 @@
+// Constrained member templates of a plain class and of a class template's instance: ordered only by constraints that name no parameter; members that differ in && alone beside a more constrained one.
+template <class T> concept Small = sizeof(T) <= 4;
+template <class T> concept Any = true;
+struct P { int p = 0; };
+struct B1 { template <class T> requires (Any<T>) int g(T) requires (Small<T>) { return 10; } int h(int) { return 1; } };
+template <class U> struct T0 { template <class T> requires (Any<T>) int g(T) && { return 20; } };
+template <class U> struct T1 { template <class T> requires (Any<T>) int g(T) { return 20; } };
+template <class U> struct T2 { template <class T> requires (Any<T>) int g(T) requires (Small<T>) { return 30; } };
+struct F : B1, T0<P> { using B1::g; using T0<P>::g; };
+struct G : B1, T1<P> { using B1::g; using T1<P>::g; };
+struct I : T2<int>, T1<P> { using T2<int>::g; using T1<P>::g; };
+struct J : T2<int>, T1<int> { using T2<int>::g; using T1<int>::g; };
+template <class T> struct H { int g(T) requires (Small<T>) { return 10; } int g(T) && { return 20; } };
+template <class T> struct H2 { int g(T) requires (Small<T>) { return 10; } int g(T) { return 20; } };
+template <class T> struct H4 { int g(T) & requires (Small<T>) { return 10; } int g(T) { return 20; } };
+template <class T> struct H5 { static int g(T) requires (Small<T>) { return 10; } int g(T) && { return 20; } };
+int c_0() { return F{}.g(P{}); }
+int c_1() { return G{}.g(P{}); }
+int c_2() { return I{}.g(P{}); }
+int c_3() { return J{}.g(P{}); }
+int c_4() { return H<int>{}.g(1); }
+int c_5() { return H2<int>{}.g(1); }
+int c_7() { H4<int> h; return h.g(1) + H4<int>{}.g(1) * 100; }
+int c_8() { return H5<int>{}.g(1); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -1,0 +1,22 @@
+// Which conversion function makes an object that is then moved.
+struct T15 { int v; T15() : v(0) {} T15(const T15& o) noexcept : v(o.v + 100) {} T15(T15&& o) noexcept : v(o.v + 1000) {} };
+inline T15 g;
+struct A15 { using F = T15; operator T15&&() noexcept { g.v = 5; return static_cast<T15&&>(g); } explicit operator T15() const { g.v = 6; return T15(); } };
+struct T12 { int v; T12() : v(0) {} };
+inline T12 h;
+struct A12 { using F = T12; operator T12&&() noexcept { h.v = 5; return static_cast<T12&&>(h); } explicit operator T12() const { h.v = 6; return T12(); } };
+template <class T> T ob() noexcept { return T(); }
+int c_0() { return T15(ob<A15>()).v; } int c_1() { return noexcept(T15(ob<A15>())); } int c_2() { A15 a; T15 t(a); return t.v; } int c_3() { A15 a; T15 t{a}; return t.v; }
+int c_4() { return T12(ob<A12>()).v; } int c_5() { return noexcept(T12(ob<A12>())); } int c_6() { A15 a; return static_cast<T15>(a).v; } int c_7() { T15 t = ob<A15>(); return t.v; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    return static_cast<int>(h & 0x7fffffff);
+}

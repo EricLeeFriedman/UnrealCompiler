@@ -1,0 +1,152 @@
+// Names of function templates, with and without arguments, given to a class whose constructor takes a function.
+struct S { int v; }; template <class T> struct Fn; template <class R, class... A> struct Fn<R(A...)> { R (*p)(A...); Fn(R (*q)(A...)) : p(q) {} int operator()() const { return (int)p(A{}...); } };
+struct Any { int k; template <class R, class A> Any(R (*)(A)) : k(50 + sizeof(A)) {} Any(int (*)(S)) : k(40) {} };
+struct Two { int k; Two(int (*)(S)) : k(60) {} Two(int (*)(int, int)) : k(61) {} Two(void*) : k(62) {} };
+struct Re { int k; template <class F> Re(F&&) : k(70) {} Re(int (*q)(S)) : k(71) {} };
+template <class T, class U> auto g0(T, U*) { return 1; } template <class... T> int g0(T...) { return 2; }
+int one(char) { return 7; } int one(S) { return 8; }
+template <class T> int g1(T, T) { return 3; }
+template <class T> int g2(T) { return 4; } template <class T> int g2(T*) { return 5; }
+template <class T, int N> int g3(T) { return 10 + N; } template <int N, class T> int g3(T) { return 20 + N; }
+template <class T> int g4(S) { return 30 + sizeof(T); } template <class T, class U> int g4(S) { return 40 + sizeof(U); } int g4(S) { return 9; }
+struct H { template <class T> static int h(T) { return 11; } template <class T> static int h(T, T) { return 12; } template <class... T> static long h(T...) { return 13; } };
+template <class Z> struct M { typedef Fn<int(S)> F1; typedef Two T2;
+static int m3(Fn<int(S)> f) { return f(); } static int m4(Fn<int(int, int)> f) { return f(); } static int mc(const Fn<int(S)>& f) { return f(); } static int ma(Any a) { return a.k; } static int m2(Two a) { return a.k; } static int mr(Re a) { return a.k; }
+static int mo(Fn<int(S)> f) { return 100 + f(); } static int mo(Fn<int(int, int)> f) { return 200 + f(); }
+};
+template <class Z> int v_0() { if constexpr (requires { M<Z>::m3(g0); }) return M<Z>::m3(g0); else return -1; }
+int c_0() { return v_0<int>(); }
+template <class Z> int v_3() { if constexpr (requires { M<Z>::m3(&g0<>); }) return M<Z>::m3(&g0<>); else return -1; }
+int c_3() { return v_3<int>(); }
+template <class Z> int v_5() { if constexpr (requires { M<Z>::m3(&g0<S>); }) return M<Z>::m3(&g0<S>); else return -1; }
+int c_5() { return v_5<int>(); }
+template <class Z> int v_7() { if constexpr (requires { M<Z>::m3(&one); }) return M<Z>::m3(&one); else return -1; }
+int c_7() { return v_7<int>(); }
+template <class Z> int v_8() { if constexpr (requires { M<Z>::m3(g1<>); }) return M<Z>::m3(g1<>); else return -1; }
+int c_8() { return v_8<int>(); }
+template <class Z> int v_10() { if constexpr (requires { M<Z>::m3(g2<>); }) return M<Z>::m3(g2<>); else return -1; }
+int c_10() { return v_10<int>(); }
+template <class Z> int v_13() { if constexpr (requires { M<Z>::m3(g3<S, 2>); }) return M<Z>::m3(g3<S, 2>); else return -1; }
+int c_13() { return v_13<int>(); }
+template <class Z> int v_17() { if constexpr (requires { M<Z>::m3(&g4<short, int>); }) return M<Z>::m3(&g4<short, int>); else return -1; }
+int c_17() { return v_17<int>(); }
+template <class Z> int v_21() { if constexpr (requires { M<Z>::m3(H::h<>); }) return M<Z>::m3(H::h<>); else return -1; }
+int c_21() { return v_21<int>(); }
+template <class Z> int v_23() { if constexpr (requires { M<Z>::m3(H::h); }) return M<Z>::m3(H::h); else return -1; }
+int c_23() { return v_23<int>(); }
+template <class Z> int v_25() { if constexpr (requires { M<Z>::m3(&g1<S>); }) return M<Z>::m3(&g1<S>); else return -1; }
+int c_25() { return v_25<int>(); }
+template <class Z> int v_52() { if constexpr (requires { M<Z>::mc(g0); }) return M<Z>::mc(g0); else return -1; }
+int c_52() { return v_52<int>(); }
+template <class Z> int v_55() { if constexpr (requires { M<Z>::mc(&g0<>); }) return M<Z>::mc(&g0<>); else return -1; }
+int c_55() { return v_55<int>(); }
+template <class Z> int v_57() { if constexpr (requires { M<Z>::mc(&g0<S>); }) return M<Z>::mc(&g0<S>); else return -1; }
+int c_57() { return v_57<int>(); }
+template <class Z> int v_59() { if constexpr (requires { M<Z>::mc(&one); }) return M<Z>::mc(&one); else return -1; }
+int c_59() { return v_59<int>(); }
+template <class Z> int v_60() { if constexpr (requires { M<Z>::mc(g1<>); }) return M<Z>::mc(g1<>); else return -1; }
+int c_60() { return v_60<int>(); }
+template <class Z> int v_62() { if constexpr (requires { M<Z>::mc(g2<>); }) return M<Z>::mc(g2<>); else return -1; }
+int c_62() { return v_62<int>(); }
+template <class Z> int v_65() { if constexpr (requires { M<Z>::mc(g3<S, 2>); }) return M<Z>::mc(g3<S, 2>); else return -1; }
+int c_65() { return v_65<int>(); }
+template <class Z> int v_69() { if constexpr (requires { M<Z>::mc(&g4<short, int>); }) return M<Z>::mc(&g4<short, int>); else return -1; }
+int c_69() { return v_69<int>(); }
+template <class Z> int v_73() { if constexpr (requires { M<Z>::mc(H::h<>); }) return M<Z>::mc(H::h<>); else return -1; }
+int c_73() { return v_73<int>(); }
+template <class Z> int v_75() { if constexpr (requires { M<Z>::mc(H::h); }) return M<Z>::mc(H::h); else return -1; }
+int c_75() { return v_75<int>(); }
+template <class Z> int v_77() { if constexpr (requires { M<Z>::mc(&g1<S>); }) return M<Z>::mc(&g1<S>); else return -1; }
+int c_77() { return v_77<int>(); }
+template <class Z> int v_104() { if constexpr (requires { M<Z>::m2(g0); }) return M<Z>::m2(g0); else return -1; }
+int c_104() { return v_104<int>(); }
+template <class Z> int v_107() { if constexpr (requires { M<Z>::m2(&g0<>); }) return M<Z>::m2(&g0<>); else return -1; }
+int c_107() { return v_107<int>(); }
+template <class Z> int v_109() { if constexpr (requires { M<Z>::m2(&g0<S>); }) return M<Z>::m2(&g0<S>); else return -1; }
+int c_109() { return v_109<int>(); }
+template <class Z> int v_111() { if constexpr (requires { M<Z>::m2(&one); }) return M<Z>::m2(&one); else return -1; }
+int c_111() { return v_111<int>(); }
+template <class Z> int v_112() { if constexpr (requires { M<Z>::m2(g1<>); }) return M<Z>::m2(g1<>); else return -1; }
+int c_112() { return v_112<int>(); }
+template <class Z> int v_114() { if constexpr (requires { M<Z>::m2(g2<>); }) return M<Z>::m2(g2<>); else return -1; }
+int c_114() { return v_114<int>(); }
+template <class Z> int v_117() { if constexpr (requires { M<Z>::m2(g3<S, 2>); }) return M<Z>::m2(g3<S, 2>); else return -1; }
+int c_117() { return v_117<int>(); }
+template <class Z> int v_121() { if constexpr (requires { M<Z>::m2(&g4<short, int>); }) return M<Z>::m2(&g4<short, int>); else return -1; }
+int c_121() { return v_121<int>(); }
+template <class Z> int v_125() { if constexpr (requires { M<Z>::m2(H::h<>); }) return M<Z>::m2(H::h<>); else return -1; }
+int c_125() { return v_125<int>(); }
+template <class Z> int v_127() { if constexpr (requires { M<Z>::m2(H::h); }) return M<Z>::m2(H::h); else return -1; }
+int c_127() { return v_127<int>(); }
+template <class Z> int v_129() { if constexpr (requires { M<Z>::m2(&g1<S>); }) return M<Z>::m2(&g1<S>); else return -1; }
+int c_129() { return v_129<int>(); }
+template <class Z> int v_234() { if constexpr (requires { typename M<Z>::T2(g0).k; }) return typename M<Z>::T2(g0).k; else return -1; }
+int c_234() { return v_234<int>(); }
+template <class Z> int v_237() { if constexpr (requires { typename M<Z>::T2(&g0<>).k; }) return typename M<Z>::T2(&g0<>).k; else return -1; }
+int c_237() { return v_237<int>(); }
+template <class Z> int v_239() { if constexpr (requires { typename M<Z>::T2(&g0<S>).k; }) return typename M<Z>::T2(&g0<S>).k; else return -1; }
+int c_239() { return v_239<int>(); }
+template <class Z> int v_241() { if constexpr (requires { typename M<Z>::T2(&one).k; }) return typename M<Z>::T2(&one).k; else return -1; }
+int c_241() { return v_241<int>(); }
+template <class Z> int v_242() { if constexpr (requires { typename M<Z>::T2(g1<>).k; }) return typename M<Z>::T2(g1<>).k; else return -1; }
+int c_242() { return v_242<int>(); }
+template <class Z> int v_244() { if constexpr (requires { typename M<Z>::T2(g2<>).k; }) return typename M<Z>::T2(g2<>).k; else return -1; }
+int c_244() { return v_244<int>(); }
+template <class Z> int v_247() { if constexpr (requires { typename M<Z>::T2(g3<S, 2>).k; }) return typename M<Z>::T2(g3<S, 2>).k; else return -1; }
+int c_247() { return v_247<int>(); }
+template <class Z> int v_251() { if constexpr (requires { typename M<Z>::T2(&g4<short, int>).k; }) return typename M<Z>::T2(&g4<short, int>).k; else return -1; }
+int c_251() { return v_251<int>(); }
+template <class Z> int v_255() { if constexpr (requires { typename M<Z>::T2(H::h<>).k; }) return typename M<Z>::T2(H::h<>).k; else return -1; }
+int c_255() { return v_255<int>(); }
+template <class Z> int v_257() { if constexpr (requires { typename M<Z>::T2(H::h).k; }) return typename M<Z>::T2(H::h).k; else return -1; }
+int c_257() { return v_257<int>(); }
+template <class Z> int v_259() { if constexpr (requires { typename M<Z>::T2(&g1<S>).k; }) return typename M<Z>::T2(&g1<S>).k; else return -1; }
+int c_259() { return v_259<int>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_25());
+    h = h * 31 + static_cast<unsigned>(c_52());
+    h = h * 31 + static_cast<unsigned>(c_55());
+    h = h * 31 + static_cast<unsigned>(c_57());
+    h = h * 31 + static_cast<unsigned>(c_59());
+    h = h * 31 + static_cast<unsigned>(c_60());
+    h = h * 31 + static_cast<unsigned>(c_62());
+    h = h * 31 + static_cast<unsigned>(c_65());
+    h = h * 31 + static_cast<unsigned>(c_69());
+    h = h * 31 + static_cast<unsigned>(c_73());
+    h = h * 31 + static_cast<unsigned>(c_75());
+    h = h * 31 + static_cast<unsigned>(c_77());
+    h = h * 31 + static_cast<unsigned>(c_104());
+    h = h * 31 + static_cast<unsigned>(c_107());
+    h = h * 31 + static_cast<unsigned>(c_109());
+    h = h * 31 + static_cast<unsigned>(c_111());
+    h = h * 31 + static_cast<unsigned>(c_112());
+    h = h * 31 + static_cast<unsigned>(c_114());
+    h = h * 31 + static_cast<unsigned>(c_117());
+    h = h * 31 + static_cast<unsigned>(c_121());
+    h = h * 31 + static_cast<unsigned>(c_125());
+    h = h * 31 + static_cast<unsigned>(c_127());
+    h = h * 31 + static_cast<unsigned>(c_129());
+    h = h * 31 + static_cast<unsigned>(c_234());
+    h = h * 31 + static_cast<unsigned>(c_237());
+    h = h * 31 + static_cast<unsigned>(c_239());
+    h = h * 31 + static_cast<unsigned>(c_241());
+    h = h * 31 + static_cast<unsigned>(c_242());
+    h = h * 31 + static_cast<unsigned>(c_244());
+    h = h * 31 + static_cast<unsigned>(c_247());
+    h = h * 31 + static_cast<unsigned>(c_251());
+    h = h * 31 + static_cast<unsigned>(c_255());
+    h = h * 31 + static_cast<unsigned>(c_257());
+    h = h * 31 + static_cast<unsigned>(c_259());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -1,0 +1,43 @@
+// A lambda that names a reference to a global, a static variable or a part of one captures nothing; one to what a function or a pointer that is not constexpr gives, or to a local, is captured.
+struct P { int a, b; constexpr int sum() const { return a + b; } };
+struct D { P p; int z[3]; static int sm; static P sp; int& r; }; int D::sm = 4; P D::sp = {5, 6};
+template <class F> constexpr int size(F f) { return int(sizeof(F)) * 1000 + f(1); }
+int g = 5; P gp{3, 4}; int ga[3] = {1, 2, 3}; D gd{{1, 2}, {3, 4, 5}, g}; int fn(int a) { return a + 1; } int& given() { return g; }
+int* const fixed = &g;
+int c_0() { int (&r)(int) = fn; return size([=](int k) { return r(k); }); }
+int c_1() { int& r = D::sm; return size([=](int k) { return r + k; }); }
+int c_2() { int& r = gd.z[1]; return size([=](int k) { return r + k; }); }
+int c_3() { int& r = gd.r; return size([=](int k) { return r + k; }); }
+int c_4() { P& r = D::sp; return size([=](int k) { return r.sum() + r.a + k; }); }
+int c_5() { auto& r = ga; return size([=](int k) { int t = 0; for (int x : r) t += x; return t + k; }); }
+int c_6() { const double& r = g; return size([=](int k) { return int(r) + k; }); }
+int c_7() { const auto& r = "abc"; return size([&](int k) { return r[k] + k; }); }
+int c_8() { P& p = gp; int& r = p.a; return size([&](int k) { return r + k; }); }
+int c_9() { int& r = g; auto l = [&]<class T>(T k) { return r + k; }; return size(l) + l(2L); }
+int c_10() { int& r = g; auto l = [r](int k) { return r + k; }; return size(l); }
+int c_11() { int& r = g; struct L { int& q = r; int m(int k = r) { return q + k; } static int s() { return r; } }; return L{}.m() + L::s(); }
+int c_12() { int& r = given(); return size([&](int k) { return r + k; }); }
+int c_13() { int& r = *fixed; return size([&](int k) { return r + k; }); }
+template <class T> int of(T) { static T t = T(3); T& r = t; return size([&](auto k) { return int(r + k); }); }
+int c_14() { return of(1) + of('a'); }
+int c_15() { int s = 3; int& r = s; return size([&](int k) { return r + k; }); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    return static_cast<int>(h & 0x7fffffff);
+}

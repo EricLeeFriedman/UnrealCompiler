@@ -21080,6 +21080,13 @@ static bool variable_value_in(Sema* s, u32 decl, u32 inst, Value* out, Why* why)
         }
         if (info->state & kInfoValueBusy) {
             *why = Why::Cycle;
+            if (inst != 0 && s->deducing != 0) {
+                // (A variable is no constant inside its own initializer: what asks there, a template's enable_if that asks whether its argument
+                // converts to the very class, fails to substitute. What is answered so is not kept.)
+                *why = Why::Substitution;
+                ++s->models_cut;
+                ++s->value_cuts;
+            }
             return false;
         }
     }

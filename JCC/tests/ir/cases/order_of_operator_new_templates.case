@@ -1,0 +1,81 @@
+// Of two templates of operator new, clang compares one parameter more than the new-expression gives arguments for (the size counted).
+typedef decltype(sizeof 0) sz; static int w; static long long buf[64];
+#define PK template <class... P>
+#define R(n) { w = n; return buf; }
+#define TT template <class T>
+#define TP template <class T, class... P>
+#define S static void* operator new
+struct A { TT S(sz, T*) R(1) TT S(sz, T) R(2) };
+struct B { TT S(sz, T) R(1) TP S(sz, T*, P...) R(2) };
+struct C { TT S(sz, T*) R(1) TP S(sz, T, P...) R(2) };
+struct D { TT S(sz, T*) R(1) TT S(sz, T, int = 0) R(2) };
+struct E { TT S(sz, T) R(1) TT S(sz, T*, int = 0) R(2) };
+struct F { TT S(sz, T) R(1) TP S(sz, T, P...) R(2) };
+struct G { TT S(sz, T) R(1) TT S(sz, T, int = 0) R(2) };
+struct H { TT S(sz, T*, ...) R(1) TT S(sz, T, ...) R(2) };
+struct I { TT S(sz, T) R(1) TT S(sz, T*, ...) R(2) };
+struct J { TT S(sz, T*) R(1) TT S(sz, T, ...) R(2) };
+struct K { TT S(sz, T*, ...) R(1) TP S(sz, T, P...) R(2) };
+struct L { TT S(sz, T, ...) R(1) TP S(sz, T*, P...) R(2) };
+struct M { TT S(sz, T*, int = 0) R(1) TP S(sz, T, P...) R(2) };
+struct N { TT S(sz, T, int = 0) R(1) TP S(sz, T*, P...) R(2) };
+struct O { TT S(sz, T, T = 0) R(1) TP S(sz, T, P...) R(2) };
+struct P0 { TP S(sz, T, P*...) R(1) TP S(sz, T*, P...) R(2) };
+struct Q { TP S(sz, T*, P*...) R(1) TP S(sz, T, P...) R(2) };
+struct U { TT S(sz, T*, int = 0) R(1) TT S(sz, T, long = 0) R(2) };
+struct V { TT S(sz, T*, int = 0) R(1) TT S(sz, T, int = 0) R(2) };
+struct X { TT S(sz, const T&) R(1) TT S(sz, T&&) R(2) };
+struct Y { TT S(sz, const T&) R(1) TP S(sz, T&&, P&&...) R(2) };
+#define Z(n, k, ...) int c_##n() { return k<__VA_ARGS__>(); }
+template <class C, class T> int a() { T* p = 0; if constexpr (requires { new (p) C; }) { new (p) C; return w; } else return 0; }
+template <class C, class T> int b() { T* p = 0; if constexpr (requires { new (p, 0) C; }) { new (p, 0) C; return w; } else return 0; }
+#define ALL(f, g) f(0, g, A, int) f(1, g, B, int) f(2, g, C, int) f(3, g, D, int) f(4, g, E, int) f(5, g, F, int) f(6, g, G, int) f(7, g, H, int) f(8, g, I, int) f(9, g, J, int) f(10, g, K, int) f(11, g, L, int) f(12, g, M, int) f(13, g, N, int) f(14, g, O, int) f(15, g, P0, int) f(16, g, Q, int) f(17, g, U, int) f(18, g, V, int) f(19, g, X, int) f(20, g, Y, int)
+ALL(Z, a)
+Z(50, b, C, int) Z(51, b, H, int) Z(52, b, K, int) Z(53, b, L, int) Z(54, b, M, int) Z(55, b, N, int) Z(56, b, O, int) Z(57, b, P0, int) Z(58, b, Q, int) Z(59, b, U, int) Z(60, b, V, int) Z(61, b, D, int) Z(62, b, I, int)   
+struct AA { PK S(sz, P*...) R(1) PK S(sz, P...) R(2) PK static int f(sz, P*...); PK static int f(sz, P...); };
+struct AB { PK S(sz, int = 0, P*...) R(1) PK S(sz, int = 0, P...) R(2) };
+template <class C> int e() { if constexpr (requires { new C; }) { new C; return w; } else return 0; }
+template <class C> int g() { sz z = 1; return requires { C::f(z); } * 2 + requires { C::operator new(z); }; }
+int c_66() { return e<AA>(); } int c_67() { return e<AB>(); } int c_68() { return g<AA>(); } int c_69() { new AA; return w; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_50());
+    h = h * 31 + static_cast<unsigned>(c_51());
+    h = h * 31 + static_cast<unsigned>(c_52());
+    h = h * 31 + static_cast<unsigned>(c_53());
+    h = h * 31 + static_cast<unsigned>(c_54());
+    h = h * 31 + static_cast<unsigned>(c_55());
+    h = h * 31 + static_cast<unsigned>(c_56());
+    h = h * 31 + static_cast<unsigned>(c_57());
+    h = h * 31 + static_cast<unsigned>(c_58());
+    h = h * 31 + static_cast<unsigned>(c_59());
+    h = h * 31 + static_cast<unsigned>(c_60());
+    h = h * 31 + static_cast<unsigned>(c_61());
+    h = h * 31 + static_cast<unsigned>(c_62());
+    h = h * 31 + static_cast<unsigned>(c_66());
+    h = h * 31 + static_cast<unsigned>(c_67());
+    h = h * 31 + static_cast<unsigned>(c_68());
+    h = h * 31 + static_cast<unsigned>(c_69());
+    return static_cast<int>(h & 0x7fffffff);
+}

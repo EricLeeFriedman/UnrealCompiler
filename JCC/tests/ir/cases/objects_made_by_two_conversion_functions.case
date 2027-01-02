@@ -1,0 +1,101 @@
+// Objects made from one that converts to the class and to references to it.
+struct F { int v; F(int a) : v(a) {} F(double&&, int); F(const F& o) : v(o.v + 100) {} F(F&& o) : v(o.v + 1000) {} };
+struct G { int v; G(int a) : v(a) {} };
+template <class F> F& ro() { static F f(7); f.v = 7; return f; }
+template <class F> struct H1 { operator F() const noexcept { return F(1); } operator F&() { return ro<F>(); } };
+template <class F> struct H2 { operator F&&() noexcept { return static_cast<F&&>(ro<F>()); } explicit operator F() const { return F(2); } };
+template <class F> struct H3 { operator F&&() { return static_cast<F&&>(ro<F>()); } explicit operator F() const noexcept { return F(3); } };
+template <class F> struct H4 { explicit operator F&&() { return static_cast<F&&>(ro<F>()); } explicit operator F() const noexcept { return F(4); } };
+template <class F> int t(F f) { return f.v; }
+template <class F> int c(const F& f) { return f.v; }
+template <class T> T ob() noexcept { return T(); }
+#define E1(F, H, e) F(e<H<F>>()).v * 3 + F{e<H<F>>()}.v * 5 + static_cast<F>(e<H<F>>()).v * 7
+template <class T> T& lv() noexcept { static T t; return t; }
+#define U(n, F, H) int c_##n##1() { return F(ob<H<F>>()).v; } int c_##n##2() { return F{ob<H<F>>()}.v; } int c_##n##3() { return static_cast<F>(ob<H<F>>()).v; } int c_##n##4() { return F(lv<H<F>>()).v; } int c_##n##5() { return F{lv<H<F>>()}.v; } int c_##n##6() { return static_cast<F>(lv<H<F>>()).v; } int c_##n##7() { return static_cast<const F&>(lv<H<F>>()).v; } int c_##n##8() { F* p = new F(lv<H<F>>()); return p->v; } int c_##n##9() { return noexcept(F(lv<H<F>>())) + 2 * noexcept(F{lv<H<F>>()}) + 4 * noexcept(static_cast<F>(ob<H<F>>())); }
+U(1, F, H1) U(2, G, H1) U(3, F, H2) U(4, G, H2) U(5, F, H3) U(6, G, H3) U(7, F, H4) U(8, G, H4)
+template <class F> int nn() { return noexcept(F(lv<H1<F>>())) + 2 * noexcept(F{lv<H1<F>>()}) + 4 * noexcept(static_cast<F>(ob<H1<F>>())); }
+int c_91() { return nn<G>(); }
+template <class H> int n2() { return noexcept(G(lv<H>())) + 2 * noexcept(G{lv<H>()}) + 4 * noexcept(static_cast<G>(ob<H>())); }
+int c_92() { return n2<H2<G>>(); }
+int c_93() { return n2<H3<G>>(); }
+int c_94() { return n2<H4<G>>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_24());
+    h = h * 31 + static_cast<unsigned>(c_25());
+    h = h * 31 + static_cast<unsigned>(c_26());
+    h = h * 31 + static_cast<unsigned>(c_27());
+    h = h * 31 + static_cast<unsigned>(c_28());
+    h = h * 31 + static_cast<unsigned>(c_29());
+    h = h * 31 + static_cast<unsigned>(c_31());
+    h = h * 31 + static_cast<unsigned>(c_32());
+    h = h * 31 + static_cast<unsigned>(c_33());
+    h = h * 31 + static_cast<unsigned>(c_34());
+    h = h * 31 + static_cast<unsigned>(c_35());
+    h = h * 31 + static_cast<unsigned>(c_36());
+    h = h * 31 + static_cast<unsigned>(c_37());
+    h = h * 31 + static_cast<unsigned>(c_38());
+    h = h * 31 + static_cast<unsigned>(c_39());
+    h = h * 31 + static_cast<unsigned>(c_41());
+    h = h * 31 + static_cast<unsigned>(c_42());
+    h = h * 31 + static_cast<unsigned>(c_43());
+    h = h * 31 + static_cast<unsigned>(c_44());
+    h = h * 31 + static_cast<unsigned>(c_45());
+    h = h * 31 + static_cast<unsigned>(c_46());
+    h = h * 31 + static_cast<unsigned>(c_47());
+    h = h * 31 + static_cast<unsigned>(c_48());
+    h = h * 31 + static_cast<unsigned>(c_49());
+    h = h * 31 + static_cast<unsigned>(c_51());
+    h = h * 31 + static_cast<unsigned>(c_52());
+    h = h * 31 + static_cast<unsigned>(c_53());
+    h = h * 31 + static_cast<unsigned>(c_54());
+    h = h * 31 + static_cast<unsigned>(c_55());
+    h = h * 31 + static_cast<unsigned>(c_56());
+    h = h * 31 + static_cast<unsigned>(c_57());
+    h = h * 31 + static_cast<unsigned>(c_58());
+    h = h * 31 + static_cast<unsigned>(c_59());
+    h = h * 31 + static_cast<unsigned>(c_61());
+    h = h * 31 + static_cast<unsigned>(c_62());
+    h = h * 31 + static_cast<unsigned>(c_63());
+    h = h * 31 + static_cast<unsigned>(c_64());
+    h = h * 31 + static_cast<unsigned>(c_65());
+    h = h * 31 + static_cast<unsigned>(c_66());
+    h = h * 31 + static_cast<unsigned>(c_67());
+    h = h * 31 + static_cast<unsigned>(c_68());
+    h = h * 31 + static_cast<unsigned>(c_69());
+    h = h * 31 + static_cast<unsigned>(c_71());
+    h = h * 31 + static_cast<unsigned>(c_72());
+    h = h * 31 + static_cast<unsigned>(c_73());
+    h = h * 31 + static_cast<unsigned>(c_74());
+    h = h * 31 + static_cast<unsigned>(c_75());
+    h = h * 31 + static_cast<unsigned>(c_76());
+    h = h * 31 + static_cast<unsigned>(c_77());
+    h = h * 31 + static_cast<unsigned>(c_78());
+    h = h * 31 + static_cast<unsigned>(c_79());
+    h = h * 31 + static_cast<unsigned>(c_81());
+    h = h * 31 + static_cast<unsigned>(c_82());
+    h = h * 31 + static_cast<unsigned>(c_83());
+    h = h * 31 + static_cast<unsigned>(c_84());
+    h = h * 31 + static_cast<unsigned>(c_85());
+    h = h * 31 + static_cast<unsigned>(c_86());
+    h = h * 31 + static_cast<unsigned>(c_87());
+    h = h * 31 + static_cast<unsigned>(c_88());
+    h = h * 31 + static_cast<unsigned>(c_89());
+    h = h * 31 + static_cast<unsigned>(c_91());
+    h = h * 31 + static_cast<unsigned>(c_92());
+    h = h * 31 + static_cast<unsigned>(c_93());
+    h = h * 31 + static_cast<unsigned>(c_94());
+    return static_cast<int>(h & 0x7fffffff);
+}

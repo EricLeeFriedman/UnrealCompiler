@@ -1,0 +1,150 @@
+// Zeros in braces given to constructors and to operator new.
+#define CI static constexpr int
+struct C { int v; }; enum E { e0 }; struct I { I(void*); }; struct D { D(double); D(decltype(nullptr), int); };
+#define X(n, ...) template <class T, class K> constexpr bool k##n = requires(K k) { __VA_ARGS__; };
+template <class T> void take(T); template <class T> void take_c(const T&); template <class T> struct Z { CI zero = 0; static int f; static long long ll; struct B { int b : 3; }; static B bits; static void g(int); static void g(double); }; template <class T> struct W { T a; }; void take2(int, W<int>, void*); struct Ag { int a; void* b; }; template <class T> void two(W<T>, void*);
+struct A0 { A0(decltype(nullptr), int); A0(int, decltype(nullptr), int); void* operator new(decltype(sizeof 0), A0, int); void f(A0, int); void operator[](A0); A0& operator=(const A0&); };
+struct A1 { A1(decltype(nullptr), W<int>); A1(W<int>, decltype(nullptr), W<int>); void* operator new(decltype(sizeof 0), A1, W<int>); void f(A1, int); void operator[](A1); A1& operator=(const A1&); };
+struct A2 { A2(decltype(nullptr), C); A2(C, decltype(nullptr), C); void* operator new(decltype(sizeof 0), A2, C); void f(A2, int); void operator[](A2); A2& operator=(const A2&); };
+struct A3 { A3(void*, int); A3(int, void*, int); void* operator new(decltype(sizeof 0), A3, int); void f(A3, int); void operator[](A3); A3& operator=(const A3&); };
+struct A4 { A4(void*, W<int>); A4(W<int>, void*, W<int>); void* operator new(decltype(sizeof 0), A4, W<int>); void f(A4, int); void operator[](A4); A4& operator=(const A4&); };
+struct A5 { A5(void*, C); A5(C, void*, C); void* operator new(decltype(sizeof 0), A5, C); void f(A5, int); void operator[](A5); A5& operator=(const A5&); };
+struct A6 { A6(int* const&, int); A6(int, int* const&, int); void* operator new(decltype(sizeof 0), A6, int); void f(A6, int); void operator[](A6); A6& operator=(const A6&); };
+struct A7 { A7(int* const&, W<int>); A7(W<int>, int* const&, W<int>); void* operator new(decltype(sizeof 0), A7, W<int>); void f(A7, int); void operator[](A7); A7& operator=(const A7&); };
+struct A8 { A8(int* const&, C); A8(C, int* const&, C); void* operator new(decltype(sizeof 0), A8, C); void f(A8, int); void operator[](A8); A8& operator=(const A8&); };
+struct A9 { A9(int C::*, int); A9(int, int C::*, int); void* operator new(decltype(sizeof 0), A9, int); void f(A9, int); void operator[](A9); A9& operator=(const A9&); };
+struct A10 { A10(int C::*, W<int>); A10(W<int>, int C::*, W<int>); void* operator new(decltype(sizeof 0), A10, W<int>); void f(A10, int); void operator[](A10); A10& operator=(const A10&); };
+struct A11 { A11(int C::*, C); A11(C, int C::*, C); void* operator new(decltype(sizeof 0), A11, C); void f(A11, int); void operator[](A11); A11& operator=(const A11&); };
+struct A12 { A12(bool, int); A12(int, bool, int); void* operator new(decltype(sizeof 0), A12, int); void f(A12, int); void operator[](A12); A12& operator=(const A12&); };
+struct A13 { A13(bool, W<int>); A13(W<int>, bool, W<int>); void* operator new(decltype(sizeof 0), A13, W<int>); void f(A13, int); void operator[](A13); A13& operator=(const A13&); };
+struct A14 { A14(bool, C); A14(C, bool, C); void* operator new(decltype(sizeof 0), A14, C); void f(A14, int); void operator[](A14); A14& operator=(const A14&); };
+struct A15 { A15(int, int); A15(int, int, int); void* operator new(decltype(sizeof 0), A15, int); void f(A15, int); void operator[](A15); A15& operator=(const A15&); };
+struct A16 { A16(int, W<int>); A16(W<int>, int, W<int>); void* operator new(decltype(sizeof 0), A16, W<int>); void f(A16, int); void operator[](A16); A16& operator=(const A16&); };
+struct A17 { A17(int, C); A17(C, int, C); void* operator new(decltype(sizeof 0), A17, C); void f(A17, int); void operator[](A17); A17& operator=(const A17&); };
+struct A18 { A18(const char*, int); A18(int, const char*, int); void* operator new(decltype(sizeof 0), A18, int); void f(A18, int); void operator[](A18); A18& operator=(const A18&); };
+struct A19 { A19(const char*, W<int>); A19(W<int>, const char*, W<int>); void* operator new(decltype(sizeof 0), A19, W<int>); void f(A19, int); void operator[](A19); A19& operator=(const A19&); };
+struct A20 { A20(const char*, C); A20(C, const char*, C); void* operator new(decltype(sizeof 0), A20, C); void f(A20, int); void operator[](A20); A20& operator=(const A20&); };
+struct A21 { A21(decltype(nullptr)&&, int); A21(int, decltype(nullptr)&&, int); void* operator new(decltype(sizeof 0), A21, int); void f(A21, int); void operator[](A21); A21& operator=(const A21&); };
+struct A22 { A22(decltype(nullptr)&&, W<int>); A22(W<int>, decltype(nullptr)&&, W<int>); void* operator new(decltype(sizeof 0), A22, W<int>); void f(A22, int); void operator[](A22); A22& operator=(const A22&); };
+struct A23 { A23(decltype(nullptr)&&, C); A23(C, decltype(nullptr)&&, C); void* operator new(decltype(sizeof 0), A23, C); void f(A23, int); void operator[](A23); A23& operator=(const A23&); };
+struct A24 { A24(I, int); A24(int, I, int); void* operator new(decltype(sizeof 0), A24, int); void f(A24, int); void operator[](A24); A24& operator=(const A24&); };
+struct A25 { A25(I, W<int>); A25(W<int>, I, W<int>); void* operator new(decltype(sizeof 0), A25, W<int>); void f(A25, int); void operator[](A25); A25& operator=(const A25&); };
+struct A26 { A26(I, C); A26(C, I, C); void* operator new(decltype(sizeof 0), A26, C); void f(A26, int); void operator[](A26); A26& operator=(const A26&); };
+struct A27 { A27(E, int); A27(int, E, int); void* operator new(decltype(sizeof 0), A27, int); void f(A27, int); void operator[](A27); A27& operator=(const A27&); };
+struct A28 { A28(E, W<int>); A28(W<int>, E, W<int>); void* operator new(decltype(sizeof 0), A28, W<int>); void f(A28, int); void operator[](A28); A28& operator=(const A28&); };
+struct A29 { A29(E, C); A29(C, E, C); void* operator new(decltype(sizeof 0), A29, C); void f(A29, int); void operator[](A29); A29& operator=(const A29&); };
+struct A30 { A30(D, int); A30(int, D, int); void* operator new(decltype(sizeof 0), A30, int); void f(A30, int); void operator[](A30); A30& operator=(const A30&); };
+struct A31 { A31(D, W<int>); A31(W<int>, D, W<int>); void* operator new(decltype(sizeof 0), A31, W<int>); void f(A31, int); void operator[](A31); A31& operator=(const A31&); };
+struct A32 { A32(D, C); A32(C, D, C); void* operator new(decltype(sizeof 0), A32, C); void f(A32, int); void operator[](A32); A32& operator=(const A32&); };
+struct A33 { A33(int&&, int); A33(int, int&&, int); void* operator new(decltype(sizeof 0), A33, int); void f(A33, int); void operator[](A33); A33& operator=(const A33&); };
+struct A34 { A34(int&&, W<int>); A34(W<int>, int&&, W<int>); void* operator new(decltype(sizeof 0), A34, W<int>); void f(A34, int); void operator[](A34); A34& operator=(const A34&); };
+struct A35 { A35(int&&, C); A35(C, int&&, C); void* operator new(decltype(sizeof 0), A35, C); void f(A35, int); void operator[](A35); A35& operator=(const A35&); };
+X(0, take<T>({Z<T>::zero, {1}}))
+X(1, take<T>({Z<T>::zero, 1}))
+X(2, take<T>({{1}, Z<T>::zero, {2}}))
+X(3, take<T>({1, Z<T>::zero, 2}))
+X(4, T({Z<T>::zero, {1}}))
+X(5, T({Z<T>::zero, 1}))
+X(6, T{Z<T>::zero, {1}})
+X(7, T(Z<T>::zero, {1}))
+X(8, T{{Z<T>::zero, {1}}})
+X(9, take_c<T>({Z<T>::zero, {Z<T>::f}}))
+X(10, take_c<T>({Z<T>::zero, Z<T>::bits.b}))
+X(11, take<T>({Z<T>::bits.b, Z<T>::zero, 3}))
+X(12, take<T>({Z<T>::zero, {Z<T>::ll}}))
+X(13, T({{1}, Z<T>::zero, {2}}))
+X(14, new T({Z<T>::zero, {1}}))
+X(15, new ({Z<T>::zero, {1}}, {2}) T(Z<T>::zero, 1))
+X(16, static_cast<T (*)()>(0)()[{Z<T>::zero, {1}}])
+X(17, static_cast<T (*)()>(0)() = {Z<T>::zero, {1}})
+X(18, static_cast<T (*)()>(0)().f({Z<T>::zero, {1}}, 1))
+X(19, Ag{Z<T>::zero, Z<T>::zero})
+X(20, W<T>{{Z<T>::zero, {1}}})
+X(21, two({K(1)}, Z<T>::zero))
+X(22, two(W<K>{1}, Z<T>::zero))
+X(23, take2(1, {Z<T>::zero}, {Z<T>::zero}))
+X(24, W<T>{Z<T>::zero, 1})
+X(25, take<Ag>({Z<T>::zero, {Z<T>::zero}}))
+X(26, take<W<Ag>>({Z<T>::zero, Z<T>::zero}))
+X(27, take<W<Ag>>({{Z<T>::zero, Z<T>::zero}}))
+template <class T> constexpr unsigned long long all_of() {
+    unsigned long long bits = 0;
+    bits |= (unsigned long long)k0<T, int> << 0; bits |= (unsigned long long)k1<T, int> << 1; bits |= (unsigned long long)k2<T, int> << 2; bits |= (unsigned long long)k3<T, int> << 3; bits |= (unsigned long long)k4<T, int> << 4; bits |= (unsigned long long)k5<T, int> << 5; bits |= (unsigned long long)k6<T, int> << 6; bits |= (unsigned long long)k7<T, int> << 7; bits |= (unsigned long long)k8<T, int> << 8; bits |= (unsigned long long)k9<T, int> << 9; bits |= (unsigned long long)k10<T, int> << 10; bits |= (unsigned long long)k11<T, int> << 11; bits |= (unsigned long long)k12<T, int> << 12; bits |= (unsigned long long)k13<T, int> << 13; bits |= (unsigned long long)k14<T, int> << 14; bits |= (unsigned long long)k15<T, int> << 15; bits |= (unsigned long long)k16<T, int> << 16; bits |= (unsigned long long)k17<T, int> << 17; bits |= (unsigned long long)k18<T, int> << 18; bits |= (unsigned long long)k19<T, int> << 19; bits |= (unsigned long long)k20<T, int> << 20; bits |= (unsigned long long)k21<T, int> << 21; bits |= (unsigned long long)k22<T, int> << 22; bits |= (unsigned long long)k23<T, int> << 23; bits |= (unsigned long long)k24<T, int> << 24; bits |= (unsigned long long)k25<T, int> << 25; bits |= (unsigned long long)k26<T, int> << 26; bits |= (unsigned long long)k27<T, int> << 27;
+    return bits;
+}
+unsigned long long c_0() { constexpr unsigned long long n = all_of<A0>(); return n; }
+unsigned long long c_1() { constexpr unsigned long long n = all_of<A1>(); return n; }
+unsigned long long c_2() { constexpr unsigned long long n = all_of<A2>(); return n; }
+unsigned long long c_3() { constexpr unsigned long long n = all_of<A3>(); return n; }
+unsigned long long c_4() { constexpr unsigned long long n = all_of<A4>(); return n; }
+unsigned long long c_5() { constexpr unsigned long long n = all_of<A5>(); return n; }
+unsigned long long c_6() { constexpr unsigned long long n = all_of<A6>(); return n; }
+unsigned long long c_7() { constexpr unsigned long long n = all_of<A7>(); return n; }
+unsigned long long c_8() { constexpr unsigned long long n = all_of<A8>(); return n; }
+unsigned long long c_9() { constexpr unsigned long long n = all_of<A9>(); return n; }
+unsigned long long c_10() { constexpr unsigned long long n = all_of<A10>(); return n; }
+unsigned long long c_11() { constexpr unsigned long long n = all_of<A11>(); return n; }
+unsigned long long c_12() { constexpr unsigned long long n = all_of<A12>(); return n; }
+unsigned long long c_13() { constexpr unsigned long long n = all_of<A13>(); return n; }
+unsigned long long c_14() { constexpr unsigned long long n = all_of<A14>(); return n; }
+unsigned long long c_15() { constexpr unsigned long long n = all_of<A15>(); return n; }
+unsigned long long c_16() { constexpr unsigned long long n = all_of<A16>(); return n; }
+unsigned long long c_17() { constexpr unsigned long long n = all_of<A17>(); return n; }
+unsigned long long c_18() { constexpr unsigned long long n = all_of<A18>(); return n; }
+unsigned long long c_19() { constexpr unsigned long long n = all_of<A19>(); return n; }
+unsigned long long c_20() { constexpr unsigned long long n = all_of<A20>(); return n; }
+unsigned long long c_21() { constexpr unsigned long long n = all_of<A21>(); return n; }
+unsigned long long c_22() { constexpr unsigned long long n = all_of<A22>(); return n; }
+unsigned long long c_23() { constexpr unsigned long long n = all_of<A23>(); return n; }
+unsigned long long c_24() { constexpr unsigned long long n = all_of<A24>(); return n; }
+unsigned long long c_25() { constexpr unsigned long long n = all_of<A25>(); return n; }
+unsigned long long c_26() { constexpr unsigned long long n = all_of<A26>(); return n; }
+unsigned long long c_27() { constexpr unsigned long long n = all_of<A27>(); return n; }
+unsigned long long c_28() { constexpr unsigned long long n = all_of<A28>(); return n; }
+unsigned long long c_29() { constexpr unsigned long long n = all_of<A29>(); return n; }
+unsigned long long c_30() { constexpr unsigned long long n = all_of<A30>(); return n; }
+unsigned long long c_31() { constexpr unsigned long long n = all_of<A31>(); return n; }
+unsigned long long c_32() { constexpr unsigned long long n = all_of<A32>(); return n; }
+unsigned long long c_33() { constexpr unsigned long long n = all_of<A33>(); return n; }
+unsigned long long c_34() { constexpr unsigned long long n = all_of<A34>(); return n; }
+unsigned long long c_35() { constexpr unsigned long long n = all_of<A35>(); return n; }
+int run() {
+    unsigned long long n = 0;
+    n = n * 31 + c_0();
+    n = n * 31 + c_1();
+    n = n * 31 + c_2();
+    n = n * 31 + c_3();
+    n = n * 31 + c_4();
+    n = n * 31 + c_5();
+    n = n * 31 + c_6();
+    n = n * 31 + c_7();
+    n = n * 31 + c_8();
+    n = n * 31 + c_9();
+    n = n * 31 + c_10();
+    n = n * 31 + c_11();
+    n = n * 31 + c_12();
+    n = n * 31 + c_13();
+    n = n * 31 + c_14();
+    n = n * 31 + c_15();
+    n = n * 31 + c_16();
+    n = n * 31 + c_17();
+    n = n * 31 + c_18();
+    n = n * 31 + c_19();
+    n = n * 31 + c_20();
+    n = n * 31 + c_21();
+    n = n * 31 + c_22();
+    n = n * 31 + c_23();
+    n = n * 31 + c_24();
+    n = n * 31 + c_25();
+    n = n * 31 + c_26();
+    n = n * 31 + c_27();
+    n = n * 31 + c_28();
+    n = n * 31 + c_29();
+    n = n * 31 + c_30();
+    n = n * 31 + c_31();
+    n = n * 31 + c_32();
+    n = n * 31 + c_33();
+    n = n * 31 + c_34();
+    n = n * 31 + c_35();
+    return (int)(n % 100003);
+}

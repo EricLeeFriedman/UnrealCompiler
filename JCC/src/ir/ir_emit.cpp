@@ -6547,6 +6547,7 @@ i32 namespace_lambda(Emit* e, const Type& c);
 Val constant_expr(Emit* e, u32 node, QualType type);
 struct Temporaries;
 static bool constant_pointer(Emit* e, u32 var, u32 inst, QualType type, Str* address);
+static bool constant_address(Emit* e, u32 var, u32 inst, QualType type, Str* address);
 static u32 reference_cast_of_temporary(Emit* e, u32 node);
 static bool holds_lambda(const Parser* p, u32 node, u32 depth);
 bool constant_value_text(Emit* e, bool is_constant, QualType type, u32 var, u32 inst, u64 size, bool evaluated_only, Str* value_text, Temporaries* temporaries);
@@ -10128,6 +10129,151 @@ static bool constant_from_around(Emit* e, u32 decl, Str* address) {
     return true;
 }
 
+// The type of the lvalue at `node`, a name or a member of one ("r", "r.p.x"), where the name's object is of type `whole`; and in *bytes how far
+// into that it is. 0 for anything else, a member that is a reference or one of a base.
+static QualType member_reached(Sema* s, u32 node, QualType whole, u64* bytes) {
+    const Parser* p = s->p;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Name) return whole;
+    if (n.kind == NodeKind::Paren) return member_reached(s, n.first, whole, bytes);
+    if (n.kind != NodeKind::Member || n.op == static_cast<u16>(Tok::Arrow)) return 0;
+    const QualType object = member_reached(s, n.first, whole, bytes);
+    if (object == 0 || canonical_type(s, object).kind != TypeKind::Record || tok_at(s, n.tok).kind != Tok::Identifier) return 0;
+    Why why = Why::None;
+    const RecordLayout* layout = sema_type_layout(s, object, &why);
+    u64 bits = 0;
+    u32 member = 0;
+    u32 inst = 0;
+    if (layout == nullptr || !find_member_through_unnamed(s, layout, tok_at(s, n.tok).ident, 0, &bits, &member, &inst) || bits % 8 != 0) return 0;
+    const QualType type = decl_type(s, member, inst);
+    if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) return 0;
+    *bytes += bits / 8;
+    return type;
+}
+
+// Whether the lvalue at `node` is one a constant expression may name: no value is read on the way to it but a constexpr one ("*p" of a pointer
+// that is const alone, a member that is a reference and a call of a function that is not constexpr are none).
+static bool constant_place(Emit* e, u32 node, u32 depth) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    if (node == 0 || depth > 32) return false;
+    const Node& n = p->nodes.data[node];
+    if (n.kind == NodeKind::Paren || n.kind == NodeKind::Construct) return constant_place(e, n.kind == NodeKind::Paren ? n.first : n.last, depth + 1);
+    if ((n.kind == NodeKind::InitList || n.kind == NodeKind::ParenInit) && n.first == n.last) return constant_place(e, n.first, depth + 1);
+    if (n.kind == NodeKind::CStyleCast || n.kind == NodeKind::NamedCast) return constant_place(e, n.last, depth + 1);
+    if (n.kind == NodeKind::String) return true;
+    if (n.kind == NodeKind::Name) {
+        u32 decl = n.ref;
+        u32 inst = 0;
+        if (decl == 0 || p->decls.data[decl].kind != DeclKind::Var) return true;
+        const Decl& d = p->decls.data[decl];
+        if (has_specifier(s, decl, Kw::thread_local_)) return false;
+        const QualType type = (d.flags & kDeclLocal) ? declared_type(e, decl) : decl_type(s, decl, inst);
+        if (type == 0 || is_unresolved(s, type) || !is_reference(s, type)) return true;
+        return d.init != 0 && constant_place(e, d.init, depth + 1);
+    }
+    // A pointer's value: a constexpr variable's, an address, an array's, or one of these and a number.
+    const auto pointer = [&](u32 from) {
+        while (p->nodes.data[from].kind == NodeKind::Paren) from = p->nodes.data[from].first;
+        const Node& v = p->nodes.data[from];
+        if (v.kind == NodeKind::Unary && static_cast<Tok>(v.op) == Tok::Amp) return constant_place(e, v.first, depth + 1);
+        const u32 base = v.kind == NodeKind::Binary ? v.first : from;
+        const QualType type = body_expr(&e->typer, base).type;
+        if (type == 0 || is_unresolved(s, type)) return false;
+        if (canonical_type(s, type).kind == TypeKind::Array) return constant_place(e, base, depth + 1);
+        const Node& b = p->nodes.data[base];
+        return b.kind == NodeKind::Name && b.ref != 0 && has_specifier(s, b.ref, Kw::constexpr_);
+    };
+    if (n.kind == NodeKind::Member) {
+        u32 named = 0;
+        u32 inst = 0;
+        if (!body_member(&e->typer, node, &named, &inst) || named == 0) return false;
+        if (p->decls.data[named].kind != DeclKind::Field) return true;
+        const QualType type = decl_type(s, named, inst);
+        if (type == 0 || is_unresolved(s, type) || is_reference(s, type)) return false;
+        return n.op == static_cast<u16>(Tok::Arrow) ? pointer(n.first) : constant_place(e, n.first, depth + 1);
+    }
+    if (n.kind == NodeKind::Subscript || (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star)) {
+        if (n.kind == NodeKind::Subscript) {
+            Value at = {};
+            Why why = Why::None;
+            if (n.first == 0 || !scalar_node(s, p->nodes.data[n.first].next, e->typer.env, &at, &why)) return false;
+        }
+        return pointer(n.first);
+    }
+    if (n.kind != NodeKind::Call || n.first == 0) return false;
+    u32 function = 0;
+    u32 inst = 0;
+    return body_callee(&e->typer, node, &function, &inst) && function != 0 && function_is_constexpr(s, function);
+}
+
+// What a reference of a block refers to, where that is the same object each time ("int& r = global;"): a lambda that names it captures
+// nothing, and a member of a local class may name it too, as it is never odr-used. False for any other.
+static bool refers_from_around(Emit* e, u32 decl, Str* address) {
+    Sema* s = e->s;
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || d.init == 0 || !(d.flags & kDeclLocal) || has_specifier(s, decl, Kw::static_)) return false;
+    // (Bound to a variable of the block or to a part of one, as most are: told at once.)
+    u32 bound = d.init;
+    for (u32 steps = 0; steps < 32 && bound != 0; ++steps) {
+        const Node& n = p->nodes.data[bound];
+        const bool part =
+            (n.kind == NodeKind::Member && n.op != static_cast<u16>(Tok::Arrow)) || n.kind == NodeKind::Subscript || n.kind == NodeKind::Paren;
+        if (!part) break;
+        bound = n.first;
+    }
+    if (bound == 0 || p->nodes.data[bound].kind == NodeKind::This) return false;
+    const u32 named = p->nodes.data[bound].kind == NodeKind::Name ? p->nodes.data[bound].ref : 0;
+    if (named != 0 && p->decls.data[named].kind == DeclKind::Param) return false;
+    const QualType type = declared_type(e, decl);
+    if (type == 0 || is_unresolved(s, type) || !is_reference(s, type)) return false;
+    if (named != 0 && p->decls.data[named].kind == DeclKind::Var && (p->decls.data[named].flags & kDeclLocal)) {
+        const QualType of = declared_type(e, named);
+        if (of == 0 || is_unresolved(s, of)) return false;
+        const bool refers = is_reference(s, of);
+        if (!refers && !has_specifier(s, named, Kw::static_)) return false;
+        // ("int& q = r.a;": a member of what r refers to, or of a static variable.)
+        u64 bytes = 0;
+        const QualType held = member_reached(s, d.init, refers ? canonical_type(s, of).a : of, &bytes);
+        if (held != 0 && (canonical(s, held) & ~kQualMask) == (canonical(s, canonical_type(s, type).a) & ~kQualMask)) {
+            Str whole = {};
+            if (refers) {
+                if (!refers_from_around(e, named, &whole)) return false;
+            } else if (!has_specifier(s, named, Kw::thread_local_)) {
+                const u32 outer_place = e->place_of;
+                e->place_of = bound;
+                whole = expr(e, bound).text;
+                e->place_of = outer_place;
+                if (e->why != nullptr || whole.len == 0 || whole.data[0] != '@') return false;
+            }
+            if (whole.len != 0) {
+                const u64 at = arena_pos(e->scratch);
+                if (bytes != 0) putf(e->scratch, "getelementptr inbounds (i8, ptr %.*s, i64 %llu)", S(whole), static_cast<unsigned long long>(bytes));
+                *address = bytes == 0 ? whole : Str{reinterpret_cast<const char*>(e->scratch->base) + at, arena_pos(e->scratch) - at};
+                return true;
+            }
+        }
+    }
+    if (p->nodes.data[bound].kind == NodeKind::String && p->nodes.data[d.init].kind != NodeKind::Subscript) {
+        // ("const char (&r)[4] = "abc";")
+        const Type array = canonical_type(s, canonical_type(s, type).a);
+        const QualType literal = body_expr(&e->typer, bound).type;
+        if (array.kind != TypeKind::Array || literal == 0 || canonical_type(s, literal).kind != TypeKind::Array) return false;
+        const Str text = expr(e, bound).text;
+        if (e->why != nullptr || text.len == 0 || text.data[0] != '@') return false;
+        *address = text;
+        return true;
+    }
+    if (!constant_place(e, d.init, 0)) return false;
+    Typer* t = &e->typer;
+    const u32 subs = s->pack_subs.count;
+    bind_auto_subs(t);
+    const bool made = constant_address(e, decl, t->env.inst, canonical(s, type), address);
+    s->pack_subs.truncate(subs);
+    return made && address->len != 0;
+}
+
 // The value of constant number `decl`, a local of the function around the lambda or the local class being generated: what its
 // initializer gives there, with the types of the "auto" parameters of the lambdas around it for this call.
 static bool local_number(Emit* e, u32 decl, Value* out) {
@@ -10690,6 +10836,12 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     bool outer_local = local && d.kind == DeclKind::Var &&
                        ((e->typer.lambda_count != 0 && d.tok < p->nodes.data[e->typer.lambdas[e->typer.lambda_count - 1]].tok) ||
                         (e->typer.function != 0 && d.tok < p->decls.data[e->typer.function].tok));
+    if (Str referred = {}; outer_local && is_reference(s, declared) && !is_captured(e, decl) && refers_from_around(e, decl, &referred)) {
+        v.text = referred;
+        v.type = canonical_type(s, declared).a;
+        v.scalar = scalar_of(s, v.type);
+        return v;
+    }
     // (Wanted as an object, unless by way of a choice that gives a value, "const int& r = b ? k : 1;".)
     bool as_object = wants_place(e, node);
     if (as_object && outer_local && e->place_of != node && p->nodes.data[e->place_of].kind == NodeKind::Conditional) {
@@ -11772,6 +11924,20 @@ Val name_expr(Emit* e, u32 node) {
     u32 decl = 0;
     u32 inst = 0;
     if (!body_name(&e->typer, node, &decl, &inst)) decl = n.ref;
+    if (QualType type = 0; decl == 0) {
+        const u32 allocation = implicit_allocation_named(e->s, n, &type);
+        if (allocation != 0) {
+            Module* m = e->m;
+            Val named = {};
+            named.type = type;
+            named.is_lvalue = true;
+            if (allocation == kNameOperatorNew) named.text = str_lit("@\"??2@YAPEAX_K@Z\""), m->uses_new = true;
+            if (allocation == kNameOperatorNewArray) named.text = str_lit("@\"??_U@YAPEAX_K@Z\""), m->uses_new_array = true;
+            if (allocation == kNameOperatorDelete) named.text = str_lit("@\"??3@YAXPEAX@Z\""), m->uses_delete_plain = true;
+            if (allocation == kNameOperatorDeleteArray) named.text = str_lit("@\"??_V@YAXPEAX@Z\""), m->uses_delete_array = true;
+            return named;
+        }
+    }
     // (Or found as a function that is not a template beside it, "G<short>" beside "G()".)
     DeclKind named_kind = decl != 0 ? e->s->p->decls.data[decl].kind : DeclKind::None;
     if (named_kind == DeclKind::FunctionTemplate || (named_kind == DeclKind::Function && tok_is(e->s, n.tok + 1, Tok::Less) && skip_template_args(e->s, n.tok + 1) != 0)) {
@@ -14552,6 +14718,11 @@ Str converted_for_reference(Emit* e, u32 arg, QualType to, bool rvalue, bool cas
         return at;
     }
     Expr written = body_expr(&e->typer, arg);
+    if (written.type == 0) {
+        // (The name of several functions, or of a template: of the type of the one that the constructor chosen takes.)
+        const OverloadResult made = body_constructor(&e->typer, canonical(s, to) & ~kQualMask, arg, cast);
+        if (made.kind == Overload::Chosen) written = body_expr(&e->typer, arg);
+    }
     if (written.type == 0) return Str{};
     QualType from = canonical(s, written.type) & ~kQualMask;
     QualType target = canonical(s, to) & ~kQualMask;
@@ -23883,10 +24054,12 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
         // [over.match.copy].)
         if (n.kind == NodeKind::InitList) only = n.first != 0 && n.first == n.last ? n.first : 0;
         const QualType written = n.kind == NodeKind::Construct ? body_expr(&e->typer, init).type : 0;
+        bool cast = false;
         if (written != 0 && (canonical(s, written) & ~kQualMask) == (canonical(s, type) & ~kQualMask)) {
             // ("T(v)": its one argument, after the type. "S(v)" of another class is the object converted.)
             u32 arg = n.first != 0 ? p->nodes.data[n.first].next : 0;
             only = arg != 0 && p->nodes.data[arg].next == 0 ? arg : 0;
+            cast = only != 0 && r.kind == Overload::Chosen;
         }
         // (Or the one element of a pack, "T(std::forward<Args>(args)...)": its pattern, for that element.)
         PackUse one = {};
@@ -23908,7 +24081,8 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
             if (converter == r.converter) converter_inst = r.converter_inst;
             if (converter != 0) {
                 e->part = part;
-                converted_into(e, only, source, from, type, converter, converter_inst, to, direct || n.kind == NodeKind::InitList ? &r : nullptr);
+                converted_into(e, only, source, from, type, converter, converter_inst, to,
+                               direct || cast || n.kind == NodeKind::InitList ? &r : nullptr);
                 if (element) body_pack_end(&e->typer, one, around);
                 return;
             }
@@ -29010,19 +29184,10 @@ static bool list_makes_referred(Emit* e, u32 first, QualType referred) {
 
 static bool holds_lambda(const Parser* p, u32 node, u32 depth);
 
-// Whether variable `var`, a reference or a pointer of type `type`, has an initializer that is constant and calls a function or names an
-// element; and in *address what a reference is bound to, or the variable or the function that a pointer points to (empty for a string or null).
-static bool constant_pointer(Emit* e, u32 var, u32 inst, QualType type, Str* address) {
+// Whether the initializer of variable `var`, a reference or a pointer of type `type`, is constant; and in *address what it refers to, as
+// constant_pointer() tells it.
+static bool constant_address(Emit* e, u32 var, u32 inst, QualType type, Str* address) {
     const TypeKind kind = canonical_type(e->s, type).kind;
-    const Parser* p = e->s->p;
-    if (p->lang_c || (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef && kind != TypeKind::Pointer)) return false;
-    // (Or a reference bound to an element, "int& r = *(row + 1);".)
-    u32 init = p->decls.data[var].init;
-    while (init != 0 && p->nodes.data[init].kind == NodeKind::Paren) init = p->nodes.data[init].first;
-    const Node n = p->nodes.data[init];
-    const bool element = kind != TypeKind::Pointer && init != 0 &&
-                         (n.kind == NodeKind::Subscript || (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star));
-    if (!element && !calls_something(e->s, p->decls.data[var].init, 0)) return false;
     Str text = {};
     const char* why = e->why;
     const bool made = constant_value_text(e, true, canonical(e->s, type) & ~kQualMask, var, inst, 8, true, &text, nullptr);
@@ -29039,6 +29204,22 @@ static bool constant_pointer(Emit* e, u32 var, u32 inst, QualType type, Str* add
     const Str symbol = names && at + 2 < address->len ? Str{address->data + at, 2} : Str{};
     if (!str_eq(symbol, str_lit("@\"")) || (at + 7 < address->len && std::memcmp(address->data + at, "@\"??_C@", 7) == 0)) *address = Str{};
     return true;
+}
+
+// Whether variable `var`, a reference or a pointer of type `type`, has an initializer that is constant and calls a function or names an
+// element; and in *address what a reference is bound to, or the variable or the function that a pointer points to (empty for a string or null).
+static bool constant_pointer(Emit* e, u32 var, u32 inst, QualType type, Str* address) {
+    const TypeKind kind = canonical_type(e->s, type).kind;
+    const Parser* p = e->s->p;
+    if (p->lang_c || (kind != TypeKind::LValueRef && kind != TypeKind::RValueRef && kind != TypeKind::Pointer)) return false;
+    // (Or a reference bound to an element, "int& r = *(row + 1);".)
+    u32 init = p->decls.data[var].init;
+    while (init != 0 && p->nodes.data[init].kind == NodeKind::Paren) init = p->nodes.data[init].first;
+    const Node n = p->nodes.data[init];
+    const bool element = kind != TypeKind::Pointer && init != 0 &&
+                         (n.kind == NodeKind::Subscript || (n.kind == NodeKind::Unary && static_cast<Tok>(n.op) == Tok::Star));
+    if (!element && !calls_something(e->s, p->decls.data[var].init, 0)) return false;
+    return constant_address(e, var, inst, type, address);
 }
 
 // A constexpr variable of a block that is an object, an array, a pointer or a reference, whose initializer calls a function or a constructor: its value,
@@ -34968,7 +35149,9 @@ void find_captures(Emit* e, u32 lambda, u32 node, u32 first, u32 depth) {
     if (const u32 whole = n.kind == NodeKind::Member || n.kind == NodeKind::Subscript ? constant_of_part(e, lambda, node) : 0; whole != 0) {
         // (A number in a constant object or array, only read: the object is not captured, as a constant number is not.)
         const u32 outside = typed_inside_begin(e, lambda);
-        const QualType type = body_expr(&e->typer, node).type;
+        QualType type = body_expr(&e->typer, node).type;
+        // ("a[k]" of a generic lambda's k has no type yet: an element's, as a is an array.)
+        if ((type == 0 || is_unresolved(s, type)) && n.kind == NodeKind::Subscript) type = canonical_type(s, body_expr(&e->typer, n.first).type).a;
         e->typer.lambda_count = outside;
         const TypeKind kind = type != 0 && !is_unresolved(s, type) ? canonical_type(s, type).kind : TypeKind::Record;
         const u32 decl = p->nodes.data[whole].ref;
@@ -35181,6 +35364,8 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
             if (d.tok >= ln.tok) return;  // declared inside the lambda
             if (d.kind == DeclKind::Var && !(d.flags & kDeclLocal)) return;
             if (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::extern_) || has_specifier(s, decl, Kw::thread_local_)) return;
+            // (Nor a reference to what is the same object each time, however it is named.)
+            if (Str referred = {}; !listed && refers_from_around(e, decl, &referred)) return;
             // (A constant number is its value where it is read: not captured, unless the capture list names it.)
             if (!listed && is_local_constant(e, decl)) {
                 Scalar sc = scalar_of(s, declared_type(e, decl));

@@ -630,7 +630,7 @@ static bool explicit_object_clash(Sema* s, u32 a, u32 b) {
     const Type of = canonical_type(s, object);
     if (of.kind != TypeKind::Record || of.a != s->p->scopes.data[s->p->decls.data[a].scope].owner) return false;
     const u32 cv = (qt_quals(object) & kQualConst ? static_cast<u32>(kTypeConst) : 0u) | (qt_quals(object) & kQualVolatile ? static_cast<u32>(kTypeVolatile) : 0u);
-    if (cv != (tb.flags & (kTypeConst | kTypeVolatile))) return false;
+    if (cv != static_cast<u32>(tb.flags & (kTypeConst | kTypeVolatile))) return false;
     if (tb.flags & kTypeRefLValue) return given.kind == TypeKind::LValueRef;
     if (tb.flags & kTypeRefRValue) return given.kind == TypeKind::RValueRef;
     return true;

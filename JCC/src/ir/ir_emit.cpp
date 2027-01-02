@@ -10272,6 +10272,16 @@ Val declared_expr(Emit* e, u32 node, u32 decl) {
     }
     for (u32 i = 0; i < e->captured_count; ++i) {
         if (e->captured[i] != decl) continue;
+        // (A reference to what is the same object each time is that object here too: the copy of it that "[r]" holds is not read.)
+        const QualType held = declared_type(e, decl);
+        if (Str referred = {}; held != 0 && !is_unresolved(s, held) && is_reference(s, held) && refers_from_around(e, decl, &referred)) {
+            Val object = {};
+            object.text = referred;
+            object.type = typed.type;
+            object.scalar = scalar_of(s, typed.type);
+            object.is_lvalue = true;
+            return object;
+        }
         // In a lambda's function, a variable it captures: its slot holds the address of the
         // variable, or of the closure's copy of it.
         ensure_block(e);

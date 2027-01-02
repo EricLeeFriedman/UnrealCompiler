@@ -11458,7 +11458,12 @@ static void report_range_element(Typer* t, u32 node) {
         if (canonical_type(s, over.type).kind == TypeKind::Array ||
             (range_has_member(s, over, str_lit("begin")) && range_has_member(s, over, str_lit("end")))) {
             RangeFor copied = {};
-            if (!body_range_for(t, node, &copied) || p->decls.data[copied.variable].kind != DeclKind::Var || copied.iterator == 0 || is_unresolved(s, copied.iterator)) return;
+            if (!body_range_for(t, node, &copied)) {
+                // ("for (auto x : t)" of a const "T" whose "begin" is not const.)
+                if (copied.no_call) report_no_range(t, copied);
+                return;
+            }
+            if (p->decls.data[copied.variable].kind != DeclKind::Var || copied.iterator == 0 || is_unresolved(s, copied.iterator)) return;
             Expr element = copied.element;
             const Type it = canonical_type(s, copied.iterator);
             if (copied.is_array && it.kind == TypeKind::Pointer) {
@@ -39719,6 +39724,11 @@ static bool range_member(Sema* s, u32 function, const Expr& over, Str word, u32*
         want_body(s, r.decl, r.inst);
         *result = r.value;
         return true;
+    }
+    // (A const range's "begin" that is not const is none.)
+    if (qt_quals(canonical(s, over.type)) != 0 && resolve_call(s, function, found, id.value, *inst, &over, nullptr, 0, false, nullptr, 0).kind == Overload::None) {
+        *none = true;
+        return false;
     }
     want_body(s, *fn, *inst);
     *result = call_result(s, *fn, *inst);

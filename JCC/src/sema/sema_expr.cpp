@@ -199,6 +199,11 @@ Expr unknown() { return Expr{}; }
 
 // `made`, a pointer to the function that `named` is, "&f<int>": what it is given to may mean another one, as of the name (Expr::address_args).
 static Expr with_open_arguments(Expr made, const Expr& named) {
+    if (named.address_set == kFunctionSet && named.address_count == 0) {
+        made.address_set = kFunctionSet;
+        made.address_inst = named.address_inst;
+        made.takes_address = true;
+    }
     if (named.address_count == 0) return made;
     made.address_set = named.address_set;
     made.address_inst = named.address_inst;
@@ -8189,12 +8194,29 @@ static bool only_function_of_namespace(Sema* s, u32 decl) {
 
 static bool builtin_argument(Sema* s, u32 tok);
 
+// The name of an allocation function declared in every translation unit, of type `type` (implicit_allocation_named). One that frees has a
+// second form, with the size: a set of two, as an argument, and the plain one elsewhere.
+static Expr allocation_set(Sema* s, QualType type) {
+    Expr named = lvalue(type);
+    const Type plain = canonical_type(s, type);
+    if (canonical_type(s, plain.a).kind == TypeKind::Pointer) return named;
+    const QualType params[2] = {s->type_lists.data[plain.b], type_builtin(s, Builtin::ULongLong)};
+    const QualType sized = type_function(s, plain.a, params, 2, 0);
+    named.address_set = kFunctionSet;
+    named.address_inst = s->type_lists.count;
+    s->type_lists.push(2);
+    s->type_lists.push(type_pointer(s, type));
+    s->type_lists.push(type_pointer(s, sized));
+    return named;
+}
+
 Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     if (n.extra != 0 && n.extra < n.tok && !t->in_template && !t->judging && t->body_inst == 0 && !t->s->p->lang_c)
         check_name_qualified_by_template(t->s, n.extra, n.tok, t->function != 0 ? t->s->p->decls.data[t->function].scope : 0);  // "TA::x"
     u32 decl = 0;
     u32 inst = 0;
     if (!resolve_name(t, n, &decl, &inst)) {
+        if (QualType allocation = 0; implicit_allocation_named(t->s, n, &allocation) != 0) return allocation_set(t->s, allocation);
         report_undeclared_name(t, n);
         report_missing_namespace_member(t, n);
         return unknown();
@@ -21687,6 +21709,7 @@ static bool names_no_one_function(Sema* s, u32 init) {
         node = around.first;
     }
     const Node& named = p->nodes.data[node];
+    if (QualType type = 0; implicit_allocation_named(s, named, &type) != 0) return true;
     if (named.kind != NodeKind::Name || named.ref == 0 || tok_is(s, named.tok + 1, Tok::Less) || tok_is(s, named.tok + 1, Tok::LParen)) return false;
     const Decl& f = p->decls.data[named.ref];
     if (f.name == 0 || f.name >= kNameSpecial) return false;
@@ -27857,7 +27880,7 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
         const u32 cuts = s->depth_cuts;
         Expr e = type_expr_uncached(t, node, depth);
         // (Nor is one whose function what it is given to may still change: its arguments are not kept with the type.)
-        if (e.address_count != 0) return e;
+        if (e.address_count != 0 || e.address_set == kFunctionSet) return e;
         bool found_invalid = t->invalid && !was_invalid;
         // (An answer the limit on judged operands cut short is not kept, so it is asked again.)
         if ((found_invalid || e.type == 0 || is_unresolved(s, e.type)) && cut_short(s, cuts)) return e;
@@ -27885,7 +27908,7 @@ Expr type_expr(Typer* t, u32 node, u32 depth) {
     if (depth < 8) type_chain(t, node);
     const u32 cuts = s->depth_cuts;
     Expr e = type_expr_uncached(t, node, depth);
-    if (e.address_count != 0) return e;
+    if (e.address_count != 0 || e.address_set == kFunctionSet) return e;
     if ((e.type == 0 || is_unresolved(s, e.type)) && cut_short(s, cuts)) return e;
     if (s->report_muted != 0 && (e.type == 0 || is_unresolved(s, e.type))) return e;
     // (The whole call typed to judge or to deduce a type, "auto x = f(1);", is typed again where it is written, to say what is wrong with it.
@@ -43042,6 +43065,23 @@ bool body_allocation_told_alignment(Typer* t, u32 node) {
 bool body_by_global_new(Typer* t, u32 node) {
     const u64* chosen = type_expr(t, node, 0).type != 0 ? t->s->callees.find(node_key(t, node)) : nullptr;
     return chosen != nullptr && (*chosen >> 32) == 0xFFFFFFFEu;
+}
+
+// "::operator new" or "::operator delete", with no <new>, named and not called ("{::operator new, ::operator delete}"): the kName of the one
+// that is declared in every translation unit, and in *type its type, the form with one parameter. 0 for any other name.
+u32 implicit_allocation_named(Sema* s, const Node& n, QualType* type) {
+    if (n.kind != NodeKind::Name || n.ref != 0 || s->p->lang_c) return 0;
+    const u32 tok = tok_is(s, n.tok, Tok::ColonColon) ? n.tok + 1 : n.tok;
+    if (kw_at(s, tok) != Kw::operator_ ||
+        (tok_is(s, tok - 1, Tok::ColonColon) && tok_is(s, tok - 2, Tok::Identifier) && kw_at(s, tok - 2) == Kw::none))
+        return 0;
+    const u32 name = operator_function_name(s, tok);
+    if (name < kNameOperatorNew || name > kNameOperatorDeleteArray) return 0;
+    const bool frees = name == kNameOperatorDelete || name == kNameOperatorDeleteArray;
+    const QualType memory = type_pointer(s, type_builtin(s, Builtin::Void));
+    const QualType param = frees ? memory : type_builtin(s, Builtin::ULongLong);
+    *type = type_function(s, frees ? type_builtin(s, Builtin::Void) : memory, &param, 1, 0);
+    return name;
 }
 
 bool body_implicit_allocation(Typer* t, u32 node) {

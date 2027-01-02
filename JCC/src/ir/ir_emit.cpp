@@ -11872,6 +11872,20 @@ Val name_expr(Emit* e, u32 node) {
     u32 decl = 0;
     u32 inst = 0;
     if (!body_name(&e->typer, node, &decl, &inst)) decl = n.ref;
+    if (QualType type = 0; decl == 0) {
+        const u32 allocation = implicit_allocation_named(e->s, n, &type);
+        if (allocation != 0) {
+            Module* m = e->m;
+            Val named = {};
+            named.type = type;
+            named.is_lvalue = true;
+            if (allocation == kNameOperatorNew) named.text = str_lit("@\"??2@YAPEAX_K@Z\""), m->uses_new = true;
+            if (allocation == kNameOperatorNewArray) named.text = str_lit("@\"??_U@YAPEAX_K@Z\""), m->uses_new_array = true;
+            if (allocation == kNameOperatorDelete) named.text = str_lit("@\"??3@YAXPEAX@Z\""), m->uses_delete_plain = true;
+            if (allocation == kNameOperatorDeleteArray) named.text = str_lit("@\"??_V@YAXPEAX@Z\""), m->uses_delete_array = true;
+            return named;
+        }
+    }
     // (Or found as a function that is not a template beside it, "G<short>" beside "G()".)
     DeclKind named_kind = decl != 0 ? e->s->p->decls.data[decl].kind : DeclKind::None;
     if (named_kind == DeclKind::FunctionTemplate || (named_kind == DeclKind::Function && tok_is(e->s, n.tok + 1, Tok::Less) && skip_template_args(e->s, n.tok + 1) != 0)) {

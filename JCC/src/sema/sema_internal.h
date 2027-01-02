@@ -1710,6 +1710,8 @@ bool body_by_global_new(Typer* t, u32 node);
 // Whether the call at `node` names an allocation function by "operator new" and the like with no
 // declaration in sight, or none that takes these arguments: one every translation unit has.
 bool body_implicit_allocation(Typer* t, u32 node);
+// The allocation function that `n` names without calling it, where no declaration of one is seen, and its type; 0 if it names none.
+u32 implicit_allocation_named(Sema* s, const Node& n, QualType* type);
 // The array type that the New at `node` names with no bound of its own, "new A" of "using A = int[3]". 0 if it is not one.
 QualType body_new_array(Typer* t, u32 node);
 // Whether a function's declaration is written constexpr or consteval.

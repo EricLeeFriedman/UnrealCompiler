@@ -1,0 +1,28 @@
+// The global allocation functions with no <new>, named and not called: given to pointers, to parameters and compared.
+typedef unsigned long long size_t;
+struct St { void* (*al)(size_t); void (*de)(void*); void* (*aa)(size_t); void (*da)(void*); };
+St& storage() { static St s = {::operator new, ::operator delete, operator new[], operator delete[]}; return s; }
+int c_0() { int* p = (int*)storage().al(4); *p = 4; int r = *p; storage().de(p); return r; }
+int c_1() { int* p = (int*)storage().aa(4); *p = 4; int r = *p; storage().da(p); return r; }
+int c_2() { void* (*a)(size_t) = &::operator new; void (*d)(void*, size_t) = ::operator delete; int* p = (int*)a(4); *p = 3; int r = *p; d(p, 4); return r; }
+template <class F, class G> int use(F f, G g) { void* p = f(8); g(p); return 2; }
+int c_3() { return use(static_cast<void* (*)(size_t)>(::operator new), static_cast<void (*)(void*)>(&operator delete)); }
+int c_4() { void (*d)(void*) = false ? nullptr : static_cast<void (*)(void*)>(::operator delete); return d == static_cast<void (*)(void*)>(operator delete); }
+int take(void (*d)(void*, size_t)) { return 1; }
+int c_7() { return take(::operator delete); }
+int c_8() { return take(&::operator delete[]); }
+struct Own { static void* operator new(size_t n); static void* (*p())(size_t) { return &Own::operator new; } static void* (*q())(size_t) { return ::operator new; } };
+void* Own::operator new(size_t n) { return ::operator new(n); }
+int c_9() { return Own::p() != Own::q(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -22968,6 +22968,16 @@ static void check_member_specialization(Sema* s, u32 decl) {
 // "int A::f() {...}" or "int N::x = 1;" where the class or namespace declares nothing of that name, or, of a class that
 // is no template's, functions that all take other parameters.
 static bool variable_types_conflict(const Sema* s, QualType a, QualType b, bool lang_c, u32 depth);
+// Whether function type `theirs` cannot be the declaration of a member named `name` defined with `type`: other parameters,
+// or for a conversion function another type converted to.
+static bool declared_otherwise(Sema* s, u32 decl, QualType type, u32 other, QualType theirs) {
+    if (signatures_differ(s, type, theirs)) return true;
+    if (s->p->decls.data[decl].name != kNameConversion) return false;
+    const QualType mine = conversion_target(s, decl, 0);
+    const QualType its = conversion_target(s, other, 0);
+    return mine != 0 && its != 0 && !is_unresolved(s, mine) && !is_unresolved(s, its) && canonical(s, mine) != canonical(s, its);
+}
+
 static void check_defined_member(Sema* s, Arena* arena, u32 decl, Slice<u32> checked, NamedDecls* named) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -23000,7 +23010,7 @@ static void check_defined_member(Sema* s, Arena* arena, u32 decl, Slice<u32> che
         // (A using-declaration's name may be specialized there, "template <> bool N::v<int> = true;", and not defined.)
         if (o.kind == DeclKind::UsingDecl ? !(d.flags & kDeclSpecialization) : declarator_is_qualified(s, o)) continue;
         if (compared && o.kind == DeclKind::FunctionTemplate) continue;
-        found = !compared || o.kind != DeclKind::Function || !signatures_differ(s, type, decl_type(s, before, 0));
+        found = !compared || o.kind != DeclKind::Function || !declared_otherwise(s, decl, type, before, decl_type(s, before, 0));
     }
     // (The names of its scope, which the definition itself may not be among.)
     const u32* latest = !found ? p->names.find((u64{d.scope} << 32) | d.name) : nullptr;
@@ -23010,7 +23020,7 @@ static void check_defined_member(Sema* s, Arena* arena, u32 decl, Slice<u32> che
         if (befriends && (o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::UsingDecl || (o.flags & kDeclTemplated))) return;
         if (o.kind == DeclKind::UsingDecl ? !(d.flags & kDeclSpecialization) : declarator_is_qualified(s, o)) continue;
         if (compared && (o.kind == DeclKind::FunctionTemplate || (o.flags & kDeclTemplated))) continue;
-        found = !compared || o.kind != DeclKind::Function || !signatures_differ(s, type, decl_type(s, other, 0));
+        found = !compared || o.kind != DeclKind::Function || !declared_otherwise(s, decl, type, other, decl_type(s, other, 0));
     }
     if (!found && named->next == nullptr) named_decls_fill(s, arena, checked, named);
     const u32* first = !found ? named->first.find(d.name) : nullptr;
@@ -23020,7 +23030,7 @@ static void check_defined_member(Sema* s, Arena* arena, u32 decl, Slice<u32> che
         if (befriends && (o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::UsingDecl || (o.flags & kDeclTemplated))) return;
         if (o.kind == DeclKind::UsingDecl ? !(d.flags & kDeclSpecialization) : declarator_is_qualified(s, o)) continue;
         if (compared && (o.kind == DeclKind::FunctionTemplate || (o.flags & kDeclTemplated))) continue;
-        found = !compared || o.kind != DeclKind::Function || !signatures_differ(s, type, decl_type(s, other, 0));
+        found = !compared || o.kind != DeclKind::Function || !declared_otherwise(s, decl, type, other, decl_type(s, other, 0));
     }
     if (!found) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefinesNoMember);
     // ("extern const FName V;" of a namespace, defined as "FName N::V;": one variable has one type.)

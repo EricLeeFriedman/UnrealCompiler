@@ -11010,7 +11010,11 @@ static void report_range_element(Typer* t, u32 node);
 static void report_destructor_named(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
     const Parser* p = s->p;
-    if (p->lang_c || t->in_template || t->judging || t->body_inst != 0 || t->env.inst != 0 || n.first == 0 || n.tok < 3 || !tok_is(s, n.tok - 1, Tok::Tilde) || (!tok_is(s, n.tok - 2, Tok::Period) && !tok_is(s, n.tok - 2, Tok::Arrow))) return;
+    if (p->lang_c || t->in_template || t->judging || t->body_inst != 0 || t->env.inst != 0 || n.first == 0 || n.tok < 4 || !tok_is(s, n.tok - 1, Tok::Tilde)) return;
+    // ("o.D::~D()" of an object whose class is not D and has no D for a base.)
+    const bool through = tok_is(s, n.tok - 2, Tok::ColonColon) && tok_at(s, n.tok - 3).kind == Tok::Identifier && tok_at(s, n.tok - 3).ident == tok_at(s, n.tok).ident &&
+                         (tok_is(s, n.tok - 4, Tok::Period) || tok_is(s, n.tok - 4, Tok::Arrow));
+    if (!through && !tok_is(s, n.tok - 2, Tok::Period) && !tok_is(s, n.tok - 2, Tok::Arrow)) return;
     const PpToken& word = tok_at(s, n.tok);
     if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, n.tok + 1, Tok::Less)) return;
     const Expr object = type_expr(t, n.first, depth + 1);
@@ -11026,6 +11030,23 @@ static void report_destructor_named(Typer* t, const Node& n, u32 depth) {
     if (never_defined_class(s, of)) return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberOfDeclaredClass);
     const Decl& cls = p->decls.data[c.a];
     if (cls.name == word.ident) return;
+    if (through) {
+        u32 named = 0;
+        for (u32 i = 1; i < p->decls.count; ++i) {
+            const Decl& o = p->decls.data[i];
+            // (A class of a namespace's, and no other name the word could be.)
+            if (o.name != word.ident) continue;
+            if (o.kind == DeclKind::Typedef || o.kind == DeclKind::ClassTemplate) return;
+            if (o.kind != DeclKind::Class || p->scopes.data[o.scope].kind != ScopeKind::Namespace) continue;
+            if (named != 0) return;
+            named = i;
+        }
+        u32 held = 0;
+        bool hidden = false;
+        if (named != 0 && base_subobjects(s, Entity{named, 0}, Entity{c.a, c.d}, &held, &hidden) && held == 0 && p->module_unit == 0 && !p->module_imported)
+            sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DestructorName);
+        return;
+    }
     // (Another name of it: a typedef, an alias or a template parameter may stand for this class.)
     bool other = false;
     for (u32 i = 1; i < p->decls.count; ++i) {
@@ -26684,7 +26705,7 @@ static bool named_cast_not_allowed(Sema* s, Kw word, QualType to, const Expr& fr
     // ("const_cast<int&&>(0)": a number or a pointer has no object to refer to, though a class or an array prvalue is given one.)
     if (tc.kind == TypeKind::RValueRef && !glvalue && word == Kw::const_cast_ && (is_arithmetic(dc) || dc.kind == TypeKind::Enum || (dc.kind == TypeKind::Pointer && fc.kind != TypeKind::Array))) return true;
     if (word == Kw::const_cast_) {
-        if (tc.kind == TypeKind::MemberPointer) return canonical_type(s, tc.a).kind == TypeKind::Function;
+        if (tc.kind == TypeKind::MemberPointer) return canonical_type(s, tc.a).kind == TypeKind::Function || (!from_null && dc.kind != TypeKind::MemberPointer);
         if (to_ref) return canonical_type(s, tc.a).kind == TypeKind::Function || !similar_types(s, tc.a, from.type) || !same_array_bounds(s, tc.a, from.type);
         if (tc.kind != TypeKind::Pointer || canonical_type(s, tc.a).kind == TypeKind::Function) return true;
         return !from_null && (dc.kind != TypeKind::Pointer || !similar_types(s, to, source) || !same_array_bounds(s, to, source));

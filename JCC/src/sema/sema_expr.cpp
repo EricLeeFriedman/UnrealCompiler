@@ -7028,7 +7028,7 @@ static bool template_named_before(Sema* s, u32 head, u32 tmpl) {
 // parameter they say nothing of and that has no default, or a pack, or two of them take the arguments: what the name is given to tells which
 // function is meant, [over.over]. *out, what the name is typed
 // as, tells it then: see Expr::address_args.
-static bool open_template_args(Typer* t, const Node& n, u32 decl, u32 inst, Expr* out) {
+static bool open_template_args(Typer* t, const Node& n, u32 decl, u32 inst, Expr* out, bool defaulted_too = false) {
     Sema* s = t->s;
     const Parser* p = s->p;
     const DeclKind kind = p->decls.data[decl].kind;
@@ -7059,7 +7059,7 @@ static bool open_template_args(Typer* t, const Node& n, u32 decl, u32 inst, Expr
             if (!fits || template_named_before(s, heads[h], x)) continue;
             // (A pack may go on past the arguments written for it. And of two templates what the name is given to chooses.)
             open = pack || ++fitting > 1;
-            for (u32 i = written.count; i < count && !open; ++i) open = !template_param_has_default(s, x, params[i], i);
+            for (u32 i = written.count; i < count && !open; ++i) open = defaulted_too || !template_param_has_default(s, x, params[i], i);
         }
     }
     if (open) {
@@ -7102,7 +7102,7 @@ static bool open_template_args(Typer* t, const Node& n, u32 decl, u32 inst, Expr
 
 // The name in the argument `node`, "f<int>", "&f<>" or "(f<int>)", where open_template_args is so of it, and *out, which `node` was typed as,
 // the argument that is: a null pointer where the arguments written say all of no one function. 0 where it is not that.
-static u32 open_template_id(Typer* t, u32 node, Expr* out) {
+static u32 open_template_id(Typer* t, u32 node, Expr* out, bool given = false) {
     Sema* s = t->s;
     const Parser* p = s->p;
     u32 named = node;
@@ -7112,9 +7112,13 @@ static u32 open_template_id(Typer* t, u32 node, Expr* out) {
     const Node& n = p->nodes.data[named];
     u32 decl = 0;
     u32 inst = 0;
-    if (out->type != 0 || skip_template_args(s, n.tok + 1) == 0 || !resolve_set(t, n, &decl, &inst) || decl == 0) return 0;
-    Expr open = prvalue(type_builtin(s, Builtin::NullPtr));
-    if (!open_template_args(t, n, decl, inst, &open)) return 0;
+    // (An argument "f<int>" that defaults complete is yet told by a pointer to a function it is given to, [temp.deduct.funcaddr]: the
+    // type of the pointer says a parameter before its default does.)
+    const bool defaulted = given && out->type != 0 && !is_unresolved(s, out->type) && canonical_type(s, out->type).kind == TypeKind::Function;
+    if ((out->type != 0 && !defaulted) || skip_template_args(s, n.tok + 1) == 0 || !resolve_set(t, n, &decl, &inst) || decl == 0) return 0;
+    // (Defaulted, it keeps its type: that is what every other parameter takes it as.)
+    Expr open = defaulted ? *out : prvalue(type_builtin(s, Builtin::NullPtr));
+    if (!open_template_args(t, n, decl, inst, &open, defaulted)) return 0;
     *out = open;
     return named;
 }
@@ -16006,7 +16010,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     for (; at < listed; ++at) {
         args[at] = arg_type(at);
         if (written_args[at].use == 0 && templates_n < 4) {
-            if (const u32 open = open_template_id(t, written_args[at].node, &args[at]); open != 0) {
+            if (const u32 open = open_template_id(t, written_args[at].node, &args[at], true); open != 0) {
                 u32 inside = written_args[at].node;
                 while (p->nodes.data[inside].kind == NodeKind::Paren && p->nodes.data[inside].first != 0) inside = p->nodes.data[inside].first;
                 args[at].takes_address = p->nodes.data[inside].kind == NodeKind::Unary;

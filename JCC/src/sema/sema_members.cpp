@@ -417,7 +417,9 @@ static void check_override_without_base(Sema* s, u32 fn, const DeclSyntax& x) {
     u32 tok = p->decls.data[d.parent].tok + 1;
     if (tok_is(s, tok, Tok::Identifier) && tok_is(s, tok + 1, Tok::LBrace)) ++tok;  // ("final")
     if (tok_is(s, tok, Tok::LBrace)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
-    if ((d.flags & kDeclTemplated) || (x.extra & kSyntaxStatic)) return;
+    // (A static member function overrides nothing, whatever the bases are.)
+    if (x.extra & kSyntaxStatic) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NotVirtual);
+    if (d.flags & kDeclTemplated) return;
     // (Of a type that depends on the parameters nothing is said here, as clang does, even where no base has the name: Chaos's
     // TImplicitTriangle, which nothing instantiates.)
     const QualType written = decl_type_written(s, fn);

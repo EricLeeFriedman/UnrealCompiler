@@ -1380,7 +1380,8 @@ struct Sema {
     HashMap<u32, QualType> written_types;  // a declaration inside a template to its type as written (decl_type_written)
     HashMap<u64, u32> overload_index;   // a scope << 32 | a name to its functions in overload_list, + 1, for
     Array<u32> overload_list;           //   sema_redeclarations: how many, then for each its declaration
-                                        //   and canonical type (0 where not known when listed)
+                                        //   canonical type (0 where not known when listed) and that type without
+                                        //   noexcept (0 until first compared)
     HashMap<u64, u64> conversions[4];  // by value category, and string literals: argument type << 32 | parameter type to the
                                        //   implicit conversion sequence between them (sema_overload.cpp)
     HashMap<u64, u32> operator_results;  // a hash of an operator's name, the namespace it is used in and
@@ -1621,7 +1622,7 @@ bool field_place(Sema* s, const RecordLayout* layout, u32 field, u64* offset, u3
 // complete, as clang does).
 const RecordLayout* sema_layout_if_done(Sema* s, QualType record);
 
-const Type& type_of(const Sema* s, QualType t);
+inline const Type& type_of(const Sema* s, QualType t) { return s->types.data[qt_index(t)]; }
 inline QualType canonical(const Sema* s, QualType t) { return type_of(s, t).canonical | qt_quals(t); }
 // Size and alignment in bytes. False if not known (an Unresolved type, an incomplete class).
 bool sema_size_align(Sema* s, QualType t, u64* size, u32* align, Why* why);

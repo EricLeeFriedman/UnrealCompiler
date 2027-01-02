@@ -151,7 +151,7 @@ bool read_template_name(Sema* s, u32 first, u32 end, Env env, u32* tmpl, u32* pa
 // The value of alignas / __declspec(align) / __attribute__((aligned)) among [first, end), or 0.
 // *why is set if there is an alignas whose operand could not be evaluated.
 u32 read_align_attributes(Sema* s, u32 first, u32 end, Env env, bool* no_unique_address, Why* why);
-const DeclSyntax* syntax_or_null(const Sema* s, u32 decl);
+inline const DeclSyntax* syntax_or_null(const Sema* s, u32 decl) { return decl < s->p->syntax.count ? &s->p->syntax.data[decl] : nullptr; }
 inline constexpr u32 kNonnullAll = 1u << 30;     // every pointer parameter
 inline constexpr u32 kNonnullResult = 1u << 31;  // "returns_nonnull"
 u32 nonnull_of(Sema* s, u32 decl);

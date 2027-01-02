@@ -526,6 +526,8 @@ WarningSet pp_warning_bits(u32 which) {
         case kPpWarnDirective: return {{0, kMoreWarningDirective}};
         case kPpWarnPragmaMessage: return {{0, kMorePragmaMessage}};
         case kPpWarnComment: return {{0, 0, kThirdComment}};
+        case kPpWarnInvalidToken: return {{0, 0, kThirdInvalidToken}};
+        case kPpWarnBackslashSpace: return {{0, 0, kThirdBackslashSpace}};
         case kPpWarnIgnoredPragma: return {{0, 0, kThirdIgnoredPragmas}};
         default: return {};
     }
@@ -539,6 +541,8 @@ Str pp_warning_name(u32 which) {
         case kPpWarnDirective: return str_lit("#warnings");
         case kPpWarnPragmaMessage: return str_lit("#pragma-messages");
         case kPpWarnComment: return str_lit("comment");
+        case kPpWarnInvalidToken: return str_lit("invalid-pp-token");
+        case kPpWarnBackslashSpace: return str_lit("backslash-newline-escape");
         case kPpWarnIgnoredPragma: return str_lit("ignored-pragmas");
         default: return Str{};
     }

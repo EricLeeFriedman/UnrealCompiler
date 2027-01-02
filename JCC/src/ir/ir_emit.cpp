@@ -38857,6 +38857,8 @@ Str address_constant(Module* m, u32 node, QualType pointer) {
 // if it has no initializer, or a list of constants (null, or a variable's address, for pointers).
 static bool says_extern(Sema* s, u32 var);
 
+static bool says_extern(Sema* s, u32 var);
+
 void emit_array_variable(Module* m, u32 var, QualType type) {
     Sema* s = m->s;
     const Parser* p = s->p;
@@ -38889,7 +38891,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
         // An array of floating numbers, of objects or of arrays ("static const float Mono[] =
         // {...}", "const FVector Corners[8] = {...}"): its bytes where its initializer is all
         // constants, else made when the program starts; zero bytes where it has none.
-        if (has_specifier(s, var, Kw::extern_) && d.init == 0) return;
+        if (says_extern(s, var) && d.init == 0) return;
         u64 size = 0;
         u32 align = 0;
         Why why = Why::None;
@@ -38920,7 +38922,7 @@ void emit_array_variable(Module* m, u32 var, QualType type) {
     Str name = Str{reinterpret_cast<const char*>(m->scratch->base) + mark, arena_pos(m->scratch) - mark};
     u32 index = note_used(m, name, var, 0, false);
     if (m->used.data[index].defined) return;
-    if (has_specifier(s, var, Kw::extern_) && d.init == 0) return;
+    if (says_extern(s, var) && d.init == 0) return;
     u64 start = arena_pos(m->out);
     bool comdat = false;
     const char* linkage = linkage_of(s, var, 0, false, &comdat);
@@ -39004,12 +39006,21 @@ void emit_global_made(Module* m, u32 var, QualType type, u32 inst, bool speciali
 // Whether this declaration of a variable says it is defined elsewhere: "extern int x;", or
 // "extern "C" int x;", where the linkage named without braces declares only.
 static bool says_extern(Sema* s, u32 var) {
-    if (has_specifier(s, var, Kw::extern_)) return true;
-    // ("__declspec(dllimport) int n;" declares too, as cl has it.)
     const Decl& d = s->p->decls.data[var];
-    if (d.init == 0 && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace && is_imported(s, var)) return true;
     const DeclSyntax* sx = syntax_or_null(s, var);
-    return sx != nullptr && sx->spec_first >= 2 && tok_is(s, sx->spec_first - 1, Tok::StringLiteral) && kw_at(s, sx->spec_first - 2) == Kw::extern_;
+    // ("__declspec(dllimport) int n;" declares too, as cl has it.)
+    const bool declares = has_specifier(s, var, Kw::extern_) || (d.init == 0 && s->p->scopes.data[d.scope].kind == ScopeKind::Namespace && is_imported(s, var)) ||
+                          (sx != nullptr && sx->spec_first >= 2 && tok_is(s, sx->spec_first - 1, Tok::StringLiteral) && kw_at(s, sx->spec_first - 2) == Kw::extern_);
+    // (Asked after the rest, as it looks at every declaration.) "__declspec(selectany)" defines whatever else is written, "extern const
+    // __declspec(selectany) T x;" as d3d11.h has one: but not where another declaration gives it its value, "EXTERN_C const GUID IID_X;"
+    // before DEFINE_GUID, which is the one that defines it.
+    if (!declares || !sema_declspec(s, var, str_lit("selectany"))) return declares;
+    u32 all[16] = {};
+    const u32 count = sema_redeclarations(s, var, all, 16);
+    for (u32 i = 0; i < count; ++i) {
+        if (all[i] != var && s->p->decls.data[all[i]].init != 0) return true;
+    }
+    return false;
 }
 
 static void emit_variable_here(Module* m, u32 var);
@@ -46462,7 +46473,8 @@ static void export_class_specials(Module* m, QualType type, IrStats* stats, u32 
         bool made = own != 0 ? declared.defaulted[kind] && !declared.deleted[kind] : implicitly_declared(declared, kind);
         if (made) {
             bool assign = kind == kSpecialCopyAssign || kind == kSpecialMoveAssign;
-            made = kind == kSpecialDestructor ? needs_destruction(s, type, 0) : assign || !special_trivial(s, &layout, kind, 0);
+            // (A virtual destructor is not trivial, whether or not it has anything to end.)
+            made = kind == kSpecialDestructor ? needs_destruction(s, type, 0) || destructor_virtual(s, &layout, 0) : assign || !special_trivial(s, &layout, kind, 0);
         }
         if (!made || (kind != kSpecialDestructor && special_deleted(s, &layout, kind, 0))) continue;
         emit_special(m, type, kind, own, kind == kSpecialDestructor && own == 0 && destructor_virtual(s, &layout, 0), stats, true);

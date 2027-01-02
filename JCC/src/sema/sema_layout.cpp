@@ -1916,12 +1916,23 @@ const RecordLayout* sema_layout_if_done(Sema* s, QualType record) {
 static void ordered_virtuals(Sema* s, u32 def, u32 inst, Array<u32>* out, bool* unknown) {
     const Parser* p = s->p;
     Temp temp = temp_begin(&s->scratch);
+    // The declarations of each name in one pass over the class, each name's in a chain: a pass over
+    // the class for each of its names is quadratic in what an engine class declares.
     struct Name {
-        u32 name;
         QualType target;  // what a conversion function converts to
+        u32 first;        // its functions: indices + 1 into `functions`
+        u32 last;
+    };
+    struct Function {
+        u32 decl;
+        u32 next;
     };
     Array<Name> names = {};
     names.init(&s->scratch);
+    Array<Function> functions = {};
+    functions.init(&s->scratch);
+    HashMap<u64, u32> by_name = {};
+    by_name.init(&s->scratch, 64);
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& d = p->decls.data[c];
         if (d.name == 0 || d.kind == DeclKind::Enumerator || (d.flags & kDeclFriend)) continue;
@@ -1930,16 +1941,21 @@ static void ordered_virtuals(Sema* s, u32 def, u32 inst, Array<u32>* out, bool* 
             if (d.kind != DeclKind::Function) continue;
             target = canonical(s, conversion_target(s, c, inst));
         }
-        bool seen = false;
-        for (const Name& name : names) seen = seen || (name.name == d.name && name.target == target);
-        if (!seen) names.push(Name{d.name, target});
+        bool added = false;
+        const u32* at = by_name.find_or_add(d.name | (u64{target} << 32), names.count, &added);
+        if (added) names.push(Name{target, 0, 0});
+        if (d.kind != DeclKind::Function || d.parent != def) continue;
+        Name& name = names.data[*at];
+        functions.push(Function{c, 0});
+        if (name.last != 0) functions.data[name.last - 1].next = functions.count;
+        else name.first = functions.count;
+        name.last = functions.count;
     }
     for (const Name& name : names) {
         u32 group_at = out->count;
-        for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
-            const Decl& d = p->decls.data[c];
-            if (d.kind != DeclKind::Function || d.name != name.name || (d.flags & kDeclFriend) || d.parent != def) continue;
-            if (d.name == kNameConversion && canonical(s, conversion_target(s, c, inst)) != name.target) continue;
+        for (u32 f = name.first; f != 0; f = functions.data[f - 1].next) {
+            const u32 c = functions.data[f - 1].decl;
+            if (p->decls.data[c].name == kNameConversion && canonical(s, conversion_target(s, c, inst)) != name.target) continue;
             if (method_facts(s, c, inst, unknown) & kFactVirtual) out->push(c);
         }
         for (u32 x = group_at, y = out->count; x + 1 < y; ++x, --y) {

@@ -3347,6 +3347,7 @@ u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
                 QualType other = x == decl ? type : decl_type(s, x, 0);
                 s->overload_list.push(x);
                 s->overload_list.push(other == 0 || is_unresolved(s, other) ? 0 : canonical(s, other));
+                s->overload_list.push(0);  // (without noexcept: filled when first asked)
                 ++listed;
             }
             s->overload_list.data[start] = listed;
@@ -3357,10 +3358,13 @@ u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
         u32 start = *at - 1;
         u32 listed = s->overload_list.data[start];
         bool all_known = true;
+        QualType want_plain = 0;
         for (u32 i = 0; i < listed && count < cap; ++i) {
-            u32 x = s->overload_list.data[start + 1 + 2 * i];
+            const u32 entry = start + 1 + 3 * i;
+            u32 x = s->overload_list.data[entry];
             if (x == decl) continue;
-            QualType other = s->overload_list.data[start + 2 + 2 * i];
+            QualType other = s->overload_list.data[entry + 1];
+            QualType plain = s->overload_list.data[entry + 2];
             if (other == 0) {
                 // (Not known when listed, perhaps being read then: asked again.)
                 QualType now = decl_type(s, x, 0);
@@ -3369,9 +3373,17 @@ u32 sema_redeclarations(Sema* s, u32 decl, u32* out, u32 cap) {
                     continue;
                 }
                 other = canonical(s, now);
+                plain = 0;
             }
             // ("__declspec(nothrow) void f(); void f() {}": the definition need not say it again.)
-            if (other != want && type_without_noexcept(s, other) != type_without_noexcept(s, want)) continue;
+            if (other != want) {
+                if (plain == 0) {
+                    plain = type_without_noexcept(s, other);
+                    if (s->overload_list.data[entry + 1] != 0) s->overload_list.data[entry + 2] = plain;
+                }
+                if (want_plain == 0) want_plain = type_without_noexcept(s, want);
+                if (plain != want_plain) continue;
+            }
             if (d.name == kNameConversion) {
                 QualType a = conversion_target(s, decl, 0);
                 QualType b = conversion_target(s, x, 0);

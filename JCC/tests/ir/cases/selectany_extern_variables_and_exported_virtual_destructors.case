@@ -1,0 +1,31 @@
+// ("__declspec(selectany)" defines a variable however it is declared, and a dllexport class exports its virtual destructor though it ends nothing.)
+struct D {};
+extern const __declspec(selectany) D unused;
+struct E { int v; };
+extern const __declspec(selectany) E e1;
+extern "C" __declspec(selectany) int c2;
+__declspec(selectany) extern int n;
+
+struct I {
+    virtual int f() = 0;
+    virtual ~I() = default;
+};
+struct __declspec(dllexport) S : I {
+    int f() override { return 1; }
+};
+
+int read();
+int run() {
+    S s;
+    I* p = &s;
+    n += 2;
+    return p->f() + e1.v + c2 + n + read();
+}
+
+// (One that another declaration gives a value is defined there, whichever comes first.)
+struct G { int a, b; };
+extern "C" const G guid;
+extern "C" const __declspec(selectany) G guid = {5, 6};
+extern "C" const __declspec(selectany) G late = {7, 8};
+extern "C" const G late;
+int read() { return guid.b + late.a; }

@@ -243,6 +243,7 @@ CLANG_DEFAULT_WARNINGS = [
     "-Wsizeof-pointer-memaccess", "-Wsizeof-pointer-div", "-Wsizeof-array-argument", "-Wdynamic-class-memaccess", "-Wmismatched-new-delete", "-Wstring-plus-int",
     "-Wself-assign-field", "-Wlogical-not-parentheses", "-Wshift-op-parentheses", "-Wstring-compare", "-Wswitch-bool", "-Wformat-security", "-Wdelete-incomplete",
     "-Wbitfield-constant-conversion",
+    "-Wextra-tokens", "-Wmultichar", "-Wdangling-else", "-Winvalid-pp-token", "-Wbackslash-newline-escape",
 ]
 
 

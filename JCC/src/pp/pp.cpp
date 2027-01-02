@@ -1652,12 +1652,17 @@ void pass_comments(Pp* pp, PpContext* c, u32 offset, bool read) {
     const PpFile* file = c->file;
     while (c->comment_next < file->comment_warning_count) {
         const u32 mark = file->comment_warnings[c->comment_next];
-        const u32 at = mark & ~(kCommentGoesOn | kCommentOpen | kCommentConflict);
+        const u32 at = mark & ~kCommentMarks;
         if (at >= offset) return;
         ++c->comment_next;
         if (mark & kCommentOpen) pp_error(pp, c->loc_base + at, "unterminated /* comment");
         else if (mark & kCommentConflict) {
             if (read) pp_error(pp, c->loc_base + at, "version control conflict marker in file");
+        }
+        else if (mark & kCommentNoQuote) {
+            if (read) pp_warn(pp, c->loc_base + at, 1, kPpWarnInvalidToken, file->text.data[at] == '"' ? "missing terminating '\"' character" : "missing terminating '\'' character", Str{}, "", 0);
+        } else if (mark & kCommentSpaceAfterBackslash) {
+            if (read) pp_warn(pp, c->loc_base + at, 1, kPpWarnBackslashSpace, "backslash and newline separated by space", Str{}, "", 0);
         }
         else if (read) pp_warn(pp, c->loc_base + at, 1, kPpWarnComment, (mark & kCommentGoesOn) ? "this '//' comment goes on to the next line" : "'/*' is written inside this comment", Str{}, "", 0);
     }
@@ -1671,6 +1676,13 @@ void check_extra_tokens(Pp* pp, const PpContext* c, const Directive& d) {
     if ((d.kind != Dir::Else && d.kind != Dir::Endif) || d.body_tok == d.end_tok) return;
     const PpToken& extra = c->file->tokens[d.body_tok];
     pp_warn(pp, c->loc_base + extra.loc, extra.length, kPpWarnExtraTokens, d.kind == Dir::Else ? "extra tokens at end of #else directive" : "extra tokens at end of #endif directive", Str{}, "", 0);
+}
+
+// "#ifdef A B": -Wextra-tokens, of a directive that takes a name and no more.
+void check_after_name(Pp* pp, const PpContext* c, const Directive& d, const char* message) {
+    if ((d.flags & kDirBad) || d.body_tok + 1 >= d.end_tok) return;
+    const PpToken& extra = c->file->tokens[d.body_tok + 1];
+    pp_warn(pp, c->loc_base + extra.loc, extra.length, kPpWarnExtraTokens, message, Str{}, "", 0);
 }
 
 void skip_group(Pp* pp, PpContext* c, u32 index) {
@@ -1731,6 +1743,10 @@ void do_include(Pp* pp, PpContext* c, const Directive& d) {
     Str name = {};
     bool angled = false;
     bool ok = pp_read_header_name(pp, &name, &angled);
+    if (ok && c->tok < d.end_tok) {
+        const PpToken& extra = c->file->tokens[c->tok];
+        if (d.kind != Dir::Import) pp_warn(pp, c->loc_base + extra.loc, extra.length, kPpWarnExtraTokens, "extra tokens at end of #include directive", Str{}, "", 0);
+    }
     end_directive_line(pp, c, d);
     if (!ok || name.len == 0) {
         pp_error(pp, loc, "expected \"FILENAME\" or <FILENAME>");
@@ -1879,10 +1895,12 @@ bool run_directive(Pp* pp, PpContext* c, PpToken* out) {
             if (d.flags & kDirBad) pp_error(pp, loc, "macro name missing");
             else if (d.name == kPpName_defined) pp_error(pp, loc, "'defined' cannot be used as a macro name");
             else if (d.name < pp->macro_of.count) pp->macro_of.data[d.name] = 0;
+            check_after_name(pp, c, d, "extra tokens at end of #undef directive");
             return false;
         case Dir::Ifdef:
         case Dir::Ifndef:
             if (d.flags & kDirBad) pp_error(pp, loc, "macro name missing");
+            check_after_name(pp, c, d, d.kind == Dir::Ifdef ? "extra tokens at end of #ifdef directive" : "extra tokens at end of #ifndef directive");
             if (pp_is_macro(pp, d.name) != (d.kind == Dir::Ifdef)) {
                 skip_group(pp, c, index);
             } else {

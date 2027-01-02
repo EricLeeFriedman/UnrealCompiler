@@ -192,6 +192,8 @@ enum : u32 {
     kPpWarnComment = 32,        // -Wcomment
     kPpWarnIgnoredPragma = 64,  // -Wignored-pragmas (told by the parser too)
     kPpNoPasteError = 128,      // -Wno-invalid-token-paste: a "##" that makes no token is no error
+    kPpWarnInvalidToken = 256,     // -Winvalid-pp-token
+    kPpWarnBackslashSpace = 512,   // -Wbackslash-newline-escape
 };
 
 // When the body of a template is read.

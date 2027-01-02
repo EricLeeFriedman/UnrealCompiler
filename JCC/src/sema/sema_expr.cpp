@@ -8321,6 +8321,25 @@ static bool only_function_of_namespace(Sema* s, u32 decl) {
 
 static bool builtin_argument(Sema* s, u32 tok);
 
+// Whether every function that the class's using-declaration `decl` and what is beside it bring is a non-static member.
+static bool all_brought_are_members(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    u32 heads[kMostNamespaces] = {};
+    u32 insts[kMostNamespaces] = {};
+    const u32 count = member_chains(s, decl, inst, heads, insts);
+    bool any = false;
+    for (u32 h = 0; h < count; ++h) {
+        const u32 scope = p->decls.data[heads[h]].scope;
+        for (u32 x = heads[h], steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != scope || d.kind == DeclKind::UsingDecl || d.kind == DeclKind::Class || d.kind == DeclKind::Enum) continue;
+            if (d.kind != DeclKind::Function || is_static_member(s, x)) return false;
+            any = true;
+        }
+    }
+    return any;
+}
+
 Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     if (n.extra != 0 && n.extra < n.tok && !t->in_template && !t->judging && t->body_inst == 0 && !t->s->p->lang_c)
         check_name_qualified_by_template(t->s, n.extra, n.tok, t->function != 0 ? t->s->p->decls.data[t->function].scope : 0);  // "TA::x"
@@ -8427,6 +8446,11 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
                 report_uncalled_member(t, n, brought);
             // (Its type is told by the base's arguments, "int k(T)" of B<int>.)
             if (brought_inst != 0) return decl_expr(t, brought, brought_inst, depth);
+        } else if (t->env.inst != 0 && t->s->unevaluated != 0 && n.extra != 0 && n.extra < n.tok && !tok_is(t->s, n.extra - 1, Tok::Amp) && !tok_is(t->s, n.tok + 1, Tok::LParen) &&
+                   all_brought_are_members(t->s, decl, inst)) {
+            // ("T::f" of several, none static, and not called: no expression, which takes a specialization away.)
+            t->invalid = true;
+            return unknown();
         }
     }
     if (named_concept(t->s->p, decl) != 0) {

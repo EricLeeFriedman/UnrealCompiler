@@ -6488,7 +6488,7 @@ static bool same_instance(const Sema* s, u32 x, u32 y) {
 }
 
 // Whether two functions that are not templates take alike parameters, and, as members, are
-// alike in const, volatile and & or &&: what they return aside.
+// alike in const and volatile: what they return aside.
 static bool same_params(Sema* s, const Candidate& a, const Candidate& b) {
     const Parser* p = s->p;
     if (p->decls.data[a.decl].scope != p->decls.data[b.decl].scope) return false;
@@ -6498,7 +6498,9 @@ static bool same_params(Sema* s, const Candidate& a, const Candidate& b) {
     const Type fa = canonical_type(s, at);
     const Type fb = canonical_type(s, bt);
     if (fa.kind != TypeKind::Function || fb.kind != TypeKind::Function || fa.c != fb.c) return false;
-    u32 quals = kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue | kTypeVariadic;
+    // (clang takes "g(T) requires C" and "g(T) &&" for two of one object parameter, and does not compare that of a static one.)
+    const bool one_is_static = has_specifier(s, a.decl, Kw::static_) || has_specifier(s, b.decl, Kw::static_);
+    const u32 quals = (one_is_static ? 0u : u32{kTypeConst | kTypeVolatile}) | kTypeVariadic;
     if ((fa.flags & quals) != (fb.flags & quals)) return false;
     for (u32 i = 0; i < fa.c; ++i) {
         QualType x = s->type_lists.data[fa.b + i];

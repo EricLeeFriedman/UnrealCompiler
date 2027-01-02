@@ -798,6 +798,7 @@ int matching_delete(Sema* s, QualType made, bool is_array, bool global, u32 allo
 bool allocation_takes_size_alone(Sema* s, u32 allocator, u32 allocator_inst, bool placed);
 bool allocation_is_global(const Sema* s, u32 node);
 bool declared_nothrow_spec(Sema* s, u32 fn);
+bool declared_throws_nothing(Sema* s, u32 fn);  // "throw()" in the declarator
 bool nothrow_before(Sema* s, u32 decl, u32 inst, QualType type);  // whether a declaration before `decl`, of its scope and type, says so
 bool noexcept_narrows(Sema* s, QualType from, QualType to);
 // The concept that `decl` names: itself, or the concept a using-declaration brings in. 0 when

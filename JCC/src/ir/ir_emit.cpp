@@ -38587,7 +38587,7 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
         e->slots_at = arena_pos(e->out);  // where the temporaries' slots go once they are known
         // (Declared not to throw: "noexcept", or a destructor that is not noexcept(false), nor
         // of a class with a member or base whose destructor is.)
-        e->eh_nothrow = !e->coroutine && (d.name == kNameDestructor ? e->this_class != 0 && ending_throws(s, e->this_class) == 0 : noexcept_in(s, fn, inst) == 1);
+        e->eh_nothrow = !e->coroutine && (d.name == kNameDestructor ? e->this_class != 0 && ending_throws(s, e->this_class) == 0 : noexcept_in(s, fn, inst) == 1 || (s->p->cxx17 && declared_throws_nothing(s, fn)));
         eh_begin(e);
         if (has_this) {
             put(e->out, str_lit("  %this.addr = alloca ptr, align 8\n"));

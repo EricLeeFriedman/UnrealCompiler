@@ -236,6 +236,7 @@ bool pp_before_cxx20(const PpOptions& options);
 bool pp_before_cxx11(const PpOptions& options);
 bool pp_before_cxx17(const PpOptions& options);
 bool pp_has_char8_t(const PpOptions& options);  // __cpp_char8_t is predefined: C++20, or /Zc:char8_t
+bool pp_is_cxx17(const PpOptions& options);
 bool pp_is_cxx23(const PpOptions& options);  // C++23 or later
 bool pp_is_cxx26(const PpOptions& options);
 

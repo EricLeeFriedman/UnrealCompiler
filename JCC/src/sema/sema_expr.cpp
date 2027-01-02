@@ -11186,8 +11186,7 @@ static void report_destructor_named(Typer* t, const Node& n, u32 depth) {
     if (never_defined_class(s, of)) return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberOfDeclaredClass);
     const Decl& cls = p->decls.data[c.a];
     if (cls.name == word.ident) return;
-    if (through) {
-        if (!same_word) return;
+    if (through && same_word) {
         u32 named = 0;
         for (u32 i = 1; i < p->decls.count; ++i) {
             const Decl& o = p->decls.data[i];
@@ -11209,7 +11208,7 @@ static void report_destructor_named(Typer* t, const Node& n, u32 depth) {
     for (u32 i = 1; i < p->decls.count; ++i) {
         const Decl& o = p->decls.data[i];
         if (o.name != word.ident) continue;
-        if (o.kind != DeclKind::Class || i == c.a) return;
+        if ((o.kind != DeclKind::Class && o.kind != DeclKind::Enum) || i == c.a) return;
         other = true;
     }
     if (other && p->module_unit == 0 && !p->module_imported) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DestructorName);

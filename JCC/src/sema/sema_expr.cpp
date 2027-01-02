@@ -46408,7 +46408,8 @@ static void check_set_but_unused(Sema* s, Arena* arena, const VariableUses& uses
         const Decl& d = p->decls.data[decl];
         // (What a condition declares and nothing names, "if (T* p = f()) {}", is read only by the condition, which clang does not
         // count. It says nothing of a range-for's variable.)
-        const bool unnamed_condition = (uses.declared[decl] & kDeclaredByCondition) && uses.named[decl] == 0;
+        // (Nor of the parameters of a function type a condition's initializer writes, "H<int (*)(char)>::value".)
+        const bool unnamed_condition = d.kind != DeclKind::Param && (uses.declared[decl] & kDeclaredByCondition) && uses.named[decl] == 0;
         if ((uses.declared[decl] & kDeclaredByRange) || (!unnamed_condition && (sets[decl] == 0 || sets[decl] != uses.named[decl] || (uses.declared[decl] & kDeclaredByCondition)))) continue;
         const bool parameter = d.kind == DeclKind::Param;
         if (!(s->options.warnings.words[0] & (parameter ? kWarnUnusedButSetParameter : kWarnUnusedButSetVariable))) continue;

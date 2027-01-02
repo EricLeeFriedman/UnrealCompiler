@@ -51829,13 +51829,14 @@ static u32 union_initializers(const Parser* p, u32 cls, u32* second, u32 so_far,
     return count;
 }
 
-// "void f(int x) { union { int x; }; }": the members of a union without a name are names of the block around it.
+// "void f(int x) { union { int x; }; }", "static union { int v; }; int v;": the members of a union without a name are names of
+// the block or namespace around it.
 static void check_anonymous_union_names(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (p->lang_c || d.kind != DeclKind::Class || d.name != 0 || !(d.flags & kDeclUnion) || !(d.reserved & (kClassAnonymousMember | kClassAnonymousLocal)) || (d.flags & kDeclHidden) || d.scope == 0) return;
+    if (p->lang_c || d.kind != DeclKind::Class || d.name != 0 || !(d.flags & kDeclUnion) || !(d.reserved & (kClassAnonymousMember | kClassAnonymousLocal | kClassAnonymousGlobal)) || (d.flags & kDeclHidden) || d.scope == 0) return;
     const ScopeKind home = p->scopes.data[d.scope].kind;
-    if (home != ScopeKind::Block && home != ScopeKind::Function) return;
+    if (home != ScopeKind::Block && home != ScopeKind::Function && (home != ScopeKind::Namespace || p->module_unit != 0 || p->module_imported)) return;
     for (u32 c = d.first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& m = p->decls.data[c];
         if (m.kind != DeclKind::Field || m.name == 0 || m.name >= kNameSpecial) continue;
@@ -51845,7 +51846,9 @@ static void check_anonymous_union_names(Sema* s, u32 decl) {
             const u32* latest = p->names.find((u64{scope} << 32) | m.name);
             for (u32 other = latest != nullptr ? *latest : 0, n = 0; other != 0 && n < 64; other = p->decls.data[other].prev_named, ++n) {
                 const Decl& o = p->decls.data[other];
-                if ((o.kind == DeclKind::Var || o.kind == DeclKind::Param) && o.tok < m.tok) return sema_report(s, m.tok, DiagSeverity::Error, DiagCode::MemberRedeclared);
+                // (A variable declared after the union takes the name as one before it does.)
+                if ((o.kind == DeclKind::Var || o.kind == DeclKind::Param) && o.tok != m.tok && !(o.flags & kDeclHidden) && (o.tok < m.tok || level == 0))
+                    return sema_report(s, o.tok > m.tok ? o.tok : m.tok, DiagSeverity::Error, DiagCode::MemberRedeclared);
             }
             scope = p->scopes.data[scope].parent;
             if (scope == 0 || p->scopes.data[scope].kind != ScopeKind::Function) break;
@@ -54941,8 +54944,13 @@ static void check_using_conflict(Sema* s, u32 decl) {
         // ("using N::f; void f(int);" beside "N::f(int)": the same name and parameters in one namespace or block.)
         if (o.kind == DeclKind::Function && named.kind == DeclKind::Function && home != ScopeKind::Class && p->scopes.data[named.scope].kind == ScopeKind::Namespace) {
             const QualType mine = decl_type(s, other, 0);
-            const QualType theirs = decl_type(s, target, 0);
-            clash = mine != 0 && theirs != 0 && !is_unresolved(s, mine) && !is_unresolved(s, theirs) && canonical(s, mine) == canonical(s, theirs);
+            // (Any of the functions of that name that the declaration brings.)
+            clash = false;
+            for (u32 one = target, count = 0; one != 0 && count < 64 && !clash && mine != 0 && !is_unresolved(s, mine); one = p->decls.data[one].prev_named, ++count) {
+                if (p->decls.data[one].scope != named.scope || p->decls.data[one].kind != DeclKind::Function) continue;
+                const QualType theirs = decl_type(s, one, 0);
+                clash = theirs != 0 && !is_unresolved(s, theirs) && canonical(s, mine) == canonical(s, theirs);
+            }
         }
         // ("using N::S; struct S {};": clang takes a class after one that is only declared, and "struct S;" after any.)
         if (o.tok > d.tok && tag(named.kind) && (tok_is(s, named.tok + 1, Tok::Semi) || tok_is(s, o.tok + 1, Tok::Semi))) continue;

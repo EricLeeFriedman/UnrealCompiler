@@ -5980,7 +5980,32 @@ static void normalize_into(Sema* s, u32 scope, const u32* seq, u32 n, Normalized
     out->written[out->count] = out->in_concept == 0;
     out->origins[out->count] = out->origin;
     ++out->count;
-    for (u32 i = 0; i < n; ++i) out->toks[out->tok_count++] = seq[i];
+    const Array<u32>& refs = s->p->tok_ref;
+    const auto named = [&](u32 tok) { return tok < refs.count && tok_at(s, tok).kind == Tok::Identifier ? refs.data[tok] : 0; };
+    for (u32 i = 0; i < n; ++i) {
+        // (Without the namespaces a name is qualified with: "std::less" in a clause is the "less" of the library's own concept.)
+        const bool first = i == 0 || (tok_at(s, seq[i - 1]).kind != Tok::Identifier && angles_closed(tok_at(s, seq[i - 1])) == 0);
+        if (first && i + 1 < n && tok_is(s, seq[i], Tok::ColonColon) && named(seq[i + 1]) != 0) continue;  // ("::std::less")
+        const u32 space = i + 2 < n && tok_is(s, seq[i + 1], Tok::ColonColon) ? named(seq[i]) : 0;
+        if (space != 0 && s->p->decls.data[space].kind == DeclKind::Namespace && named(seq[i + 2]) != 0) {
+            ++i;
+            continue;
+        }
+        out->toks[out->tok_count++] = seq[i];
+    }
+    out->counts[out->count - 1] = out->tok_count - out->starts[out->count - 1];
+}
+
+// Whether the names at tokens `x` and `y`, which are spelled alike, are certainly those of two namespaces, "a::less" and "b::less".
+static bool of_two_namespaces(const Sema* s, u32 x, u32 y) {
+    const Parser* p = s->p;
+    const u32 one = x < p->tok_ref.count ? p->tok_ref.data[x] : 0;
+    const u32 other = y < p->tok_ref.count ? p->tok_ref.data[y] : 0;
+    if (one == 0 || other == 0 || one == other) return false;
+    const Decl& a = p->decls.data[one];
+    const Decl& b = p->decls.data[other];
+    if (a.scope == b.scope || a.kind == DeclKind::UsingDecl || b.kind == DeclKind::UsingDecl) return false;
+    return p->scopes.data[a.scope].kind == ScopeKind::Namespace && p->scopes.data[b.scope].kind == ScopeKind::Namespace;
 }
 
 // Whether the atom of the `n` tokens at `toks` may hold constraints that are not told apart in it: a disjunction, or one that ends in
@@ -6036,6 +6061,7 @@ static bool same_atom(Sema* s, const Normalized* a, u32 j, const Normalized* b, 
     for (u32 k = 0; k < n; ++k) {
         // (An "auto" stands for the parameter it was invented for: the same token, not one written alike.)
         if (x[k] != y[k] && (kw_at(s, x[k]) == Kw::auto_ || !same_tokens(s, x[k], y[k], 1))) return false;
+        if (x[k] != y[k] && tok_at(s, x[k]).kind == Tok::Identifier && of_two_namespaces(s, x[k], y[k])) return false;
         // (Written twice in one concept, "A<T> && true && true": two. Not told by a '>', which may be one that lone_greater found.)
         if (x[k] != y[k] && angles_closed(tok_at(s, x[k])) == 0 && a->origins[j] != 0 && a->origins[j] == b->origins[i] &&
             in_concept_body(s, a->origins[j], x[k]))

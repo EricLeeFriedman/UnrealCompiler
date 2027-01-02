@@ -45082,7 +45082,7 @@ static u32 names_declaration(const Parser* p, u32 node, u32 decl, u32 depth) {
 }
 
 // "[[likely]] int x;" and "int a[10] [[maybe_unused]];": the one is of statements and not of a declaration, the other here of a type.
-static void check_attribute_places(Sema* s, u32 decl) {
+static void check_attribute_placement(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     // (C23's "auto" deduces the type of a variable from its initializer, and no more: no parameter's or result's, no array's, and
@@ -47949,6 +47949,60 @@ static void check_attribute_subjects(Sema* s, u32 decl) {
     }
 }
 
+// -Wignored-attributes: an attribute written on a declaration of a kind that it does nothing for.
+static void check_ignored_placements(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const bool function = d.kind == DeclKind::Function;
+    if ((d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && !function) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLambda))) return;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr || x->decl_end > p->toks.count) return;
+    enum : u32 { kWeakImport, kRetain, kUninitialized, kMaybeUndef, kTrivialAbi, kPure, kConst, kAlwaysInline, kHot, kNoreturn, kPacked, kOptnone, kMinsize, kFormat, kNoinline, kLooked };
+    static constexpr Str kNames[kLooked] = {str_lit("weak_import"), str_lit("retain"),    str_lit("uninitialized"), str_lit("maybe_undef"),        str_lit("trivial_abi"), str_lit("pure"),
+                                            str_lit("const"),       str_lit("always_inline"), str_lit("hot"),     str_lit("noreturn"),
+                                            str_lit("packed"),      str_lit("optnone"),   str_lit("minsize"),       str_lit("format"),             str_lit("noinline")};
+    u32 written[kLooked] = {};
+    if (!declared_attributes(s, x, d.tok, kNames, kLooked, written)) return;
+    // (Of a class written among the specifiers, the attributes there are the class's.)
+    for (u32 t = x->spec_first; t < x->spec_end && t < p->toks.count; ++t) {
+        const Kw kw = kw_at(s, t);
+        if (kw == Kw::class_ || kw == Kw::struct_ || kw == Kw::union_ || kw == Kw::enum_) return;
+    }
+    const auto ignored = [&](u32 attribute) {
+        if (written[attribute] != 0) sema_report(s, written[attribute], DiagSeverity::Warning, DiagCode::IgnoredAttribute);
+    };
+    const bool variable = d.kind == DeclKind::Var;
+    const bool external = variable && has_specifier(s, decl, Kw::extern_);
+    const bool definition = function ? (d.flags & kDeclDefinition) != 0 : !external || d.init != 0;
+    if (definition && variable) ignored(kWeakImport);
+    if (variable && !definition) ignored(kRetain);
+    if (!(variable && (d.flags & kDeclLocal) && !external && !has_specifier(s, decl, Kw::static_))) ignored(kUninitialized);
+    if (d.kind != DeclKind::Param) ignored(kMaybeUndef);
+    ignored(kTrivialAbi);
+    if (variable || d.kind == DeclKind::Param) ignored(kPacked);
+    if (!function) ignored(kAlwaysInline), ignored(kHot);
+    if (function && written[kOptnone] != 0) ignored(kAlwaysInline), ignored(kMinsize);
+    if (decl_is_dependent(s, decl)) return;
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type t = canonical_type(s, type);
+    if (!function) {
+        // (Of a pointer to a function, the attribute is the function type's.)
+        if ((t.kind == TypeKind::Builtin || t.kind == TypeKind::Record) && written[kNoreturn] != 0 && !tok_is(s, written[kNoreturn] - 1, Tok::LSquare)) ignored(kNoreturn);
+        if (t.kind == TypeKind::Builtin || t.kind == TypeKind::Record) ignored(kFormat);
+        // (One in "__attribute__((..))" is told by the check of function attributes.)
+        const u32 noinline = written[kNoinline];
+        if (noinline != 0 && !(tok_is(s, noinline - 1, Tok::LParen) && tok_is(s, noinline - 2, Tok::LParen))) ignored(kNoinline);
+        return;
+    }
+    if (t.kind != TypeKind::Function || d.name == kNameConstructor || d.name == kNameDestructor) return;
+    const Type returned = canonical_type(s, t.a);
+    if (returned.kind == TypeKind::Builtin && returned.builtin == Builtin::Void) {
+        ignored(kPure);
+        ignored(kConst);
+    }
+}
+
 // Whether an error was already said at the token or just after it: what is wrong there is that, and no warning is added.
 static bool error_near(const Sema* s, u32 tok) {
     for (u32 i = 0; i < s->diags.count; ++i) {
@@ -47964,12 +48018,19 @@ static void check_attributes_before_key(Sema* s, u32 key, u32 name) {
     u32 first = key;
     while (first > 0 && !tok_is(s, first - 1, Tok::Semi) && !tok_is(s, first - 1, Tok::LBrace) && !tok_is(s, first - 1, Tok::RBrace) && key - first < 32) --first;
     if (first == key || kw_at(s, first) != Kw::attribute) return;
-    static constexpr Str kNames[2] = {str_lit("packed"), str_lit("aligned")};
-    u32 written[2] = {};
+    static constexpr Str kNames[3] = {str_lit("packed"), str_lit("aligned"), str_lit("visibility")};
+    u32 written[3] = {};
     DeclSyntax head = {};
     head.spec_first = first;
     head.decl_end = key;
-    if (!declared_attributes(s, &head, name, kNames, 2, written)) return;
+    if (!declared_attributes(s, &head, name, kNames, 3, written)) return;
+    // ("__attribute__((aligned)) struct S;": nothing is declared with it, and the class does not take it.)
+    if (tok_is(s, name + 1, Tok::Semi)) {
+        for (u32 one : written) {
+            if (one != 0) sema_report(s, one, DiagSeverity::Warning, DiagCode::IgnoredAttribute);
+        }
+        return;
+    }
     u32 open = name;
     while (open < s->p->toks.count && !tok_is(s, open, Tok::LBrace) && !tok_is(s, open, Tok::Semi)) ++open;
     if (!tok_is(s, open, Tok::LBrace)) return;
@@ -48205,11 +48266,11 @@ static void check_ignored_attributes(Sema* s, u32 decl) {
     const Decl& d = p->decls.data[decl];
     if (!(s->options.warnings.words[0] & kWarnIgnoredAttributes) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLambda))) return;
     if (d.tok == 0 || d.tok >= p->toks.count) return;
-    enum : u32 { kWarnUnusedName, kStandalone, kXray, kNodiscard, kMaybeUnused, kArtificial, kMalloc, kNonnullName, kReturnsTwice, kNodebug, kNoescape, kUsed, kUnsafeBuffer, kWarnResult, kPacked, kAligned, kLooked };
+    enum : u32 { kWarnUnusedName, kStandalone, kXray, kNodiscard, kMaybeUnused, kArtificial, kMalloc, kNonnullName, kReturnsTwice, kNodebug, kNoescape, kUsed, kUnsafeBuffer, kWarnResult, kPacked, kAligned, kDeprecated, kLooked };
     static constexpr Str kNames[kLooked] = {str_lit("warn_unused"),   str_lit("standalone_debug"), str_lit("xray_always_instrument"), str_lit("nodiscard"),
                                             str_lit("maybe_unused"),  str_lit("artificial"),       str_lit("malloc"),                 str_lit("nonnull"),
                                             str_lit("returns_twice"), str_lit("nodebug"),          str_lit("noescape"),               str_lit("used"),
-                                            str_lit("unsafe_buffer_usage"), str_lit("warn_unused_result"), str_lit("packed"), str_lit("aligned")};
+                                            str_lit("unsafe_buffer_usage"), str_lit("warn_unused_result"), str_lit("packed"), str_lit("aligned"), str_lit("deprecated")};
     u32 written[kLooked] = {};
     bool ignored[kLooked] = {};
     if (d.kind == DeclKind::Namespace || d.kind == DeclKind::Class) {
@@ -48227,6 +48288,7 @@ static void check_ignored_attributes(Sema* s, u32 decl) {
         if (!declared_attributes(s, &head, d.tok, kNames, kLooked, written)) return;
         ignored[kXray] = d.kind == DeclKind::Class;
         ignored[kNodiscard] = ignored[kMaybeUnused] = d.kind == DeclKind::Namespace;
+        ignored[kDeprecated] = d.kind == DeclKind::Namespace && d.name == 0;
         ignored[kUsed] = d.kind == DeclKind::Class;
     } else {
         if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef) return;
@@ -53092,7 +53154,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_c_unnamed_members(s, decl);
     for (u32 decl : checked.decls) check_c_enum(s, decl);
     for (u32 decl : checked.decls) check_c_alignment_and_parameters(s, decl);
-    for (u32 decl : checked.decls) check_attribute_places(s, decl);
+    for (u32 decl : checked.decls) check_attribute_placement(s, decl);
     for (u32 decl : checked.decls) check_array_size(s, decl);
     for (u32 decl : checked.decls) check_unknown_type(s, decl);
     for (u32 decl : checked.decls) check_template_name_reached(s, decl);
@@ -53108,6 +53170,9 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_literal_operator(s, decl);
     for (u32 decl : checked.decls) check_function_only_attributes(s, decl);
     for (u32 decl : checked.decls) check_attribute_subjects(s, decl);
+    if (s->options.warnings.words[0] & kWarnIgnoredAttributes) {
+        for (u32 decl : checked.decls) check_ignored_placements(s, decl);
+    }
     if (s->options.warnings.words[1] & kMoreUnusedFunction) check_unused_functions(s, checked.decls);
     if (s->options.warnings.words[2] & (kThirdUnusedPrivateField | kThirdUnusedConstVariable)) check_unused_members(s);
     for (u32 decl : checked.decls) check_ignored_attributes(s, decl);

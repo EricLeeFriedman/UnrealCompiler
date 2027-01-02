@@ -3221,6 +3221,7 @@ QualType builtin_template(Sema* s, u32 tmpl, const TArg* args, u32 count, u32 to
             return type_unresolved(s, Why::Substitution, tok);
         }
         u64 n = args[2].value;
+        if (static_cast<i64>(n) < 0) return type_unresolved(s, Why::Substitution, tok);  // no sequence of a negative length
         if (n > 4096) return type_unresolved(s, Why::Constant, tok);
         Temp temp = temp_begin(&s->scratch);
         TArg* list = push_array_zero<TArg>(&s->scratch, n + 1);

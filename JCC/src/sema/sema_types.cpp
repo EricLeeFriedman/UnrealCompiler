@@ -1677,7 +1677,14 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::RequiresClauseDiffers: return "the requires clause differs from that of an earlier declaration of the template";
         case DiagCode::RequiresClauseVirtual: return "a virtual function cannot have a requires clause";
         case DiagCode::RequiresClauseNotTemplated: return "a function that is no template and in none cannot have a requires clause";
-        case DiagCode::MemberTypeNotFormed: return "the template's argument makes no type of this member: a pointer to a reference, or a reference, array or object of void";
+        case DiagCode::MemberTypeNotFormed:
+            return "the template's argument makes no type of this declaration: a pointer to a reference, a reference, array, parameter or object of "
+                   "void, "
+                   "or a function that returns an array or a function";
+        case DiagCode::BuiltinTemplateArgs:
+            return "no such type: a sequence has no negative length, and a pack no element past its end";
+        case DiagCode::OverloadsMadeAlike:
+            return "two functions of this name take the same parameters with the template's arguments";
         case DiagCode::FieldOfFunctionType: return "a data member cannot have the type of a function";
         case DiagCode::UsingNotAType: return "'typename' is written for a member that is no type";
         case DiagCode::UnavailableUse: return "what is marked unavailable is used";

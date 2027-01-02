@@ -34849,6 +34849,15 @@ void capture_decl(Emit* e, u32 lambda, u32 decl, u32 first, u32 depth, bool plac
                 bound_types = e->pack2_type_at;
                 bound_count = e->pack2_count;
             }
+            // (A second one of the function around the lambda, or one of that through a generic lambda between: as the function's type has them.)
+            if (!bound && decl != e->pack_param && d.kind == DeclKind::Param) {
+                u32 first_of = 0;
+                u32 types_of = 0;
+                if (param_pack_range(s, decl, e->typer.env.inst, &first_of, &bound_count, &types_of)) {
+                    bound = true;
+                    bound_types = types_of + first_of;
+                }
+            }
             if (decl != e->pack_param && !bound) {
                 fail(e, "a lambda that captures a parameter pack whose elements are not known");
                 return;
@@ -36453,7 +36462,7 @@ static bool emit_lambda_here(Emit* outer, u32 index, const char** why) {
         // (The other packs it captures, their slots after the first's.)
         for (u32 i = 0, slots = info.pack_count; i < info.capture_count && e->why == nullptr; ++i) {
             const Capture& c = m->captures.data[info.first_capture + i];
-            if (c.element == 0 || c.decl == info.pack_param || info.pack_param == 0) continue;
+            if (c.element == 0 || c.decl == info.pack_param) continue;
             bool registered = false;
             for (u32 h = 0; h < e->held_packs; ++h) registered = registered || e->held[h].param == c.decl;
             if (registered) continue;
@@ -36551,7 +36560,7 @@ static bool emit_lambda_here(Emit* outer, u32 index, const char** why) {
                 }
                 e->pack_param = param;
                 // (Past the slots of a pack it captures.)
-                e->pack_first_slot = p->decls.count + 1 + (info.pack_param != 0 ? u32{kMaxCallArgs} : 0u);
+                e->pack_first_slot = p->decls.count + 1 + (info.pack_param != 0 || e->held_packs != 0 ? u32{kMaxCallArgs} : 0u);
                 e->pack_count = elements;
                 e->pack_type_at = ft.b + count;
             }
@@ -37615,10 +37624,15 @@ bool emit_function(Module* m, u32 fn, u32 inst, Str name, const char** why) {
             Why size_why = Why::None;
             u64 size = 0;
             u32 align = 0;
-            if (rc.kind == TypeKind::Record && !sema_size_align(s, returned, &size, &align, &size_why) && size_why == Why::Closure) closures_in_args(e, returned, 0);
+            const bool holds_closures =
+                rc.kind == TypeKind::Record && !sema_size_align(s, returned, &size, &align, &size_why) && size_why == Why::Closure;
+            if (holds_closures) {
+                if (inst != 0) closure_packs(e, fn, inst);
+                closures_in_args(e, returned, 0);
+            }
             if (rc.kind == TypeKind::Closure && e->why == nullptr) returned_closure(e, returned, d.init);
             // (The parameters set them again.)
-            if (rc.kind == TypeKind::Closure) {
+            if (rc.kind == TypeKind::Closure || holds_closures) {
                 e->pack_param = 0;
                 e->pack_count = 0;
             }

@@ -9174,6 +9174,11 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
             if (fits != 1) return fits;
         }
     }
+    // (From here on: how many parameters have what is written. All that is left is the first pack's, "f<int, char>" of "template <class... A,
+    // class... B>".)
+    for (u32 i = 0; i < written_count && i < d.count; ++i) {
+        if (p->decls.data[d.params[i]].flags & kDeclPack) written_count = i + 1;
+    }
     const QualType type = type_to_deduce(s, tmpl, fn, parent);
     const Type ft = type != 0 ? type_of(s, type_of(s, type).canonical) : Type{};
     if (ft.kind != TypeKind::Function) return -1;
@@ -9364,22 +9369,31 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
         for (u32 k = declared; k < ft.c; ++k) {
             if (type_of(s, canonical(s, s->type_lists.data[ft.b + k])).kind != TypeKind::PackExpansion) return -1;
         }
-        // (The first one's pattern, "A", "A&" or "const A&".)
         if (only_pack_open) has_pack = false;
-        QualType named = canonical(s, type_of(s, canonical(s, s->type_lists.data[ft.b + declared])).a);
-        const Type first = type_of(s, named);
-        if (first.kind == TypeKind::LValueRef || first.kind == TypeKind::RValueRef) named = canonical(s, first.a);
-        const Type of = type_of(s, named);
-        const int slot = of.kind == TypeKind::Param ? slot_of(&d, of.a) : -1;
         if (!only_pack_open) {
-            if (from_target || address || slot < 0 || d.slots[slot].kind != ArgKind::Pack) return -1;
+            // (The one pack in the first one's pattern, "A", "const A&" or "Box<A>": with nothing written for it it is empty.)
+            bool marks[kMaxParams] = {};
+            mark_packs_arg(&d, type_arg(type_of(s, canonical(s, s->type_lists.data[ft.b + declared])).a), marks, 0);
+            int slot = -1;
+            u32 named = 0;
+            for (u32 k = 0; k < d.count; ++k) {
+                if (!marks[k] || !(p->decls.data[d.params[k]].flags & kDeclPack)) continue;
+                slot = static_cast<int>(k);
+                ++named;
+            }
+            if (from_target || address || named != 1) return -1;
+            if (d.slots[slot].kind == ArgKind::None) {
+                d.slots[slot].kind = ArgKind::Pack;
+                d.slots[slot].value = u64{s->targs.count} << 32;
+            }
+            if (d.slots[slot].kind != ArgKind::Pack) return -1;
             skipped = pack_count(d.slots[slot]);
             if (argc < declared + skipped) return 0;
             argc -= skipped;
             pack_at = declared;
         }
-    } else if (has_pack && ft.c >= declared &&
-        !(ft.c == declared + 1 && type_of(s, canonical(s, s->type_lists.data[ft.b + declared])).kind == TypeKind::PackExpansion)) {
+    } else if (!spread && has_pack && ft.c >= declared &&
+               !(ft.c == declared + 1 && type_of(s, canonical(s, s->type_lists.data[ft.b + declared])).kind == TypeKind::PackExpansion)) {
         // A parameter pack of the class's own pack, "static R f(const D&, Ps... ps)" in an
         // instance of the class: its parameters are there already, one for each element.
         if (ft.c != declared) needed = ft.c;

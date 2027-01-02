@@ -30999,6 +30999,7 @@ static bool names_only_methods(Typer* t, u32 member, bool templates = false) {
     const Parser* p = s->p;
     if (member == 0) return false;
     const u32 scope = p->decls.data[member].scope;
+    if (p->scopes.data[scope].kind != ScopeKind::Class) return false;
     for (u32 x = member; x != 0; x = p->decls.data[x].prev_named) {
         const DeclKind kind = p->decls.data[x].kind;
         if (p->decls.data[x].scope == scope && ((kind != DeclKind::Function && !(templates && kind == DeclKind::FunctionTemplate)) || is_static_member(s, kind == DeclKind::FunctionTemplate && p->decls.data[x].target != 0 ? p->decls.data[x].target : x))) return false;

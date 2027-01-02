@@ -1941,6 +1941,8 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     for (HashMap<u64, u32>& known : s->special_shapes) known.init(&s->arena);
     s->trait_ids.init(&s->arena, 1 << 8);
     s->spec_insts.init(&s->arena);
+    s->class_asked.init(&s->arena);
+    s->asked_members.init(&s->arena, 64);
     s->written_types.init(&s->arena);
     s->overload_index.init(&s->arena, 1 << 10);
     s->overload_list.init(&s->arena);

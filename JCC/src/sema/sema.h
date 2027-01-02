@@ -1595,6 +1595,8 @@ struct Sema {
     HashMap<u64, u32> moved_members;       // a class and a question about moving it (moved_by_members) to the answer
     HashMap<u64, u32> deduction_insts;  // function template << 32 | the instance it is a member of, to an
                                         //   instance with none of the template's own arguments (deduce_call)
+    HashMap<u64, u64> class_asked;      // look_at_asked_members: a class definition a template makes << 3 | which check, to first << 32 | count in:
+    Array<u32> asked_members;
     HashMap<u32, u32> spec_insts; // an explicit specialization's class to its instance
     HashMap<u32, u32> function_spec_insts;  // a function template's explicit specialization to the instance it
                                             //   is (specialized_template), or 0 if that is not known

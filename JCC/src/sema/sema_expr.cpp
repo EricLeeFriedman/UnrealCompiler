@@ -8322,6 +8322,25 @@ static bool only_function_of_namespace(Sema* s, u32 decl) {
 
 static bool builtin_argument(Sema* s, u32 tok);
 
+// Whether every function that the class's using-declaration `decl` and what is beside it bring is a non-static member.
+static bool all_brought_are_members(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    u32 heads[kMostNamespaces] = {};
+    u32 insts[kMostNamespaces] = {};
+    const u32 count = member_chains(s, decl, inst, heads, insts);
+    bool any = false;
+    for (u32 h = 0; h < count; ++h) {
+        const u32 scope = p->decls.data[heads[h]].scope;
+        for (u32 x = heads[h], steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+            const Decl& d = p->decls.data[x];
+            if (d.scope != scope || d.kind == DeclKind::UsingDecl || d.kind == DeclKind::Class || d.kind == DeclKind::Enum) continue;
+            if (d.kind != DeclKind::Function || is_static_member(s, x)) return false;
+            any = true;
+        }
+    }
+    return any;
+}
+
 Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     if (n.extra != 0 && n.extra < n.tok && !t->in_template && !t->judging && t->body_inst == 0 && !t->s->p->lang_c)
         check_name_qualified_by_template(t->s, n.extra, n.tok, t->function != 0 ? t->s->p->decls.data[t->function].scope : 0);  // "TA::x"
@@ -8428,6 +8447,11 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
                 report_uncalled_member(t, n, brought);
             // (Its type is told by the base's arguments, "int k(T)" of B<int>.)
             if (brought_inst != 0) return decl_expr(t, brought, brought_inst, depth);
+        } else if (t->env.inst != 0 && t->s->unevaluated != 0 && n.extra != 0 && n.extra < n.tok && !tok_is(t->s, n.extra - 1, Tok::Amp) && !tok_is(t->s, n.tok + 1, Tok::LParen) &&
+                   all_brought_are_members(t->s, decl, inst)) {
+            // ("T::f" of several, none static, and not called: no expression, which takes a specialization away.)
+            t->invalid = true;
+            return unknown();
         }
     }
     if (named_concept(t->s->p, decl) != 0) {
@@ -32533,6 +32557,8 @@ static bool head_typer(Sema* s, u32 tok, u32 fn, Env env, Typer* out) {
 
 static u64 pack_variant(Sema* s, u64 variant);
 
+static bool open_alone(Typer* t, u32 node, u32 depth);
+
 static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand, bool* invalid) {
     const Parser* p = s->p;
     Typer t = {};
@@ -32542,6 +32568,8 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
     ++s->unevaluated;
     QualType out = 0;
     int holds = alone_valid(&t, operand, 0);
+    // (Nor one that leaves something of a template to be said, "-> decltype(T::template f<int>, 1)".)
+    if (holds != 0 && open_alone(&t, operand, 0)) holds = 0;
     if (holds == 0) *invalid = true;
     if (holds == 1) {
         const Node n = p->nodes.data[operand];
@@ -32559,6 +32587,8 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
                 // ("-> decltype(Member)": the member's declared type.)
                 DeclKind kind = p->decls.data[named].kind;
                 QualType declared = kind == DeclKind::Var || kind == DeclKind::Param || kind == DeclKind::Field ? expr_decl_type(s, named, named_inst) : 0;
+                // (A variable template's specialization, "-> decltype(T::template f<int>)".)
+                if (kind == DeclKind::VarTemplate) declared = declared_type_of_name(&t, n);
                 if (declared != 0 && !is_unresolved(s, declared)) out = declared;
                 // ("-> decltype(T::NumPrealloc)" of an enumerator: its enumeration, the value's type.)
                 if (kind == DeclKind::Enumerator) out = e.type;
@@ -32570,8 +32600,12 @@ static QualType trailing_decltype(Sema* s, u32 tok, u32 fn, Env env, u32 operand
                 // ("-> decltype(f->x)": the data member's declared type.)
                 u32 quals = 0;
                 u8 category = kLvalue;
-                if (member_decl(&t, n, &named, &named_inst, &quals, &category, 0)) {
-                    if (p->decls.data[named].kind == DeclKind::Field || p->decls.data[named].kind == DeclKind::Var) {
+                u32 written_less = 0;
+                if (member_decl(&t, n, &named, &named_inst, &quals, &category, 0, &written_less)) {
+                    if (p->decls.data[named].kind == DeclKind::VarTemplate) {
+                        const QualType declared = declared_type_of_name(&t, n);
+                        if (declared != 0) out = declared;
+                    } else if (p->decls.data[named].kind == DeclKind::Field || p->decls.data[named].kind == DeclKind::Var) {
                         // (A static one's too, "decltype(a.s)".)
                         QualType declared = expr_decl_type(s, named, named_inst);
                         if (declared != 0 && !is_unresolved(s, declared)) out = declared;
@@ -35176,8 +35210,18 @@ static QualType declared_type_of_name(Typer* t, const Node& n) {
         // (A member access, "decltype(std::declval<T>().Value)": the data member's declared type.)
         u32 quals = 0;
         u8 category = 0;
-        if (!member_decl(t, n, &decl, &inst, &quals, &category, 0)) return 0;
+        u32 written_less = 0;
+        if (!member_decl(t, n, &decl, &inst, &quals, &category, 0, &written_less)) return 0;
         DeclKind member_kind = s->p->decls.data[decl].kind;
+        // ("a.v<int>" of a variable template: its specialization's.)
+        if (member_kind == DeclKind::VarTemplate) {
+            u32 pattern = 0;
+            u32 var_inst = 0;
+            if (!variable_instance(t, n, &pattern, &var_inst)) return 0;
+            decl = pattern;
+            inst = var_inst;
+            member_kind = DeclKind::Var;
+        }
         if (member_kind != DeclKind::Field && member_kind != DeclKind::Var && member_kind != DeclKind::Property) return 0;
         QualType declared = expr_decl_type(s, decl, inst);
         return declared != 0 && !is_unresolved(s, declared) ? declared : 0;
@@ -35984,10 +36028,14 @@ static QualType decltype_operand(Sema* s, u32 tok, Env env, bool* invalid) {
         u32 inst = 0;
         u32 quals = 0;
         u8 category = kLvalue;
-        if (member_decl(&t, n, &decl, &inst, &quals, &category, 0)) {
+        u32 written_less = 0;
+        if (member_decl(&t, n, &decl, &inst, &quals, &category, 0, &written_less)) {
             if (p->decls.data[decl].kind == DeclKind::Field) {
                 QualType declared = expr_decl_type(s, decl, inst);
                 if (declared != 0 && !is_unresolved(s, declared)) out = declared;
+            } else if (p->decls.data[decl].kind == DeclKind::VarTemplate) {
+                const QualType declared = declared_type_of_name(&t, n);
+                if (declared != 0) out = declared;
             } else if (p->decls.data[decl].kind == DeclKind::Var) {
                 // "decltype(a.s)" of a static data member: as declared, too.
                 QualType declared = expr_decl_type(s, decl, inst);

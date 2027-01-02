@@ -12643,6 +12643,11 @@ static Expr call_object_chosen(Typer* t, u64 call, u32 callee, u32 argc, u32 dep
         return of_declared(s, *result, false);
     }
     if (c.kind == TypeKind::Record) {
+        // ("(*p)()" of a class that is only declared: no "operator()" of it is known.)
+        if (c.d == 0 && checked_here(t) && s->unevaluated == 0 && never_defined_class(s, object.type)) {
+            sema_report(s, s->p->nodes.data[callee].tok, DiagSeverity::Error, DiagCode::NotCallable);
+            return unknown();
+        }
         if (operator_in_two_bases(t, kNameOperatorCall, object.type, s->p->nodes.data[callee].tok)) return unknown();
         CallCandidates candidates = {};
         add_call_candidates(s, Entity{c.a, c.d}, 0, &candidates);

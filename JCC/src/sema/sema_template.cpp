@@ -8499,6 +8499,7 @@ int deduce_defaults(Sema* s, Deduction* d, u32 tmpl, u32 parent) {
             if (pd.kind == DeclKind::TemplateValueParam && !declared_auto(s, param)) {
                 const QualType type = decl_type(s, param, temp_inst(s, tmpl, parent, d->slots, i));
                 if (type != 0 && is_unresolved(s, type) && unresolved_why(s, type) == Why::Substitution) return 0;
+                if (type != 0 && cannot_be_formed(s, type)) return 0;  // ("T&... N" of a T that is void)
             }
             TArg empty = {};
             empty.kind = ArgKind::Pack;

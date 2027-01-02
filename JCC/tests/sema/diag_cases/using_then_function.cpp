@@ -34,3 +34,9 @@ void local() {
         friend void seen();
     };
 }
+void own() {
+    struct A {
+        void m() {}
+        friend void m();
+    };
+}

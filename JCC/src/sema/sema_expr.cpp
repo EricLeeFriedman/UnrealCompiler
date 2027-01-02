@@ -8018,31 +8018,61 @@ static bool deprecated_after_body(Sema* s, u32 decl) {
 }
 
 // Whether what `function` writes is itself deprecated: it, its declaration in the class or a class around it.
-static bool in_deprecated(Sema* s, u32 function) {
+static bool in_deprecated(Sema* s, u32 function, bool unavailable = false) {
     const Parser* p = s->p;
-    if (decl_is_deprecated(s, function)) return true;
+    if (decl_is_deprecated(s, function, nullptr, unavailable)) return true;
     // (A definition out of its class is not linked to the declaration in it: the class's functions of the name and type are.)
     const u32* latest = p->names.find((u64{p->decls.data[function].scope} << 32) | p->decls.data[function].name);
     const QualType type = decl_type(s, function, 0);
     for (u32 d = latest != nullptr ? *latest : 0, steps = 0; d != 0 && steps < 64; d = p->decls.data[d].prev_named, ++steps) {
-        if (p->decls.data[d].kind == DeclKind::Function && canonical(s, decl_type(s, d, 0)) == canonical(s, type) && decl_is_deprecated(s, d)) return true;
+        if (p->decls.data[d].kind == DeclKind::Function && canonical(s, decl_type(s, d, 0)) == canonical(s, type) && decl_is_deprecated(s, d, nullptr, unavailable)) return true;
     }
     for (u32 scope = p->decls.data[function].scope, steps = 0; scope != 0 && steps < 64; scope = p->scopes.data[scope].parent, ++steps) {
         const u32 owner = p->scopes.data[scope].owner;
-        if (owner != 0 && owner < p->decls.count && (decl_is_deprecated(s, owner) || deprecated_after_body(s, owner))) return true;
+        if (owner != 0 && owner < p->decls.count && (decl_is_deprecated(s, owner, nullptr, unavailable) || (!unavailable && deprecated_after_body(s, owner)))) return true;
+    }
+    return false;
+}
+
+// Whether the "unavailable" at `tok` is an argument of "availability(platform, unavailable)", which is of one platform.
+static bool said_for_a_platform(Sema* s, u32 tok) {
+    for (u32 i = tok, depth = 0, steps = 0; i > 1 && steps < 64; --i, ++steps) {
+        const Tok kind = tok_at(s, i - 1).kind;
+        if (kind == Tok::Semi || kind == Tok::LBrace || kind == Tok::RBrace) break;
+        if (kind == Tok::RParen) ++depth;
+        else if (kind == Tok::LParen && depth != 0) --depth;
+        else if (kind == Tok::LParen && tok_at(s, i - 2).kind == Tok::Identifier) {
+            const Str name = ident_text(s, tok_at(s, i - 2).ident);
+            if (str_eq(name, str_lit("availability")) || str_eq(name, str_lit("__availability__"))) return true;
+        }
+    }
+    return false;
+}
+
+// Whether the scope of `function` has another function of its name, with other parameters.
+static bool one_of_several_functions(Sema* s, u32 function) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[function];
+    const u32* latest = p->names.find((u64{d.scope} << 32) | d.name);
+    const QualType type = decl_type(s, function, 0);
+    for (u32 x = latest != nullptr ? *latest : 0, steps = 0; x != 0 && steps < 64; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& o = p->decls.data[x];
+        if (x != function && o.scope == d.scope && (o.kind == DeclKind::Function || o.kind == DeclKind::FunctionTemplate) && (o.kind != DeclKind::Function || canonical(s, decl_type(s, x, 0)) != canonical(s, type) || !decl_is_deprecated(s, x, nullptr, true))) return true;
     }
     return false;
 }
 
 // -Wdeprecated-declarations: a function, variable, member or enumerator marked deprecated is used by name,
 // outside a deprecated function (which may use it, as it may use itself).
-static void report_deprecated_use(Typer* t, u32 tok, u32 decl) {
+static void report_deprecated_use(Typer* t, u32 tok, u32 decl, bool by_name = false) {
     Sema* s = t->s;
     if (t->in_template || t->judging || t->body_inst != 0 || s->unevaluated != 0) return;
     const Decl& d = s->p->decls.data[decl];
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Enumerator) return;
     // ("__attribute__((unavailable))": no use of it at all.)
-    if (decl_is_deprecated(s, decl, nullptr, true) && !(t->function != 0 && decl_is_deprecated(s, t->function, nullptr, true))) sema_report(s, tok, DiagSeverity::Error, DiagCode::UnavailableUse);
+    // (Not of one of several functions of a name, of which another may be the one chosen.)
+    u32 marked = 0;
+    if (decl_is_deprecated(s, decl, &marked, true) && !said_for_a_platform(s, marked) && !((by_name || s->p->lang_c) && d.kind == DeclKind::Function && one_of_several_functions(s, decl)) && !(t->function != 0 && in_deprecated(s, t->function, true))) sema_report(s, tok, DiagSeverity::Error, DiagCode::UnavailableUse);
     if (!(s->options.warnings.words[0] & kWarnDeprecatedDeclarations) || !decl_is_deprecated(s, decl)) return;
     if (t->function != 0 && in_deprecated(s, t->function)) return;
     if (parse_warnings_off_at(s->p, tok).words[0] & kWarnDeprecatedDeclarations) return;
@@ -8387,7 +8417,7 @@ Expr name_expr(Typer* t, u32 node, const Node& n, u32 depth) {
     u32 alone[8] = {};
     u32 overloads = 0;
     if (t->s->p->decls.data[decl].kind != DeclKind::Function || (function_overloads(t->s, decl, alone, &overloads, false, name_place(n)) ? overloads == 1 : only_function_of_namespace(t->s, decl))) {
-        report_deprecated_use(t, n.tok, decl);
+        report_deprecated_use(t, n.tok, decl, true);
     }
     // ("auto p = C::f;" of a private static function: named, not called. "&C::f" and a call are looked at where they are.)
     if (t->s->p->decls.data[decl].kind != DeclKind::Function ||
@@ -22331,7 +22361,8 @@ static void check_local_class_member(Sema* s, u32 decl) {
     } else if (d.kind == DeclKind::Function && (d.flags & kDeclFriend)) {
         // "struct L { friend void bar(); };" inside a function: the block must have declared "bar".
         if ((d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden)) || (home.flags & kScopeTemplated) || d.tok == 0 || tok_is(s, d.tok - 1, Tok::ColonColon) || tok_is(s, d.tok + 1, Tok::Less)) return;
-        for (u32 sc = home.parent, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
+        // (A member of the class, or of one around it, by the name is taken too.)
+        for (u32 sc = home_scope, steps = 0; sc != 0 && steps < 64; sc = p->scopes.data[sc].parent, ++steps) {
             const ScopeKind kind = p->scopes.data[sc].kind;
             if (kind != ScopeKind::Block && kind != ScopeKind::Function && kind != ScopeKind::Class) break;
             const u32* latest = p->names.find((u64{sc} << 32) | d.name);
@@ -22568,18 +22599,6 @@ static void check_specifier_use(Sema* s, u32 decl) {
     }
     // (A block's variable, in C++ too.)
     bool block_variable = d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Block;
-    if (block_variable && !p->lang_c && !p->cxx23 && (has_specifier(s, decl, Kw::static_) || has_specifier(s, decl, Kw::thread_local_) || has_specifier(s, decl, Kw::thread)) &&
-        !pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) {
-        // ("constexpr int f() { static int i; ... }": C++23 allows it.)
-        u32 sc = d.scope;
-        for (u32 steps = 0; sc != 0 && steps < 64 && p->scopes.data[sc].kind == ScopeKind::Block; ++steps) sc = p->scopes.data[sc].parent;
-        const u32 function = sc != 0 && p->scopes.data[sc].kind == ScopeKind::Function ? p->scopes.data[sc].owner : 0;
-        if (function != 0 && p->decls.data[function].kind == DeclKind::Function && !(p->decls.data[function].flags & (kDeclTemplated | kDeclSpecialization | kDeclLambda)) &&
-            has_specifier(s, function, Kw::constexpr_)) {
-            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecifiersDoNotFit);
-            return;
-        }
-    }
     if (d.kind == DeclKind::Var && !p->lang_c && has_specifier(s, decl, Kw::thread_local_)) {
         // ("thread_local __thread int x;": one of the two is written.)
         const DeclSyntax* sx = syntax_or_null(s, decl);
@@ -52413,7 +52432,7 @@ static void check_using_repeated(Sema* s, u32 decl) {
         const Decl& o = p->decls.data[c];
         if (o.kind != DeclKind::UsingDecl || o.scope != d.scope || o.name != d.name) continue;
         const u32 other = written(o.tok);
-        if (other == 0 || o.tok - other != d.tok - mine) continue;
+        if (other == 0 || o.tok - other != d.tok - mine || (kw_at(s, other - 1) == Kw::typename_) != (kw_at(s, mine - 1) == Kw::typename_)) continue;
         u32 same = 0;
         while (mine + same < d.tok && tok_at(s, mine + same).kind == tok_at(s, other + same).kind && (tok_at(s, mine + same).kind != Tok::Identifier || tok_at(s, mine + same).ident == tok_at(s, other + same).ident) &&
                kw_at(s, mine + same) == kw_at(s, other + same) && tok_at(s, mine + same).kind != Tok::Number) ++same;

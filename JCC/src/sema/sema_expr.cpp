@@ -18520,12 +18520,6 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                 }
             }
             if (!using_member_function(s, &decl, &inst)) return unknown();
-            // ("&A::i" of a member that is a reference: no pointer to one can be.)
-            if (p->decls.data[decl].kind == DeclKind::Field && checked_here(t)) {
-                const QualType held = decl_type(s, decl, 0);
-                const TypeKind kind = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held).kind : TypeKind::Builtin;
-                if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) sema_report(s, operand.tok, DiagSeverity::Error, DiagCode::TypeCannotBe);
-            }
             // ("&D::f" of D's own f beside a base's brought in: which is meant only a type says.)
             if (p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class && !tok_is(s, operand.tok + 1, Tok::Less) && brought_functions_differ(s, decl, 0)) return unknown();
             // (So is it of several of the class's own, some static: those that are not have no type either, see decl_expr. Unless a call chose one.)
@@ -18595,7 +18589,7 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                     TypeKind kind = canonical_type(s, declared).kind;
                     if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) {
                         // (There is no pointer to a member that is a reference, [dcl.mptr]/3.)
-                        sema_report(s, operand.tok, DiagSeverity::Error, DiagCode::ReferenceMemberPointer);
+                        if (checked_here(t)) sema_report(s, operand.tok, DiagSeverity::Error, DiagCode::ReferenceMemberPointer);
                         return unknown();
                     }
                     member_type = lvalue(canonical(s, declared));
@@ -21530,6 +21524,20 @@ static bool value_never(Sema* s, u32 decl) {
 // depends on a template parameter.
 // "constexpr FName f();", "constexpr int size(FString name)": before C++23 what a constexpr function takes and gives is of
 // literal types. Not said of a template or what is in one, whose instances may not be.
+// "void g(int f() const)" and "void g(F f)" of "using F = int() const": a parameter cannot have a function type with qualifiers,
+// which only a member function's declaration has, [dcl.fct]/10.
+static void check_qualified_parameter(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Param || p->lang_c || (d.flags & (kDeclTemplated | kDeclHidden)) || (p->scopes.data[d.scope].flags & kScopeTemplated)) return;
+    const QualType type = decl_type(s, decl, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    Type c = canonical_type(s, type);
+    // (Of a function type the parameter is a pointer to one; a reference or pointer written to one is no type either.)
+    if ((c.kind == TypeKind::Pointer || c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && !is_unresolved(s, c.a)) c = canonical_type(s, c.a);
+    if (c.kind == TypeKind::Function && (c.flags & (kTypeConst | kTypeVolatile | kTypeRefLValue | kTypeRefRValue))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::QualifiedFunctionParameter);
+}
+
 static void check_constexpr_signature(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -53819,6 +53827,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         for (u32 decl : checked.decls) check_class_conversion(s, decl);
     }
     for (u32 decl : checked.decls) check_constexpr_signature(s, decl);
+    for (u32 decl : checked.decls) check_qualified_parameter(s, decl);
     for (u32 decl : checked.decls) check_constexpr_import(s, decl);
     for (u32 decl : checked.decls) check_decl_attributes(s, decl);
     for (u32 decl : checked.decls) check_base_name_access(s, decl);

@@ -21159,6 +21159,8 @@ static void report_invalid_list(Sema* s, Typer* t, QualType type, u32 list, u32 
     type = made_for(s, type);
     if (first == 0) {
         u32 none = 0;
+        // ("G{}" of an aggregate whose base, however far in, has a constructor or destructor the code may not use.)
+        if (depth == 0 && aggregate_base_barred(t, type, 0)) return sema_report(s, p->nodes.data[list].tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
         const TypeKind made = canonical_type(s, type).kind;
         // ("T x{};" of a class that is no aggregate, whose default constructor is deleted.)
         if (depth == 0 && made == TypeKind::Record && class_not_aggregate(s, type) && std_list_element(s, type) == 0) {
@@ -29718,6 +29720,7 @@ static bool aggregate_base_barred(Typer* t, QualType type, u32 depth) {
     u32 count = 0;
     Why why = Why::None;
     const BaseSpec* bases = nullptr;
+    if (!class_pattern(s, c.a, c.d, &def, &env, &why) || class_inherits_constructors(s, def)) return false;  // ("using B::B;": filled by constructors)
     for (u32 i = 0;; ++i) {
         // (Asked again each time: looking into a base may move them.)
         if (!class_pattern(s, c.a, c.d, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return false;

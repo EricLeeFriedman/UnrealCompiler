@@ -9397,8 +9397,16 @@ Val rvalue_for(Emit* e, u32 node, QualType target, bool direct) {
         // to a member is of, as a pointer of that type.
         return member_function_value(e, decl, inst, canonical(s, target) & ~kQualMask);
     }
-    // ("g<int>", which says all of one function, and of another once the pointer's type is known, is typed as that one.)
-    if (e->why != nullptr || (typed.type != 0 && typed.address_count == 0) || !body_function_for(&e->typer, node, target, &decl, &inst)) return rvalue(e, node);
+    // ("g<int>", which says all of one function, and of another once the pointer's type is known, is typed as that one.
+    // "g<>" that default arguments complete is typed as the function they make, and the pointer's type may say another,
+    // [temp.deduct.funcaddr].)
+    bool retyped = false;
+    if (typed.type != 0 && target != 0 && !is_unresolved(s, target) && canonical_type(s, typed.type).kind == TypeKind::Function) {
+        const Type to = canonical_type(s, target);
+        retyped = to.kind == TypeKind::Pointer && canonical_type(s, to.a).kind == TypeKind::Function &&
+                  type_without_noexcept(s, canonical(s, to.a) & ~kQualMask) != type_without_noexcept(s, canonical(s, typed.type) & ~kQualMask);
+    }
+    if (e->why != nullptr || (typed.type != 0 && typed.address_count == 0 && !retyped) || !body_function_for(&e->typer, node, target, &decl, &inst)) return rvalue(e, node);
     object_of_static(e, node);
     if (e->why != nullptr) return Val{};
     // (A function declared in a block, "extern int f();", is the namespace's.)

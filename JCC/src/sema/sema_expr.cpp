@@ -46394,6 +46394,8 @@ static void check_discarded(Typer* t, u32 node, u32 depth, bool comparisons = tr
     const Parser* p = s->p;
     if (node == 0 || depth > 32) return;
     const Node& n = p->nodes.data[node];
+    // ("std::denorm_present;": a name that is the whole statement is used all the same, which typing it says.)
+    if (n.kind == NodeKind::Name && (s->options.warnings.words[0] & kWarnDeprecatedDeclarations)) type_expr(t, node, 0);
     bool warn = false;
     if ((s->options.warnings.words[0] & kWarnUnusedValue) && !p->lang_c && n.kind != NodeKind::Paren && has_no_effect(t, node, 0) && !pp_in_macro_definition(p->pp, tok_at(s, n.tok).loc) &&
         !(parse_warnings_off_at(p, n.tok).words[0] & kWarnUnusedValue)) {

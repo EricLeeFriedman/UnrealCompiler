@@ -19,6 +19,7 @@ L0:
   call void (...) @llvm.localescape(ptr %v21)
   store ptr %a0, ptr %v19, align 8
   store i32 0, ptr %v21, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   store i32 1, ptr %v21, align 4
   %t0 = load ptr, ptr %v19, align 8
   %t1 = icmp eq ptr %t0, null

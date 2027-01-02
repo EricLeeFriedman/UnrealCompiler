@@ -107,6 +107,7 @@ L0:
   store ptr %a2, ptr %v31, align 8
   store double 0x4004000000000000, ptr %v33, align 8
   store i32 0, ptr %v34, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t0 = load i32, ptr %v29, align 4
   %t1 = invoke i32 @"?calm@@YAHH@Z"(i32 %t0) noinline
           to label %L5 unwind label %L1
@@ -142,6 +143,7 @@ L0:
   store i32 %a0, ptr %v35, align 4
   store ptr %a1, ptr %v36, align 8
   store i32 3, ptr %v38, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t0 = load i32, ptr %v35, align 4
   %t1 = mul nsw i32 %t0, 2
   store i32 %t1, ptr %v38, align 4

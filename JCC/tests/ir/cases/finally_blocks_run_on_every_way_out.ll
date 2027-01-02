@@ -71,9 +71,11 @@ L0:
   store i32 %a0, ptr %v29, align 4
   store i32 %a1, ptr %v30, align 4
   store i32 0, ptr %v32, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t0 = invoke ptr @"??0D@@QEAA@H@Z"(ptr %v33, i32 3) noinline
           to label %L7 unwind label %L1
 L7:
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t1 = invoke ptr @"??0D@@QEAA@H@Z"(ptr %v34, i32 1) noinline
           to label %L8 unwind label %L4
 L8:
@@ -162,6 +164,9 @@ L0:
   store i32 %a0, ptr %v35, align 4
   store i32 %a1, ptr %v36, align 4
   store i32 0, ptr %v38, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t0 = load i32, ptr %v35, align 4
   %t1 = invoke i32 @"?raise_it@@YAHH@Z"(i32 %t0) noinline
           to label %L9 unwind label %L6
@@ -240,6 +245,8 @@ L1:
   %t1 = icmp slt i32 %t0, 2
   br i1 %t1, label %L2, label %L4
 L2:
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t2 = load i32, ptr %v41, align 4
   %t3 = icmp ne i32 %t2, 0
   br i1 %t3, label %L9, label %L10
@@ -348,6 +355,7 @@ define dso_local i32 @"?t7@@YAHXZ"() personality ptr @__C_specific_handler {
 L0:
   %v49 = alloca i32, align 4
   store i32 0, ptr %v49, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t0 = invoke i32 @"?four@@YAHH@Z"(i32 3) noinline
           to label %L5 unwind label %L1
 L5:
@@ -411,6 +419,7 @@ L0:
   %t0 = load i32, ptr %seh.v0, align 4
   %t1 = add nsw i32 %t0, 2
   store i32 %t1, ptr %v53, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t2 = load i32, ptr %seh.v1, align 4
   %t3 = add nsw i32 %t2, 2
   %t4 = invoke i32 @"?raise_it@@YAHH@Z"(i32 %t3) noinline
@@ -437,6 +446,7 @@ L4:
   store i32 %t13, ptr %seh.v0, align 4
   br label %L2
 L2:
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t14 = load i32, ptr %v53, align 4
   %t15 = icmp sgt i32 %t14, 5
   br i1 %t15, label %L7, label %L8
@@ -470,6 +480,8 @@ L0:
   call void (...) @llvm.localescape(ptr %v52, ptr %v50)
   store i32 %a0, ptr %v50, align 4
   store i32 1, ptr %v52, align 4
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
+  call void asm sideeffect "nop", "~{dirflag},~{fpsr},~{flags}"()
   %t0 = load i32, ptr %v50, align 4
   %t1 = invoke i32 @"?raise_it@@YAHH@Z"(i32 %t0) noinline
           to label %L7 unwind label %L4

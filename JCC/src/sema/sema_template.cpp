@@ -2577,7 +2577,12 @@ bool deduce_arg(Deduction* d, const TArg& pattern, const TArg& arg) {
                 if (kind == TypeKind::Pointer || kind == TypeKind::MemberPointer) return deduce_type(d, declared & ~kQualMask, canonical(s, arg.type) & ~kQualMask, 0);  // ("T* const P": its own "const" says nothing)
                 // (And "template <class T, T V>" given the number of a parameter declared "auto", whose type is its
                 // own: T is that type.)
-                if (kind == TypeKind::Param) return deduce_type(d, declared, canonical(s, arg.type) & ~kQualMask, 0);
+                if (kind == TypeKind::Param) {
+                    // (A variable itself, "template <class T, T A> struct S<0, T, A>" given "int&" and i: T is the reference.)
+                    const TypeKind given = canonical_type(s, arg.type).kind;
+                    const bool refers = (arg.reserved == kArgVariable || arg.reserved == kArgSubobject) && given != TypeKind::Pointer && given != TypeKind::LValueRef;
+                    return deduce_type(d, declared, refers ? type_reference(s, canonical(s, arg.type), false) : canonical(s, arg.type) & ~kQualMask, 0);
+                }
             }
             return true;
         }

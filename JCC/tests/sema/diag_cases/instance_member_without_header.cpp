@@ -23,3 +23,10 @@ struct foo : bar {
 template<void[]> struct C; // error
 template<class T> struct D { static const T i = 0; }; // error
 D<void> d;
+template<class T> struct Seq {};
+template<class T> struct Builder;
+template<>
+struct Builder<Seq<int>> {
+    void add();
+};
+inline void Builder<Seq<int>>::add() {}

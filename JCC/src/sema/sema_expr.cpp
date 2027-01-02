@@ -49581,6 +49581,9 @@ static void check_instance_member_defined(Sema* s, u32 decl) {
     if (name == 0 || name >= p->tok_ref.count) return;
     const u32 tmpl = p->tok_ref.data[name];
     if (tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate || (p->decls.data[tmpl].reserved & kTemplateSpecialized)) return;
+    // (Only of "A<0>" and "A<int>": of other arguments a partial specialization may be what is named, whose members are
+    // defined so by what MSVC takes.)
+    if (name + 3 != d.tok - 2 || tok_is(s, name - 1, Tok::Less) || !(tok_at(s, name + 2).kind == Tok::Number || kw_at(s, name + 2) == Kw::int_ || kw_at(s, name + 2) == Kw::char_)) return;
     // (The whole declaration has no "template": not in its head, and not as the keyword of an explicit instantiation.)
     for (u32 i = name, steps = 0; i > 0 && steps < 64; --i, ++steps) {
         const Tok kind = tok_at(s, i - 1).kind;

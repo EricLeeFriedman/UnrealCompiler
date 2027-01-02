@@ -23,6 +23,7 @@ struct Twice : Base<int> {
 };
 
 class Made {
+public:
     ~Made();
 };
 struct Friends {
@@ -39,4 +40,13 @@ void own() {
         void m() {}
         friend void m();
     };
+}
+extern "C" {
+namespace M {
+void c_function(int);
+}
+}
+using M::c_function;
+extern "C" {
+void c_function(int);
 }

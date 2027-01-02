@@ -1676,6 +1676,7 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::FieldOfFunctionType: return "a data member cannot have the type of a function";
         case DiagCode::UsingNotAType: return "'typename' is written for a member that is no type";
         case DiagCode::UnavailableUse: return "what is marked unavailable is used";
+        case DiagCode::SpecializationNeedsHeader: return "a member of a template's instance is defined without \"template<>\"";
         case DiagCode::MemberOfDeclaredClass: return "a member is reached in a class that is only declared";
         case DiagCode::StaticInAnonymousUnion: return "an anonymous class or union cannot have a static data member";
         case DiagCode::InstantiationUndefined: return "an explicit instantiation of a template that is not defined";
@@ -1807,6 +1808,7 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::NoBaseClass: return "a base cannot be anything but a class, nor a union, a final class, one that is not complete or one named twice, and a union has none";
         case DiagCode::TypeCannotBe: return "there is no such type: an array of references, functions, void or arrays without a bound, a pointer to a reference, a reference to void, or a function that returns an array or a function";
         case DiagCode::SizeofNotPack: return "sizeof... names a parameter pack";
+        case DiagCode::DefaultArgumentAddedToTemplate: return "a function template is given its default arguments where it is first declared";
         case DiagCode::VoidForEllipsis: return "a value of type void cannot be passed to \"...\"";
         case DiagCode::VoidParameter: return "void as a parameter means that there is none: it stands alone, with no name and no qualifiers";
         case DiagCode::DefaultArgumentMissing: return "a parameter after one with a default argument needs one too";

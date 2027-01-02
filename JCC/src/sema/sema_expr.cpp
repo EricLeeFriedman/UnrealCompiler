@@ -451,10 +451,11 @@ static bool several_functions(Sema* s, u32 fn, u32 before) {
 }
 
 static void deleted_comparison(Typer* t, u32 fn, u32 inst, bool given);
+static bool marked_unavailable(Typer* t, u32 decl);
 void judge_chosen(Typer* t, u32 fn) {
     if (!t->judging || fn == 0) return;
     const DeclSyntax* sx = syntax_or_null(t->s, fn);
-    if (sx != nullptr && (sx->extra & kSyntaxDeleted)) t->invalid = true;
+    if ((sx != nullptr && (sx->extra & kSyntaxDeleted)) || marked_unavailable(t, fn)) t->invalid = true;
     // (A private member function, constructor or operator chosen from outside its class: not valid there.)
     if (member_access_denied(t, fn, 0)) t->invalid = true;
 }
@@ -7926,14 +7927,27 @@ static bool attribute_names(Sema* s, u32 first, u32 end, Str name, Str other, u3
     return false;
 }
 
+// Whether the file writes the word "unavailable" anywhere, asked again only where there are new names.
+static bool writes_unavailable(Sema* s) {
+    const StringTable& names = s->p->pp->session->idents;
+    if (!s->unavailable_written && s->unavailable_asked != names.entries.count) {
+        StrId id = {};
+        s->unavailable_asked = names.entries.count;
+        s->unavailable_written = strtab_find(&names, str_lit("unavailable"), &id) || strtab_find(&names, str_lit("__unavailable__"), &id);
+    }
+    return s->unavailable_written;
+}
+
 // Whether `decl`, or an earlier declaration of the same name in its scope, is written with a
 // "deprecated" attribute: "[[deprecated]]", "__attribute__((deprecated))" or "__declspec(deprecated)". `where`: given the attribute's token.
 static bool decl_is_deprecated(Sema* s, u32 decl, u32* where = nullptr, bool unavailable = false) {
     const Parser* p = s->p;
     const Str word = unavailable ? str_lit("unavailable") : str_lit("deprecated");
     const Str reserved = unavailable ? str_lit("__unavailable__") : str_lit("__deprecated__");
-    if (p->decls.data[decl].kind == DeclKind::Enumerator) {
-        // "A [[deprecated]]" and "A __attribute__((deprecated))": the attribute follows the name, before any value.
+    // (Most files never write "unavailable": then no declaration is asked.)
+    if (unavailable && !writes_unavailable(s)) return false;
+    if (p->decls.data[decl].kind == DeclKind::Enumerator || (p->decls.data[decl].kind == DeclKind::Namespace && p->decls.data[decl].tok != 0)) {
+        // "A [[deprecated]]" and "A __attribute__((deprecated))": the attribute follows the name, before any value or body.
         u32 after = p->decls.data[decl].tok + 1;
         if (!(kw_at(s, after) == Kw::attribute || (tok_is(s, after, Tok::LSquare) && tok_is(s, after + 1, Tok::LSquare)))) return false;
         for (u32 t = after; t < after + 8 && t < p->toks.count; ++t) {
@@ -8067,6 +8081,12 @@ static bool one_of_several_functions(Sema* s, u32 function) {
     return false;
 }
 
+// Whether `decl` is marked "__attribute__((unavailable))", and the code that uses it is not.
+static bool marked_unavailable(Typer* t, u32 decl) {
+    u32 marked = 0;
+    return decl_is_deprecated(t->s, decl, &marked, true) && !said_for_a_platform(t->s, marked) && !(t->function != 0 && in_deprecated(t->s, t->function, true));
+}
+
 // -Wdeprecated-declarations: a function, variable, member or enumerator marked deprecated is used by name,
 // outside a deprecated function (which may use it, as it may use itself).
 static void report_deprecated_use(Typer* t, u32 tok, u32 decl, bool by_name = false) {
@@ -8076,8 +8096,7 @@ static void report_deprecated_use(Typer* t, u32 tok, u32 decl, bool by_name = fa
     if (d.kind != DeclKind::Function && d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Enumerator) return;
     // ("__attribute__((unavailable))": no use of it at all.)
     // (Not of one of several functions of a name, of which another may be the one chosen.)
-    u32 marked = 0;
-    if (decl_is_deprecated(s, decl, &marked, true) && !said_for_a_platform(s, marked) && !((by_name || s->p->lang_c) && d.kind == DeclKind::Function && one_of_several_functions(s, decl)) && !(t->function != 0 && in_deprecated(s, t->function, true))) sema_report(s, tok, DiagSeverity::Error, DiagCode::UnavailableUse);
+    if (marked_unavailable(t, decl) && !((by_name || s->p->lang_c) && d.kind == DeclKind::Function && one_of_several_functions(s, decl))) sema_report(s, tok, DiagSeverity::Error, DiagCode::UnavailableUse);
     if (!(s->options.warnings.words[0] & kWarnDeprecatedDeclarations) || !decl_is_deprecated(s, decl)) return;
     if (t->function != 0 && in_deprecated(s, t->function)) return;
     if (parse_warnings_off_at(s->p, tok).words[0] & kWarnDeprecatedDeclarations) return;
@@ -26694,8 +26713,8 @@ Expr cast_expr(Typer* t, const Node& n) {
     if (n.kind == NodeKind::CStyleCast && !t->judging && !t->in_template && t->body_inst == 0 && !is_unresolved(s, type) && (c.kind == TypeKind::Function || c.kind == TypeKind::Array)) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
     }
-    // ("typedef int A[2]; A(1)": no array is made from values in parentheses, but for a whole initializer in C++20's "A(1, 2)".)
-    if (n.kind == NodeKind::Construct && c.kind == TypeKind::Array && c.b != 0 && !s->p->lang_c && typed_for_code(t) && value_node != 0 && s->p->nodes.data[value_node].next == 0 && tok_is(s, s->p->nodes.data[n.first].tok + 1, Tok::LParen) &&
+    // ("typedef int A[2]; A(1)": no array is made from values in parentheses before C++20.)
+    if (n.kind == NodeKind::Construct && c.kind == TypeKind::Array && c.b != 0 && s->p->before_cxx20 && !s->p->lang_c && typed_for_code(t) && value_node != 0 && s->p->nodes.data[value_node].next == 0 && tok_is(s, s->p->nodes.data[n.first].tok + 1, Tok::LParen) &&
         (s->p->nodes.data[value_node].kind == NodeKind::Number)) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
     }
@@ -45083,7 +45102,8 @@ static void check_value_parameter_type(Sema* s, u32 decl) {
     const QualType type = decl_type_written(s, decl);
     if (type == 0 || is_unresolved(s, type)) return;
     const Type c = canonical_type(s, type);
-    if ((c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) || (c.kind == TypeKind::Record && c.d == 0 && never_defined_class(s, type))) {
+    const Type element = c.kind == TypeKind::Array ? canonical_type(s, c.a) : Type{};
+    if ((c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) || (element.kind == TypeKind::Builtin && element.builtin == Builtin::Void) || (c.kind == TypeKind::Record && c.d == 0 && never_defined_class(s, type))) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TemplateParameterIncomplete);
     }
 }
@@ -49562,6 +49582,29 @@ static u32 template_name_before(Sema* s, u32 tok) {
     return 0;
 }
 
+// "void A<0>::f() {}" with no "template<>" before it, of a template with no explicit specialization: one of its instances is not
+// declared so.
+static void check_instance_member_defined(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || (d.kind != DeclKind::Function && d.kind != DeclKind::Var) || (d.flags & (kDeclTemplated | kDeclHidden | kDeclFriend)) || d.tok < 5 || !tok_is(s, d.tok - 1, Tok::ColonColon) || !tok_is(s, d.tok - 2, Tok::Greater) ||
+        p->module_unit != 0 || p->module_imported) return;
+    const u32 name = template_name_before(s, d.tok - 2);
+    if (name == 0 || name >= p->tok_ref.count) return;
+    const u32 tmpl = p->tok_ref.data[name];
+    if (tmpl == 0 || p->decls.data[tmpl].kind != DeclKind::ClassTemplate || (p->decls.data[tmpl].reserved & kTemplateSpecialized)) return;
+    // (Only of "A<0>" and "A<int>": of other arguments a partial specialization may be what is named, whose members are
+    // defined so by what MSVC takes.)
+    if (name + 3 != d.tok - 2 || tok_is(s, name - 1, Tok::Less) || !(tok_at(s, name + 2).kind == Tok::Number || kw_at(s, name + 2) == Kw::int_ || kw_at(s, name + 2) == Kw::char_)) return;
+    // (The whole declaration has no "template": not in its head, and not as the keyword of an explicit instantiation.)
+    for (u32 i = name, steps = 0; i > 0 && steps < 64; --i, ++steps) {
+        const Tok kind = tok_at(s, i - 1).kind;
+        if (kind == Tok::Semi || kind == Tok::RBrace || kind == Tok::LBrace) break;
+        if (kw_at(s, i - 1) == Kw::template_ || steps == 63) return;
+    }
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecializationNeedsHeader);
+}
+
 // Whether nothing in the file declares a type or a template of this name.
 static bool no_type_named(Sema* s, u32 ident) {
     const Parser* p = s->p;
@@ -50590,7 +50633,7 @@ static void check_instance_members(Sema* s, u32 cls, u32 inst) {
         const bool object = d.kind == DeclKind::Field || d.kind == DeclKind::Var;
         if ((!object && d.kind != DeclKind::Typedef) || d.name == 0 || d.name >= kNameSpecial || d.tok == 0) continue;
         // (A member with an initializer, "T t{};", as one without.)
-        if (!(tok_is(s, d.tok + 1, Tok::Semi) || tok_is(s, d.tok + 1, Tok::LSquare) || (d.kind == DeclKind::Field && (tok_is(s, d.tok + 1, Tok::LBrace) || tok_is(s, d.tok + 1, Tok::Equal))))) continue;
+        if (!(tok_is(s, d.tok + 1, Tok::Semi) || tok_is(s, d.tok + 1, Tok::LSquare) || (d.kind == DeclKind::Var && tok_is(s, d.tok + 1, Tok::Equal)) || (d.kind == DeclKind::Field && (tok_is(s, d.tok + 1, Tok::LBrace) || tok_is(s, d.tok + 1, Tok::Equal))))) continue;
         Tok between = Tok::None;
         if (parameter_typed(s, d.tok, &between) == 0) continue;
         const u32 written = d.tok - (between == Tok::None ? 1u : 2u);
@@ -51147,6 +51190,31 @@ static void check_c_atomic_written(Sema* s, u32 decl) {
             // ("_Atomic A x;", A a typedef of an array.)
             if (type != 0 && !is_unresolved(s, type) && (canonical_type(s, type).kind == TypeKind::Function || (canonical_type(s, type).kind == TypeKind::Array && names_a_type(s, decl) && !tok_is(s, d.tok + 1, Tok::LSquare)))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::CAtomicType);
         }
+        return;
+    }
+}
+
+// The namespace that the scope is in, or the scope itself where it is one.
+static u32 namespace_around(const Parser* p, u32 scope) {
+    for (u32 steps = 0; scope != 0 && steps < 64 && p->scopes.data[scope].kind != ScopeKind::Namespace; ++steps) scope = p->scopes.data[scope].parent;
+    return scope;
+}
+
+// "char c; void f() { extern int c; }" of C++: a block's "extern" declares the variable of the namespace around, which has one type.
+static void check_block_extern(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Var || d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization)) || d.scope == 0) return;
+    const ScopeKind home = p->scopes.data[d.scope].kind;
+    if ((home != ScopeKind::Block && home != ScopeKind::Function) || scope_is_templated(p, d.scope) || !has_specifier(s, decl, Kw::extern_)) return;
+    const u32 outer = namespace_around(p, d.scope);
+    const u32* latest = p->names.find((u64{outer} << 32) | d.name);
+    for (u32 other = latest != nullptr ? *latest : 0, steps = 0; other != 0 && steps < 64; other = p->decls.data[other].prev_named, ++steps) {
+        const Decl& o = p->decls.data[other];
+        if (o.kind != DeclKind::Var || o.scope != outer || o.tok > d.tok || (o.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization))) continue;
+        const QualType mine = decl_type(s, decl, 0);
+        const QualType theirs = decl_type(s, other, 0);
+        if (mine != 0 && theirs != 0 && !is_unresolved(s, mine) && !is_unresolved(s, theirs) && variable_types_conflict(s, mine, theirs, false, 0)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableConflicting);
         return;
     }
 }
@@ -52729,6 +52797,8 @@ static void check_using_conflict(Sema* s, u32 decl) {
         // (A function or variable with C linkage is the same one in every namespace, also in an 'extern "C" { }'.)
         if (!tag(o.kind) && o.kind == named.kind && (o.reserved & kDeclCLinkage) && (named.reserved & kDeclCLinkage)) continue;
         bool clash = tag(o.kind) ? tag(named.kind) : object(o.kind) && (object(named.kind) || named.kind == DeclKind::Function);
+        // (A member that is no function and one that is, of one name, in a class: "void A(); using bar::A;" of an "int A".)
+        if (home == ScopeKind::Class && ((object(named.kind) && o.kind == DeclKind::Function) || (object(o.kind) && named.kind == DeclKind::Function))) clash = true;
         // ("using N::f; void f(int);" beside "N::f(int)": the same name and parameters in one namespace or block.)
         if (o.kind == DeclKind::Function && named.kind == DeclKind::Function && home != ScopeKind::Class && p->scopes.data[named.scope].kind == ScopeKind::Namespace && !written_extern(s, named.tok) && !written_extern(s, o.tok)) {
             const QualType mine = decl_type(s, other, 0);
@@ -53899,6 +53969,8 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_union_virtual(s, decl);
     for (u32 decl : checked.decls) check_local_class_member(s, decl);
     for (u32 decl : checked.decls) check_qualified_friend(s, decl);
+    for (u32 decl : checked.decls) check_block_extern(s, decl);
+    for (u32 decl : checked.decls) check_instance_member_defined(s, decl);
     for (u32 decl : checked.decls) check_specifier_use(s, decl);
     for (u32 decl : checked.decls) check_declaration_forms(s, decl);
     for (u32 decl : checked.decls) check_redefinition(s, decl);

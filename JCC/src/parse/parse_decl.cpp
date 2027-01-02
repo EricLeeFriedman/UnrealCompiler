@@ -2873,7 +2873,8 @@ bool parse_namespace(Parser* p) {
         }
         p->decls.data[ns].own_scope = p->scope;
         p->parent = ns;
-        if (name_tok != key_tok && ((at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare) || at_kw(p, Kw::alignas_)) && p->tentative == 0) fail(p, "a namespace's attributes are written before its name");
+        // (Attributes after the name are refused since clang 19 only, which we do not say.)
+        if (name_tok != key_tok && at_kw(p, Kw::alignas_) && p->tentative == 0) fail(p, "'alignas' does not apply to a namespace");
         attributed = skip_attributes(p) || attributed;
         if (!at(p, Tok::ColonColon)) break;
         // "namespace [[x]] A::B" and "inline namespace A::B".

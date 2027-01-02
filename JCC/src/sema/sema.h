@@ -886,7 +886,7 @@ enum class DiagCode : u16 {
     RequiresClauseDiffers,
     RequiresClauseVirtual,
     RequiresClauseNotTemplated,
-    StaticInAnonymousUnion, UnavailableUse, MemberOfDeclaredClass,
+    StaticInAnonymousUnion, UnavailableUse, MemberOfDeclaredClass, SpecializationNeedsHeader,
     ConstexprForm,          // "constexpr int f() {}", "constexpr virtual int f()" before C++20, a virtual base
     UsingNotAType,
     FieldOfFunctionType,
@@ -1056,6 +1056,7 @@ enum class DiagCode : u16 {
     PlaceholderConstraint,  // "std::integral auto x = 1.5;"
     SizeofNotPack,          // "sizeof...(T)" of a name that is no pack
     VoidForEllipsis,        // "printf(f())" of a function that returns none
+    DefaultArgumentAddedToTemplate,
     Count,
 };
 struct SemaDiag {
@@ -1179,6 +1180,8 @@ struct Sema {
     SemaOptions options;
     Arena arena;
     Arena scratch;                // for what lives during one call; nothing in `arena` grows into it
+    bool unavailable_written;     // the file has the word "unavailable"; `unavailable_asked`: how many names it had when last asked
+    u32 unavailable_asked;
     bool unsure;                  // an answer in this file is a guess that clang may not share: no static_assert that needs more than plain numbers is said to be false
     FriendAnswer friend_answers[kFriendAnswers];  // by class and code
     bool asked_early;             // that static_assert asks about a class that is defined after it

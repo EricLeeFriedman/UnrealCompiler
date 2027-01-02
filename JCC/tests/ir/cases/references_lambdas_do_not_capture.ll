@@ -320,11 +320,10 @@ L0:
   %c0 = getelementptr inbounds i8, ptr %closure, i64 0
   store ptr %c0, ptr %v74, align 8
   store i32 %a0, ptr %v76, align 4
-  %t0 = load ptr, ptr %v74, align 8
-  %t1 = load i32, ptr %t0, align 4
-  %t2 = load i32, ptr %v76, align 4
-  %t3 = add nsw i32 %t1, %t2
-  ret i32 %t3
+  %t0 = load i32, ptr @"?g@@3HA", align 4
+  %t1 = load i32, ptr %v76, align 4
+  %t2 = add nsw i32 %t0, %t1
+  ret i32 %t2
 }
 
 define dso_local i32 @"?c_10@@YAHXZ"() {

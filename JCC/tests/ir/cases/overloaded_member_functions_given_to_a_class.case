@@ -1,0 +1,55 @@
+// An object of a class made of the name of several functions or of a function template: by value, for a reference, by a cast, and beside other arguments.
+struct Mem { int v; int o(int x) { return x + v; } int o(double) const { return 9; } template <class T> T t(T x) { return x + 5; } static int s(int x) { return x * 2; } static int s(double) { return 7; } template <class T> static T st(T x) { return x + 1; } };
+template <class T> T ft(T x) { return x + 2; } int fo(int x) { return x + 3; } int fo(double) { return 1; }
+struct K { int (Mem::*p)(int); K(int (Mem::*q)(int)) : p(q) {} }; struct L { int (*p)(int); L(int (*q)(int)) : p(q) {} ~L() {} }; struct X { int (*p)(int); explicit X(int (*q)(int)) : p(q) {} };
+struct R { int (&p)(int); R(int (&q)(int)) : p(q) {} }; struct C { int n; template <class... A> C(int (*q)(int), A...) : n(q(1)) {} };
+int rk(const K& k) { Mem m{3}; return (m.*k.p)(5); } int mk(K&& k) { Mem m{4}; return (m.*k.p)(5); } int rl(const L& l) { return l.p(3); } int ml(L&& l) { return l.p(4); } int rr(const R& r) { return r.p(4); } int rc(const C& c) { return c.n; }
+struct H { int a; H(const K& k) : a(rk(k)) {} H(const L& l, int) : a(rl(l)) {} int operator()(const K& k) { return rk(k); } int operator[](const L& l) { return rl(l); } int operator+(const L& l) { return rl(l) + 1; } };
+int c_0() { return rk(static_cast<const K&>(&Mem::o)); } int c_1() { return rk(static_cast<const K&>(&Mem::t)); } int c_2() { return rl(static_cast<const L&>(&Mem::s)); } int c_3() { return rl(static_cast<const L&>(Mem::st)); }
+int c_4() { return mk(static_cast<K&&>(&Mem::o)); } int c_5() { return rl(ft); } int c_6() { return rl(&ft); } int c_7() { return rl(static_cast<const L&>(ft)); } int c_8() { return rl(static_cast<const L&>(fo)); } int c_9() { return ml(&ft); }
+int c_10() { const K& k = &Mem::t; return rk(k); } int c_11() { const L& l = ft; return rl(l); } int c_12() { return rl((const L&)fo); } int c_13() { return rl((const L&)ft); } int c_14() { return static_cast<X>(ft).p(1); } int c_15() { return static_cast<X>(&fo).p(1); } int c_16() { return ((X)ft).p(1); }
+int c_17() { return rr(ft); } int c_18() { return rr(fo); } int c_19() { return rr(static_cast<const R&>(ft)); } int c_20() { return rc(ft); } int c_21() { return rc(static_cast<const C&>(fo)); } int c_22() { return rc(Mem::st); }
+int c_23() { H h(rk(&Mem::t) ? K(&Mem::o) : K(&Mem::t)); return h.a; } int c_24() { H h(ft, 0); return h.a; } int c_25() { H h(ft, 0); return h(&Mem::t); } int c_26() { H h(ft, 0); return h[ft]; } int c_27() { H h(ft, 0); return h + fo; } int c_28() { H h(ft, 0); return h + ft; }
+int c_29() { H h{ft, 0}; return h(&Mem::o); } int c_30() { const L ls[2] = {ft, fo}; return ls[0].p(1) + ls[1].p(1); } const L& gl = ft; int c_31() { return rl(gl); } int c_32() { return rl(ft<int>); } int c_33() { return rl(static_cast<const L&>(ft<int>)); } int c_34() { return ml(static_cast<L&&>(Mem::s)); }
+int c_35() { return noexcept(static_cast<X>(ft)) + noexcept(static_cast<const L&>(ft)) * 2; } int c_36() { const L& l = static_cast<const L&>(ft); return rl(l); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_24());
+    h = h * 31 + static_cast<unsigned>(c_25());
+    h = h * 31 + static_cast<unsigned>(c_26());
+    h = h * 31 + static_cast<unsigned>(c_27());
+    h = h * 31 + static_cast<unsigned>(c_28());
+    h = h * 31 + static_cast<unsigned>(c_29());
+    h = h * 31 + static_cast<unsigned>(c_30());
+    h = h * 31 + static_cast<unsigned>(c_31());
+    h = h * 31 + static_cast<unsigned>(c_32());
+    h = h * 31 + static_cast<unsigned>(c_33());
+    h = h * 31 + static_cast<unsigned>(c_34());
+    h = h * 31 + static_cast<unsigned>(c_35());
+    h = h * 31 + static_cast<unsigned>(c_36());
+    return static_cast<int>(h & 0x7fffffff);
+}

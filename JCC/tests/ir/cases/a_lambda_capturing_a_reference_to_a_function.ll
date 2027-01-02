@@ -18,11 +18,10 @@ L0:
   %r0 = load ptr, ptr %c0, align 8
   store ptr %r0, ptr %v15, align 8
   store i32 %a0, ptr %v17, align 4
-  %t0 = load ptr, ptr %v15, align 8
-  %t1 = load i32, ptr %v17, align 4
-  %t2 = call i32 %t0(i32 %t1)
-  %t3 = add nsw i32 %t2, 1
-  ret i32 %t3
+  %t0 = load i32, ptr %v17, align 4
+  %t1 = call i32 @"?twice@@YAHH@Z"(i32 %t0)
+  %t2 = add nsw i32 %t1, 1
+  ret i32 %t2
 }
 
 define dso_local i32 @"?run@@YAHXZ"() {

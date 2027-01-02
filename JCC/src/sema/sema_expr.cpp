@@ -45576,6 +45576,11 @@ static void check_name_rival(Sema* s, const NameRival& rival) {
     sema_report(s, rival.tok, DiagSeverity::Error, DiagCode::AmbiguousReference);
 }
 
+// Whether a member initializer is "name()".
+static bool given_nothing(const Sema* s, const Node& n) {
+    return tok_is(s, n.extra, Tok::LParen) && tok_is(s, n.extra + 1, Tok::RParen);
+}
+
 // Reports a base or member of a class that no constructor makes from no arguments, where constructor `fn` (a definition, read in
 // `inst`) gives it no initializer. (Not a virtual base, which the class made in the end initializes.)
 static void check_parts_made(Sema* s, u32 fn, u32 inst) {
@@ -45610,6 +45615,8 @@ static void check_parts_made(Sema* s, u32 fn, u32 inst) {
         // (One that hands over to another constructor, through an alias of a specialization too, or whose type is not read: nothing is told.)
         const Type mc = meant != 0 && !is_unresolved(s, meant) ? canonical_type(s, meant) : Type{};
         if (mc.kind != TypeKind::Record || (canonical(s, meant) & ~kQualMask) == self || p->decls.data[mc.a].name == p->decls.data[home.owner].name || given_count == 8) return;
+        // ("B()" in an instance is made as a base that is left out is: nothing else judges it.)
+        if (inst != 0 && given_nothing(s, n)) continue;
         given[given_count++] = canonical(s, meant) & ~kQualMask;
     }
     u32 field = p->decls.data[home.owner].first_child;
@@ -45634,6 +45641,7 @@ static void check_parts_made(Sema* s, u32 fn, u32 inst) {
             for (u32 child = p->nodes.data[d.init].first; child != 0 && !named; child = p->nodes.data[child].next) {
                 const Node& n = p->nodes.data[child];
                 named = n.kind == NodeKind::MemInit && (n.ref == at || (n.extra == n.tok + 1 && tok_at(s, n.tok).kind == Tok::Identifier && tok_at(s, n.tok).ident == fd.name));
+                named = named && !(inst != 0 && given_nothing(s, n));
             }
             if (named) continue;
             part = expr_decl_type(s, at, inst);
@@ -52470,6 +52478,28 @@ static void check_instance_names(Sema* s, Typer* t, u32 body) {
 
 static void check_member_value(Sema* s, Typer* t, const Node& n, u32 inst);
 
+// The constructors that the member initializers "x(a, b)" of constructor `fn` of an instance call are read in their turn:
+// what is wrong in one of a template is said there.
+static void want_initializer_constructors(Sema* s, u32 fn, u32 inst) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[fn];
+    if (inst == 0 || d.name != kNameConstructor || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body || (s->insts.data[inst].flags & (kInstDependent | kInstRaw))) return;
+    Typer t = {};
+    bool begun = false;
+    for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
+        const Node& n = p->nodes.data[child];
+        if (n.kind != NodeKind::MemInit || n.first == 0 || n.extra != n.tok + 1) continue;
+        if (!begun) typer_begin_inst(s, &t, fn, inst);
+        begun = true;
+        if (!typed_for_code(&t)) return;
+        const bool field = n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Field;
+        const QualType type = field ? decl_type(s, n.ref, inst) : read_type_id(s, n.tok, n.extra, t.env);
+        if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record || !class_not_aggregate(s, type) || std_list_element(s, type) != 0) continue;
+        const OverloadResult made = constructor_for(&t, canonical(s, type) & ~kQualMask, child, true, 0);
+        if (made.kind == Overload::Chosen && made.implicit == kImplicitNone) want_body(s, made.decl, made.inst);
+    }
+}
+
 // Types each fold and each element of each expansion under `node`, its siblings too where `siblings`: what is wrong
 // for one element of a pack is said where the element is typed. Of an "if constexpr", only the branch taken.
 static void type_expansions(Typer* t, u32 node, bool siblings, u32 depth) {
@@ -53738,6 +53768,7 @@ static void check_parts_made(Sema* s, u32 decl) {
             report_made_by_deleted(s, &t, init.tok, made, r);
         }
         report_constructor_base(s, &t, init.tok, r);
+        if (r.kind == Overload::Chosen && r.implicit == kImplicitNone) want_body(s, r.decl, r.inst);
         if (init.ref != 0 && p->decls.data[init.ref].kind == DeclKind::Field) {
             report_private_constructor(s, &t, init.tok, canonical(s, made) & ~kQualMask, r);
         } else if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && p->scopes.data[p->decls.data[r.decl].scope].owner == canonical_type(s, made).a) {
@@ -54725,6 +54756,12 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     Arena* text = quiet ? nullptr : arena;
     u64 start = arena->pos;
     parse_print_bodies(s->p, text, annotate_expression, &a, s->options.source_files_only ? &checked.decls : nullptr, annotate_branch);
+    // A constructor's member initializers, which are no part of its body's words.
+    for (u32 decl : checked.decls) {
+        const Decl& d = p->decls.data[decl];
+        if (d.kind != DeclKind::Function || d.name != kNameConstructor || d.scope == 0 || (d.flags & kDeclTemplated) || scope_is_templated(p, d.scope) || decl_is_dependent(s, decl)) continue;
+        parse_visit_member_initializers(s->p, decl, annotate_expression, &a, annotate_branch);
+    }
     // The member functions of the classes of a function's body, which are not among the bodies above.
     for (u32 decl : checked.decls) {
         const Decl& d = p->decls.data[decl];
@@ -54802,6 +54839,8 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         a.undecided = false;
         check_instance_statements(&a, body.decl, body.inst);
         if (quiet) {
+            parse_visit_member_initializers(s->p, body.decl, annotate_expression, &a, annotate_branch);
+            want_initializer_constructors(s, body.decl, body.inst);
             parse_print_body(s->p, nullptr, body.decl, annotate_expression, &a, annotate_branch);
             check_instance_mistakes(s, body.decl, body.inst);  // (after the body: it types nothing before that does)
             continue;
@@ -54830,6 +54869,8 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
         }
         *static_cast<char*>(arena_push(arena, 1, 1)) = ' ';
         parse_print_body(s->p, arena, body.decl, annotate_expression, &a, annotate_branch);
+        parse_visit_member_initializers(s->p, body.decl, annotate_expression, &a, annotate_branch);
+        want_initializer_constructors(s, body.decl, body.inst);
         check_instance_mistakes(s, body.decl, body.inst);
     }
     s->current_ask = 0;

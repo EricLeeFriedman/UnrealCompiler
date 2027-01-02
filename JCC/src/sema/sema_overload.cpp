@@ -7083,10 +7083,16 @@ static bool templates_tied(Sema* s, const Candidate& a, const Candidate& b) {
     const u32 given = a.tmpl != 0 && b.tmpl != 0 ? compared_parameters(s, a, b, compared) : compared;
     // (Members of a class template's instance: of the one class, and with nothing of the class's own parameters in theirs.)
     const bool own_alone = a.has_object == b.has_object && (!a.tmpl_of_instance && !b.tmpl_of_instance);
-    const bool of_instance = !own_alone && a.has_object && b.has_object && a.tmpl != 0 && b.tmpl != 0 && a.tmpl_owner == b.tmpl_owner &&
-                             s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope;
+    // (Static ones named with no object too, as a class's "operator new" is.)
+    const auto of_class = [&](const Candidate& c) {
+        const Decl& d = s->p->decls.data[c.tmpl];
+        return c.has_object || (s->p->scopes.data[d.scope].kind == ScopeKind::Class && (d.flags & kDeclFriend) == 0 && c.decl != 0 &&
+                                (s->p->decls.data[c.decl].flags & kDeclFriend) == 0);
+    };
+    const bool of_instance = !own_alone && a.has_object == b.has_object && a.tmpl != 0 && b.tmpl != 0 && a.tmpl_owner == b.tmpl_owner &&
+                             s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope && of_class(a) && of_class(b);
     // (Friends defined in a class template, of its instance: the same of their parameters.)
-    const bool of_friend = !own_alone && !a.has_object && !b.has_object && a.tmpl != 0 && b.tmpl != 0;
+    const bool of_friend = !own_alone && !of_instance && !a.has_object && !b.has_object && a.tmpl != 0 && b.tmpl != 0;
     // (Members that using-declarations bring from two classes, or one of them.)
     const bool of_bases = !own_alone && !of_instance && a.has_object && b.has_object && (a.inherited || b.inherited);
     bool tied = a.is_template && b.is_template && a.tmpl != 0 && b.tmpl != 0 && a.reversed == b.reversed &&

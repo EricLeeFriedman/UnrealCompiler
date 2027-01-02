@@ -19,7 +19,7 @@ for old, new in [('M(int); M(const char*);', 'M(int) noexcept; M(const char*) no
     assert old in PRE, old
     PRE = PRE.replace(old, new)
 PRE = re.sub(r'(operator [^();{}]*\(\)(?: const)?);', r'\1 noexcept;', PRE)
-PRE += '''void* operator new(decltype(sizeof 0), void*) noexcept;
+PRE += '''typedef decltype(sizeof 0) Sz; void* operator new(Sz, void*) noexcept;
 template <int B, class T> inline constexpr bool bit = (((T::value / 1000 % 8) | (T::value % 1000 % 8) << 3) >> B & 1) != 0;
 template <class F> void take(F) noexcept; template <class F> void take_ref(const F&) noexcept; template <class F> void take_moved(F&&) noexcept; template <class F> using Same = F;
 '''
@@ -38,7 +38,7 @@ class Maker(calls.Maker):
         lines = []
         for _ in range(count):
             before = 'static void* ' if allocates else self.r.choice(['', '', '', 'explicit '])
-            key, text, shape = self.declared(name, arity, before, 'decltype(sizeof 0)' if allocates else '')
+            key, text, shape = self.declared(name, arity, before, 'Sz' if allocates else '')
             if key in seen or (not key[0] and not key[2] and any(key[1] == k[1] for k in seen)):
                 continue
             seen.add(key)

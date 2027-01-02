@@ -2795,6 +2795,38 @@ void check_range_copy(BugWalk* w, u32 node) {
     if (!copies_trivially(s, element)) sema_report(s, name, DiagSeverity::Warning, DiagCode::RangeLoopConstruct);
 }
 
+
+
+u32 number_size(Sema* s, QualType type, bool* is_signed);
+
+// "for (int i : values)" of an "unsigned" or a wider element: each one is converted.
+static void check_range_conversion(BugWalk* w, u32 node) {
+    Sema* s = w->s;
+    const Parser* p = s->p;
+    if (!(s->options.warnings.words[2] & (kThirdIntPrecision | kThirdShorten | kThirdSignConversion))) return;
+    RangeFor loop = {};
+    if (!body_range_for(w->t, node, &loop) || loop.variable == 0 || loop.element.type == 0 || is_unresolved(s, loop.element.type)) return;
+    const QualType type = decl_type(s, loop.variable, 0);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type to = canonical_type(s, type);
+    const Type from = canonical_type(s, loop.element.type);
+    if (to.kind != TypeKind::Builtin || from.kind != TypeKind::Builtin || !builtin_is_integer(to.builtin) || !builtin_is_integer(from.builtin) || to.builtin == Builtin::Bool || from.builtin == Builtin::Bool) return;
+    bool to_signed = false;
+    bool from_signed = false;
+    const u32 room = number_size(s, type, &to_signed);
+    const u32 size = number_size(s, loop.element.type, &from_signed);
+    DiagCode code = DiagCode::SignConversion;
+    u64 wanted = kThirdSignConversion;
+    if (size > room) {
+        const bool halved = size == 8 && room == 4;
+        code = halved ? DiagCode::Shorten64 : DiagCode::IntegerPrecision;
+        wanted = halved ? kThirdShorten : kThirdIntPrecision;
+    } else if (from_signed == to_signed || (size < room && to_signed)) {
+        return;
+    }
+    if (s->options.warnings.words[2] & wanted) sema_report_types_as(s, p->decls.data[loop.variable].tok, DiagSeverity::Warning, code, loop.element.type, type);
+}
+
 void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth);
 
 // The end of a lambda that returns a value is reached.
@@ -5922,7 +5954,7 @@ void bug_walk(BugWalk* w, u32 node, bool guarded, u32 depth) {
             }
             break;
         }
-        case NodeKind::RangeFor: check_range_copy(w, node); break;
+        case NodeKind::RangeFor: check_range_copy(w, node); check_range_conversion(w, node); break;
         case NodeKind::Return:
             check_returned_address(w, n.first);
             if (n.first != 0 && w->result != 0 && !is_unresolved(s, w->result)) {

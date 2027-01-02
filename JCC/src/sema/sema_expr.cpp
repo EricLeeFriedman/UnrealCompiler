@@ -46004,6 +46004,7 @@ static void check_parts_made(Sema* s, u32 fn, u32 inst) {
         }
         // (By one that is deleted, or private there. In a class that is no template's: what checks its constructors as they are written.)
         if (inst == 0) continue;
+        if (made.kind == Overload::Chosen && made.implicit == kImplicitNone && made.decl != 0) want_body(s, made.decl, made.inst);
         report_made_by_deleted(s, &t, d.tok, part, made);
         if (is_base && made.kind == Overload::Chosen && made.implicit == kImplicitNone && made.decl != 0) {
             const Type pc = canonical_type(s, part);
@@ -55060,10 +55061,11 @@ static void want_defined_object(Sema* s, u32 decl) {
     const QualType object = objects_in(s, type);
     if (object == 0 || is_unresolved(s, object) || canonical_type(s, object).kind != TypeKind::Record) return;
     s->asking_tok = d.tok;
-    if (d.init == 0) want_made(s, type, 0, true);
     Typer t = {};
     typer_begin(s, &t, decl);
     want_maker(s, &t, decl, type);
+    // (Not where the class's own constructor is chosen: "M() : m(1) {}" says itself how its members are made.)
+    if (d.init == 0) want_compilers(s, type, constructor_for(&t, canonical(s, object) & ~kQualMask, 0, false, 0));
     // (A static member is ended as a variable of a namespace is.)
     if (s->p->scopes.data[d.scope].kind == ScopeKind::Class) want_object(s, type, 0);
 }

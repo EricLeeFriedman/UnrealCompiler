@@ -20538,12 +20538,21 @@ static bool limited_by_enable_if(Sema* s, u32 decl) {
     return false;
 }
 
+static u32 object_qualifiers(Sema* s, QualType type);
+
 void report_invalid_conversion(Sema* s, Typer* t, QualType type, u32 value_node, bool direct = false, bool returned = false) {
     const Parser* p = s->p;
     if (value_node == 0 || t->judging || s->unevaluated != 0) return;
     // (In a template where neither the type nor the value depends on a parameter.)
     if (t->in_template && (p->lang_c || type == 0 || is_unresolved(s, type) || !depends_on_nothing(s, type, 0) || !settled_value(t, value_node, 0))) return;
     const Type to = canonical_type(s, type);
+    // ("int (&x)[4] = ca;" of a "const int ca[4]": a reference to an array takes no const or volatile away either.)
+    if (!p->lang_c && (to.kind == TypeKind::LValueRef || to.kind == TypeKind::RValueRef) && !is_unresolved(s, to.a) && canonical_type(s, to.a).kind == TypeKind::Array && p->nodes.data[value_node].kind != NodeKind::InitList) {
+        const Expr given = type_expr(t, value_node, 1);
+        if (given.type != 0 && !is_unresolved(s, given.type) && given.category != kPrvalue && canonical_type(s, given.type).kind == TypeKind::Array &&
+            (object_qualifiers(s, given.type) & ~object_qualifiers(s, to.a) & (kQualConst | kQualVolatile)) != 0)
+            return sema_report_types(s, p->nodes.data[value_node].tok, DiagCode::InvalidConversion, given.type, type);
+    }
     if (p->lang_c && c_never_converts(t, type, value_node)) return sema_report(s, p->nodes.data[value_node].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
     // ("union u x = 7;")
     if (p->lang_c && p->nodes.data[value_node].kind == NodeKind::Number && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record && (p->decls.data[canonical_type(s, type).a].flags & kDeclUnion)) {

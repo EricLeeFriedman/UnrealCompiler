@@ -1579,6 +1579,8 @@ bool parse_class_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer, boo
     return ok;
 }
 
+bool qualifier_names_parameter(Parser* p, u32 name_tok);
+
 bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
     u32 key_tok = p->pos;
     bump(p);
@@ -1648,6 +1650,10 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
             fail(p, "an enumeration cannot be declared ahead by a qualified name");  // (and read on)
         }
         ds->type_decl = found != 0 ? found : n.decl;
+        // ("enum T::foo;", "enum T::bar {};": nothing is declared in what a parameter names.)
+        if (qualified && at(p, Tok::Semi) && (n.kind == NameKind::Dependent || n.dependent_scope) && !ds->is_friend && !p->lang_c && p->tentative == 0 && qualifier_names_parameter(p, n.name_tok)) {
+            fail(p, "what a template's parameter qualifies cannot be declared");  // (and read on)
+        }
         // ("enum ::T {};" where T is a typedef.)
         if (qualified && at(p, Tok::LBrace) && n.decl != 0 && p->decls.data[n.decl].kind == DeclKind::Typedef && !p->lang_c && p->tentative == 0) fail(p, "a type alias cannot be defined as an enumeration");  // (and read on)
         // ("typedef int E; enum E a;": "enum" names an enumeration by its own name only.)
@@ -1681,6 +1687,9 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
 
     ds->defines_tag = true;
     if (p->tentative != 0) return skip_balanced(p);
+    if (qualified && (n.kind == NameKind::Dependent || n.dependent_scope) && !p->lang_c && qualifier_names_parameter(p, n.name_tok)) {
+        fail(p, "what a template's parameter qualifies cannot be declared");  // (and read on)
+    }
     // ("enum N::X {}" where N declares no X.)
     if (qualified && found == 0 && n.decl == 0 && n.scope != 0 && n.template_qualifiers == 0 && !p->lang_c && !(p->scopes.data[n.scope].flags & kScopeTemplated) && n.name_tok >= 2 &&
         p->toks.data[n.name_tok - 3 < p->toks.count ? n.name_tok - 3 : 0].kind != Tok::ColonColon) {
@@ -2341,6 +2350,7 @@ static bool specialized_head_before(const Parser* p, u32 first) {
 // Declares what a declarator with its specifiers declares.
 u32 declare_entity(Parser* p, DeclSpec* ds, Declarator* d, DeclCtx ctx) {
     if (p->tentative != 0) return 0;
+    if (d->name == kNameLiteralOperator && d->is_function && d->auto_params && !p->lang_c && p->tentative == 0) fail(p, "a literal operator cannot have 'auto' parameters");  // (and read on)
     if (d->name == kNameLiteralOperator && d->is_function && p->c_linkage != 0 && !p->lang_c) fail(p, "a literal operator must have C++ linkage");  // (and read on)
     if (p->explicit_instantiation != 0 && !ds->is_typedef) {
         // "template void f<int>(int a);" declares nothing new, not even a. (It is noted, for
@@ -4263,6 +4273,8 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             fail(p, "'constexpr' is only for the declaration of an object");  // (and read on)
             break;
         }
+        // ("constexpr struct S {};": there is no object to be one.)
+        if (p->tentative == 0 && !p->lang_c && ds.defines_tag && (ds.is_constexpr || ds.is_consteval)) fail(p, "'constexpr' is only for the declaration of an object or a function");  // (and read on)
         if ((ctx == DeclCtx::Class || ctx == DeclCtx::Block || (ctx == DeclCtx::Namespace && p->head_count == 0)) && ds.defines_tag && ds.tag_decl != 0 && p->tentative == 0 &&
             !(p->lang_c && ctx != DeclCtx::Class)) {  // (C: "union { int a; };" outside a structure declares nothing)
             // "union { int a; float b; };" in a class is a member object of that type. (In a
@@ -4321,6 +4333,11 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
             if (p->tentative == 0) {
                 if (decltype_written(p, ds)) fail(p, "a structured binding's type is written 'auto'");  // (and read on)
                 if (declarator_tok > 0 && p->toks.data[declarator_tok - 1].kind == Tok::Comma) fail(p, "a structured binding is declared alone");  // (and read on)
+                // ("C auto [x, y] = a;": a concept has no one type to hold to.)
+                for (u32 tok = ds.first_tok + 1; tok < ds.end_tok && tok < p->toks.count; ++tok) {
+                    if (kw_of(p->toks.data[tok]) != Kw::auto_) continue;
+                    if (p->toks.data[tok - 1].kind == Tok::Greater || (p->toks.data[tok - 1].kind == Tok::Identifier && kw_of(p->toks.data[tok - 1]) == Kw::none)) fail(p, "a structured binding cannot be declared with a concept");  // (and read on)
+                }
             }
             if (!parse_initializer(p, whole)) return false;
             if (p->tentative == 0 && at(p, Tok::Comma)) fail(p, "a structured binding is declared alone");  // (and read on)

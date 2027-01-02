@@ -361,6 +361,11 @@ void check_function_form(Sema* s, u32 fn, const DeclSyntax& x, const Specifiers&
             return;
         }
     }
+    // ("bool operator==(const A&) const && = default;": a comparison that is written for us takes no "&&".)
+    if ((x.extra & kSyntaxDefaulted) && (type.flags & kTypeRefRValue) && d.name != kNameOperatorTok + static_cast<u32>(Tok::Equal)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
+        return;
+    }
     // (A friend may be another class's member, "friend void A::f() const;".)
     // (A friend named with no "A::" declares a function that is no member.)
     const bool another_class = (d.flags & kDeclFriend) && d.tok > 0 && tok_is(s, d.tok - 1, Tok::ColonColon);

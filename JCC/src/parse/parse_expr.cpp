@@ -1069,6 +1069,10 @@ bool parse_new(Parser* p) {
     // ("new (int[])".)
     if (ok && typed && p->tentative == 0 && !at(p, Tok::LParen) && !at(p, Tok::LBrace) && p->pos >= 3 && p->toks.data[p->pos - 1].kind == Tok::RParen && p->toks.data[p->pos - 2].kind == Tok::RSquare && p->toks.data[p->pos - 3].kind == Tok::LSquare)
         fail(p, "an array made by 'new' needs a size or an initializer");  // (and read on)
+    // ("new int[][]{ ... }": only the first bound may be left to the initializer.)
+    if (ok && !typed && p->tentative == 0 && p->pos >= 3 && p->toks.data[p->pos - 1].kind == Tok::RSquare && p->toks.data[p->pos - 2].kind == Tok::LSquare && p->toks.data[p->pos - 3].kind == Tok::RSquare) {
+        fail(p, "only the first bound of an array made by 'new' may be left out");  // (and read on)
+    }
     if (ok) {
         if (at(p, Tok::LParen)) {
             u32 init = node_new(p, NodeKind::ParenInit, p->pos);

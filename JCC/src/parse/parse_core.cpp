@@ -1378,6 +1378,8 @@ bool skip_attributes(Parser* p) {
         } else if (at_kw(p, Kw::declspec) || at_kw(p, Kw::attribute) || at_kw(p, Kw::alignas_)) {
             bool gnu = at_kw(p, Kw::attribute);
             bool declspec = at_kw(p, Kw::declspec);
+            // ("int f alignas;": "alignas" is written with what it aligns to.)
+            if (at_kw(p, Kw::alignas_) && peek(p).kind != Tok::LParen && p->tentative == 0) fail(p, "expected '(' after 'alignas'");  // (and read on)
             bump(p);
             u32 start = p->pos;
             if (!at(p, Tok::LParen) || !skip_balanced(p)) return any;

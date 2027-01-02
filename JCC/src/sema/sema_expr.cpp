@@ -20899,6 +20899,12 @@ static void report_array_from_value(Sema* s, Typer* t, u32 decl) {
         if (value.type == 0 || is_unresolved(s, value.type)) return;
         const TypeKind kind = canonical_type(s, value.type).kind;
         if (kind != TypeKind::Builtin && kind != TypeKind::Pointer && kind != TypeKind::Array) return;
+    } else if (!p->lang_c && (n.kind == NodeKind::Call || n.kind == NodeKind::Lambda || n.kind == NodeKind::CStyleCast) && tok_is(s, d.tok + 1, Tok::LSquare)) {
+        // ("T a[] = f();": no call or cast gives an array. Of characters it may, "__FUNCTION__" written as one.)
+        QualType element = decl_type(s, decl, 0);
+        for (u32 steps = 0; element != 0 && steps < 8 && canonical_type(s, element).kind == TypeKind::Array; ++steps) element = canonical_type(s, element).a;
+        const Type of = element != 0 && !is_unresolved(s, element) ? canonical_type(s, element) : Type{};
+        if (of.kind == TypeKind::None || (of.kind == TypeKind::Builtin && of.builtin != Builtin::Bool && builtin_is_integer(of.builtin) && builtin_size(of.builtin) <= 2)) return;
     } else if (n.kind != NodeKind::Number) {
         return;
     }
@@ -22102,6 +22108,8 @@ static void check_reference_initialized(Sema* s, u32 decl) {
     if (tok_is(s, after, Tok::RParen) && d.tok > 2 && tok_is(s, d.tok - 2, Tok::LParen) && (tok_is(s, d.tok - 1, Tok::Amp) || tok_is(s, d.tok - 1, Tok::AmpAmp))) {
         for (++after; tok_is(s, after, Tok::LParen) || tok_is(s, after, Tok::LSquare);) after = skip_group(s, after, p->toks.count);
     }
+    // ("int& r __attribute__((unused));" gives it nothing either.)
+    while (kw_at(s, after) == Kw::attribute && tok_is(s, after + 1, Tok::LParen)) after = skip_group(s, after + 1, p->toks.count);
     if (!tok_is(s, after, Tok::Semi) && !tok_is(s, after, Tok::Comma)) return;
     // ("decltype(auto) x;": nothing to deduce from either, a static member's too.)
     if (d.tok > 4 && kw_at(s, d.tok - 4) == Kw::decltype_ && kw_at(s, d.tok - 2) == Kw::auto_) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoWithoutInitializer);
@@ -27980,6 +27988,12 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
                     if (made.kind == TypeKind::Array && (made.flags & kTypeIncomplete)) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
                 }
                 // (Of a function's name.)
+                u32 named = n.first;
+                while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
+                const u32 decl = p->nodes.data[named].kind == NodeKind::Name ? p->nodes.data[named].ref : 0;
+                if (decl != 0 && p->decls.data[decl].kind == DeclKind::Function) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::IncompleteType);
+            } else if (n.kind == NodeKind::Alignof && n.first != 0 && as_written(t) && !p->lang_c) {
+                // ("__alignof(f)": a function has no alignment.)
                 u32 named = n.first;
                 while (p->nodes.data[named].kind == NodeKind::Paren && p->nodes.data[named].first != 0) named = p->nodes.data[named].first;
                 const u32 decl = p->nodes.data[named].kind == NodeKind::Name ? p->nodes.data[named].ref : 0;

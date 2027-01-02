@@ -42751,7 +42751,14 @@ static void emit_global_made_here(Module* m, u32 var, QualType type, u32 inst, b
         // (A template's too, "template <class T> static T Of = f();": before the variables that may read it, as clang has it.)
         m->global_init_apart.push(is_inline || comdat || (own_inline && inst != 0));
         u32 priority_tok = gnu_attribute_at(s, var, str_lit("init_priority"));
-        m->global_init_priorities.push(priority_tok != 0 ? gnu_attribute_priority(s, priority_tok) : 65535);
+        u32 priority = priority_tok != 0 ? gnu_attribute_priority(s, priority_tok) : 65535;
+        if (priority_tok == 0 && s->p->segment_pragmas.count != 0) {
+            // ("#pragma init_seg(lib)": what is declared after it starts before what says nothing.)
+            const Str segment = segment_at(s, m->scratch, var, "init_seg");
+            if (str_eq(segment, str_lit("compiler"))) priority = 200;
+            if (str_eq(segment, str_lit("lib"))) priority = 400;
+        }
+        m->global_init_priorities.push(priority);
         m->global_init_orders.push(specialized ? var : global_init_order(m, var, inst));
     }
     if (temporary.len != 0) {

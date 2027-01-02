@@ -23183,7 +23183,7 @@ bool braced_object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
     Value object = {};
     // (An aggregate: its members from the list as a declaration's would, with designators, lists
     // of their own and braces left out.)
-    bool aggregate = plain_aggregate(s, record);
+    bool aggregate = plain_aggregate(s, record) || filled_aggregate(s, record);
     if (aggregate) {
         ok = aggregate_object(&e, record, node, p->nodes.data[node].first, &object, 0) && keep_result(&e, &object, ~0u);
     }
@@ -23210,14 +23210,22 @@ bool braced_object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
 }
 
 bool object_arg(Sema* s, QualType record, const TArg& in, TArg* out) {
-    // (An object, or a number the class's constructor takes: "B<42>" for "template <A a>".)
-    if ((in.reserved != kArgObject && in.reserved != 0 && in.reserved != kArgFloating) || in.kind != ArgKind::Value || record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;
+    // (An object, or a number or an address the class's constructor takes: "B<42>" for "template <A a>".)
+    if ((in.reserved != kArgObject && in.reserved != 0 && in.reserved != kArgFloating && !address_arg(in)) || in.kind != ArgKind::Value || record == 0 || is_unresolved(s, record) || canonical_type(s, record).kind != TypeKind::Record) return false;
     Temp temp = temp_begin(&s->scratch);
     Cells own = {};
     cells_make(&own, &s->scratch, 4096);
     own.for_image = true;  // (what it points to and refers to are variables)
     Eval e = {s, Env{}, Why::None, nullptr, 0, &own};
     Value arg = value_of_arg(s, in);
+    if (in.reserved == kArgFunction && in.type != 0 && canonical_type(s, in.type).kind == TypeKind::MemberPointer)
+        arg.type = canonical(s, in.type) & ~kQualMask;  // (as function_value gives one)
+    // (A variable's address is made here, among the object's cells.)
+    if ((in.reserved == kArgVariable || in.reserved == kArgSubobject) &&
+        (canonical_type(s, in.type).kind != TypeKind::Pointer || !address_of_arg(&e, in, false, &arg, 0))) {
+        temp_end(temp);
+        return false;
+    }
     Expr typed = {};
     typed.type = in.type != 0 ? in.type : type_builtin(s, Builtin::Int);
     // (One of the class itself is the object: no copy of it.)

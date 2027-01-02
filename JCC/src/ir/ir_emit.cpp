@@ -42966,7 +42966,8 @@ static void emit_table(Module* m, QualType type) {
             if (own) {
                 put(m->out, str_lit("] }, align 8\n\n"));
             } else {
-                putf(m->out, "] }, comdat($\"%.*s\"), align 8\n\n$\"%.*s\" = comdat any\n\n", S(table), S(table));
+                // ("largest", as cl.exe and clang-cl have it: a file compiled without RTTI has the same name with no locator before it.)
+                putf(m->out, "] }, comdat($\"%.*s\"), align 8\n\n$\"%.*s\" = comdat largest\n\n", S(table), S(table));
             }
             putf(m->out, "@\"%.*s\" = %sunnamed_addr alias ptr, getelementptr inbounds ({ [%u x ptr] }, ptr @\"%.*s.rtti\", i32 0, i32 0, i32 1)\n\n", S(table),
                  exported ? "dllexport " : own ? "internal " : "", entries.count + 1, S(table));

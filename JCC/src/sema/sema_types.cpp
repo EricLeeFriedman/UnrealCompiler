@@ -1846,6 +1846,8 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::FunctionRedefined: return "a function is defined twice with the same type";
         case DiagCode::VariableRedefined: return "a variable is defined twice with the same type";
         case DiagCode::AssignToConst: return "a const variable is assigned to";
+        case DiagCode::AssignInConstFunction: return "a const member function cannot change a member of its object";
+        case DiagCode::AssignToConstNamed: return "this is declared const, so it cannot be changed";
         case DiagCode::NotAnLvalue: return "the operator needs an lvalue that can be changed: a value or an array is none";
         case DiagCode::StaticAssertFailed: return "a static_assert condition is false";
         case DiagCode::NegativeArraySize: return "an array is declared with a negative size";

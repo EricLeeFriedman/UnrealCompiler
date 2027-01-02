@@ -326,6 +326,8 @@ const char* note_text(DiagCode code) {
         case DiagCode::MemberNotAccessible: return "it is declared here, not as a public member";
         case DiagCode::OverridesNothing: return "a base class has this function of the same name";
         case DiagCode::MemberOfUndefined: return "the class is declared here, without its members";
+        case DiagCode::AssignInConstFunction: return "the function is declared const here";
+        case DiagCode::AssignToConstNamed: return "it is declared const here";
         case DiagCode::OverloadedVirtual: return "the hidden function is declared here";
         case DiagCode::ShadowedLocal: case DiagCode::ShadowedMember: case DiagCode::ShadowedGlobal: return "the hidden one is declared here";
         case DiagCode::FunctionRedefined: case DiagCode::VariableRedefined: case DiagCode::LocalRedefined: case DiagCode::ClassRedefined:
@@ -504,6 +506,13 @@ void put_text(Writer* w, const SemaDiag& diag) {
         put(w, str_lit("' is only declared here, not defined, so '"));
         put(w, strtab_get(&w->p->pp->session->idents, StrId{tok.ident}));
         put(w, str_lit("' cannot be looked up in it (is the header that defines it included?)"));
+        return;
+    }
+    // (The one that was to be changed is named.)
+    if ((code == DiagCode::AssignInConstFunction || code == DiagCode::AssignToConstNamed) && diag.among != 0 && w->p->decls.data[diag.among].name != 0 && w->p->decls.data[diag.among].name < kNameSpecial) {
+        put(w, str_lit("'"));
+        put(w, strtab_get(&w->p->pp->session->idents, StrId{w->p->decls.data[diag.among].name}));
+        put(w, code == DiagCode::AssignInConstFunction ? str_lit("' is a member, and a const member function cannot change it") : str_lit("' is declared const, so it cannot be changed"));
         return;
     }
     for (const char* c = named != nullptr ? named : sema_diag_text(code); *c != 0; ++c) {
@@ -962,6 +971,7 @@ void write_sema_message(Writer* w, const SemaDiag& diag) {
                 }
                 break;
             case CandidateRefused::Other: put(w, str_lit("not taken with these arguments")); break;
+            case CandidateRefused::ObjectConst: put(w, str_lit("not taken: the object here is const, and this function is not marked const")); break;
         }
         put_tail(w, candidate.loc, candidate.length, Str{}, false);
     }

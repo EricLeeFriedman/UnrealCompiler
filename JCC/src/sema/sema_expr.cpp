@@ -12437,7 +12437,7 @@ static void report_list_operator(Typer* t, u32 tok, const OverloadResult& r) {
 // For the error just said at `tok`, that no function of a name takes the arguments: up to four of the functions, the latest
 // declared first, and why each does not. Asked only once the error is there, so that code without one pays nothing.
 // `have` of the `argc` arguments are in `args`. The error is the one just reported at `tok`, of `code`.
-static void note_candidates(Sema* s, u32 tok, u32 found, u32 inst, const Expr* args, u32 argc, u32 have, DiagCode code) {
+static void note_candidates(Sema* s, u32 tok, u32 found, u32 inst, const Expr* args, u32 argc, u32 have, DiagCode code, bool on_const = false) {
     const Parser* p = s->p;
     if (s->diags.count == 0 || found == 0) return;
     SemaDiag* diag = &s->diags.data[s->diags.count - 1];
@@ -12494,6 +12494,9 @@ static void note_candidates(Sema* s, u32 tok, u32 found, u32 inst, const Expr* a
                 // (One argument, of a function that has no object to be const and no clause to fail: it is the argument,
                 // a list that makes nothing or a value its reference does not bind to.)
                 const bool free_of_clauses = code == DiagCode::NoMatchingConstructor ? inst == 0 : p->scopes.data[d.scope].kind == ScopeKind::Namespace;
+                // (Every argument fits, the object is const and the function is not.)
+                if (code == DiagCode::NoMatchingFunction && on_const && why == static_cast<u32>(CandidateRefused::Other) && have == argc && !(ft.flags & kTypeConst) && p->scopes.data[d.scope].kind == ScopeKind::Class &&
+                    !has_specifier(s, x, Kw::static_)) why = static_cast<u32>(CandidateRefused::ObjectConst);
                 if (code != DiagCode::AmbiguousCall && why == static_cast<u32>(CandidateRefused::Other) && argc == 1 && have == 1 && ft.c != 0 && free_of_clauses) {
                     why = static_cast<u32>(CandidateRefused::Argument) | (1u << 4);
                     if (!args[0].is_list && args[0].type != 0) unfit = sema_type_pair(s, args[0].type, s->type_lists.data[ft.b], str_lit(" to "));
@@ -14468,6 +14471,58 @@ static void report_not_assignable(Typer* t, u32 tok, const Expr& to, const Expr&
     // ("a = b" of a class whose own assignment cannot be made for a base or a member.)
     const bool never = !list && !declares && from.category == kLvalue && g.kind == TypeKind::Record && (given & ~kQualMask) == self && class_copy_never_made(s, c.a, c.d, true, 0);
     if (never || (assignable == 0 && !may_assign_constant(s, Entity{c.a, c.d}, false, 0))) sema_report(s, tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+}
+
+// `operand`, which is const, is changed at `tok`. Where it is a member (or a part of one) in a const member function, or a
+// variable that is declared const (or a part of one), that is said with its name.
+static void report_assign_to_const(Typer* t, u32 tok, const Node* operand) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    const Node* root = operand;
+    for (u32 steps = 0; steps < 32 && root->first != 0; ++steps) {
+        if (root->kind == NodeKind::Member) {
+            if (tok_is(s, root->tok - 1, Tok::Arrow) && p->nodes.data[root->first].kind != NodeKind::This) break;
+        } else if (root->kind != NodeKind::Paren && root->kind != NodeKind::Subscript) {
+            break;
+        }
+        if (root->kind == NodeKind::Member && p->nodes.data[root->first].kind == NodeKind::This) break;
+        root = &p->nodes.data[root->first];
+    }
+    u32 decl = 0;
+    bool member = false;
+    if ((root->kind == NodeKind::Name || root->kind == NodeKind::Member) && root->ref != 0 && root->ref < p->decls.count) {
+        decl = root->ref;
+        const Decl& d = p->decls.data[decl];
+        if (d.kind != DeclKind::Var && d.kind != DeclKind::Param && d.kind != DeclKind::Field) decl = 0;
+        else member = (d.kind == DeclKind::Var || d.kind == DeclKind::Field) && p->scopes.data[d.scope].kind == ScopeKind::Class && !has_specifier(s, decl, Kw::static_);
+    }
+    // (A member named alone may be found only where it is typed: the parser left it open.)
+    if (decl == 0 && t->cls != 0 && (root->kind == NodeKind::Name || root->kind == NodeKind::Member) && tok_at(s, root->tok).kind == Tok::Identifier) {
+        u32 found = 0;
+        u32 found_inst = 0;
+        Why why = Why::None;
+        if (lookup_in_class(s, t->cls, 0, tok_at(s, root->tok).ident, &found, &found_inst, &why, 0) == Found::Yes && found != 0 && (p->decls.data[found].kind == DeclKind::Var || p->decls.data[found].kind == DeclKind::Field) && !has_specifier(s, found, Kw::static_)) {
+            decl = found;
+            member = true;
+        }
+    }
+    const QualType written = decl != 0 ? decl_type(s, decl, t->body_inst) : 0;
+    const bool typed = written != 0 && !is_unresolved(s, written);
+    // (What is pointed at is not the member's: "Items[0]" of a "const T* Items".)
+    const bool pointer = typed && root != operand && canonical_type(s, written).kind == TypeKind::Pointer;
+    const bool declared_const = typed && !pointer &&
+        ((canonical(s, written) & kQualConst) || ((canonical_type(s, written).kind == TypeKind::LValueRef || canonical_type(s, written).kind == TypeKind::RValueRef) && (canonical(s, canonical_type(s, written).a) & kQualConst)));
+    DiagCode code = DiagCode::AssignToConst;
+    u32 note = 0;
+    if (declared_const) {
+        code = DiagCode::AssignToConstNamed;
+        note = p->decls.data[decl].tok;
+    } else if (member && typed && !pointer && t->is_const && t->function != 0) {
+        code = DiagCode::AssignInConstFunction;
+        note = p->decls.data[t->function].tok;
+    }
+    sema_report_more(s, tok, DiagSeverity::Error, code, note, Str{});
+    if (code != DiagCode::AssignToConst && s->diags.count != 0 && s->diags.data[s->diags.count - 1].tok == tok) s->diags.data[s->diags.count - 1].among = decl;
 }
 
 // "a = b" of a const object of a class none of whose operator= takes one, and of a lambda that captures or of a lambda and something
@@ -17002,7 +17057,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
             (target->kind == NodeKind::Name || (target->kind == NodeKind::Member && object_or_null != nullptr && object.type != 0)) && set_n == 0 && templates_n == 0 && (!any_list || !list_unsure) && !written_dependent) {
             // (Lists: only where no candidate is a template, which deduction from a list may leave out.)
             sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
-            note_candidates(s, target->tok, found, inst, args, argc, argc, DiagCode::NoMatchingFunction);
+            const bool on_const = (object_or_null != nullptr && object_or_null->type != 0 && (qt_quals(canonical(s, object_or_null->type)) & kQualConst) != 0) || (target->kind == NodeKind::Name && t->is_const);
+            note_candidates(s, target->tok, found, inst, args, argc, argc, DiagCode::NoMatchingFunction, on_const);
         }
     }
     if (tied && !p->lang_c && !t->judging && !t->in_template && (s->unevaluated == 0 || (t->body_inst == 0 && t->auto_count == 0 && t->auto_pack == 0)) && instance_plain && !written_dependent &&
@@ -18800,7 +18856,7 @@ static void report_not_an_lvalue(Typer* t, const Node& n, const Expr& e) {
     if (e.category != kLvalue || value_in_c) {
         sema_report(s, tok, DiagSeverity::Error, DiagCode::NotAnLvalue);
     } else if (op != Tok::Amp && (qt_quals(canonical(s, e.type)) & kQualConst)) {
-        sema_report(s, tok, DiagSeverity::Error, DiagCode::AssignToConst);
+        report_assign_to_const(t, tok, operand);
     }
 }
 

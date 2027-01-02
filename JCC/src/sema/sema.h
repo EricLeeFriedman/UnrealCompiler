@@ -856,6 +856,8 @@ enum class DiagCode : u16 {
     NotACondition,
     ClassNotMade,
     AssignToConst,
+    AssignInConstFunction,
+    AssignToConstNamed,
     NotAnLvalue,
     NegativeArraySize,
     ArraySizeNotInteger,
@@ -1096,7 +1098,7 @@ UC_ASSERT_PLAIN_DATA(SemaDiag);
 constexpr u32 kMaxDiags = 256;      // errors
 constexpr u32 kMaxWarnings = 1024;  // (a file of a project built with -Wconversion may well have some hundreds)
 
-enum class CandidateRefused : u8 { Count, TooFew, Argument, Template, Other };
+enum class CandidateRefused : u8 { Count, TooFew, Argument, Template, Other, ObjectConst };
 constexpr u32 kRefusedArgs = 6;  // how many arguments Sema::refused_args keeps
 
 // What asked for a body to be read: the token, and what asked for the body that token is in (1 + its place in Sema::asks; 0 for the file's own code).

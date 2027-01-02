@@ -1,0 +1,23 @@
+// What is copied where a list holds an object of the class
+extern "C" int printf(const char*, ...);
+int log;
+#define L(k) { log = log * 10 + k; }
+struct A { A() {} template <class T> A(T&&) noexcept L(4) A(const A&) L(5) A(A&&) L(6) };
+struct B { B() {} A a() { return A(); } B(const B&) L(5) B(B&&) L(6) };
+struct C { int v; }; struct CC : C { }; struct D { D() {} template <class T> D(T&&) noexcept L(4) };
+struct E { E() {} template <class T> explicit E(T&&) noexcept L(4) E(const E&) L(5) E(E&&) L(6) }; struct F : A { using A::A; F() {} };
+
+int s(const char*);
+template <class T> int ga(const T&) { log = log * 10 + 1; return 0; } template <class T> int ga(T&&, int = 0) { log = log * 10 + 2; return 0; }
+struct G { template <class X> struct O { static void g(const X&) L(1) static void g(X&&) L(2) static void h(const X&) L(1) static void h(X) L(3) static void i(X&&) L(2) static void j(X&) L(7) static void j(const X&) L(1) static void j(X&&) L(2) static void k(X&) L(7) static void k(X&&) L(2) }; };
+#define P(x) log = 0; if constexpr (requires { x; }) { x; printf("%d " #x "\n", log); } else printf("no " #x "\n");
+template <class X> struct Ob { static X x; static const X c; static X&& m(); }; template <class X> X Ob<X>::x; template <class X> const X Ob<X>::c{}; template <class X> X&& Ob<X>::m() { return static_cast<X&&>(x); }
+template <class X> void test(const char* n) { printf("%s\n", n); using O = G::O<X>; using Q = Ob<X>;
+  P(O::g({Q::x})) P(O::g({Q::c})) P(O::g({Q::m()})) P(O::g({X()})) P(O::i({Q::x})) P(O::i({Q::c})) P(O::i({Q::m()})) P(O::j({Q::x})) P(O::j({Q::c})) P(O::j({Q::m()})) P(O::k({Q::x})) P(O::k({Q::m()}))
+  P(X({Q::x})) P(X({Q::c})) P(X({Q::m()})) P(X{{Q::x}}) P(X{{Q::c}}) P(X{{Q::m()}}) P(new X({Q::x})) }
+template <class X> void test2() { using O = G::O<X>; using Q = Ob<X>; }
+#define N(x) log = 0; x; printf("%d " #x "\n", log);
+int run() { A a0; B b0; E e0; test<A>("A"); test<B>("B"); test<C>("C"); test<D>("D"); test<E>("E"); test<F>("F");
+ using O = G::O<A>; using Q = Ob<A>; N(O::g({Q::x})) N(O::g({Q::c})) N(O::g({Q::m()})) N(A({Q::x}))
+ { using O = G::O<D>; using Q = Ob<D>; using X = D; printf("plain D\n");  N(X({Q::x})) N(X({Q::c})) N(X({Q::m()})) N(X{{Q::x}}) }
+ return 0; }

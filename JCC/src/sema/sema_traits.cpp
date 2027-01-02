@@ -4494,8 +4494,8 @@ static bool default_hidden(Sema* s, Entity cls, u32 user, bool as_base) {
     return hidden && (user == 0 || !class_may_use(s, cls, user));
 }
 
-// Whether class `cls` has two default constructors that their constraints alone tell apart, "K() requires A<T> = default; K() requires
-// B<T> = default;", neither of them the stricter: nothing makes one from no arguments.
+// Whether class `cls` has two constructors that take nothing, neither the better: two that their constraints alone tell apart,
+// "K() requires A<T> = default; K() requires B<T> = default;", or "K(int = 0); K(const char* = 0);". Nothing makes one from no arguments.
 static bool default_ambiguous(Sema* s, Entity cls) {
     const Parser* p = s->p;
     u32 def = 0;
@@ -4503,6 +4503,7 @@ static bool default_ambiguous(Sema* s, Entity cls) {
     Why why = Why::None;
     if (!class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return false;
     u32 constrained = 0;
+    u32 plain = 0;
     for (u32 c = p->decls.data[def].first_child; c != 0; c = p->decls.data[c].next) {
         const Decl& member = p->decls.data[c];
         if (member.kind != DeclKind::Function || member.name != kNameConstructor || (member.flags & kDeclFriend)) continue;
@@ -4511,9 +4512,9 @@ static bool default_ambiguous(Sema* s, Entity cls) {
             const Decl& taken = p->decls.data[param];
             takes = taken.kind == DeclKind::Param && taken.init == 0 && !(taken.flags & kDeclPack);
         }
-        if (!takes && has_trailing_requires(s, c)) ++constrained;
+        if (!takes) ++(has_trailing_requires(s, c) ? constrained : plain);
     }
-    if (constrained < 2) return false;
+    if (constrained < 2 && plain < 2) return false;
     const OverloadResult r = constructors_for(s, type_record(s, cls.decl, cls.inst), nullptr, 0, false, false, true);
     return r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous;
 }
@@ -9870,7 +9871,8 @@ static int empty_list_member_inits(Sema* s, QualType member, u32 depth) {
     // (A class with "explicit S() = default;" declares a constructor, though plain_aggregate, which
     // asks for a user-provided one, takes it.)
     OverloadResult r = resolve_constructor(s, canonical(s, member) & ~kQualMask, nullptr, 0, false, false);
-    if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && constructor_is_explicit(s, r.decl, r.inst) == 1) return 0;
+    if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0 && default_constructor_is_explicit(s, member, r.decl, r.inst) == 1)
+        return 0;
     if (!plain_aggregate(s, member)) {
         if (r.kind == Overload::Chosen) return 1;
         // (Two that are as good, "S(); S(int = 0);".)

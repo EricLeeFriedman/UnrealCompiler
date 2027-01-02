@@ -1,0 +1,41 @@
+// A list for a class that takes lists by an explicit constructor alone, with a template of one parameter beside it, inherited constructors or not.
+namespace std { template <class E> struct initializer_list { const E* a; const E* b; }; }
+struct C0 { C0(std::initializer_list<int>); C0(); };
+struct X1 { explicit X1(std::initializer_list<int>); }; struct X2 { explicit X2(std::initializer_list<int>); template <class T> operator T() const; }; struct X3 : C0 { using C0::C0; explicit X3(std::initializer_list<int>); };
+struct X4 : C0 { explicit X4(std::initializer_list<int>); }; struct X5 : C0 { explicit X5(std::initializer_list<int>); template <class T> X5(T); }; struct X6 : C0 { using C0::C0; X6(); explicit X6(std::initializer_list<int>); template <class T> X6(T); }; struct X7 { explicit X7(int, int); }; struct X8 : C0 { using C0::C0; X8(std::initializer_list<int>);}; struct X9 : C0 { X9(std::initializer_list<int>);};
+struct Y1 { explicit Y1(const int*); };
+template <int N> struct R { static constexpr int v = N; }; 
+#define D(n, X) R<1> q##n(const C0&); R<2> q##n(X); template <class T> constexpr int k##n() { if constexpr (requires { q##n({1, T(2)}); }) return decltype(q##n({1, T(2)}))::v; else return 0; } int c_##n() { return k##n<int>(); } template <class T> constexpr int m##n() { return requires { q##n({1, T(2)}); }; } int c_1##n() { return m##n<int>(); }
+D(1, X1) D(2, X2) D(3, X3) D(4, X4) D(5, X5) D(6, X6) D(7, X7) D(8, X8) D(9, X9)
+struct W1 : C0 { using C0::C0; explicit W1(std::initializer_list<int>); template <class T> W1(std::initializer_list<T>); }; struct W2 : C0 { using C0::C0; explicit W2(std::initializer_list<int>); template <class T> W2(T, T); }; struct W3 : C0 { using C0::C0; explicit W3(std::initializer_list<int>); template <class T> W3(T, ...); }; struct W4 : C0 { using C0::C0; explicit W4(std::initializer_list<int>); template <class... T> W4(T...); };
+D(20, W1) D(21, W2) D(22, W3) D(23, W4)
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_120());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_121());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_122());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_123());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -23793,6 +23793,7 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
             args[argc++] = init;
         }
     }
+    bool unwrapped = false;  // the one argument is what braces around it held
     // ("T x({a, b})" where a copy or move constructor is chosen for the braces: x is made from them, with no temporary and no copy.)
     if (argc == 1 && r.list_element == 0 && r.implicit != kImplicitAggregate && !part && !delegate && p->nodes.data[args[0]].kind == NodeKind::InitList && (init == 0 || p->nodes.data[init].kind != NodeKind::InitList) &&
         takes_own_class(s, r.decl, r.inst, type)) {
@@ -23807,7 +23808,10 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
             construct_into(e, type, args[0], false, to);
             return;
         }
-        if (one.category != kPrvalue) args[0] = only;
+        if (one.category != kPrvalue) {
+            args[0] = only;
+            unwrapped = true;
+        }
     }
     if (r.list_element != 0) {
         // ("T({a, b})": the list's elements, as "T{a, b}" gives them. Not "T{{a, b}}", whose
@@ -23987,8 +23991,10 @@ static void construct_here(Emit* e, QualType type, u32 init, bool direct, Str to
             return;
         }
         const Expr other = p->nodes.data[from].kind != NodeKind::InitList ? body_expr(&e->typer, from) : Expr{};
-        if (direct && other.type != 0 && !is_unresolved(s, other.type) && !class_or_derived(s, other.type, type) && canonical_type(s, other.type).kind == TypeKind::Record &&
-            constructor_given_derived(s, r, type, other)) {
+        // ("T({x})" too: the copy is given x itself, where a template "T(U&&)" would be chosen for x.)
+        unwrapped = (unwrapped || from != args[0]) && other.type != 0 && other.category != kPrvalue;
+        if (unwrapped || (direct && other.type != 0 && !is_unresolved(s, other.type) && !class_or_derived(s, other.type, type) &&
+                          canonical_type(s, other.type).kind == TypeKind::Record && constructor_given_derived(s, r, type, other))) {
             // (What the constructor's reference is bound to, which may not be what an object is made of.)
             const Val object = with_address(e, expr(e, from));
             if (e->why != nullptr) return;

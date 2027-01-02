@@ -1,0 +1,10 @@
+// "{T::zero}" for a pointer, in instances of templates
+struct Z { static const int zero = 0; }; struct P1 { int v; P1(int*&& a, int b) : v(a == nullptr ? b : 0) {} P1(...) : v(9) {} }; struct P2 { int v; P2(int* const& a, int b) : v(a == nullptr ? b : 0) {} }; 
+struct P3 { int v; P3(int* const& a) : v(a == nullptr ? 3 : 0) {} P3(P3&&) = delete; P3(const P3&) = delete; };
+template <class T> int ta(int n) { return P2({T::zero}, n).v; }
+template <class T> int tb(int n) { P1 a({T::zero}, n); return a.v; }
+template <class T> int tc(int n) { return P1{{T::zero}, 5}.v; }
+template <class T> int td(int n) { return P2{{T::zero}, 5}.v; }
+template <class T> int te() { P3 a({T::zero}); return a.v; }
+int f(int n) { return ta<Z>(n) + tb<Z>(n) + tc<Z>(n) + td<Z>(n) + te<Z>(); }
+int run() { return f(4); }

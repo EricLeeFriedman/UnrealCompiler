@@ -1,0 +1,31 @@
+// "{}" of classes that inherit constructors, an explicit default one among them
+template <int N> struct R { int v = N; };
+template <int B> struct B1 { int v; template <class... P> B1(const P&...) : v(1 + sizeof...(P)) {} explicit B1() : v(50) {} B1(int&) : v(60) {} };
+template <int B> struct F1 : B1<B> { using B1<B>::B1; template <class T> F1(T) : B1<B>(1, 2, 3) {} };
+template <int B> struct B2 { int v; template <class... P> explicit B2(const P&...) : v(1 + sizeof...(P)) {} B2() : v(50) {} };
+template <int B> struct F2 : B2<B> { using B2<B>::B2; F2(int) : B2<B>() {} };
+template <int B> struct F3 : B1<B> { using B1<B>::B1; };
+template <int B> struct F4 : B2<B> { using B2<B>::B2; };
+template <class T> int take(T t) { return t.v; } template <class T> int ref(const T& t) { return t.v; }
+template <class F> int all() { F a; F b{}; F* c = new F; F* d = new F(); int r = a.v; r = r * 7 + b.v; r = r * 7 + c->v; r = r * 7 + d->v; return r * 7 + F().v; }
+template <class Q> constexpr int can() { return requires { take<Q>({}); } + 2 * requires { ref<Q>({}); } + 4 * requires { Q{}; } + 8 * requires { Q(); } + 16 * requires { new Q; } + 32 * __is_constructible(Q) + 64 * requires { new Q{}; }; }
+int c_0() { return can<F1<0>>(); } int c_1() { return can<F2<0>>(); } int c_2() { return can<F3<0>>(); } int c_3() { return can<F4<0>>(); }
+template <class Q> int go() { int r = 1; if constexpr (requires { take<Q>({}); }) r = take<Q>({}); if constexpr (requires { Q(); }) r = r * 7 + all<Q>(); return r; }
+
+struct C4 { int v; explicit C4() : v(3) {} explicit C4(int k) : v(k) {} }; struct D4 : C4 { using C4::C4; D4(int a, int b) : C4(a + b) {} }; struct G4 { int a; D4 d; }; int t4(D4 d) { return d.v; } int t4(...) { return 9; }
+int c_4() { return t4({}); } int c_5() { D4 d = {}; return d.v; } int c_6() { G4 g = {1}; return g.d.v; } int c_7() { G4 g[2] = {}; return g[1].d.v; } D4 r4() { return {}; } int c_8() { return r4().v; }
+struct E4 { C4 d; };  template <class Q> constexpr int c4 = requires { Q{}; } + 2 * requires { Q{{}}; } + 4 * requires (void (*f)(Q)) { f({}); }; int c_10() { return c4<E4> + 10 * c4<G4>; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    return static_cast<int>(h & 0x7fffffff);
+}

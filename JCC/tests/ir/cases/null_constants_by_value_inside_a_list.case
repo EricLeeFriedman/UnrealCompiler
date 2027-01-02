@@ -1,0 +1,24 @@
+// Null pointer constants by their value inside lists in braces
+typedef decltype(sizeof 0) size_t; 
+struct S; struct F1 { int v; F1(const int* p, int k) : v(p == nullptr ? k : 0) {} }; struct F2 { int v; F2(decltype(nullptr), int k, const S* s) : v(s == nullptr ? k : 0) {} F2(int, int, int) : v(50) {} }; struct F3 { int v; F3(int k, void* p, void* q) : v(!p && !q ? k : 0) {} };
+struct A4 { int* p; int k; }; struct A5 { A4 a; void* q; };
+int f1(F1 x) { return x.v; } int f2(const F2& x) { return x.v; } int f3(F3&& x) { return x.v; } int f4(A4 a) { return a.p == nullptr ? a.k : 0; } int f5(const A5& a) { return !a.a.p && !a.q ? a.a.k : 0; }
+static const int zero = 0; enum { ez }; constexpr int cz() { return 0; } struct Z { static const long z = 0; };
+int c_0() { return f1({zero, 5}); } int c_1() { return f2({0, 6, zero}); } int c_2() { return f3({7, zero, zero}); } int c_3() { return f4({zero, 8}); } int c_4() { return f5({{zero, 9}, zero}); } int c_5() { return f2({nullptr, 6, zero}); }
+template <class T> int tt(int k) { return f1({T::z, k}) + f3({k, T::z, 0}) + f4({T::z, k}); } int c_6() { return tt<Z>(3); } F1 r() { return {zero, 4}; } int c_7() { return r().v; }
+int over(F1) { return 1; } int over(...) { return 3; } int c_8() { return over({zero, 1}); }
+template <class Q> constexpr int can = requires { f1({Q::z, 1}); } + 2 * requires { f1({1 + Q::z, 1}); } + 4 * requires { f3({1, Q::z, Q::z}); }; int c_9() { return can<Z>; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    return static_cast<int>(h & 0x7fffffff);
+}

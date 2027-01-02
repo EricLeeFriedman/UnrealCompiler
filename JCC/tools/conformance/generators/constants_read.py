@@ -21,6 +21,7 @@ int of_p_ref(const P& p) { return p.a + p.b; }
 class Gen:
     def __init__(self, r):
         self.r = r
+        self.near = set()  # (names of the function that a member of a local class may not read)
 
     def constant(self, k, dep):
         """A constant named c`k`: its declaration, and expressions that read it, each an int."""
@@ -56,6 +57,7 @@ class Gen:
     def body(self, dep):
         r = self.r
         text, reads = '', []
+        self.near = set()
         for k in range(r.randint(1, 3)):
             decl, some = self.constant(k, dep)
             text += decl + ' '
@@ -78,7 +80,8 @@ class Gen:
                 text += 'auto l%d = [%s](%s) { return [=] { return int(%s); }; }; out = out * 7 + l%d(1)(); printf("%%d %%d ", size(l%d), size(l%d(1))); ' % (k, mode, param, expr, k, k, k)
             else:
                 part = [e for e in reads if '&' not in e.replace('& 1', '').replace('& 3', '') and 'by_ref' not in e and 'any' not in e and 'of_' not in e and 'sum' not in e and
-                        'first' not in e and '*c' not in e and ', ' not in e and 'for' not in e and '+ 1)[' not in e]
+                        'first' not in e and '*c' not in e and ', ' not in e and 'for' not in e and '+ 1)[' not in e and
+                        not any(name in e for name in self.near)]
                 part = ' + '.join(r.sample(part, min(len(part), 2))) or '1'
                 text += 'struct L%d { int m(int i) const { return %s; } int q = 2; }; out = out * 7 + L%d{}.m(1); ' % (k, part, k)
         return text + 'printf("%d\\n", out); return out;'

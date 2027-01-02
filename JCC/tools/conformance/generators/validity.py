@@ -48,7 +48,7 @@ def classes(r, count):
         virt = 'virtual ' if r.random() < .15 else ''
         head = f'struct {c}' + (' : ' + ', '.join(virt + r.choice(['', '', '', 'private ']) + b for b in bases) if bases else '')
         lines = member(r) if not bases or r.random() < .3 else []
-        if len(bases) == 1 and r.random() < .3: lines.append(f'using {bases[0]}::f;')
+        if len(bases) == 1 and r.random() < .15: lines.append(f'using {bases[0]}::f;')
         if lines and r.random() < .15: lines = ['private:'] + lines + ['public:']
         if r.random() < .1: lines.append('using x = int;')
         elif r.random() < .1: lines.append('int x;')

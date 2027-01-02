@@ -990,9 +990,17 @@ bool parse_functional_cast_tail(Parser* p, u32 type) {
     // A type where a value should be. Something that only types can explain; let it pass. (Not "return int;" or
     // "x = float;", which nothing can.)
     const u32 first = type != 0 ? p->nodes.data[type].tok : 0;
-    if (p->tentative == 0 && at(p, Tok::Semi) && first != 0 && first < p->pos && is_builtin_type_keyword(kw_of(p->toks.data[p->pos - 1])) &&
-        (p->toks.data[first - 1].kind == Tok::Equal || kw_of(p->toks.data[first - 1]) == Kw::return_)) {
-        fail(p, "a type cannot be used as an expression");  // (and read on)
+    if (p->tentative == 0 && first > 1 && first < p->pos && is_builtin_type_keyword(kw_of(p->toks.data[p->pos - 1]))) {
+        const Tok before = p->toks.data[first - 1].kind;
+        // ("x = int;", "auto a = int int[3];")
+        bool no_value = (at(p, Tok::Semi) || at(p, Tok::LSquare)) && (before == Tok::Equal || kw_of(p->toks.data[first - 1]) == Kw::return_);
+        // ("f<int, &int>(0)", "__alignof(&int)": nothing is done to a type by an operator before it.)
+        if (before == Tok::Amp || before == Tok::Star || before == Tok::Exclaim || before == Tok::Minus) {
+            const Tok further = p->toks.data[first - 2].kind;
+            no_value = (further == Tok::LParen || further == Tok::Comma || further == Tok::Equal || further == Tok::Less) &&
+                       (at(p, Tok::RParen) || at(p, Tok::Comma) || at(p, Tok::Semi) || at(p, Tok::Greater));
+        }
+        if (no_value) fail(p, "a type cannot be used as an expression");  // (and read on)
     }
     p->node = type;
     return true;

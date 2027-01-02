@@ -1175,7 +1175,20 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
         bool scoped = false;
         bool known_scope = false;
         PpToken t = p->toks.data[i];
-        if (!(t.kind == Tok::Identifier)) return;
+        if (t.kind == Tok::Comma) {
+            ++i;
+            continue;
+        }
+        // ("__attribute__((&unused))": an item of the list begins with its name.)
+        if (!(t.kind == Tok::Identifier)) {
+            if (t.kind == Tok::Amp || t.kind == Tok::Star || t.kind == Tok::Exclaim || t.kind == Tok::Minus) {
+                const u32 saved = p->pos;
+                p->pos = i;
+                fail(p, "expected an attribute's name");
+                p->pos = saved;
+            }
+            return;
+        }
         Str name = pp_spelling(p->pp, &p->arena, t);
         if (brackets && str_eq(name, str_lit("using"))) return;
         if (i + 2 < last && p->toks.data[i + 1].kind == Tok::ColonColon && p->toks.data[i + 2].kind == Tok::Identifier) {
@@ -1261,6 +1274,13 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
                 p->pos = saved;
                 break;
             }
+        }
+        // ("[[omp.directive]]", "[[gnu->noipa]]": after an item's name and arguments comes the next.)
+        if (brackets && i < last && (p->toks.data[i].kind == Tok::Period || p->toks.data[i].kind == Tok::Arrow)) {
+            const u32 saved = p->pos;
+            p->pos = i;
+            fail(p, "expected ','");
+            p->pos = saved;
         }
         // Skip to the next item: past a pack "..." and the comma.
         while (i < last && p->toks.data[i].kind != Tok::Comma) ++i;

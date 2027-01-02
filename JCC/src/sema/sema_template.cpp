@@ -9583,7 +9583,14 @@ static int deduce_call_in(Sema* s, u32 tmpl, u32 parent, const TArg* written, u3
                 continue;
             }
             if (const Type at = ht.kind == TypeKind::LValueRef || ht.kind == TypeKind::RValueRef ? type_of(s, canonical(s, ht.a)) : Type{};
-                written_count == 0 && (at.kind == TypeKind::Array || at.kind == TypeKind::DependentArray)) {
+                at.kind == TypeKind::Array || at.kind == TypeKind::DependentArray) {
+                // (Of "const pair<K, V> (&)[N]" with K and V written, and of "const typename M<K>::type (&)[N]", N alone: each
+                // initializer is converted to the element.)
+                const bool settled = !names_deducible(s, at.a, 0) || (written_count != 0 && !names_beyond_written(&d, at.a, written_count, 0));
+                if (settled && at.kind == TypeKind::DependentArray) {
+                    if (!deduce_bound(&d, at.b, actual.list_count)) return 0;
+                    continue;
+                }
                 const int made = deduce_list_elements(&d, at.a, actual);
                 if (made == 0 || (made > 0 && at.kind == TypeKind::DependentArray && !deduce_bound(&d, at.b, actual.list_count))) return 0;
                 if (made > 0) continue;

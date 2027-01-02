@@ -1,0 +1,37 @@
+// A list in braces given to an array of N elements whose type the written arguments settle.
+typedef unsigned long long size_t;
+template <class A, class B> struct pr { A first; B second; };
+template <class K, class V> struct tm { using kv = pr<const K, V>; };
+template <class K, class V, size_t N> constexpr int n(const typename tm<K, V>::kv (&&x)[N]) { return N * 10 + x[N - 1].second; }
+template <class K, class V, size_t N> constexpr int n1(const typename tm<K, V>::kv (&x)[N]) { return N * 10 + x[N - 1].second; }
+template <class K, class V, size_t N> constexpr int n2(const pr<K, V> (&x)[N]) { return N * 10 + x[N - 1].second; }
+int c_0() { return n<int, int>({{1, 2}, {3, 4}, pr<const int, int>{5, 7}}); }
+int c_1() { return n1<int, int>({{1, 2}, {3, 4}, pr<const int, int>{5, 7}}); }
+int c_2() { return n2<int, int>({{1, 2}, {3, 4}, pr<int, int>{5, 7}}); }
+int c_3() { return n2<const int, int>({{1, 2}, pr<const int, int>{5, 7}}); }
+int c_4() { return n2<const int, int>({pr<const int, int>{5, 7}, {1, 2}}); }
+int c_5() { return n1<int, int>({pr<const int, int>{5, 7}, pr<const int, int>{5, 7}}); }
+template <class T> constexpr int m(const pr<T, int> (&x)[3]) { return x[1].second; }
+constexpr int m1(const pr<int, int> (&x)[3]) { return x[1].second; }
+int c_6() { return m<int>({{1, 2}, {3, 4}, pr<int, int>{5, 7}}); }
+int c_7() { return m1({{1, 2}, {3, 4}, pr<int, int>{5, 7}}); }
+template <size_t N> constexpr int m2(const pr<int, int> (&x)[N]) { return x[1].second; }
+int c_8() { return m2({{1, 2}, {3, 4}, pr<int, int>{5, 7}}); }
+int c_9() { return m2<3>({{1, 2}, {3, 4}, pr<int, int>{5, 7}}); }
+template <class K, size_t N> constexpr int r(const typename tm<K, int>::kv (&x)[N], K y) { return N * 10 + x[0].second + y; }
+int c_10() { return r({{1, 2}, {3, 4}}, 5) + r({{1, 2}, pr<const int, int>{3, 4}}, 5); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    return static_cast<int>(h & 0x7fffffff);
+}

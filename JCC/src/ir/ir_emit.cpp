@@ -46394,14 +46394,24 @@ static Str co_suspend_function(Emit* outer, u32 node, const CoAwait& a, const Va
 }
 
 // Whether something is called in what is generated since `from`.
-static bool eh_any_call(const Emit* e, u64 from) {
+static bool eh_any_call(const Emit* e, u64 from, u32 dispatch) {
     const char* line = reinterpret_cast<const char*>(e->out->base) + e->fn_start + from;
     const char* const end = reinterpret_cast<const char*>(e->out->base) + arena_pos(e->out);
+    u32 code = 0;
     while (line < end) {
         const char* nl = static_cast<const char*>(std::memchr(line, '\n', static_cast<u64>(end - line)));
         if (nl == nullptr) nl = end;
         u64 call_at = 0;
-        if (eh_call(line, static_cast<u64>(nl - line), &call_at, false)) return true;
+        const u64 len = static_cast<u64>(nl - line);
+        if (eh_starts(line, len, "  ;eh ")) {
+            code = static_cast<u32>(std::strtoul(line + 6, nullptr, 10));
+        } else if (eh_call(line, len, &call_at, false)) {
+            // (Only one that unwinds to this try, or to one inside it: a "goto" out of it calls the
+            // "__finally" blocks it leaves as code of the try statements around does.)
+            u32 to = code;
+            while (to != 0 && !(to & kEhDispatch)) to = e->m->eh_pool.data[e->eh_first + to - 1].next;
+            if ((to & kEhDispatch) && (to & ~kEhDispatch) >= dispatch) return true;
+        }
         line = nl + 1;
     }
     return false;
@@ -46419,6 +46429,14 @@ static bool names_exception_code(Sema* s, u32 block) {
 }
 
 // "__try { ... } __finally { ... }".
+// x64 finds the "__try" of a call by its return address, and LLVM's range of one begins at its first call's start, with
+// nothing added: a call that ends just where that code begins would be taken for one in the block. A "nop" between, as
+// cl.exe puts after such a call.
+static void seh_begin_gap(Emit* e) {
+    ensure_block(e);
+    put(e->out, str_lit("  call void asm sideeffect \"nop\", \"~{dirflag},~{fpsr},~{flags}\"()\n"));
+}
+
 static void seh_finally_statement(Emit* e, u32 body, u32 block) {
     const Str name = seh_helper_name(e, false);
     if (e->why != nullptr || !put_personality(e, true)) return;
@@ -46439,6 +46457,7 @@ static void seh_finally_statement(Emit* e, u32 body, u32 block) {
     const u32 undone = eh_node(e, name, Str{}, Str{}, 0, 0, outer, kPartFinally);
     if (e->why != nullptr || !eh_push(e, 0, undone)) return;
     e->seh_body = body;
+    seh_begin_gap(e);
     statement(e, body);
     eh_pop(e);
     if (e->why != nullptr) return;
@@ -46489,6 +46508,7 @@ void seh_try_statement(Emit* e, u32 node) {
     e->seh_leave = after;
     e->seh_leave_clean = e->clean_count;
     if (!eh_push(e, 0, kEhDispatch | dispatch)) return;
+    seh_begin_gap(e);
     statement(e, body);
     eh_pop(e);
     e->seh_leave = outer_leave;
@@ -46496,7 +46516,7 @@ void seh_try_statement(Emit* e, u32 node) {
     e->seh_left = outer_left;
     if (e->why != nullptr) return;
     if (!e->terminated) branch(e, after);
-    if (!eh_any_call(e, body_from)) {
+    if (!eh_any_call(e, body_from, dispatch)) {
         // (No call in the block, so nothing can reach the filter or the handler: they are not generated,
         // as clang does not. LLVM takes no filter that recovers the variables of a function with no funclet.)
         e->terminated = true;

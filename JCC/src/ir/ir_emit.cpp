@@ -1381,6 +1381,9 @@ static u32 variable_align(Scalar sc) { return sc.kind == kVector ? scalar_size(s
 // Where a variable that other object files can name has to be: as it is declared, and an array of 16 bytes or more at a multiple of 16
 // whatever its elements are. clang's x64 code takes that for granted of an array that another object defines, and reads it with
 // instructions that fault anywhere else. (Not one inside a class, and not said of a variable defined elsewhere: MSVC promises only 8 of some.)
+static Str declspec_string(Sema* s, Arena* out, u32 decl, Str word);
+static Str segment_at(Sema* s, Arena* out, u32 decl, const char* kind);
+
 static u32 placed_align(Sema* s, u32 var, u32 inst) {
     const u32 declared = sema_decl_align(s, var, inst);
     const QualType type = decl_type(s, var, inst);
@@ -9048,6 +9051,12 @@ Str static_local(Emit* e, u32 decl, Str* guard = nullptr, u32* bit = nullptr, bo
         put_static_zero(e->scratch, s, decl_type(s, decl, e->typer.body_inst), size);
     }
     align = max_of(align, placed_align(s, decl, e->typer.body_inst));  // (or as declared, "alignas(64) static float T[4]")
+    // (In the section __declspec(allocate) or #pragma data_seg and its like name, as a namespace's variable is.)
+    Str quoted = declspec_string(s, e->m->scratch, decl, str_lit("allocate"));
+    if (quoted.len == 0) {
+        quoted = segment_at(s, e->m->scratch, decl, is_constant ? "const_seg" : s->p->decls.data[decl].init != 0 ? "data_seg" : "bss_seg");
+    }
+    if (quoted.len != 0) putf(e->scratch, ", section %.*s", S(quoted));
     putf(e->scratch, "%s, align %u\n\n", shared ? ", comdat" : "", align);
     if (new_thread_guard) {
         putf(e->scratch, "%.*s = %s thread_local global i32 0%s, align 4\n\n", S(guard_name), shared ? "linkonce_odr" : "internal", shared ? ", comdat" : "");
@@ -33900,6 +33909,24 @@ static Str section_text(Sema* s, Arena* out, u32 decl, const char* before, const
     // (`kind` is null for a variable, whose #pragma is seen to once it is written: by then it is known whether it is a constant.)
     const bool function = kind != nullptr && str_eq(str_from_cstr(kind), str_lit("code_seg"));
     if (quoted.len == 0) quoted = declspec_string(s, out, decl, function ? str_lit("code_seg") : str_lit("allocate"));
+    // ("class __declspec(code_seg(".x")) C" puts its members there, and those of the classes in it.)
+    if (quoted.len == 0 && function && sema_writes_gnu_attribute(s, str_lit("code_seg"))) {
+        const Parser* p = s->p;
+        for (u32 scope = p->decls.data[decl].scope; quoted.len == 0 && p->scopes.data[scope].kind == ScopeKind::Class && p->scopes.data[scope].owner != 0;
+             scope = p->decls.data[p->scopes.data[scope].owner].scope) {
+            const u32 owner = p->scopes.data[scope].owner;
+            const DeclSyntax* cx = syntax_or_null(s, owner);
+            if (cx == nullptr) continue;
+            // (Only what is written before the class's name: the body's declarations say their own.)
+            for (u32 at = cx->spec_first; at < p->decls.data[owner].tok && quoted.len == 0; ++at) {
+                const PpToken& t = tok_at(s, at);
+                if (t.kind == Tok::Identifier && t.reserved == 0 && str_eq(ident_text(s, t.ident), str_lit("code_seg")) && tok_is(s, at + 1, Tok::LParen) &&
+                    tok_at(s, at + 2).kind == Tok::StringLiteral) {
+                    quoted = pp_spelling(s->p->pp, out, tok_at(s, at + 2));
+                }
+            }
+        }
+    }
     if (quoted.len == 0 && kind != nullptr) quoted = segment_at(s, out, decl, kind);
     if (quoted.len == 0) return Str{};
     char* text = static_cast<char*>(arena_push(out, quoted.len + 32, 1));

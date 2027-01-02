@@ -385,6 +385,10 @@ bool using_base_function(Sema* s, u32* decl, u32* inst);
 u32 using_qualifier_start(const Sema* s, u32 tok);  // where the qualifier of a using-declaration's name at `tok` begins, or `tok`
 // A name that the classes around `env.of` inherit: looked for in their bases, as they are in `env.inst`.
 Found lookup_inherited(Sema* s, Env env, u32 name, u32* decl, u32* member_inst, Why* why);
+// Whether "Q::name" at `name_tok`, of a namespace, class or enumeration Q that is known whole, names nothing there.
+bool qualified_name_missing(Sema* s, u32 name_tok);
+// Whether the class or a base of it has "using enum E;", or might: names that lookup in it does not find.
+bool class_uses_enum(Sema* s, Entity cls, u32 depth);
 // "__super::name" in a member of a class: what each of the class's own bases has of that name, at most `cap`, in `found`. As MSVC has
 // it, overload resolution chooses among the functions of them all.
 constexpr u32 kMostSuperBases = 16;

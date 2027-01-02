@@ -48906,6 +48906,21 @@ static bool in_lambda_of_static_member(Sema* s, u32 tok) {
 // a template that nothing uses, in an array's bound... What is no name to look up is left alone: a member after "."
 // or "->", a label, an attribute, the words of an asm statement, what follows "::" where the scope is not known.
 // Before C++20, clang for this target reads a template's body only for an instance: a name that nothing declares in a body
+bool class_uses_enum(Sema* s, Entity cls, u32 depth) {
+    u32 def = 0;
+    u32 env = 0;
+    Why why = Why::None;
+    if (depth > 64 || !class_pattern(s, cls.decl, cls.inst, &def, &env, &why)) return true;
+    if (s->p->scopes.data[s->p->decls.data[def].own_scope].flags & kScopeUsingEnum) return true;
+    const BaseSpec* bases = nullptr;
+    u32 count = 0;
+    if (!class_bases(s, def, env, &bases, &count, &why)) return true;
+    for (u32 i = 0; i < count; ++i) {
+        if (class_uses_enum(s, Entity{bases[i].decl, bases[i].inst}, depth + 1)) return true;
+    }
+    return false;
+}
+
 // that has none is no error. A bit a token, set in the bodies of templated functions; nullptr from C++20 on and in C.
 static u8* delayed_bodies(Sema* s) {
     const Parser* p = s->p;
@@ -49078,6 +49093,12 @@ static void check_names_declared(Sema* s) {
             // (Of a word before "(" the arguments may be looked at: the word itself names an attribute.)
             if (attribute_takes_expression(ident_text(s, tok.ident)) && tok_is(s, t + 1, Tok::LParen)) argument_end = closing_bracket(s, t + 1, end);
             if (t >= argument_end || tok_is(s, t + 1, Tok::LParen)) continue;
+        }
+        // (A name some other scope declares, written after "::" of one that does not have it.)
+        if (t >= 3 && tok.ident < idents && declared[tok.ident] && !p->lang_c && p->tok_ref.data[t] == 0 && tok_is(s, t - 1, Tok::ColonColon) && ident_text(s, tok.ident).data[0] != '_' &&
+            !name_place(s, t).templated && qualified_name_missing(s, t)) {
+            if (!error_reported_at(s, t)) sema_report(s, t, DiagSeverity::Error, DiagCode::NoMember);
+            continue;
         }
         if (t < 2 || tok.ident >= idents || declared[tok.ident] || p->tok_ref.data[t] != 0) continue;
         Str text = ident_text(s, tok.ident);

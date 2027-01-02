@@ -4402,7 +4402,14 @@ bool parse_simple_declaration(Parser* p, DeclCtx ctx, u32 end, bool* range) {
                     break;
                 }
                 if (!p->lang_c && (tag->flags & kDeclUnion)) {
-                    if (ctx == DeclCtx::Namespace && !ds.is_static) fail(p, "anonymous unions at namespace or global scope must be declared 'static'");  // (and read on)
+                    // (One in an unnamed namespace is the file's own without the word.)
+                    bool in_unnamed = false;
+                    for (u32 sc = p->scope, steps = 0; sc != 0 && p->scopes.data[sc].parent != 0 && steps < 64 && !in_unnamed; sc = p->scopes.data[sc].parent, ++steps) {
+                        const u32 owner = p->scopes.data[sc].owner;
+                        in_unnamed = p->scopes.data[sc].kind == ScopeKind::Namespace && owner != 0 && (p->decls.data[owner].name == 0 || p->decls.data[owner].name == kNameAnonNamespace);
+                        break;  // (the namespace it is written in, not one further out)
+                    }
+                    if (ctx == DeclCtx::Namespace && !ds.is_static && !in_unnamed) fail(p, "anonymous unions at namespace or global scope must be declared 'static'");  // (and read on)
                     if (ctx == DeclCtx::Class && ds.is_static) fail(p, "an anonymous union in a class cannot be declared 'static'");  // (and read on)
                 }
             }

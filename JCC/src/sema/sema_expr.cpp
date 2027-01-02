@@ -31192,6 +31192,17 @@ static int functions_convert(Typer* t, u32 operand, QualType target, bool cast) 
             return cast ? named_cast_judged(s, Kw::static_cast_, target, prvalue(there)) : expr_converts(s, prvalue(there), target);
         }
     }
+    // (Where templates go by the name, which is picked is not looked at: but none of a class's may be named where all are private.)
+    if (found.tmpl != 0 && p->scopes.data[p->decls.data[found.tmpl].scope].kind == ScopeKind::Class) {
+        const u32 scope = p->decls.data[found.tmpl].scope;
+        bool hidden = true;
+        for (u32 x = found.tmpl; x != 0 && hidden; x = p->decls.data[x].prev_named) {
+            const Decl& d = p->decls.data[x];
+            const u32 function = d.kind == DeclKind::FunctionTemplate && d.target != 0 ? d.target : x;
+            if (d.scope == scope) hidden = function_hidden(t, function, type_record(s, tag_key(s, p->scopes.data[scope].owner), 0));
+        }
+        if (hidden) return 0;
+    }
     if (expr_converts(s, set, target) == 1) {
         const u32 one = found.tmpl == 0 ? function_of_set(s, set, target) : 0;
         if (one == 0) return 1;
@@ -36120,7 +36131,7 @@ static QualType instance_decltype(Sema* s, u32 operand, Env env, bool* invalid) 
     // ("decltype(T::f(1))" of methods: a call with no object, which an alias template's arguments take away too.)
     if (const Node& call = s->p->nodes.data[operand]; !t.invalid && call.kind == NodeKind::Call) {
         const Node& callee = s->p->nodes.data[call.first];
-        if (callee.kind == NodeKind::Name && callee.extra != 0 && callee.extra != callee.tok && t.cls == 0 && names_only_methods(&t, qualified_member(&t, callee))) t.invalid = true;
+        if (callee.kind == NodeKind::Name && callee.extra != 0 && callee.extra != callee.tok && t.cls == 0 && names_only_methods(&t, qualified_member(&t, callee), true)) t.invalid = true;
     }
     // (Nor one whose value is discarded, "decltype((void)(declval<S&>() << declval<T>()))" or
     // "decltype(declval<T>().foo(), void())": void whatever its operand, which may have none.)

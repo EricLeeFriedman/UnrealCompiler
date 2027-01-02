@@ -52632,7 +52632,7 @@ static void check_instance_overloads(Sema* s, u32 cls, u32 inst) {
                         ((taken.flags ^ other.flags) & (kTaken | kTypeUnresolvedPart)) == 0;
             for (u32 i = 0; i < taken.c && same; ++i)
                 same = canonical(s, s->type_lists.data[taken.b + i]) == canonical(s, s->type_lists.data[other.b + i]);
-            if (!same) continue;
+            if (!same || is_version_for_target(s, child) || is_version_for_target(s, x) || limited_by_enable_if(s, child) || limited_by_enable_if(s, x)) continue;
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::OverloadsMadeAlike);
             break;
         }

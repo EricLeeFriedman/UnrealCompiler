@@ -20,8 +20,8 @@ def main():
             path = os.path.join(cases, name)
             lines = open(path, encoding="utf-8", errors="replace").read().split("\n")
             expected = {i + 1 for i, l in enumerate(lines) if "// error" in l}
-            # "// predefines: #define X 1" as the first line: the macros the case is read with.
-            predefines = lines[0][len("// predefines:"):].strip() + "\n" if lines[0].startswith("// predefines:") else ""
+            # "// predefines: #define X 1 #define Y 2" as the first line: the macros the case is read with.
+            predefines = lines[0][len("// predefines:"):].strip().replace(" #define ", "\n#define ") + "\n" if lines[0].startswith("// predefines:") else ""
             with open(os.path.join(folder, "pre.h"), "w") as f:
                 f.write(predefines)
             job = os.path.join(folder, "job.txt")

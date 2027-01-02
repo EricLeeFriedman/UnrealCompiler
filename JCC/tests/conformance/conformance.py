@@ -275,8 +275,9 @@ def std_defines(run, cxx):
     name = "__cplusplus" if cxx else "__STDC_VERSION__"
     lines = f"#undef {name}\n" + (f"#define {name} {value}\n" if value else "")
     if cxx and value:
-        # (What the frontend reads the standard from, as clang-cl defines it; nothing before C++14 there.)
-        number = max(int(value.rstrip("L")), 201402)
+        # (What the frontend reads the standard from, as clang-cl defines it. clang has none before C++14: C++11 is read as that.)
+        number = int(value.rstrip("L"))
+        number = 201402 if number == 201103 else number
         lines += f"#undef _MSVC_LANG\n#define _MSVC_LANG {number}L\n"
         # (A C++20 language feature the predefines name, which the frontend has from that standard on.)
         if number < 202002:

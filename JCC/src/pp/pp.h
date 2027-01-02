@@ -232,6 +232,7 @@ bool pp_is_c23(const PpOptions& options);
 // Whether the translation unit is C++17 or earlier: C++, and the "#define _MSVC_LANG" of its predefines gives less than 202002. (Not
 // __cplusplus, which is 199711 in every C++ unless /Zc:__cplusplus is given. With neither it is C++20.)
 bool pp_before_cxx20(const PpOptions& options);
+// Likewise for C++98. (clang-cl has no such standard, and clang defines no _MSVC_LANG in it: clang's own tests are read with 199711.)
 bool pp_before_cxx11(const PpOptions& options);
 bool pp_before_cxx17(const PpOptions& options);
 bool pp_has_char8_t(const PpOptions& options);  // __cpp_char8_t is predefined: C++20, or /Zc:char8_t

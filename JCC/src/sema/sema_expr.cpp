@@ -51179,6 +51179,31 @@ static void check_c_atomic_written(Sema* s, u32 decl) {
     }
 }
 
+// The namespace that the scope is in, or the scope itself where it is one.
+static u32 namespace_around(const Parser* p, u32 scope) {
+    for (u32 steps = 0; scope != 0 && steps < 64 && p->scopes.data[scope].kind != ScopeKind::Namespace; ++steps) scope = p->scopes.data[scope].parent;
+    return scope;
+}
+
+// "char c; void f() { extern int c; }" of C++: a block's "extern" declares the variable of the namespace around, which has one type.
+static void check_block_extern(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.kind != DeclKind::Var || d.name == 0 || d.name >= kNameSpecial || (d.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization)) || d.scope == 0) return;
+    const ScopeKind home = p->scopes.data[d.scope].kind;
+    if ((home != ScopeKind::Block && home != ScopeKind::Function) || scope_is_templated(p, d.scope) || !has_specifier(s, decl, Kw::extern_)) return;
+    const u32 outer = namespace_around(p, d.scope);
+    const u32* latest = p->names.find((u64{outer} << 32) | d.name);
+    for (u32 other = latest != nullptr ? *latest : 0, steps = 0; other != 0 && steps < 64; other = p->decls.data[other].prev_named, ++steps) {
+        const Decl& o = p->decls.data[other];
+        if (o.kind != DeclKind::Var || o.scope != outer || o.tok > d.tok || (o.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization))) continue;
+        const QualType mine = decl_type(s, decl, 0);
+        const QualType theirs = decl_type(s, other, 0);
+        if (mine != 0 && theirs != 0 && !is_unresolved(s, mine) && !is_unresolved(s, theirs) && variable_types_conflict(s, mine, theirs, false, 0)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VariableConflicting);
+        return;
+    }
+}
+
 // Whether some name, such as a typedef's, is among the specifiers of `decl`.
 static bool names_a_type(const Sema* s, u32 decl) {
     const DeclSyntax* sx = syntax_or_null(s, decl);
@@ -53929,6 +53954,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_union_virtual(s, decl);
     for (u32 decl : checked.decls) check_local_class_member(s, decl);
     for (u32 decl : checked.decls) check_qualified_friend(s, decl);
+    for (u32 decl : checked.decls) check_block_extern(s, decl);
     for (u32 decl : checked.decls) check_instance_member_defined(s, decl);
     for (u32 decl : checked.decls) check_specifier_use(s, decl);
     for (u32 decl : checked.decls) check_declaration_forms(s, decl);

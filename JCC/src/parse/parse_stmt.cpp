@@ -156,6 +156,15 @@ bool parse_for(Parser* p) {
                 }
                 if (other || !variable) fail(p, "a for loop declares only variables");  // (and read on)
             }
+            if (range && p->tentative == 0 && !p->lang_c) {
+                // ("for (struct S {} s : a)": a range-for's declaration defines no type, [stmt.ranged].)
+                const Kw word = kw_of(p->toks.data[tok]);
+                if (word == Kw::struct_ || word == Kw::class_ || word == Kw::union_ || word == Kw::enum_) {
+                    u32 at = tok + 1;
+                    while (at < p->pos && (p->toks.data[at].kind == Tok::Identifier || p->toks.data[at].kind == Tok::ColonColon)) ++at;
+                    if (at < p->pos && p->toks.data[at].kind == Tok::LBrace) fail(p, "a range-for's declaration cannot define a type");  // (and read on)
+                }
+            }
             if (range) {
                 range_decl = made;
                 range_first = static_cast<u32>(first);

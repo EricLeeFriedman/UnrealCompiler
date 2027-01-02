@@ -44,6 +44,8 @@ def main():
                     got.discard(i + 1)
             # "// says: text": the output holds the text (with "// flags: --messages").
             unsaid = [m.group(1) for l in lines if (m := re.search(r"// says: (.*)$", l)) and m.group(1) not in r.stdout]
+            # "// not said: text": the messages do not hold it (what follows from another error and is left out of them).
+            unsaid += [f"not {m.group(1)}" for l in lines if (m := re.search(r"// not said: (.*)$", l)) and m.group(1) in r.stdout]
             # "// asked": where an error in a template or a generic lambda is said to have been asked for (with "// flags: --messages").
             asked = {i + 1 for i, l in enumerate(lines) if "// asked" in l}
             noted = {int(n) for n in re.findall(r"\((\d+),\d+\): note: asked for here", r.stdout)}

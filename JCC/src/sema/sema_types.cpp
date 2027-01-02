@@ -1290,7 +1290,7 @@ const char* sema_diag_text(DiagCode code) {
         case DiagCode::ResultNotDeducedYet: return "this function's 'auto' result is used before a definition that says what it is";
         case DiagCode::AmbiguousCall: return "more than one function of this name fits these arguments equally well";
         case DiagCode::StaticFunctionInBlock: return "a function declared in a block cannot be static";
-        case DiagCode::NeedsCompareHeader: return "a defaulted operator<=> needs std::strong_ordering: include <compare>";
+        case DiagCode::NeedsCompareHeader: return "operator<=> needs std::strong_ordering: include <compare>";
         case DiagCode::SpaceshipSigns: return "'<=>' of a signed and an unsigned number: convert one of them";
         case DiagCode::ComparisonNotFriend: return "a defaulted comparison has to be a member or a friend of the class";
         case DiagCode::PlaceholderConstraint: return "the type deduced for this 'auto' does not satisfy its concept";
@@ -1675,6 +1675,9 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::MemberTypeNotFormed: return "the template's argument makes no type of this member: a pointer to a reference, or a reference, array or object of void";
         case DiagCode::FieldOfFunctionType: return "a data member cannot have the type of a function";
         case DiagCode::UsingNotAType: return "'typename' is written for a member that is no type";
+        case DiagCode::UnavailableUse: return "what is marked unavailable is used";
+        case DiagCode::SpecializationNeedsHeader: return "a member of a template's instance is defined without \"template<>\"";
+        case DiagCode::MemberOfDeclaredClass: return "a member is reached in a class that is only declared";
         case DiagCode::StaticInAnonymousUnion: return "an anonymous class or union cannot have a static data member";
         case DiagCode::InstantiationUndefined: return "an explicit instantiation of a template that is not defined";
         case DiagCode::MemberWithoutTemplateArguments: return "a member of a class template is defined with the template's parameters, \"A<T>::\"";
@@ -1752,6 +1755,9 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::MemberIsType: return "a member that is a type cannot be named after '.' or '->'";
         case DiagCode::CatchRValueReference: return "an exception cannot be caught by rvalue reference";
         case DiagCode::NoexceptMissing: return "this function is declared again without the \"noexcept\" it was declared with";
+        case DiagCode::ReferenceMemberPointer: return "there is no pointer to a member that is a reference";
+        case DiagCode::QualifiedFunctionParameter: return "a parameter cannot have a function type with 'const', 'volatile' or a reference qualifier";
+        case DiagCode::ConstexprForm: return "a function cannot be constexpr as it is written";
         case DiagCode::ConstexprNoLiteral: return "a constexpr variable or function uses a class that no constant expression can make";
         case DiagCode::ConstexprMismatch: return "one declaration of the function says \"constexpr\" and another does not";
         case DiagCode::ConstinitNotConstant: return "a constinit variable is not given a constant value";
@@ -1804,6 +1810,7 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::NoBaseClass: return "a base cannot be anything but a class, nor a union, a final class, one that is not complete or one named twice, and a union has none";
         case DiagCode::TypeCannotBe: return "there is no such type: an array of references, functions, void or arrays without a bound, a pointer to a reference, a reference to void, or a function that returns an array or a function";
         case DiagCode::SizeofNotPack: return "sizeof... names a parameter pack";
+        case DiagCode::DefaultArgumentAddedToTemplate: return "a function template is given its default arguments where it is first declared";
         case DiagCode::VoidForEllipsis: return "a value of type void cannot be passed to \"...\"";
         case DiagCode::VoidParameter: return "void as a parameter means that there is none: it stands alone, with no name and no qualifiers";
         case DiagCode::DefaultArgumentMissing: return "a parameter after one with a default argument needs one too";

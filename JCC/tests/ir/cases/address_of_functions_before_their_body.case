@@ -1,0 +1,20 @@
+// A template whose 'auto' only a later body tells is no candidate where a function's address is given.
+int g(int (*p)()) { return p ? p() : 1; } int g(int (*p)(int)) { return p(1) + 10; }
+auto f(); template <class T> auto f(T); auto f() { return 3; }
+int c_0() { return g(f); }
+template <class T> int late(T) { return g([] (auto x) { return 2; }) ; }
+namespace N { auto h() { return 4; } template <class T> auto h(T x) { return x + 5; } } int one(int (*p)(int)) { return p(1); } int c_1() { return one(N::h) + one(&N::h); }
+template <class T> auto k(T); template <class T> auto k(T x) { return x; } int c_2() { return one(k); }
+template <class T> auto f(T) { return 0; } int c_3() { return one(f); }
+template <class T> int w(T) { return one(f); } int c_4() { return w(1); }
+template <class T> auto m(T) -> int; auto m() { return 3; } int c_5() { return one(m); } template <class T> auto m(T x) -> int { return x; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    return static_cast<int>(h & 0x7fffffff);
+}

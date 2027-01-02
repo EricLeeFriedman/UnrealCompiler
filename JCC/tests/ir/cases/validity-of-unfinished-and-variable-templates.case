@@ -1,0 +1,15 @@
+template <class T> T&& val() noexcept;
+template <class, class> constexpr int same = 0; template <class A> constexpr int same<A, A> = 1;
+struct C { template <class V, class W> int f() { return {}; } };
+struct E { template <class V> static V f; };
+struct C3 { void f() { } void f(int) { } }; struct C4 : C3 { using C3::f; };
+template <class T, class X> auto t1(int) -> decltype(T::template f<X>, 1) { return 1; } template <class T, class X> int t1(long) { return 0; }
+template <class T> auto t2(int) -> decltype(T::f, 1) { return 1; } template <class T> int t2(long) { return 0; }
+template <class T, class X> auto d1() -> decltype(T::template f<X>);
+template <class T, class X> using d2 = decltype(val<T&>().template f<X>);
+template <class T, class X> auto t3(int) -> decltype(T::template f<X>) { return 7; } template <class T, class X> int t3(long) { return 5; }
+int run() {
+    int out = t1<C, int>(0) + t2<C4>(0) * 2 + t2<C3>(0) * 4;
+    out = out * 31 + same<decltype(d1<E, int>()), int> + same<d2<E, int>, int> * 2 + same<decltype(d1<E, int&>()), int&> * 4;
+    return out * 31 + t3<E, int>(0) + static_cast<int>(sizeof(d1<E, long long>()));
+}

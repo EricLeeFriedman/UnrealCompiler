@@ -452,6 +452,7 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
         u32 decl = 0;
 
         if (at(p, Tok::Tilde)) {
+            if (template_keyword) return fail(p, "'template' is not written before the name of a destructor");
             // A destructor's name: ~T, ~T<args>, ~decltype(x).
             bump(p);
             out->name_tok = p->pos;
@@ -2467,7 +2468,12 @@ bool parse_lambda(Parser* p) {
     const bool parenthesized = passed_over || d.proto_scope != 0 || (made != 0 && p->nodes.data[made].ref != 0);
     u32 written = 0;  // bit 0 "mutable", 1 "constexpr" or "consteval", 2 "static"
     while (ok) {
-        if (skip_attributes(p)) continue;
+        // ("[]() [[x]] mutable {}": an attribute of the lambda's type comes after its specifiers.)
+        const bool bracketed = at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare;
+        if (skip_attributes(p)) {
+            if (bracketed && p->tentative == 0 && (at_kw(p, Kw::mutable_) || at_kw(p, Kw::constexpr_) || at_kw(p, Kw::consteval_) || at_kw(p, Kw::static_) || at_kw(p, Kw::noexcept_))) fail(p, "a lambda's attributes are written after its specifiers");
+            continue;
+        }
         if (at_kw(p, Kw::mutable_) || at_kw(p, Kw::constexpr_) || at_kw(p, Kw::consteval_) || at_kw(p, Kw::static_)) {
             const u32 bit = at_kw(p, Kw::mutable_) ? 1u : at_kw(p, Kw::static_) ? 4u : 2u;
             if (written & bit) ok = fail(p, "a lambda has this specifier already");

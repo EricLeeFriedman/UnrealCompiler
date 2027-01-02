@@ -18525,7 +18525,8 @@ static void report_no_step(Typer* t, const Node& n, const Expr& operand) {
 // "~" of a floating-point number or a pointer, "-" of a pointer, and "*" of a number: errors (clang's "invalid argument type to unary expression").
 static void report_invalid_unary_operand(Typer* t, const Node& n, Tok op, const Expr& operand) {
     Sema* s = t->s;
-    if ((op != Tok::Tilde && op != Tok::Minus && op != Tok::Star && op != Tok::Plus) || t->judging || s->unevaluated != 0 || operand.type == 0) return;
+    // ("sizeof(*x)" and "decltype(*f())" of a number: nor is it one where nothing is evaluated.)
+    if ((op != Tok::Tilde && op != Tok::Minus && op != Tok::Star && op != Tok::Plus) || t->judging || (s->unevaluated != 0 && (op != Tok::Star || t->in_template || t->body_inst != 0 || s->p->lang_c)) || operand.type == 0) return;
     const Type c = canonical_type(s, operand.type);
     // ("-nullptr", "~&C::m", "*nullptr": nothing is built in for these.)
     if (!s->p->lang_c && (c.kind == TypeKind::MemberPointer || (c.kind == TypeKind::Builtin && c.builtin == Builtin::NullPtr))) {

@@ -2239,6 +2239,8 @@ bool declarator_level(Parser* p, Declarator* d, u32 flags, u8* first, bool top) 
                 } else if (k == Kw::throw_) {
                     bump(p);
                     if (throws_storage_class(p)) return fail(p, "expected a type");
+                    // ("throw(0)": types are listed.)
+                    if (p->tentative == 0 && at(p, Tok::LParen) && (peek(p).kind == Tok::Number || (peek(p).kind >= Tok::StringLiteral && peek(p).kind <= Tok::Utf32StringLiteral))) return fail(p, "expected a type");
                     if (at(p, Tok::LParen) && !skip_balanced(p)) return fail(p, "expected ')'");
                 } else if (at(p, Tok::Arrow)) {
                     if (d->has_trailing_return) fail(p, "this function has a return type after '->' already");  // (and read on)
@@ -4794,7 +4796,7 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                     while (p->nodes.data[message].kind == NodeKind::Paren && p->nodes.data[message].first != 0) message = p->nodes.data[message].first;
                     const NodeKind kind = p->nodes.data[message].kind;
                     const bool is_string = kind == NodeKind::String && message == written;
-                    const bool no_object = kind == NodeKind::String || kind == NodeKind::Number || kind == NodeKind::Char || kind == NodeKind::Bool || kind == NodeKind::Nullptr;
+                    const bool no_object = kind == NodeKind::InitList || kind == NodeKind::String || kind == NodeKind::Number || kind == NodeKind::Char || kind == NodeKind::Bool || kind == NodeKind::Nullptr;
                     if (!is_string && (p->lang_c || no_object)) fail(p, "the message of static_assert is a string literal");  // (and read on)
                 }
                 // (The condition is the first of the list; the message after it is not kept.)

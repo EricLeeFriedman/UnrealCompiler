@@ -1254,6 +1254,21 @@ static void check_attribute_list(Parser* p, u32 first, u32 last, bool brackets, 
             fail(p, "use of this expression in an 'assume' attribute requires parentheses");
             p->pos = saved;
         }
+        // ("aligned("s")", "aligned(1.5)", "aligned({})": an alignment is a whole number.)
+        if ((scoped ? known_scope : !brackets) && count == 1 && first_argument != 0 && str_eq(name, str_lit("aligned"))) {
+            const PpToken& value = p->toks.data[first_argument];
+            bool wrong = value.kind == Tok::LBrace || (value.kind >= Tok::StringLiteral && value.kind <= Tok::Utf32StringLiteral);
+            if (value.kind == Tok::Number && p->toks.data[first_argument + 1].kind == Tok::RParen) {
+                const Str written = pp_spelling(p->pp, &p->arena, value);
+                for (u32 c = 0; c < written.len; ++c) wrong = wrong || written.data[c] == '.';
+            }
+            if (wrong) {
+                const u32 saved = p->pos;
+                p->pos = first_argument;
+                fail(p, "'aligned' attribute requires integer constant");
+                p->pos = saved;
+            }
+        }
         if (scoped ? known_scope : (!brackets || standard)) {
             for (u32 at = 0; at < sizeof(kAttrArity) / sizeof(kAttrArity[0]); ++at) {
                 const AttrArity& a = kAttrArity[at];

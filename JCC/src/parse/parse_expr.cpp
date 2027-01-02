@@ -995,6 +995,11 @@ bool parse_functional_cast_tail(Parser* p, u32 type) {
         // ("x = int;", "auto a = int int[3];")
         bool no_value = (at(p, Tok::Semi) || at(p, Tok::LSquare)) && (before == Tok::Equal || kw_of(p->toks.data[first - 1]) == Kw::return_);
         // ("f<int, &int>(0)", "__alignof(&int)": nothing is done to a type by an operator before it.)
+        // ("if (void)")
+        if (before == Tok::LParen && at(p, Tok::RParen)) {
+            const Kw head = kw_of(p->toks.data[first - 2]);
+            no_value = no_value || head == Kw::if_ || head == Kw::while_ || head == Kw::switch_;
+        }
         if (before == Tok::Amp || before == Tok::Star || before == Tok::Exclaim || before == Tok::Minus) {
             const Tok further = p->toks.data[first - 2].kind;
             no_value = (further == Tok::LParen || further == Tok::Comma || further == Tok::Equal || further == Tok::Less) &&

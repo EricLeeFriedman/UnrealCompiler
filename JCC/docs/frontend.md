@@ -103,6 +103,8 @@ has to rediscover them.
   the real tables are generated. A code point we get wrong would become an identifier where
   clang reports an unknown character, or the reverse.
 - **`\u{...}` and `\N{...}`** in identifiers are not recognised; `\uXXXX` and `\UXXXXXXXX` are.
+- **`\N{NAME}`** in strings and character literals is known for Latin, Greek, Cyrillic, punctuation, symbols and the like
+  (`char_names.cpp`). A function that uses any other name is not generated.
 - **A block comment closed by `*`, backslash-newline, `/`.** clang accepts it with a warning. We
   do not see that as the end of the comment.
 - **The leading-space flag** is not compared with clang yet, because clang does not compute it
@@ -1155,10 +1157,13 @@ Thing.h(3,9): warning: the variable 'Count' is never used [-Wunused-variable]
 
 The words are ours. An unknown name that is one letter off a known one is told with that one ("'cuont' is not declared; did you mean
 'count'?"). The name in brackets is clang's flag, so `-Wno-<name>` and `#pragma clang diagnostic ignored` work as they do
-there. Notes say where a macro wrote the code, what a declaration hides, or where a function was marked deprecated. An error in a
-template's instance or a generic lambda's body has a note for what asked for it, up to three steps out. A call that no function takes
-lists up to four functions or constructors, each with why it was not taken: the number of arguments, the argument that does not convert, or
-the part of a constraint that is false ("because 'sizeof(T) > 4' is false"). `/FC`, `/diagnostics:`,
+there. Notes say where a macro wrote the code, what a declaration hides, where a function was marked deprecated or deleted, or where a
+private member is declared. An error in a template's instance or a generic lambda's body has a note for what asked for it, up to three
+steps out. A call that no function takes lists up to four functions or constructors, each with why it was not taken: the number of
+arguments, the argument that does not convert and the two types, or the part of a constraint that is false ("because 'sizeof(T) > 4' is
+false"). An ambiguous call lists the functions it could mean. A variable is not called unused in a block that has an error, nor a
+function in a file that has one: the error may be why.
+`/FC`, `/diagnostics:`,
 `-fdiagnostics-absolute-paths`, `-fno-caret-diagnostics`, `-fno-show-column`, `-fno-diagnostics-show-option` and
 `-fcolor-diagnostics` change the form. `#warning` and `#pragma message` are told the same way.
 
@@ -1243,8 +1248,10 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
 - **Literals and comparisons**, on with no flag: `-Wunknown-escape-sequence` (`"\d"`), `-Wmultichar` (`'ab'`; not of four characters),
   `-Wtautological-pointer-compare` (`&x == nullptr`, an array or a function compared with null), `-Wtautological-undefined-compare`
   (`this == nullptr`, `&reference == nullptr`) and `-Wordered-compare-function-pointers` (`f < g`).
-- Also on with no flag: `-Winvalid-noreturn` (a `[[noreturn]]` function that can return) and `-Wreturn-type-c-linkage` (an `extern "C"`
-  function that returns a class C has none of).
+- Also on with no flag: `-Winvalid-noreturn` (a `[[noreturn]]` function that can return), `-Wreturn-type-c-linkage` (an `extern "C"`
+  function that returns a class C has none of), `-Wclass-conversion` (a conversion function to the class itself or to a base of it, which is
+  never called), and `-Winconsistent-dllimport` and `-Wdll-attribute-on-redeclaration` (`dllimport` on a first declaration only, or
+  `dllimport` or `dllexport` on a later one only; either flag turns both on or off).
 - **`-Wmisleading-indentation`** (in `-Wall`): a statement indented as if the `if`, `else` or loop above it had it.
 - **Rules some projects set themselves**, each off until its own flag asks for it:
   `-Wsuggest-override`, `-Wsuggest-destructor-override` and `-Winconsistent-missing-destructor-override` (an overriding function or
@@ -1355,13 +1362,14 @@ header, gets no warnings, as in clang; errors there are still reported. The warn
   `push`, `pop`, `ignored` and `warning`, and MSVC's `#pragma warning(push | pop | disable |
   default : 4996)`, turn it off and on in a region. Members, enumerators, the function a call or an operator
   chooses, a function whose address is taken, and a class, typedef, alias or enumeration
-  named in a declaration are covered, class templates, their specializations and alias templates among them.
+  named in a declaration or as a base class are covered, class templates, their specializations and alias templates among them.
 
 One check is an error rather than a warning, as in clang: a list initializer of a number
 (`T x{e}`, `T x = {e}`, an array's elements) that narrows a variable, parameter or member of a
 wider or other type, or a `case` whose value the type of its `switch` cannot hold (`case -1:` of an unsigned one).
-`-Wno-c++11-narrowing` or `-Wno-narrowing` turns it off. Two more errors can be turned off by a flag: a `##` that makes no token
-(`-Wno-invalid-token-paste`), and a specialization of a template marked `[[clang::no_specializations]]` (`-Wno-invalid-specialization`).
+`-Wno-c++11-narrowing` or `-Wno-narrowing` turns it off. Three more errors can be turned off by a flag: a `##` that makes no token
+(`-Wno-invalid-token-paste`), a specialization of a template marked `[[clang::no_specializations]]` (`-Wno-invalid-specialization`), and
+an object of a class with its own copy constructor or destructor given to `...`, as in `printf("%s", s)` (`-Wno-non-pod-varargs`).
 
 ### Mangled names
 

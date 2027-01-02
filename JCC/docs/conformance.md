@@ -182,9 +182,10 @@ change that adds an error adds the valid programs next to it.
 The workflow "Random programs" runs both every night with new seeds, and [the backend's generators](backend-testing.md) too,
 two hours before the day's release. It keeps the programs that failed.
 
-The workflow "Library tests" builds the tests of doctest, fmt and magic_enum every night on Windows, with `jcc.exe` and with clang-cl, runs both
-and compares what they print (`tools/conformance/library_tests.py`). It also runs those of asio, cereal, immer, range-v3, sol2, spdlog
-and Taskflow at `/O2`, split into parts that fit a job (`tools/conformance/library_tests_more.py`).
+The workflow "Library tests" builds the tests of Catch2, doctest, entt, fmt, glm, magic_enum and nlohmann's json every night on Windows, with
+`jcc.exe` and with clang-cl, at `/Od` and at `/O2`, runs both and compares what they print (`tools/conformance/library_tests.py`). It
+also runs those of asio, cereal, immer, range-v3, sol2, spdlog and Taskflow at `/O2`, split into parts that fit a job
+(`tools/conformance/library_tests_more.py`).
 
 `tools/conformance/worklist.py` turns the results of `clang-verify` into a list of the tests left, by folder and nearest to
 passing first, with the messages each one misses.
@@ -201,17 +202,17 @@ For the code on `main` on 2027-01-01 (MSVC STL, `SingleSource` C++ and the rows 
 | llvm-test-suite `SingleSource`, C++ (Windows) | 123 | 102 | 102 | 100% |
 | llvm-test-suite `MultiSource`, C | 154 | 132 | 132 | 100% |
 | llvm-test-suite `MultiSource`, C++ | 25 | 22 | 22 | 100% |
-| MSVC STL `tests/std` (Windows) | 822 | 802 | 797 | 99.4% |
-| clang `-verify`, C and C++ | 4,963 | 3,496 | 1,188 | 34.0% |
+| MSVC STL `tests/std` (Windows) | 822 | 800 | 795 | 99.4% |
+| clang `-verify`, C and C++ | 4,963 | 3,496 | 1,198 | 34.3% |
 | clang, valid code compiled (`clang-accept`) | 4,963 | 565 | 564 | 99.8% |
-| clang, more valid code checked (`clang-valid`) | 8,985 | 2,649 | 2,642 | 99.7% |
+| clang, more valid code checked (`clang-valid`) | 8,985 | 2,649 | 2,643 | 99.8% |
 | lldb, compiler-rt and libc++abi test programs (`programs`) | 3,506 | 2,149 | 2,149 | 100% |
 | libc++ `test/std` and `test/libcxx` (`libcxx`) | 8,139 | 7,754 | 7,754 | 100% |
 | libc++, wrong uses of the library (`libcxx-verify`) | 487 | 472 | 434 | 91.9% |
 | GCC 14 `g++.dg`, programs that run (`gxx-run`) | 1,321 | 602 | 600 | 99.7% |
-| The same on Windows | 1,321 | 852 | 841 | 98.7% |
+| The same on Windows | 1,321 | 852 | 842 | 98.8% |
 | GCC 14 `g++.dg`, valid code compiled (`gxx-accept`) | 11,960 | 7,046 | 7,025 | 99.7% |
-| GCC 14 `g++.dg`, errors (`gxx-errors`) | 11,960 | 2,558 | 1,368 | 53.5% |
+| GCC 14 `g++.dg`, errors (`gxx-errors`) | 11,960 | 2,558 | 1,424 | 55.7% |
 
 A percentage is of the counted tests only. **Tests** is what the suite's folders hold that the runner looks at
 (`libcxx` looks only at `.pass.cpp` files, `libcxx-verify` only at `.verify.cpp`).
@@ -233,7 +234,7 @@ which `conformance.py` prints after a run, with the most common reasons in each:
 | GCC torture (Windows) | 120 | 0 | 68 | 0 | 52 |
 | `SingleSource`, C | 99 | 3 | 90 | 0 | 6 |
 | `SingleSource`, C++ (Windows) | 21 | 0 | 17 | 0 | 4 |
-| MSVC STL (Windows) | 20 | 0 | 5 | 0 | 15 |
+| MSVC STL (Windows) | 22 | 0 | 7 | 0 | 15 |
 | `MultiSource`, C | 22 | 0 | 8 | 0 | 14 |
 | `MultiSource`, C++ | 3 | 0 | 3 | 0 | 0 |
 | clang `-verify` | 1,467 | 493 | 6 | 967 | 1 |
@@ -265,7 +266,7 @@ at random, and the `weak_ptr::expired()` one discards a plain load, which optimi
 death test then exits cleanly, so it fails. A third, P0980R1_constexpr_strings, wants exactly 1 or -1 from
 `basic_string::compare`, which may return any number of the right sign. It fails with clang-cl too.
 
-Of clang's `-verify` tests that fail, 1,559 expect an error we do not give and 707 a
+Of clang's `-verify` tests that fail, 1,543 expect an error we do not give and 711 a
 warning. The frontend's errors are being added most common first (#595; warnings are #167 and
 #174). It now reports parse errors on the line clang does and keeps parsing after one, and sema
 reports an undeclared identifier, an unknown type name, a name a namespace or class does not have,
@@ -278,7 +279,8 @@ that is no constant where one is needed, a coroutine where none may be, a lambda
 a constructor that delegates to itself, an operator found in two bases, a type used as a value, a qualifier that nothing
 declares, a template that is not defined for its arguments, a built-in function given what it cannot take, the marks a merge left,
 a coroutine whose promise or awaiter lacks what it needs, a template parameter of a class that is not structural, a constant that reads past
-the end of an object, a mistake in the body of a generic lambda, and more. Where it cannot be sure the code is wrong it still says
+the end of an object, a mistake in the body of a generic lambda, a private member or type used where it may not be, an object of a class
+with its own copy constructor or destructor given to `...`, an operator that C++26 took away, and more. Where it cannot be sure the code is wrong it still says
 nothing. `jcc-frontend`, which the suites run, gives a warning only if a `-W` flag turns it on (see
 [frontend.md](frontend.md#diagnostics)); the clang-verify harness passes each test's own `-W` flags.
 

@@ -381,6 +381,8 @@ void through_using(Sema* s, u32* decl, u32* inst);
 // function, where the base declares one of that name. True with *decl unchanged if `*decl` is
 // no such using-declaration; false if it is one whose function is not decided here.
 bool using_member_function(Sema* s, u32* decl, u32* inst);
+// Whether the functions that the using-declaration `decl` brings are all non-static and no templates: none has a value of its own, "a.f;".
+bool brought_functions_need_object(Sema* s, u32 decl, u32 inst);
 // The same, whichever of the base's functions of that name it finds first (for the set of them
 // a pointer is chosen from): false if the base declares no function of that name.
 bool using_base_function(Sema* s, u32* decl, u32* inst);
@@ -2279,6 +2281,8 @@ u32 class_number_function(Sema* s, QualType cls, bool explicit_too, u32* inst);
 // `explicit_too`, as direct-initialization takes it) that gives an object of class `to`, with
 // the instance it is in; 0 if there is none.
 u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool explicit_too);
+// Whether a static_cast of a class to a reference to another finds several conversion functions, explicit ones too, none the best.
+bool cast_to_reference_tied(Sema* s, const Expr& value, QualType to);
 // What an object of a class is made for, by class_converter.
 enum class Bound : u8 {
     Value,  // another object

@@ -1,0 +1,34 @@
+// (What a DLL's classes export though nothing here names it: an importer may be the only one to.)
+struct M {
+    M() : v(3) {}
+    int v;
+};
+struct __declspec(dllexport) K {
+    static inline M made;
+};
+template <class T> struct N {};
+template <> struct __declspec(dllexport) N<int> {
+    int inl() { return 1; }
+    static inline int sd = 2;
+    virtual ~N() {}
+};
+template <class T> struct __declspec(dllexport) B {
+    static inline int bi = 4;
+    static const int k = 5;
+    static inline int arr[3] = {1};
+    int get() { return bi; }
+};
+template <class T> struct __declspec(dllexport) W {
+    int a() { return 6; }
+    int b() { return 7; }
+    static int sd;
+    static M sm;
+};
+template <class T> int W<T>::sd = 8;
+template <class T> M W<T>::sm;
+template int W<int>::a();
+
+int run() {
+    B<int> g;
+    return K::made.v + g.get() + B<int>::k;
+}

@@ -1687,7 +1687,7 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::FieldOfFunctionType: return "a data member cannot have the type of a function";
         case DiagCode::UsingNotAType: return "'typename' is written for a member that is no type";
         case DiagCode::UnavailableUse: return "what is marked unavailable is used";
-        case DiagCode::SpecializationNeedsHeader: return "a member of a template's instance is defined without \"template<>\"";
+        case DiagCode::SpecializationNeedsHeader: return "a template's specialization, or a member of one of its instances, is defined without \"template<>\"";
         case DiagCode::MemberOfDeclaredClass: return "a member is reached in a class that is only declared";
         case DiagCode::StaticInAnonymousUnion: return "an anonymous class or union cannot have a static data member";
         case DiagCode::InstantiationUndefined: return "an explicit instantiation of a template that is not defined";
@@ -1734,6 +1734,13 @@ case DiagCode::CastDropsQualifier: return "cast drops a 'const' or 'volatile' qu
         case DiagCode::JumpIntoHandler: return "a jump into a try block or a handler";
         case DiagCode::BoolSigned: return "\"bool\", or a type that is named, cannot be signed or unsigned";
         case DiagCode::LeaveOutsideTry: return "\"__leave\" outside a \"__try\" block";
+        case DiagCode::AllocationInNamespace: return "an allocation function belongs at file scope or in a class, not in a namespace";
+        case DiagCode::AllocationStatic: return "an allocation function at file scope cannot be 'static'";
+        case DiagCode::DesignatorMismatch: return "'.name' initializes a member of a class and '[n]' an element of an array, and this is the other or neither";
+        case DiagCode::MemberExtern: return "a member cannot be declared 'extern'";
+        case DiagCode::TagDefinedInResult: return "a type cannot be defined in the result type of a function";
+        case DiagCode::RegisterInCxx17: return "'register' is no longer part of C++ since C++17";
+        case DiagCode::ExceptionSpecInCxx17: return "a list of types in 'throw(...)' is no longer part of C++ since C++17";
         case DiagCode::TypeDefinedInAlias: return "a class cannot be defined in an alias template";
         case DiagCode::NamespaceAsValue: return "a namespace is named where a value is needed";
         case DiagCode::PartialSpecializationFriend: return "a partial specialization cannot be a friend";
@@ -1963,6 +1970,7 @@ void sema_begin(Sema* s, Parser* p, const SemaOptions& options) {
     s->virtual_asked.init(&s->arena, 16);
     s->looked_into.init(&s->arena, 64);
     s->named_from.init(&s->arena, 64);
+    s->instantiated_whole.init(&s->arena);
     s->never_values.init(&s->arena, 4);
     s->body_insts.init(&s->arena, 64);
     s->generic_calls.init(&s->arena);

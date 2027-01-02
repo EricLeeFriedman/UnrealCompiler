@@ -1007,6 +1007,11 @@ enum class DiagCode : u16 {
     ConversionReturnType,
     BoolSigned,
     LeaveOutsideTry,
+    RegisterInCxx17,
+    AllocationInNamespace,
+    AllocationStatic,
+    TagDefinedInResult, MemberExtern, DesignatorMismatch,
+    ExceptionSpecInCxx17,
     TypeDefinedInAlias,
     NewAutoList,
     AutoNotDeduced,
@@ -1317,6 +1322,7 @@ struct Sema {
     u32 looked_into_last[kLookedInto];  // the instance added last, by its number
     Array<Entity> named_from;           // and those of which a member is named, "typename C<int>::type" (names_member_of): some more than once
     u32 named_from_last[kLookedInto];
+    Array<Entity> instantiated_whole;   // the classes that "template struct X<int>;" makes, each as {definition, instance}
     u32 deducing;                 // not 0 while a function template is weighed for a call: what its declaration names may not be instantiated
                                   //   at all, as substitution stops at the first thing the arguments do not fit
     Array<Entity> body_insts;     // the functions in an instance that a call resolved to and that have a body: the bodies to
@@ -1428,6 +1434,7 @@ struct Sema {
     bool outside_templates_built;
     Array<u32> outside_templates;       // the class templates defined outside the class they are members of, in order
     Array<BlockUsing> operator_usings;  // those using-declarations, once local_operator_usings is known
+    Array<u32> compares_not_run;  // the tokens of comparisons that are never run, of which -Wsign-compare says nothing
     Array<BlockUsing> using_directives; // those using-directives, once local_directives is known
     u32 undeduced_fn;    // function_type_declared's: its result is not deduced from its body
     u32 deducing_fn;                    // the function whose result is being worked out from its body, its

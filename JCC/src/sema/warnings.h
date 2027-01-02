@@ -272,6 +272,8 @@ enum : u64 {
     kThirdClassConversion = u64{1} << 49,        // "operator Base&()" in a class derived from Base: never used
     kThirdDuplicateSpecifier = u64{1} << 59,     // "virtual virtual" (the parser's)
     kThirdMutableReference = u64{1} << 60,        // "mutable int &r;"
+    kThirdOldCxxOff = u64{1} << 63,               // -Wno-register, -Wno-dynamic-exception-spec: what C++17 took away is no error
+    kThirdErrorsOff = kThirdNonPodVarargsOff | kThirdImplicitIntOff | kThirdStaticFloatInitOff | kThirdOldCxxOff,
     kThirdIgnoredQualifiers = u64{1} << 58,     // "const int f();"
     kThirdInvalidToken = u64{1} << 61,           // a quote that its line does not close (the preprocessor's)
     kThirdBackslashSpace = u64{1} << 62,         // white space between a splice's backslash and the line's end
@@ -300,6 +302,8 @@ inline u64 sema_apply_third_warning_flag(u64 third, Str flag) {
     if (str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-non-pod-varargs")) || str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-error=non-pod-varargs"))) return third | kThirdNonPodVarargsOff;
     if (str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-static-float-init")) || str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-error=static-float-init"))) return third | kThirdStaticFloatInitOff;
     if (str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-implicit-int")) || str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-error=implicit-int"))) return third | kThirdImplicitIntOff;
+    if (str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-register")) || str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-error=register")) ||
+        str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-dynamic-exception-spec")) || str_eq(Str{flag.data + 2, flag.len - 2}, str_lit("no-error=dynamic-exception-spec"))) return third | kThirdOldCxxOff;
     Str name = {flag.data + 2, flag.len - 2};
     const bool off = name.len > 3 && name.data[0] == 'n' && name.data[1] == 'o' && name.data[2] == '-';
     if (off) name = Str{name.data + 3, name.len - 3};

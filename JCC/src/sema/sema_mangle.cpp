@@ -2987,8 +2987,10 @@ bool mangle_function(Mangler* m, u32 fn) {
     if (d.name == kNameConversion) {
         // What it returns is what it converts to.
         QualType target = conversion_target(s, fn, m->inst);
-        if (target == 0 || is_unresolved(s, target)) return false;
-        ft.a = target;
+        // (One whose result is deduced, "operator auto()", and is no template's is named without it.)
+        const bool deduced = d.parent == 0 || p->decls.data[d.parent].kind != DeclKind::FunctionTemplate ? written_result(s, fn).placeholder != 0 : false;
+        if (!deduced && (target == 0 || is_unresolved(s, target))) return false;
+        if (target != 0 && !is_unresolved(s, target)) ft.a = target;
     }
     // A function template's specialization: `fn` is the template's function, read in the
     // instance that holds its arguments. What it is inside is what the template is inside,

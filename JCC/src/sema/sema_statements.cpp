@@ -2547,6 +2547,11 @@ void check_operators(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const Tok op = static_cast<Tok>(n.op);
+    // (clang compares the signs only of what may run: the typer, which knows nothing of that, is answered at the end.)
+    if (w->unreached && (s->options.warnings.words[0] & kWarnSignCompare)) {
+        if (s->compares_not_run.arena == nullptr) s->compares_not_run.init(&s->arena);
+        s->compares_not_run.push(n.tok);
+    }
     if (!written_here(p, n.tok) || n.first == 0 || n.last == 0) return;
     const bool equality = op == Tok::EqualEqual || op == Tok::ExclaimEqual;
     // (C++ compares the addresses of two arrays, whatever names them, and C++20 deprecates it.)
@@ -2569,7 +2574,7 @@ void check_operators(BugWalk* w, const Node& n) {
                 sema_report(s, left.tok, DiagSeverity::Warning, DiagCode::LogicalNotParentheses);
             }
         }
-        if (is_relational(op) && is_relational(bare_operator(w, n.first)) && (s->options.warnings.words[0] & kWarnParentheses) && is_integer(value_type(w, p->nodes.data[n.first].first))) {
+        if (is_relational(op) && is_relational(bare_operator(w, n.first)) && (s->options.warnings.words[0] & kWarnParentheses) && is_integer(value_type(w, p->nodes.data[n.first].first)) && built_in_operator(w, n.first)) {
             sema_report(s, n.tok, DiagSeverity::Warning, DiagCode::ComparisonChain);
         }
         if (s->options.warnings.words[0] & kWarnStringCompare) {
@@ -3586,7 +3591,7 @@ bool is_bool(Sema* s, QualType type) {
 }
 
 // Whether "unreached" is worth working out: something says nothing of what is not reached.
-bool minds_reach(const Sema* s) { return (s->options.warnings.words[0] & (kWarnArrayBounds | kWarnDivisionByZero | kWarnShiftCountOverflow)) || (s->options.warnings.words[1] & (kMoreConstantConversion | kMoreExceptions | kMoreNullDereference | kMoreUnsequenced | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreFortifySource | kMoreIntegerOverflow | kMoreNonnull | kMoreOutOfRangeCompare)); }
+bool minds_reach(const Sema* s) { return (s->options.warnings.words[0] & (kWarnSignCompare | kWarnArrayBounds | kWarnDivisionByZero | kWarnShiftCountOverflow)) || (s->options.warnings.words[1] & (kMoreConstantConversion | kMoreExceptions | kMoreNullDereference | kMoreUnsequenced | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreFortifySource | kMoreIntegerOverflow | kMoreNonnull | kMoreOutOfRangeCompare)); }
 
 // The bytes of a number of type `type`, with whether it is signed; 0 of what is not one, or is a truth value.
 u32 number_size(Sema* s, QualType type, bool* is_signed) {
@@ -5614,7 +5619,10 @@ void check_library_call(BugWalk* w, u32 node) {
         if (p->nodes.data[second].kind == NodeKind::Bool || !eval_node(s, second, w->t->env, &fill, &why) || fill.bits != 0) sema_report(s, p->nodes.data[third].tok, DiagSeverity::Warning, DiagCode::TransposedMemset);
         return;
     }
-    if (!(s->options.warnings.words[1] & kMoreAbsoluteValue) || p->nodes.data[first].next != 0 || tok_is(s, callee.tok - 1, Tok::ColonColon)) return;
+    if (!(s->options.warnings.words[1] & kMoreAbsoluteValue) || p->nodes.data[first].next != 0) return;
+    // ("std::abs(u)" of an unsigned has no effect either; its overloads take the other types as they are.)
+    const bool of_std = tok_is(s, callee.tok - 1, Tok::ColonColon);
+    if (of_std && (callee.tok < 2 || !str_eq(ident_text(s, tok_at(s, callee.tok - 2).ident), str_lit("std")))) return;
     const bool integer = str_eq(name, str_lit("abs")) || str_eq(name, str_lit("labs")) || str_eq(name, str_lit("llabs"));
     const bool floating = str_eq(name, str_lit("fabs")) || str_eq(name, str_lit("fabsf")) || str_eq(name, str_lit("fabsl"));
     if (!integer && !floating) return;
@@ -5632,6 +5640,7 @@ void check_library_call(BugWalk* w, u32 node) {
     const bool from_floating = from.builtin == Builtin::Float || from.builtin == Builtin::Double || from.builtin == Builtin::LongDouble;
     bool wrong = false;
     if (from_integer && !builtin_is_signed(from.builtin)) wrong = true;
+    else if (of_std) wrong = false;
     else if (integer) wrong = from_floating || (from_integer && builtin_is_integer(param.builtin) && bytes_of(s, given.type) > builtin_size(param.builtin));
     else wrong = from_integer || (from_floating && builtin_size(from.builtin) > builtin_size(param.builtin));
     if (wrong) sema_report(s, callee.tok, DiagSeverity::Warning, DiagCode::AbsoluteValueWrong);

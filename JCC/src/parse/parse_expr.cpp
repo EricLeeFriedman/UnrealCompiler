@@ -614,6 +614,11 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                 }
                 if (general != 0 && (p->decls.data[general].kind == DeclKind::Function || p->decls.data[general].kind == DeclKind::FunctionTemplate)) decl = general;
             }
+            // ("foo::string s;" before any "namespace foo": semantic analysis asks again whether it was declared only further on.)
+            if (decl == 0 && !qualified && p->tentative == 0 && !p->lang_c && !p->lookup_dependent && at(p, Tok::ColonColon)) p->unfound_names.push(UnfoundName{out->name_tok, p->scope});
+            // ("::foo" where only "N::foo" is: nothing at file scope, however the name is declared elsewhere.)
+            if (decl == 0 && qualified && ctx == 1 && previous_name == 0 && p->tentative == 0 && !p->lang_c && !p->lookup_dependent && !(mode & (kNameDeclarator | kNameTag | kNameMember)) && !at(p, Tok::ColonColon))
+                p->unfound_names.push(UnfoundName{out->name_tok, 1});
             // Also while looking ahead: a reading that is kept with look_keep is not parsed again.
             p->tok_ref.data[out->name_tok] = decl;
             if (decl != 0 && !qualified && p->lookup_unseen != 0 && !(mode & (kNameDeclarator | kNameTag))) note_outside_name(p, name, out->name_tok, p->lookup_unseen);
@@ -680,6 +685,10 @@ bool parse_name(Parser* p, NameInfo* out, u32 mode) {
                         // "allocator_traits<allocator<int>>::rebind_alloc<double>::value_type v;"
                         // as a statement. (The statement's other reading, "a < b > ::c", is no
                         // reading of a name that is declared as a template.)
+                        take = true;
+                    } else if ((mode & kNameAfterDecltype) && p->template_names.contains(name) && (template_args_then_scope(p) || guess_template_args(p) || guess_member_variable_template_args(p))) {
+                        // "f<decltype(Partial())::Element<0>>()", of a class that is no dependent
+                        // one, with "template" left out as it may be: the same reading of a template's name.
                         take = true;
                     } else if (kind == NameKind::Dependent && qualified && ends_in_expansion(p)) {
                         // "decltype(&C::Requires<Ts...>)" with "template" left out, which MSVC and clang-cl take: no
@@ -1298,7 +1307,7 @@ static const char* wrong_number(Str text) {
     for (u64 k = 0; k < length; ++k) low[k] = static_cast<char>(text.data[i + k] | 0x20);
     static const char* const kSuffixes[] = {"",   "u",    "l",    "ll",  "ul",  "lu",  "ull", "llu", "z",  "uz",  "zu", "i8", "i16",  "i32",  "i64", "ui8", "ui16", "ui32",
                                             "ui64", "f",  "f16",  "f32",  "f64", "f128", "bf16", "h",  "min", "s",  "ms", "us",  "ns",   "y",    "d",   "wb",  "uwb",  "wbu",
-                                            "q",    "w",  "k",    "r",    "hk",  "lk",   "uk",   "uhk", "ulk", "hr", "lr", "ur",  "uhr",  "ulr"};
+                                            "q",    "w"};
     const auto known = [&](Str one) {
         for (const char* suffix : kSuffixes)
             if (str_eq(one, {suffix, __builtin_strlen(suffix)})) return true;
@@ -1725,7 +1734,7 @@ bool parse_primary(Parser* p) {
             if (at(p, Tok::ColonColon)) {
                 bump(p);
                 NameInfo n = {};
-                if (!parse_name(p, &n, kNameAfterDependent)) return false;
+                if (!parse_name(p, &n, kNameAfterDependent | kNameAfterDecltype)) return false;
                 // "decltype(x)::B{42}": a value made of the class the name names.
                 // ("decltype(x)::value_type(3, 4)", of a name that only types have among the members seen.)
                 if (at(p, Tok::LBrace) ||
@@ -2199,6 +2208,10 @@ static bool parse_postfix_after(Parser* p, u32 left) {
                 if (from_namespace && n.decl != 0 && p->scopes.data[p->decls.data[n.decl].scope].kind == ScopeKind::Namespace) return fail(p, "not a class member");
                 if (from_namespace) n.decl = 0;
                 if (!named) return false;
+                // ("p->~Q;": a destructor is named only to be called, [class.dtor].)
+                u32 after = p->pos;  // ("(p->~Q)();" too)
+                while ((n.flags & kNameIsDestructor) && p->toks.data[after].kind == Tok::RParen) ++after;
+                if ((n.flags & kNameIsDestructor) && p->toks.data[after].kind != Tok::LParen && !p->lang_c && p->tentative == 0) fail(p, "a destructor is named only to be called");  // (and read on)
                 if (made != 0) {
                     p->nodes.data[made].extra = p->nodes.data[made].tok;
                     p->nodes.data[made].tok = n.name_tok;
@@ -2408,7 +2421,7 @@ bool parse_binary(Parser* p, int min_precedence) {
     for (;;) {
         Tok op = tk(p);
         int precedence = binary_precedence(op);
-        if (precedence == 0 || precedence < min_precedence || (p->no_greater != 0 && (op == Tok::Greater || op == Tok::GreaterGreater)) ||
+        if (precedence == 0 || precedence < min_precedence || (p->no_greater != 0 && (op == Tok::Greater || (op == Tok::GreaterGreater && !p->before_cxx11))) ||
             peek(p).kind == Tok::Ellipsis) {  // the last: a fold expression's operator
             p->node = left;
             return true;

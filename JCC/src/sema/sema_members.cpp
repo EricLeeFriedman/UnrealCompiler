@@ -785,7 +785,7 @@ void check_static_member_value(Sema* s, u32 decl, const Specifiers& spec) {
     if (!number || !(qt_quals(canonical(s, type)) & kQualConst)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
     // (A floating-point one is an error too, unless turned off: C++11 wants "constexpr". Not in a system header, as clang has it.)
     if (c.kind == TypeKind::Builtin && (c.builtin == Builtin::Float || c.builtin == Builtin::Double || c.builtin == Builtin::LongDouble) && !s->p->before_cxx20 && !(s->options.warnings.words[2] & kThirdStaticFloatInitOff) &&
-        !pp_in_system_header(s->p->pp, s->p->toks.data[d.tok].loc))
+        !pp_in_system_header(s->p->pp, s->p->toks.data[d.tok].loc) && !(parse_warnings_off_at(s->p, d.tok).words[2] & kThirdStaticFloatInitOff))
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::StaticMemberValue);
 }
 
@@ -1701,6 +1701,12 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UnqualifiedUsing);
     }
     if (d.kind == DeclKind::FunctionTemplate && !p->lang_c) return check_member_template_again(s, decl);
+    // ("template <int int>": a parameter's type is written as any is.)
+    if (d.kind == DeclKind::TemplateValueParam && !p->lang_c) {
+        const DeclSyntax* x = syntax_or_null(s, decl);
+        if (x != nullptr && !specifiers_fit(s, decl, specifiers_of(s, *x))) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecifiersDoNotFit);
+        return;
+    }
     if (d.kind != DeclKind::Var && d.kind != DeclKind::Field && d.kind != DeclKind::Param && d.kind != DeclKind::Function && d.kind != DeclKind::Typedef) return;
     const DeclSyntax* found = syntax_or_null(s, decl);
     if (found == nullptr) return;

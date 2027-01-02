@@ -330,6 +330,11 @@ void pragma_diagnostic(Parser* p, const PpToken* t, u32 count) {
                 const u64 errors_off = sema_apply_more_warning_flag(0, Str{off, text.len + 1}) & kMoreErrorsOff;
                 named.words[1] |= errors_off;
                 if (spelled_as(p, t[2], "warning")) p->diag_off.words[1] |= errors_off, named.words[1] &= ~errors_off;
+                // (And C++'s: "register" from C++17 on.)
+                const u64 third_off = sema_apply_third_warning_flag(0, Str{off, text.len + 1}) & kThirdErrorsOff;
+                named.words[2] |= third_off;
+                if (spelled_as(p, t[2], "warning")) p->diag_off.words[2] |= third_off, named.words[2] &= ~third_off;
+                if (spelled_as(p, t[2], "error") || spelled_as(p, t[2], "fatal")) p->diag_off.words[2] &= ~third_off;
                 if (spelled_as(p, t[2], "error") || spelled_as(p, t[2], "fatal")) p->diag_off.words[1] &= ~errors_off;
             }
             p->arena.pos = mark;
@@ -581,6 +586,7 @@ void parser_begin(Parser* p, Pp* pp) {
     p->lang_c = pp->options.lang_c;
     p->c23 = pp_is_c23(pp->options);
     p->before_cxx20 = pp_before_cxx20(pp->options);
+    p->before_cxx11 = pp_before_cxx11(pp->options);
     p->templates_at_end =
         !p->lang_c && (pp->options.templates == kTemplatesAtEnd || (pp->options.templates == kTemplatesAsOfLanguage && p->before_cxx20));
     p->cxx23 = pp_is_cxx23(pp->options);
@@ -737,6 +743,13 @@ bool parse_name_still_unfound(Parser* p, const UnfoundName& at) {
     const u32 found = lookup_unqualified(p, p->toks.data[at.tok].ident);
     p->scope = scope;
     if (p->lookup_dependent || p->lookup_unseen != 0) return false;
+    // (Before "::" a namespace or a class that is declared after it is used. What is not found at all is judged by its name alone.)
+    if (p->toks.data[at.tok + 1].kind == Tok::ColonColon) {
+        if (found == 0) return false;
+        const Decl& q = p->decls.data[found];
+        return (q.kind == DeclKind::Namespace || q.kind == DeclKind::Class || q.kind == DeclKind::ClassTemplate) && p->scopes.data[q.scope].kind == ScopeKind::Namespace &&
+               q.tok > parse_names_until(p, at.tok) && !(q.flags & (kDeclHidden | kDeclFriend));
+    }
     if (at.type != 0) {
         // ("B b; struct B {};": a type of a namespace, declared only further on, or only where it is not looked for, "template <class T> struct S {}; T v;".)
         if (found == 0) return true;

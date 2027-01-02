@@ -872,6 +872,8 @@ void emit_clear(Emit* e) { std::memset(static_cast<void*>(e), 0, offsetof(Emit, 
 
 }  // namespace
 
+static bool exported_instance(Sema* s, u32 decl, u32 inst);
+
 static bool eh_throw_info(Emit* e, QualType thrown, QualType* made_out, u64* size_out, u32* align_out, Str* ti_out);  // (below, with throw)
 static Str eh_special(Emit* e, QualType type, u32 kind, Str complete = Str{}, bool even_trivial = false);
 
@@ -4386,7 +4388,7 @@ void store_vbptrs(Emit* e, Str to, const RecordLayout* layout) {
         return;
     }
     QualType type = layout_type(s, layout);
-    bool exported = layout->inst == 0 ? sema_declspec(s, layout->decl, str_lit("dllexport")) : sema_exported_base(s, layout->inst);
+    bool exported = layout->inst == 0 ? sema_declspec(s, layout->decl, str_lit("dllexport")) : sema_exported_base(s, layout->inst) || exported_instance(s, layout->decl, layout->inst);
     Array<VTableAt> names = {};
     names.init(m->scratch);
     if (!sema_vbtables(s, layout->decl, layout->inst, &names)) {
@@ -43915,7 +43917,7 @@ static void emit_table(Module* m, QualType type) {
         }
         // (An exported class's tables are exported with it, and those of an instance it derives
         // from, as its members are.)
-        bool exported = layout.inst == 0 ? sema_declspec(s, layout.decl, str_lit("dllexport")) : sema_exported_base(s, layout.inst);
+        bool exported = layout.inst == 0 ? sema_declspec(s, layout.decl, str_lit("dllexport")) : sema_exported_base(s, layout.inst) || exported_instance(s, layout.decl, layout.inst);
         bool own = !exported && object_file_class(s, layout.decl, layout.inst);
         if (m->rtti) {
             // With RTTI: the table's locator before its functions, the table's name an alias of
@@ -46748,6 +46750,15 @@ static void emit_explicit_instantiations(Module* m, IrStats* stats) {
         m->instantiating = x;
         if (member == 0) instantiate_static(m, x);
         m->instantiating = 0;
+        // (Naming one member completes the class, and an exported template's instance then exports all it has: export_instance_specials
+        // takes it from its layout.)
+        if (inst != 0 && s->insts.data[inst].tmpl != 0 && p->decls.data[s->insts.data[inst].tmpl].kind == DeclKind::ClassTemplate) {
+            const u32 target = p->decls.data[s->insts.data[inst].tmpl].target;
+            if (target != 0 && class_is_exported(s, target)) {
+                Why layout_why = Why::None;
+                layout_of(s, tag_key(s, target), inst, &layout_why);
+            }
+        }
         u32 definition = member != 0 ? definition_of(s, member, inst) : 0;
         if (definition == 0 || !has_body(s, definition)) continue;
         u64 name_at = arena_pos(m->scratch);
@@ -46878,7 +46889,9 @@ static void emit_exported_specials(Module* m, IrStats* stats) {
         u32 decl = walk_decl(walk, i);
         const Decl& d = p->decls.data[decl];
         if (d.kind != DeclKind::Class || !(d.flags & kDeclDefinition) || d.name == 0) continue;
-        if (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) continue;
+        if (d.flags & (kDeclTemplated | kDeclLocal)) continue;
+        // (An explicit specialization, "template <> struct __declspec(dllexport) X<int> {...};", is a class like another.)
+        if ((d.flags & kDeclSpecialization) && !(class_is_exported(s, decl) && is_explicit_specialization(s, decl))) continue;
         ScopeKind where = p->scopes.data[d.scope].kind;
         if (where != ScopeKind::Namespace && where != ScopeKind::Class) continue;
         if (decl_is_dependent(s, decl)) continue;
@@ -46886,7 +46899,11 @@ static void emit_exported_specials(Module* m, IrStats* stats) {
         emit_constructor_closure(m, decl, stats);
         if (!class_is_exported(s, decl)) continue;
         if (!m->pch_object && decl < m->prefix_decls) continue;  // (the precompiled prefix's object's)
-        export_class_specials(m, type_record(s, tag_key(s, decl), 0), stats, 0);
+        // (A specialization is named by the template's first class and the instance.)
+        const u32 special = (d.flags & kDeclSpecialization) ? specialization_inst(s, decl) : 0;
+        const u32 special_of = special != 0 ? p->decls.data[s->insts.data[special].tmpl].target : 0;
+        if ((d.flags & kDeclSpecialization) && special == 0) continue;
+        export_class_specials(m, special != 0 ? type_record(s, special_of, special) : type_record(s, tag_key(s, decl), 0), stats, 0);
     }
     if (m->look_over != nullptr && walk.count != 0) look_note(m, stats, walk_decl(walk, walk.count - 1), &mark, &m->look_over->look_classes);
 }
@@ -46899,6 +46916,12 @@ static bool instance_is_exported(Sema* s, u32 decl, u32 target) {
     const bool explicit_specialization = (ld.flags & kDeclSpecialization) && !(ld.flags & kDeclTemplated) && is_explicit_specialization(s, decl);
     if (!class_is_exported(s, decl) && (explicit_specialization || !class_is_exported(s, target))) return false;
     return !class_has_declspec(s, decl, str_lit("dllimport"));
+}
+
+// The same for an instance by its number.
+static bool exported_instance(Sema* s, u32 decl, u32 inst) {
+    const u32 tmpl = s->insts.data[inst].tmpl;
+    return tmpl != 0 && s->p->decls.data[tmpl].kind == DeclKind::ClassTemplate && instance_is_exported(s, decl, s->p->decls.data[tmpl].target);
 }
 
 // Defines a special member that something calls by name (Module::specials).
@@ -46938,6 +46961,29 @@ static bool export_instance_specials(Module* m, IrStats* stats, u32* scanned) {
         if (layout == nullptr || layout->inst != i) continue;
         if (!instance_is_exported(s, layout->decl, td.target)) continue;
         export_class_specials(m, layout_type(s, layout), stats, 0);
+        // And its static members given their values in the class, named here or not: an importer may be the only one to name them.
+        const u32 pattern = layout->decl;
+        for (u32 child = p->decls.data[pattern].first_child; child != 0; child = p->decls.data[child].next) {
+            const Decl& cd = p->decls.data[child];
+            if (cd.kind != DeclKind::Var || (cd.flags & kDeclTemplated)) continue;
+            const bool given = cd.init != 0 || has_specifier(s, child, Kw::inline_) || has_specifier(s, child, Kw::constexpr_);
+            // (One defined outside the template too, "template <class T> M S<T>::sm;", unless an "extern template" leaves it to another file.)
+            if (!given && (!has_specifier(s, child, Kw::static_) || sema_instantiated_extern(s, i) != 0 || sema_template_member_definition(s, child) == 0)) continue;
+            const QualType type = decl_type(s, child, i);
+            if (type == 0 || is_unresolved(s, type)) continue;
+            if (!given) {
+                const u32 outside = sema_template_member_definition(s, child);
+                define_instantiated(m, child, p->decls.data[outside].init != 0 ? outside : child, i, decl_type(s, p->decls.data[outside].init != 0 ? outside : child, i));
+                continue;
+            }
+            if (const TypeKind kind = canonical_type(s, type).kind; kind == TypeKind::Record || kind == TypeKind::Array) {
+                made_at_start(m, child, i, type);
+                continue;
+            }
+            const u64 at = arena_pos(m->scratch);
+            if (!sema_mangle(s, child, i, m->scratch)) continue;
+            note_used(m, Str{reinterpret_cast<const char*>(m->scratch->base) + at, arena_pos(m->scratch) - at}, child, i, false);
+        }
         any = true;
     }
     return any;
@@ -47385,11 +47431,17 @@ static void emit_static_member(Module* m, u32 decl) {
     // (Or one that says it is exported itself, "static ENGINE_API inline FOnDraw OnDraw;" in a class that is
     // not, which may have no value written.)
     const bool given = d.init != 0 || has_specifier(s, decl, Kw::inline_);
-    if (given && owner != 0 && !(p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) && !(d.flags & kDeclTemplated) &&
+    // (An explicit specialization's is as another class's.)
+    const bool specialization = owner != 0 && (p->decls.data[owner].flags & kDeclSpecialization) && !(p->decls.data[owner].flags & kDeclTemplated) &&
+                                class_is_exported(s, owner) && is_explicit_specialization(s, owner);
+    if (given && owner != 0 && (specialization || !(p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal))) && !(d.flags & kDeclTemplated) &&
         !decl_is_dependent(s, owner) &&
         (written_used_or_retained(s, decl) || ((class_is_exported(s, owner) || sema_declspec_own(s, decl, str_lit("dllexport"))) &&
                                                !class_has_declspec(s, owner, str_lit("dllimport")) && !in_unnamed_namespace(s, decl)))) {
         emit_variable(m, decl);
+        // (An object declared "inline" in its class is otherwise made where it is used: an importer may be the only one to.)
+        const QualType type = decl_type(s, decl, 0);
+        if (has_specifier(s, decl, Kw::inline_) && type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Record) made_at_start(m, decl, 0, type);
         return;
     }
     u32 inst = 0;
@@ -47699,6 +47751,18 @@ Str ir_emit_module(Sema* s, Arena* out, Arena* scratch, IrStats* stats, IrOption
             u32 owner = p->scopes.data[d.scope].owner;
             if (owner == 0 || (d.flags & kDeclFriend)) continue;
             if ((p->decls.data[owner].flags & (kDeclTemplated | kDeclSpecialization | kDeclLocal)) || decl_is_dependent(s, owner) || member_of_explicit_specialization(s, decl)) {
+                // (An exported one's members are each made, called or not: an importer asks the DLL for them.)
+                if (d.kind == DeclKind::Function && d.parent == owner && !(d.flags & kDeclTemplated) && has_body(s, decl) && member_of_explicit_specialization(s, decl) &&
+                    member_declared_exported(s, decl, 0)) {
+                    // (With the instance the specialization is, which its layout is found by, laid out before the body asks.)
+                    const u32 special = specialization_inst(s, owner);
+                    if (special != 0) {
+                        Why why = Why::None;
+                        layout_of(s, tag_key(s, p->decls.data[s->insts.data[special].tmpl].target), special, &why);
+                    }
+                    if (!m->pch_object) emit_one(m, decl, special, stats);
+                    continue;
+                }
                 // (A member an explicit specialization defines in its class is made where it is called, and is a root where not.)
                 if (d.kind == DeclKind::Function && d.parent == owner && !(d.flags & kDeclTemplated) && m->reaching_names.count != 0 &&
                     member_of_explicit_specialization(s, decl) && body_writes_one(m, quick, decl)) {

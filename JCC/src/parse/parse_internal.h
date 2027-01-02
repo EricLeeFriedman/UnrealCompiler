@@ -56,6 +56,7 @@ struct Mark {
     u32 no_greater;
     u32 head_first;
     u32 head_count;
+    u32 expansion_count;
 };
 UC_ASSERT_PLAIN_DATA(Mark);
 Mark look_begin(Parser* p);
@@ -343,7 +344,7 @@ u32 node_wrap(Parser* p, NodeKind kind, u32 tok, u32 child);
 
 // The "..." at `at` expands what is written from `first` to `end` (Parser::expansions).
 inline void note_expansion(Parser* p, u32 first, u32 end, u32 at, bool fold) {
-    if (p->tentative == 0 && !p->lang_c) p->expansions.push(PackNote{first, end, at, fold});
+    if (!p->lang_c) p->expansions.push(PackNote{first, end, at, fold});
 }
 // See Parser::conditions.
 inline void note_condition(Parser* p, u32 tok, u32 node) {

@@ -816,7 +816,8 @@ bool expect(Parser* p, Tok kind, const char* message) {
 Mark look_begin(Parser* p) {
     ++p->tentative;
     ++p->stats.tentative_parses;
-    return Mark{p->pos, p->split_log.count, p->closer_log.count, p->scope, p->scopes.count, p->links.count, p->no_greater, p->head_first, p->head_count};
+    return Mark{p->pos,         p->split_log.count, p->closer_log.count, p->scope,      p->scopes.count,
+                p->links.count, p->no_greater,      p->head_first,       p->head_count, p->expansions.count};
 }
 
 static void restore_state(Parser* p, const Mark& mark) {
@@ -842,6 +843,7 @@ void look_end(Parser* p, const Mark& mark) {
     // (A template argument list that was read only while looking, "a.Max < b || c > d" tried as
     // "Max<b || c>": semantic analysis is not to find it.)
     while (p->closer_log.count > mark.closers) p->closers.remove(p->closer_log.pop());
+    p->expansions.truncate(mark.expansion_count);
     p->pos = mark.pos;
     restore_state(p, mark);
 }

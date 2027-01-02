@@ -14,6 +14,11 @@ template <class T> struct F10 : Base { F10() : Base()... {} }; // error
 template <class T> void f11(T x) { [x...] {}; } // error
 template <class T> void f12(T... t); // error
 template <class... T> void f13(T... t) { [&](auto... u) { (t + ...); (3 * ...); }; } // error
+template <class... T> struct List {};
+template <class T> List<T...> f14(); // error
+template <class T> using F15 = List<T...>; // error
+template <class T> void f16(T t) { [...x = t] {}; } // error
+template <class T> struct F17 : T { using T::f...; }; // error
 template <class T, class U> struct Two {};
 
 // Right.
@@ -32,3 +37,12 @@ template <class... T> struct Outer { template <class... U> struct Inner { void f
 template <class... T> void g11(T... t) { (((t + ... + 0)) + ... + t); }
 void variadic(const char*, ...);
 template <class... T> void g12(T... t) { variadic("", t...); auto p = &variadic; p("", 1); }
+template <class... T> void g13(T... t) { [...x = t] { return (x + ...); }; }
+template <class T, int... N> void g14(T (&...a)[N]) { ((void)a[0], ...); }
+template <class... T> void g15(T T::*... m);
+template <class... T> struct G16 { struct Inner { int p; }; };
+template <class... T> void g17(typename G16<T>::Inner... x);
+template <class... T> struct G18 { template <T... V> struct N {}; template <T... V> void f(N<V...>); };
+template <class... T> List<T*...> g19(List<List<T>...>);
+template <class... T> struct G20 : T... { using T::f...; G20(const T&... t) : T(t)... {} G20(int) : T()... {} };
+template <class... A, class... B> void g21(void (*)(A..., B...));

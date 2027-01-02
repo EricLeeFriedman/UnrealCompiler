@@ -78,3 +78,5 @@ template <class T> constexpr bool good = sizeof(T) > 1;
 template <class T> concept D5 = good<T>;
 template <class T> constexpr bool asks() { return true; }
 template <class T> concept D6 = asks<T>();
+template <class T> concept D7 = []{ return true; }();
+template <class T, class... U> concept D8 = (D2<U> && ...) && ((sizeof(U) == 1) || ...);

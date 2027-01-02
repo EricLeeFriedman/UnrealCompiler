@@ -23655,6 +23655,8 @@ static u32 constraint_not_bool(Typer* t, u32 node, u32 depth) {
         return left != 0 ? left : constraint_not_bool(t, s->p->nodes.data[n.first].next, depth + 1);
     }
     if (n.kind == NodeKind::Bool || n.kind == NodeKind::Requires || n.kind == NodeKind::Noexcept) return 0;
+    // (A lambda in a template is of a type that depends on it.)
+    if (n.kind == NodeKind::Call && n.first != 0 && s->p->nodes.data[n.first].kind == NodeKind::Lambda) return 0;
     const Expr value = type_expr(t, node, 0);
     if (value.type == 0 || is_unresolved(s, value.type)) return 0;
     const Type c = canonical_type(s, value.type);
@@ -53878,7 +53880,7 @@ static void check_auto_declarators(Sema* s, u32 decl, u32* before) {
     Typer t = {};
     typer_begin(s, &t, decl);
     if (t.in_template) return;
-    if (op != other_op) {
+    if (op != other_op || op == Tok::Amp) {
         if (auto_differs(&t, other, decl)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AutoDeducedDiffers);
         return;
     }

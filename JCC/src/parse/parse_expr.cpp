@@ -334,7 +334,9 @@ bool parse_template_args(Parser* p) {
                 u32* slot = p->targ_nodes.find_or_add(arg_first, 0);
                 if (p->node != 0) *slot = p->node;
             }
-            if (eat(p, Tok::Ellipsis)) note_expansion(p, arg_first, p->pos - 1, p->pos - 1, false);
+            eat(p, Tok::Ellipsis);
+            // (Read with a type it may already be.)
+            if (p->toks.data[p->pos - 1].kind == Tok::Ellipsis) note_expansion(p, arg_first, p->pos - 1, p->pos - 1, false);
             if (!eat(p, Tok::Comma)) break;
         }
     }
@@ -2484,6 +2486,7 @@ bool parse_lambda(Parser* p) {
                     p->node = init;
                 }
                 if (ok && var != 0) p->decls.data[var].init = p->node;
+                if (ok && pack) note_expansion(p, name_tok + 1, p->pos, name_tok + 1, false);
                 // ("[x(1, 2)]": the capture's type is told by one value.)
                 if (ok && p->tentative == 0 && p->node != 0 && (p->nodes.data[p->node].kind == NodeKind::ParenInit || p->nodes.data[p->node].kind == NodeKind::InitList)) {
                     const u32 value = p->nodes.data[p->node].first;

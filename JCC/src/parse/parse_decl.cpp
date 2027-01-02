@@ -3061,6 +3061,7 @@ bool parse_using(Parser* p) {
     }
     for (;;) {
         bool is_typename = eat_kw(p, Kw::typename_);
+        const u32 first_tok = p->pos;
         NameInfo n = {};
         // What the name's template arguments declare (a function type's parameters) comes
         // after the using-declaration in clang's list.
@@ -3076,7 +3077,7 @@ bool parse_using(Parser* p) {
         if (n.name_tok + 1 < p->pos && p->toks.data[n.name_tok].reserved == 0 && p->toks.data[n.name_tok].kind == Tok::Identifier && p->toks.data[n.name_tok + 1].kind == Tok::Less && p->tentative == 0) {
             fail(p, "a using-declaration cannot name a specialization");
         }
-        eat(p, Tok::Ellipsis);
+        if (eat(p, Tok::Ellipsis)) note_expansion(p, first_tok, p->pos - 1, p->pos - 1, false);
         // "using Base::Base;" inherits constructors: it names nothing lookup should find.
         bool constructors = (n.flags & kNameIsConstructor) != 0;
         if (n.name_tok >= 2 && p->toks.data[n.name_tok - 1].kind == Tok::ColonColon) {

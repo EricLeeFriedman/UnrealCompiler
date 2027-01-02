@@ -22,6 +22,7 @@ template <class T> int f28() { constexpr R r{{1, sizeof(T)}, {3, 4, 5}, 2.5, "ab
 int c_28() { return f28<int>() + f28<char>(); }
 template <class T> int f29(T t) { constexpr T a[2] = {T(1), T(2)}; return size([](auto k) { return a[0] + k; }) + size([=](T k) { return a[1] + t; }); }
 int c_29() { return f29(1) + f29('a'); }
+int c_30() { constexpr int c = 3; int o = 1; return size([=, &o](auto k) { return [=] { return c; }() + (c == 3) + o; }); }
 int run() {
     unsigned h = 0;
     h = h * 31 + static_cast<unsigned>(c_0());
@@ -39,5 +40,6 @@ int run() {
     h = h * 31 + static_cast<unsigned>(c_24());
     h = h * 31 + static_cast<unsigned>(c_28());
     h = h * 31 + static_cast<unsigned>(c_29());
+    h = h * 31 + static_cast<unsigned>(c_30());
     return static_cast<int>(h & 0x7fffffff);
 }

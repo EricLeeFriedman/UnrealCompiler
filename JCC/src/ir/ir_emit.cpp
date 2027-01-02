@@ -34557,7 +34557,10 @@ static bool tokens_depend(const Sema* s, u32 from, u32 tok, u32 end, u32 depth) 
         if (kind == Tok::LParen || kind == Tok::LBrace || kind == Tok::LSquare) {
             // (A lambda's class is a dependent one there.)
             const Tok before = tok_at(s, tok - 1).kind;
-            if (kind == Tok::LSquare && before != Tok::Identifier && before != Tok::RSquare && before != Tok::RParen && before != Tok::LSquare && !tok_is(s, tok + 1, Tok::LSquare)) return true;
+            const bool named = before == Tok::Identifier && kw_at(s, tok - 1) != Kw::return_;
+            if (kind == Tok::LSquare && !named && before != Tok::RSquare && before != Tok::RParen && before != Tok::LSquare &&
+                !tok_is(s, tok + 1, Tok::LSquare))
+                return true;
             ++open;
         } else if (kind == Tok::RParen || kind == Tok::RBrace || kind == Tok::RSquare) {
             if (open == 0) break;

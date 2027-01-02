@@ -33858,7 +33858,7 @@ int lambda_noexcept(Sema* s, u32 lambda) {
 }
 
 static int expression_throws(Typer* t, u32 node, u32 depth);
-static int list_throws(Typer* t, QualType type, u32 list, u32 depth);
+static int list_throws(Typer* t, QualType type, u32 list, u32 depth, bool direct = false);
 static int nothing_throws(Typer* t, QualType to, u32 nested);
 static OverloadResult constructor_of_args(Typer* t, QualType type, u32 list, const Expr* args, u32 argc, bool copy_init, bool braces, u32 depth);
 static int one_throws(Typer* t, QualType to, u32 node, const Expr& given, bool base = false, bool cast = false);
@@ -35176,7 +35176,7 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
                 if (r < 0) result = -1;
             } else if (placement != 0 && p->nodes.data[placement].first != 0 && p->nodes.data[p->nodes.data[placement].first].next == 0) {
                 Expr where = type_expr(t, p->nodes.data[placement].first, 0);
-                if (where.type == 0 || canonical_type(s, where.type).kind != TypeKind::Pointer) return -1;
+                if (where.type == 0 || is_unresolved(s, where.type) || canonical_type(s, decayed(s, where)).kind != TypeKind::Pointer) return -1;
             } else {
                 return placement == 0 ? 1 : -1;
             }
@@ -35206,7 +35206,7 @@ static int expression_throws(Typer* t, u32 node, u32 depth) {
             }
             if (fn != 0 && placement != 0 && default_arguments_throw(s, fn, inst, at) == 1) return 1;
             if (paren != 0 && p->nodes.data[paren].kind == NodeKind::InitList) {
-                const int r = list_throws(t, object, paren, 0);
+                const int r = list_throws(t, object, paren, 0, true);
                 return r == 1 || (r < 0 && result == 0) ? r : result;
             }
             QualType types[9] = {canonical(s, object) & ~kQualMask};
@@ -35694,7 +35694,6 @@ struct ListItems {
 };
 UC_ASSERT_PLAIN_DATA(ListItems);
 
-static int list_throws(Typer* t, QualType type, u32 list, u32 depth);
 
 static void note_throws(ListItems* items, int one) {
     if (one == 1 || (one < 0 && items->result == 0)) items->result = one;
@@ -35875,6 +35874,7 @@ static int chosen_throws(ListItems* items, QualType self, const OverloadResult& 
     if (chosen.kind == Overload::Chosen && chosen.weighed && chosen.converter != 0 && items->count == 1 && items->pack[0] == 0) {
         // (By the function that was chosen with the constructor: what it returns is the object itself, or copied or moved.)
         const QualType gives = conversion_target(s, chosen.converter, chosen.converter_inst);
+        note_throws(items, expression_throws(t, items->nodes[0], 0));
         note_throws(items, function_throws(s, chosen.converter, chosen.converter_inst, 0));
         if (gives != 0 && (canonical(s, gives) & ~kQualMask) == self) return items->result;
         // (By the copy or the move itself, no template that would take what the function returns as well.)
@@ -35941,7 +35941,7 @@ static int chosen_throws(ListItems* items, QualType self, const OverloadResult& 
 }
 
 // Whether making an object of `type` from the braces at node `list` may throw: 1 if it may, 0 if not, -1 if that is not told.
-static int list_throws(Typer* t, QualType type, u32 list, u32 depth) {
+static int list_throws(Typer* t, QualType type, u32 list, u32 depth, bool direct) {
     Sema* s = t->s;
     const Parser* p = s->p;
     if (type == 0 || is_unresolved(s, type) || depth > 16) return -1;
@@ -35989,7 +35989,14 @@ static int list_throws(Typer* t, QualType type, u32 list, u32 depth) {
         const bool copied = !listed && given.type != 0 &&
                             ((canonical(s, given.type) & ~kQualMask) == self ||
                              (gc.kind == TypeKind::Record && truly_aggregate(s, self) && class_reaches_base(s, gc.a, gc.d, c.a, c.d, false, 0)));
-        const int throws = copied ? one_throws(t, type, items.nodes[0], given) : 0;
+        int throws = copied ? one_throws(t, type, items.nodes[0], given) : 0;
+        if (copied && direct && given.category != kPrvalue) {
+            // ("new T{x}": an explicit constructor may take x too.)
+            const QualType types[2] = {self, type_reference(s, canonical(s, given.type), given.category == kXvalue)};
+            throws = expression_throws(t, items.nodes[0], 0);
+            const int made = throws != 1 ? constructing_throws(s, types, 2) : 0;
+            if (made != 0) throws = made;
+        }
         if (pack != nullptr) body_pack_end(t, *pack, before);
         if (copied) return throws;
     }
@@ -38625,10 +38632,12 @@ static OverloadResult constructor_chosen_for(Typer* t, QualType type, u32 init, 
             }
             return r;
         };
+        OverloadResult by_names = {};  // the one chosen for the names as the sets they are, where a list is among the arguments too
         if (template_total != 0) {
             const OverloadResult r = by_templates();
             // (With lists among the arguments, each must make its parameter, as below, the functions now chosen.)
             if (r.kind != Overload::Chosen || !any_list) return r;
+            by_names = r;
             set_total = 0;
         }
         if (set_total != 0) {
@@ -38719,6 +38728,7 @@ static OverloadResult constructor_chosen_for(Typer* t, QualType type, u32 init, 
             // (With lists among the arguments, "{MiniParse, {}}": each must make its parameter,
             // as below, the functions now chosen.)
             if (!any_list) return picked_result;
+            by_names = picked_result;
         }
         if (any_list && !braces && !copy_init && argc == 1 && args[0].is_list && class_is_aggregate(s, self) && !class_not_aggregate(s, self) &&
             object_made(t, self, Form::Braces, p->nodes.data[list_nodes[0]].first, depth) == 0 &&
@@ -38773,7 +38783,10 @@ static OverloadResult constructor_chosen_for(Typer* t, QualType type, u32 init, 
             return made;
         }
         if (any_list) {
-            OverloadResult r = constructor_with_nulls(t, type, init, args, argc, nulls_from, copy_init, braces, depth);
+            // (A function picked says no more to a template: "template <class P> T(int, P)" takes no name of several.)
+            OverloadResult r = by_names.kind == Overload::Chosen && by_names.implicit == kImplicitNone
+                                   ? by_names
+                                   : constructor_with_nulls(t, type, init, args, argc, nulls_from, copy_init, braces, depth);
             if (r.kind != Overload::Chosen) return r.kind == Overload::None ? unknown_result : r;
             // Each list must make the parameter it is given to: an object of that class, by a
             // constructor that is chosen or member by member.

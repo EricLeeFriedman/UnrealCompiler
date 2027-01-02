@@ -1,0 +1,20 @@
+// A new into an array calls the operator new of a pointer, and what is in the braces of "T{x}" may throw before x is converted.
+typedef decltype(sizeof 0) Sz; inline void* operator new(Sz, void* p) noexcept { return p; } extern int place[9]; extern char* at; template <class T> T& ref(); template <class T> T& quiet() noexcept;
+struct A { int k; template <class T> explicit A(T&& p0) noexcept(false); }; struct B { int k; B(int) noexcept; }; struct C { C(int); int k; C(const C&) noexcept; C(C&&) noexcept; }; struct H { operator C&() const noexcept; operator C() noexcept; };
+int c_1() { return noexcept(new (place) A{ref<A>()}); } int c_2() { return noexcept(new (place) B(1)); } int c_3() { return noexcept(new (at) B(1)); } int c_4() { return noexcept(new (place) int(1)); } int c_5() { return noexcept(C{ref<H>()}); } int c_6() { return noexcept(C{quiet<H>()}); } int c_7() { return noexcept(C{ref<const H>()}); } int c_8() { return noexcept(C(quiet<const H>())); } int c_9() { return noexcept(C({ref<const H>()})); }
+struct D { int k; template <class T> explicit D(T&&) noexcept(false); D(const D&) noexcept; }; int c_10() { return noexcept(new (place) D{quiet<D>()}); } int c_11() { return noexcept(new (place) D{quiet<const D>()}); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    return static_cast<int>(h & 0x7fffffff);
+}

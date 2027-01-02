@@ -443,6 +443,17 @@ static bool may_reach_bases(Sema* s, u32 fn, u32 def) {
     return false;
 }
 
+// "static const void n = 1;" or "void x;" in a class template: no instance has an object of type void.
+static void check_templated_void_object(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl d = p->decls.data[decl];
+    if (d.parent != p->scopes.data[d.scope].owner || !(p->scopes.data[d.scope].flags & kScopeTemplated) || (d.flags & kDeclSpecialization)) return;
+    const QualType type = decl_type_written(s, decl);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::VoidObject);
+}
+
 // Of a class template's member function whose return type, and that of a function it overrides, depend on nothing: the two
 // are the same, or pointers or references to classes, whichever arguments the template is given.
 static void check_templated_override_return(Sema* s, u32 fn, const DeclSyntax& x) {
@@ -1712,6 +1723,7 @@ void check_one(Sema* s, u32 decl, const OddNames& names) {
         if (arrow >= x.decl_end) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::SpecialFunctionForm);
     }
     if (!p->lang_c && d.kind == DeclKind::Var && in_class) check_templated_static_value(s, decl, spec);
+    if (!p->lang_c && (d.kind == DeclKind::Var || d.kind == DeclKind::Field) && in_class) check_templated_void_object(s, decl);
     if ((d.flags & (kDeclTemplated | kDeclSpecialization)) || (d.scope != 0 && (p->scopes.data[d.scope].flags & kScopeTemplated)) || decl_is_dependent(s, decl)) return;
     if (d.kind == DeclKind::Param && !param_checked_alone(s, decl)) return;
     const bool plain = (d.kind == DeclKind::Function || d.kind == DeclKind::Field) && plainly_right(s, d, x, spec, names);

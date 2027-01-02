@@ -274,11 +274,11 @@ L48:
 L49:
   ret i32 8
 L50:
-  %t116 = load i128, ptr @"static.62.0", align 16
+  %t116 = load i128, ptr @"static.64.0", align 16
   %t117 = icmp ne i128 %t116, 5907251797063549010974636937052160
   br i1 %t117, label %L52, label %L51
 L51:
-  %t118 = load i128, ptr @"static.63.1", align 16
+  %t118 = load i128, ptr @"static.65.1", align 16
   %t119 = sub nsw i32 0, 1
   %t120 = sext i32 %t119 to i64
   %t121 = zext i64 %t120 to i128
@@ -288,7 +288,7 @@ L52:
   %t123 = phi i1 [ true, %L50 ], [ %t122, %L51 ]
   br i1 %t123, label %L54, label %L53
 L53:
-  %t124 = load i128, ptr @"static.64.2", align 16
+  %t124 = load i128, ptr @"static.66.2", align 16
   %t125 = sext i32 1 to i128
   %t126 = sext i32 100 to i128
   %t127 = shl i128 %t125, %t126
@@ -529,11 +529,11 @@ L0:
 
 $"??$ee@$0BAAAAAAAAAAAAAAAA@@@YAHXZ" = comdat any
 
-@"static.62.0" = internal constant i128 5907251797063549010974636937052160, align 16
+@"static.64.0" = internal constant i128 5907251797063549010974636937052160, align 16
 
-@"static.63.1" = internal global i128 18446744073709551615, align 16
+@"static.65.1" = internal global i128 18446744073709551615, align 16
 
-@"static.64.2" = internal global i128 -1267650600228229401496703205376, align 16
+@"static.66.2" = internal global i128 -1267650600228229401496703205376, align 16
 
 $"??__N2US@@_M0BCDEAAAAAAAAAAAAAAAAAAAAAAAAA@_L0?0H01@@" = comdat any
 

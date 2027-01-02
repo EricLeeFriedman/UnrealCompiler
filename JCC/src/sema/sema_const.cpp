@@ -7061,8 +7061,9 @@ static bool node_has(const Parser* p, u32 root, u32 target, u32 depth) {
 // The label of a switch's body that a value jumps to: the "case" whose value it is (`pass` 0) or
 // the "default" (`pass` 1), wherever in the body they stand (Duff's device has them inside a loop),
 // but not those of a switch inside it. 0 if none; `failed` is set where a label is not read.
-static u32 switch_label(Eval* e, u32 node, u64 wanted, u32 pass, bool* failed, u32 depth) {
+static u32 switch_label(Eval* e, u32 node, const Value& on, u32 pass, bool* failed, u32 depth) {
     const Parser* p = e->s->p;
+    const u64 wanted = on.is_unsigned || on.width >= 64 ? on.bits : static_cast<u64>(value_signed(on));
     if (depth > 96) {
         *failed = true;
         return 0;
@@ -7078,6 +7079,8 @@ static u32 switch_label(Eval* e, u32 node, u64 wanted, u32 pass, bool* failed, u
             }
             if (pass == 0) {
                 u64 values[2] = {};  // ("case 1 ... 6:" has two)
+                Halves whole[2] = {};
+                bool wide = on.width == 128;
                 for (u32 i = 0, label = n.first; i <= n.op; ++i, label = p->nodes.data[label].next) {
                     Value at = {};
                     const bool run_time = e->run_time;
@@ -7089,17 +7092,25 @@ static u32 switch_label(Eval* e, u32 node, u64 wanted, u32 pass, bool* failed, u
                         return 0;
                     }
                     values[i] = at.is_unsigned || at.width >= 64 ? at.bits : static_cast<u64>(value_signed(at));
+                    whole[i] = {values[i], high_half(at)};
+                    wide = wide || at.width == 128;
                 }
                 const bool below_zero = static_cast<i64>(values[0]) < 0;
-                if (n.op == 0 ? values[0] == wanted
-                              : (below_zero ? static_cast<i64>(values[0]) <= static_cast<i64>(wanted) &&
-                                                  static_cast<i64>(wanted) <= static_cast<i64>(values[1])
-                                            : values[0] <= wanted && wanted <= values[1])) {
-                    return c;
+                bool taken = n.op == 0 ? values[0] == wanted
+                                       : (below_zero ? static_cast<i64>(values[0]) <= static_cast<i64>(wanted) &&
+                                                           static_cast<i64>(wanted) <= static_cast<i64>(values[1])
+                                                     : values[0] <= wanted && wanted <= values[1]);
+                if (wide) {
+                    const Halves of_it = {wanted, high_half(on)};
+                    // (With the sign's bit turned, signed numbers are in the order of unsigned ones.)
+                    const u64 sign = on.is_unsigned ? 0 : u64{1} << 63;
+                    const auto below = [sign](Halves a, Halves b) { return halves_below({a.low, a.high ^ sign}, {b.low, b.high ^ sign}); };
+                    taken = n.op == 0 ? whole[0].low == of_it.low && whole[0].high == of_it.high : !below(of_it, whole[0]) && !below(whole[1], of_it);
                 }
+                if (taken) return c;
             }
         }
-        u32 inside = switch_label(e, c, wanted, pass, failed, depth + 1);
+        u32 inside = switch_label(e, c, on, pass, failed, depth + 1);
         if (inside != 0 || *failed) return inside;
     }
     return 0;
@@ -8708,12 +8719,11 @@ static Flow exec_statement(Eval* e, u32 node, Value* result, u32 depth) {
             // (An object of a class: the number its conversion function gives.)
             if (is_record_value(s, on) && !number_of_object(e, on, declares ? 0 : cond, Tok::None, &on, depth + 1)) return Flow::Fail;
             if (e->cells != nullptr && !end_objects(e, living, true, depth)) return Flow::Fail;
-            u64 wanted = on.is_unsigned || on.width >= 64 ? on.bits : static_cast<u64>(value_signed(on));
             bool failed = false;
             // (A body that is one labelled statement, "switch (x) case 1: return 2;": looked for from the switch down.)
             const u32 within = p->nodes.data[body].kind == NodeKind::Compound ? body : node;
-            u32 label = switch_label(e, within, wanted, 0, &failed, 0);
-            if (label == 0 && !failed) label = switch_label(e, within, wanted, 1, &failed, 0);
+            u32 label = switch_label(e, within, on, 0, &failed, 0);
+            if (label == 0 && !failed) label = switch_label(e, within, on, 1, &failed, 0);
             if (failed || e->seek != 0) {
                 fail(e, Why::Call);
                 return Flow::Fail;

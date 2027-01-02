@@ -15,6 +15,8 @@ enum E : u128 { A = u64(-1), B, D = u128(1) << 99 };
 enum H : i128 { H0 = -2, H1, H2 };
 template <E e> int ee() { return (int)(u64)(e >> 64) * 10 + (int)(u64)e; }
 int sw(u128 x) { switch (x) { case 1: return 1; case u128(1) << 64: return 2; case (u128(1) << 64) + 1: return 3; case u64(-1): return 4; case u128(-1): return 5; default: return 9; } }
+constexpr int csw(i128 x) { switch (x) { case i128(1) << 64: case i128(1) << 70: return 1; case 0: return 2; case -(i128(1) << 64): return 3; case -7: return 4; default: return 9; } }
+static_assert(csw(i128(1) << 64) == 1 && csw(i128(1) << 70) == 1 && csw(0) == 2 && csw(-(i128(1) << 64)) == 3 && csw(-7) == 4 && csw(i128(1) << 71) == 9);
 constexpr u128 table[] = {big, u64(-1), u128(-1)};
 int run() {
     if (U<u128(1) << 64>::get() != (u128(1) << 64) || U<u64(-1)>::get() != u64(-1) || U<u128(-1)>::get() != ~u128(0)) return 1;

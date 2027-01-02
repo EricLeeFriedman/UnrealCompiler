@@ -7116,10 +7116,11 @@ static bool templates_tied(Sema* s, const Candidate& a, const Candidate& b) {
     };
     const bool of_instance = !own_alone && a.has_object == b.has_object && a.tmpl != 0 && b.tmpl != 0 && a.tmpl_owner == b.tmpl_owner &&
                              s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope && of_class(a) && of_class(b);
-    // (Friends defined in a class template, of its instance: the same of their parameters.)
-    const bool of_friend = !own_alone && !of_instance && !a.has_object && !b.has_object && a.tmpl != 0 && b.tmpl != 0;
     // (Members that using-declarations bring from two classes, or one of them.)
-    const bool of_bases = !own_alone && !of_instance && a.has_object && b.has_object && (a.inherited || b.inherited);
+    const bool of_bases = !own_alone && !of_instance && (a.inherited || b.inherited) &&
+                          ((a.has_object && b.has_object) || (!a.has_object && !b.has_object && of_class(a) && of_class(b)));
+    // (Friends defined in a class template, of its instance: the same of their parameters.)
+    const bool of_friend = !own_alone && !of_instance && !of_bases && !a.has_object && !b.has_object && a.tmpl != 0 && b.tmpl != 0;
     bool tied = a.is_template && b.is_template && a.tmpl != 0 && b.tmpl != 0 && a.reversed == b.reversed &&
                 (!a.has_object || !b.has_object || a.inherited || b.inherited || s->p->decls.data[a.tmpl].scope == s->p->decls.data[b.tmpl].scope) &&
                 (a.has_object != b.has_object || own_alone || of_instance || of_friend || of_bases) && !a.maybe_hidden && !b.maybe_hidden &&
@@ -7151,7 +7152,7 @@ static bool templates_tied(Sema* s, const Candidate& a, const Candidate& b) {
 // "f(void*, int)" and "f(T*, long)": the conversions decide before whether one is a template, or the more specialized, is asked,
 // [over.match.best]/2.
 static bool better_crosswise(Sema* s, const Candidate& a, const Candidate& b) {
-    if (a.reversed || b.reversed || a.has_object != b.has_object || a.maybe_hidden || b.maybe_hidden) return false;
+    if (a.reversed || b.reversed || a.maybe_hidden || b.maybe_hidden) return false;
     if (a.implicit != kImplicitNone || b.implicit != kImplicitNone || a.conv_count != b.conv_count) return false;
     bool a_better = false;
     bool b_better = false;

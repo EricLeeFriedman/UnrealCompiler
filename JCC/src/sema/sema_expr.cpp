@@ -18300,8 +18300,8 @@ static Expr operator_chosen(Typer* t, Tok op, u32 name, const Expr* operands, u3
         // too ([class.compare.default]): "a == b" and "a != b" by that one.
         // (Those of the operands' own classes and their bases are candidates already, see add_given_equality.)
         OverloadResult three = typed_operator(t, kNameOperatorTok + static_cast<u32>(Tok::Spaceship), operands, count, true);
-        if (three.kind == Overload::Unknown) {
-            // (Not decided, "auto operator<=>(const S&) const = default;" whose result is not known here.)
+        if (three.kind == Overload::Unknown && three.why != kWhyAmbiguous) {
+            // (Not decided, "auto operator<=>(const S&) const = default;" whose result is not known here. An ambiguous one gives none.)
             note_operator(t, 0, 0, three.why);
             return unknown();
         }
@@ -25925,7 +25925,7 @@ Expr assign_expr(Typer* t, const Node& n, u32 depth) {
         OverloadResult r = typed_operator(t, kNameOperatorTok + static_cast<u32>(op), pair, 2, false);
         if (r.kind == Overload::None && take_null_by_value(t, right_node, &pair[1]))
             r = typed_operator(t, kNameOperatorTok + static_cast<u32>(op), pair, 2, false);
-        if (r.kind == Overload::Chosen && !(s->p->decls.data[r.decl].flags & kDeclTemplated)) {
+        if (r.kind == Overload::Chosen) {
             judge_result(t, r, pair, 2);
             want_body(s, r.decl, r.inst);
             note_operator(t, r.decl, r.inst, kWhyNone);

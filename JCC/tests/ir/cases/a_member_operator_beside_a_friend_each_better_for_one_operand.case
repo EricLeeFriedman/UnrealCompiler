@@ -1,0 +1,16 @@
+// A friend better for the left operand and a member template better for the right one: ambiguous.
+template <int N> struct R { static constexpr int value = N; };
+struct A { friend R<4> operator,(A&&, unsigned); template <class T> R<6> operator,(T&) const; };
+struct B { friend R<4> operator,(B&&, int); template <class T> R<6> operator,(T&) const; };
+struct C { template <class T> R<6> operator,(T&) const; };
+template <class T> T object(); extern int i; extern const int ci;
+template <class X> constexpr int f() { if constexpr (requires { (object<X>(), i); }) return decltype((object<X>(), i))::value; else return 0; }
+template <class X> constexpr int g() { if constexpr (requires { (object<X>(), ci); }) return decltype((object<X>(), ci))::value; else return 0; }
+int c_1() { return f<A>() + 10 * f<B>() + 100 * f<C>(); }
+int c_2() { return g<A>() + 10 * g<B>() + 100 * g<C>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    return static_cast<int>(h & 0x7fffffff);
+}

@@ -1,0 +1,13 @@
+// "s += {1, 2}" by an operator template that deduces a std::initializer_list.
+using Z = decltype(sizeof 0);
+namespace std { template <class T> class initializer_list { const T* b = nullptr; Z n = 0; public: constexpr const T* begin() const { return b; } constexpr Z size() const { return n; } }; }
+struct Sum { int total = 0; template <class T> Sum& operator+=(std::initializer_list<T> l) { for (Z i = 0; i < l.size(); ++i) total += int(l.begin()[i]) * int(sizeof(T)); return *this; } template <class T> int operator-=(std::initializer_list<T> l) const { return int(l.size()) + total; } };
+int c_1() { Sum s; s += {1, 2, 3}; s += {1.5, 2.5}; return s.total + (s -= {'a', 'b'}); }
+template <class T> int added(T a, T b) { Sum s; (s += {a, b}) += {a}; return s.total; }
+int c_2() { return added(2, 3) + added<short>(4, 5); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    return static_cast<int>(h & 0x7fffffff);
+}

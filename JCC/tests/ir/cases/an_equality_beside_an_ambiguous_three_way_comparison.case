@@ -1,0 +1,13 @@
+// "a == b" of classes whose operator<=> would be ambiguous: the built-in one, for "==" is never made of "<=>".
+template <int N, class... T> struct R { int v; };
+struct Number { int n; template <class T> auto operator<=>(T&& other) const -> R<3, T> { return {n - int(other)}; } operator int() const { return n; } };
+struct Derived : Number { };
+int c_1() { Number a{3}; const Derived b{{3}}; const Derived c{{4}}; return (a == b) + 2 * (a == c) + 4 * (a != c) + 8 * (b != a) + 16 * (a == 3); }
+template <class T> constexpr bool equal = requires(T& a, const Derived& b) { a == b; };
+int c_2() { return equal<Number> + 2 * equal<int> + 4 * equal<Derived>; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    return static_cast<int>(h & 0x7fffffff);
+}

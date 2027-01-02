@@ -1,0 +1,13 @@
+// An operator new template of the class beside one a using-declaration brings: neither is the better.
+using Z = decltype(sizeof 0);
+template <int B> struct Brought { template <class T, int N, class V = int> static void* operator new(Z, T (&)[N]) noexcept; };
+template <int B> struct Both : Brought<B> { using Brought<B>::operator new; template <class T> static void* operator new(Z, T*); };
+template <int B> struct One : Brought<B> { using Brought<B>::operator new; template <class T> static void* operator new(Z, T&&, int); };
+struct Plain : Brought<1> { using Brought<1>::operator new; template <class T> static void* operator new(Z, T*); };
+template <class T> constexpr int makes() { if constexpr (requires { new ("abc") T; }) return 1 + noexcept(new ("abc") T); return 0; }
+int c_1() { return makes<Both<1>>() + 10 * makes<One<1>>() + 100 * makes<Plain>(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    return static_cast<int>(h & 0x7fffffff);
+}

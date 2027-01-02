@@ -1,0 +1,98 @@
+// A virtual function called while a constant's base is made: the one of the class made so far.
+namespace Made28 {
+struct Z { int p = 1; };
+struct A { virtual constexpr char f() const { return 'A'; } char a = f(); };
+struct NA : A {}; struct B : Z, NA { virtual constexpr char f() const { return 'B'; } char b = f(); }; struct NB : B {};
+struct C : Z, A { virtual constexpr char f() const { return 'C'; } A* pba; char c = ((A*)this)->f(); char ba = pba->f(); char c2 = static_cast<const A&>(*this).f(); char c3 = this->f(); constexpr C(A* p) : pba(p) {} };
+struct D : Z, NB, C { virtual constexpr char f() const { return 'D'; } char d = f(); constexpr D() : C((B*)this) {} };
+constexpr D d; 
+int v_0() { constexpr int k = d.c; return k; } int v_1() { constexpr int k = d.ba; return k; } int v_2() { constexpr int k = d.c2; return k; } int v_3() { constexpr int k = d.c3; return k; } int v_4() { constexpr int k = ((B&)d).a; return k; } int v_5() { constexpr int k = ((C&)d).a; return k; } int v_6() { constexpr int k = d.b; return k; } int v_7() { constexpr int k = d.d; return k; }
+}
+namespace Made29 {
+struct Z { int p = 1; };
+struct A { virtual constexpr char f() const { return 'A'; } char a = f(); };
+struct C : Z, A { virtual constexpr char f() const { return 'C'; }  char c3 = this->f(); char c4 = f(); constexpr C(A* p)  {} };
+struct D : Z, C { virtual constexpr char f() const { return 'D'; } char d = f(); constexpr D() : C((A*)0) {} };
+constexpr D d; int v_8() { constexpr int k = d.c3; return k; } int v_9() { constexpr int k = d.c4; return k; }
+struct D2 : C { virtual constexpr char f() const { return 'D'; } char d = f(); constexpr D2() : C((A*)0) {} };
+constexpr D2 d2; int v_10() { constexpr int k = d2.c3; return k; } int v_11() { constexpr int k = d2.c4; return k; }
+struct D3 : A, C { virtual constexpr char f() const { return 'D'; } char d = f(); constexpr D3() : C((A*)0) {} };
+constexpr D3 d3; int v_12() { constexpr int k = d3.c3; return k; } int v_13() { constexpr int k = d3.c4; return k; }
+}
+namespace Made30 {
+struct A { virtual constexpr char f() const { return 'A'; } };
+struct C : A { virtual constexpr char f() const { return 'C'; }  char c3; constexpr C(int p) : c3(f())  {} };
+struct D : C { virtual constexpr char f() const { return 'D'; } constexpr D() : C(1) {} };
+constexpr D d; int v_14() { constexpr int k = d.c3; return k; }
+struct C1 : A { virtual constexpr char f() const { return 'C'; }  char c3 = f(); constexpr C1(int p) {} };
+struct D1 : C1 { virtual constexpr char f() const { return 'D'; } constexpr D1() : C1(1) {} };
+constexpr D1 d1; int v_15() { constexpr int k = d1.c3; return k; }
+struct C2 : A { virtual constexpr char f() const { return 'C'; }  char c3; constexpr C2(int p) { c3 = f(); } };
+struct D2 : C2 { virtual constexpr char f() const { return 'D'; } constexpr D2() : C2(1) {} };
+constexpr D2 d2; int v_16() { constexpr int k = d2.c3; return k; } 
+}
+namespace Made32 {
+struct Z { int p = 1; };
+struct A { virtual constexpr char f() const { return 'A'; } };
+struct C1 : A { virtual constexpr char f() const { return 'C'; }  char c3 = static_cast<const A&>(*this).f(); constexpr C1(int p) {} };
+struct D1 : C1 { virtual constexpr char f() const { return 'D'; } constexpr D1() : C1(1) {} };
+constexpr D1 d1; int v_17() { constexpr int k = d1.c3; return k; }
+struct C2 : Z, A { virtual constexpr char f() const { return 'C'; }  char c3 = static_cast<const A&>(*this).f(); constexpr C2(int p) {} };
+constexpr C2 d2(1); int v_18() { constexpr int k = d2.c3; return k; }
+struct C3 : Z, A { virtual constexpr char f() const { return 'C'; }  char c3; constexpr C3(int p) : c3(static_cast<const A&>(*this).f()) {} };
+constexpr C3 d3(1); int v_19() { constexpr int k = d3.c3; return k; }
+struct C4 : Z, A { virtual constexpr char f() const { return 'C'; }  char c3; constexpr C4(int p) { const A& a = *this; c3 = a.f(); } };
+constexpr C4 d4(1); int v_20() { constexpr int k = d4.c3; return k; }
+struct C5 : Z, A { virtual constexpr char f() const { return 'C'; }  A* q; char c3 = q->f(); constexpr C5(A* p) : q(p) { } };
+struct D5 : Z, C5 { virtual constexpr char f() const { return 'D'; } constexpr D5() : C5(this) {} };
+constexpr D5 d5; int v_21() { constexpr int k = d5.c3; return k; }
+}
+
+int c_0() { return Made28::v_0(); }
+int c_1() { return Made28::v_1(); }
+int c_2() { return Made28::v_2(); }
+int c_3() { return Made28::v_3(); }
+int c_4() { return Made28::v_4(); }
+int c_5() { return Made28::v_5(); }
+int c_6() { return Made28::v_6(); }
+int c_7() { return Made28::v_7(); }
+int c_8() { return Made29::v_8(); }
+int c_9() { return Made29::v_9(); }
+int c_10() { return Made29::v_10(); }
+int c_11() { return Made29::v_11(); }
+int c_12() { return Made29::v_12(); }
+int c_13() { return Made29::v_13(); }
+int c_14() { return Made30::v_14(); }
+int c_15() { return Made30::v_15(); }
+int c_16() { return Made30::v_16(); }
+int c_17() { return Made32::v_17(); }
+int c_18() { return Made32::v_18(); }
+int c_19() { return Made32::v_19(); }
+int c_20() { return Made32::v_20(); }
+int c_21() { return Made32::v_21(); }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_0());
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    h = h * 31 + static_cast<unsigned>(c_8());
+    h = h * 31 + static_cast<unsigned>(c_9());
+    h = h * 31 + static_cast<unsigned>(c_10());
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_19());
+    h = h * 31 + static_cast<unsigned>(c_20());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    return static_cast<int>(h & 0x7fffffff);
+}

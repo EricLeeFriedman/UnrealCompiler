@@ -190,6 +190,7 @@ u32 element_packs_begin(Sema* s, u32 node, Env env, u32 index) {
 
 static bool templates_only(Sema* s, u32 decl);
 static bool template_among(Sema* s, u32 decl, u32 inst, u32 place);
+static bool returns_known_before(Sema* s, u32 decl, u32 tok);
 static bool argument_function_set(Typer* t, u32 node, u32* named_out, u32* fns, u32* insts, QualType* pointers, u32* count);
 
 namespace {
@@ -15936,9 +15937,10 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         if (set_n == 4 || named == 0 || !names_set(p->nodes.data[named])) return by_count;
         set_count = 0;
         set_inst = 0;
-        if (u32 tmpl = 0, tmpl_inst = 0; !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) &&
-                                         resolve_set(t, p->nodes.data[named], &tmpl, &tmpl_inst) &&
-                                         template_among(s, tmpl, tmpl_inst, name_place(p->nodes.data[named])) && templates_n < 4) {
+        if (u32 tmpl = 0, tmpl_inst = 0;
+            !tok_is(s, p->nodes.data[named].tok + 1, Tok::Less) && resolve_set(t, p->nodes.data[named], &tmpl, &tmpl_inst) &&
+            template_among(s, tmpl, tmpl_inst, name_place(p->nodes.data[named])) &&
+            (t->env.inst != 0 || t->in_template || returns_known_before(s, tmpl, p->nodes.data[named].tok)) && templates_n < 4) {
             // (Or "&C::f" of function templates, no arguments written: what it converts to is
             // what the parameter it is given to deduces, "Value(this, &FCust::OnGetValue, Ptr)".)
             args[at] = prvalue(type_builtin(s, Builtin::NullPtr));
@@ -36438,6 +36440,30 @@ static bool template_among(Sema* s, u32 decl, u32 inst, u32 place) {
         }
     }
     return false;
+}
+
+// Whether the name `decl`, used at token `tok` outside every template, is of functions of which not all templates return an "auto" that only a
+// definition after `tok` says: such a one is no candidate there, as its type is not known, "auto f(); template <class T> auto f(T);".
+static bool returns_known_before(Sema* s, u32 decl, u32 tok) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->scopes.data[d.scope].kind != ScopeKind::Namespace || (d.kind != DeclKind::Function && d.kind != DeclKind::FunctionTemplate)) return true;
+    u32 unknown_ones = 0;
+    for (u32 x = decl, steps = 0; x != 0 && steps < 4096; x = p->decls.data[x].prev_named, ++steps) {
+        const Decl& one = p->decls.data[x];
+        if (one.scope != d.scope || one.kind != DeclKind::FunctionTemplate || one.target == 0) continue;
+        const DeclSyntax* sx = syntax_or_null(s, one.target);
+        bool is_auto = false;
+        for (u32 at = sx != nullptr ? sx->spec_first : 0; sx != nullptr && at < sx->decl_end; ++at) {
+            is_auto = is_auto || kw_at(s, at) == Kw::auto_;
+            if (tok_is(s, at, Tok::Arrow)) is_auto = false;
+        }
+        if (!is_auto || one.tok > tok) return true;
+        const u32 definition = p->decls.data[one.target].init != 0 ? one.target : function_definition(s, one.target, 0);
+        if (definition != 0 && p->decls.data[definition].init != 0 && p->decls.data[definition].tok < tok) return true;
+        ++unknown_ones;
+    }
+    return unknown_ones == 0;
 }
 
 // Whether every declaration of the name of `decl` is a function template.

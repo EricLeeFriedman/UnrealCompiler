@@ -22,6 +22,9 @@ def main():
             expected = {i + 1 for i, l in enumerate(lines) if "// error" in l}
             # "// predefines: #define X 1 #define Y 2" as the first line: the macros the case is read with.
             predefines = lines[0][len("// predefines:"):].strip().replace(" #define ", "\n#define ") + "\n" if lines[0].startswith("// predefines:") else ""
+            # (C++20 as cl.exe and clang-cl have it where /Zc:__cplusplus is not given: __cplusplus says 199711 in each C++.)
+            if not name.endswith(".c") and "_MSVC_LANG" not in predefines and "__cplusplus" not in predefines:
+                predefines += "#define __cplusplus 199711L\n#define _MSVC_LANG 202002L\n"
             with open(os.path.join(folder, "pre.h"), "w") as f:
                 f.write(predefines)
             job = os.path.join(folder, "job.txt")

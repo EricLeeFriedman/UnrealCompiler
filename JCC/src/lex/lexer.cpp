@@ -448,6 +448,44 @@ static const char* past_conflict_marker(const char* p, const char* begin, const 
 
 // ---- the lexer ----------------------------------------------------------------------------
 
+// A quote at `quote` that nothing closes: told, save in the words of "#error" and "#warning", which are not read as tokens.
+static void note_open_quote(CommentWarnings* comments, const char* begin, const char* quote) {
+    const char* line = quote;
+    while (line != begin && line[-1] != '\n') --line;
+    while (is_space(*line) && *line != '\n') ++line;
+    if (*line == '#') {
+        ++line;
+        while (*line == ' ' || *line == '\t') ++line;
+        if (strncmp(line, "error", 5) == 0 || strncmp(line, "warning", 7) == 0) return;
+    }
+    note_comment(comments, static_cast<u32>(quote - begin) | kCommentNoQuote);
+}
+
+// "\ " at the end of a line splices it all the same, which is told. The marks stay in the order of their places.
+static void note_spaced_splices(CommentWarnings* comments, const char* begin, const char* end, const Array<Token>* tokens) {
+    for (const char* p = begin; (p = static_cast<const char*>(memchr(p, '\\', static_cast<size_t>(end - p)))) != nullptr; ++p) {
+        const char* after = p + 1;
+        while (*after == ' ' || *after == '\t') ++after;
+        if (after == p + 1 || (*after != '\n' && *after != '\r') || comments->count == 64) continue;
+        const u32 at = static_cast<u32>(p - begin);
+        // (Nothing in a raw string is spliced: the last token that begins before `at`, if it holds it and is one.)
+        u32 low = 0, high = tokens->count;
+        while (low != high) {
+            const u32 middle = (low + high) / 2;
+            if (tokens->data[middle].offset <= at) low = middle + 1;
+            else high = middle;
+        }
+        if (low != 0 && at < tokens->data[low - 1].offset + tokens->data[low - 1].length) {
+            const char* token = begin + tokens->data[low - 1].offset;
+            const char* quote = static_cast<const char*>(memchr(token, '"', static_cast<size_t>(p - token)));
+            if (quote != nullptr && quote != token && quote[-1] == 'R') continue;
+        }
+        u32 i = comments->count++;
+        for (; i != 0 && (comments->at[i - 1] & ~kCommentMarks) > at; --i) comments->at[i] = comments->at[i - 1];
+        comments->at[i] = at | kCommentSpaceAfterBackslash;
+    }
+}
+
 void lex_file(Array<Token>* out, Str text, CommentWarnings* comments) {
     UC_CHECK(text.len < 0xFFFFFFFFull);
     UC_CHECK(text.data[text.len] == 0);
@@ -599,9 +637,11 @@ void lex_file(Array<Token>* out, Str text, CommentWarnings* comments) {
 
         case '\'':
             kind = lex_quoted(&c, '\'', Tok::CharConstant);
+            if (kind == Tok::Unknown && comments != nullptr && start[1] != '\'') note_open_quote(comments, begin, start);
             break;
         case '"':
             kind = lex_quoted(&c, '"', Tok::StringLiteral);
+            if (kind == Tok::Unknown && comments != nullptr) note_open_quote(comments, begin, start);
             break;
 
         case '?': kind = Tok::Question; break;
@@ -798,6 +838,7 @@ end_of_file:
     token->kind = Tok::Eof;
     token->flags = pending;
     token->reserved = 0;
+    if (comments != nullptr) note_spaced_splices(comments, begin, end, out);
 }
 
 u32 token_spelling(char* out, Str text, Token token) {

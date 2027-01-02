@@ -1652,12 +1652,17 @@ void pass_comments(Pp* pp, PpContext* c, u32 offset, bool read) {
     const PpFile* file = c->file;
     while (c->comment_next < file->comment_warning_count) {
         const u32 mark = file->comment_warnings[c->comment_next];
-        const u32 at = mark & ~(kCommentGoesOn | kCommentOpen | kCommentConflict);
+        const u32 at = mark & ~kCommentMarks;
         if (at >= offset) return;
         ++c->comment_next;
         if (mark & kCommentOpen) pp_error(pp, c->loc_base + at, "unterminated /* comment");
         else if (mark & kCommentConflict) {
             if (read) pp_error(pp, c->loc_base + at, "version control conflict marker in file");
+        }
+        else if (mark & kCommentNoQuote) {
+            if (read) pp_warn(pp, c->loc_base + at, 1, kPpWarnInvalidToken, file->text.data[at] == '"' ? "missing terminating '\"' character" : "missing terminating '\'' character", Str{}, "", 0);
+        } else if (mark & kCommentSpaceAfterBackslash) {
+            if (read) pp_warn(pp, c->loc_base + at, 1, kPpWarnBackslashSpace, "backslash and newline separated by space", Str{}, "", 0);
         }
         else if (read) pp_warn(pp, c->loc_base + at, 1, kPpWarnComment, (mark & kCommentGoesOn) ? "this '//' comment goes on to the next line" : "'/*' is written inside this comment", Str{}, "", 0);
     }

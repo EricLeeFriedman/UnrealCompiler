@@ -25237,7 +25237,10 @@ static bool arrays_differ_in_quals(Sema* s, QualType from, QualType to) {
 static Val reference_to_listed(Emit* e, u32 node, u32 list, const Expr& typed) {
     Sema* s = e->s;
     const bool is_array = canonical_type(s, typed.type).kind == TypeKind::Array;
-    if (typed.category != kXvalue && !(qt_quals(canonical(s, typed.type)) & kQualConst)) return fail(e, "a temporary for a reference that is not const");
+    // (An array is const where its elements are.)
+    QualType element = typed.type;
+    while (canonical_type(s, element).kind == TypeKind::Array) element = canonical_type(s, element).a;
+    if (typed.category != kXvalue && !((qt_quals(canonical(s, typed.type)) | qt_quals(canonical(s, element))) & kQualConst)) return fail(e, "a temporary for a reference that is not const");
     const QualType made = is_array ? bounded_by_list(e, typed.type, list) : canonical(s, typed.type);
     if (e->why != nullptr) return Val{};
     u64 size = 0;

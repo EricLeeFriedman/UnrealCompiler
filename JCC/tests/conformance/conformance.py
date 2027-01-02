@@ -1067,6 +1067,11 @@ def compiles_as_cxx(run, path):
     return bool(re.search(r"-std=(c|gnu)\+\+", run)) or not path.endswith(".c")
 
 
+# clang-verify tests of which only the runs with -fms-compatibility, which this compiler always has, are ours: "__FUNCTION__" in an instance's
+# constructor is the name alone in the others.
+MS_RUNS_ONLY = {"SemaCXX/source_location.cpp"}
+
+
 def run_verify_test(args, relative):
     if relative in OTHER_ABI:
         return "not-counted", "clang rejects it for Windows"
@@ -1079,6 +1084,8 @@ def run_verify_test(args, relative):
     if not runs:
         return "not-counted", "no %clang_cc1 -verify RUN line"
     runs = runs_for_our_targets(runs)
+    if relative in MS_RUNS_ONLY:
+        runs = [r for r in runs if "-fms-compatibility" in r]
     if not runs:
         return "not-counted", "a language, target or mode we do not compile"
     if any(UNSUPPORTED_MODE.search(r) or asks_about_another_target(text, r) for r in runs):

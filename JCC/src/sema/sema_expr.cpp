@@ -20263,7 +20263,8 @@ static void report_list_for_reference(Typer* t, QualType referred, u32 list) {
         bool related = ((canonical(s, held.type) ^ canonical(s, referred)) & ~kQualMask) == 0;
         Why why = Why::None;
         if (!related && from.kind == TypeKind::Record && to.kind == TypeKind::Record && !is_base_of(s, Entity{to.a, to.d}, Entity{from.a, from.d}, &related, &why, 0)) return;
-        if (related && held.category == kLvalue) return;
+        // ("int& r{c};" of a const int c: a reference takes no qualifier away.)
+        if (related && held.category == kLvalue && (qt_quals(canonical(s, held.type)) & ~qt_quals(canonical(s, referred))) == 0) return;
     }
     sema_report(s, p->nodes.data[list].tok, DiagSeverity::Error, DiagCode::InvalidConversion);
 }
@@ -45843,6 +45844,18 @@ static bool given_nothing(const Sema* s, const Node& n) {
     return tok_is(s, n.extra, Tok::LParen) && tok_is(s, n.extra + 1, Tok::RParen);
 }
 
+// The written constructor of an instance that makes the object `decl`, a variable of no function or a member with an initializer of its
+// own: what is wrong in its body is said there.
+static void want_maker(Sema* s, Typer* t, u32 decl, QualType type) {
+    const Parser* p = s->p;
+    const u32 init = p->decls.data[decl].init;
+    const QualType made = init == 0 ? objects_in(s, type) : type;
+    if (made == 0 || is_unresolved(s, made) || canonical_type(s, made).kind != TypeKind::Record || t->in_template) return;
+    const bool direct = init != 0 && (p->nodes.data[init].kind == NodeKind::ParenInit || p->nodes.data[init].kind == NodeKind::InitList);
+    const OverloadResult r = constructor_for(t, canonical(s, made) & ~kQualMask, init, direct, 0);
+    if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0) want_body(s, r.decl, r.inst);
+}
+
 // Reports a base or member of a class that no constructor makes from no arguments, where constructor `fn` (a definition, read in
 // `inst`) gives it no initializer. (Not a virtual base, which the class made in the end initializes.)
 static void check_parts_made(Sema* s, u32 fn, u32 inst) {
@@ -45898,7 +45911,7 @@ static void check_parts_made(Sema* s, u32 fn, u32 inst) {
             const u32 at = field;
             const Decl& fd = p->decls.data[at];
             field = fd.next;
-            if (fd.kind != DeclKind::Field || fd.init != 0) continue;
+            if (fd.kind != DeclKind::Field || (fd.init != 0 && inst == 0)) continue;
             bool named = false;
             for (u32 child = p->nodes.data[d.init].first; child != 0 && !named; child = p->nodes.data[child].next) {
                 const Node& n = p->nodes.data[child];
@@ -45908,6 +45921,10 @@ static void check_parts_made(Sema* s, u32 fn, u32 inst) {
             if (named) continue;
             part = expr_decl_type(s, at, inst);
             if (part == 0 || is_unresolved(s, part)) continue;
+            if (p->decls.data[at].init != 0) {
+                want_maker(s, &t, at, part);
+                continue;
+            }
             bool empty = false;
             for (Type pc = canonical_type(s, part); pc.kind == TypeKind::Array; pc = canonical_type(s, part)) {
                 empty = empty || pc.b == 0;
@@ -52889,15 +52906,22 @@ static void want_initializer_constructors(Sema* s, u32 fn, u32 inst) {
     bool begun = false;
     for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
         const Node& n = p->nodes.data[child];
-        if (n.kind != NodeKind::MemInit || n.first == 0 || n.extra != n.tok + 1) continue;
+        const bool field = n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Field;
+        if (n.kind != NodeKind::MemInit || n.first == 0 || (field && n.extra != n.tok + 1)) continue;
+        // ("Bases(t)...": one for each element of a pack.)
+        if (!field && tok_is(s, skip_group(s, n.extra, p->toks.count), Tok::Ellipsis)) continue;
         if (!begun) typer_begin_inst(s, &t, fn, inst);
         begun = true;
         if (!typed_for_code(&t)) return;
-        const bool field = n.ref != 0 && p->decls.data[n.ref].kind == DeclKind::Field;
         const QualType type = field ? decl_type(s, n.ref, inst) : read_type_id(s, n.tok, n.extra, t.env);
         if (type == 0 || is_unresolved(s, type) || canonical_type(s, type).kind != TypeKind::Record || !class_not_aggregate(s, type) || std_list_element(s, type) != 0) continue;
-        const OverloadResult made = constructor_for(&t, canonical(s, type) & ~kQualMask, initializer_given(s, child), true, 0);
+        const u32 given = initializer_given(s, child);
+        const OverloadResult made = constructor_for(&t, canonical(s, type) & ~kQualMask, given, true, 0);
         if (made.kind == Overload::Chosen && made.implicit == kImplicitNone) want_body(s, made.decl, made.inst);
+        if (field) continue;  // (judged by check_member_value)
+        // (A base made from what no constructor of it takes, or from a list with a value that narrows.)
+        report_no_constructor(s, &t, n.tok, made);
+        if (given != child) report_made_by_list(&t, type, given, true);
     }
 }
 
@@ -53171,6 +53195,10 @@ static void check_member_value(Sema* s, Typer* t, const Node& n, u32 inst) {
             canonical_type(s, type).kind == TypeKind::Record && std_list_element(s, type) == 0) {
             report_deleted_copy(t, n.tok, type, type_expr(t, item, 0));
         }
+        // ("r{t}": what the list in its braces makes. Of a class that is no template, check_parts_made says it, but for a reference.)
+        const TypeKind kind = canonical_type(s, type).kind;
+        if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) report_invalid_conversion(s, t, type, n.first, true);
+        else if (inst != 0) report_made_by_list(t, type, n.first, true);
         return;
     }
     if (p->nodes.data[n.first].next != 0) return report_several_values(s, t, type, n.first);
@@ -54193,6 +54221,7 @@ static void check_parts_made(Sema* s, u32 decl) {
         const QualType type = type_record(s, base.decl, base.inst);
         const OverloadResult r = constructor_for(&t, type, 0, false, 0);
         const bool own = r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0;
+        if (own) want_body(s, r.decl, r.inst);
         if (r.kind == Overload::Chosen && r.implicit != kImplicitNone) want_made(s, type, 0, true);
         if ((own && member_hidden(s, r.decl, base, &self, c)) || member_hidden(s, only_own_function(s, type, kNameDestructor), base, &self, c)) {
             return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::MemberNotAccessible);
@@ -54203,11 +54232,16 @@ static void check_parts_made(Sema* s, u32 decl) {
     }
     for (u32 m = p->decls.data[cls].first_child; m != 0; m = p->decls.data[m].next) {
         const Decl field = p->decls.data[m];
-        if (field.kind != DeclKind::Field || field.init != 0) continue;
+        if (field.kind != DeclKind::Field) continue;
         const QualType type = objects_in(s, decl_type(s, m, 0));
         if (type == 0 || is_unresolved(s, type)) continue;
         bool given = false;
         for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) given = given || (p->nodes.data[child].kind == NodeKind::MemInit && p->nodes.data[child].ref == m);
+        if (field.init != 0) {
+            // ("R<int> a{1};")
+            if (!given && canonical_type(s, type).kind == TypeKind::Record) want_maker(s, &t, m, decl_type(s, m, 0));
+            continue;
+        }
         const TypeKind kind = canonical_type(s, type).kind;
         const bool reference = kind == TypeKind::LValueRef || kind == TypeKind::RValueRef;
         if (!given && field.name != 0 && (reference || ((canonical(s, type) & kQualConst) && const_default_inits(s, type, 0) == 0))) {
@@ -54219,6 +54253,7 @@ static void check_parts_made(Sema* s, u32 decl) {
         if (given) continue;
         const OverloadResult r = constructor_for(&t, type, 0, false, 0);
         if (r.kind == Overload::Chosen && r.implicit != kImplicitNone && field.init == 0) want_made(s, type, 0, true);
+        if (r.kind == Overload::Chosen && r.implicit == kImplicitNone && r.decl != 0) want_body(s, r.decl, r.inst);
         report_no_constructor(s, &t, d.tok, r);
         report_deleted_constructor(s, &t, d.tok, r);
         report_private_constructor(s, &t, d.tok, type, r);
@@ -54819,9 +54854,15 @@ static void want_virtuals(Sema* s, u32 ctor, u32 inst) {
 static void want_defined_object(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (p->lang_c || d.kind != DeclKind::Var || d.init != 0 || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLocal)) || decl_is_dependent(s, decl) || only_declares_variable(s, decl)) return;
+    if (p->lang_c || d.kind != DeclKind::Var || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclLocal)) || decl_is_dependent(s, decl) || only_declares_variable(s, decl)) return;
+    const QualType type = decl_type(s, decl, 0);
+    const QualType object = objects_in(s, type);
+    if (object == 0 || is_unresolved(s, object) || canonical_type(s, object).kind != TypeKind::Record) return;
     s->asking_tok = d.tok;
-    want_made(s, decl_type(s, decl, 0), 0, true);
+    if (d.init == 0) want_made(s, type, 0, true);
+    Typer t = {};
+    typer_begin(s, &t, decl);
+    want_maker(s, &t, decl, type);
 }
 
 // The explicit instantiation definitions, "template void f<int>(int);", "template class X<int>;" and "template void X<int>::f();", use

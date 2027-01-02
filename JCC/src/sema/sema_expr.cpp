@@ -15932,6 +15932,8 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
         }
     } else if (target->kind == NodeKind::Member) {
         u8 category = kLvalue;
+        // ("a.~T(0)": a destructor takes nothing.)
+        if (target->tok > 0 && tok_is(s, target->tok - 1, Tok::Tilde) && argc != 0 && as_written(t)) sema_report(s, target->tok, DiagSeverity::Error, DiagCode::NoMatchingFunction);
         if (target->tok > 0 && tok_is(s, target->tok - 1, Tok::Tilde) && argc == 0) {
             report_destructor_named(t, *target, depth);
             // "p->~T()" and "p->T::~T()": the object is ended, and the call is of nothing.
@@ -23130,6 +23132,16 @@ static void check_defined_member(Sema* s, Arena* arena, u32 decl, Slice<u32> che
         found = !compared || o.kind != DeclKind::Function || !declared_otherwise(s, decl, type, other, decl_type(s, other, 0));
     }
     if (!found) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefinesNoMember);
+    // ("struct X { constexpr int f(); }; int X::f() { return 1; }": every declaration says "constexpr" or none does.)
+    if (found && typed && compared && home == ScopeKind::Class && !befriends && !has_specifier(s, decl, Kw::constexpr_)) {
+        const u32* members = p->names.find((u64{d.scope} << 32) | d.name);
+        for (u32 other = members != nullptr ? *members : 0, steps = 0; other != 0 && steps < 256; other = p->decls.data[other].prev_named, ++steps) {
+            const Decl& o = p->decls.data[other];
+            if (other == decl || o.scope != d.scope || o.kind != DeclKind::Function || declarator_is_qualified(s, o) || signatures_differ(s, type, decl_type(s, other, 0))) continue;
+            if (has_specifier(s, other, Kw::constexpr_)) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprMismatch);
+            break;
+        }
+    }
     // ("extern const FName V;" of a namespace, defined as "FName N::V;": one variable has one type.)
     if (!found || d.kind != DeclKind::Var || type == 0 || is_unresolved(s, type)) return;
     const u32* same = p->names.find((u64{d.scope} << 32) | d.name);
@@ -27130,6 +27142,11 @@ Expr cast_expr(Typer* t, const Node& n) {
     const Type c = canonical_type(s, type);
     const u32 value_node = n.first != 0 ? s->p->nodes.data[n.first].next : 0;
     require_complete(t, type, n.tok, DiagCode::IncompleteCast);
+    // ("static_cast<void&&>(i)": there is no reference to void.)
+    if (n.kind == NodeKind::NamedCast && typed_for_code(t) && !t->in_template && (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef)) {
+        const Type referred = canonical_type(s, c.a);
+        if (referred.kind == TypeKind::Builtin && referred.builtin == Builtin::Void) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+    }
     // ("(int())a": no cast gives a function or an array.)
     // (But "(int[])(42)" and "(int[2])42" are C++20's arrays, made of what converts to an element as from values in parentheses.)
     const auto of_element = [&]() {

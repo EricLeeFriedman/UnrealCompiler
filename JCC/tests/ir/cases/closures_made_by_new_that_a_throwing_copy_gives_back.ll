@@ -83,7 +83,7 @@ L0:
 
 $"??0Counted@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$copied@V<lambda_1>@?2??run@@YAHXZ@@@YAHAEAV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$copied@V<lambda_1>@?2??run@@YAHXZ@@@YAHAEAV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v26 = alloca ptr, align 8
   %v29 = alloca ptr, align 8
@@ -108,8 +108,6 @@ L2:
   ret i32 %t7
 }
 
-$"??$copied@V<lambda_1>@?2??run@@YAHXZ@@@YAHAEAV<lambda_1>@?2??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local ptr @"??0Counted@@QEAA@AEBU0@@Z"(ptr %this, ptr %a0) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -130,7 +128,7 @@ L0:
 
 $"??0Counted@@QEAA@AEBU0@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$moved@V<lambda_1>@?2??run@@YAHXZ@@@YAHV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$moved@V<lambda_1>@?2??run@@YAHXZ@@@YAHV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v32 = alloca ptr, align 8
   %v35 = alloca ptr, align 8
@@ -180,8 +178,6 @@ L4:
   ret i32 %t23
 }
 
-$"??$moved@V<lambda_1>@?2??run@@YAHXZ@@@YAHV<lambda_1>@?2??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local void @"??1Counted@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -197,7 +193,7 @@ L1:
 
 $"??1Counted@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$copied@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$copied@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v26 = alloca ptr, align 8
   %v29 = alloca ptr, align 8
@@ -221,9 +217,7 @@ L2:
   ret i32 %t6
 }
 
-$"??$copied@V<lambda_2>@?1??run@@YAHXZ@@@YAHAEAV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$moved@V<lambda_2>@?1??run@@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$moved@V<lambda_2>@?1??run@@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %m0 = alloca [64 x i8], align 64
   %m1 = alloca [64 x i8], align 64
@@ -273,8 +267,6 @@ L4:
   %t21 = load i32, ptr %v37, align 4
   ret i32 %t21
 }
-
-$"??$moved@V<lambda_2>@?1??run@@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0Counted@@QEAA@$$QEAU0@@Z"(ptr %this, ptr %a0) comdat {
 L0:

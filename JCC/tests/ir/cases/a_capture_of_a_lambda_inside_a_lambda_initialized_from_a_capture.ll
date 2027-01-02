@@ -97,7 +97,7 @@ L0:
 
 $"?Get@Tex@@QEBAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?1???R1?1??f1@@YAHPEAUTex@@@Z@QEBA@XZ@@@YAH$$QEAV<lambda_1>@?1???R0?1??f1@@YAHPEAUTex@@@Z@QEBA@XZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$call@V<lambda_1>@?1???R1?1??f1@@YAHPEAUTex@@@Z@QEBA@XZ@@@YAH$$QEAV<lambda_1>@?1???R0?1??f1@@YAHPEAUTex@@@Z@QEBA@XZ@@Z"(ptr %a0) {
 L0:
   %v16 = alloca ptr, align 8
   store ptr %a0, ptr %v16, align 8
@@ -106,9 +106,7 @@ L0:
   ret i32 %t1
 }
 
-$"??$call@V<lambda_1>@?1???R1?1??f1@@YAHPEAUTex@@@Z@QEBA@XZ@@@YAH$$QEAV<lambda_1>@?1???R0?1??f1@@YAHPEAUTex@@@Z@QEBA@XZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?1??f1@@YAHPEAUTex@@@Z@@@YAH$$QEAV<lambda_1>@?1??f1@@YAHPEAUTex@@@Z@@Z"(ptr %a0) comdat {
+define internal i32 @"??$call@V<lambda_1>@?1??f1@@YAHPEAUTex@@@Z@@@YAH$$QEAV<lambda_1>@?1??f1@@YAHPEAUTex@@@Z@@Z"(ptr %a0) {
 L0:
   %v16 = alloca ptr, align 8
   store ptr %a0, ptr %v16, align 8
@@ -117,9 +115,7 @@ L0:
   ret i32 %t1
 }
 
-$"??$call@V<lambda_1>@?1??f1@@YAHPEAUTex@@@Z@@@YAH$$QEAV<lambda_1>@?1??f1@@YAHPEAUTex@@@Z@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?1???R1?1??f2@@YAHH@Z@QEBA@XZ@@@YAH$$QEAV<lambda_1>@?1???R0?1??f2@@YAHH@Z@QEBA@XZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$call@V<lambda_1>@?1???R1?1??f2@@YAHH@Z@QEBA@XZ@@@YAH$$QEAV<lambda_1>@?1???R0?1??f2@@YAHH@Z@QEBA@XZ@@Z"(ptr %a0) {
 L0:
   %v16 = alloca ptr, align 8
   store ptr %a0, ptr %v16, align 8
@@ -128,9 +124,7 @@ L0:
   ret i32 %t1
 }
 
-$"??$call@V<lambda_1>@?1???R1?1??f2@@YAHH@Z@QEBA@XZ@@@YAH$$QEAV<lambda_1>@?1???R0?1??f2@@YAHH@Z@QEBA@XZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@?1??f2@@YAHH@Z@@@YAH$$QEAV<lambda_1>@?1??f2@@YAHH@Z@@Z"(ptr %a0) comdat {
+define internal i32 @"??$call@V<lambda_1>@?1??f2@@YAHH@Z@@@YAH$$QEAV<lambda_1>@?1??f2@@YAHH@Z@@Z"(ptr %a0) {
 L0:
   %v16 = alloca ptr, align 8
   store ptr %a0, ptr %v16, align 8
@@ -138,8 +132,6 @@ L0:
   %t1 = call i32 @"lambda.2"(ptr %t0)
   ret i32 %t1
 }
-
-$"??$call@V<lambda_1>@?1??f2@@YAHH@Z@@@YAH$$QEAV<lambda_1>@?1??f2@@YAHH@Z@@Z" = comdat any
 
 declare void @llvm.memset.p0.i64(ptr, i8, i64, i1)
 

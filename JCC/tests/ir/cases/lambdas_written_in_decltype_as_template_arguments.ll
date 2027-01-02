@@ -78,31 +78,25 @@ L0:
   ret i32 %t8
 }
 
-define linkonce_odr dso_local i32 @"??$g@V<lambda_1_>@?1??one@@YAHXZ@@@YAHXZ"() comdat {
+define internal i32 @"??$g@V<lambda_1_>@?1??one@@YAHXZ@@@YAHXZ"() {
 L0:
   %t0 = trunc i64 1 to i32
   ret i32 %t0
 }
 
-$"??$g@V<lambda_1_>@?1??one@@YAHXZ@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$g@V<lambda_2_>@?1??one@@YAHXZ@@@YAHXZ"() comdat {
+define internal i32 @"??$g@V<lambda_2_>@?1??one@@YAHXZ@@@YAHXZ"() {
 L0:
   %t0 = trunc i64 1 to i32
   ret i32 %t0
 }
 
-$"??$g@V<lambda_2_>@?1??one@@YAHXZ@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$g@V<lambda_1>@?1??one@@YAHXZ@@@YAHXZ"() comdat {
+define internal i32 @"??$g@V<lambda_1>@?1??one@@YAHXZ@@@YAHXZ"() {
 L0:
   %t0 = trunc i64 1 to i32
   ret i32 %t0
 }
 
-$"??$g@V<lambda_1>@?1??one@@YAHXZ@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$f@V<lambda_1>@?1??one@@YAHXZ@@@YAHV<lambda_1>@?1??one@@YAHXZ@@Z"(i8 %a0) comdat {
+define internal i32 @"??$f@V<lambda_1>@?1??one@@YAHXZ@@@YAHV<lambda_1>@?1??one@@YAHXZ@@Z"(i8 %a0) {
 L0:
   %v12 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v12, align 1
@@ -110,15 +104,11 @@ L0:
   ret i32 %t0
 }
 
-$"??$f@V<lambda_1>@?1??one@@YAHXZ@@@YAHV<lambda_1>@?1??one@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$g@V<lambda_3_>@?1??two@@YAHXZ@@@YAHXZ"() comdat {
+define internal i32 @"??$g@V<lambda_3_>@?1??two@@YAHXZ@@@YAHXZ"() {
 L0:
   %t0 = trunc i64 1 to i32
   ret i32 %t0
 }
-
-$"??$g@V<lambda_3_>@?1??two@@YAHXZ@@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$g@V<lambda_4>@?A0x74C3D617@@@@YAHXZ"() comdat {
 L0:
@@ -136,19 +126,15 @@ L0:
 
 $"??$four@H@@YAHXZ" = comdat any
 
-define linkonce_odr dso_local zeroext i1 @"??$has_named_overload@V<lambda_6_>@?1??four_checks@@YAHXZ@@@YA_NXZ"() comdat {
+define internal zeroext i1 @"??$has_named_overload@V<lambda_6_>@?1??four_checks@@YAHXZ@@@YA_NXZ"() {
 L0:
   ret i1 false
 }
 
-$"??$has_named_overload@V<lambda_6_>@?1??four_checks@@YAHXZ@@@YA_NXZ" = comdat any
-
-define linkonce_odr dso_local zeroext i1 @"??$has_named_overload@V<lambda_7_>@?1??four_checks@@YAHXZ@@@YA_NXZ"() comdat {
+define internal zeroext i1 @"??$has_named_overload@V<lambda_7_>@?1??four_checks@@YAHXZ@@@YA_NXZ"() {
 L0:
   ret i1 false
 }
-
-$"??$has_named_overload@V<lambda_7_>@?1??four_checks@@YAHXZ@@@YA_NXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$g@V<lambda_5_>@?1???$four@H@@YAHXZ@@@YAHXZ"() comdat {
 L0:

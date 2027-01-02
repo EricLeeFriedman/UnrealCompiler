@@ -107,7 +107,7 @@ L0:
 
 $"??0Heavy@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$all@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) comdat {
+define internal i32 @"??$all@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z"(i8 %a0) {
 L0:
   %v42 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v42, align 1
@@ -122,9 +122,7 @@ L0:
   ret i32 %t7
 }
 
-$"??$all@V<lambda_1>@?1??run@@YAHXZ@@@YAHV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$all@V<lambda_2>@?1??run@@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@@Z"(i32 %a0) comdat {
+define internal i32 @"??$all@V<lambda_2>@?1??run@@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@@Z"(i32 %a0) {
 L0:
   %v42 = alloca [4 x i8], align 4
   store i32 %a0, ptr %v42, align 4
@@ -139,9 +137,7 @@ L0:
   ret i32 %t7
 }
 
-$"??$all@V<lambda_2>@?1??run@@YAHXZ@@@YAHV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$all@V<lambda_3>@?1??run@@YAHXZ@@@YAHV<lambda_3>@?1??run@@YAHXZ@@Z"(i64 %a0) comdat {
+define internal i32 @"??$all@V<lambda_3>@?1??run@@YAHXZ@@@YAHV<lambda_3>@?1??run@@YAHXZ@@Z"(i64 %a0) {
 L0:
   %v42 = alloca [8 x i8], align 8
   store i64 %a0, ptr %v42, align 8
@@ -155,8 +151,6 @@ L0:
   %t7 = add nsw i32 %t4, %t6
   ret i32 %t7
 }
-
-$"??$all@V<lambda_3>@?1??run@@YAHXZ@@@YAHV<lambda_3>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0Heavy@@QEAA@AEBU0@@Z"(ptr %this, ptr %a0) comdat {
 L0:
@@ -176,7 +170,7 @@ L0:
 
 $"??0Heavy@@QEAA@AEBU0@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$all@V<lambda_4>@?1??run@@YAHXZ@@@YAHV<lambda_4>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal i32 @"??$all@V<lambda_4>@?1??run@@YAHXZ@@@YAHV<lambda_4>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v42 = alloca ptr, align 8
   store ptr %a0, ptr %v42, align 8
@@ -192,8 +186,6 @@ L0:
   ret i32 %t7
 }
 
-$"??$all@V<lambda_4>@?1??run@@YAHXZ@@@YAHV<lambda_4>@?1??run@@YAHXZ@@Z" = comdat any
-
 define linkonce_odr dso_local void @"??1Heavy@@QEAA@XZ"(ptr %this) comdat {
 L0:
   %this.addr = alloca ptr, align 8
@@ -206,7 +198,7 @@ L1:
 
 $"??1Heavy@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$bits@U?$Plain@V<lambda_1>@?1??run@@YAHXZ@@@@@YAHXZ"() comdat {
+define internal i32 @"??$bits@U?$Plain@V<lambda_1>@?1??run@@YAHXZ@@@@@YAHXZ"() {
 L0:
   %t0 = zext i1 true to i32
   %t1 = mul nsw i32 %t0, 2
@@ -236,9 +228,7 @@ L0:
   ret i32 %t24
 }
 
-$"??$bits@U?$Plain@V<lambda_1>@?1??run@@YAHXZ@@@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$bits@U?$Kept@V<lambda_1>@?1??run@@YAHXZ@@@@@YAHXZ"() comdat {
+define internal i32 @"??$bits@U?$Kept@V<lambda_1>@?1??run@@YAHXZ@@@@@YAHXZ"() {
 L0:
   %t0 = zext i1 false to i32
   %t1 = mul nsw i32 %t0, 2
@@ -268,9 +258,7 @@ L0:
   ret i32 %t24
 }
 
-$"??$bits@U?$Kept@V<lambda_1>@?1??run@@YAHXZ@@@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$bits@U?$Any@V<lambda_1>@?1??run@@YAHXZ@@@@@YAHXZ"() comdat {
+define internal i32 @"??$bits@U?$Any@V<lambda_1>@?1??run@@YAHXZ@@@@@YAHXZ"() {
 L0:
   %t0 = zext i1 false to i32
   %t1 = mul nsw i32 %t0, 2
@@ -300,9 +288,7 @@ L0:
   ret i32 %t24
 }
 
-$"??$bits@U?$Any@V<lambda_1>@?1??run@@YAHXZ@@@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$bits@U?$Plain@V<lambda_2>@?1??run@@YAHXZ@@@@@YAHXZ"() comdat {
+define internal i32 @"??$bits@U?$Plain@V<lambda_2>@?1??run@@YAHXZ@@@@@YAHXZ"() {
 L0:
   %t0 = zext i1 false to i32
   %t1 = mul nsw i32 %t0, 2
@@ -332,9 +318,7 @@ L0:
   ret i32 %t24
 }
 
-$"??$bits@U?$Plain@V<lambda_2>@?1??run@@YAHXZ@@@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$bits@U?$Kept@V<lambda_2>@?1??run@@YAHXZ@@@@@YAHXZ"() comdat {
+define internal i32 @"??$bits@U?$Kept@V<lambda_2>@?1??run@@YAHXZ@@@@@YAHXZ"() {
 L0:
   %t0 = zext i1 false to i32
   %t1 = mul nsw i32 %t0, 2
@@ -364,9 +348,7 @@ L0:
   ret i32 %t24
 }
 
-$"??$bits@U?$Kept@V<lambda_2>@?1??run@@YAHXZ@@@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$bits@U?$Any@V<lambda_2>@?1??run@@YAHXZ@@@@@YAHXZ"() comdat {
+define internal i32 @"??$bits@U?$Any@V<lambda_2>@?1??run@@YAHXZ@@@@@YAHXZ"() {
 L0:
   %t0 = zext i1 false to i32
   %t1 = mul nsw i32 %t0, 2
@@ -396,9 +378,7 @@ L0:
   ret i32 %t24
 }
 
-$"??$bits@U?$Any@V<lambda_2>@?1??run@@YAHXZ@@@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$bits@U?$Plain@V<lambda_3>@?1??run@@YAHXZ@@@@@YAHXZ"() comdat {
+define internal i32 @"??$bits@U?$Plain@V<lambda_3>@?1??run@@YAHXZ@@@@@YAHXZ"() {
 L0:
   %t0 = zext i1 false to i32
   %t1 = mul nsw i32 %t0, 2
@@ -428,9 +408,7 @@ L0:
   ret i32 %t24
 }
 
-$"??$bits@U?$Plain@V<lambda_3>@?1??run@@YAHXZ@@@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$bits@U?$Kept@V<lambda_3>@?1??run@@YAHXZ@@@@@YAHXZ"() comdat {
+define internal i32 @"??$bits@U?$Kept@V<lambda_3>@?1??run@@YAHXZ@@@@@YAHXZ"() {
 L0:
   %t0 = zext i1 false to i32
   %t1 = mul nsw i32 %t0, 2
@@ -460,9 +438,7 @@ L0:
   ret i32 %t24
 }
 
-$"??$bits@U?$Kept@V<lambda_3>@?1??run@@YAHXZ@@@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$bits@U?$Any@V<lambda_3>@?1??run@@YAHXZ@@@@@YAHXZ"() comdat {
+define internal i32 @"??$bits@U?$Any@V<lambda_3>@?1??run@@YAHXZ@@@@@YAHXZ"() {
 L0:
   %t0 = zext i1 false to i32
   %t1 = mul nsw i32 %t0, 2
@@ -492,9 +468,7 @@ L0:
   ret i32 %t24
 }
 
-$"??$bits@U?$Any@V<lambda_3>@?1??run@@YAHXZ@@@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$bits@U?$Plain@V<lambda_4>@?1??run@@YAHXZ@@@@@YAHXZ"() comdat {
+define internal i32 @"??$bits@U?$Plain@V<lambda_4>@?1??run@@YAHXZ@@@@@YAHXZ"() {
 L0:
   %t0 = zext i1 false to i32
   %t1 = mul nsw i32 %t0, 2
@@ -524,9 +498,7 @@ L0:
   ret i32 %t24
 }
 
-$"??$bits@U?$Plain@V<lambda_4>@?1??run@@YAHXZ@@@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$bits@U?$Kept@V<lambda_4>@?1??run@@YAHXZ@@@@@YAHXZ"() comdat {
+define internal i32 @"??$bits@U?$Kept@V<lambda_4>@?1??run@@YAHXZ@@@@@YAHXZ"() {
 L0:
   %t0 = zext i1 false to i32
   %t1 = mul nsw i32 %t0, 2
@@ -556,9 +528,7 @@ L0:
   ret i32 %t24
 }
 
-$"??$bits@U?$Kept@V<lambda_4>@?1??run@@YAHXZ@@@@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$bits@U?$Any@V<lambda_4>@?1??run@@YAHXZ@@@@@YAHXZ"() comdat {
+define internal i32 @"??$bits@U?$Any@V<lambda_4>@?1??run@@YAHXZ@@@@@YAHXZ"() {
 L0:
   %t0 = zext i1 false to i32
   %t1 = mul nsw i32 %t0, 2
@@ -587,8 +557,6 @@ L0:
   %t24 = add nsw i32 %t21, %t23
   ret i32 %t24
 }
-
-$"??$bits@U?$Any@V<lambda_4>@?1??run@@YAHXZ@@@@@YAHXZ" = comdat any
 
 declare void @llvm.memcpy.p0.p0.i64(ptr, ptr, i64, i1)
 

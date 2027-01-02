@@ -144,7 +144,7 @@ L0:
 
 $"??0Ref@@QEAA@AEBU0@@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??$add@V<lambda_1>@?2??run@@YAHXZ@@@YAPEAUB@@$$QEAV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal ptr @"??$add@V<lambda_1>@?2??run@@YAHXZ@@@YAPEAUB@@$$QEAV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %v36 = alloca ptr, align 8
   store ptr %a0, ptr %v36, align 8
@@ -153,8 +153,6 @@ L0:
   %t2 = call ptr @"??0?$P@V<lambda_1>@?2??run@@YAHXZ@@@QEAA@$$QEAV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %t0, ptr %t1)
   ret ptr %t0
 }
-
-$"??$add@V<lambda_1>@?2??run@@YAHXZ@@@YAPEAUB@@$$QEAV<lambda_1>@?2??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local void @"??1Ref@@QEAA@XZ"(ptr %this) comdat {
 L0:
@@ -173,7 +171,7 @@ L1:
 
 $"??1Ref@@QEAA@XZ" = comdat any
 
-define linkonce_odr dso_local ptr @"??0?$P@V<lambda_1>@?2??run@@YAHXZ@@@QEAA@$$QEAV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??0?$P@V<lambda_1>@?2??run@@YAHXZ@@@QEAA@$$QEAV<lambda_1>@?2??run@@YAHXZ@@Z"(ptr %this, ptr %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v30 = alloca ptr, align 8
@@ -193,15 +191,11 @@ L0:
   ret ptr %t7
 }
 
-$"??0?$P@V<lambda_1>@?2??run@@YAHXZ@@@QEAA@$$QEAV<lambda_1>@?2??run@@YAHXZ@@Z" = comdat any
-
 @"??_7B@@6B@" = linkonce_odr dso_local unnamed_addr constant [2 x ptr] [ptr @"??_GB@@UEAAPEAXI@Z", ptr @"?Execute@B@@UEAAHH@Z"], comdat, align 8
 
 $"??_7B@@6B@" = comdat any
 
-@"??_7?$P@V<lambda_1>@?2??run@@YAHXZ@@@6B@" = linkonce_odr dso_local unnamed_addr constant [2 x ptr] [ptr @"??_G?$P@V<lambda_1>@?2??run@@YAHXZ@@@UEAAPEAXI@Z", ptr @"?Execute@?$P@V<lambda_1>@?2??run@@YAHXZ@@@UEAAHH@Z"], comdat, align 8
-
-$"??_7?$P@V<lambda_1>@?2??run@@YAHXZ@@@6B@" = comdat any
+@"??_7?$P@V<lambda_1>@?2??run@@YAHXZ@@@6B@" = internal unnamed_addr constant [2 x ptr] [ptr @"??_G?$P@V<lambda_1>@?2??run@@YAHXZ@@@UEAAPEAXI@Z", ptr @"?Execute@?$P@V<lambda_1>@?2??run@@YAHXZ@@@UEAAHH@Z"], align 8
 
 define linkonce_odr dso_local ptr @"??_GB@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
 L0:
@@ -216,7 +210,7 @@ L2:
 
 $"??_GB@@UEAAPEAXI@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??_G?$P@V<lambda_1>@?2??run@@YAHXZ@@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
+define internal ptr @"??_G?$P@V<lambda_1>@?2??run@@YAHXZ@@@UEAAPEAXI@Z"(ptr %this, i32 %flags) {
 L0:
   %t0 = getelementptr inbounds i8, ptr %this, i64 16
   call void @"??1Ref@@QEAA@XZ"(ptr %t0)
@@ -242,7 +236,7 @@ L0:
 
 $"?Execute@B@@UEAAHH@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?Execute@?$P@V<lambda_1>@?2??run@@YAHXZ@@@UEAAHH@Z"(ptr %this, i32 %a0) comdat {
+define internal i32 @"?Execute@?$P@V<lambda_1>@?2??run@@YAHXZ@@@UEAAHH@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v32 = alloca i32, align 4
@@ -254,8 +248,6 @@ L0:
   %t3 = call i32 @"lambda.0"(ptr %t1, i32 %t2)
   ret i32 %t3
 }
-
-$"?Execute@?$P@V<lambda_1>@?2??run@@YAHXZ@@@UEAAHH@Z" = comdat any
 
 declare dso_local void @"??3@YAXPEAX_K@Z"(ptr, i64)
 

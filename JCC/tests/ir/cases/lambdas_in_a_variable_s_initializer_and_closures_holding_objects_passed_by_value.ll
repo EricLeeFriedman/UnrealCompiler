@@ -108,7 +108,7 @@ L0:
   ret i32 %t11
 }
 
-define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@Dump@?A0x74C3D617@UE@@@@YAHV<lambda_1>@Dump@?A0x74C3D617@UE@@@Z"(i8 %a0) comdat {
+define internal i32 @"??$call@V<lambda_1>@Dump@?A0x74C3D617@UE@@@@YAHV<lambda_1>@Dump@?A0x74C3D617@UE@@@Z"(i8 %a0) {
 L0:
   %v21 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v21, align 1
@@ -116,9 +116,7 @@ L0:
   ret i32 %t0
 }
 
-$"??$call@V<lambda_1>@Dump@?A0x74C3D617@UE@@@@YAHV<lambda_1>@Dump@?A0x74C3D617@UE@@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$call@V<lambda_1>@Two@?A0x74C3D617@UE@@@@YAHV<lambda_1>@Two@?A0x74C3D617@UE@@@Z"(i8 %a0) comdat {
+define internal i32 @"??$call@V<lambda_1>@Two@?A0x74C3D617@UE@@@@YAHV<lambda_1>@Two@?A0x74C3D617@UE@@@Z"(i8 %a0) {
 L0:
   %v21 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v21, align 1
@@ -126,17 +124,13 @@ L0:
   ret i32 %t0
 }
 
-$"??$call@V<lambda_1>@Two@?A0x74C3D617@UE@@@@YAHV<lambda_1>@Two@?A0x74C3D617@UE@@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$call@V<lambda_2>@Two@?A0x74C3D617@UE@@@@YAHV<lambda_2>@Two@?A0x74C3D617@UE@@@Z"(i8 %a0) comdat {
+define internal i32 @"??$call@V<lambda_2>@Two@?A0x74C3D617@UE@@@@YAHV<lambda_2>@Two@?A0x74C3D617@UE@@@Z"(i8 %a0) {
 L0:
   %v21 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v21, align 1
   %t0 = call i32 @"lambda.2"(ptr %v21, i32 2)
   ret i32 %t0
 }
-
-$"??$call@V<lambda_2>@Two@?A0x74C3D617@UE@@@@YAHV<lambda_2>@Two@?A0x74C3D617@UE@@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0Id@@QEAA@AEBU0@@Z"(ptr %this, ptr %a0) comdat {
 L0:
@@ -167,7 +161,7 @@ L0:
 
 $"?get@Id@@QEBAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$find@V<lambda_1>@?1??use@@YAHAEBUId@@@Z@@@YAHV<lambda_1>@?1??use@@YAHAEBUId@@@Z@@Z"(ptr %a0) comdat {
+define internal i32 @"??$find@V<lambda_1>@?1??use@@YAHAEBUId@@@Z@@@YAHV<lambda_1>@?1??use@@YAHAEBUId@@@Z@@Z"(ptr %a0) {
 L0:
   %v42 = alloca ptr, align 8
   store ptr %a0, ptr %v42, align 8
@@ -183,8 +177,6 @@ L3:
   call void @"??1Id@@QEAA@XZ"(ptr %a0)
   ret i32 %t2
 }
-
-$"??$find@V<lambda_1>@?1??use@@YAHAEBUId@@@Z@@@YAHV<lambda_1>@?1??use@@YAHAEBUId@@@Z@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??0Id@@QEAA@H@Z"(ptr %this, i32 %a0) comdat {
 L0:

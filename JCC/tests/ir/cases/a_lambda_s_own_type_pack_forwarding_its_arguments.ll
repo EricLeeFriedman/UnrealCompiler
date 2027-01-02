@@ -65,7 +65,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$call@V<lambda_1>@?1??run@@YAHXZ@@@YAXAEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) comdat {
+define internal void @"??$call@V<lambda_1>@?1??run@@YAHXZ@@@YAXAEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v51 = alloca ptr, align 8
@@ -75,8 +75,6 @@ L0:
   call void @"lambda.1"(ptr %t0, ptr %m0)
   ret void
 }
-
-$"??$call@V<lambda_1>@?1??run@@YAHXZ@@@YAXAEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local ptr @"??$fwd@H@@YA$$QEAHAEAH@Z"(ptr %a0) comdat {
 L0:

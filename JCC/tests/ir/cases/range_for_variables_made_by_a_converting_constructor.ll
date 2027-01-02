@@ -25,65 +25,64 @@ L2:
   %t6 = mul i64 %t5, 2
   %t7 = getelementptr inbounds i8, ptr %v25, i64 %t6
   %t8 = trunc i32 %t3 to i16
-  %t9 = trunc i16 %t8 to i8
-  %t10 = load i8, ptr %t7, align 1
-  %t11 = and i8 %t10, -32
-  %t12 = and i8 %t9, 31
-  %t13 = shl i8 %t12, 0
-  %t14 = or i8 %t11, %t13
-  store i8 %t14, ptr %t7, align 1
-  %t15 = load i32, ptr %v26, align 4
-  %t16 = mul nsw i32 10, %t15
-  %t17 = load i32, ptr %v26, align 4
-  %t18 = sext i32 %t17 to i64
-  %t19 = mul i64 %t18, 2
-  %t20 = getelementptr inbounds i8, ptr %v25, i64 %t19
-  %t21 = trunc i32 %t16 to i16
-  %t22 = load i16, ptr %t20, align 1
-  %t23 = and i16 %t22, -65505
-  %t24 = and i16 %t21, 2047
-  %t25 = shl i16 %t24, 5
-  %t26 = or i16 %t23, %t25
-  store i16 %t26, ptr %t20, align 1
+  %t9 = load i16, ptr %t7, align 1
+  %t10 = and i16 %t9, -32
+  %t11 = and i16 %t8, 31
+  %t12 = shl i16 %t11, 0
+  %t13 = or i16 %t10, %t12
+  store i16 %t13, ptr %t7, align 1
+  %t14 = load i32, ptr %v26, align 4
+  %t15 = mul nsw i32 10, %t14
+  %t16 = load i32, ptr %v26, align 4
+  %t17 = sext i32 %t16 to i64
+  %t18 = mul i64 %t17, 2
+  %t19 = getelementptr inbounds i8, ptr %v25, i64 %t18
+  %t20 = trunc i32 %t15 to i16
+  %t21 = load i16, ptr %t19, align 1
+  %t22 = and i16 %t21, -65505
+  %t23 = and i16 %t20, 2047
+  %t24 = shl i16 %t23, 5
+  %t25 = or i16 %t22, %t24
+  store i16 %t25, ptr %t19, align 1
   br label %L3
 L3:
-  %t27 = load i32, ptr %v26, align 4
-  %t28 = add nsw i32 %t27, 1
-  store i32 %t28, ptr %v26, align 4
+  %t26 = load i32, ptr %v26, align 4
+  %t27 = add nsw i32 %t26, 1
+  store i32 %t27, ptr %v26, align 4
   br label %L1
 L4:
   store i32 0, ptr %v27, align 4
   store ptr %v25, ptr %m0, align 8
-  %t29 = getelementptr inbounds i8, ptr %v25, i64 8
-  store ptr %t29, ptr %m1, align 8
+  %t28 = getelementptr inbounds i8, ptr %v25, i64 8
+  store ptr %t28, ptr %m1, align 8
   br label %L5
 L5:
-  %t30 = load ptr, ptr %m0, align 8
-  %t31 = load ptr, ptr %m1, align 8
-  %t32 = icmp ne ptr %t30, %t31
-  br i1 %t32, label %L6, label %L8
+  %t29 = load ptr, ptr %m0, align 8
+  %t30 = load ptr, ptr %m1, align 8
+  %t31 = icmp ne ptr %t29, %t30
+  br i1 %t31, label %L6, label %L8
 L6:
-  %t33 = load ptr, ptr %m0, align 8
-  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %m2, ptr align 2 %t33, i64 2, i1 false)
-  %t34 = load i16, ptr %m2, align 2
-  %t35 = call ptr @"??0Unpacked@@QEAA@UPacked@@@Z"(ptr %v28, i16 %t34)
-  %t36 = load i32, ptr %v28, align 4
-  %t37 = mul nsw i32 %t36, 100
-  %t38 = getelementptr inbounds i8, ptr %v28, i64 4
-  %t39 = load i32, ptr %t38, align 4
-  %t40 = add nsw i32 %t37, %t39
-  %t41 = load i32, ptr %v27, align 4
-  %t42 = add nsw i32 %t41, %t40
-  store i32 %t42, ptr %v27, align 4
+  %t32 = load ptr, ptr %m0, align 8
+  call void @llvm.memcpy.p0.p0.i64(ptr align 2 %m2, ptr align 2 %t32, i64 2, i1 false)
+  %t33 = load i16, ptr %m2, align 2
+  %t34 = call ptr @"??0Unpacked@@QEAA@UPacked@@@Z"(ptr %v28, i16 %t33)
+  %t35 = load i32, ptr %v28, align 4
+  %t36 = mul nsw i32 %t35, 100
+  %t37 = getelementptr inbounds i8, ptr %v28, i64 4
+  %t38 = load i32, ptr %t37, align 4
+  %t39 = add nsw i32 %t36, %t38
+  %t40 = load i32, ptr %v27, align 4
+  %t41 = add nsw i32 %t40, %t39
+  store i32 %t41, ptr %v27, align 4
   br label %L7
 L7:
-  %t43 = load ptr, ptr %m0, align 8
-  %t44 = getelementptr inbounds i8, ptr %t43, i64 2
-  store ptr %t44, ptr %m0, align 8
+  %t42 = load ptr, ptr %m0, align 8
+  %t43 = getelementptr inbounds i8, ptr %t42, i64 2
+  store ptr %t43, ptr %m0, align 8
   br label %L5
 L8:
-  %t45 = load i32, ptr %v27, align 4
-  ret i32 %t45
+  %t44 = load i32, ptr %v27, align 4
+  ret i32 %t44
 }
 
 define linkonce_odr dso_local ptr @"??0Unpacked@@QEAA@UPacked@@@Z"(ptr %this, i16 %a0) comdat {

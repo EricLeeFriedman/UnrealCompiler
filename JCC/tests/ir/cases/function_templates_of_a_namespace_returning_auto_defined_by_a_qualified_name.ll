@@ -76,7 +76,7 @@ L0:
   ret i1 %t6
 }
 
-define linkonce_odr dso_local zeroext i1 @"??$GetWith@HV<lambda_1>@?1??run@@YAHXZ@@Helpers@@YA?A_TPEBHHV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0, i32 %a1, i8 %a2) comdat {
+define internal zeroext i1 @"??$GetWith@HV<lambda_1>@?1??run@@YAHXZ@@Helpers@@YA?A_TPEBHHV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %a0, i32 %a1, i8 %a2) {
 L0:
   %m0 = alloca [16 x i8], align 8
   %v30 = alloca ptr, align 8
@@ -102,8 +102,6 @@ L2:
   %t6 = call zeroext i1 @"lambda.2"(ptr %v35, i32 %t5)
   ret i1 %t6
 }
-
-$"??$GetWith@HV<lambda_1>@?1??run@@YAHXZ@@Helpers@@YA?A_TPEBHHV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$Scaled@J@Helpers@@YA?A_PJH@Z"(i32 %a0, i32 %a1) comdat {
 L0:

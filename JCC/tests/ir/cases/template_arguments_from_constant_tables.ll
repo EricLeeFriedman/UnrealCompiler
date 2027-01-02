@@ -215,13 +215,11 @@ L0:
 
 $"??$call@$1?one@@YAHXZ@@YAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$call@$1?__invoke@V<lambda_1>@rows@?A0x74C3D617@@@@@YAHXZ"() comdat {
+define internal i32 @"??$call@$1?__invoke@V<lambda_1>@rows@?A0x74C3D617@@@@@YAHXZ"() {
 L0:
   %t0 = call i32 @"lambda.0.invoke"()
   ret i32 %t0
 }
-
-$"??$call@$1?__invoke@V<lambda_1>@rows@?A0x74C3D617@@@@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$named@$0A@@@YAHXZ"() comdat {
 L0:

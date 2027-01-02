@@ -1003,7 +1003,7 @@ L2:
 
 $"??$tmpl@N@@YANNH@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$guarded@V<lambda_1>@?1??t2@@YAHXZ@@@YAHV<lambda_1>@?1??t2@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__C_specific_handler {
+define internal i32 @"??$guarded@V<lambda_1>@?1??t2@@YAHXZ@@@YAHV<lambda_1>@?1??t2@@YAHXZ@@Z"(i8 %a0) personality ptr @__C_specific_handler {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v89 = alloca [1 x i8], align 1
@@ -1032,8 +1032,6 @@ L2:
   %t5 = load i32, ptr %v92, align 4
   ret i32 %t5
 }
-
-$"??$guarded@V<lambda_1>@?1??t2@@YAHXZ@@@YAHV<lambda_1>@?1??t2@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.8"(ptr %closure) {
 L0:
@@ -1107,7 +1105,7 @@ L2:
 
 $"?go@S@@QEAAHH@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$guarded@V<lambda_1>@?1??t3@@YAHXZ@@@YAHV<lambda_1>@?1??t3@@YAHXZ@@Z"(i64 %a0) comdat personality ptr @__C_specific_handler {
+define internal i32 @"??$guarded@V<lambda_1>@?1??t3@@YAHXZ@@@YAHV<lambda_1>@?1??t3@@YAHXZ@@Z"(i64 %a0) personality ptr @__C_specific_handler {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v89 = alloca [8 x i8], align 8
@@ -1136,8 +1134,6 @@ L2:
   %t5 = load i32, ptr %v92, align 4
   ret i32 %t5
 }
-
-$"??$guarded@V<lambda_1>@?1??t3@@YAHXZ@@@YAHV<lambda_1>@?1??t3@@YAHXZ@@Z" = comdat any
 
 define internal noundef i32 @"?filt$0@0@filt@S@@QEAAHH@Z"(ptr noundef %seh.info, ptr noundef %seh.frame) {
 L0:
@@ -1227,7 +1223,7 @@ L4:
 
 $"??0Big@@QEAA@H@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$guarded@V<lambda_1>@?1??t5@@YAHXZ@@@YAHV<lambda_1>@?1??t5@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__C_specific_handler {
+define internal i32 @"??$guarded@V<lambda_1>@?1??t5@@YAHXZ@@@YAHV<lambda_1>@?1??t5@@YAHXZ@@Z"(i8 %a0) personality ptr @__C_specific_handler {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v89 = alloca [1 x i8], align 1
@@ -1257,9 +1253,7 @@ L2:
   ret i32 %t5
 }
 
-$"??$guarded@V<lambda_1>@?1??t5@@YAHXZ@@@YAHV<lambda_1>@?1??t5@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$guarded@V<lambda_2>@?1??t5@@YAHXZ@@@YAHV<lambda_2>@?1??t5@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__C_specific_handler {
+define internal i32 @"??$guarded@V<lambda_2>@?1??t5@@YAHXZ@@@YAHV<lambda_2>@?1??t5@@YAHXZ@@Z"(i8 %a0) personality ptr @__C_specific_handler {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v89 = alloca [1 x i8], align 1
@@ -1289,9 +1283,7 @@ L2:
   ret i32 %t5
 }
 
-$"??$guarded@V<lambda_2>@?1??t5@@YAHXZ@@@YAHV<lambda_2>@?1??t5@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$guarded@V<lambda_1>@?1??t9@@YAHXZ@@@YAHV<lambda_1>@?1??t9@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__C_specific_handler {
+define internal i32 @"??$guarded@V<lambda_1>@?1??t9@@YAHXZ@@@YAHV<lambda_1>@?1??t9@@YAHXZ@@Z"(i8 %a0) personality ptr @__C_specific_handler {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v89 = alloca [1 x i8], align 1
@@ -1321,9 +1313,7 @@ L2:
   ret i32 %t5
 }
 
-$"??$guarded@V<lambda_1>@?1??t9@@YAHXZ@@@YAHV<lambda_1>@?1??t9@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$guarded@V<lambda_1>@?1??t10@@YAHXZ@@@YAHV<lambda_1>@?1??t10@@YAHXZ@@Z"(i8 %a0) comdat personality ptr @__C_specific_handler {
+define internal i32 @"??$guarded@V<lambda_1>@?1??t10@@YAHXZ@@@YAHV<lambda_1>@?1??t10@@YAHXZ@@Z"(i8 %a0) personality ptr @__C_specific_handler {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v89 = alloca [1 x i8], align 1
@@ -1352,8 +1342,6 @@ L2:
   %t5 = load i32, ptr %v92, align 4
   ret i32 %t5
 }
-
-$"??$guarded@V<lambda_1>@?1??t10@@YAHXZ@@@YAHV<lambda_1>@?1??t10@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"?add@@YAIIH@Z"(i32 %a0, i32 %a1) {
 L0:

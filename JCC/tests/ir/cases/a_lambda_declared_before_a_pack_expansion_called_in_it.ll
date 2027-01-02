@@ -90,7 +90,7 @@ L0:
   ret float %t9
 }
 
-define linkonce_odr dso_local void @"??$map@V<lambda_1>@?1??run@@YAHXZ@U?$Vec@$03M@@U3@$$Z$0A@$00$01$02@@YA?AU?$Vec@$03M@@U?$index_sequence@$0A@$00$01$02@std@@$$QEAV<lambda_1>@?1??run@@YAHXZ@AEBU0@2@Z"(ptr sret([16 x i8]) align 4 %ret, i8 %a0, ptr %a1, ptr %a2, ptr %a3) comdat {
+define internal void @"??$map@V<lambda_1>@?1??run@@YAHXZ@U?$Vec@$03M@@U3@$$Z$0A@$00$01$02@@YA?AU?$Vec@$03M@@U?$index_sequence@$0A@$00$01$02@std@@$$QEAV<lambda_1>@?1??run@@YAHXZ@AEBU0@2@Z"(ptr sret([16 x i8]) align 4 %ret, i8 %a0, ptr %a1, ptr %a2, ptr %a3) {
 L0:
   %m0 = alloca [24 x i8], align 8
   %v27 = alloca [1 x i8], align 1
@@ -126,8 +126,6 @@ L0:
   store float %t11, ptr %t10, align 4
   ret void
 }
-
-$"??$map@V<lambda_1>@?1??run@@YAHXZ@U?$Vec@$03M@@U3@$$Z$0A@$00$01$02@@YA?AU?$Vec@$03M@@U?$index_sequence@$0A@$00$01$02@std@@$$QEAV<lambda_1>@?1??run@@YAHXZ@AEBU0@2@Z" = comdat any
 
 define linkonce_odr dso_local float @"??A?$Vec@$03M@@QEBAMH@Z"(ptr %this, i32 %a0) comdat {
 L0:

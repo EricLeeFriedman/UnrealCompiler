@@ -86,7 +86,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_1>@?1??run@@YAHXZ@@?$Fn@$$A6AXAEBHH@Z@@QEAA@$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??$?0V<lambda_1>@?1??run@@YAHXZ@@?$Fn@$$A6AXAEBHH@Z@@QEAA@$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z"(ptr %this, ptr %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %this.addr = alloca ptr, align 8
@@ -102,8 +102,6 @@ L0:
   %t4 = load ptr, ptr %this.addr, align 8
   ret ptr %t4
 }
-
-$"??$?0V<lambda_1>@?1??run@@YAHXZ@@?$Fn@$$A6AXAEBHH@Z@@QEAA@$$QEAV<lambda_1>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$Visit@UM@@@@YAHAEBUM@@$$QEAV?$Fn@$$A6AXAEBHH@Z@@@Z"(ptr %a0, ptr %a1) comdat {
 L0:
@@ -149,7 +147,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local ptr @"??$?0V<lambda_2>@?1??run@@YAHXZ@@?$Fn@$$A6AHH@Z@@QEAA@$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %this, ptr %a0) comdat {
+define internal ptr @"??$?0V<lambda_2>@?1??run@@YAHXZ@@?$Fn@$$A6AHH@Z@@QEAA@$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z"(ptr %this, ptr %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %this.addr = alloca ptr, align 8
@@ -165,8 +163,6 @@ L0:
   %t4 = load ptr, ptr %this.addr, align 8
   ret ptr %t4
 }
-
-$"??$?0V<lambda_2>@?1??run@@YAHXZ@@?$Fn@$$A6AHH@Z@@QEAA@$$QEAV<lambda_2>@?1??run@@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local i32 @"??$Peek@UM@@@@YAHAEBUM@@AEBV?$Fn@$$A6AHH@Z@@@Z"(ptr %a0, ptr %a1) comdat {
 L0:

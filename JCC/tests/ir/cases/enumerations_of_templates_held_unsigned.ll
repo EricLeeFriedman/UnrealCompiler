@@ -285,216 +285,212 @@ L0:
   %v89 = alloca [32 x i8], align 8
   %v90 = alloca i32, align 4
   call void @llvm.memset.p0.i64(ptr align 8 %v89, i8 0, i64 32, i1 false)
-  %t0 = trunc i32 3 to i8
-  %t1 = load i8, ptr %v89, align 1
-  %t2 = and i8 %t1, -4
-  %t3 = and i8 %t0, 3
-  %t4 = shl i8 %t3, 0
-  %t5 = or i8 %t2, %t4
-  store i8 %t5, ptr %v89, align 1
-  %t6 = trunc i32 2 to i8
-  %t7 = load i8, ptr %v89, align 1
-  %t8 = and i8 %t7, -97
-  %t9 = and i8 %t6, 3
-  %t10 = shl i8 %t9, 5
-  %t11 = or i8 %t8, %t10
-  store i8 %t11, ptr %v89, align 1
-  %t12 = trunc i32 4294967295 to i8
-  %t13 = load i8, ptr %v89, align 1
-  %t14 = and i8 %t13, -29
-  %t15 = and i8 %t12, 7
-  %t16 = shl i8 %t15, 2
-  %t17 = or i8 %t14, %t16
-  store i8 %t17, ptr %v89, align 1
-  %t18 = getelementptr inbounds i8, ptr %v89, i64 8
-  %t19 = trunc i64 1099511627776 to i48
-  %t20 = load i48, ptr %t18, align 1
-  %t21 = and i48 %t20, -2199023255552
-  %t22 = and i48 %t19, 2199023255551
-  %t23 = shl i48 %t22, 0
-  %t24 = or i48 %t21, %t23
-  store i48 %t24, ptr %t18, align 1
-  %t25 = sub nsw i32 0, 1
-  %t26 = getelementptr inbounds i8, ptr %v89, i64 16
-  store i32 %t25, ptr %t26, align 4
+  %t0 = load i32, ptr %v89, align 1
+  %t1 = and i32 %t0, -4
+  %t2 = and i32 3, 3
+  %t3 = shl i32 %t2, 0
+  %t4 = or i32 %t1, %t3
+  store i32 %t4, ptr %v89, align 1
+  %t5 = load i32, ptr %v89, align 1
+  %t6 = and i32 %t5, -97
+  %t7 = and i32 2, 3
+  %t8 = shl i32 %t7, 5
+  %t9 = or i32 %t6, %t8
+  store i32 %t9, ptr %v89, align 1
+  %t10 = load i32, ptr %v89, align 1
+  %t11 = and i32 %t10, -29
+  %t12 = and i32 4294967295, 7
+  %t13 = shl i32 %t12, 2
+  %t14 = or i32 %t11, %t13
+  store i32 %t14, ptr %v89, align 1
+  %t15 = getelementptr inbounds i8, ptr %v89, i64 8
+  %t16 = load i64, ptr %t15, align 1
+  %t17 = and i64 %t16, -2199023255552
+  %t18 = and i64 1099511627776, 2199023255551
+  %t19 = shl i64 %t18, 0
+  %t20 = or i64 %t17, %t19
+  store i64 %t20, ptr %t15, align 1
+  %t21 = sub nsw i32 0, 1
+  %t22 = getelementptr inbounds i8, ptr %v89, i64 16
+  store i32 %t21, ptr %t22, align 4
   store i32 0, ptr %v90, align 4
-  %t27 = call i32 @"?bits@@YAHPEAU?$Held@H@@@Z"(ptr %v89)
-  %t28 = add nsw i32 3, 20
-  %t29 = sub nsw i32 %t28, 100
-  %t30 = icmp ne i32 %t27, %t29
-  br i1 %t30, label %L1, label %L2
+  %t23 = call i32 @"?bits@@YAHPEAU?$Held@H@@@Z"(ptr %v89)
+  %t24 = add nsw i32 3, 20
+  %t25 = sub nsw i32 %t24, 100
+  %t26 = icmp ne i32 %t23, %t25
+  br i1 %t26, label %L1, label %L2
 L1:
-  %t31 = load i32, ptr %v90, align 4
-  %t32 = or i32 %t31, 1
-  store i32 %t32, ptr %v90, align 4
+  %t27 = load i32, ptr %v90, align 4
+  %t28 = or i32 %t27, 1
+  store i32 %t28, ptr %v90, align 4
   br label %L2
 L2:
-  %t33 = call zeroext i1 @"?is_three@@YA_NPEAU?$Held@H@@@Z"(ptr %v89)
-  %t34 = xor i1 %t33, true
-  br i1 %t34, label %L4, label %L3
+  %t29 = call zeroext i1 @"?is_three@@YA_NPEAU?$Held@H@@@Z"(ptr %v89)
+  %t30 = xor i1 %t29, true
+  br i1 %t30, label %L4, label %L3
 L3:
-  %t35 = call i32 @"?chosen@@YAHPEAU?$Held@H@@@Z"(ptr %v89)
-  %t36 = icmp ne i32 %t35, 7
+  %t31 = call i32 @"?chosen@@YAHPEAU?$Held@H@@@Z"(ptr %v89)
+  %t32 = icmp ne i32 %t31, 7
   br label %L4
 L4:
-  %t37 = phi i1 [ true, %L2 ], [ %t36, %L3 ]
-  br i1 %t37, label %L5, label %L6
+  %t33 = phi i1 [ true, %L2 ], [ %t32, %L3 ]
+  br i1 %t33, label %L5, label %L6
 L5:
-  %t38 = load i32, ptr %v90, align 4
-  %t39 = or i32 %t38, 2
-  store i32 %t39, ptr %v90, align 4
+  %t34 = load i32, ptr %v90, align 4
+  %t35 = or i32 %t34, 2
+  store i32 %t35, ptr %v90, align 4
   br label %L6
 L6:
-  %t40 = getelementptr inbounds i8, ptr %v89, i64 16
-  %t41 = load i32, ptr %t40, align 4
-  %t42 = call i64 @"?longer@@YA_JW4Few@?$Held@H@@@Z"(i32 %t41)
-  %t43 = icmp ne i64 %t42, 4294967295
-  br i1 %t43, label %L8, label %L7
+  %t36 = getelementptr inbounds i8, ptr %v89, i64 16
+  %t37 = load i32, ptr %t36, align 4
+  %t38 = call i64 @"?longer@@YA_JW4Few@?$Held@H@@@Z"(i32 %t37)
+  %t39 = icmp ne i64 %t38, 4294967295
+  br i1 %t39, label %L8, label %L7
 L7:
-  %t44 = sext i32 1 to i64
-  %t45 = getelementptr inbounds i8, ptr %v89, i64 16
-  %t46 = load i32, ptr %t45, align 4
-  %t47 = call i64 @"?longer_sum@@YA_JW4Few@?$Held@H@@_J@Z"(i32 %t46, i64 %t44)
-  %t48 = icmp ne i64 %t47, 4294967296
+  %t40 = sext i32 1 to i64
+  %t41 = getelementptr inbounds i8, ptr %v89, i64 16
+  %t42 = load i32, ptr %t41, align 4
+  %t43 = call i64 @"?longer_sum@@YA_JW4Few@?$Held@H@@_J@Z"(i32 %t42, i64 %t40)
+  %t44 = icmp ne i64 %t43, 4294967296
   br label %L8
 L8:
-  %t49 = phi i1 [ true, %L6 ], [ %t48, %L7 ]
-  br i1 %t49, label %L10, label %L9
+  %t45 = phi i1 [ true, %L6 ], [ %t44, %L7 ]
+  br i1 %t45, label %L10, label %L9
 L9:
-  %t50 = sext i32 2 to i64
-  %t51 = getelementptr inbounds i8, ptr %v89, i64 16
-  %t52 = load i32, ptr %t51, align 4
-  %t53 = call i64 @"?longer_still@@YA_KW4Few@?$Held@H@@_K@Z"(i32 %t52, i64 %t50)
-  %t54 = icmp ne i64 %t53, 8589934590
+  %t46 = sext i32 2 to i64
+  %t47 = getelementptr inbounds i8, ptr %v89, i64 16
+  %t48 = load i32, ptr %t47, align 4
+  %t49 = call i64 @"?longer_still@@YA_KW4Few@?$Held@H@@_K@Z"(i32 %t48, i64 %t46)
+  %t50 = icmp ne i64 %t49, 8589934590
   br label %L10
 L10:
-  %t55 = phi i1 [ true, %L8 ], [ %t54, %L9 ]
-  br i1 %t55, label %L11, label %L12
+  %t51 = phi i1 [ true, %L8 ], [ %t50, %L9 ]
+  br i1 %t51, label %L11, label %L12
 L11:
-  %t56 = load i32, ptr %v90, align 4
-  %t57 = or i32 %t56, 4
-  store i32 %t57, ptr %v90, align 4
+  %t52 = load i32, ptr %v90, align 4
+  %t53 = or i32 %t52, 4
+  store i32 %t53, ptr %v90, align 4
   br label %L12
 L12:
-  %t58 = getelementptr inbounds i8, ptr %v89, i64 16
-  %t59 = load i32, ptr %t58, align 4
-  %t60 = call double @"?floating@@YANW4Few@?$Held@H@@@Z"(i32 %t59)
-  %t61 = fcmp une double %t60, 0x41EFFFFFFFE00000
-  br i1 %t61, label %L14, label %L13
+  %t54 = getelementptr inbounds i8, ptr %v89, i64 16
+  %t55 = load i32, ptr %t54, align 4
+  %t56 = call double @"?floating@@YANW4Few@?$Held@H@@@Z"(i32 %t55)
+  %t57 = fcmp une double %t56, 0x41EFFFFFFFE00000
+  br i1 %t57, label %L14, label %L13
 L13:
-  %t62 = sitofp i32 1 to double
-  %t63 = getelementptr inbounds i8, ptr %v89, i64 16
-  %t64 = load i32, ptr %t63, align 4
-  %t65 = call double @"?floating_sum@@YANW4Few@?$Held@H@@N@Z"(i32 %t64, double %t62)
-  %t66 = sitofp i32 0 to double
-  %t67 = fcmp une double %t65, %t66
+  %t58 = sitofp i32 1 to double
+  %t59 = getelementptr inbounds i8, ptr %v89, i64 16
+  %t60 = load i32, ptr %t59, align 4
+  %t61 = call double @"?floating_sum@@YANW4Few@?$Held@H@@N@Z"(i32 %t60, double %t58)
+  %t62 = sitofp i32 0 to double
+  %t63 = fcmp une double %t61, %t62
   br label %L14
 L14:
-  %t68 = phi i1 [ true, %L12 ], [ %t67, %L13 ]
-  br i1 %t68, label %L16, label %L15
+  %t64 = phi i1 [ true, %L12 ], [ %t63, %L13 ]
+  br i1 %t64, label %L16, label %L15
 L15:
-  %t69 = getelementptr inbounds i8, ptr %v89, i64 16
-  %t70 = load i32, ptr %t69, align 4
-  %t71 = call double @"?floating_choice@@YANW4Few@?$Held@H@@_N@Z"(i32 %t70, i1 zeroext true)
-  %t72 = sub nsw i32 0, 1
-  %t73 = sitofp i32 %t72 to double
-  %t74 = fcmp une double %t71, %t73
+  %t65 = getelementptr inbounds i8, ptr %v89, i64 16
+  %t66 = load i32, ptr %t65, align 4
+  %t67 = call double @"?floating_choice@@YANW4Few@?$Held@H@@_N@Z"(i32 %t66, i1 zeroext true)
+  %t68 = sub nsw i32 0, 1
+  %t69 = sitofp i32 %t68 to double
+  %t70 = fcmp une double %t67, %t69
   br label %L16
 L16:
-  %t75 = phi i1 [ true, %L14 ], [ %t74, %L15 ]
-  br i1 %t75, label %L17, label %L18
+  %t71 = phi i1 [ true, %L14 ], [ %t70, %L15 ]
+  br i1 %t71, label %L17, label %L18
 L17:
-  %t76 = load i32, ptr %v90, align 4
-  %t77 = or i32 %t76, 8
-  store i32 %t77, ptr %v90, align 4
+  %t72 = load i32, ptr %v90, align 4
+  %t73 = or i32 %t72, 8
+  store i32 %t73, ptr %v90, align 4
   br label %L18
 L18:
+  %t74 = getelementptr inbounds i8, ptr %v89, i64 16
+  %t75 = load i32, ptr %t74, align 4
+  %t76 = call zeroext i1 @"?below@@YA_NW4Few@?$Held@H@@0@Z"(i32 %t75, i32 1)
+  %t77 = xor i1 %t76, true
+  br i1 %t77, label %L20, label %L19
+L19:
   %t78 = getelementptr inbounds i8, ptr %v89, i64 16
   %t79 = load i32, ptr %t78, align 4
-  %t80 = call zeroext i1 @"?below@@YA_NW4Few@?$Held@H@@0@Z"(i32 %t79, i32 1)
+  %t80 = call zeroext i1 @"?below_zero@@YA_NW4Few@?$Held@H@@@Z"(i32 %t79)
   %t81 = xor i1 %t80, true
-  br i1 %t81, label %L20, label %L19
-L19:
-  %t82 = getelementptr inbounds i8, ptr %v89, i64 16
-  %t83 = load i32, ptr %t82, align 4
-  %t84 = call zeroext i1 @"?below_zero@@YA_NW4Few@?$Held@H@@@Z"(i32 %t83)
-  %t85 = xor i1 %t84, true
   br label %L20
 L20:
-  %t86 = phi i1 [ true, %L18 ], [ %t85, %L19 ]
-  br i1 %t86, label %L22, label %L21
+  %t82 = phi i1 [ true, %L18 ], [ %t81, %L19 ]
+  br i1 %t82, label %L22, label %L21
 L21:
-  %t87 = getelementptr inbounds i8, ptr %v89, i64 16
-  %t88 = load i32, ptr %t87, align 4
-  %t89 = call i32 @"?halved@@YAHW4Few@?$Held@H@@@Z"(i32 %t88)
-  %t90 = sub nsw i32 0, 1
-  %t91 = icmp ne i32 %t89, %t90
+  %t83 = getelementptr inbounds i8, ptr %v89, i64 16
+  %t84 = load i32, ptr %t83, align 4
+  %t85 = call i32 @"?halved@@YAHW4Few@?$Held@H@@@Z"(i32 %t84)
+  %t86 = sub nsw i32 0, 1
+  %t87 = icmp ne i32 %t85, %t86
   br label %L22
 L22:
-  %t92 = phi i1 [ true, %L20 ], [ %t91, %L21 ]
-  br i1 %t92, label %L24, label %L23
+  %t88 = phi i1 [ true, %L20 ], [ %t87, %L21 ]
+  br i1 %t88, label %L24, label %L23
 L23:
-  %t93 = getelementptr inbounds i8, ptr %v89, i64 16
-  %t94 = load i32, ptr %t93, align 4
-  %t95 = call i32 @"?shifted@@YAHW4Few@?$Held@H@@H@Z"(i32 %t94, i32 1)
-  %t96 = sub nsw i32 0, 1
-  %t97 = icmp ne i32 %t95, %t96
+  %t89 = getelementptr inbounds i8, ptr %v89, i64 16
+  %t90 = load i32, ptr %t89, align 4
+  %t91 = call i32 @"?shifted@@YAHW4Few@?$Held@H@@H@Z"(i32 %t90, i32 1)
+  %t92 = sub nsw i32 0, 1
+  %t93 = icmp ne i32 %t91, %t92
   br label %L24
 L24:
-  %t98 = phi i1 [ true, %L22 ], [ %t97, %L23 ]
-  br i1 %t98, label %L25, label %L26
+  %t94 = phi i1 [ true, %L22 ], [ %t93, %L23 ]
+  br i1 %t94, label %L25, label %L26
 L25:
-  %t99 = load i32, ptr %v90, align 4
-  %t100 = or i32 %t99, 16
-  store i32 %t100, ptr %v90, align 4
+  %t95 = load i32, ptr %v90, align 4
+  %t96 = or i32 %t95, 16
+  store i32 %t96, ptr %v90, align 4
   br label %L26
 L26:
-  %t101 = call i64 @"?halved_long@@YA_JW4Long@?$Held@H@@@Z"(i64 1099511627776)
-  %t102 = sext i32 39 to i64
-  %t103 = shl i64 1, %t102
-  %t104 = icmp ne i64 %t101, %t103
-  br i1 %t104, label %L28, label %L27
+  %t97 = call i64 @"?halved_long@@YA_JW4Long@?$Held@H@@@Z"(i64 1099511627776)
+  %t98 = sext i32 39 to i64
+  %t99 = shl i64 1, %t98
+  %t100 = icmp ne i64 %t97, %t99
+  br i1 %t100, label %L28, label %L27
 L27:
-  %t105 = call double @"?floating_long@@YANW4Long@?$Held@H@@@Z"(i64 1099511627776)
-  %t106 = fcmp une double %t105, 0x4270000000000000
+  %t101 = call double @"?floating_long@@YANW4Long@?$Held@H@@@Z"(i64 1099511627776)
+  %t102 = fcmp une double %t101, 0x4270000000000000
   br label %L28
 L28:
-  %t107 = phi i1 [ true, %L26 ], [ %t106, %L27 ]
-  br i1 %t107, label %L30, label %L29
+  %t103 = phi i1 [ true, %L26 ], [ %t102, %L27 ]
+  br i1 %t103, label %L30, label %L29
 L29:
-  %t108 = call i64 @"?wide@@YA_JPEAU?$Held@H@@@Z"(ptr %v89)
-  %t109 = sext i32 40 to i64
-  %t110 = shl i64 1, %t109
-  %t111 = icmp ne i64 %t108, %t110
+  %t104 = call i64 @"?wide@@YA_JPEAU?$Held@H@@@Z"(ptr %v89)
+  %t105 = sext i32 40 to i64
+  %t106 = shl i64 1, %t105
+  %t107 = icmp ne i64 %t104, %t106
   br label %L30
 L30:
-  %t112 = phi i1 [ true, %L28 ], [ %t111, %L29 ]
-  br i1 %t112, label %L31, label %L32
+  %t108 = phi i1 [ true, %L28 ], [ %t107, %L29 ]
+  br i1 %t108, label %L31, label %L32
 L31:
-  %t113 = load i32, ptr %v90, align 4
-  %t114 = or i32 %t113, 32
-  store i32 %t114, ptr %v90, align 4
+  %t109 = load i32, ptr %v90, align 4
+  %t110 = or i32 %t109, 32
+  store i32 %t110, ptr %v90, align 4
   br label %L32
 L32:
-  %t115 = call i32 @"?which_of@@YAHPEAU?$Held@H@@@Z"(ptr %v89)
-  %t116 = icmp ne i32 %t115, 1131
-  br i1 %t116, label %L34, label %L33
+  %t111 = call i32 @"?which_of@@YAHPEAU?$Held@H@@@Z"(ptr %v89)
+  %t112 = icmp ne i32 %t111, 1131
+  br i1 %t112, label %L34, label %L33
 L33:
-  %t117 = call i32 @"??$sum_of@D@@YAHXZ"()
-  %t118 = sub nsw i32 0, 1
-  %t119 = icmp ne i32 %t117, %t118
+  %t113 = call i32 @"??$sum_of@D@@YAHXZ"()
+  %t114 = sub nsw i32 0, 1
+  %t115 = icmp ne i32 %t113, %t114
   br label %L34
 L34:
-  %t120 = phi i1 [ true, %L32 ], [ %t119, %L33 ]
-  br i1 %t120, label %L35, label %L36
+  %t116 = phi i1 [ true, %L32 ], [ %t115, %L33 ]
+  br i1 %t116, label %L35, label %L36
 L35:
-  %t121 = load i32, ptr %v90, align 4
-  %t122 = or i32 %t121, 64
-  store i32 %t122, ptr %v90, align 4
+  %t117 = load i32, ptr %v90, align 4
+  %t118 = or i32 %t117, 64
+  store i32 %t118, ptr %v90, align 4
   br label %L36
 L36:
-  %t123 = load i32, ptr %v90, align 4
-  ret i32 %t123
+  %t119 = load i32, ptr %v90, align 4
+  ret i32 %t119
 }
 
 define linkonce_odr dso_local i32 @"??$sum_of@D@@YAHXZ"() comdat {

@@ -93,7 +93,8 @@ For each function:
 1. **Inline.** The function is copied with the bodies of the calls it takes in spliced into place. The
    callee must be defined in the module. `__forceinline` is always taken; otherwise the callee's size
    after its own optimization, less what the call itself costs, must be small: 45 instructions, 65 when the
-   programmer wrote `inline`, and half as many again when it is one block, and when more than a tenth of it is about vectors, or twice that when more than half is, as LLVM has it. The size is counted for this call (`size_here`): what
+   programmer wrote `inline`, and half as many again when it is one block, and when more than a tenth of it is about vectors, or twice that when more than half is, as LLVM has it. A function of this
+   module alone that nothing but one call names is taken in up to 4,000 instructions, for it is written once either way. The size is counted for this call (`size_here`): what
    a constant that is passed decides, and loads and stores through a pointer to one of the caller's own slots, are likely to go. A callee's fixed stack
    slots move to the caller's entry, and one with more than 4 KB of them, or that brings the caller past 4 KB
    taken in, is not inlined: they would be there for as long as the caller runs. In a caller that handles exceptions, the callee's calls unwind to
@@ -214,7 +215,8 @@ next load waits for this one; a branch guesses it and reads ahead. clang writes 
 1 and 8 million elements (2.1 and 1.2 times at 8 million), where nothing is in the cache.
 
 **Bit-fields.** Fields that are copied one after another from one number to another are copied at once (`join_masks`): a chain of `and` and `or` that takes some
-bits of one number and some of another becomes two masks and one `or`, or the number itself when all its bits are taken.
+bits of one number and some of another becomes two masks and one `or`, or the number itself when all its bits are taken. So are fields that are
+written one after another to one number: one that none of the bits is left of goes, as what was in memory does when a constructor writes every field.
 What a bit-field is compared with is moved to where the field is, rather than the field down (`compare_in_place`,
 `opt_rebuild.cpp`), and `(x | some) & others` masks first, so that the constants of fields written one after another come
 together. A store that another one in its block writes over goes, when nothing between them can read what it wrote (`find_overwritten`,

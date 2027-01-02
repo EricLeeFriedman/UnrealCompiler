@@ -161,44 +161,43 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 4 %v40, i8 0, i64 8, i1 false)
   store i32 3, ptr %v40, align 4
   %t0 = getelementptr inbounds i8, ptr %v40, i64 4
-  %t1 = trunc i32 1 to i8
-  %t2 = load i8, ptr %t0, align 1
-  %t3 = and i8 %t2, -16
-  %t4 = and i8 %t1, 15
-  %t5 = shl i8 %t4, 0
-  %t6 = or i8 %t3, %t5
-  store i8 %t6, ptr %t0, align 1
+  %t1 = load i32, ptr %t0, align 1
+  %t2 = and i32 %t1, -16
+  %t3 = and i32 1, 15
+  %t4 = shl i32 %t3, 0
+  %t5 = or i32 %t2, %t4
+  store i32 %t5, ptr %t0, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v41, ptr align 4 @.const.0, i64 8, i1 false)
   store i32 3, ptr %v42, align 4
   store i32 3, ptr %v43, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v44, i8 0, i64 8, i1 false)
   store i32 1, ptr %v44, align 4
-  %t7 = getelementptr inbounds i8, ptr %v44, i64 4
-  store i32 2, ptr %t7, align 4
+  %t6 = getelementptr inbounds i8, ptr %v44, i64 4
+  store i32 2, ptr %t6, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v45, i8 0, i64 8, i1 false)
   store i32 1, ptr %v45, align 4
-  %t8 = getelementptr inbounds i8, ptr %v45, i64 4
-  store i32 2, ptr %t8, align 4
-  %t9 = zext i1 true to i32
-  %t10 = mul nsw i32 %t9, 2
-  %t11 = zext i1 false to i32
-  %t12 = add nsw i32 %t11, %t10
-  %t13 = zext i1 true to i32
-  %t14 = mul nsw i32 %t13, 4
-  %t15 = add nsw i32 %t12, %t14
-  %t16 = zext i1 false to i32
-  %t17 = mul nsw i32 %t16, 8
-  %t18 = add nsw i32 %t15, %t17
-  %t19 = zext i1 false to i32
-  %t20 = mul nsw i32 %t19, 16
-  %t21 = add nsw i32 %t18, %t20
-  %t22 = zext i1 true to i32
-  %t23 = mul nsw i32 %t22, 32
-  %t24 = add nsw i32 %t21, %t23
-  %t25 = zext i1 false to i32
-  %t26 = mul nsw i32 %t25, 64
-  %t27 = add nsw i32 %t24, %t26
-  ret i32 %t27
+  %t7 = getelementptr inbounds i8, ptr %v45, i64 4
+  store i32 2, ptr %t7, align 4
+  %t8 = zext i1 true to i32
+  %t9 = mul nsw i32 %t8, 2
+  %t10 = zext i1 false to i32
+  %t11 = add nsw i32 %t10, %t9
+  %t12 = zext i1 true to i32
+  %t13 = mul nsw i32 %t12, 4
+  %t14 = add nsw i32 %t11, %t13
+  %t15 = zext i1 false to i32
+  %t16 = mul nsw i32 %t15, 8
+  %t17 = add nsw i32 %t14, %t16
+  %t18 = zext i1 false to i32
+  %t19 = mul nsw i32 %t18, 16
+  %t20 = add nsw i32 %t17, %t19
+  %t21 = zext i1 true to i32
+  %t22 = mul nsw i32 %t21, 32
+  %t23 = add nsw i32 %t20, %t22
+  %t24 = zext i1 false to i32
+  %t25 = mul nsw i32 %t24, 64
+  %t26 = add nsw i32 %t23, %t25
+  ret i32 %t26
 }
 
 $"??$locals@D@@YAHXZ" = comdat any
@@ -214,44 +213,43 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 4 %v40, i8 0, i64 8, i1 false)
   store i32 3, ptr %v40, align 4
   %t0 = getelementptr inbounds i8, ptr %v40, i64 4
-  %t1 = trunc i32 1 to i8
-  %t2 = load i8, ptr %t0, align 1
-  %t3 = and i8 %t2, -16
-  %t4 = and i8 %t1, 15
-  %t5 = shl i8 %t4, 0
-  %t6 = or i8 %t3, %t5
-  store i8 %t6, ptr %t0, align 1
+  %t1 = load i32, ptr %t0, align 1
+  %t2 = and i32 %t1, -16
+  %t3 = and i32 1, 15
+  %t4 = shl i32 %t3, 0
+  %t5 = or i32 %t2, %t4
+  store i32 %t5, ptr %t0, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v41, ptr align 4 @.const.2, i64 8, i1 false)
   store i32 3, ptr %v42, align 4
   store i32 3, ptr %v43, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v44, i8 0, i64 8, i1 false)
   store i32 1, ptr %v44, align 4
-  %t7 = getelementptr inbounds i8, ptr %v44, i64 4
-  store i32 2, ptr %t7, align 4
+  %t6 = getelementptr inbounds i8, ptr %v44, i64 4
+  store i32 2, ptr %t6, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v45, i8 0, i64 8, i1 false)
   store i32 1, ptr %v45, align 4
-  %t8 = getelementptr inbounds i8, ptr %v45, i64 4
-  store i32 2, ptr %t8, align 4
-  %t9 = zext i1 true to i32
-  %t10 = mul nsw i32 %t9, 2
-  %t11 = zext i1 false to i32
-  %t12 = add nsw i32 %t11, %t10
-  %t13 = zext i1 true to i32
-  %t14 = mul nsw i32 %t13, 4
-  %t15 = add nsw i32 %t12, %t14
-  %t16 = zext i1 false to i32
-  %t17 = mul nsw i32 %t16, 8
-  %t18 = add nsw i32 %t15, %t17
-  %t19 = zext i1 false to i32
-  %t20 = mul nsw i32 %t19, 16
-  %t21 = add nsw i32 %t18, %t20
-  %t22 = zext i1 true to i32
-  %t23 = mul nsw i32 %t22, 32
-  %t24 = add nsw i32 %t21, %t23
-  %t25 = zext i1 false to i32
-  %t26 = mul nsw i32 %t25, 64
-  %t27 = add nsw i32 %t24, %t26
-  ret i32 %t27
+  %t7 = getelementptr inbounds i8, ptr %v45, i64 4
+  store i32 2, ptr %t7, align 4
+  %t8 = zext i1 true to i32
+  %t9 = mul nsw i32 %t8, 2
+  %t10 = zext i1 false to i32
+  %t11 = add nsw i32 %t10, %t9
+  %t12 = zext i1 true to i32
+  %t13 = mul nsw i32 %t12, 4
+  %t14 = add nsw i32 %t11, %t13
+  %t15 = zext i1 false to i32
+  %t16 = mul nsw i32 %t15, 8
+  %t17 = add nsw i32 %t14, %t16
+  %t18 = zext i1 false to i32
+  %t19 = mul nsw i32 %t18, 16
+  %t20 = add nsw i32 %t17, %t19
+  %t21 = zext i1 true to i32
+  %t22 = mul nsw i32 %t21, 32
+  %t23 = add nsw i32 %t20, %t22
+  %t24 = zext i1 false to i32
+  %t25 = mul nsw i32 %t24, 64
+  %t26 = add nsw i32 %t23, %t25
+  ret i32 %t26
 }
 
 $"??$locals@I@@YAHXZ" = comdat any
@@ -267,44 +265,43 @@ L0:
   call void @llvm.memset.p0.i64(ptr align 4 %v40, i8 0, i64 8, i1 false)
   store i32 3, ptr %v40, align 4
   %t0 = getelementptr inbounds i8, ptr %v40, i64 4
-  %t1 = trunc i32 1 to i8
-  %t2 = load i8, ptr %t0, align 1
-  %t3 = and i8 %t2, -16
-  %t4 = and i8 %t1, 15
-  %t5 = shl i8 %t4, 0
-  %t6 = or i8 %t3, %t5
-  store i8 %t6, ptr %t0, align 1
+  %t1 = load i32, ptr %t0, align 1
+  %t2 = and i32 %t1, -16
+  %t3 = and i32 1, 15
+  %t4 = shl i32 %t3, 0
+  %t5 = or i32 %t2, %t4
+  store i32 %t5, ptr %t0, align 1
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %v41, ptr align 4 @.const.4, i64 8, i1 false)
   store i32 3, ptr %v42, align 4
   store i32 3, ptr %v43, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v44, i8 0, i64 8, i1 false)
   store i32 1, ptr %v44, align 4
-  %t7 = getelementptr inbounds i8, ptr %v44, i64 4
-  store i32 2, ptr %t7, align 4
+  %t6 = getelementptr inbounds i8, ptr %v44, i64 4
+  store i32 2, ptr %t6, align 4
   call void @llvm.memset.p0.i64(ptr align 4 %v45, i8 0, i64 8, i1 false)
   store i32 1, ptr %v45, align 4
-  %t8 = getelementptr inbounds i8, ptr %v45, i64 4
-  store i32 2, ptr %t8, align 4
-  %t9 = zext i1 true to i32
-  %t10 = mul nsw i32 %t9, 2
-  %t11 = zext i1 true to i32
-  %t12 = add nsw i32 %t11, %t10
-  %t13 = zext i1 true to i32
-  %t14 = mul nsw i32 %t13, 4
-  %t15 = add nsw i32 %t12, %t14
-  %t16 = zext i1 true to i32
-  %t17 = mul nsw i32 %t16, 8
-  %t18 = add nsw i32 %t15, %t17
-  %t19 = zext i1 true to i32
-  %t20 = mul nsw i32 %t19, 16
-  %t21 = add nsw i32 %t18, %t20
-  %t22 = zext i1 true to i32
-  %t23 = mul nsw i32 %t22, 32
-  %t24 = add nsw i32 %t21, %t23
-  %t25 = zext i1 true to i32
-  %t26 = mul nsw i32 %t25, 64
-  %t27 = add nsw i32 %t24, %t26
-  ret i32 %t27
+  %t7 = getelementptr inbounds i8, ptr %v45, i64 4
+  store i32 2, ptr %t7, align 4
+  %t8 = zext i1 true to i32
+  %t9 = mul nsw i32 %t8, 2
+  %t10 = zext i1 true to i32
+  %t11 = add nsw i32 %t10, %t9
+  %t12 = zext i1 true to i32
+  %t13 = mul nsw i32 %t12, 4
+  %t14 = add nsw i32 %t11, %t13
+  %t15 = zext i1 true to i32
+  %t16 = mul nsw i32 %t15, 8
+  %t17 = add nsw i32 %t14, %t16
+  %t18 = zext i1 true to i32
+  %t19 = mul nsw i32 %t18, 16
+  %t20 = add nsw i32 %t17, %t19
+  %t21 = zext i1 true to i32
+  %t22 = mul nsw i32 %t21, 32
+  %t23 = add nsw i32 %t20, %t22
+  %t24 = zext i1 true to i32
+  %t25 = mul nsw i32 %t24, 64
+  %t26 = add nsw i32 %t23, %t25
+  ret i32 %t26
 }
 
 $"??$locals@_J@@YAHXZ" = comdat any

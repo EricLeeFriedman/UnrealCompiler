@@ -322,7 +322,7 @@ L52:
   ret i32 0
 }
 
-define linkonce_odr dso_local void @"??$compose@V<lambda_1>@?1??t0@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@YA?A_PV<lambda_1>@?1??t0@@YAHXZ@V<lambda_2>@?1??1@YAHXZ@@Z"(ptr sret([2 x i8]) align 1 %ret, i8 %a0, i8 %a1) comdat {
+define internal void @"??$compose@V<lambda_1>@?1??t0@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@YA?A_PV<lambda_1>@?1??t0@@YAHXZ@V<lambda_2>@?1??1@YAHXZ@@Z"(ptr sret([2 x i8]) align 1 %ret, i8 %a0, i8 %a1) {
 L0:
   %m0 = alloca [2 x i8], align 1
   %v24 = alloca [1 x i8], align 1
@@ -335,8 +335,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 2, i1 false)
   ret void
 }
-
-$"??$compose@V<lambda_1>@?1??t0@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@@@YA?A_PV<lambda_1>@?1??t0@@YAHXZ@V<lambda_2>@?1??1@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.28"(ptr %closure, i32 %a0) {
 L0:
@@ -353,7 +351,7 @@ L0:
   ret i32 %t4
 }
 
-define linkonce_odr dso_local void @"??$twice@V<lambda_1>@?1??t1@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t1@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
+define internal void @"??$twice@V<lambda_1>@?1??t1@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t1@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v30 = alloca [1 x i8], align 1
@@ -363,9 +361,7 @@ L0:
   ret void
 }
 
-$"??$twice@V<lambda_1>@?1??t1@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t1@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local void @"??$fin@V<lambda_1>@?2??t3@@YAHXZ@@@YA?A_PV<lambda_1>@?2??t3@@YAHXZ@@Z"(ptr sret([8 x i8]) align 8 %ret, i64 %a0) comdat {
+define internal void @"??$fin@V<lambda_1>@?2??t3@@YAHXZ@@@YA?A_PV<lambda_1>@?2??t3@@YAHXZ@@Z"(ptr sret([8 x i8]) align 8 %ret, i64 %a0) {
 L0:
   %v47 = alloca [8 x i8], align 8
   store i64 %a0, ptr %v47, align 8
@@ -374,9 +370,7 @@ L0:
   ret void
 }
 
-$"??$fin@V<lambda_1>@?2??t3@@YAHXZ@@@YA?A_PV<lambda_1>@?2??t3@@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local void @"??1?$Fin@V<lambda_1>@?2??t3@@YAHXZ@@@QEAA@XZ"(ptr %this) comdat {
+define internal void @"??1?$Fin@V<lambda_1>@?2??t3@@YAHXZ@@@QEAA@XZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -387,8 +381,6 @@ L1:
   %t1 = load ptr, ptr %this.addr, align 8
   ret void
 }
-
-$"??1?$Fin@V<lambda_1>@?2??t3@@YAHXZ@@@QEAA@XZ" = comdat any
 
 define internal i32 @"lambda.31"(ptr %closure) {
 L0:
@@ -402,7 +394,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$byref@V<lambda_1>@?1??t4@@YAHXZ@@@YA?A_PAEAV<lambda_1>@?1??t4@@YAHXZ@@Z"(ptr sret([8 x i8]) align 8 %ret, ptr %a0) comdat {
+define internal void @"??$byref@V<lambda_1>@?1??t4@@YAHXZ@@@YA?A_PAEAV<lambda_1>@?1??t4@@YAHXZ@@Z"(ptr sret([8 x i8]) align 8 %ret, ptr %a0) {
 L0:
   %m0 = alloca [8 x i8], align 8
   %v51 = alloca ptr, align 8
@@ -412,8 +404,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %m0, i64 8, i1 false)
   ret void
 }
-
-$"??$byref@V<lambda_1>@?1??t4@@YAHXZ@@@YA?A_PAEAV<lambda_1>@?1??t4@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.33"(ptr %closure, i32 %a0) {
 L0:
@@ -430,7 +420,7 @@ L0:
   ret i32 %t4
 }
 
-define linkonce_odr dso_local void @"??$twice@V<lambda_1>@?2??t9@@YAHXZ@@@YA?A_PV<lambda_1>@?2??t9@@YAHXZ@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0) comdat {
+define internal void @"??$twice@V<lambda_1>@?2??t9@@YAHXZ@@@YA?A_PV<lambda_1>@?2??t9@@YAHXZ@@Z"(ptr sret([16 x i8]) align 8 %ret, ptr %a0) {
 L0:
   %v30 = alloca ptr, align 8
   store ptr %a0, ptr %v30, align 8
@@ -439,8 +429,6 @@ L0:
   call void @"??1R@@QEAA@XZ"(ptr %a0)
   ret void
 }
-
-$"??$twice@V<lambda_1>@?2??t9@@YAHXZ@@@YA?A_PV<lambda_1>@?2??t9@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.35"(ptr %closure, i32 %a0) {
 L0:
@@ -477,7 +465,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$curry@V<lambda_1>@?1??t10@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t10@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
+define internal void @"??$curry@V<lambda_1>@?1??t10@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t10@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v35 = alloca [1 x i8], align 1
@@ -486,8 +474,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
   ret void
 }
-
-$"??$curry@V<lambda_1>@?1??t10@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t10@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.36"(ptr %closure) {
 L0:
@@ -500,7 +486,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??t20@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t20@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+define internal void @"??$wrap@V<lambda_1>@?1??t20@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t20@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v69 = alloca [4 x i8], align 4
@@ -509,8 +495,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
   ret void
 }
-
-$"??$wrap@V<lambda_1>@?1??t20@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t20@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.38"(ptr %closure) {
 L0:
@@ -523,7 +507,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??t22@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t22@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+define internal void @"??$wrap@V<lambda_1>@?1??t22@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t22@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v69 = alloca [4 x i8], align 4
@@ -532,8 +516,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
   ret void
 }
-
-$"??$wrap@V<lambda_1>@?1??t22@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t22@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.39"(ptr %closure) {
 L0:
@@ -546,7 +528,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t23@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+define internal void @"??$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t23@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v69 = alloca [4 x i8], align 4
@@ -555,8 +537,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
   ret void
 }
-
-$"??$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t23@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.41"(ptr %closure) {
 L0:
@@ -593,7 +573,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_2>@?1??t46@@YAHXZ@@@YA?A_PV<lambda_2>@?1??t46@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
+define internal void @"??$wrap@V<lambda_2>@?1??t46@@YAHXZ@@@YA?A_PV<lambda_2>@?1??t46@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v69 = alloca [1 x i8], align 1
@@ -602,8 +582,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
   ret void
 }
-
-$"??$wrap@V<lambda_2>@?1??t46@@YAHXZ@@@YA?A_PV<lambda_2>@?1??t46@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.44"(ptr %closure) {
 L0:
@@ -616,7 +594,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_2>@?1??t47@@YAHXZ@@@YA?A_PV<lambda_2>@?1??t47@@YAHXZ@@Z"(ptr sret([8 x i8]) align 8 %ret, i64 %a0) comdat {
+define internal void @"??$wrap@V<lambda_2>@?1??t47@@YAHXZ@@@YA?A_PV<lambda_2>@?1??t47@@YAHXZ@@Z"(ptr sret([8 x i8]) align 8 %ret, i64 %a0) {
 L0:
   %m0 = alloca [8 x i8], align 8
   %v69 = alloca [8 x i8], align 8
@@ -625,8 +603,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %m0, i64 8, i1 false)
   ret void
 }
-
-$"??$wrap@V<lambda_2>@?1??t47@@YAHXZ@@@YA?A_PV<lambda_2>@?1??t47@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.45"(ptr %closure) {
 L0:
@@ -639,7 +615,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?3??t50@@YAHXZ@@@YA?A_PV<lambda_1>@?3??t50@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+define internal void @"??$wrap@V<lambda_1>@?3??t50@@YAHXZ@@@YA?A_PV<lambda_1>@?3??t50@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v69 = alloca [4 x i8], align 4
@@ -648,8 +624,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
   ret void
 }
-
-$"??$wrap@V<lambda_1>@?3??t50@@YAHXZ@@@YA?A_PV<lambda_1>@?3??t50@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.46"(ptr %closure, i32 %a0) {
 L0:
@@ -734,7 +708,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??t24@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t24@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+define internal void @"??$wrap@V<lambda_1>@?1??t24@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t24@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v69 = alloca [4 x i8], align 4
@@ -743,8 +717,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
   ret void
 }
-
-$"??$wrap@V<lambda_1>@?1??t24@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t24@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.48"(ptr %closure) {
 L0:
@@ -762,7 +734,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t48@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
+define internal void @"??$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t48@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v69 = alloca [1 x i8], align 1
@@ -771,8 +743,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
   ret void
 }
-
-$"??$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t48@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.50"(ptr %closure) {
 L0:
@@ -1138,7 +1108,7 @@ L0:
   ret void
 }
 
-define linkonce_odr dso_local void @"??$curry@V<lambda_1>@?1??t2@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t2@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
+define internal void @"??$curry@V<lambda_1>@?1??t2@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t2@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v35 = alloca [1 x i8], align 1
@@ -1147,8 +1117,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
   ret void
 }
-
-$"??$curry@V<lambda_1>@?1??t2@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t2@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.55"(ptr %closure, i32 %a0) {
 L0:
@@ -1226,7 +1194,7 @@ L0:
   ret i32 %t7
 }
 
-define linkonce_odr dso_local void @"??$sum@V<lambda_1>@?1??t7@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@YA?A_PV<lambda_1>@?1??t7@@YAHXZ@V<lambda_2>@?1??1@YAHXZ@V<lambda_3>@?1??1@YAHXZ@@Z"(ptr sret([16 x i8]) align 8 %ret, i8 %a0, i32 %a1, i64 %a2) comdat {
+define internal void @"??$sum@V<lambda_1>@?1??t7@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@YA?A_PV<lambda_1>@?1??t7@@YAHXZ@V<lambda_2>@?1??1@YAHXZ@V<lambda_3>@?1??1@YAHXZ@@Z"(ptr sret([16 x i8]) align 8 %ret, i8 %a0, i32 %a1, i64 %a2) {
 L0:
   %m0 = alloca [16 x i8], align 8
   %v167 = alloca [1 x i8], align 1
@@ -1243,8 +1211,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 8 %ret, ptr align 8 %m0, i64 16, i1 false)
   ret void
 }
-
-$"??$sum@V<lambda_1>@?1??t7@@YAHXZ@V<lambda_2>@?1??2@YAHXZ@V<lambda_3>@?1??2@YAHXZ@@@YA?A_PV<lambda_1>@?1??t7@@YAHXZ@V<lambda_2>@?1??1@YAHXZ@V<lambda_3>@?1??1@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local void @"??$compose@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@@Z@@@YA?A_PV<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V0?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_P0@Z@@Z"(ptr sret([8 x i8]) align 4 %ret, i32 %a0, i32 %a1) comdat {
 L0:
@@ -1273,7 +1239,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??t21@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t21@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+define internal void @"??$wrap@V<lambda_1>@?1??t21@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t21@@YAHXZ@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v69 = alloca [4 x i8], align 4
@@ -1282,8 +1248,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
   ret void
 }
-
-$"??$wrap@V<lambda_1>@?1??t21@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t21@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.58"(ptr %closure) {
 L0:
@@ -1296,7 +1260,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t24@@YAHXZ@@@YA?A_PV1?1??t24@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t24@@YAHXZ@@@YA?A_PV0?1??t24@@YAHXZ@@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+define internal void @"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t24@@YAHXZ@@@YA?A_PV1?1??t24@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t24@@YAHXZ@@@YA?A_PV0?1??t24@@YAHXZ@@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v69 = alloca [4 x i8], align 4
@@ -1305,8 +1269,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
   ret void
 }
-
-$"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t24@@YAHXZ@@@YA?A_PV1?1??t24@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t24@@YAHXZ@@@YA?A_PV0?1??t24@@YAHXZ@@Z@@Z" = comdat any
 
 define internal i32 @"lambda.40"(ptr %closure) {
 L0:
@@ -1319,7 +1281,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1??t25@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t25@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
+define internal void @"??$wrap@V<lambda_1>@?1??t25@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t25@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v69 = alloca [1 x i8], align 1
@@ -1328,8 +1290,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
   ret void
 }
-
-$"??$wrap@V<lambda_1>@?1??t25@@YAHXZ@@@YA?A_PV<lambda_1>@?1??t25@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.59"(ptr %closure) {
 L0:
@@ -1365,7 +1325,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1???R1?1??t45@@YAHXZ@QEBA@H@Z@@@YA?A_PV<lambda_1>@?1???R0?1??t45@@YAHXZ@QEBA@H@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+define internal void @"??$wrap@V<lambda_1>@?1???R1?1??t45@@YAHXZ@QEBA@H@Z@@@YA?A_PV<lambda_1>@?1???R0?1??t45@@YAHXZ@QEBA@H@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v69 = alloca [4 x i8], align 4
@@ -1374,8 +1334,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
   ret void
 }
-
-$"??$wrap@V<lambda_1>@?1???R1?1??t45@@YAHXZ@QEBA@H@Z@@@YA?A_PV<lambda_1>@?1???R0?1??t45@@YAHXZ@QEBA@H@Z@@Z" = comdat any
 
 define internal i32 @"lambda.60"(ptr %closure) {
 L0:
@@ -1388,7 +1346,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV0?1??t48@@YAHXZ@@Z@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
+define internal void @"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV0?1??t48@@YAHXZ@@Z@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v69 = alloca [1 x i8], align 1
@@ -1397,8 +1355,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
   ret void
 }
-
-$"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV0?1??t48@@YAHXZ@@Z@@Z" = comdat any
 
 define internal i32 @"lambda.61"(ptr %closure) {
 L0:
@@ -1411,7 +1367,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1???RL@?1??t49@@YAHXZ@QEBA@XZ@@@YA?A_PV<lambda_1>@?1???RL@?1??t49@@YAHXZ@QEBA@XZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
+define internal void @"??$wrap@V<lambda_1>@?1???RL@?1??t49@@YAHXZ@QEBA@XZ@@@YA?A_PV<lambda_1>@?1???RL@?1??t49@@YAHXZ@QEBA@XZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v69 = alloca [1 x i8], align 1
@@ -1420,8 +1376,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
   ret void
 }
-
-$"??$wrap@V<lambda_1>@?1???RL@?1??t49@@YAHXZ@QEBA@XZ@@@YA?A_PV<lambda_1>@?1???RL@?1??t49@@YAHXZ@QEBA@XZ@@Z" = comdat any
 
 define internal i32 @"lambda.62"(ptr %closure) {
 L0:
@@ -1526,7 +1480,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV1?1??t23@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV0?1??t23@@YAHXZ@@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) comdat {
+define internal void @"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV1?1??t23@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV0?1??t23@@YAHXZ@@Z@@Z"(ptr sret([4 x i8]) align 4 %ret, i32 %a0) {
 L0:
   %m0 = alloca [4 x i8], align 4
   %v69 = alloca [4 x i8], align 4
@@ -1535,8 +1489,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 4 %ret, ptr align 4 %m0, i64 4, i1 false)
   ret void
 }
-
-$"??$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV1?1??t23@@YAHXZ@@Z@@@YA?A_PV<lambda_1>@?1???$wrap@V<lambda_1>@?1??t23@@YAHXZ@@@YA?A_PV0?1??t23@@YAHXZ@@Z@@Z" = comdat any
 
 define internal i32 @"lambda.64"(ptr %closure) {
 L0:
@@ -1549,7 +1501,7 @@ L0:
   ret i32 %t2
 }
 
-define linkonce_odr dso_local void @"??$wrap@V<lambda_3>@?1??t47@@YAHXZ@@@YA?A_PV<lambda_3>@?1??t47@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) comdat {
+define internal void @"??$wrap@V<lambda_3>@?1??t47@@YAHXZ@@@YA?A_PV<lambda_3>@?1??t47@@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, i8 %a0) {
 L0:
   %m0 = alloca [1 x i8], align 1
   %v69 = alloca [1 x i8], align 1
@@ -1558,8 +1510,6 @@ L0:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %m0, i64 1, i1 false)
   ret void
 }
-
-$"??$wrap@V<lambda_3>@?1??t47@@YAHXZ@@@YA?A_PV<lambda_3>@?1??t47@@YAHXZ@@Z" = comdat any
 
 define internal i32 @"lambda.65"(ptr %closure) {
 L0:
@@ -1907,15 +1857,13 @@ L0:
 
 $"??$compose@V<lambda_1>@?1???$compose@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_P0@Z@@Z@V1?1???$compose@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@@Z@@@YA?A_P01@Z@@@YA?A_PV<lambda_1>@?1???$compose@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@V1?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_PV1?1???$adder@H@@YA?A_PH@Z@@Z@@@YA?A_PV0?1???$adder@H@@YA?A_PH@Z@V0?1???$twice@V<lambda_1>@?1???$adder@H@@YA?A_PH@Z@@@YA?A_P0@Z@@Z@2@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$run2@V<lambda_1>@?1???$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV1?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@Z@@@YAHV<lambda_1>@?1???$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV0?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV0?1??t48@@YAHXZ@@Z@@Z@@Z"(i8 %a0) comdat {
+define internal i32 @"??$run2@V<lambda_1>@?1???$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV1?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@Z@@@YAHV<lambda_1>@?1???$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV0?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV0?1??t48@@YAHXZ@@Z@@Z@@Z"(i8 %a0) {
 L0:
   %v124 = alloca [1 x i8], align 1
   store i8 %a0, ptr %v124, align 1
   %t0 = call i32 @"lambda.60"(ptr %v124)
   ret i32 %t0
 }
-
-$"??$run2@V<lambda_1>@?1???$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV1?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@Z@@@YAHV<lambda_1>@?1???$wrap@V<lambda_1>@?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV1?1??t48@@YAHXZ@@Z@@@YA?A_PV0?1???$wrap@V<lambda_1>@?1??t48@@YAHXZ@@@YA?A_PV0?1??t48@@YAHXZ@@Z@@Z@@Z" = comdat any
 
 define internal i32 @"lambda.69"(ptr %closure, i32 %a0) {
 L0:

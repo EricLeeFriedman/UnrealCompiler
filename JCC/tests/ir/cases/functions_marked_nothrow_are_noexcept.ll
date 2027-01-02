@@ -239,12 +239,10 @@ L0:
 
 $"??$kind@P6AHXZ@@YAHP6AHXZ@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$plain_pointer@$1?__invoke@V<lambda_762_arg>@?A0x74C3D617@@@@@YAHXZ"() comdat {
+define internal i32 @"??$plain_pointer@$1?__invoke@V<lambda_762_arg>@?A0x74C3D617@@@@@YAHXZ"() {
 L0:
   ret i32 1
 }
-
-$"??$plain_pointer@$1?__invoke@V<lambda_762_arg>@?A0x74C3D617@@@@@YAHXZ" = comdat any
 
 @"??_7Part@@6B@" = linkonce_odr dso_local unnamed_addr constant [1 x ptr] [ptr @"_purecall"], comdat, align 8
 

@@ -40,7 +40,7 @@ L0:
 
 $"??$call@H@inst@@SAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$use@V<lambda_1>@iota_gen@?A0x74C3D617@@@@YAHV<lambda_1>@iota_gen@?A0x74C3D617@@@Z"(i32 %a0) comdat {
+define internal i32 @"??$use@V<lambda_1>@iota_gen@?A0x74C3D617@@@@YAHV<lambda_1>@iota_gen@?A0x74C3D617@@@Z"(i32 %a0) {
 L0:
   %v14 = alloca [4 x i8], align 4
   store i32 %a0, ptr %v14, align 4
@@ -53,8 +53,6 @@ L0:
   %t6 = add nsw i32 %t3, %t5
   ret i32 %t6
 }
-
-$"??$use@V<lambda_1>@iota_gen@?A0x74C3D617@@@@YAHV<lambda_1>@iota_gen@?A0x74C3D617@@@Z" = comdat any
 
 define internal void @"global.init.ordered"() {
 L0:

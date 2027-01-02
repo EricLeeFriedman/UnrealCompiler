@@ -1074,7 +1074,7 @@ L0:
 
 $"??$uid_of@V<lambda_5_a6757b89e55f0175>@a@P2@t0@@@t0@@YAHAEBV<lambda_5_a6757b89e55f0175>@a@P2@0@@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"??$uid_of@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t1@@@t1@@YAHAEBV<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@0@@Z"(ptr %a0) comdat {
+define internal i32 @"??$uid_of@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t1@@@t1@@YAHAEBV<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@0@@Z"(ptr %a0) {
 L0:
   %v41 = alloca ptr, align 8
   store ptr %a0, ptr %v41, align 8
@@ -1082,9 +1082,7 @@ L0:
   ret i32 %t0
 }
 
-$"??$uid_of@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t1@@@t1@@YAHAEBV<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@0@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid_of@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t1@@@t1@@YAHAEBV<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@0@@Z"(ptr %a0) comdat {
+define internal i32 @"??$uid_of@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t1@@@t1@@YAHAEBV<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@0@@Z"(ptr %a0) {
 L0:
   %v41 = alloca ptr, align 8
   store ptr %a0, ptr %v41, align 8
@@ -1092,93 +1090,85 @@ L0:
   ret i32 %t0
 }
 
-$"??$uid_of@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t1@@@t1@@YAHAEBV<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@0@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.56.16.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.56.16.guard")
+  %t4 = load atomic i32, ptr @"static.56.16.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v56 = getelementptr inbounds i8, ptr @"?mine@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA", i64 0
+  %v56 = getelementptr inbounds i8, ptr @"static.56.16", i64 0
   %t6 = load i32, ptr @"?given@t2@@3HA", align 4
   %t7 = add nsw i32 %t6, 1
   store i32 %t7, ptr @"?given@t2@@3HA", align 4
   %t8 = load i32, ptr @"?given@t2@@3HA", align 4
   store i32 %t8, ptr %v56, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA")
+  call void @_Init_thread_footer(ptr @"static.56.16.guard")
   br label %L3
 L3:
-  %t9 = load i32, ptr @"?mine@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA", align 4
+  %t9 = load i32, ptr @"static.56.16", align 4
   ret i32 %t9
 }
 
-$"??$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.56.17.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.56.17.guard")
+  %t4 = load atomic i32, ptr @"static.56.17.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v56 = getelementptr inbounds i8, ptr @"?mine@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA", i64 0
+  %v56 = getelementptr inbounds i8, ptr @"static.56.17", i64 0
   %t6 = load i32, ptr @"?given@t2@@3HA", align 4
   %t7 = add nsw i32 %t6, 1
   store i32 %t7, ptr @"?given@t2@@3HA", align 4
   %t8 = load i32, ptr @"?given@t2@@3HA", align 4
   store i32 %t8, ptr %v56, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA")
+  call void @_Init_thread_footer(ptr @"static.56.17.guard")
   br label %L3
 L3:
-  %t9 = load i32, ptr @"?mine@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA", align 4
+  %t9 = load i32, ptr @"static.56.17", align 4
   ret i32 %t9
 }
 
-$"??$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.81.18.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$uid@V<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.81.18.guard")
+  %t4 = load atomic i32, ptr @"static.81.18.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v81 = getelementptr inbounds i8, ptr @"?mine@?1???$uid@V<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA", i64 0
+  %v81 = getelementptr inbounds i8, ptr @"static.81.18", i64 0
   %t6 = load i32, ptr @"?given@t4@@3HA", align 4
   %t7 = add nsw i32 %t6, 1
   store i32 %t7, ptr @"?given@t4@@3HA", align 4
   %t8 = load i32, ptr @"?given@t4@@3HA", align 4
   store i32 %t8, ptr %v81, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$uid@V<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA")
+  call void @_Init_thread_footer(ptr @"static.81.18.guard")
   br label %L3
 L3:
-  %t9 = load i32, ptr @"?mine@?1???$uid@V<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA", align 4
+  %t9 = load i32, ptr @"static.81.18", align 4
   ret i32 %t9
 }
 
-$"??$uid@V<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid_of@V<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@t4@@@t4@@YAHAEBV<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@0@@Z"(ptr %a0) comdat {
+define internal i32 @"??$uid_of@V<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@t4@@@t4@@YAHAEBV<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@0@@Z"(ptr %a0) {
 L0:
   %v83 = alloca ptr, align 8
   store ptr %a0, ptr %v83, align 8
@@ -1186,37 +1176,33 @@ L0:
   ret i32 %t0
 }
 
-$"??$uid_of@V<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@t4@@@t4@@YAHAEBV<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@0@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.81.19.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$uid@V<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.81.19.guard")
+  %t4 = load atomic i32, ptr @"static.81.19.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v81 = getelementptr inbounds i8, ptr @"?mine@?1???$uid@V<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA", i64 0
+  %v81 = getelementptr inbounds i8, ptr @"static.81.19", i64 0
   %t6 = load i32, ptr @"?given@t4@@3HA", align 4
   %t7 = add nsw i32 %t6, 1
   store i32 %t7, ptr @"?given@t4@@3HA", align 4
   %t8 = load i32, ptr @"?given@t4@@3HA", align 4
   store i32 %t8, ptr %v81, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$uid@V<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA")
+  call void @_Init_thread_footer(ptr @"static.81.19.guard")
   br label %L3
 L3:
-  %t9 = load i32, ptr @"?mine@?1???$uid@V<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA", align 4
+  %t9 = load i32, ptr @"static.81.19", align 4
   ret i32 %t9
 }
 
-$"??$uid@V<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid_of@V<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@t4@@@t4@@YAHAEBV<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@0@@Z"(ptr %a0) comdat {
+define internal i32 @"??$uid_of@V<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@t4@@@t4@@YAHAEBV<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@0@@Z"(ptr %a0) {
 L0:
   %v83 = alloca ptr, align 8
   store ptr %a0, ptr %v83, align 8
@@ -1224,37 +1210,33 @@ L0:
   ret i32 %t0
 }
 
-$"??$uid_of@V<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@t4@@@t4@@YAHAEBV<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@0@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.107.20.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$uid@V<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.107.20.guard")
+  %t4 = load atomic i32, ptr @"static.107.20.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v107 = getelementptr inbounds i8, ptr @"?mine@?1???$uid@V<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA", i64 0
+  %v107 = getelementptr inbounds i8, ptr @"static.107.20", i64 0
   %t6 = load i32, ptr @"?given@t5@@3HA", align 4
   %t7 = add nsw i32 %t6, 1
   store i32 %t7, ptr @"?given@t5@@3HA", align 4
   %t8 = load i32, ptr @"?given@t5@@3HA", align 4
   store i32 %t8, ptr %v107, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$uid@V<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA")
+  call void @_Init_thread_footer(ptr @"static.107.20.guard")
   br label %L3
 L3:
-  %t9 = load i32, ptr @"?mine@?1???$uid@V<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA", align 4
+  %t9 = load i32, ptr @"static.107.20", align 4
   ret i32 %t9
 }
 
-$"??$uid@V<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid_of@V<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@t5@@@t5@@YAHAEBV<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@0@@Z"(ptr %a0) comdat {
+define internal i32 @"??$uid_of@V<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@t5@@@t5@@YAHAEBV<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@0@@Z"(ptr %a0) {
 L0:
   %v109 = alloca ptr, align 8
   store ptr %a0, ptr %v109, align 8
@@ -1262,37 +1244,33 @@ L0:
   ret i32 %t0
 }
 
-$"??$uid_of@V<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@t5@@@t5@@YAHAEBV<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@0@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.107.21.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$uid@V<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.107.21.guard")
+  %t4 = load atomic i32, ptr @"static.107.21.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v107 = getelementptr inbounds i8, ptr @"?mine@?1???$uid@V<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA", i64 0
+  %v107 = getelementptr inbounds i8, ptr @"static.107.21", i64 0
   %t6 = load i32, ptr @"?given@t5@@3HA", align 4
   %t7 = add nsw i32 %t6, 1
   store i32 %t7, ptr @"?given@t5@@3HA", align 4
   %t8 = load i32, ptr @"?given@t5@@3HA", align 4
   store i32 %t8, ptr %v107, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$uid@V<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA")
+  call void @_Init_thread_footer(ptr @"static.107.21.guard")
   br label %L3
 L3:
-  %t9 = load i32, ptr @"?mine@?1???$uid@V<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA", align 4
+  %t9 = load i32, ptr @"static.107.21", align 4
   ret i32 %t9
 }
 
-$"??$uid@V<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid_of@V<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@t5@@@t5@@YAHAEBV<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@0@@Z"(ptr %a0) comdat {
+define internal i32 @"??$uid_of@V<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@t5@@@t5@@YAHAEBV<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@0@@Z"(ptr %a0) {
 L0:
   %v109 = alloca ptr, align 8
   store ptr %a0, ptr %v109, align 8
@@ -1300,37 +1278,33 @@ L0:
   ret i32 %t0
 }
 
-$"??$uid_of@V<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@t5@@@t5@@YAHAEBV<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@0@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.132.22.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$uid@V<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.132.22.guard")
+  %t4 = load atomic i32, ptr @"static.132.22.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v132 = getelementptr inbounds i8, ptr @"?mine@?1???$uid@V<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA", i64 0
+  %v132 = getelementptr inbounds i8, ptr @"static.132.22", i64 0
   %t6 = load i32, ptr @"?given@t6@@3HA", align 4
   %t7 = add nsw i32 %t6, 1
   store i32 %t7, ptr @"?given@t6@@3HA", align 4
   %t8 = load i32, ptr @"?given@t6@@3HA", align 4
   store i32 %t8, ptr %v132, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$uid@V<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA")
+  call void @_Init_thread_footer(ptr @"static.132.22.guard")
   br label %L3
 L3:
-  %t9 = load i32, ptr @"?mine@?1???$uid@V<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA", align 4
+  %t9 = load i32, ptr @"static.132.22", align 4
   ret i32 %t9
 }
 
-$"??$uid@V<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid_of@V<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@t6@@@t6@@YAHAEBV<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@0@@Z"(ptr %a0) comdat {
+define internal i32 @"??$uid_of@V<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@t6@@@t6@@YAHAEBV<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@0@@Z"(ptr %a0) {
 L0:
   %v134 = alloca ptr, align 8
   store ptr %a0, ptr %v134, align 8
@@ -1338,37 +1312,33 @@ L0:
   ret i32 %t0
 }
 
-$"??$uid_of@V<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@t6@@@t6@@YAHAEBV<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@0@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.132.23.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$uid@V<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.132.23.guard")
+  %t4 = load atomic i32, ptr @"static.132.23.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v132 = getelementptr inbounds i8, ptr @"?mine@?1???$uid@V<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA", i64 0
+  %v132 = getelementptr inbounds i8, ptr @"static.132.23", i64 0
   %t6 = load i32, ptr @"?given@t6@@3HA", align 4
   %t7 = add nsw i32 %t6, 1
   store i32 %t7, ptr @"?given@t6@@3HA", align 4
   %t8 = load i32, ptr @"?given@t6@@3HA", align 4
   store i32 %t8, ptr %v132, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$uid@V<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA")
+  call void @_Init_thread_footer(ptr @"static.132.23.guard")
   br label %L3
 L3:
-  %t9 = load i32, ptr @"?mine@?1???$uid@V<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA", align 4
+  %t9 = load i32, ptr @"static.132.23", align 4
   ret i32 %t9
 }
 
-$"??$uid@V<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid_of@V<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@t6@@@t6@@YAHAEBV<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@0@@Z"(ptr %a0) comdat {
+define internal i32 @"??$uid_of@V<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@t6@@@t6@@YAHAEBV<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@0@@Z"(ptr %a0) {
 L0:
   %v134 = alloca ptr, align 8
   store ptr %a0, ptr %v134, align 8
@@ -1376,37 +1346,33 @@ L0:
   ret i32 %t0
 }
 
-$"??$uid_of@V<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@t6@@@t6@@YAHAEBV<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@0@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.159.24.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$uid@V<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.159.24.guard")
+  %t4 = load atomic i32, ptr @"static.159.24.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v159 = getelementptr inbounds i8, ptr @"?mine@?1???$uid@V<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA", i64 0
+  %v159 = getelementptr inbounds i8, ptr @"static.159.24", i64 0
   %t6 = load i32, ptr @"?given@t7@@3HA", align 4
   %t7 = add nsw i32 %t6, 1
   store i32 %t7, ptr @"?given@t7@@3HA", align 4
   %t8 = load i32, ptr @"?given@t7@@3HA", align 4
   store i32 %t8, ptr %v159, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$uid@V<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA")
+  call void @_Init_thread_footer(ptr @"static.159.24.guard")
   br label %L3
 L3:
-  %t9 = load i32, ptr @"?mine@?1???$uid@V<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA", align 4
+  %t9 = load i32, ptr @"static.159.24", align 4
   ret i32 %t9
 }
 
-$"??$uid@V<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid_of@V<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@t7@@@t7@@YAHAEBV<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@0@@Z"(ptr %a0) comdat {
+define internal i32 @"??$uid_of@V<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@t7@@@t7@@YAHAEBV<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@0@@Z"(ptr %a0) {
 L0:
   %v161 = alloca ptr, align 8
   store ptr %a0, ptr %v161, align 8
@@ -1414,37 +1380,33 @@ L0:
   ret i32 %t0
 }
 
-$"??$uid_of@V<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@t7@@@t7@@YAHAEBV<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@0@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.159.25.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$uid@V<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.159.25.guard")
+  %t4 = load atomic i32, ptr @"static.159.25.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v159 = getelementptr inbounds i8, ptr @"?mine@?1???$uid@V<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA", i64 0
+  %v159 = getelementptr inbounds i8, ptr @"static.159.25", i64 0
   %t6 = load i32, ptr @"?given@t7@@3HA", align 4
   %t7 = add nsw i32 %t6, 1
   store i32 %t7, ptr @"?given@t7@@3HA", align 4
   %t8 = load i32, ptr @"?given@t7@@3HA", align 4
   store i32 %t8, ptr %v159, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$uid@V<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA")
+  call void @_Init_thread_footer(ptr @"static.159.25.guard")
   br label %L3
 L3:
-  %t9 = load i32, ptr @"?mine@?1???$uid@V<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA", align 4
+  %t9 = load i32, ptr @"static.159.25", align 4
   ret i32 %t9
 }
 
-$"??$uid@V<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid_of@V<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@t7@@@t7@@YAHAEBV<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@0@@Z"(ptr %a0) comdat {
+define internal i32 @"??$uid_of@V<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@t7@@@t7@@YAHAEBV<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@0@@Z"(ptr %a0) {
 L0:
   %v161 = alloca ptr, align 8
   store ptr %a0, ptr %v161, align 8
@@ -1452,63 +1414,57 @@ L0:
   ret i32 %t0
 }
 
-$"??$uid_of@V<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@t7@@@t7@@YAHAEBV<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@0@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_3_6c13312226f88d39>@?1??run@t3@@YAHXZ@@t3@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_3_6c13312226f88d39>@?1??run@t3@@YAHXZ@@t3@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_6c13312226f88d39>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.69.26.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$uid@V<lambda_3_6c13312226f88d39>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_6c13312226f88d39>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.69.26.guard")
+  %t4 = load atomic i32, ptr @"static.69.26.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v69 = getelementptr inbounds i8, ptr @"?mine@?1???$uid@V<lambda_3_6c13312226f88d39>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA", i64 0
+  %v69 = getelementptr inbounds i8, ptr @"static.69.26", i64 0
   %t6 = load i32, ptr @"?given@t3@@3HA", align 4
   %t7 = add nsw i32 %t6, 1
   store i32 %t7, ptr @"?given@t3@@3HA", align 4
   %t8 = load i32, ptr @"?given@t3@@3HA", align 4
   store i32 %t8, ptr %v69, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$uid@V<lambda_3_6c13312226f88d39>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA")
+  call void @_Init_thread_footer(ptr @"static.69.26.guard")
   br label %L3
 L3:
-  %t9 = load i32, ptr @"?mine@?1???$uid@V<lambda_3_6c13312226f88d39>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA", align 4
+  %t9 = load i32, ptr @"static.69.26", align 4
   ret i32 %t9
 }
 
-$"??$uid@V<lambda_3_6c13312226f88d39>@?1??run@t3@@YAHXZ@@t3@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_3_a6757b89e55f0175>@?1??run@t3@@YAHXZ@@t3@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_3_a6757b89e55f0175>@?1??run@t3@@YAHXZ@@t3@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_a6757b89e55f0175>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.69.27.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$uid@V<lambda_3_a6757b89e55f0175>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_3_a6757b89e55f0175>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.69.27.guard")
+  %t4 = load atomic i32, ptr @"static.69.27.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v69 = getelementptr inbounds i8, ptr @"?mine@?1???$uid@V<lambda_3_a6757b89e55f0175>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA", i64 0
+  %v69 = getelementptr inbounds i8, ptr @"static.69.27", i64 0
   %t6 = load i32, ptr @"?given@t3@@3HA", align 4
   %t7 = add nsw i32 %t6, 1
   store i32 %t7, ptr @"?given@t3@@3HA", align 4
   %t8 = load i32, ptr @"?given@t3@@3HA", align 4
   store i32 %t8, ptr %v69, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$uid@V<lambda_3_a6757b89e55f0175>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA")
+  call void @_Init_thread_footer(ptr @"static.69.27.guard")
   br label %L3
 L3:
-  %t9 = load i32, ptr @"?mine@?1???$uid@V<lambda_3_a6757b89e55f0175>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA", align 4
+  %t9 = load i32, ptr @"static.69.27", align 4
   ret i32 %t9
 }
-
-$"??$uid@V<lambda_3_a6757b89e55f0175>@?1??run@t3@@YAHXZ@@t3@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$uid_of@V<lambda_4_8d2e32824d274ce3>@?$vt@H@t8@@@t8@@YAHAEBV<lambda_4_8d2e32824d274ce3>@?$vt@H@0@@Z"(ptr %a0) comdat {
 L0:
@@ -1922,61 +1878,57 @@ L3:
 
 $"??$uid@V<lambda_5_a6757b89e55f0175>@a@P2@t0@@@t0@@YAHXZ" = comdat any
 
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.39.40.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.39.40.guard")
+  %t4 = load atomic i32, ptr @"static.39.40.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v39 = getelementptr inbounds i8, ptr @"?mine@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA", i64 0
+  %v39 = getelementptr inbounds i8, ptr @"static.39.40", i64 0
   %t6 = load i32, ptr @"?given@t1@@3HA", align 4
   %t7 = add nsw i32 %t6, 1
   store i32 %t7, ptr @"?given@t1@@3HA", align 4
   %t8 = load i32, ptr @"?given@t1@@3HA", align 4
   store i32 %t8, ptr %v39, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA")
+  call void @_Init_thread_footer(ptr @"static.39.40.guard")
   br label %L3
 L3:
-  %t9 = load i32, ptr @"?mine@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA", align 4
+  %t9 = load i32, ptr @"static.39.40", align 4
   ret i32 %t9
 }
 
-$"??$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ" = comdat any
-
-define linkonce_odr dso_local i32 @"??$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ"() comdat {
+define internal i32 @"??$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ"() {
 L0:
-  %t0 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA" unordered, align 4
+  %t0 = load atomic i32, ptr @"static.39.41.guard" unordered, align 4
   %t1 = call align 4 ptr @llvm.threadlocal.address.p0(ptr align 4 @_Init_thread_epoch)
   %t2 = load i32, ptr %t1, align 4
   %t3 = icmp sgt i32 %t0, %t2
   br i1 %t3, label %L1, label %L3, !prof !{!"branch_weights", i32 1, i32 2000}
 L1:
-  call void @_Init_thread_header(ptr @"?$TSS0@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA")
-  %t4 = load atomic i32, ptr @"?$TSS0@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA" unordered, align 4
+  call void @_Init_thread_header(ptr @"static.39.41.guard")
+  %t4 = load atomic i32, ptr @"static.39.41.guard" unordered, align 4
   %t5 = icmp eq i32 %t4, -1
   br i1 %t5, label %L2, label %L3
 L2:
-  %v39 = getelementptr inbounds i8, ptr @"?mine@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA", i64 0
+  %v39 = getelementptr inbounds i8, ptr @"static.39.41", i64 0
   %t6 = load i32, ptr @"?given@t1@@3HA", align 4
   %t7 = add nsw i32 %t6, 1
   store i32 %t7, ptr @"?given@t1@@3HA", align 4
   %t8 = load i32, ptr @"?given@t1@@3HA", align 4
   store i32 %t8, ptr %v39, align 4
-  call void @_Init_thread_footer(ptr @"?$TSS0@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA")
+  call void @_Init_thread_footer(ptr @"static.39.41.guard")
   br label %L3
 L3:
-  %t9 = load i32, ptr @"?mine@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA", align 4
+  %t9 = load i32, ptr @"static.39.41", align 4
   ret i32 %t9
 }
-
-$"??$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"??$uid@V<lambda_4_8d2e32824d274ce3>@?$vt@H@t8@@@t8@@YAHXZ"() comdat {
 L0:
@@ -2716,101 +2668,53 @@ $"??$p3@D@t11@@3HA" = comdat any
 
 @"??$p3@D@t11@@3HA" = linkonce_odr dso_local global [4 x i8] zeroinitializer, comdat, align 4
 
-$"?mine@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA" = comdat any
+@"static.56.16" = internal global i32 0, align 4
 
-@"?mine@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.56.16.guard" = internal global i32 0, align 4
 
-$"?$TSS0@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA" = comdat any
+@"static.56.17" = internal global i32 0, align 4
 
-@"?$TSS0@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.56.17.guard" = internal global i32 0, align 4
 
-$"?mine@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA" = comdat any
+@"static.81.18" = internal global i32 0, align 4
 
-@"?mine@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.81.18.guard" = internal global i32 0, align 4
 
-$"?$TSS0@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA" = comdat any
+@"static.81.19" = internal global i32 0, align 4
 
-@"?$TSS0@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t2@@@t2@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.81.19.guard" = internal global i32 0, align 4
 
-$"?mine@?1???$uid@V<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA" = comdat any
+@"static.107.20" = internal global i32 0, align 4
 
-@"?mine@?1???$uid@V<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.107.20.guard" = internal global i32 0, align 4
 
-$"?$TSS0@?1???$uid@V<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA" = comdat any
+@"static.107.21" = internal global i32 0, align 4
 
-@"?$TSS0@?1???$uid@V<lambda_3_8d2e32824d274ce3>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.107.21.guard" = internal global i32 0, align 4
 
-$"?mine@?1???$uid@V<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA" = comdat any
+@"static.132.22" = internal global i32 0, align 4
 
-@"?mine@?1???$uid@V<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.132.22.guard" = internal global i32 0, align 4
 
-$"?$TSS0@?1???$uid@V<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA" = comdat any
+@"static.132.23" = internal global i32 0, align 4
 
-@"?$TSS0@?1???$uid@V<lambda_3_7fa3b3f2c5cfc10f>@g0@?A0x74C3D617@t4@@@t4@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.132.23.guard" = internal global i32 0, align 4
 
-$"?mine@?1???$uid@V<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA" = comdat any
+@"static.159.24" = internal global i32 0, align 4
 
-@"?mine@?1???$uid@V<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.159.24.guard" = internal global i32 0, align 4
 
-$"?$TSS0@?1???$uid@V<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA" = comdat any
+@"static.159.25" = internal global i32 0, align 4
 
-@"?$TSS0@?1???$uid@V<lambda_3_c32acbb4aa88b12f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.159.25.guard" = internal global i32 0, align 4
 
-$"?mine@?1???$uid@V<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA" = comdat any
+@"static.69.26" = internal global i32 0, align 4
 
-@"?mine@?1???$uid@V<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.69.26.guard" = internal global i32 0, align 4
 
-$"?$TSS0@?1???$uid@V<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA" = comdat any
+@"static.69.27" = internal global i32 0, align 4
 
-@"?$TSS0@?1???$uid@V<lambda_3_fdd515ce4e4e3f7f>@g0@?A0x74C3D617@t5@@@t5@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-$"?mine@?1???$uid@V<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA" = comdat any
-
-@"?mine@?1???$uid@V<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-$"?$TSS0@?1???$uid@V<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA" = comdat any
-
-@"?$TSS0@?1???$uid@V<lambda_3_58f2fd75a249e42f>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-$"?mine@?1???$uid@V<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA" = comdat any
-
-@"?mine@?1???$uid@V<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-$"?$TSS0@?1???$uid@V<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA" = comdat any
-
-@"?$TSS0@?1???$uid@V<lambda_3_e03a26c133522e21>@g0@?A0x74C3D617@t6@@@t6@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-$"?mine@?1???$uid@V<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA" = comdat any
-
-@"?mine@?1???$uid@V<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-$"?$TSS0@?1???$uid@V<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA" = comdat any
-
-@"?$TSS0@?1???$uid@V<lambda_3_fe78cf0624858acd>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-$"?mine@?1???$uid@V<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA" = comdat any
-
-@"?mine@?1???$uid@V<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-$"?$TSS0@?1???$uid@V<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA" = comdat any
-
-@"?$TSS0@?1???$uid@V<lambda_3_bd9431f2718ab0e1>@g0@?A0x74C3D617@t7@@@t7@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-$"?mine@?1???$uid@V<lambda_3_6c13312226f88d39>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA" = comdat any
-
-@"?mine@?1???$uid@V<lambda_3_6c13312226f88d39>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-$"?$TSS0@?1???$uid@V<lambda_3_6c13312226f88d39>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA" = comdat any
-
-@"?$TSS0@?1???$uid@V<lambda_3_6c13312226f88d39>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-$"?mine@?1???$uid@V<lambda_3_a6757b89e55f0175>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA" = comdat any
-
-@"?mine@?1???$uid@V<lambda_3_a6757b89e55f0175>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-$"?$TSS0@?1???$uid@V<lambda_3_a6757b89e55f0175>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA" = comdat any
-
-@"?$TSS0@?1???$uid@V<lambda_3_a6757b89e55f0175>@?1??run@t3@@YAHXZ@@t3@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.69.27.guard" = internal global i32 0, align 4
 
 $"?mine@?1???$uid@UQ@?1???R<lambda_1>@?1???$?RH@<lambda_2>@?$vt@H@t8@@QEBA@H@Z@QEBA@H@Z@@t8@@YAHXZ@4HA" = comdat any
 
@@ -2900,21 +2804,13 @@ $"?$TSS0@?1???$uid@V<lambda_5_a6757b89e55f0175>@a@P2@t0@@@t0@@YAHXZ@4HA" = comda
 
 @"?$TSS0@?1???$uid@V<lambda_5_a6757b89e55f0175>@a@P2@t0@@@t0@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
 
-$"?mine@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA" = comdat any
+@"static.39.40" = internal global i32 0, align 4
 
-@"?mine@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.39.40.guard" = internal global i32 0, align 4
 
-$"?$TSS0@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA" = comdat any
+@"static.39.41" = internal global i32 0, align 4
 
-@"?$TSS0@?1???$uid@V<lambda_4_6c13312226f88d39>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-$"?mine@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA" = comdat any
-
-@"?mine@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
-
-$"?$TSS0@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA" = comdat any
-
-@"?$TSS0@?1???$uid@V<lambda_4_a6757b89e55f0175>@a0@?A0x74C3D617@t1@@@t1@@YAHXZ@4HA" = linkonce_odr dso_local global i32 0, comdat, align 4
+@"static.39.41.guard" = internal global i32 0, align 4
 
 $"?mine@?1???$uid@V<lambda_4_8d2e32824d274ce3>@?$vt@H@t8@@@t8@@YAHXZ@4HA" = comdat any
 

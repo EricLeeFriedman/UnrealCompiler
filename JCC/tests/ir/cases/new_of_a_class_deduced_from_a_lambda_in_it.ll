@@ -135,7 +135,7 @@ L0:
   ret i32 %t7
 }
 
-define linkonce_odr dso_local ptr @"??0?$named@V<lambda_1>@?1??f@@YAHH@Z@@@QEAA@V<lambda_1>@?1??f@@YAHH@Z@@Z"(ptr %this, i32 %a0) comdat {
+define internal ptr @"??0?$named@V<lambda_1>@?1??f@@YAHH@Z@@@QEAA@V<lambda_1>@?1??f@@YAHH@Z@@Z"(ptr %this, i32 %a0) {
 L0:
   %this.addr = alloca ptr, align 8
   %v16 = alloca [4 x i8], align 4
@@ -148,9 +148,7 @@ L0:
   ret ptr %t2
 }
 
-$"??0?$named@V<lambda_1>@?1??f@@YAHH@Z@@@QEAA@V<lambda_1>@?1??f@@YAHH@Z@@Z" = comdat any
-
-define linkonce_odr dso_local i32 @"?go@?$named@V<lambda_1>@?1??f@@YAHH@Z@@@QEAAHXZ"(ptr %this) comdat {
+define internal i32 @"?go@?$named@V<lambda_1>@?1??f@@YAHH@Z@@@QEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -159,9 +157,7 @@ L0:
   ret i32 %t1
 }
 
-$"?go@?$named@V<lambda_1>@?1??f@@YAHH@Z@@@QEAAHXZ" = comdat any
-
-define linkonce_odr dso_local ptr @"??0?$task@V<lambda_1>@?1??g@@YAHH_J@Z@@@QEAA@V<lambda_1>@?1??g@@YAHH_J@Z@H@Z"(ptr %this, ptr %a0, i32 %a1) comdat {
+define internal ptr @"??0?$task@V<lambda_1>@?1??g@@YAHH_J@Z@@@QEAA@V<lambda_1>@?1??g@@YAHH_J@Z@H@Z"(ptr %this, ptr %a0, i32 %a1) {
 L0:
   %this.addr = alloca ptr, align 8
   %v29 = alloca ptr, align 8
@@ -182,8 +178,6 @@ L0:
   %t6 = load ptr, ptr %this.addr, align 8
   ret ptr %t6
 }
-
-$"??0?$task@V<lambda_1>@?1??g@@YAHH_J@Z@@@QEAA@V<lambda_1>@?1??g@@YAHH_J@Z@H@Z" = comdat any
 
 define internal i32 @"lambda.2"(ptr %closure) {
 L0:
@@ -239,9 +233,7 @@ $"??0?$task@V<lambda_1>@?1???$make@_J@@YAPEAUbase@@_J@Z@@@QEAA@V<lambda_1>@?1???
 
 $"??_7base@@6B@" = comdat any
 
-@"??_7?$task@V<lambda_1>@?1??g@@YAHH_J@Z@@@6B@" = linkonce_odr dso_local unnamed_addr constant [2 x ptr] [ptr @"?go@?$task@V<lambda_1>@?1??g@@YAHH_J@Z@@@UEAAHXZ", ptr @"??_G?$task@V<lambda_1>@?1??g@@YAHH_J@Z@@@UEAAPEAXI@Z"], comdat, align 8
-
-$"??_7?$task@V<lambda_1>@?1??g@@YAHH_J@Z@@@6B@" = comdat any
+@"??_7?$task@V<lambda_1>@?1??g@@YAHH_J@Z@@@6B@" = internal unnamed_addr constant [2 x ptr] [ptr @"?go@?$task@V<lambda_1>@?1??g@@YAHH_J@Z@@@UEAAHXZ", ptr @"??_G?$task@V<lambda_1>@?1??g@@YAHH_J@Z@@@UEAAPEAXI@Z"], align 8
 
 @"??_7?$task@V<lambda_1>@?1???$make@_J@@YAPEAUbase@@_J@Z@@@6B@" = linkonce_odr dso_local unnamed_addr constant [2 x ptr] [ptr @"?go@?$task@V<lambda_1>@?1???$make@_J@@YAPEAUbase@@_J@Z@@@UEAAHXZ", ptr @"??_G?$task@V<lambda_1>@?1???$make@_J@@YAPEAUbase@@_J@Z@@@UEAAPEAXI@Z"], comdat, align 8
 
@@ -261,7 +253,7 @@ L2:
 
 $"??_Gbase@@UEAAPEAXI@Z" = comdat any
 
-define linkonce_odr dso_local ptr @"??_G?$task@V<lambda_1>@?1??g@@YAHH_J@Z@@@UEAAPEAXI@Z"(ptr %this, i32 %flags) comdat {
+define internal ptr @"??_G?$task@V<lambda_1>@?1??g@@YAHH_J@Z@@@UEAAPEAXI@Z"(ptr %this, i32 %flags) {
 L0:
   call void @"??1base@@UEAA@XZ"(ptr %this)
   %keep = icmp eq i32 %flags, 0
@@ -289,7 +281,7 @@ L2:
 
 $"??_G?$task@V<lambda_1>@?1???$make@_J@@YAPEAUbase@@_J@Z@@@UEAAPEAXI@Z" = comdat any
 
-define linkonce_odr dso_local i32 @"?go@?$task@V<lambda_1>@?1??g@@YAHH_J@Z@@@UEAAHXZ"(ptr %this) comdat {
+define internal i32 @"?go@?$task@V<lambda_1>@?1??g@@YAHH_J@Z@@@UEAAHXZ"(ptr %this) {
 L0:
   %this.addr = alloca ptr, align 8
   store ptr %this, ptr %this.addr, align 8
@@ -302,8 +294,6 @@ L0:
   %t6 = add nsw i32 %t2, %t5
   ret i32 %t6
 }
-
-$"?go@?$task@V<lambda_1>@?1??g@@YAHH_J@Z@@@UEAAHXZ" = comdat any
 
 define linkonce_odr dso_local i32 @"?go@?$task@V<lambda_1>@?1???$make@_J@@YAPEAUbase@@_J@Z@@@UEAAHXZ"(ptr %this) comdat {
 L0:

@@ -121,7 +121,7 @@ L0:
 
 $"?Destroy@?$RF@UU@@@@SAXPEBUU@@0@Z" = comdat any
 
-define linkonce_odr dso_local void @"??$for_each_@PEAMV<lambda_1>@?1??run@@YAHXZ@@@YA?AV<lambda_1>@?1??run@@YAHXZ@PEAM0V0?1??1@YAHXZ@@Z"(ptr sret([8 x i8]) align 8 %ret, ptr %a0, ptr %a1, i64 %a2) comdat {
+define internal void @"??$for_each_@PEAMV<lambda_1>@?1??run@@YAHXZ@@@YA?AV<lambda_1>@?1??run@@YAHXZ@PEAM0V0?1??1@YAHXZ@@Z"(ptr sret([8 x i8]) align 8 %ret, ptr %a0, ptr %a1, i64 %a2) {
 L0:
   %v13 = alloca ptr, align 8
   %v14 = alloca ptr, align 8
@@ -151,9 +151,7 @@ L4:
   ret void
 }
 
-$"??$for_each_@PEAMV<lambda_1>@?1??run@@YAHXZ@@@YA?AV<lambda_1>@?1??run@@YAHXZ@PEAM0V0?1??1@YAHXZ@@Z" = comdat any
-
-define linkonce_odr dso_local void @"??$for_each_@PEAMV<lambda_2>@?1??run@@YAHXZ@@@YA?AV<lambda_2>@?1??run@@YAHXZ@PEAM0V0?1??1@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, ptr %a0, ptr %a1, i8 %a2) comdat {
+define internal void @"??$for_each_@PEAMV<lambda_2>@?1??run@@YAHXZ@@@YA?AV<lambda_2>@?1??run@@YAHXZ@PEAM0V0?1??1@YAHXZ@@Z"(ptr sret([1 x i8]) align 1 %ret, ptr %a0, ptr %a1, i8 %a2) {
 L0:
   %v13 = alloca ptr, align 8
   %v14 = alloca ptr, align 8
@@ -182,8 +180,6 @@ L4:
   call void @llvm.memcpy.p0.p0.i64(ptr align 1 %ret, ptr align 1 %v15, i64 1, i1 false)
   ret void
 }
-
-$"??$for_each_@PEAMV<lambda_2>@?1??run@@YAHXZ@@@YA?AV<lambda_2>@?1??run@@YAHXZ@PEAM0V0?1??1@YAHXZ@@Z" = comdat any
 
 define linkonce_odr dso_local void @"??$for_each_@PEBMV<lambda_1>@?1??Destroy@?$RF@M@@SAXPEBM0@Z@@@YA?AV<lambda_1>@?1??Destroy@?$RF@M@@SAXPEBM0@Z@00V0?1??12@SAX00@Z@@Z"(ptr sret([1 x i8]) align 1 %ret, ptr %a0, ptr %a1, i8 %a2) comdat {
 L0:

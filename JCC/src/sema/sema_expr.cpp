@@ -27027,7 +27027,7 @@ Expr cast_expr(Typer* t, const Node& n) {
         const u32 first_arg = s->p->nodes.data[n.first].next;
         type = deduced_class(t, n.first, first_arg, 0);
         // ("A{3, 4.0}" of a class template no guide of which takes the arguments; as written, not in a template nor only judged.)
-        if (type == 0 && typed_for_code(t) && first_arg != 0 && deduced_class_fails(t, n.first, first_arg)) {
+        if (type == 0 && typed_for_code(t) && (first_arg != 0 || (!t->judging && s->unevaluated == 0)) && deduced_class_fails(t, n.first, first_arg)) {
             sema_report(s, s->p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::NoDeductionGuide);
         }
         if (type != 0 && t->judging && n.kind == NodeKind::Construct && first_arg != 0) {

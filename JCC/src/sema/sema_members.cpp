@@ -603,6 +603,8 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
 
 // ---- members ----
 
+}  // namespace
+
 // Whether function `fn` is one of several versions for different processors, "__attribute__((target("avx2"))) int f();", which are
 // declared alike.
 bool is_version_for_target(const Sema* s, u32 fn) {
@@ -617,6 +619,8 @@ bool is_version_for_target(const Sema* s, u32 fn) {
     }
     return false;
 }
+
+namespace {
 
 u32 params_written(const Sema* s, u32 fn) {
     const Decl* decls = s->p->decls.data;

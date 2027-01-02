@@ -1793,6 +1793,7 @@ STL_NOT_COUNTED = {
     "VSO_0512710_terminate_current_exception_from_unwind": "uncaught_exceptions() in a terminate handler entered from a destructor: clang-cl's program fails the same assertion",
     "VSO_0512710_terminate_current_exception_from_noexcept_function_2": "uncaught_exceptions() in a terminate handler entered from a destructor: clang-cl's program fails the same assertion",
     "P1208R6_source_location": "a lambda's function_name() as clang writes it: clang-cl's program fails the same assertion",
+    "GH_000431_equal_memcmp_is_safe": "a pointer to a function compared with a void*, which clang takes outside of templates only: clang-cl fails the same static_asserts",
     "VSO_0971246_legacy_await_headers": "the coroutines of cl.exe's old /await option, which clang does not compile (<experimental/generator> says so)",
 }
 

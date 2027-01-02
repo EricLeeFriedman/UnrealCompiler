@@ -1,0 +1,13 @@
+// A class or enumeration declared in a function's outermost block hides no parameter of the same name; one of an inner block does.
+int of_struct(int n) { struct n { int a; }; struct n m; m.a = n; return n + m.a; }
+int of_enum(int n) { enum n { A = 5 }; n += A; return n; }
+int inner(int n) { if (n) { struct n { char a[9]; }; return sizeof(n); } return n; }
+struct S { int f(int n) { union n { int a; } u; u.a = n; return u.a + n; } };
+int run() {
+    if (of_struct(4) != 8) return 1;
+    if (of_enum(2) != 7) return 2;
+    if (inner(1) != 9) return 3;
+    if (S{}.f(6) != 12) return 4;
+    auto l = [](int n) { struct n { int a; }; struct n m; m.a = n; return n * m.a; };
+    return l(3) == 9 ? 0 : 5;
+}

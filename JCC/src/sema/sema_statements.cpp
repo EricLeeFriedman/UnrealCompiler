@@ -6538,7 +6538,7 @@ void check_call_mistakes(Sema* s, Typer* t, u32 function, u32 lambda) {
     w.lambda = lambda;
     w.of_call = true;
     // (The call may have been found in a header's template: the lambda is the program's all the same.)
-    const u8 errors_only = s->errors_only;
+    const u32 errors_only = s->errors_only;
     s->errors_only = 0;
     ++s->warnings_only;
     instance_walk(&w, n.last, 0);

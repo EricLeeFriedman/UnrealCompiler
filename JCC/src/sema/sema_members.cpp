@@ -484,6 +484,13 @@ void check_virtual_function(Sema* s, u32 fn, const DeclSyntax& x) {
             const Type tc = canonical_type(s, rb.a);
             if ((mc.a != tc.a || mc.d != tc.d) && mc.d == 0 && tc.d == 0 && !decl_is_dependent(s, mc.a) && !decl_is_dependent(s, tc.a) &&
                 (p->decls.data[mc.a].flags & kDeclDefinition) && !derives_from(s, mc, tc)) code = DiagCode::OverridesOtherReturn;
+            // (And a base that is there once: not "D*" for "A*" of a D with two A.)
+            else if ((mc.a != tc.a || mc.d != tc.d) && mc.d == 0 && tc.d == 0 && (p->decls.data[mc.a].flags & kDeclDefinition) && !decl_is_dependent(s, mc.a) && !decl_is_dependent(s, tc.a)) {
+                u32 copies = 0;
+                bool virtual_seen = false;
+                const bool counted = base_subobjects(s, Entity{tc.a, 0}, Entity{mc.a, 0}, &copies, &virtual_seen);
+                if (counted && copies > 1 && !virtual_seen) code = DiagCode::OverridesOtherReturn;
+            }
         }
     }
     const bool overrides = overridden.count != 0 && !unknown;

@@ -10292,6 +10292,20 @@ static bool base_accessible(Sema* s, Entity derived, Entity base, const AccessCo
     }
 }
 
+// Whether the class names `base` among its own base classes: where it has it further up too, that one is meant, as cl has it.
+static bool named_directly(Sema* s, Entity derived, Entity base) {
+    u32 def = 0;
+    u32 env = 0;
+    u32 count = 0;
+    Why why = Why::None;
+    const BaseSpec* bases = nullptr;
+    if (!class_pattern(s, derived.decl, derived.inst, &def, &env, &why) || !class_bases(s, def, env, &bases, &count, &why)) return true;
+    for (u32 i = 0; i < count; ++i) {
+        if (bases[i].decl == base.decl && bases[i].inst == base.inst) return true;
+    }
+    return false;
+}
+
 // A conversion between class `derived` and its base `base`: an error where the code has no access to that base.
 static bool report_base_access(Typer* t, u32 tok, Entity derived, Entity base) {
     Sema* s = t->s;
@@ -10299,6 +10313,13 @@ static bool report_base_access(Typer* t, u32 tok, Entity derived, Entity base) {
     bool is_base = false;
     Why why = Why::None;
     if (!is_base_of(s, base, derived, &is_base, &why, 0) || !is_base) return false;
+    // (A base that the class has twice.)
+    u32 copies = 0;
+    bool virtual_seen = false;
+    if (base_subobjects(s, base, derived, &copies, &virtual_seen) && copies > 1 && !virtual_seen && !named_directly(s, derived, base)) {
+        sema_report(s, tok, DiagSeverity::Error, DiagCode::AmbiguousConversion);
+        return true;
+    }
     const AccessContext c = access_context(s, t);
     if (!c.whole || c.count == 0 || base_accessible(s, derived, base, c, 0)) return false;
     sema_report(s, tok, DiagSeverity::Error, DiagCode::BaseNotAccessible);
@@ -22424,6 +22445,25 @@ static void check_reference_initialized(Sema* s, u32 decl) {
     sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ReferenceWithoutInitializer);
 }
 
+// "struct N::A {};" and "enum A::B::C {};" where "N" is only declared or "A::B" nothing: no class declares what is defined.
+static void check_qualified_tag(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || (d.kind != DeclKind::Class && d.kind != DeclKind::Enum) || !(d.flags & kDeclDefinition) || (d.flags & (kDeclTemplated | kDeclSpecialization | kDeclHidden | kDeclFriend)) || d.tok < 3 || !tok_is(s, d.tok - 1, Tok::ColonColon) ||
+        tok_at(s, d.tok - 2).kind != Tok::Identifier || p->module_unit != 0 || p->module_imported || scope_is_templated(p, d.scope)) return;
+    u32 head = d.tok - 2;
+    while (head >= 2 && tok_is(s, head - 1, Tok::ColonColon) && tok_at(s, head - 2).kind == Tok::Identifier) head -= 2;
+    if (kw_at(s, head - 1) != Kw::struct_ && kw_at(s, head - 1) != Kw::class_ && kw_at(s, head - 1) != Kw::union_ && kw_at(s, head - 1) != Kw::enum_) return;
+    QualType scope = 0;
+    bool is_namespace = false;
+    Why why = Why::None;
+    const bool read = read_qualifier(s, head, d.tok - 1, Env{0, decl}, &scope, &is_namespace, &why);
+    if (read && is_namespace) return;
+    if (read && scope != 0 && !is_unresolved(s, scope) && !never_defined_class(s, scope)) return;
+    if (!read && sema_name_is_declared(s, tok_at(s, head).ident) && head == d.tok - 2) return;
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DefinesNoMember);
+}
+
 // "friend void N::f() {}": a friend function is defined only with an unqualified name.
 static void check_qualified_friend(Sema* s, u32 decl) {
     const Decl& d = s->p->decls.data[decl];
@@ -26771,6 +26811,10 @@ Expr cast_expr(Typer* t, const Node& n) {
         (c.kind == TypeKind::Function || (c.kind == TypeKind::Array && !of_element()))) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
     }
+    // ("T()" of a "T" that is a reference: none is made with no value.)
+    if (n.kind == NodeKind::Construct && (c.kind == TypeKind::LValueRef || c.kind == TypeKind::RValueRef) && !s->p->lang_c && typed_for_code(t) && value_node == 0) {
+        sema_report(s, n.tok, DiagSeverity::Error, DiagCode::CastNotAllowed);
+    }
     // ("typedef int A[2]; A(1)": no array is made from values in parentheses before C++20.)
     if (n.kind == NodeKind::Construct && c.kind == TypeKind::Array && c.b != 0 && s->p->before_cxx20 && !s->p->lang_c && typed_for_code(t) && value_node != 0 && s->p->nodes.data[value_node].next == 0 && tok_is(s, s->p->nodes.data[n.first].tok + 1, Tok::LParen) &&
         (s->p->nodes.data[value_node].kind == NodeKind::Number)) {
@@ -27184,7 +27228,9 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NewReference);
     }
     // ("new const int": a const object needs a value, as a variable does.)
-    if (typed_for_code(t) && !t->in_template && (canonical(s, type) & kQualConst) && s->p->nodes.data[type_node].next == 0 && const_default_inits(s, type, 0) == 0) {
+    bool valued = !array && s->p->nodes.data[type_node].next != 0;
+    for (u32 child = s->p->nodes.data[type_node].next; child != 0; child = s->p->nodes.data[child].next) valued = valued || s->p->nodes.data[child].kind == NodeKind::ParenInit || s->p->nodes.data[child].kind == NodeKind::InitList;
+    if (typed_for_code(t) && !t->in_template && type != 0 && !is_unresolved(s, type) && (canonical(s, type) & kQualConst) && !valued && const_default_inits(s, type, 0) == 0) {
         sema_report(s, n.tok, DiagSeverity::Error, DiagCode::ConstWithoutValue);
     }
     if (!array && (t->body_inst == 0 ? !t->judging && s->unevaluated == 0 : typed_for_code(t))) {
@@ -50704,6 +50750,19 @@ static void check_instance_members(Sema* s, u32 cls, u32 inst) {
     for (u32 child = p->decls.data[cls].first_child; child != 0; child = p->decls.data[child].next) {
         const Decl& d = p->decls.data[child];
         const bool object = d.kind == DeclKind::Field || d.kind == DeclKind::Var;
+        // ("T t : 3;" and "unsigned c : N;": a bit-field is a number, and one with a name has a width.)
+        const DeclSyntax* bits = d.kind == DeclKind::Field && d.name != 0 && d.tok != 0 && tok_is(s, d.tok + 1, Tok::Colon) ? syntax_or_null(s, child) : nullptr;
+        if (bits != nullptr && bits->extra != 0) {
+            const QualType held = decl_type(s, child, inst);
+            const Type h = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held) : Type{};
+            Value width = {};
+            Why width_why = Why::None;
+            if ((h.kind == TypeKind::Builtin && is_floating(h.builtin)) || h.kind == TypeKind::Pointer || h.kind == TypeKind::Record ||
+                (eval_number_node(s, bits->extra, Env{inst, cls}, &width, &width_why) && width.bits == 0)) {
+                sema_report(s, d.tok, DiagSeverity::Error, DiagCode::BitFieldForm);
+            }
+            continue;
+        }
         if ((!object && d.kind != DeclKind::Typedef) || d.name == 0 || d.name >= kNameSpecial || d.tok == 0) continue;
         // (A member with an initializer, "T t{};", as one without.)
         if (!(tok_is(s, d.tok + 1, Tok::Semi) || tok_is(s, d.tok + 1, Tok::LSquare) || (d.kind == DeclKind::Var && tok_is(s, d.tok + 1, Tok::Equal)) || (d.kind == DeclKind::Field && (tok_is(s, d.tok + 1, Tok::LBrace) || tok_is(s, d.tok + 1, Tok::Equal))))) continue;
@@ -52393,6 +52452,11 @@ static void report_typename_initializer(Sema* s, u32 decl) {
     for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
         const Node& n = p->nodes.data[child];
         if (n.kind != NodeKind::MemInit) continue;
+        // ("C() : z("bugs")" of "char z[3]".)
+        if (n.ref != 0 && n.first != 0 && p->decls.data[n.ref].kind == DeclKind::Field && p->nodes.data[n.first].kind == NodeKind::String && p->nodes.data[n.first].next == 0 && !scope_is_templated(p, d.scope)) {
+            const QualType type = decl_type(s, n.ref, 0);
+            if (type != 0 && !is_unresolved(s, type) && canonical_type(s, type).kind == TypeKind::Array && string_overflows(s, type, n.first)) sema_report(s, p->nodes.data[n.first].tok, DiagSeverity::Error, DiagCode::StringTooLong);
+        }
         for (u32 i = n.tok, steps = 0; i > 0 && steps < 24; --i, ++steps) {
             if (kw_at(s, i) == Kw::typename_) {
                 sema_report(s, i, DiagSeverity::Error, DiagCode::SpecifiersDoNotFit);
@@ -54049,6 +54113,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_union_virtual(s, decl);
     for (u32 decl : checked.decls) check_local_class_member(s, decl);
     for (u32 decl : checked.decls) check_qualified_friend(s, decl);
+    for (u32 decl : checked.decls) check_qualified_tag(s, decl);
     for (u32 decl : checked.decls) check_block_extern(s, decl);
     for (u32 decl : checked.decls) check_instance_member_defined(s, decl);
     for (u32 decl : checked.decls) check_specifier_use(s, decl);

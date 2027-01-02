@@ -886,7 +886,7 @@ enum class DiagCode : u16 {
     RequiresClauseDiffers,
     RequiresClauseVirtual,
     RequiresClauseNotTemplated,
-    StaticInAnonymousUnion, UnavailableUse,
+    StaticInAnonymousUnion, UnavailableUse, MemberOfDeclaredClass,
     UsingNotAType,
     FieldOfFunctionType,
     MemberTypeNotFormed,

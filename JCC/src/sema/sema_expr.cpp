@@ -10878,6 +10878,37 @@ static bool converts_to_nothing(Sema* s, const Expr& object);
 static void report_no_condition(Typer* t, u32 tok, const Expr& value, bool integral);
 static void report_void_condition(Typer* t, u32 node);
 static void report_range_element(Typer* t, u32 node);
+// "a.~B()" of an object of the class A, and "p->~A()" of a class that is only declared.
+static void report_destructor_named(Typer* t, const Node& n, u32 depth) {
+    Sema* s = t->s;
+    const Parser* p = s->p;
+    if (p->lang_c || t->in_template || t->judging || t->body_inst != 0 || t->env.inst != 0 || n.first == 0 || n.tok < 3 || !tok_is(s, n.tok - 1, Tok::Tilde) || (!tok_is(s, n.tok - 2, Tok::Period) && !tok_is(s, n.tok - 2, Tok::Arrow))) return;
+    const PpToken& word = tok_at(s, n.tok);
+    if (word.kind != Tok::Identifier || word.reserved != 0 || tok_is(s, n.tok + 1, Tok::Less)) return;
+    const Expr object = type_expr(t, n.first, depth + 1);
+    if (object.type == 0 || is_unresolved(s, object.type)) return;
+    Type c = canonical_type(s, object.type);
+    QualType of = object.type;
+    if (n.op == static_cast<u16>(Tok::Arrow)) {
+        if (c.kind != TypeKind::Pointer) return;
+        of = c.a;
+        c = canonical_type(s, of);
+    }
+    if (c.kind != TypeKind::Record || c.d != 0 || c.a == 0) return;
+    if (never_defined_class(s, of)) return sema_report(s, n.tok, DiagSeverity::Error, DiagCode::MemberOfDeclaredClass);
+    const Decl& cls = p->decls.data[c.a];
+    if (cls.name == word.ident) return;
+    // (Another name of it: a typedef, an alias or a template parameter may stand for this class.)
+    bool other = false;
+    for (u32 i = 1; i < p->decls.count; ++i) {
+        const Decl& o = p->decls.data[i];
+        if (o.name != word.ident) continue;
+        if (o.kind != DeclKind::Class || i == c.a) return;
+        other = true;
+    }
+    if (other && p->module_unit == 0 && !p->module_imported) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::DestructorName);
+}
+
 // "n->m" of a number, or of an object of a class with no "operator->", where the member was not found through it.
 static void report_arrow_on_object(Typer* t, const Node& n, u32 depth) {
     Sema* s = t->s;
@@ -11407,6 +11438,7 @@ not_swizzle:
     u32 quals = 0;
     u8 category = kLvalue;
     u32 written_less = 0;
+    report_destructor_named(t, n, depth);
     if (!member_decl(t, n, &decl, &inst, &quals, &category, depth, &written_less)) {
         report_arrow_on_object(t, n, depth);
         report_member_of_function(t, n, depth);
@@ -15723,6 +15755,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
     } else if (target->kind == NodeKind::Member) {
         u8 category = kLvalue;
         if (target->tok > 0 && tok_is(s, target->tok - 1, Tok::Tilde) && argc == 0) {
+            report_destructor_named(t, *target, depth);
             // "p->~T()" and "p->T::~T()": the object is ended, and the call is of nothing.
             // (What T is, a class or not, is the object's own type.)
             Expr ended = target->first != 0 ? type_expr(t, target->first, depth + 1) : unknown();
@@ -15783,6 +15816,7 @@ static Expr call_expr_inner(Typer* t, u32 node, const Node& n, u32 depth) {
                 }
             }
         }
+        report_destructor_named(t, *target, depth);
         if (!member_decl(t, *target, &found, &inst, &object_quals, &category, depth, &written_less)) {
             report_arrow_on_object(t, *target, depth);
             return unknown();
@@ -18435,6 +18469,12 @@ Expr unary_expr(Typer* t, const Node& n, u32 depth) {
                 }
             }
             if (!using_member_function(s, &decl, &inst)) return unknown();
+            // ("&A::i" of a member that is a reference: no pointer to one can be.)
+            if (p->decls.data[decl].kind == DeclKind::Field && checked_here(t)) {
+                const QualType held = decl_type(s, decl, 0);
+                const TypeKind kind = held != 0 && !is_unresolved(s, held) ? canonical_type(s, held).kind : TypeKind::Builtin;
+                if (kind == TypeKind::LValueRef || kind == TypeKind::RValueRef) sema_report(s, operand.tok, DiagSeverity::Error, DiagCode::TypeCannotBe);
+            }
             // ("&D::f" of D's own f beside a base's brought in: which is meant only a type says.)
             if (p->scopes.data[p->decls.data[decl].scope].kind == ScopeKind::Class && !tok_is(s, operand.tok + 1, Tok::Less) && brought_functions_differ(s, decl, 0)) return unknown();
             // (So is it of several of the class's own, some static: those that are not have no type either, see decl_expr. Unless a call chose one.)
@@ -50373,6 +50413,8 @@ static void check_instance_members(Sema* s, u32 cls, u32 inst) {
             else if (d.kind == DeclKind::Field && never_defined_class(s, given)) code = DiagCode::IncompleteObject;
             else if (d.kind == DeclKind::Field && type.kind == TypeKind::Record && type.a != 0 && type.d == 0 && class_is_abstract(s, canonical(s, type_record(s, tag_key(s, type.a), 0)) & ~kQualMask)) code = DiagCode::AbstractClassObject;
         }
+        // ("mutable T x;" of a reference or a const type.)
+        if (code == DiagCode::None && d.kind == DeclKind::Field && between == Tok::None && !array && has_specifier(s, child, Kw::mutable_) && (reference || (canonical(s, given) & kQualConst))) code = DiagCode::SpecifiersDoNotFit;
         if (code != DiagCode::None) sema_report(s, d.tok, DiagSeverity::Error, code);
     }
 }
@@ -52003,7 +52045,27 @@ static bool delegation_comes_back(Sema* s, u32 ctor, u32 next) {
     return false;
 }
 
+// "A() : typename B<T>::C() {}": "typename" is not written before the name of a mem-initializer.
+static void report_typename_initializer(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (p->lang_c || d.name != kNameConstructor || d.init == 0) return;
+    for (u32 child = p->nodes.data[d.init].first; child != 0; child = p->nodes.data[child].next) {
+        const Node& n = p->nodes.data[child];
+        if (n.kind != NodeKind::MemInit) continue;
+        for (u32 i = n.tok, steps = 0; i > 0 && steps < 24; --i, ++steps) {
+            if (kw_at(s, i) == Kw::typename_) {
+                sema_report(s, i, DiagSeverity::Error, DiagCode::SpecifiersDoNotFit);
+                break;
+            }
+            const Tok kind = tok_at(s, i - 1).kind;
+            if (kind != Tok::ColonColon && kind != Tok::Identifier && kind != Tok::Less && kind != Tok::Greater) break;
+        }
+    }
+}
+
 static void check_member_initializers(Sema* s, u32 decl) {
+    report_typename_initializer(s, decl);
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
     if (d.kind != DeclKind::Function || d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return;

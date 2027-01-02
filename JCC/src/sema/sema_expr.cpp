@@ -23880,6 +23880,25 @@ static void check_redefinition(Sema* s, u32 decl) {
             }
         }
     }
+    if (!p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && (d.kind == DeclKind::Typedef || d.kind == DeclKind::Class) &&
+        !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal | kDeclTypedefName)) && p->scopes.data[d.scope].kind == ScopeKind::Class &&
+        !(p->scopes.data[d.scope].flags & kScopeTemplated)) {
+        // In a class one name is a type or something else: "int T; typedef int T;", "struct T {}; typedef int T;".
+        for (u32 before = d.prev_named, steps = 0; before != 0 && steps < 256; before = p->decls.data[before].prev_named, ++steps) {
+            const Decl& o = p->decls.data[before];
+            if (o.scope != d.scope || (o.kind != DeclKind::Typedef && o.kind != DeclKind::Class && (o.kind != DeclKind::Field || d.kind != DeclKind::Typedef)) ||
+                (o.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal | kDeclTypedefName))) continue;
+            // (Two typedefs and two declarations of a class are told elsewhere, as is a member after a typedef of its name.)
+            if (o.kind == d.kind) continue;
+            if (o.kind != DeclKind::Field) {
+                const QualType mine = decl_type(s, decl, 0);
+                const QualType theirs = decl_type(s, before, 0);
+                if (mine == 0 || theirs == 0 || is_unresolved(s, mine) || is_unresolved(s, theirs) || canonical(s, mine) == canonical(s, theirs)) continue;
+            }
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::TypedefRedefined);
+            return;
+        }
+    }
     if (s->options.strict && d.kind == DeclKind::Typedef && !p->lang_c && d.name != 0 && d.name < kNameSpecial && d.prev_named != 0 && !(d.flags & (kDeclTemplated | kDeclSpecialization | kDeclFriend | kDeclHidden | kDeclLambda | kDeclPack | kDeclLocal))) {
         // A typedef declared again in one class, "typedef int T; typedef int T;": a class's members are declared once
         // (unlike a namespace's, where the same type is allowed again).

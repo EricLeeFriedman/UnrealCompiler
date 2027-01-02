@@ -198,15 +198,12 @@ libcxx/ranges/range.nonprop.cache/has_value.pass.cpp
 libcxx/ranges/range.utility.helpers/different_from.compile.pass.cpp
 libcxx/ranges/range.utility.helpers/has_arrow.compile.pass.cpp
 libcxx/ranges/range.utility.helpers/simple_view.compile.pass.cpp
-libcxx/selftest/compile.pass.cpp/compile-error.compile.pass.cpp
 libcxx/selftest/compile.pass.cpp/compile-success.compile.pass.cpp
 libcxx/selftest/compile.pass.cpp/link-error.compile.pass.cpp
 libcxx/selftest/compile.pass.cpp/run-error.compile.pass.cpp
-libcxx/selftest/link.pass.cpp/compile-error.link.pass.cpp
 libcxx/selftest/link.pass.cpp/link-error.link.pass.cpp
 libcxx/selftest/link.pass.cpp/link-success.link.pass.cpp
 libcxx/selftest/link.pass.cpp/run-error.link.pass.cpp
-libcxx/selftest/pass.cpp/compile-error.pass.cpp
 libcxx/selftest/pass.cpp/link-error.pass.cpp
 libcxx/selftest/pass.cpp/run-error.pass.cpp
 libcxx/selftest/pass.cpp/run-success.pass.cpp

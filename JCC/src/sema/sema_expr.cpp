@@ -19103,6 +19103,14 @@ static bool value_range(Typer* t, u32 node, const Expr& e, u32 depth, IntRange* 
     }
     const Node& n = p->nodes.data[node];
     const Type c = canonical_type(s, e.type);
+    // ("int const n = 10;" of a template's body, which is not evaluated here: a constant written as a number is not negative.)
+    if (n.kind == NodeKind::Name && n.ref != 0 && n.ref < p->decls.count && p->decls.data[n.ref].kind == DeclKind::Var && (canonical(s, e.type) & kQualConst)) {
+        const u32 init = p->decls.data[n.ref].init;
+        if (init != 0 && p->nodes.data[init].kind == NodeKind::Number) {
+            *out = {31, true};
+            return true;
+        }
+    }
     const auto part = [&](u32 of, Expr* typed, IntRange* range) {
         *typed = type_expr(t, of, depth + 1);
         return value_range(t, of, *typed, depth + 1, range);
@@ -50016,6 +50024,19 @@ static void drop_errors_of_unowned(Sema* s) {
     s->diags.count = kept;
 }
 
+// -Wsign-compare of a comparison that is never run, "false && (a == b)", "if (false)": clang says nothing of it.
+static void drop_sign_compares_not_run(Sema* s) {
+    if (s->compares_not_run.count == 0) return;
+    u32 kept = 0;
+    for (u32 i = 0; i < s->diags.count; ++i) {
+        const SemaDiag d = s->diags.data[i];
+        bool run = true;
+        for (u32 k = 0; static_cast<DiagCode>(d.code) == DiagCode::SignCompare && run && k < s->compares_not_run.count; ++k) run = s->compares_not_run.data[k] != d.tok;
+        if (run) s->diags.data[kept++] = d;
+    }
+    s->diags.count = kept;
+}
+
 // Before C++20, and without /permissive-, clang-cl reads the body of a template's function only when something instantiates it: of one that nothing does, nothing is
 // said. (One that is constexpr, or whose type is deduced, is read where it stands.)
 static void drop_errors_of_unread_bodies(Sema* s) {
@@ -56341,6 +56362,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_member_specialized_after(s, decl);
     drop_errors_of_unowned(s);
     drop_errors_of_unread_bodies(s);
+    drop_sign_compares_not_run(s);
     drop_uses_of_undeclared_members(s);
     return Str{reinterpret_cast<const char*>(arena->base) + start, arena->pos - start};
 }

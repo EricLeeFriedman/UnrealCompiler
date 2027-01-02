@@ -2547,6 +2547,11 @@ void check_operators(BugWalk* w, const Node& n) {
     Sema* s = w->s;
     const Parser* p = s->p;
     const Tok op = static_cast<Tok>(n.op);
+    // (clang compares the signs only of what may run: the typer, which knows nothing of that, is answered at the end.)
+    if (w->unreached && (s->options.warnings.words[0] & kWarnSignCompare)) {
+        if (s->compares_not_run.arena == nullptr) s->compares_not_run.init(&s->arena);
+        s->compares_not_run.push(n.tok);
+    }
     if (!written_here(p, n.tok) || n.first == 0 || n.last == 0) return;
     const bool equality = op == Tok::EqualEqual || op == Tok::ExclaimEqual;
     // (C++ compares the addresses of two arrays, whatever names them, and C++20 deprecates it.)
@@ -3586,7 +3591,7 @@ bool is_bool(Sema* s, QualType type) {
 }
 
 // Whether "unreached" is worth working out: something says nothing of what is not reached.
-bool minds_reach(const Sema* s) { return (s->options.warnings.words[0] & (kWarnArrayBounds | kWarnDivisionByZero | kWarnShiftCountOverflow)) || (s->options.warnings.words[1] & (kMoreConstantConversion | kMoreExceptions | kMoreNullDereference | kMoreUnsequenced | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreFortifySource | kMoreIntegerOverflow | kMoreNonnull | kMoreOutOfRangeCompare)); }
+bool minds_reach(const Sema* s) { return (s->options.warnings.words[0] & (kWarnSignCompare | kWarnArrayBounds | kWarnDivisionByZero | kWarnShiftCountOverflow)) || (s->options.warnings.words[1] & (kMoreConstantConversion | kMoreExceptions | kMoreNullDereference | kMoreUnsequenced | kMoreShiftCountNegative | kMoreTransposedMemset | kMoreFortifySource | kMoreIntegerOverflow | kMoreNonnull | kMoreOutOfRangeCompare)); }
 
 // The bytes of a number of type `type`, with whether it is signed; 0 of what is not one, or is a truth value.
 u32 number_size(Sema* s, QualType type, bool* is_signed) {

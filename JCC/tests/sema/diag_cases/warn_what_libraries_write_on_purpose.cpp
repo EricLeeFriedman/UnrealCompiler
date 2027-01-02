@@ -29,6 +29,19 @@ struct Range {
         return 0;
     }
 };
+// (Of what is never run, -Wsign-compare says nothing either.)
+constexpr bool kOff = false;
+void not_run(int a, unsigned u) {
+    (void)(false && (a == u));
+    do {} while ((void)0, (false) && static_cast<const bool&>(!!(a < u)));
+    if (false) take(a < u);
+    if (!kOff) return;
+    take(a < u);
+}
+template<class T> void counted() {
+    int const count = 10;
+    for (unsigned long long i = 0; i < count; ++i) {}
+}
 void plain(int a, unsigned u) {
     take(0 < a < 5);  // error
     take(a < u);  // error

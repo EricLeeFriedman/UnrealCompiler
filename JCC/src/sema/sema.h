@@ -1427,6 +1427,7 @@ struct Sema {
     bool outside_templates_built;
     Array<u32> outside_templates;       // the class templates defined outside the class they are members of, in order
     Array<BlockUsing> operator_usings;  // those using-declarations, once local_operator_usings is known
+    Array<u32> compares_not_run;  // the tokens of comparisons that are never run, of which -Wsign-compare says nothing
     Array<BlockUsing> using_directives; // those using-directives, once local_directives is known
     u32 undeduced_fn;    // function_type_declared's: its result is not deduced from its body
     u32 deducing_fn;                    // the function whose result is being worked out from its body, its

@@ -919,6 +919,8 @@ enum class DiagCode : u16 {
     DecrementOfBool,
     StringTooLong,
     OperatorNeedsClassParameter,
+    TemplateDefaultNotTemplate,
+    InstantiatesNoTemplate,
     LiteralOperatorParameters,
     LiteralOperatorPlace,
     AutoCastValues,

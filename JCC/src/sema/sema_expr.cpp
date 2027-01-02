@@ -50362,7 +50362,14 @@ static bool never_defined_anywhere(Sema* s, QualType type) {
 static void check_undefined_class_in_template(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (p->lang_c || p->before_cxx20 || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || (d.flags & (kDeclHidden | kDeclSpecialization | kDeclPack))) return;
+    if (p->lang_c || (d.kind != DeclKind::Var && d.kind != DeclKind::Field) || (d.flags & (kDeclHidden | kDeclSpecialization | kDeclPack))) return;
+    // (Before C++20 MSVC's way leaves a function's body unread, but not the members a class template declares.)
+    if (p->before_cxx20) {
+        if (d.kind != DeclKind::Field) return;
+        for (u32 at = d.scope; at != 0; at = p->scopes.data[at].parent) {
+            if (p->scopes.data[at].kind == ScopeKind::Function || p->scopes.data[at].kind == ScopeKind::Block) return;
+        }
+    }
     if (!(d.flags & kDeclTemplated) && !(p->scopes.data[d.scope].flags & kScopeTemplated)) return;
     if (d.tok == 0 || has_specifier(s, decl, Kw::extern_) || (d.kind == DeclKind::Var && p->scopes.data[d.scope].kind == ScopeKind::Class)) return;
     const QualType type = decl_type_written(s, decl);
@@ -50510,6 +50517,41 @@ static void check_literal_operator(Sema* s, u32 decl) {
         else if (tok_is(s, t, Tok::Equal) && depth == 1) fits = false;
     }
     if (!fits) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::LiteralOperatorParameters);
+}
+
+// "template<template<class> class C = int>", and a class that is no template: its default names a template.
+static void check_template_template_default(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::TemplateTemplateParam) return;
+    const DeclSyntax* sx = syntax_or_null(s, decl);
+    if (sx == nullptr || sx->spec_first == 0 || sx->spec_end != sx->spec_first + 1) return;
+    const u32 t = sx->spec_first;
+    bool wrong = kw_at(s, t) == Kw::int_ || kw_at(s, t) == Kw::char_ || kw_at(s, t) == Kw::void_ || kw_at(s, t) == Kw::bool_;
+    const u32 found = tok_at(s, t).kind == Tok::Identifier ? p->tok_ref.data[t] : 0;
+    if (found != 0 && found < p->decls.count) {
+        const Decl& f = p->decls.data[found];
+        wrong = f.kind == DeclKind::TemplateTypeParam || (f.kind == DeclKind::Class && !(f.flags & (kDeclTemplated | kDeclSpecialization)));
+        // (A template's own name inside it names the instance, which serves as the template here.)
+        for (u32 at = d.scope; at != 0 && wrong; at = p->scopes.data[at].parent) {
+            const u32 owner = p->scopes.data[at].owner;
+            if (owner != 0 && p->decls.data[owner].name == f.name) wrong = false;
+        }
+    }
+    if (wrong) sema_report(s, t, DiagSeverity::Error, DiagCode::TemplateDefaultNotTemplate);
+}
+
+// "void f(int); template void f(int);": an explicit instantiation is of a template, and no declaration of the name is one.
+static void check_instantiated_template(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Function || !(d.reserved & kFunctionInstantiation) || d.name == 0 || d.name >= kNameOperatorTok || p->module_unit != 0 || p->module_imported) return;
+    if (d.tok == 0 || tok_at(s, d.tok).kind != Tok::Identifier || tok_is(s, d.tok - 1, Tok::ColonColon) || !tok_is(s, d.tok + 1, Tok::LParen)) return;
+    for (u32 other = 1; other < p->decls.count; ++other) {
+        const Decl& o = p->decls.data[other];
+        if (o.name == d.name && (o.kind == DeclKind::FunctionTemplate || o.kind == DeclKind::UsingDecl || (o.flags & kDeclTemplated))) return;
+    }
+    sema_report(s, d.tok, DiagSeverity::Error, DiagCode::InstantiatesNoTemplate);
 }
 
 // "double operator+(double, double);": an operator function of a namespace needs a parameter that is a class or an enumeration.
@@ -54725,6 +54767,8 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     }
     for (u32 decl : checked.decls) check_string_fits(s, decl);
     for (u32 decl : checked.decls) check_operator_parameters(s, decl);
+    for (u32 decl = 1; decl < s->p->decls.count; ++decl) check_template_template_default(s, decl);
+    for (u32 decl : checked.decls) check_instantiated_template(s, decl);
     for (u32 decl : checked.decls) check_literal_operator(s, decl);
     for (u32 decl : checked.decls) check_function_only_attributes(s, decl);
     for (u32 decl : checked.decls) check_attribute_subjects(s, decl);

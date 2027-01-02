@@ -4,7 +4,8 @@
 #
 # Left out, as clang 20 does not take them: "using X = T; X own = X(2);" in a class of a generic lambda (clang never ends), decltype of the lambda's
 # parameter in such a class, an object of such a class made in a lambda inside the lambda (clang crashes),
-# a T and a U that differ in "template <class T> auto g() { return []<class U>(U x) {...}; }" (clang reads T as U in the members' initializers).
+# a T and a U that differ in "template <class T> auto g() { return []<class U>(U x) {...}; }" (clang reads T as U in the members' initializers),
+# nor an enumeration there (an enumerator whose value depends on U is read as if sizeof(U) were not known, in the members' initializers).
 import random
 import sys
 
@@ -52,7 +53,7 @@ class Gen:
         chosen = r.sample(options, r.randint(1, 4))
         return chosen
 
-    def body(self, types, pack, in_lambda):
+    def body(self, types, pack, in_lambda, enums=True):
         """Statements of a function that declare one to three local classes and return one in some way; what the caller reads of it."""
         r = self.r
         text = []
@@ -60,7 +61,7 @@ class Gen:
         if r.random() < .6:
             text.append('constexpr int c0 = int(sizeof(%s)) * 2 + 1;' % r.choice(types))
             ints += ['c0', 'c0']
-        if r.random() < .3:
+        if enums and r.random() < .3:
             text.append('enum { ea = int(sizeof(%s)) + 20, eb };' % r.choice(types))
             ints += ['eb']
         statics = ''
@@ -121,7 +122,7 @@ class Gen:
                 call = 'C%d<%s>{}.f(%s)' % (k, own + (''.join(', ' + r.choice(['int', 'char', 'long long']) for _ in range(n)) if pack else ''), r.choice(['1', "'c'", '2LL']))
             elif kind == 2:
                 types = ['T', 'U', 'T']
-                body, reads = self.body(types, '', True)
+                body, reads = self.body(types, '', True, False)
                 text += 'template <class T> auto g%d() { return []<class U>(U x) { %s }; }\n' % (k, body)
                 own, arg = r.choice([('int', '1'), ('char', "'c'"), ('long long', '2LL')])
                 call = 'g%d<%s>()(%s)' % (k, own, arg)

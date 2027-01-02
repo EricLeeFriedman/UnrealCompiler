@@ -439,6 +439,13 @@ static bool same_parameters(Sema* s, u32 a, u32 b) {
 }
 static void report_member_there_twice(Typer* t, const Node& n);
 
+// Whether the name at `tok` is called, "a.f()" or "(a.f)()", or has template arguments.
+static bool name_is_called(const Sema* s, u32 tok) {
+    u32 next = tok + 1;
+    while (tok_is(s, next, Tok::RParen)) ++next;
+    return tok_is(s, next, Tok::LParen) || tok_is(s, next, Tok::Less);
+}
+
 // (A function hides a class or an enumeration of its name and scope.)
 static bool is_class_or_enum(DeclKind kind) { return kind == DeclKind::Class || kind == DeclKind::Enum; }
 
@@ -11330,9 +11337,7 @@ static void report_uncalled_member(Typer* t, const Node& n, u32 decl) {
         if (d.scope != p->decls.data[decl].scope) continue;
         if (++steps > 64 || d.kind != DeclKind::Function || is_static_member(s, x)) return;
     }
-    u32 next = n.tok + 1;
-    while (tok_is(s, next, Tok::RParen)) ++next;  // ("(a.f)()")
-    if (tok_is(s, next, Tok::LParen) || tok_is(s, next, Tok::Less)) return;
+    if (name_is_called(s, n.tok)) return;
     if (asked) {
         t->invalid = true;
         return;
@@ -11855,7 +11860,11 @@ not_swizzle:
             }
             // (The one static function a using-declaration brings, where no other goes by the name.)
             if (d.kind == DeclKind::UsingDecl) {
-                if (!using_member_function(s, &decl, &inst)) return unknown();
+                if (!using_member_function(s, &decl, &inst)) {
+                    if (t->env.inst != 0 && s->unevaluated != 0 && !name_is_called(s, n.tok) && brought_functions_need_object(s, decl, inst))
+                        t->invalid = true;
+                    return unknown();
+                }
                 if (is_static_member(s, decl)) return decl_expr(t, decl, inst, depth);
                 if (t->env.inst != 0 && s->unevaluated != 0) report_uncalled_member(t, n, decl);
                 return unknown();
@@ -19624,6 +19633,14 @@ Expr binary_expr(Typer* t, const Node& n, u32 depth) {
             operands[1] = member;
             user_member_op = false;
         }
+    }
+    // (The built-in one takes what the operands' conversion functions are declared to give: a template of one gives it nothing.)
+    if (op == Tok::ArrowStar && t->judging &&
+        (class_converts_by_templates_only(s, canonical(s, operands[0].type)) ||
+         class_converts_by_templates_only(s, canonical(s, operands[1].type))) &&
+        typed_operator(t, kNameOperatorTok + static_cast<u32>(op), operands, 2, false).kind == Overload::None) {
+        t->invalid = true;
+        return unknown();
     }
     // (A class with an operator->* for a pointer to a member, "operator->*(int S::*)": that one, not the built-in.)
     if (op == Tok::ArrowStar && !user_member_op && canonical_type(s, operands[0].type).kind == TypeKind::Record &&
@@ -27420,6 +27437,7 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
     // ("static_cast<C>(a)" of an abstract class "a" for "template <class V> C(V);": no class where C is not made of it at all.)
     if (!to_ref && (tc.kind == TypeKind::Record || fc.kind == TypeKind::Record)) return !is_static || class_not_made_of(s, to, from) ? 0 : -1;
     if (named_cast_not_allowed(s, word, to, from)) return 0;
+    if (is_static && to_ref && fc.kind == TypeKind::Record && cast_to_reference_tied(s, from, to)) return 0;
     const bool glvalue = from.category == kLvalue || from.category == kXvalue;
     if (word == Kw::reinterpret_cast_ && to_ref && glvalue && casts_away_qualifiers(s, from.type, tc.a) != CastsAway::No) return 0;
     if (to_ref) {
@@ -27433,7 +27451,10 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
             if (!is_static) return word == Kw::reinterpret_cast_ ? 1 : 0;
             if (target.kind == TypeKind::Array) return 0;
             if (target.kind != TypeKind::Record) return expr_converts(s, prvalue(decayed(s, from)), to);
-            if (class_constructible_from(s, canonical(s, tc.a) & ~kQualMask, from) == 0) return 0;
+            // (The temporary is made as by "T t = f": an explicit constructor that ties with another in "T t(f)" is none of it.)
+            const QualType cls = canonical(s, tc.a) & ~kQualMask;
+            if (class_constructible_from(s, cls, from) == 0)
+                return resolve_constructor(s, cls, &from, 1, false, false).surely_ambiguous && expr_converts(s, from, to) == 1 ? -1 : 0;
         }
         if (is_static && !glvalue && target.kind == TypeKind::Record &&
             (fc.kind == TypeKind::Builtin || fc.kind == TypeKind::Enum || fc.kind == TypeKind::Pointer)) {
@@ -28273,7 +28294,7 @@ Expr new_expr(Typer* t, u32 node, u32 depth) {
                 sets_at[set_count++] = argc++;
                 continue;
             }
-            if (argc < kMaxCallArgs && s->p->nodes.data[arg].kind == NodeKind::InitList && !is_designated_list(s, s->p->nodes.data[arg].first)) {
+            if (argc < kMaxCallArgs && s->p->nodes.data[arg].kind == NodeKind::InitList) {
                 lists[argc] = arg;
                 any_list = true;
                 args[argc] = list_argument(t, arg, depth);
@@ -31169,6 +31190,8 @@ static int list_assignment_valid(Typer* t, const Expr& left, u32 list, u32 depth
             const int as_itself = declares || weighed.kind == Overload::Chosen ? 0 : object_made(t, self, Form::CopyBraces, first, depth);
             return as_itself == 0 ? 1 : as_itself < 0 ? -1 : 0;
         }
+        // ("c = {}" of a class with "operator=(const C&)" and "operator=(S)", both made of nothing.)
+        if (declares && told == AssignmentTold::Nothing && r.kind != Overload::Chosen && r.why == kWhyAmbiguous && r.surely_ambiguous) return 0;
         // (None of them: by the one the class is given, or which takes the class itself, from an object the list makes.)
         if (r.kind != Overload::None && !only_self_assignments(s, self)) return -1;
     }

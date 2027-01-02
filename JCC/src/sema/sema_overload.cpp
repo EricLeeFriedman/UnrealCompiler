@@ -3012,6 +3012,16 @@ QualType std_list_element(Sema* s, QualType type) {
     return element.type;
 }
 
+// An initializer of a list whose initializers are all alike. (An object is const, or about to end, as it is given: that says which
+// conversion functions of its class there are, "{x}" of a const x beside "operator int()".)
+static Expr listed_alike(Sema* s, const Expr& list) {
+    Expr element = expr_of_declared(s, list.type, false);
+    if (canonical_type(s, list.type).kind != TypeKind::Record) return element;
+    element.category = list.list_category;
+    element.type |= list.list_quals;
+    return element;
+}
+
 // The one initializer of a list, "{x}", as an argument itself.
 Expr list_element(Sema* s, const Expr& list) {
     Expr element = expr_of_declared(s, list.type, false);
@@ -3291,6 +3301,12 @@ static Conv convert_told_list(Sema* s, const Expr& list, QualType target, QualTy
         Expr items[kMaxNestedItems] = {};
         for (u32 i = 0; i < list.list_count; ++i) items[i] = s->list_items.data[list.list_items - 1 + i];
         const OverloadResult made = constructors_in(s, target & ~kQualMask, items, list.list_count, true, true, true, false);
+        if (made.to_bit_field) {
+            // (A conversion like another, and an error where it is the one chosen.)
+            Conv by_reference = conv_of(Rank::User);
+            by_reference.to_bit_field = true;
+            return by_reference;
+        }
         // (An explicit constructor from a std::initializer_list makes no conversion.)
         if (made.kind == Overload::Chosen && made.list_element != 0 && explicit_in(s, made.decl, made.inst) == 1 && only_explicit_list_constructors(s, target, items[0], list.list_count)) return conv_of(Rank::None);
         return conv_of(made.kind == Overload::Chosen ? Rank::User : made.kind == Overload::None ? Rank::None : Rank::Unknown);
@@ -3751,7 +3767,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             (target_kind == TypeKind::Builtin || target_kind == TypeKind::Pointer || target_kind == TypeKind::MemberPointer)) {
             // One initializer of a number or a pointer: its own conversion, [over.ics.list]. (One
             // that narrows is not allowed: a pointer is not made a bool.)
-            Expr element = expr_of_declared(s, arg.type, false);
+            Expr element = listed_alike(s, arg);
             element.is_string = list_string(arg, 0);
             element.is_null = arg.list_zero;
             if (target_kind == TypeKind::Builtin) {
@@ -3806,7 +3822,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             // One pointer of another type, for a reference to a pointer it converts to: a
             // temporary pointer made from it, [dcl.init.list]/3.10, "{ Derived }" given to
             // "const FBase* const&".
-            Expr element = expr_of_declared(s, arg.type, false);
+            Expr element = listed_alike(s, arg);
             Conv c = convert(s, element, target & ~kQualMask, false, false, 0);
             if (c.to_bool) return conv_of(Rank::None);
             if (c.rank == Rank::Unknown || c.rank == Rank::None) return c;
@@ -3889,7 +3905,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
             if (at.b != 0 && from_elem.kind == TypeKind::Builtin && to_elem.kind == TypeKind::Builtin && from_elem.builtin != Builtin::Void && to_elem.builtin != Builtin::Void) {
                 // (Numbers all of another type: the conversion of each, [over.ics.list]/6, "{v, v,
                 // v, v}" of uint32 given to "const float (&)[4]" beside "const uint32 (&)[4]".)
-                Expr element = expr_of_declared(s, arg.type, false);
+                Expr element = listed_alike(s, arg);
                 element.is_string = arg.list_strings != 0;
                 element.is_null = arg.list_count == 1 && arg.list_zero;
                 element.bit_width = arg.list_bits;
@@ -4153,7 +4169,7 @@ Conv convert_argument(Sema* s, const Expr& arg, QualType to) {
                     worst.list_not_judged = true;
                     continue;
                 }
-                Expr one = is_empty ? empty_list(s) : expr_of_declared(s, held, false);
+                Expr one = is_empty ? empty_list(s) : each ? expr_of_declared(s, held, false) : listed_alike(s, arg);
                 if (!each) one.category = arg.list_category;
                 one.is_null = each ? ((arg.list_nulls >> i) & 1u) != 0 : arg.list_zero;
                 one.bit_width = arg.list_bits;
@@ -6913,7 +6929,8 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
         // (Or two brought from two bases.)
         if ((a.tmpl_of_instance || b.tmpl_of_instance) && a.has_object && (a.inherited || b.inherited) &&
             s->p->decls.data[a.tmpl].scope != s->p->decls.data[b.tmpl].scope) {
-            u32 argc = a.conv_count - 1;
+            const u32 argc = compared_parameters(s, a, b, a.conv_count - 1u);
+            if (argc == 0 && a.conv_count > 1) return 0;
             const int order = function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, argc);
             if (order != 0 || !function_templates_alike(s, a.tmpl, b.tmpl, argc, a.tmpl_owner, b.tmpl_owner)) return order;
             // (Alike but for a pack one ends in, or for what constrains them: as below.)
@@ -6941,9 +6958,8 @@ static int compare_candidates_as_functions(Sema* s, const Candidate& a, const Ca
         // type the class gives is one type, "const AssignOpType&" of Eigen's Assignment beside "const AssignFunc&", the more general.)
         const bool one_instance = a.tmpl_of_instance && b.tmpl_of_instance && a.tmpl_owner != 0 && a.tmpl_owner == b.tmpl_owner;
         // (Friends defined in two class templates, "friend int g(T)" of each: read in their instances.)
-        int order = apart          ? function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, a.conv_count)
-                    : one_instance ? function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, given)
-                                   : function_template_order(s, a.tmpl, b.tmpl, given);
+        int order = apart || one_instance ? function_template_order_in(s, a.tmpl, a.tmpl_owner, b.tmpl, b.tmpl_owner, given)
+                                          : function_template_order(s, a.tmpl, b.tmpl, given);
         if (order != 0) return order;
         // (A friend template that names its class, "friend T conv(const W<Elem>&)", beside a
         // namespace's "template <class T, class E> T conv(const W<E>&)": the class's own
@@ -7526,6 +7542,26 @@ bool using_member_function(Sema* s, u32* decl, u32* inst) {
     *decl = found;
     *inst = found_inst;
     return true;
+}
+
+bool brought_functions_need_object(Sema* s, u32 decl, u32 inst) {
+    const Parser* p = s->p;
+    u32 heads[kMostNamespaces] = {};
+    u32 insts[kMostNamespaces] = {};
+    const u32 count = member_chains(s, decl, inst, heads, insts);
+    u32 found = 0;
+    for (u32 h = 0; h < count; ++h) {
+        const u32 scope = p->decls.data[heads[h]].scope;
+        u32 steps = 0;
+        for (u32 x = heads[h]; x != 0; x = p->decls.data[x].prev_named) {
+            const Decl& d = p->decls.data[x];
+            if (++steps > 64) return false;
+            if (d.scope != scope || d.kind == DeclKind::UsingDecl) continue;
+            if (d.kind != DeclKind::Function || is_static_member(s, x)) return false;
+            ++found;
+        }
+    }
+    return found != 0;
 }
 
 const char* overload_why_name(u8 why) {
@@ -9377,6 +9413,7 @@ static bool list_of_arguments(Sema* s, const Expr* args, u32 argc, Expr* list) {
     list->is_list = true;
     list->list_count = static_cast<u8>(argc);
     list->list_category = args[0].category;
+    list->list_quals = args[0].type != 0 ? static_cast<u8>(qt_quals(canonical(s, args[0].type))) : u8{0};
     bool any_list = false;
     for (u32 i = 0; i < argc; ++i) any_list = any_list || args[i].is_list;
     if (any_list) {
@@ -12426,6 +12463,13 @@ u32 class_conversion_to(Sema* s, QualType from, QualType to, u32* inst, bool exp
     bool ambiguous = false;
     const u32 found = conversion_search(s, from, to, inst, explicit_too, &ambiguous, 0);
     return found != 0 ? unhidden_conversion(s, from, found, to, inst, explicit_too) : 0;
+}
+
+// Whether "static_cast<T&>(value)", or one to "const T&" or "T&&", finds several conversion functions, explicit ones too, none the best.
+bool cast_to_reference_tied(Sema* s, const Expr& value, QualType to) {
+    ConversionFound chosen = {};
+    Conv after = {};
+    return class_giver(s, value, to, true, true, 0, &chosen, &after, true) == Giver::Several;
 }
 
 // The conversion function of `value`'s class, or the instance of a template of one, whose lvalue a "T&" for `to`, not const, is bound to

@@ -1,0 +1,20 @@
+// A bit-field in a braced list that a constructor would take by a reference it could write to: that constructor counts, and the call is invalid where it is the one chosen.
+template <class T> T&& val() noexcept; namespace std { template <class E> struct initializer_list { const E* b; decltype(sizeof 0) n; }; }
+struct L { L(std::initializer_list<int>) noexcept; L(int, int) noexcept; L() noexcept; }; struct L2 { L2(int, int) noexcept; L2(); }; struct L3 { L3(std::initializer_list<int>) noexcept; L3(); };
+struct Bits { unsigned u : 3; int w; }; extern Bits bits; extern unsigned n;
+template <class L> struct A1 { template <class... P> A1(L, P&&...) noexcept; }; template <class L> struct A2 { A2(L, auto&&); A2(L); }; template <class L> struct A3 { A3(L, auto&&); template <class... P> A3(L, P...); }; template <class L> struct A4 { A4(L, unsigned); A4(L); };
+template <class T> constexpr int q0() { if constexpr (requires { T({{}, bits.u}); }) return 1; else return 0; }
+template <class T> constexpr int q1() { if constexpr (requires { T({{}, n}); }) return 1; else return 0; }
+template <class T> constexpr int q2() { if constexpr (requires { T({{}, 1}); }) return 1; else return 0; }
+template <class T> constexpr int q3() { if constexpr (requires { T({1, 1}); }) return 1; else return 0; }
+template <class T> constexpr int q4() { if constexpr (requires { T({{}, 2u}); }) return 1; else return 0; }
+template <template <class> class A> constexpr int a() { int r = 0, m = 1; ((r += m * (q0<A<L>>() + 2 * q1<A<L>>() + 4 * q2<A<L>>())), m *= 10); ((r += m * (q0<A<L2>>() + 2 * q1<A<L2>>() + 4 * q2<A<L2>>())), m *= 10); ((r += m * (q0<A<L3>>() + 2 * q1<A<L3>>() + 4 * q2<A<L3>>())), m *= 10); r += m * (q3<A<L>>() + 2 * q3<A<L2>>() + 4 * q3<A<L3>>()); r += 10 * m * (q4<A<L>>() + 2 * q4<A<L2>>() + 4 * q4<A<L3>>()); return r; }
+int c_1() { constexpr int r = a<A1>(); return r; } int c_2() { constexpr int r = a<A2>(); return r; } int c_3() { constexpr int r = a<A3>(); return r; } int c_4() { constexpr int r = a<A4>(); return r; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    return static_cast<int>(h & 0x7fffffff);
+}

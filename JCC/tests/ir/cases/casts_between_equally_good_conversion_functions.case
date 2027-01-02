@@ -1,0 +1,22 @@
+// A static_cast to a reference to a class: explicit conversion functions count beside the others, and none is taken where two are as good.
+template <class T> T&& val() noexcept; struct F { int v; F(const F&) noexcept; F(F&&) noexcept; };
+struct H1 { operator const F&() noexcept; explicit operator F&() noexcept; }; struct H2 { operator F&&() noexcept; explicit operator F() noexcept; }; struct H3 { explicit operator F&&() noexcept; explicit operator F() noexcept; };
+struct H4 { operator const F&() const noexcept; explicit operator F&() const noexcept; }; struct H5 { explicit operator F() const & noexcept; explicit operator F() && noexcept; }; struct H6 { explicit operator F&&() noexcept; }; struct H7 { operator F&() noexcept; explicit operator F&&() noexcept; };
+template <class H> constexpr int q0() { if constexpr (requires { static_cast<const F&>(val<H&>()); }) return 1 + noexcept(static_cast<const F&>(val<H&>())); else return 0; }
+template <class H> constexpr int q1() { if constexpr (requires { static_cast<F&&>(val<H&>()); }) return 1 + noexcept(static_cast<F&&>(val<H&>())); else return 0; }
+template <class H> constexpr int q2() { if constexpr (requires { static_cast<F&>(val<H&>()); }) return 1 + noexcept(static_cast<F&>(val<H&>())); else return 0; }
+template <class H> constexpr int q3() { if constexpr (requires { static_cast<const F&>(val<H>()); }) return 1 + noexcept(static_cast<const F&>(val<H>())); else return 0; }
+template <class H> constexpr int all() { return q0<H>() + 10 * q1<H>() + 100 * q2<H>() + 1000 * q3<H>(); }
+int c_1() { constexpr int r = all<H1>(); return r; } int c_2() { constexpr int r = all<H2>(); return r; } int c_3() { constexpr int r = all<H3>(); return r; } int c_4() { constexpr int r = all<H4>(); return r; }
+int c_5() { constexpr int r = all<H5>(); return r; } int c_6() { constexpr int r = all<H6>(); return r; } int c_7() { constexpr int r = all<H7>(); return r; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    h = h * 31 + static_cast<unsigned>(c_5());
+    h = h * 31 + static_cast<unsigned>(c_6());
+    h = h * 31 + static_cast<unsigned>(c_7());
+    return static_cast<int>(h & 0x7fffffff);
+}

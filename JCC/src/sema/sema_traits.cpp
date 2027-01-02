@@ -6279,7 +6279,7 @@ bool copy_impossible(Sema* s, QualType param_type, const Expr& arg, u32 user, bo
         const QualType maker = copied.kind == Overload::Chosen && copied.implicit == kImplicitNone && copied.decl != 0 ? decl_type(s, copied.decl, copied.inst) : 0;
         const Type mt = maker != 0 && !is_unresolved(s, maker) ? canonical_type(s, maker) : Type{};
         const TypeKind taken = mt.kind == TypeKind::Function && mt.c != 0 ? type_of(s, canonical(s, s->type_lists.data[mt.b])).kind : TypeKind::None;
-        impossible = copied.kind != Overload::Chosen || direct.kind != Overload::Chosen ||
+        impossible = copied.kind != Overload::Chosen || (direct.kind != Overload::Chosen && !direct.surely_ambiguous) ||
                      (taken == TypeKind::LValueRef || taken == TypeKind::RValueRef
                           ? chosen_unusable(s, copied.decl, object) || (copied.decl == direct.decl && declared_default(s, copied.decl))
                           : copied.decl == direct.decl && copied.inst == direct.inst) ||
@@ -7179,9 +7179,11 @@ static bool converts_by_another(Sema* s, QualType to, QualType from, Answer* no_
     const Expr given = expr_of_declared(s, from, false);
     if (given.type == 0) return false;
     const OverloadResult direct = constructors_for(s, to & ~kQualMask, &given, 1, false, false, true);
-    if (direct.kind != Overload::Chosen || direct.implicit != kImplicitNone) return false;
+    if (direct.kind != Overload::Chosen ? !direct.surely_ambiguous : direct.implicit != kImplicitNone) return false;
     const OverloadResult copied = constructors_for(s, to & ~kQualMask, &given, 1, true, false, true);
-    if (copied.kind != Overload::Chosen || (copied.implicit == kImplicitNone && copied.decl == direct.decl && copied.inst == direct.inst)) return false;
+    if (copied.kind != Overload::Chosen ||
+        (copied.implicit == kImplicitNone && direct.kind == Overload::Chosen && copied.decl == direct.decl && copied.inst == direct.inst))
+        return false;
     if (copied.implicit != kImplicitNone) {
         // (The copy or the move of a base of what is given.)
         if (copied.implicit != kImplicitCopy && copied.implicit != kImplicitMove) return false;

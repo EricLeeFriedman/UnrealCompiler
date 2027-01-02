@@ -1,0 +1,18 @@
+// A function cast to a const reference to a class makes a temporary, in which explicit constructors have no part.
+template <class T> T&& val() noexcept; int ft(int); template <class T> void g(const T&);
+struct E1 { template <class T> explicit E1(T (&)(T)) noexcept; template <class T> E1(const T&&) noexcept; E1(auto*); }; struct E2 { template <class T> E2(const T&&) noexcept; E2(auto*); }; struct E3 { template <class T> explicit E3(T (&)(T)) noexcept; E3(auto*); }; struct E4 { template <class T> E4(T&&) noexcept; E4(auto*); }; struct E5 { explicit E5(int (&)(int)); template <class T> E5(const T&&) noexcept; E5(auto*); };
+template <class T> constexpr int r0() { if constexpr (requires { static_cast<const T&>(*ft); }) return 1 + noexcept(static_cast<const T&>(*ft)); else return 0; }
+template <class T> constexpr int r1() { if constexpr (requires { static_cast<T>(*ft); }) return 1 + noexcept(static_cast<T>(*ft)); else return 0; }
+template <class T> constexpr int r2() { if constexpr (requires { g<T>(*ft); }) return 1 + noexcept(val<const T&>() , static_cast<const T&>(*ft)); else return 0; }
+template <class T> constexpr int r3() { if constexpr (requires { static_cast<T&&>(ft); }) return 1 + noexcept(static_cast<T&&>(ft)); else return 0; }
+template <class T> constexpr int rr() { return r0<T>() + 10 * r1<T>() + 100 * r2<T>() + 1000 * r3<T>(); }
+int c_11() { constexpr int r = rr<E1>(); return r; } int c_12() { constexpr int r = rr<E2>(); return r; } int c_13() { constexpr int r = rr<E3>(); return r; } int c_14() { constexpr int r = rr<E4>(); return r; } int c_15() { constexpr int r = rr<E5>(); return r; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    return static_cast<int>(h & 0x7fffffff);
+}

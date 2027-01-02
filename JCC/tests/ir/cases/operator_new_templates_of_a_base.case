@@ -1,0 +1,33 @@
+// Templates named operator new, one of them brought from a base: ordered by one parameter more than is given.
+template <class T> T&& val() noexcept; using Sz = decltype(sizeof 0); template <class T, class U> concept Not = !__is_same(T, U); template <class T> void take(T) noexcept;
+struct B { static void* operator new(Sz) noexcept; }; struct Bt { template <class... P> static void* operator new(Sz, P&...) noexcept; }; struct Bc { template <Not<int>... P> static void* operator new(Sz, P&...) noexcept; }; struct Bd { static void* operator new(Sz, int = 0) noexcept; };
+template <class B> struct C : B { C() noexcept; using B::operator new; template <Not<int>... P> static void* operator new(Sz, P&...); }; template <class B> struct D : B { D() noexcept; using B::operator new; template <class... P> static void* operator new(Sz, P&...); };
+template <class T> constexpr int n0() { if constexpr (requires { new T; }) return 1 + noexcept(new T); else return 0; } template <class T> constexpr int n1() { if constexpr (requires { T::operator new(4); }) return 1 + noexcept(T::operator new(4)); else return 0; }
+template <class T> constexpr int nn() { return n0<T>() + 10 * n1<T>(); }
+int c_11() { constexpr int r = nn<C<B>>(); return r; } int c_12() { constexpr int r = nn<C<Bt>>(); return r; } int c_13() { constexpr int r = nn<C<Bc>>(); return r; } int c_14() { constexpr int r = nn<C<Bd>>(); return r; }
+int c_15() { constexpr int r = nn<D<B>>(); return r; } int c_16() { constexpr int r = nn<D<Bt>>(); return r; } int c_17() { constexpr int r = nn<D<Bc>>(); return r; } int c_18() { constexpr int r = nn<D<Bd>>(); return r; }
+struct Be { template <class... P> static void* operator new(Sz, P&&...) = delete; }; struct Bf { template <class... P> static void* operator new(Sz, P&&...) noexcept; };
+template <class B> struct E : B { E() noexcept; using B::operator new; template <class... P> static void* operator new(Sz, P&...) noexcept; }; template <class B> struct G : B { G() noexcept; using B::operator new; template <Not<int>... P> static void* operator new(Sz, P&...) noexcept; };
+int c_21() { constexpr int r = nn<E<Be>>(); return r; } int c_22() { constexpr int r = nn<E<Bf>>(); return r; } int c_23() { constexpr int r = nn<G<Be>>(); return r; } int c_24() { constexpr int r = nn<G<Bf>>(); return r; } int c_25() { constexpr int r = nn<D<Bf>>(); return r; } int c_26() { constexpr int r = nn<D<Be>>(); return r; }
+struct S1 { S1() noexcept; template <class... P> static void* operator new(Sz, P&&...) = delete; template <class... P> static void* operator new(Sz, P&...) noexcept; }; struct S2 { S2() noexcept; template <class... P> static void* operator new(Sz, P&&...) = delete; template <Not<int>... P> static void* operator new(Sz, P&...) noexcept; };
+int c_27() { constexpr int r = nn<S1>(); return r; } int c_28() { constexpr int r = nn<S2>(); return r; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_11());
+    h = h * 31 + static_cast<unsigned>(c_12());
+    h = h * 31 + static_cast<unsigned>(c_13());
+    h = h * 31 + static_cast<unsigned>(c_14());
+    h = h * 31 + static_cast<unsigned>(c_15());
+    h = h * 31 + static_cast<unsigned>(c_16());
+    h = h * 31 + static_cast<unsigned>(c_17());
+    h = h * 31 + static_cast<unsigned>(c_18());
+    h = h * 31 + static_cast<unsigned>(c_21());
+    h = h * 31 + static_cast<unsigned>(c_22());
+    h = h * 31 + static_cast<unsigned>(c_23());
+    h = h * 31 + static_cast<unsigned>(c_24());
+    h = h * 31 + static_cast<unsigned>(c_25());
+    h = h * 31 + static_cast<unsigned>(c_26());
+    h = h * 31 + static_cast<unsigned>(c_27());
+    h = h * 31 + static_cast<unsigned>(c_28());
+    return static_cast<int>(h & 0x7fffffff);
+}

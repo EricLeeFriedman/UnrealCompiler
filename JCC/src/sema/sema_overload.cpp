@@ -1574,6 +1574,9 @@ static bool conversions_with_templates(Sema* s, const Type& from, QualType wante
     for (u32 i = 0; i < all && told; ++i) {
         const ConversionChoice& f = list[i];
         const TypeKind gives = canonical_type(s, f.gives).kind;
+        const TypeKind object =
+            gives == TypeKind::LValueRef || gives == TypeKind::RValueRef ? canonical_type(s, canonical_type(s, f.gives).a).kind : gives;
+        if (f.deleted && object != TypeKind::Record) continue;  // (one that makes no class: "operator bool() = delete")
         bool hidden = false;
         for (u32 k = 0; k < i && !f.is_template; ++k) hidden = hidden || (!list[k].is_template && canonical(s, list[k].gives) == canonical(s, f.gives) && (list[k].cls.decl != f.cls.decl || list[k].cls.inst != f.cls.inst));
         told = !f.deleted && !hidden &&

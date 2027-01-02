@@ -1,0 +1,15 @@
+// A class that converts to a pointer class by templates and functions, its "operator bool" deleted: that one has no part in making the pointer.
+template <class T> struct P { T* p; P() : p(nullptr) {} P(T* q) : p(q) {} P(const P& o) : p(o.p) {} P(P&& o) : p(o.p) { o.p = nullptr; } P& operator=(const P& o) { p = o.p; return *this; } P& operator=(P&& o) { p = o.p; o.p = nullptr; return *this; } };
+template <class T> struct N { T t; N(T u) : t(static_cast<T&&>(u)) {} operator T() const & { return t; } operator T() & { return t; } operator T() && { return static_cast<T&&>(t); }
+  template <class U> requires __is_constructible(U, const T&) && (!__is_same(U, bool)) operator U() const & { return U(t); } template <class U> requires __is_constructible(U, const T&) && (!__is_same(U, bool)) operator U() & { return U(t); } template <class U> requires __is_constructible(U, T) && (!__is_same(U, bool)) operator U() && { return U(static_cast<T&&>(t)); }
+  operator bool() const & = delete; operator bool() & = delete; operator bool() && = delete; };
+int g = 7; template <class T> T&& moved(T& t) { return static_cast<T&&>(t); } struct W { P<int> q; W(const P<int>& p) : q(p) {} };
+int c_1() { N<P<int>> n{P<int>(&g)}; P<int> x; x = moved(n); return (x.p == &g) + 2 * (n.t.p == nullptr); } int c_2() { N<P<int>> n{P<int>(&g)}; P<int> x; x = n; return (x.p == &g) + 2 * (n.t.p == nullptr); } int c_3() { N<P<int>> n{P<int>(&g)}; P<int> x = moved(n); W w = n; return (x.p == &g) + 2 * (n.t.p == nullptr) + 4 * (w.q.p == nullptr); } int c_4() { const N<P<int>> n{P<int>(&g)}; P<int> x; x.operator=(n); return x.p == &g; }
+int run() {
+    unsigned h = 0;
+    h = h * 31 + static_cast<unsigned>(c_1());
+    h = h * 31 + static_cast<unsigned>(c_2());
+    h = h * 31 + static_cast<unsigned>(c_3());
+    h = h * 31 + static_cast<unsigned>(c_4());
+    return static_cast<int>(h & 0x7fffffff);
+}

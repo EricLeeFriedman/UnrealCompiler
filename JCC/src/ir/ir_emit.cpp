@@ -18464,8 +18464,20 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         if (sc.kind == kPointer && rest.len > 7) rest.len -= 7;
         const char* ty = reg_type(sc);
         u32 align = scalar_align(sc);
-        const char* operation = str_eq(rest, str_lit("Exchange")) ? "xchg" : str_eq(rest, str_lit("ExchangeAdd")) || str_eq(rest, str_lit("AddLargeStatistic")) ? "add" : str_eq(rest, str_lit("ExchangeSub")) ? "sub" : str_eq(rest, str_lit("And")) ? "and"
+        const char* operation = str_eq(rest, str_lit("Exchange")) ? "xchg" : str_eq(rest, str_lit("ExchangeAdd")) ? "add" : str_eq(rest, str_lit("ExchangeSub")) ? "sub" : str_eq(rest, str_lit("And")) ? "and"
                                 : str_eq(rest, str_lit("Or")) ? "or" : str_eq(rest, str_lit("Xor")) ? "xor" : nullptr;
+        if (str_eq(rest, str_lit("AddLargeStatistic")) && argc == 2 && sc.kind == kInt && sc.bits == 32) {
+            // A long added to a counter of 64 bits, as a number without a sign, and given back. (cl.exe adds the halves one after the other.)
+            const Val place = rvalue(e, args[0]);
+            const Val operand = convert(e, rvalue(e, args[1]), type, false);
+            if (e->why != nullptr) return Val{};
+            ensure_block(e);
+            const Str wider = temp_name(e);
+            putf(e->out, "  %.*s = zext i32 %.*s to i64\n", S(wider), S(operand.text));
+            putf(e->out, "  %.*s = atomicrmw add ptr %.*s, i64 %.*s seq_cst, align 8\n", S(temp_name(e)), S(place.text), S(wider));
+            v.text = operand.text;
+            return v;
+        }
         if (operation != nullptr && argc == 2) {
             Val place = rvalue(e, args[0]);
             Val operand = convert(e, rvalue(e, args[1]), type, false);

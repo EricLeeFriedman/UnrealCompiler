@@ -977,6 +977,7 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     bool provided_copy_assign = false;  // a copy assignment of its own with a body
     bool assigned_by_value = false;
     bool copy_assign_usable = false;  // one whose requires-clause, if any, holds
+    bool const_assign_usable = false;  // one declared const, which takes an object that is not const too
     bool constrained_dtor = false;    // a destructor whose requires-clause holds
     bool keeps_value = false;         // a member of its own is a reference or const
     const bool is_union = (p->decls.data[def].flags & kDeclUnion) != 0;
@@ -1236,7 +1237,10 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
                 } else if (is_assign) {
                     // (One declared const, "const tuple& operator=(const tuple&) const", is taken by
                     // a const object only: it makes no plain assignment less trivial.)
-                    if (ft.flags & kTypeConst) continue;
+                    if (ft.flags & kTypeConst) {
+                        const_assign_usable = const_assign_usable || (!move && !(extra & kSyntaxDeleted) && !has_trailing_requires(s, c));
+                        continue;
+                    }
                     // (One whose requires-clause does not hold is none; of those that hold, one
                     // that a more constrained one beats is not eligible, [class.prop]/1, so what
                     // they add waits for all of them, below.)
@@ -1275,7 +1279,8 @@ u32 compute_facts(Sema* s, u32 def, u32 inst, u32 depth) {
     const u32 assign_parts = facts;  // what its bases and members say
     if (provided_copy_assign) facts &= ~kClassDeletedCopyAssign;
     // (Copy assignments it declares, none of which holds: it is given none beside them, "C& operator=(const C&) requires (N != 3);".)
-    if (declares_copy_assign && !copy_assign_usable) facts |= kClassDeletedCopyAssign | kClassNonTrivialCopyAssign;
+    // (One that is const alone is the class's copy assignment, "int operator=(const A&) const": it is not trivial, and none is deleted.)
+    if (declares_copy_assign && !copy_assign_usable) facts |= (const_assign_usable ? 0u : static_cast<u32>(kClassDeletedCopyAssign)) | kClassNonTrivialCopyAssign;
     bool const_assign_given = false;    // the one that takes a const object is defaulted
     bool other_assign = false;          // one takes an object that is not const, and is not trivial
     for (u32 i = 0; i < assign_count; ++i) {

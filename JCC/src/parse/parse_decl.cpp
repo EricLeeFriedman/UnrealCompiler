@@ -1956,6 +1956,12 @@ bool looks_like_parameters(Parser* p, bool strict) {
     Declarator probe = {};
     bool ok = parameter_clause(p, &probe, strict, nullptr);
     look_end(p, mark);
+    // ("void f(int a;) {": a body follows, so the ';' is a slip among parameters.)
+    if (!ok && peek(p).kind == Tok::Identifier && peek(p).reserved != 0 && is_builtin_type(kw_of(peek(p)))) {
+        Mark body = look_begin(p);
+        ok = skip_balanced(p) && at(p, Tok::LBrace) && p->toks.data[p->pos - 2].kind == Tok::Semi;
+        look_end(p, body);
+    }
     return ok;
 }
 

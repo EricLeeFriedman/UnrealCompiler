@@ -19,3 +19,8 @@ void calls(int a) {
     int pair[2] = {};
     auto [p, q] = pair;
 }
+void parameters(int a;) {}  // error
+int braces[] = {1, 2, 3;};  // error
+// says: unexpected ';' before '}'
+int direct(3);
+void taken() { int x(direct); int y = {x}; }

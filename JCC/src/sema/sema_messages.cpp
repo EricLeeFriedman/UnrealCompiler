@@ -936,8 +936,27 @@ void write_sema_messages(Writer* w, Sema* s, bool errors) {
         const SemaDiag& diag = s->diags.data[order[i]];
         told_at[i] = diag.severity == static_cast<u8>(DiagSeverity::Error) ? told_token(w->p, static_cast<DiagCode>(diag.code), diag.tok) : 0;
     }
+    // (An error inside one of the system's headers that a line of the project's own leads to: told once for that line, and the header's own
+    // static_assert before what follows from the same mistake. "user_line[i]": the token in the project's file, 0 where this is not so.)
+    u32* user_line = push_array_zero<u32>(&s->scratch, count);
     for (u32 i = 0; i < count; ++i) {
-        bool said = false;
+        const SemaDiag& diag = s->diags.data[order[i]];
+        const u32 first = diag.asked[2] != 0 ? diag.asked[2] : diag.asked[1] != 0 ? diag.asked[1] : diag.asked[0];
+        if (diag.severity != static_cast<u8>(DiagSeverity::Error) || first == 0) continue;
+        if (pp_in_system_header(w->p->pp, place_of(w->p, diag.tok).loc) && !pp_in_system_header(w->p->pp, place_of(w->p, first).loc)) user_line[i] = first;
+    }
+    // (And where one is told with its line of the project's, the errors of system headers that no such line is known to lead to are
+    // taken to follow from it: a system header is not wrong by itself.)
+    bool led_to = false;
+    for (u32 i = 0; i < count; ++i) led_to = led_to || user_line[i] != 0;
+    for (u32 i = 0; i < count; ++i) {
+        bool said = led_to && user_line[i] == 0 && told_at[i] != 0 && pp_in_system_header(w->p->pp, place_of(w->p, s->diags.data[order[i]].tok).loc);
+        const bool asserts = s->diags.data[order[i]].code == static_cast<u16>(DiagCode::StaticAssertFailed);
+        for (u32 j = 0; j < count && user_line[i] != 0 && !said; ++j) {
+            if (j == i || user_line[j] != user_line[i]) continue;
+            const bool other = s->diags.data[order[j]].code == static_cast<u16>(DiagCode::StaticAssertFailed);
+            said = other == asserts ? order[j] < order[i] : other;
+        }
         for (u32 j = 0; j < count && told_at[i] != 0 && !said; ++j) {
             if (j == i || told_at[j] == 0) continue;
             if (said_again_by(static_cast<DiagCode>(s->diags.data[order[i]].code), static_cast<DiagCode>(s->diags.data[order[j]].code)) &&

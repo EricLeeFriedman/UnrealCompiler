@@ -153,6 +153,8 @@ struct Used {
     bool unwanted;    // noted only by a definition that was taken back: neither defined nor declared unless used again
     u8 throws;        // 1: declared not to throw, 2: it may, 0: not asked yet
     bool listed;      // a special member that is among Module::specials
+    u32 by;           // the function that was being generated when this was first used, its place in Module::used + 1; 0: none
+    u32 at;           //   and the token of what used it there: told where what is wrong in it shows only now
 };
 UC_ASSERT_PLAIN_DATA(Used);
 
@@ -335,6 +337,7 @@ struct Module {
     HashMap<u64, u32> debug_block_of;  // a function's DebugFn + 1 and a statement (<< 32 |) to its DebugBlock + 1
     Array<DebugStatic> debug_statics;  // their static ones, each found by its name where the module defines it
     Array<Used> used;
+    u32 emitting;  // the function being generated: its place in `used` + 1; 0 for none
     HashMap<u64, u32> used_index;  // a name's hash to its place in `used`, + 1
     HashMap<u64, u32> string_of_node;  // a string literal's node to its place in `strings`, + 1: one object for it
     HashMap<u64, u32> under_aligned;  // an address known to be aligned less than its type is (address_key): that alignment
@@ -7811,6 +7814,8 @@ u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function) {
         other.decl = decl;
         other.inst = inst;
         other.is_function = is_function;
+        other.by = m->emitting;
+        other.at = m->emitting != 0 ? m->s->asking_tok : 0;
         return m->used.push(other);
     }
     Used used = {};
@@ -7818,6 +7823,8 @@ u32 note_used(Module* m, Str name, u32 decl, u32 inst, bool is_function) {
     used.decl = decl;
     used.inst = inst;
     used.is_function = is_function;
+    used.by = m->emitting;
+    used.at = m->emitting != 0 ? m->s->asking_tok : 0;
     u32 index = m->used.push(used);
     *m->used_index.find_or_add(hash_str(name), 0) = index + 1;
     return index;
@@ -45969,6 +45976,18 @@ static bool in_pch_object(Module* m, u32 decl, u32 inst) {
     return std::strstr(linkage_of(m->s, decl, 0, true, &comdat), "dllexport") != nullptr;
 }
 
+// The errors from `first` on were found while function `used` of Module::used was generated: a note for each of the two calls nearest to it
+// and for the first of all, which is in the code the reader wrote. (Semantic analysis knows only of the bodies it read itself.)
+static void say_what_used(Module* m, u32 used, u32 first) {
+    u32 asked[3] = {};
+    for (u32 x = used + 1, k = 0; x != 0 && k < 64 && m->used.data[x - 1].at != 0; x = m->used.data[x - 1].by, ++k) asked[k < 2 ? k : 2] = m->used.data[x - 1].at;
+    if (asked[0] == 0) return;
+    for (u32 i = first; i < m->s->diags.count; ++i) {
+        SemaDiag& diag = m->s->diags.data[i];
+        if (diag.severity == static_cast<u8>(DiagSeverity::Error)) std::memcpy(diag.asked, asked, sizeof(asked));
+    }
+}
+
 static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
     Sema* s = m->s;
     const Decl& d = s->p->decls.data[decl];
@@ -46003,10 +46022,18 @@ static void emit_one(Module* m, u32 decl, u32 inst, IrStats* stats) {
             emit_special(m, type_record(s, s->p->scopes.data[d.scope].owner, inst), of_template, decl, false, stats, false);
             --stats->functions;  // (counted by emit_special too)
             return;
-        } else if (emit_function(m, decl, inst, name, &why)) {
-            m->used.data[index].defined = true;
-            ++stats->generated;
-            return;
+        } else {
+            const u32 around = m->emitting;
+            const u32 told = static_cast<u32>(s->diags.count);
+            m->emitting = index + 1;
+            const bool emitted = emit_function(m, decl, inst, name, &why);
+            m->emitting = around;
+            if (s->diags.count != told) say_what_used(m, index, told);
+            if (emitted) {
+                m->used.data[index].defined = true;
+                ++stats->generated;
+                return;
+            }
         }
         if (m->closure_elsewhere && !m->no_deferring) {
             // (Its lambda's function may be among those still to be generated: tried again then.)

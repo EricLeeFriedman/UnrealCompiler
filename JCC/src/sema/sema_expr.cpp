@@ -38783,7 +38783,11 @@ u32 field_bit_width(Sema* s, u32 field, u32 inst, bool* is_bit_field) {
     return static_cast<u32>(width.bits);
 }
 
-Expr body_expr(Typer* t, u32 node) { return type_expr(t, node, 0); }
+// (The emitter's way in: what this asks for a body of, it asks at `node`.)
+Expr body_expr(Typer* t, u32 node) {
+    if (node != 0) t->s->asking_tok = t->s->p->nodes.data[node].tok;
+    return type_expr(t, node, 0);
+}
 
 bool body_list_of_itself(Typer* t, u32 list, QualType type) {
     Sema* s = t->s;

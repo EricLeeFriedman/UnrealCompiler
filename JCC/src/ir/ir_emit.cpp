@@ -17135,7 +17135,7 @@ static Val fortified_call(Emit* e, const Fortified& f, const u32* args, u32 argc
         } else {
             Str byte = temp_name(e);
             putf(e->out, "  %.*s = trunc i32 %.*s to i8\n", S(byte), S(texts[1]));
-            use_intrinsic(e, "void @llvm.memset.p0.i64(ptr, i8, i64, i1)");
+            e->m->uses_memset = true;
             putf(e->out, "  call void @llvm.memset.p0.i64(ptr %.*s, i8 %.*s, i64 %.*s, i1 false)\n", S(texts[0]), S(byte), S(texts[2]));
         }
         v.text = texts[0];
@@ -17910,9 +17910,10 @@ static Val number_builtin(Emit* e, Str name, const u32* args, u32 argc, Val v, b
     }
     if (str_eq(rest, str_lit("nondeterministic_value")) && argc == 1) {
         // (Any value will do: its operand's. It is not evaluated by clang.)
-        if (v.scalar.kind != kInt && v.scalar.kind != kFloat && v.scalar.kind != kBool) return Val{};
+        // (A vector's too: "_mm256_castps128_ps256" takes the upper half from one.)
+        if (v.scalar.kind != kInt && v.scalar.kind != kFloat && v.scalar.kind != kBool && v.scalar.kind != kVector) return Val{};
         *handled = true;
-        v.text = v.scalar.kind == kFloat ? str_lit("0.0") : v.scalar.kind == kBool ? str_lit("false") : str_lit("0");
+        v.text = v.scalar.kind == kVector ? str_lit("zeroinitializer") : v.scalar.kind == kFloat ? str_lit("0.0") : v.scalar.kind == kBool ? str_lit("false") : str_lit("0");
         return v;
     }
     if ((str_eq(rest, str_lit("extract_return_addr")) || str_eq(rest, str_lit("frob_return_addr"))) && argc == 1) {
@@ -18452,11 +18453,18 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         Scalar sc = v.scalar;
         if (sc.kind != kInt && sc.kind != kPointer) return fail(e, "an atomic operation on this");
         Str rest = Str{name.data + 12, name.len - 12};
+        // ("_np", no prefetch, and "_HLEAcquire" and "_HLERelease", lock elision's hints, do what the plain ones do.)
+        static constexpr const char* suffixes[] = {"_np", "_HLEAcquire", "_HLERelease"};
+        for (const char* suffix : suffixes) {
+            const Str end = str_from_cstr(suffix);
+            if (rest.len > end.len && std::memcmp(rest.data + rest.len - end.len, end.data, end.len) == 0) rest.len -= end.len;
+        }
+        const bool wide = str_eq(rest, str_lit("CompareExchange128"));
         while (rest.len != 0 && rest.data[rest.len - 1] >= '0' && rest.data[rest.len - 1] <= '9') --rest.len;
         if (sc.kind == kPointer && rest.len > 7) rest.len -= 7;
         const char* ty = reg_type(sc);
         u32 align = scalar_align(sc);
-        const char* operation = str_eq(rest, str_lit("Exchange")) ? "xchg" : str_eq(rest, str_lit("ExchangeAdd")) ? "add" : str_eq(rest, str_lit("And")) ? "and"
+        const char* operation = str_eq(rest, str_lit("Exchange")) ? "xchg" : str_eq(rest, str_lit("ExchangeAdd")) || str_eq(rest, str_lit("AddLargeStatistic")) ? "add" : str_eq(rest, str_lit("ExchangeSub")) ? "sub" : str_eq(rest, str_lit("And")) ? "and"
                                 : str_eq(rest, str_lit("Or")) ? "or" : str_eq(rest, str_lit("Xor")) ? "xor" : nullptr;
         if (operation != nullptr && argc == 2) {
             Val place = rvalue(e, args[0]);
@@ -18478,7 +18486,7 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
             putf(e->out, "  %.*s = %s %s %.*s, 1\n", S(v.text), up ? "add" : "sub", ty, S(was));
             return v;
         }
-        if (str_eq(name, str_lit("_InterlockedCompareExchange128")) && argc == 4 && sc.kind == kInt) {
+        if (wide && argc == 4 && sc.kind == kInt) {
             // (dest, high, low, comparand): 16 bytes exchanged for high:low if they are what
             // comparand points to, which then holds what was there; whether they were. As
             // clang-cl makes it, with the cmpxchg16b instruction (kBuildFeatures has it).
@@ -19277,6 +19285,17 @@ Val builtin_expr(Emit* e, u32 node, Str name, QualType type, bool* handled) {
         ensure_block(e);
         putf(e->out, "  call void asm sideeffect \"%s\", \"%s,~{memory},~{dirflag},~{fpsr},~{flags}\"(%s %.*s, i32 %.*s, i32 %.*s)\n",
              monitorx ? ".byte 0x0f, 0x01, 0xfa" : ".byte 0x0f, 0x01, 0xfb", monitorx ? "{ax},{cx},{dx}" : "{cx},{ax},{bx}", monitorx ? "ptr" : "i32", S(first), S(second), S(third));
+        return v;
+    }
+    if (str_eq(name, str_lit("__stosb")) && argc == 3) {
+        // "__stosb(to, byte, count)": volatile writes, as clang-cl has it.
+        const Str to = rvalue(e, args[0]).text;
+        const Str byte = to_scalar(e, rvalue(e, args[1]), Scalar{kInt, 8, false}, false);
+        const Str count = to_scalar(e, rvalue(e, args[2]), Scalar{kInt, 64, false}, false);
+        if (e->why != nullptr) return Val{};
+        ensure_block(e);
+        e->m->uses_memset = true;
+        putf(e->out, "  call void @llvm.memset.p0.i64(ptr %.*s, i8 %.*s, i64 %.*s, i1 true)\n", S(to), S(byte), S(count));
         return v;
     }
     if (str_eq(name, str_lit("__faststorefence")) && argc == 0) {
@@ -21433,7 +21452,7 @@ Val call_expr(Emit* e, u32 node) {
                                                    // (clang-cl's too, for most of which the runtime has no function.)
                                                    "_AddressOfReturnAddress", "__emulu", "__emul", "__fastfail", "__popcnt16", "__popcnt", "__popcnt64", "__lzcnt16", "__lzcnt", "__lzcnt64",
                                                    "_byteswap_ushort", "_byteswap_ulong", "_byteswap_uint64", "_rotl8", "_rotr8",
-                                                   "_rotl16", "_rotr16", "_rotl", "_rotr", "_lrotl", "_lrotr", "_rotl64", "_rotr64", "__GetExceptionInfo", "__debugbreak"};
+                                                   "_rotl16", "_rotr16", "_rotl", "_rotr", "_lrotl", "_lrotr", "_rotl64", "_rotr64", "__GetExceptionInfo", "__debugbreak", "__stosb"};
             bool locked = false;
             bool wide = false;
             bool is_declared = bit_test_name(text, &locked, &wide) != 0;
@@ -31537,6 +31556,11 @@ static bool put_asm_text(Emit* e, Str text, bool basic, Slice<const u32> names) 
         } else if (c == '%' && i + 1 < text.len && text.data[i + 1] == '%') {
             put(e->out, str_lit("%"));
             ++i;
+        } else if (c == '%' && !basic && i + 1 < text.len && (text.data[i + 1] == '{' || text.data[i + 1] == '|' || text.data[i + 1] == '}')) {
+            *static_cast<char*>(arena_push(e->out, 1, 1)) = text.data[++i];
+        } else if (!basic && (c == '{' || c == '|' || c == '}')) {
+            // Dialect alternatives, "stos{l|d}": AT&T's or Intel's, LLVM's "$(l$|d$)".
+            put(e->out, c == '{' ? str_lit("$(") : c == '|' ? str_lit("$|") : str_lit("$)"));
         } else if (c == '%' && i + 2 < text.len && (text.data[i + 1] == '[' || (text.data[i + 2] == '[' && ((text.data[i + 1] >= 'a' && text.data[i + 1] <= 'z') || (text.data[i + 1] >= 'A' && text.data[i + 1] <= 'Z'))))) {
             // A named operand, "%[name]" or with a modifier "%w[name]": by its number.
             char modifier = text.data[i + 1] == '[' ? 0 : text.data[i + 1];

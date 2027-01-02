@@ -27283,11 +27283,17 @@ static int named_cast_judged(Sema* s, Kw word, QualType to, const Expr& from) {
         if (!base_subobjects(s, wanted, given, &up, &is_virtual) || !base_subobjects(s, given, wanted, &down, &is_virtual)) return -1;
         // (Of an unrelated class: a temporary, where the reference takes one.)
         // (That is made as by "T t = x": an explicit constructor that is deleted, or ties with another, in "T t(x)" is none of it.)
-        if (up == 0 && down == 0)
-            return (tc.kind == TypeKind::RValueRef || (object_qualifiers(s, tc.a) & kQualMask) == kQualConst) && class_not_made_of(s, tc.a, from) &&
-                           expr_converts(s, from, to) != 1
-                       ? 0
-                       : -1;
+        if (up == 0 && down == 0) {
+            if ((tc.kind != TypeKind::RValueRef && (object_qualifiers(s, tc.a) & kQualMask) != kQualConst) || !class_not_made_of(s, tc.a, from))
+                return -1;
+            const QualType cls = canonical(s, tc.a) & ~kQualMask;
+            const OverloadResult direct = resolve_constructor(s, cls, &from, 1, false, false);
+            const bool deleted = direct.kind == Overload::Chosen && direct.decl != 0 && (syntax_extra(s, direct.decl) & kSyntaxDeleted) != 0;
+            return (deleted || direct.surely_ambiguous || resolve_constructor(s, cls, &from, 1, true, false).surely_ambiguous) &&
+                           expr_converts(s, from, to) == 1
+                       ? -1
+                       : 0;
+        }
         if (drops || !taken) return 0;
         // (Down from what is no lvalue: only as a temporary made from it is, "struct Derived : Base { Derived(const Base&); }".)
         if (up == 0 && tc.kind == TypeKind::LValueRef && from.category != kLvalue) return expr_converts(s, from, to);

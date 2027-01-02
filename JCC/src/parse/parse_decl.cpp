@@ -1650,8 +1650,8 @@ bool parse_enum_specifier(Parser* p, DeclSpec* ds, const ParentSave& outer) {
             fail(p, "an enumeration cannot be declared ahead by a qualified name");  // (and read on)
         }
         ds->type_decl = found != 0 ? found : n.decl;
-        // ("enum T::foo;", "enum T::bar {};": nothing is declared in what a parameter names.)
-        if (qualified && at(p, Tok::Semi) && (n.kind == NameKind::Dependent || n.dependent_scope) && !ds->is_friend && !p->lang_c && p->tentative == 0 && qualifier_names_parameter(p, n.name_tok)) {
+        // ("enum T::foo;", "enum T::bar {};": nothing is declared in what a parameter names. The first only from C++20 on.)
+        if (qualified && !p->before_cxx20 && at(p, Tok::Semi) && (n.kind == NameKind::Dependent || n.dependent_scope) && !ds->is_friend && !p->lang_c && p->tentative == 0 && qualifier_names_parameter(p, n.name_tok)) {
             fail(p, "what a template's parameter qualifies cannot be declared");  // (and read on)
         }
         // ("enum ::T {};" where T is a typedef.)
@@ -2809,7 +2809,7 @@ static u32 namespace_in_inline_one(Parser* p, u32 scope, u32 name, u32 depth) {
 static void check_asm_label(Parser* p) {
     if (!at(p, Tok::LParen) || p->tentative != 0 || peek(p).kind < Tok::StringLiteral || peek(p).kind > Tok::Utf32StringLiteral) return;
     const Str written = pp_spelling(p->pp, &p->arena, peek(p));
-    if (written.len != 0 && written.data[0] != '"') fail(p, "the name after asm is not a wide string");
+    if (written.len != 0 && written.data[0] != '"' && written.data[0] != 'R') fail(p, "the name after asm is not a wide string");
     else if (written.len != 0 && written.data[written.len - 1] != '"') fail(p, "the name after asm takes no user-defined suffix");
     else if (written.len == 2 && !(p->pos + 2 < p->toks.count && p->toks.data[p->pos + 2].kind == Tok::StringLiteral)) fail(p, "the name after asm is not empty");  // (glibc: asm("" "name").)
 }
@@ -2872,8 +2872,6 @@ bool parse_namespace(Parser* p) {
         }
         p->decls.data[ns].own_scope = p->scope;
         p->parent = ns;
-        // ("namespace B [[deprecated]] {}": these are written before the name.)
-        if (at(p, Tok::LSquare) && peek(p).kind == Tok::LSquare && !p->lang_c && p->tentative == 0) fail(p, "an attribute list cannot appear here");  // (and read on)
         attributed = skip_attributes(p) || attributed;
         if (!at(p, Tok::ColonColon)) break;
         // "namespace [[x]] A::B" and "inline namespace A::B".
@@ -4193,7 +4191,7 @@ static bool knr_declarations(Parser* p, u32 fn, u32 open) {
         if (!parse_decl_specifiers(p, &ds, DeclCtx::Param)) return false;
         for (;;) {
             Declarator pd = {};
-            if (!parse_declarator(p, &pd, kDeclaratorNamed)) return false;
+            if (!parse_declarator(p, &pd, kDeclaratorNamed | kDeclaratorParam)) return false;
             u32 param = 0;
             for (u32 c = p->decls.data[fn].first_child; c != 0 && param == 0; c = p->decls.data[c].next) {
                 if (p->decls.data[c].kind == DeclKind::Param && p->decls.data[c].name == pd.name) param = c;
@@ -4706,9 +4704,13 @@ bool parse_declaration(Parser* p, DeclCtx ctx) {
                 }
                 // (C takes a string literal alone. C++26 takes an object with size() and data() too, and clang warns only of one before it.)
                 if (ok && p->tentative == 0 && p->node != 0 && p->nodes.data[p->node].next != 0) {
-                    const NodeKind message = p->nodes.data[p->nodes.data[p->node].next].kind;
-                    const bool no_object = message == NodeKind::Number || message == NodeKind::Char || message == NodeKind::Bool || message == NodeKind::Nullptr;
-                    if (p->lang_c ? message != NodeKind::String : no_object) fail(p, "the message of static_assert is a string literal");  // (and read on)
+                    const u32 written = p->nodes.data[p->node].next;
+                    u32 message = written;
+                    while (p->nodes.data[message].kind == NodeKind::Paren && p->nodes.data[message].first != 0) message = p->nodes.data[message].first;
+                    const NodeKind kind = p->nodes.data[message].kind;
+                    const bool is_string = kind == NodeKind::String && message == written;
+                    const bool no_object = kind == NodeKind::String || kind == NodeKind::Number || kind == NodeKind::Char || kind == NodeKind::Bool || kind == NodeKind::Nullptr;
+                    if (!is_string && (p->lang_c || no_object)) fail(p, "the message of static_assert is a string literal");  // (and read on)
                 }
                 // (The condition is the first of the list; the message after it is not kept.)
                 if (ok && p->tentative == 0 && p->node != 0) {

@@ -24,6 +24,13 @@ Str lambda_function_name(Typer* t, const Node& n, Arena* arena);
 Str function_name_of(Typer* t, const Node& n, Arena* arena);
 static bool at_top_level(const Typer* t, u32 tok);
 static u32 function_around(const Typer* t, u32 tok);
+static u32 c_reads_or_calls(Sema* s, u32 node, u32 depth);
+
+// Whether a C file is read as C89, which has no "__STDC_VERSION__".
+static bool is_c89(const Parser* p) {
+    StrId version = {};
+    return !strtab_find(&p->pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= p->pp->macro_of.count || p->pp->macro_of.data[version.value] == 0;
+}
 
 // A declaration's type in an instance; outside every instance, as it is written, which for a
 // declaration inside a template is Unresolved only if it depends on the template's parameters.
@@ -22366,6 +22373,13 @@ static bool report_main_forms(Sema* s, u32 decl) {
     return true;
 }
 
+// Whether class `cls` is a template's, a partial specialization's too, or is inside one.
+static bool in_templated_class(const Sema* s, u32 cls) {
+    const Parser* p = s->p;
+    const Decl& c = p->decls.data[cls];
+    return decl_is_dependent(s, cls) || (c.own_scope != 0 && (p->scopes.data[c.own_scope].flags & kScopeTemplated) != 0);
+}
+
 // Declarations clang rejects on how they are written: a parameter named and of type void, a default argument in C, a virtual constructor or member
 // function template, operator new or delete with no parameter, an enum whose underlying type is float or double.
 static void check_declaration_forms(Sema* s, u32 decl) {
@@ -22393,7 +22407,7 @@ static void check_declaration_forms(Sema* s, u32 decl) {
         const DeclSyntax* sx = syntax_or_null(s, decl);
         if (p->scopes.data[d.scope].kind == ScopeKind::Class && ((sx != nullptr && (sx->extra & kSyntaxVirtual)) || member_is_virtual(s, decl, 0))) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::RequiresClauseVirtual);
-        } else if ((d.flags & kDeclFriend) ? d.parent != 0 && p->decls.data[d.parent].kind != DeclKind::FunctionTemplate && ((d.init == 0 && !(sx != nullptr && (sx->extra & kSyntaxDefaulted))) || !((p->decls.data[d.parent].flags & kDeclTemplated) || decl_is_dependent(s, d.parent))) : !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
+        } else if ((d.flags & kDeclFriend) ? d.parent != 0 && p->decls.data[d.parent].kind != DeclKind::FunctionTemplate && ((d.init == 0 && !(sx != nullptr && (sx->extra & kSyntaxDefaulted))) || !in_templated_class(s, d.parent)) : !(d.flags & kDeclTemplated) && !decl_is_dependent(s, decl)) {
             sema_report(s, d.tok, DiagSeverity::Error, DiagCode::RequiresClauseNotTemplated);
         }
     }
@@ -23396,11 +23410,8 @@ static void check_redefinition(Sema* s, u32 decl) {
     // (C's enumerator takes an integer: C++ says this of a value that narrows.)
     // (C99 took away declaring a function by calling it; clang makes an error of it. The names with "_" are a compiler's own.)
     if (d.kind == DeclKind::Function && p->lang_c && d.name != 0 && d.name < kNameSpecial && !((s->options.warnings.words[1] | parse_warnings_off_at(p, d.tok).words[1]) & kMoreImplicitFunctionOff)) {
-        // (C89 has no "__STDC_VERSION__".)
-        StrId version = {};
-        const bool c89 = !strtab_find(&p->pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= p->pp->macro_of.count || p->pp->macro_of.data[version.value] == 0;
         const DeclSyntax* x = syntax_or_null(s, decl);
-        if (!c89 && x != nullptr && (x->extra & 0xff) == kSyntaxImplicitC && ident_text(s, d.name).data[0] != '_' && tok_at(s, d.tok).ident == d.name) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
+        if (!is_c89(p) && x != nullptr && (x->extra & 0xff) == kSyntaxImplicitC && ident_text(s, d.name).data[0] != '_' && tok_at(s, d.tok).ident == d.name) sema_report(s, d.tok, DiagSeverity::Error, DiagCode::UndeclaredIdentifier);
     }
     if (d.kind == DeclKind::Function && p->lang_c && has_specifier(s, decl, Kw::constexpr_)) {
         sema_report(s, d.tok, DiagSeverity::Error, DiagCode::ConstexprNotConstant);
@@ -28205,7 +28216,7 @@ Expr type_expr_uncached_inner(Typer* t, u32 node, u32 depth) {
             if (k == Kw::builtin_choose_expr) {
                 // "__builtin_choose_expr(c, a, b)": a or b, as it is (an lvalue stays one).
                 u32 chosen = chosen_operand(s, node, t->env);
-                if (chosen == 0 && s->p->lang_c && !t->judging && n.first != 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
+                if (chosen == 0 && s->p->lang_c && !t->judging && c_reads_or_calls(s, n.first, 0) != 0) sema_report(s, n.tok, DiagSeverity::Error, DiagCode::NotConstantExpression);
                 return chosen != 0 ? type_expr(t, chosen, depth + 1) : unknown();
             }
             if (k == Kw::generic_) return generic_expr(t, node, depth);
@@ -49785,11 +49796,7 @@ static void judge_static_assert(Sema* s, Typer* t, const StaticAssertNote& note,
     s->asked_early = false;
     s->assert_at = first_token(p, note.node, 0);
     // (C89, with no "__STDC_VERSION__", has other block scopes than the C99 ones everything is looked up in here: not judged.)
-    bool c89 = false;
-    if (p->lang_c) {
-        StrId version = {};
-        c89 = !strtab_find(&p->pp->session->idents, str_lit("__STDC_VERSION__"), &version) || version.value >= p->pp->macro_of.count || p->pp->macro_of.data[version.value] == 0;
-    }
+    const bool c89 = p->lang_c && is_c89(p);
     s->trivial_asked.push(Entity{});  // (a mark: what follows was asked for this one, not another; a file asks thousands)
     const u32 asked_before = s->trivial_asked.count;
     // (A condition is a bool, so the addresses of a block's own arrays may be met on the way.)
@@ -50772,9 +50779,9 @@ static bool c_variable_bound(Sema* s, u32 decl) {
     return bound != nullptr && c_reads_or_calls(s, *bound, 0) != 0;
 }
 
-// "_Atomic(T)" of a C file where T is an array, a function, or has qualifiers already, and "_Atomic F f;" of a type of functions.
 static bool names_a_type(const Sema* s, u32 decl);
 
+// "_Atomic(T)" of a C file where T is an array, a function, or has qualifiers already, and "_Atomic F f;" of a type of functions.
 static void check_c_atomic_written(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
@@ -52310,8 +52317,8 @@ static void check_using_conflict(Sema* s, u32 decl) {
         const Decl& o = p->decls.data[other];
         if (other == decl || o.scope != d.scope || o.scope == named.scope || o.tok == d.tok || (o.flags & (kDeclHidden | kDeclFriend | kDeclTemplated))) continue;
         const bool clash = tag(o.kind) ? tag(named.kind) : object(o.kind) && (object(named.kind) || named.kind == DeclKind::Function);
-        // ("struct S; ... using N::S; struct S {};": clang takes a class after one that is only declared.)
-        if (o.tok > d.tok && tag(named.kind) && tok_is(s, named.tok + 1, Tok::Semi)) continue;
+        // ("using N::S; struct S {};": clang takes a class after one that is only declared, and "struct S;" after any.)
+        if (o.tok > d.tok && tag(named.kind) && (tok_is(s, named.tok + 1, Tok::Semi) || tok_is(s, o.tok + 1, Tok::Semi))) continue;
         // (The same variable again, "extern int x;" or "extern \"C\"".)
         if (clash && !(o.kind == DeclKind::Var && (written_extern(s, o.tok) || written_extern(s, named.tok)))) return sema_report(s, o.tok > d.tok ? o.tok : d.tok, DiagSeverity::Error, DiagCode::UsingConflicts);  // (said at the later of the two)
     }
@@ -53427,7 +53434,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_c_static_variable(s, decl);
     for (u32 decl : checked.decls) check_c_declaration(s, decl);
     // ("int f(x) { ... }": C99 has no "int" for a parameter that nothing declares.)
-    for (u32 i = 0; i < p->knr_untyped_count && !(s->options.warnings.words[2] & kThirdImplicitIntOff); ++i) sema_report(s, p->knr_untyped[i], DiagSeverity::Error, DiagCode::ParameterNotDeclared);
+    for (u32 i = 0; i < p->knr_untyped_count && !(s->options.warnings.words[2] & kThirdImplicitIntOff) && !is_c89(p); ++i) sema_report(s, p->knr_untyped[i], DiagSeverity::Error, DiagCode::ParameterNotDeclared);
     for (u32 decl : checked.decls) check_c_unnamed_members(s, decl);
     for (u32 decl : checked.decls) check_c_enum(s, decl);
     for (u32 decl : checked.decls) check_c_alignment_and_parameters(s, decl);

@@ -87,7 +87,7 @@ bool parse_operator_id(Parser* p, NameInfo* out) {
             // operator"" _x, or operator""_x where the suffix is part of the string token.
             const Str written = pp_spelling(p->pp, &p->arena, cur(p));
             bool suffixed = written.len != 0 && written.data[written.len - 1] != '"';
-            if (written.len < 2 || written.data[0] != '"' || written.data[1] != '"') {
+            if (written.len < 2 || (written.data[0] != 'R' && (written.data[0] != '"' || written.data[1] != '"'))) {
                 if (p->tentative == 0) fail(p, "the string of a literal operator is \"\"");  // (and read on)
             }
             bump(p);
@@ -1144,8 +1144,6 @@ static bool too_large_for_64_bits(Str text, u64 end) {
     return false;
 }
 
-// What is wrong with a number as it is spelled, "08" or "1abc"; null if nothing is. A suffix is one of C++'s, of its
-// library's literals, of MSVC's or GNU's, or a program's own, which starts with "_".
 // 1 where a decimal floating literal is too large for its type, 2 where it is too small to be anything but zero, else 0.
 static u32 floating_out_of_range(Str text) {
     if (text.len > 1 && text.data[0] == '0' && (text.data[1] | 0x20) == 'x') return 0;
@@ -1195,6 +1193,8 @@ static u32 floating_out_of_range(Str text) {
     return power < least || (power == least && lead <= below) ? 2u : 0u;
 }
 
+// What is wrong with a number as it is spelled, "08" or "1abc"; null if nothing is. A suffix is one of C++'s, of its
+// library's literals, of MSVC's or GNU's, or a program's own, which starts with "_".
 static const char* wrong_number(Str text) {
     u64 i = 0;
     u32 base = 10;

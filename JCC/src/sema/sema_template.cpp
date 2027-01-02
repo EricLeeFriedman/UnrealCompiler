@@ -10865,6 +10865,7 @@ bool specializes_nothing(Sema* s, u32 class_decl) {
     // A pack expansion, "A<T..., U...>", is the last argument and stands for a pack: "template <class> struct A;
     // template <class... T> struct A<T*...>" is not more specialized. (The "<" inside an argument are counted, and one
     // token may close two of them.)
+    const bool in_template = (p->scopes.data[p->decls.data[d.target].scope].flags & kScopeTemplated) != 0;  // (told in an instance)
     for (u32 tok = less + 1, index = 0, depth = 0; tok + 1 < end; ++tok) {
         const Tok mark = tok_at(s, tok).kind;
         if (mark == Tok::LParen || mark == Tok::LBrace || mark == Tok::LSquare) {
@@ -10878,7 +10879,7 @@ bool specializes_nothing(Sema* s, u32 class_decl) {
         } else if (mark == Tok::Comma && depth == 0) {
             if (tok_is(s, tok - 1, Tok::Ellipsis)) return true;
             ++index;
-        } else if (mark == Tok::Ellipsis && depth == 0 && tok + 2 == end && index < primary.count && !(p->decls.data[primary.params[index]].flags & kDeclPack)) {
+        } else if (mark == Tok::Ellipsis && depth == 0 && tok + 2 == end && !in_template && index < primary.count && !(p->decls.data[primary.params[index]].flags & kDeclPack)) {
             return true;
         }
     }

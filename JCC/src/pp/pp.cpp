@@ -828,12 +828,11 @@ void pragma_warnings(Pp* pp, const PpToken* tokens, u32 count, u32 loc_add) {
     } else if (count > 3 && tokens[3].kind == Tok::StringLiteral) {
         const Str flag = string_content(pp, tokens[3], loc_add);
         const bool all = str_eq(flag, str_lit("-Weverything"));
-        u32 others = all ? kPpWarnMacroRedefined | kPpWarnExtraTokens | kPpWarnDirective | kPpWarnComment | kPpWarnIgnoredPragma : 0u;
+        u32 others = all ? kPpWarnMacroRedefined | kPpWarnExtraTokens | kPpWarnDirective | kPpWarnComment : 0u;
         if (str_eq(flag, str_lit("-Wmacro-redefined"))) others = kPpWarnMacroRedefined;
         if (str_eq(flag, str_lit("-Wextra-tokens"))) others = kPpWarnExtraTokens;
         if (str_eq(flag, str_lit("-W#warnings")) || str_eq(flag, str_lit("-Wcpp"))) others = kPpWarnDirective;
         if (str_eq(flag, str_lit("-Wcomment")) || str_eq(flag, str_lit("-Wcomments")) || str_eq(flag, str_lit("-Wall")) || str_eq(flag, str_lit("-Wmost"))) others = kPpWarnComment;
-        if (str_eq(flag, str_lit("-Wignored-pragmas"))) others = kPpWarnIgnoredPragma;
         if (str_eq(flag, str_lit("-Winvalid-token-paste"))) others = kPpNoPasteError;
         pp->warnings_off = str_eq(verb, str_lit("ignored")) ? pp->warnings_off | others : pp->warnings_off & ~others;
         if (!all && !str_eq(flag, str_lit("-Wundef"))) return;
@@ -849,8 +848,8 @@ void pragma_warnings(Pp* pp, const PpToken* tokens, u32 count, u32 loc_add) {
 // file). Returns kPragmaDone if it was, else how its tokens go to the output.
 int run_own_pragma(Pp* pp, const PpToken* tokens, u32 count, u32 tu_file, u32 loc_add) {
     if (count == 0 || tokens[0].kind != Tok::Identifier) return kPragmaPass;
-    // ("#pragma comment(libary, ...)": no kind of comment the linker knows.)
-    if (count >= 3 && tokens[1].kind == Tok::LParen && tokens[2].kind == Tok::Identifier && tokens[0].ident == strtab_intern(&pp->session->idents, str_lit("comment")).value) {
+    // ("#pragma comment(libary, ...)": no kind of comment the linker knows. A macro there is expanded.)
+    if (count >= 3 && tokens[1].kind == Tok::LParen && tokens[2].kind == Tok::Identifier && !pp_is_macro(pp, tokens[2].ident) && tokens[0].ident == strtab_intern(&pp->session->idents, str_lit("comment")).value) {
         static const char* const kinds[] = {"compiler", "exestr", "lib", "linker", "user"};
         bool known = false;
         for (const char* kind : kinds) known = known || tokens[2].ident == strtab_intern(&pp->session->idents, str_from_cstr(kind)).value;
@@ -882,7 +881,7 @@ int run_own_pragma(Pp* pp, const PpToken* tokens, u32 count, u32 tu_file, u32 lo
                 const auto is = [&](u32 i, const char* text) { return tokens[i].ident == strtab_intern(&pp->session->idents, str_from_cstr(text)).value; };
                 // ("#pragma clang deprecated(NAME)", "final(NAME)" and "optimize on" or "off".)
                 if ((is(1, "deprecated") || is(1, "final")) && (count < 3 || tokens[2].kind != Tok::LParen)) pp_error(pp, tokens[1].loc + loc_add, "expected '(' after '#pragma clang deprecated' or 'final'");
-                if (is(1, "optimize") && (count != 3 || tokens[2].kind != Tok::Identifier || (!is(2, "on") && !is(2, "off")))) pp_error(pp, tokens[1].loc + loc_add, "'#pragma clang optimize' takes \"on\" or \"off\"");
+                if (is(1, "optimize") && (count < 3 || tokens[2].kind != Tok::Identifier || macro_index(pp, tokens[2].ident) == 0) && (count != 3 || tokens[2].kind != Tok::Identifier || (!is(2, "on") && !is(2, "off")))) pp_error(pp, tokens[1].loc + loc_add, "'#pragma clang optimize' takes \"on\" or \"off\"");
             }
             pragma_warnings(pp, tokens, count, loc_add);
             return kPragmaPassUnexpanded;
@@ -1341,7 +1340,7 @@ int expand_feature_query(Pp* pp, const PpToken& name, u32 builtin, PpToken* out)
         }
         Str asked = {text, length};
         if (builtin == kPpName_has_warning && (length == 0 || text[0] != '"')) pp_error(pp, name.loc, "'__has_warning' takes a string, \"-Wname\"");
-        if (builtin != kPpName_has_warning && length != 0 && text[0] == '"') pp_error(pp, name.loc, "a feature-test built-in takes a name, not a string");
+        if (builtin != kPpName_has_warning && builtin != kPpName_is_identifier && length != 0 && text[0] == '"') pp_error(pp, name.loc, "a feature-test built-in takes a name, not a string");
         // (Exceptions and RTTI are as this compile has them, which its macros say: clang's answer to these two
         // is its flags'.)
         const bool of_flags = (builtin == kPpName_has_feature || builtin == kPpName_has_extension) &&

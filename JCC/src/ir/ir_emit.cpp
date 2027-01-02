@@ -17434,16 +17434,45 @@ static Val number_builtin(Emit* e, Str name, const u32* args, u32 argc, Val v, b
     }
     const bool allocates = str_eq(rest, str_lit("operator_new"));
     if ((allocates || str_eq(rest, str_lit("operator_delete"))) && argc >= 1 && argc <= 3) {
+        // (The values given: each argument is one, a pack expansion as many as its pack has, "__builtin_operator_new(args...)".)
+        struct Given {
+            u32 node;
+            PackUse use;
+            u32 element;
+            bool packed;
+        } given[3] = {};
+        u32 values = 0;
+        for (u32 k = 0; k < argc; ++k) {
+            if (s->p->nodes.data[args[k]].kind != NodeKind::Pack) {
+                if (values == 3) return Val{};
+                given[values++] = Given{args[k], {}, 0, false};
+                continue;
+            }
+            PackUse use = {};
+            if (!body_pack_use(&e->typer, args[k], &use) || values + use.count > 3) return Val{};
+            for (u32 i = 0; i < use.count; ++i) given[values++] = Given{s->p->nodes.data[args[k]].first, use, i, true};
+        }
+        if (values == 0) return Val{};
         // What "::operator new" and "::operator delete" of these arguments are, among those every program has.
-        const bool aligned = argc > 1 && is_alignment_type(s, body_expr(&e->typer, args[argc - 1]).type);
-        const u32 before = argc - (aligned ? 1 : 0);
+        const auto held = [e](const Given& one, auto&& read) {
+            const u32 before = one.packed ? body_pack_begin(&e->typer, one.use, one.element) : 0;
+            auto result = read(one.node);
+            if (one.packed) body_pack_end(&e->typer, one.use, before);
+            return result;
+        };
+        const bool aligned = values > 1 && held(given[values - 1], [e, s](u32 at) { return is_alignment_type(s, body_expr(&e->typer, at).type); });
+        const u32 before = values - (aligned ? 1 : 0);
         if (before > (allocates ? 1u : 2u)) return Val{};
         *handled = true;
         Str texts[3] = {};
-        for (u32 k = argc; k-- > 0;) {
-            const Val arg = rvalue(e, args[k]);
+        for (u32 k = values; k-- > 0;) {
+            const bool pointer = k == 0 && !allocates;
+            texts[k] = held(given[k], [e, pointer](u32 at) {
+                const Val arg = rvalue(e, at);
+                if (e->why != nullptr) return Str{};
+                return pointer ? arg.text : to_scalar(e, arg, Scalar{kInt, 64, false}, false);
+            });
             if (e->why != nullptr) return Val{};
-            texts[k] = k == 0 && !allocates ? arg.text : to_scalar(e, arg, Scalar{kInt, 64, false}, false);
         }
         if (e->why != nullptr) return Val{};
         ensure_block(e);
@@ -17464,7 +17493,7 @@ static Val number_builtin(Emit* e, Str name, const u32* args, u32 argc, Val v, b
          : aligned   ? e->m->uses_delete_plain_aligned
                      : e->m->uses_delete_plain) = true;
         putf(e->out, "  call void @\"%s\"(ptr %.*s", symbol, S(texts[0]));
-        for (u32 k = 1; k < argc; ++k) putf(e->out, ", i64 %.*s", S(texts[k]));
+        for (u32 k = 1; k < values; ++k) putf(e->out, ", i64 %.*s", S(texts[k]));
         put(e->out, str_lit(")\n"));
         return v;
     }

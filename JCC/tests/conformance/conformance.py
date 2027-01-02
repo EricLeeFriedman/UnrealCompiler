@@ -1779,7 +1779,18 @@ def stl_ours(args, folder, sources, flags, link, compile_only):
     return ("llvm", why[:1200]) if why else (status, detail)
 
 
+# Tests that cl.exe builds and clang-cl cannot, where ours does as clang-cl does.
+STL_NOT_COUNTED = {
+    "VSO_0512710_terminate_current_exception_from_unwind": "uncaught_exceptions() in a terminate handler entered from a destructor: clang-cl's program fails the same assertion",
+    "VSO_0512710_terminate_current_exception_from_noexcept_function_2": "uncaught_exceptions() in a terminate handler entered from a destructor: clang-cl's program fails the same assertion",
+    "P1208R6_source_location": "a lambda's function_name() as clang writes it: clang-cl's program fails the same assertion",
+    "VSO_0971246_legacy_await_headers": "the coroutines of cl.exe's old /await option, which clang does not compile (<experimental/generator> says so)",
+}
+
+
 def run_stl_test(args, test):
+    if test in STL_NOT_COUNTED:
+        return "not-counted", STL_NOT_COUNTED[test]
     test_dir = os.path.join(args.stl_tests, test)
     names = sorted(os.listdir(test_dir))
     if any(n in ("custom_format.py", "custombuild.pl", "lit.local.cfg") for n in names):

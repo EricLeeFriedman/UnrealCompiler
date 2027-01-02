@@ -46739,10 +46739,56 @@ static void check_template_argument_counts(Sema* s) {
 }
 
 // The statements of a function's body, and a member or an alias, that name a pack and do not expand it.
+// The parts of a function's definition before its body, each of which is to expand the packs it names itself: "B<T>::" before
+// its name, "explicit(B)", the parameters, and each mem-initializer.
+static void report_unexpanded_head(Sema* s, u32 decl, u32 body) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    const u32 count = p->toks.count;
+    const DeclSyntax* x = syntax_or_null(s, decl);
+    if (x == nullptr || d.tok >= body || body >= count) return;
+    if (d.tok >= 3 && tok_is(s, d.tok - 1, Tok::ColonColon) && tok_is(s, d.tok - 2, Tok::Greater)) {
+        u32 depth = 0;
+        for (u32 tok = d.tok - 2; tok > x->spec_first; --tok) {
+            if (tok_is(s, tok, Tok::Greater)) ++depth;
+            else if (tok_is(s, tok, Tok::Less) && --depth == 0) {
+                report_unexpanded_in(s, tok + 1, d.tok - 2);
+                break;
+            }
+        }
+    }
+    for (u32 tok = x->spec_first; tok + 1 < d.tok; ++tok) {
+        if (kw_at(s, tok) == Kw::explicit_ && tok_is(s, tok + 1, Tok::LParen)) report_unexpanded_in(s, tok + 2, skip_group(s, tok + 1, count) - 1);
+    }
+    if (!tok_is(s, d.tok + 1, Tok::LParen)) return;
+    u32 tok = skip_group(s, d.tok + 1, count);
+    if (tok > d.tok + 3 && tok <= body) report_unexpanded_in(s, d.tok + 2, tok - 1);
+    while (tok < body && !tok_is(s, tok, Tok::Colon)) tok = tok_is(s, tok, Tok::LParen) ? skip_group(s, tok, count) : tok + 1;
+    // (Each mem-initializer, "name(...)" or "name{...}", with the "..." after it.)
+    for (u32 first = tok + 1; tok < count && first < count;) {
+        u32 at = first;
+        u32 angles = 0;
+        while (at < count && (angles != 0 || (!tok_is(s, at, Tok::LParen) && !tok_is(s, at, Tok::LBrace)))) {
+            if (tok_is(s, at, Tok::Less)) ++angles;
+            else if (tok_is(s, at, Tok::Greater)) angles -= angles != 0 ? 1 : 0;
+            else if (tok_is(s, at, Tok::GreaterGreater)) angles -= angles > 1 ? 2 : angles;
+            else if (tok_is(s, at, Tok::LParen) || tok_is(s, at, Tok::Semi)) break;
+            ++at;
+        }
+        if (at >= count || tok_is(s, at, Tok::Semi)) break;
+        u32 after = skip_group(s, at, count);
+        if (after < count && tok_is(s, after, Tok::Ellipsis)) ++after;
+        report_unexpanded_in(s, first, after);
+        if (after >= count || !tok_is(s, after, Tok::Comma)) break;
+        first = after + 1;
+    }
+}
+
 static void check_unexpanded_packs(Sema* s, u32 decl) {
     const Parser* p = s->p;
     const Decl& d = p->decls.data[decl];
-    if (p->lang_c || (d.flags & kDeclHidden) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
+    const bool befriended = d.kind == DeclKind::Class && (d.flags & kDeclFriend);
+    if (p->lang_c || ((d.flags & kDeclHidden) && !befriended) || pp_in_system_header(p->pp, p->toks.data[d.tok].loc)) return;
     // (A declaration of a local class is a part of a statement of the body around it, which may expand it, and is looked at there.)
     u32 steps = 0;
     for (u32 scope = d.scope; scope != 0 && steps < 64; ++steps) {
@@ -46760,11 +46806,19 @@ static void check_unexpanded_packs(Sema* s, u32 decl) {
         }
         if (d.init == 0 || p->nodes.data[d.init].kind != NodeKind::Body) return;
         const u32 open = p->nodes.data[d.init].tok;
+        report_unexpanded_head(s, decl, open);
         if (!tok_is(s, open, Tok::LBrace)) return;
         const u32 end = skip_group(s, open, count);
         for (u32 tok = open + 1; tok + 1 < end;) {
             const u32 next = report_unexpanded_in(s, tok, end - 1);
             tok = next > tok ? next : tok + 1;
+        }
+    } else if (d.kind == DeclKind::UsingDecl) {
+        // "using T::f;" of a pack T: nothing expands it.
+        for (u32 tok = d.tok; tok != 0 && tok + 12 > d.tok; --tok) {
+            if (kw_at(s, tok) != Kw::using_) continue;
+            report_unexpanded_in(s, tok + 1, count);
+            break;
         }
     } else if (d.kind == DeclKind::Field || d.kind == DeclKind::Var || d.kind == DeclKind::Typedef) {
         if (d.flags & kDeclLocal) return;  // (a statement of a body)

@@ -38142,6 +38142,62 @@ static bool defined_with_nothing(Sema* s, u32 decl) {
     return sx != nullptr && (tok_is(s, sx->decl_end, Tok::Semi) || tok_is(s, sx->decl_end, Tok::Comma)) && !has_specifier(s, decl, Kw::extern_);
 }
 
+// "C c;" and "C c(1);" in a template's body, of a class that no parameter has a part in: the object is made the same
+// way by every instance, and the constructor it takes is told as the body is read (C++20; before it MSVC's way is to
+// read no body until it is instantiated).
+static void check_template_variable(Sema* s, u32 decl) {
+    const Parser* p = s->p;
+    const Decl& d = p->decls.data[decl];
+    if (d.kind != DeclKind::Var || p->lang_c || p->before_cxx20 || d.name == 0 || d.scope == 0 || (d.flags & (kDeclHidden | kDeclTemplated | kDeclSpecialization | kDeclPack))) return;
+    const ScopeKind home = p->scopes.data[d.scope].kind;
+    if ((home != ScopeKind::Function && home != ScopeKind::Block) || !scope_is_templated(p, d.scope)) return;
+    if ((syntax_extra(s, decl) & kSyntaxHandler) || has_specifier(s, decl, Kw::extern_) || range_statement_of(s, decl) != 0) return;
+    const QualType type = decl_type_written(s, decl);
+    if (type == 0 || is_unresolved(s, type)) return;
+    const Type c = canonical_type(s, type);
+    if (c.kind == TypeKind::Builtin && c.builtin == Builtin::Void) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::IncompleteType);
+    if (c.kind != TypeKind::Record || c.a == 0 || c.d != 0) return;
+    const u32 def = tag_definition(s, c.a);
+    if (def == 0 || (p->decls.data[def].flags & (kDeclTemplated | kDeclSpecialization | kDeclDependent)) || scope_is_templated(p, p->decls.data[def].scope) || p->decls.data[def].tok > d.tok) return;
+    const QualType cls = canonical(s, type) & ~kQualMask;
+    if (class_is_abstract(s, cls)) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::AbstractClassObject);
+    // (One that declares no constructor may be filled as an aggregate.)
+    if (only_own_function(s, cls, kNameConstructor) == 0 && !declares_constructor(s, def)) return;
+    Typer t = {};
+    typer_begin(s, &t, decl);
+    if (!t.in_template) return;
+    const bool direct = d.init != 0 && (p->nodes.data[d.init].kind == NodeKind::ParenInit || p->nodes.data[d.init].kind == NodeKind::InitList);
+    if (d.init == 0 && !defined_with_nothing(s, decl)) return;
+    // (Every value given has its type now, or nothing is said.)
+    if (direct) {
+        for (u32 arg = p->nodes.data[d.init].first; arg != 0; arg = p->nodes.data[arg].next) {
+            const NodeKind kind = p->nodes.data[arg].kind;
+            if (kind == NodeKind::InitList || kind == NodeKind::Pack || kind == NodeKind::Designator) return;
+            const Expr value = type_expr(&t, arg, 0);
+            if (value.type == 0 || is_unresolved(s, value.type)) return;
+        }
+    } else if (d.init != 0) {
+        // ("C d = c;": only the copy of an object of the class itself.)
+        const Expr value = type_expr(&t, d.init, 0);
+        if (value.type == 0 || is_unresolved(s, value.type) || value.category == kPrvalue || (canonical(s, value.type) & ~kQualMask) != cls) return;
+    }
+    const OverloadResult r = constructor_for(&t, type, d.init, direct, 0);
+    if (r.surely_none && r.kind != Overload::Chosen) {
+        if (direct || d.init == 0) {
+            sema_report(s, d.tok, DiagSeverity::Error, DiagCode::NoMatchingConstructor);
+            note_constructors(s, d.tok);
+        }
+        return;
+    }
+    if (r.kind != Overload::Chosen || r.inst != 0) return;
+    if (r.implicit == kImplicitNone && r.decl != 0) {
+        if (syntax_extra(s, r.decl) & kSyntaxDeleted) return sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+        report_private_constructor(s, &t, d.tok, type, r);
+    } else if (d.init == 0 && implicit_default_deleted(s, cls)) {
+        sema_report(s, d.tok, DiagSeverity::Error, DiagCode::DeletedFunction);
+    }
+}
+
 // A list in braces given to a parameter of type `param`, "f({1.5})" of "void f(int)": the parameter is made from it, and nothing may
 // narrow ([over.ics.list], [dcl.init.list]).
 static void report_narrowing_constructor(Typer* t, QualType made, u32 init, const OverloadResult& r);
@@ -54586,6 +54642,7 @@ static Str check_and_print(Sema* s, Arena* arena, bool quiet) {
     for (u32 decl : checked.decls) check_specifier_use(s, decl);
     for (u32 decl : checked.decls) check_declaration_forms(s, decl);
     for (u32 decl : checked.decls) check_redefinition(s, decl);
+    for (u32 decl : checked.decls) check_template_variable(s, decl);
     for (u32 decl : checked.decls) check_friend_return(s, decl);
     check_specialization_redefinitions(s, checked.decls);
     if (p->lang_c) {
